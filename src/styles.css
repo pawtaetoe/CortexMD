@@ -212,6 +212,65 @@ body {
   background: var(--color-amber-100);
 }
 
+/* Code colours: one accent family, muted comments. */
+.note-content .hljs-keyword,
+.note-content .hljs-built_in,
+.note-content .hljs-selector-tag {
+  color: var(--color-indigo-700);
+}
+
+.note-content .hljs-string,
+.note-content .hljs-attr,
+.note-content .hljs-regexp {
+  color: var(--color-emerald-700);
+}
+
+.note-content .hljs-number,
+.note-content .hljs-literal,
+.note-content .hljs-variable,
+.note-content .hljs-title {
+  color: var(--color-amber-700);
+}
+
+.note-content .hljs-comment,
+.note-content .hljs-meta {
+  color: var(--color-stone-500);
+  font-style: italic;
+}
+
+/* Mermaid: the diagram, with its source shown while editing or when it cannot draw. */
+.note-content .mermaid-block:not(.is-editing):not(.has-error) pre {
+  display: none;
+}
+
+.note-content .mermaid-diagram {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.note-content .mermaid-diagram:has(svg) {
+  padding: 0.75rem;
+}
+
+.note-content .mermaid-block.is-editing .mermaid-diagram:has(svg) {
+  margin-top: 0.5rem;
+  border: 1px solid var(--color-stone-200);
+}
+
+.note-content .mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.note-content .mermaid-error {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--color-red-700);
+}
+
 /* Toggle: a caret beside the title; the body indents under the title. */
 .note-content div[data-type='details'] {
   display: flex;
@@ -314,6 +373,38 @@ body {
 
   .drop-cursor {
     background: var(--color-indigo-400);
+  }
+
+  .note-content .hljs-keyword,
+  .note-content .hljs-built_in,
+  .note-content .hljs-selector-tag {
+    color: var(--color-indigo-300);
+  }
+
+  .note-content .hljs-string,
+  .note-content .hljs-attr,
+  .note-content .hljs-regexp {
+    color: var(--color-emerald-300);
+  }
+
+  .note-content .hljs-number,
+  .note-content .hljs-literal,
+  .note-content .hljs-variable,
+  .note-content .hljs-title {
+    color: var(--color-amber-300);
+  }
+
+  .note-content .hljs-comment,
+  .note-content .hljs-meta {
+    color: var(--color-stone-400);
+  }
+
+  .note-content .mermaid-block.is-editing .mermaid-diagram:has(svg) {
+    border-color: var(--color-stone-700);
+  }
+
+  .note-content .mermaid-error {
+    color: var(--color-red-300);
   }
 
   .note-content div[data-type='details'] > button {

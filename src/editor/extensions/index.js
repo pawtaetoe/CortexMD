@@ -1,6 +1,7 @@
 import StarterKit from '@tiptap/starter-kit'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Callout } from './callout.js'
+import { HighlightedCodeBlock } from './codeBlock.js'
 import { FileEmbed } from './fileEmbed.js'
 import { LineStartBlockMath, StrictInlineMath } from './math.js'
 import { CanonicalParagraph } from './paragraph.js'
@@ -15,9 +16,11 @@ export function createExtensions() {
     // The drop line takes its colour from `.drop-cursor` in styles.css.
     StarterKit.configure({
       paragraph: false,
+      codeBlock: false,
       dropcursor: { color: false, width: 2, class: 'drop-cursor' },
     }),
     CanonicalParagraph,
+    HighlightedCodeBlock,
     TaskList,
     TaskItem.configure({ nested: true }),
     CanonicalTable,

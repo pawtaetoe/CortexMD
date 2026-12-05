@@ -94,6 +94,13 @@ export const SLASH_ITEMS = [
     run: setBlock('codeBlock'),
   },
   {
+    id: 'mermaid',
+    title: 'Mermaid diagram',
+    hint: 'Flowchart or diagram from text',
+    keywords: ['diagram', 'chart', 'flowchart', 'graph'],
+    run: setBlock('codeBlock', { language: 'mermaid' }),
+  },
+  {
     id: 'table',
     title: 'Table',
     hint: '3 × 3 table with a header row',

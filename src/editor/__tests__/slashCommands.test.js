@@ -45,7 +45,8 @@ function offered(markdown) {
     : []
 }
 
-const ALL = ids(SLASH_ITEMS)
+// "Page" needs the page picker, which these editors leave out (see PagePicker.test.jsx).
+const ALL = ids(SLASH_ITEMS).filter((id) => id !== 'page')
 const LISTS = ['bulletList', 'orderedList', 'taskList']
 
 describe('where the menu opens', () => {

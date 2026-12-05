@@ -38,14 +38,36 @@ export function pagePickerItems(query, notes, currentPath) {
   ]
 }
 
-// Replaces the typed `[[query` or `@query` at `range` with a link to `path`, then a space.
-export function insertPageLink(editor, range, path) {
+// The note path a `[[target]]` or `[[target#heading]]` points at.
+export const targetPath = (target) => `${target.split('#')[0].trim()}.md`
+
+// What a link to `target` shows: the note's title, else the last part of its path.
+// - `titles`: note path to title.
+export function linkTitle(target, titles) {
+  const path = targetPath(target)
+  return titles.get(path) ?? path.slice(0, -'.md'.length).split('/').pop()
+}
+
+// Whether `paragraph` holds one wikilink and nothing else but spaces: a page link line,
+// shown as a page block (docs/03 §3).
+export function isPageLinkLine(paragraph) {
+  if (paragraph.type.name !== 'paragraph') return false
+  let links = 0
+  let other = false
+  paragraph.forEach((child) => {
+    if (child.type.name === 'wikilink') links += 1
+    else if (!child.isText || child.text.trim()) other = true
+  })
+  return links === 1 && !other
+}
+
+// Replaces the typed `[[query` or `@query` at `range` with a link to `path`, then a space
+// unless `trailingSpace` is false.
+export function insertPageLink(editor, range, path, { trailingSpace = true } = {}) {
+  const link = { type: 'wikilink', attrs: { target: linkTarget(path) } }
   return editor
     .chain()
     .focus()
-    .insertContentAt(range, [
-      { type: 'wikilink', attrs: { target: linkTarget(path) } },
-      { type: 'text', text: ' ' },
-    ])
+    .insertContentAt(range, trailingSpace ? [link, { type: 'text', text: ' ' }] : [link])
     .run()
 }

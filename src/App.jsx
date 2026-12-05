@@ -61,6 +61,10 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
   const noteIsOpen = open !== null
+  const titles = useMemo(
+    () => new Map(notes.items.map((item) => [item.path, item.title])),
+    [notes.items],
+  )
   const commands = useMemo(
     () => [...(noteIsOpen ? [HISTORY_COMMAND] : []), NEW_PAGE_COMMAND],
     [noteIsOpen],
@@ -140,6 +144,7 @@ export function App() {
               onOpen={openNote}
               onTitleSaved={loadNotes}
               onNoteCreated={loadNotes}
+              titles={titles}
             />
           </div>
         ) : (

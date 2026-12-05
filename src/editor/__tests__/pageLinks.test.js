@@ -3,7 +3,15 @@ import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
-import { insertPageLink, linkAllowedAt, linkTarget, pagePickerItems } from '../pageLinks.js'
+import {
+  insertPageLink,
+  isPageLinkLine,
+  linkAllowedAt,
+  linkTarget,
+  linkTitle,
+  pagePickerItems,
+  targetPath,
+} from '../pageLinks.js'
 
 const codec = new MarkdownCodec()
 let editor
@@ -68,5 +76,42 @@ describe('insertPageLink', () => {
     editor = new Editor({ extensions: createExtensions(), content: codec.parse('See [[syn\n') })
     insertPageLink(editor, { from: 5, to: 10 }, 'projects/sync.md')
     expect(markdown()).toBe('See [[projects/sync]] \n')
+  })
+
+  it('can leave out the space, for a link on its own line', () => {
+    editor = new Editor({ extensions: createExtensions(), content: codec.parse('x\n') })
+    insertPageLink(editor, { from: 1, to: 2 }, 'sync.md', { trailingSpace: false })
+    expect(markdown()).toBe('[[sync]]\n')
+  })
+})
+
+describe('targetPath and linkTitle', () => {
+  const titles = new Map([['cortex/sync.md', 'Sync design']])
+
+  it('finds the note a target points at, ignoring a heading', () => {
+    expect(targetPath('cortex/sync#Merge')).toBe('cortex/sync.md')
+  })
+
+  it("shows the note's title, else the last part of the path", () => {
+    expect(linkTitle('cortex/sync#Merge', titles)).toBe('Sync design')
+    expect(linkTitle('cortex/later', titles)).toBe('later')
+  })
+})
+
+describe('isPageLinkLine', () => {
+  const firstBlock = (markdownText) =>
+    new Editor({ extensions: createExtensions(), content: codec.parse(markdownText) }).state.doc
+      .firstChild
+
+  it('is a paragraph with one link and at most spaces around it', () => {
+    expect(isPageLinkLine(firstBlock('[[a]]\n'))).toBe(true)
+    expect(isPageLinkLine(firstBlock('[[a]] \n'))).toBe(true)
+  })
+
+  it('is not a link inside text, two links, a heading or a line without links', () => {
+    expect(isPageLinkLine(firstBlock('See [[a]]\n'))).toBe(false)
+    expect(isPageLinkLine(firstBlock('[[a]] [[b]]\n'))).toBe(false)
+    expect(isPageLinkLine(firstBlock('# [[a]]\n'))).toBe(false)
+    expect(isPageLinkLine(firstBlock('Plain\n'))).toBe(false)
   })
 })

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createExtensions } from '../../editor/extensions/index.js'
 import { PagePicker } from '../../editor/extensions/pagePicker.js'
 import { MarkdownCodec } from '../../editor/markdownCodec.js'
+import { SLASH_ITEMS, availableSlashItems, runSlashItem } from '../../editor/slashCommands.js'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // jsdom has no layout: every text range sits at the top left, one line high.
@@ -112,6 +113,28 @@ describe('PagePicker', () => {
     type('[[x')
     await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(failure))
     expect(options()).toHaveLength(0)
+  })
+
+  it('makes a page from the slash menu, links it on its own line and opens it', async () => {
+    const createPage = vi.fn(async () => ({ path: 'current/untitled.md' }))
+    const openPage = vi.fn()
+    await mount({ currentPath: 'current.md', createPage, openPage })
+    act(() => editor.commands.setContent(codec.parse('/page\n')))
+    const page = SLASH_ITEMS.find((item) => item.id === 'page')
+    expect(availableSlashItems(editor)).toContain(page)
+    act(() => runSlashItem(editor, { from: 1, to: 6 }, page))
+    await vi.waitFor(() => expect(markdown()).toBe('[[current/untitled]]\n'))
+    expect(createPage).toHaveBeenCalledWith('')
+    expect(openPage).toHaveBeenCalledWith('current/untitled.md')
+  })
+
+  it('opens the picker from the slash menu’s Link to page', async () => {
+    await mount({ findNotes: async () => [note('sync.md', 'Sync')] })
+    const linkPage = SLASH_ITEMS.find((item) => item.id === 'linkPage')
+    act(() => runSlashItem(editor, { from: 5, to: 5 }, linkPage))
+    await vi.waitFor(() => expect(options()).toHaveLength(1))
+    enter()
+    expect(markdown()).toBe('See [[sync]] \n')
   })
 
   it('stays closed after a word, so an email address is not a mention', async () => {

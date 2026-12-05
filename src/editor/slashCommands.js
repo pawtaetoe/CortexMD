@@ -110,6 +110,26 @@ export const SLASH_ITEMS = [
     run: setBlock('codeBlock', { language: 'mermaid' }),
   },
   {
+    id: 'page',
+    title: 'Page',
+    hint: 'New page inside this one',
+    keywords: ['subpage', 'sub-page', 'new', 'child'],
+    // Offered only where the page picker, which creates pages, is set up.
+    run: (chain) =>
+      chain.command(
+        ({ editor, commands }) =>
+          'createSubPageLink' in editor.commands && commands.createSubPageLink(),
+      ),
+  },
+  {
+    id: 'linkPage',
+    title: 'Link to page',
+    hint: 'Link an existing page',
+    keywords: ['wikilink', 'mention', 'reference'],
+    // Typing `[[` opens the page picker.
+    run: (chain) => chain.insertContent('[['),
+  },
+  {
     id: 'table',
     title: 'Table',
     hint: '3 × 3 table with a header row',

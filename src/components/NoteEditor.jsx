@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { MathEditing } from '../editor/extensions/math.js'
+import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
@@ -45,6 +46,7 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `focus` ('title' | 'body', optional): puts the cursor there when the note opens.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page.
+// - `titles`: every note's path to its title, for page links.
 export function NoteEditor({
   path,
   title,
@@ -55,6 +57,7 @@ export function NoteEditor({
   onOpen,
   onTitleSaved,
   onNoteCreated,
+  titles,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -80,7 +83,13 @@ export function NoteEditor({
           onNoteCreated()
           return page
         },
+        // A page made from the slash menu opens to be named.
+        openPage: (pagePath) => onOpen({ path: pagePath, title: 'Untitled' }, 'title'),
         onError: (error) => setStatus({ kind: 'actionFailed', error }),
+      }),
+      PageLinks.configure({
+        titles,
+        onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
       }),
     ],
     content: codec.parse(initialNote.body),
@@ -89,6 +98,11 @@ export function NoteEditor({
       attributes: { class: 'note-content', 'aria-label': `${title}, note body` },
     },
   })
+
+  // Renamed, created or deleted pages update the links that show them.
+  useEffect(() => {
+    if (editor) setPageTitles(editor, titles)
+  }, [editor, titles])
 
   useEffect(() => {
     if (!editor) return undefined

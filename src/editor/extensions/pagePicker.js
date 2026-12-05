@@ -17,6 +17,7 @@ const TRIGGERS = [
 // - `currentPath`: the open note's path.
 // - `findNotes(query)`: resolves to `{ path, title }` notes; recent ones for an empty query.
 // - `createPage(title)`: resolves to the new note's `{ path }`.
+// - `openPage(path)`: opens a page made by the `createSubPageLink` command.
 // - `onError(error)`: a search or create that failed.
 export const PagePicker = Extension.create({
   name: 'pagePicker',
@@ -26,7 +27,29 @@ export const PagePicker = Extension.create({
       currentPath: null,
       findNotes: async () => [],
       createPage: async () => null,
+      openPage: () => {},
       onError: () => {},
+    }
+  },
+
+  addCommands() {
+    const { createPage, openPage, onError } = this.options
+    return {
+      // A new untitled sub-page, linked on its own line at the caret, then opened (the
+      // slash menu's "Page"). Creating takes a moment, so the link goes in afterwards.
+      createSubPageLink:
+        () =>
+        ({ editor, dispatch }) => {
+          if (!dispatch) return true
+          createPage('')
+            .then((page) => {
+              const { from, to } = editor.state.selection
+              insertPageLink(editor, { from, to }, page.path, { trailingSpace: false })
+              openPage(page.path)
+            })
+            .catch(onError)
+          return true
+        },
     }
   },
 

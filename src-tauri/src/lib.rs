@@ -1,0 +1,72 @@
+mod commands;
+mod vault_service;
+
+use std::error::Error;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use tauri::Manager;
+use vault_core::Vault;
+
+use crate::vault_service::VaultService;
+
+const VAULT_FOLDER: &str = "CortexMD";
+const DEVICE_ID_FILE: &str = "device-id";
+
+pub struct AppState {
+    vault: VaultService,
+    // Names this device's conflict copies (docs/03 §2).
+    device_id: String,
+}
+
+// Desktop vault location: `<home>/CortexMD` (docs/03 §5).
+fn open_vault(home: &Path) -> Result<Vault, Box<dyn Error>> {
+    let root = home.join(VAULT_FOLDER);
+    fs::create_dir_all(&root)?;
+    Ok(Vault::open(&root)?)
+}
+
+// A random id made on first launch and kept in the app's data folder.
+fn device_id(data_dir: &Path) -> io::Result<String> {
+    let file = data_dir.join(DEVICE_ID_FILE);
+    match fs::read_to_string(&file) {
+        Ok(id) if !id.trim().is_empty() => Ok(id.trim().to_owned()),
+        Ok(_) => write_device_id(data_dir, &file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => write_device_id(data_dir, &file),
+        Err(error) => Err(error),
+    }
+}
+
+fn write_device_id(data_dir: &Path, file: &Path) -> io::Result<String> {
+    // Eight hex chars keep conflict-copy names short.
+    let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
+    fs::create_dir_all(data_dir)?;
+    fs::write(file, &id)?;
+    Ok(id)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let paths = app.path();
+            let vault = open_vault(&paths.home_dir()?)?;
+            let device_id = device_id(&paths.app_data_dir()?)?;
+            app.manage(AppState {
+                vault: VaultService::start(vault)?,
+                device_id,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::note_folders,
+            commands::list_notes,
+            commands::read_note,
+            commands::save_note,
+            commands::search_notes,
+            commands::create_note,
+        ])
+        .run(tauri::generate_context!())
+        .expect("CortexMD failed to start");
+}

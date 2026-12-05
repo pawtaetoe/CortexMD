@@ -3,3 +3,6 @@ dist/
 target/
 .cortex/
 *.log
+# Built by `yarn sidecar` and `tauri build`.
+src-tauri/binaries/
+src-tauri/gen/

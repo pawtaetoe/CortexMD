@@ -28,7 +28,8 @@ const MAX_SLUG_SUFFIX: usize = 100;
 const CONFLICT_TAG_LEN: usize = 8;
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
-const TYPE_FOLDERS: &[(&str, &str)] = &[
+// Each note type and the top-level folder its notes live in (docs/01 §1).
+pub const TYPE_FOLDERS: &[(&str, &str)] = &[
     ("project", "projects"),
     ("essay", "essays"),
     ("meeting", "meetings"),
@@ -129,6 +130,11 @@ impl Vault {
 
     pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
         self.indexer.backlinks(path)
+    }
+
+    // Every note as (path, title), by path; attachments excluded.
+    pub fn notes(&self) -> Result<Vec<(String, String)>> {
+        self.indexer.notes()
     }
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
@@ -1436,6 +1442,25 @@ mod tests {
         fs::remove_file(folder.join("0123456789ab.pdf")).unwrap();
         let vault = open(dir.path());
         assert!(hit_titles(&vault, "dropped").is_empty());
+    }
+
+    #[test]
+    fn notes_lists_titles_by_path_without_attachments() {
+        let (_dir, mut vault) = setup();
+        assert!(vault.notes().unwrap().is_empty());
+
+        let rev = put(&mut vault, "projects/b.md", "Text\n", "hybrid");
+        put(&mut vault, "inbox/a.md", "Text\n", "hybrid");
+        vault
+            .import_attachment(&note("projects/b.md"), &rev, (PDF, None), None, &human())
+            .unwrap();
+        vault.flush_attachment_index();
+
+        let titles = vec![
+            ("inbox/a.md".to_owned(), "T".to_owned()),
+            ("projects/b.md".to_owned(), "T".to_owned()),
+        ];
+        assert_eq!(vault.notes().unwrap(), titles);
     }
 
     fn title_of(vault: &Vault, query: &str) -> String {

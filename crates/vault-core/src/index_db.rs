@@ -230,6 +230,15 @@ impl IndexDb {
             .optional()?)
     }
 
+    // Every indexed note as (path, title), by path.
+    pub fn notes(&self) -> Result<Vec<(String, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path, title FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // Attachment paths the indexed note `path` embeds.
     pub fn embeds_of(&self, path: &str) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare(

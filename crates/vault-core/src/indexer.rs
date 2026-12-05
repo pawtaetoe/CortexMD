@@ -106,6 +106,10 @@ impl Indexer {
         self.db.backlinks(path)
     }
 
+    pub fn notes(&self) -> Result<Vec<(String, String)>> {
+        self.db.notes()
+    }
+
     // Returns false when the file no longer exists.
     fn index(&mut self, path: &VaultPath, file: &Path) -> Result<bool> {
         let bytes = match fs::read(file) {

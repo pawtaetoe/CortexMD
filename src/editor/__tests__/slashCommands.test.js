@@ -46,7 +46,8 @@ function offered(markdown) {
 }
 
 // "Page" needs the page picker, which these editors leave out (see PagePicker.test.jsx).
-const ALL = ids(SLASH_ITEMS).filter((id) => id !== 'page')
+// Page and File need the page picker and file import, not set up here.
+const ALL = ids(SLASH_ITEMS).filter((id) => id !== 'page' && id !== 'file')
 const LISTS = ['bulletList', 'orderedList', 'taskList']
 
 describe('where the menu opens', () => {

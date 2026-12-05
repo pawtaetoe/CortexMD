@@ -130,6 +130,17 @@ export const SLASH_ITEMS = [
     run: (chain) => chain.insertContent('[['),
   },
   {
+    id: 'file',
+    title: 'File',
+    hint: 'Image, PDF or any file from your computer',
+    keywords: ['image', 'picture', 'photo', 'pdf', 'attachment', 'upload', 'embed'],
+    // Offered only where file import is set up.
+    run: (chain) =>
+      chain.command(
+        ({ editor, commands }) => 'chooseFiles' in editor.commands && commands.chooseFiles(),
+      ),
+  },
+  {
     id: 'table',
     title: 'Table',
     hint: '3 × 3 table with a header row',

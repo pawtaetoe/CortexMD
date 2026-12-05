@@ -7,6 +7,14 @@
 // - A clean merge is shown only if nothing changed meanwhile; otherwise the old base is
 //   kept, so the next save merges against disk again instead of dropping the other change.
 // - A conflict or deletion keeps the edits in a copy, and the editor shows the file as it is.
+
+// Why `exclusive` did not run: the note's edits are not saved.
+export const UNSAVED_EDITS = {
+  code: 'UNSAVED_EDITS',
+  message:
+    'Your latest changes couldn’t be saved, so the file wasn’t added. Try again once they save.',
+}
+
 export class NoteSaver {
   #base
   #frontmatter
@@ -65,6 +73,45 @@ export class NoteSaver {
     this.#edits.clear()
     this.#unsavedKeys.clear()
     this.#applyNote(note)
+  }
+
+  // Runs `write(base)`, a write of its own to the note, with saves held meanwhile:
+  // - Edits waiting are saved first; it rejects with UNSAVED_EDITS if they cannot be.
+  // - `write` starts while the editor shows exactly `base`, and resolves to the note it wrote.
+  // - Edits made while it runs save afterwards, over that note.
+  async exclusive(write) {
+    clearTimeout(this.#timer)
+    while (this.#inFlight) await this.#inFlight
+    if (this.#closed) throw UNSAVED_EDITS
+    const run = this.#writeAlone(write)
+    // Flushes wait for it to settle; only the caller sees its failure.
+    this.#inFlight = run.then(
+      () => {},
+      () => {},
+    )
+    try {
+      return await run
+    } finally {
+      this.#inFlight = null
+      if (this.#queued || this.#dirty()) {
+        this.#queued = false
+        this.schedule()
+      }
+    }
+  }
+
+  async #writeAlone(write) {
+    if (this.#dirty()) {
+      this.#report({ kind: 'saving' })
+      await this.#run()
+    }
+    if (this.#closed || this.#dirty()) throw UNSAVED_EDITS
+    const note = await write(this.#base)
+    this.#base = note
+    this.#frontmatter = note.frontmatter
+    this.#properties = note.properties
+    this.#report({ kind: 'saved', merged: false, keys: [] })
+    return note
   }
 
   // Sets (`value`) or removes (`null`) a frontmatter key on the next save.

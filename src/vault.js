@@ -50,6 +50,16 @@ export async function describeAttachment(src) {
   return { url: convertFileSrc(path), size }
 }
 
+// Stores `bytes` and embeds the file in the note at `path`, still at `rev`, before body line
+// `at` (`null` appends). `name` is the original file name, `null` for a pasted image.
+// Resolves to `{ src, name, note }`; rejects with STALE_REV if the note moved on.
+export const importAttachment = (path, rev, bytes, name, at) =>
+  invoke('import_attachment', bytes, {
+    headers: {
+      'x-cortex-import': encodeURIComponent(JSON.stringify({ path, rev, at, name })),
+    },
+  })
+
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 

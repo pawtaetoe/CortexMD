@@ -50,7 +50,8 @@ pub struct NoteEntry {
 }
 
 // A note split for the editor; joining the three parts gives the file back (docs/03 §3).
-// `properties` is the parsed frontmatter, or `null` when it is not a YAML mapping.
+// - `properties`: the parsed frontmatter, or `null` when it is not a YAML mapping.
+// - `rev`: the file's hash, for writes that must start from this exact version.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct NoteParts {
     frontmatter: String,
@@ -58,10 +59,13 @@ pub struct NoteParts {
     review: String,
     #[serde(default, skip_deserializing)]
     properties: Option<JsonValue>,
+    #[serde(default, skip_deserializing)]
+    rev: String,
 }
 
 impl NoteParts {
     fn from_bytes(path: &VaultPath, bytes: Vec<u8>) -> CommandResult<Self> {
+        let rev = RevHash::of(&bytes).as_str().to_owned();
         let text = String::from_utf8(bytes).map_err(|_| CommandError {
             code: "NOT_TEXT",
             message: format!(
@@ -80,6 +84,7 @@ impl NoteParts {
             } else {
                 properties(frontmatter)
             },
+            rev,
         })
     }
 
@@ -479,6 +484,87 @@ pub async fn attachment_info(
     })
 }
 
+// Header naming where `import_attachment` puts the file: percent-encoded `ImportTarget` JSON.
+const IMPORT_HEADER: &str = "x-cortex-import";
+
+// - `rev`: the note version the editor shows; the import fails with STALE_REV otherwise.
+// - `at`: body line to insert before; `None` appends.
+// - `name`: original file name; `None` for a pasted image.
+#[derive(Debug, Deserialize)]
+struct ImportTarget {
+    path: String,
+    rev: String,
+    at: Option<usize>,
+    name: Option<String>,
+}
+
+// The stored file as its embed shows it, and the note now holding the embed.
+#[derive(Debug, Serialize)]
+pub struct ImportedFile {
+    src: String,
+    name: Option<String>,
+    note: NoteParts,
+}
+
+fn bad_import(message: &str) -> CommandError {
+    CommandError {
+        code: "PATH_INVALID",
+        message: message.to_owned(),
+    }
+}
+
+fn import_target(headers: &tauri::http::HeaderMap) -> CommandResult<ImportTarget> {
+    let header = headers
+        .get(IMPORT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| bad_import("The import is missing its note."))?;
+    let json = percent_encoding::percent_decode_str(header)
+        .decode_utf8()
+        .map_err(|_| bad_import("The import’s note is not valid text."))?;
+    serde_json::from_str(&json).map_err(|_| bad_import("The import’s note is not valid."))
+}
+
+// Stores the request body as an attachment and embeds it in the note, in one commit
+// (docs/01 §3). The bytes come raw, not as JSON, as files run up to 100 MB.
+#[tauri::command]
+pub async fn import_attachment(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> CommandResult<ImportedFile> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad_import("The import has no file."));
+    };
+    let target = import_target(request.headers())?;
+    let path = note_path(&target.path)?;
+    let expected = version_hash(&target.rev)?;
+    let bytes = bytes.clone();
+    let name = target.name.clone();
+    let (stored, note) = state
+        .vault
+        .run(move |vault| -> CommandResult<_> {
+            let imported = vault.import_attachment(
+                &path,
+                &expected,
+                (&bytes, name.as_deref()),
+                target.at,
+                &human(),
+            )?;
+            let note = NoteParts::from_bytes(&path, vault.read(&path)?.0)?;
+            Ok((imported.path, note))
+        })
+        .await??;
+    Ok(ImportedFile {
+        src: stored
+            .as_str()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        name: target.name,
+        note,
+    })
+}
+
 // Hands an embedded file to the system's default app, only on the user's click (docs/03 §4).
 #[tauri::command]
 pub async fn open_attachment(state: State<'_, AppState>, src: String) -> CommandResult<()> {
@@ -526,6 +612,23 @@ mod tests {
         ] {
             assert_eq!(parts(text).properties, None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_import_header_names_the_note_and_spot() {
+        let mut headers = tauri::http::HeaderMap::new();
+        let json = r#"{"path":"projects/a.md","rev":"abc","at":3,"name":"Q3 Report.pdf"}"#;
+        let encoded =
+            percent_encoding::utf8_percent_encode(json, percent_encoding::NON_ALPHANUMERIC);
+        headers.insert(IMPORT_HEADER, encoded.to_string().parse().unwrap());
+        let target = import_target(&headers).unwrap();
+        assert_eq!(target.path, "projects/a.md");
+        assert_eq!(target.at, Some(3));
+        assert_eq!(target.name.as_deref(), Some("Q3 Report.pdf"));
+
+        assert!(import_target(&tauri::http::HeaderMap::new()).is_err());
+        headers.insert(IMPORT_HEADER, "%7Bnot-json".parse().unwrap());
+        assert!(import_target(&headers).is_err());
     }
 
     #[test]

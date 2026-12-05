@@ -79,6 +79,7 @@ pub fn run() {
             commands::compare_version,
             commands::restore_version,
             commands::attachment_info,
+            commands::import_attachment,
             commands::open_attachment,
         ])
         .run(tauri::generate_context!())

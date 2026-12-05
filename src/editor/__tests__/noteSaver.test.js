@@ -355,3 +355,57 @@ describe('NoteSaver restores', () => {
     expect(calls).toEqual([])
   })
 })
+
+describe('NoteSaver exclusive writes', () => {
+  it('saves waiting edits first, then starts the write from what was saved', async () => {
+    const { editor, calls, saver } = setup('A\n', [saved('AB\n')])
+    editor.body = 'AB\n'
+    let seen
+    await saver.exclusive(async (base) => {
+      seen = base.body
+      editor.body = 'AB\nEmbed\n'
+      return parts('AB\nEmbed\n')
+    })
+    expect(calls.map((call) => call.body)).toEqual(['AB\n'])
+    expect(seen).toBe('AB\n')
+    expect(saver.base.body).toBe('AB\nEmbed\n')
+    expect(saver.hasUnsaved).toBe(false)
+  })
+
+  it('holds saves while writing, then saves edits made meanwhile over the new note', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, saver } = setup('A\n', [saved('AB\nEmbed\n')])
+    let finish
+    const writing = saver.exclusive(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    editor.body = 'AB\n'
+    saver.schedule()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toEqual([])
+    editor.body = 'AB\nEmbed\n'
+    finish(parts('A\nEmbed\n'))
+    await writing
+    await vi.advanceTimersByTimeAsync(800)
+    expect(calls).toEqual([{ base: 'A\nEmbed\n', frontmatter: FRONTMATTER, body: 'AB\nEmbed\n' }])
+  })
+
+  it('refuses to write over edits that could not be saved', async () => {
+    const { editor, saver } = setup('A\n', [new Error('disk full')])
+    editor.body = 'AB\n'
+    const write = vi.fn()
+    await expect(saver.exclusive(write)).rejects.toMatchObject({ code: 'UNSAVED_EDITS' })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('lets a failed write leave later saves working', async () => {
+    const { editor, calls, saver } = setup('A\n', [saved('AB\n')])
+    await expect(saver.exclusive(async () => Promise.reject(new Error('no')))).rejects.toThrow()
+    editor.body = 'AB\n'
+    await saver.flush()
+    expect(calls.map((call) => call.body)).toEqual(['AB\n'])
+  })
+})

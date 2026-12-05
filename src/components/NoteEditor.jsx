@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
+import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -14,6 +15,7 @@ import {
   createSubPage,
   describeAttachment,
   errorMessage,
+  importAttachment,
   listNotes,
   noteHistory,
   openAttachment,
@@ -90,6 +92,10 @@ export function NoteEditor({
         openPage: (pagePath) => onOpen({ path: pagePath, title: 'Untitled' }, 'title'),
         onError: (error) => setStatus({ kind: 'actionFailed', error }),
       }),
+      FileImport.configure({
+        serialize: (doc) => codec.serialize(doc),
+        onError: (error) => setStatus({ kind: 'actionFailed', error }),
+      }),
       EmbedView.configure({
         describe: describeAttachment,
         open: (src) =>
@@ -139,8 +145,17 @@ export function NoteEditor({
     // The saver lives as long as this editor; state only feeds the property bar and retry.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSaver(noteSaver)
+    // A file lands in one vault commit with its embed, with saves held meanwhile.
+    setFileImporter(editor, (bytes, name, spot) =>
+      noteSaver.exclusive(async (base) => {
+        const imported = await importAttachment(path, base.rev, bytes, name, spot.line())
+        spot.insert(imported)
+        return imported.note
+      }),
+    )
     return () => {
       editor.off('update', onUpdate)
+      setFileImporter(editor, null)
       // Leaving the note saves what was typed in the last pause.
       noteSaver.flush()
     }

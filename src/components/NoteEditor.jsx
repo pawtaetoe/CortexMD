@@ -2,6 +2,7 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
+import { MathEditing } from '../editor/extensions/math.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
@@ -16,6 +17,7 @@ import {
 } from '../vault.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
+import { MathEditor } from './MathEditor.jsx'
 import { PropertyBar } from './PropertyBar.jsx'
 
 // Pause after the last keystroke before saving.
@@ -58,7 +60,7 @@ export function NoteEditor({
   }, [focus])
 
   const editor = useEditor({
-    extensions: [...createExtensions(), SlashMenu, BlockKeys],
+    extensions: [...createExtensions(), SlashMenu, BlockKeys, MathEditing],
     content: codec.parse(initialNote.body),
     autofocus: focus === 'body' ? 'start' : false,
     editorProps: {
@@ -161,6 +163,7 @@ export function NoteEditor({
       <BlockHandle editor={editor} codec={codec}>
         <EditorContent editor={editor} />
       </BlockHandle>
+      <MathEditor editor={editor} />
       {historyOpen && saver && (
         <HistoryPanel
           title={

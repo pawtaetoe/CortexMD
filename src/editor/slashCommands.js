@@ -94,6 +94,15 @@ export const SLASH_ITEMS = [
     run: setBlock('codeBlock'),
   },
   {
+    id: 'math',
+    title: 'Math equation',
+    hint: 'LaTeX equation on its own line',
+    keywords: ['latex', 'katex', 'formula', 'equation', 'tex'],
+    // An equation inside a list item does not survive the Markdown round trip.
+    inList: false,
+    run: (chain) => chain.setMathBlock(),
+  },
+  {
     id: 'mermaid',
     title: 'Mermaid diagram',
     hint: 'Flowchart or diagram from text',

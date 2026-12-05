@@ -271,6 +271,27 @@ body {
   color: var(--color-red-700);
 }
 
+/* Equations: clickable to edit, with a placeholder while empty. */
+.note-content .tiptap-mathematics-render {
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.note-content .tiptap-mathematics-render:hover,
+.note-content .ProseMirror-selectednode.tiptap-mathematics-render {
+  background: var(--color-stone-100);
+}
+
+.note-content [data-type='block-math'] {
+  padding: 0.25rem 0;
+}
+
+.note-content .tiptap-mathematics-render[data-latex='']::before {
+  content: 'Empty equation';
+  color: var(--color-stone-400);
+}
+
 /* Toggle: a caret beside the title; the body indents under the title. */
 .note-content div[data-type='details'] {
   display: flex;
@@ -397,6 +418,15 @@ body {
   .note-content .hljs-comment,
   .note-content .hljs-meta {
     color: var(--color-stone-400);
+  }
+
+  .note-content .tiptap-mathematics-render:hover,
+  .note-content .ProseMirror-selectednode.tiptap-mathematics-render {
+    background: var(--color-stone-800);
+  }
+
+  .note-content .tiptap-mathematics-render[data-latex='']::before {
+    color: var(--color-stone-500);
   }
 
   .note-content .mermaid-block.is-editing .mermaid-diagram:has(svg) {

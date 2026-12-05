@@ -1,6 +1,7 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import { useEffect, useState } from 'react'
 import { createExtensions } from '../editor/extensions/index.js'
+import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
 import { errorMessage, saveNote, setProperties } from '../vault.js'
@@ -23,7 +24,7 @@ export function NoteEditor({ path, title, initialNote, onOpen, onTitleSaved }) {
   const [properties, setLocalProperties] = useState(initialNote.properties)
 
   const editor = useEditor({
-    extensions: createExtensions(),
+    extensions: [...createExtensions(), SlashMenu],
     content: codec.parse(initialNote.body),
     editorProps: {
       attributes: { class: 'note-content', 'aria-label': `${title}, note body` },

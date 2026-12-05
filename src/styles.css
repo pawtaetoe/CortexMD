@@ -35,8 +35,27 @@ body {
   animation: view-enter 200ms ease-out;
 }
 
+/* Menus grow from where they were opened; the positioned layer sets --menu-origin. */
+@keyframes menu-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.menu-enter {
+  transform-origin: var(--menu-origin, top left);
+  animation: menu-enter 140ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   @keyframes view-enter {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes menu-enter {
     from {
       opacity: 0;
     }

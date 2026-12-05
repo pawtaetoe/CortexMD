@@ -811,6 +811,11 @@
     "@tiptap/extensions" "3.35.1"
     "@tiptap/pm" "3.35.1"
 
+"@tiptap/suggestion@3.35.1":
+  version "3.35.1"
+  resolved "https://registry.yarnpkg.com/@tiptap/suggestion/-/suggestion-3.35.1.tgz#3dad973b9d6ad6663de8a0e220d3194b4e089a74"
+  integrity sha512-qxA3GmJrDVSUqnI71tG//cgMqsA6pniVlQp/ISg1PRnm+V8cVk+P38WneD3QBn+SML2vlkzqsjLJvx+vjSEPWQ==
+
 "@tybys/wasm-util@^0.10.3":
   version "0.10.5"
   resolved "https://registry.yarnpkg.com/@tybys/wasm-util/-/wasm-util-0.10.5.tgz#b3404a492dfbd65ba1c41c6f0a21f5e2d19b9053"

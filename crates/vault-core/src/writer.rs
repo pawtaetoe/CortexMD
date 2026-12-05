@@ -400,7 +400,7 @@ fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 // Notes are stored as UTF-8 with LF line endings and no BOM.
-fn normalize_text(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn normalize_text(bytes: &[u8]) -> Vec<u8> {
     let bytes = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
     let mut normalized = Vec::with_capacity(bytes.len());
     let mut iter = bytes.iter().peekable();

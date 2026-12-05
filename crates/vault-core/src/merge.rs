@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::iter::Peekable;
 use std::vec::IntoIter;
@@ -30,6 +31,7 @@ type Edits<'a> = Peekable<IntoIter<Edit<'a>>>;
 // Line three-way merge for sync and editor saves (docs/02 §4):
 // - `current`: version stored on disk or server; its insertions go first.
 // - `incoming`: version being saved or pushed.
+// - Texts must use LF line endings; a missing final newline is added.
 pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
     if current == incoming || incoming == base {
         return Merge::Clean(current.to_owned());
@@ -38,9 +40,11 @@ pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
         return Merge::Clean(incoming.to_owned());
     }
 
+    // An unterminated last line would read as changed once a side appends.
+    let (base, current, incoming) = (terminated(base), terminated(current), terminated(incoming));
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
-    let mut ours = edits(base, current).into_iter().peekable();
-    let mut theirs = edits(base, incoming).into_iter().peekable();
+    let mut ours = edits(&base, &current).into_iter().peekable();
+    let mut theirs = edits(&base, &incoming).into_iter().peekable();
     let mut out = String::with_capacity(current.len().max(incoming.len()));
     let mut at = 0;
 
@@ -70,28 +74,36 @@ pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
             }
         }
 
-        push_lines(&mut out, &base_lines[at..lo]);
+        out.extend(base_lines[at..lo].iter().copied());
         let current_span = render(&base_lines, lo, hi, &group_current);
         let incoming_span = render(&base_lines, lo, hi, &group_incoming);
         if group_incoming.is_empty() || current_span == incoming_span {
-            push_lines(&mut out, &current_span);
+            out.extend(current_span);
         } else if group_current.is_empty() {
-            push_lines(&mut out, &incoming_span);
+            out.extend(incoming_span);
         } else if group_current
             .iter()
             .chain(&group_incoming)
             .all(Edit::is_insertion)
         {
             // Concurrent insertions at one spot keep both, current first.
-            push_lines(&mut out, &current_span);
-            push_lines(&mut out, &incoming_span);
+            out.extend(current_span);
+            out.extend(incoming_span);
         } else {
             return Merge::Conflict;
         }
         at = hi;
     }
-    push_lines(&mut out, &base_lines[at..]);
+    out.extend(base_lines[at..].iter().copied());
     Merge::Clean(out)
+}
+
+fn terminated(text: &str) -> Cow<'_, str> {
+    if text.is_empty() || text.ends_with('\n') {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("{text}\n"))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -124,9 +136,9 @@ fn next_edit<'a>(ours: &mut Edits<'a>, theirs: &mut Edits<'a>) -> Option<Next<'a
     Some(Next { side, edit })
 }
 
-// Touching edits don't overlap, except two insertions at one line.
+// Edits that share or touch a base line overlap, as in diffy's merge.
 fn overlaps(lo: usize, hi: usize, edit: &Edit) -> bool {
-    (lo < edit.end && edit.start < hi) || (lo == hi && edit.is_insertion() && lo == edit.start)
+    lo <= edit.end && edit.start <= hi
 }
 
 // One side's text for base lines `lo..hi`.
@@ -140,16 +152,6 @@ fn render<'a>(base: &[&'a str], lo: usize, hi: usize, group: &[Edit<'a>]) -> Vec
     }
     lines.extend_from_slice(&base[at..hi]);
     lines
-}
-
-// Appends lines, adding a missing newline so lines never fuse.
-fn push_lines(out: &mut String, lines: &[&str]) {
-    for line in lines {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(line);
-    }
 }
 
 // The edits turning `base` into `side`, in base order.
@@ -221,13 +223,29 @@ mod tests {
     }
 
     #[test]
-    fn edits_on_adjacent_lines_merge() {
-        assert_eq!(clean("a\nb\n", "A\nb\n", "a\nB\n"), "A\nB\n");
+    fn edits_on_adjacent_lines_conflict() {
+        assert_eq!(merge("a\nb\n", "A\nb\n", "a\nB\n"), Merge::Conflict);
     }
 
     #[test]
-    fn same_change_on_both_sides_is_taken_once() {
+    fn same_whole_text_on_both_sides_is_taken_once() {
         assert_eq!(clean("a\nb\n", "a\nX\n", "a\nX\n"), "a\nX\n");
+    }
+
+    #[test]
+    fn same_change_amid_other_edits_is_taken_once() {
+        assert_eq!(
+            clean("a\nb\nc\nd\ne\n", "A\nb\nX\nd\ne\n", "a\nb\nX\nd\nE\n"),
+            "A\nb\nX\nd\nE\n",
+        );
+    }
+
+    #[test]
+    fn same_insertion_amid_other_edits_is_taken_once() {
+        assert_eq!(
+            clean("a\nb\nc\n", "A\nb\nc\nnew\n", "a\nb\nc\nnew\n"),
+            "A\nb\nc\nnew\n",
+        );
     }
 
     #[test]
@@ -242,15 +260,42 @@ mod tests {
     }
 
     #[test]
-    fn insertion_before_a_changed_line_merges() {
-        assert_eq!(clean("a\nb\n", "a\nnew\nb\n", "a\nB\n"), "a\nnew\nB\n");
+    fn concurrent_appends_without_final_newline_keep_both() {
+        let base = "# Inbox\n- one";
+        let current = "# Inbox\n- one\n- server\n";
+        let incoming = "# Inbox\n- one\n- device\n";
+        assert_eq!(
+            clean(base, current, incoming),
+            "# Inbox\n- one\n- server\n- device\n",
+        );
     }
 
     #[test]
-    fn insertion_after_a_changed_line_merges() {
+    fn insertion_before_a_changed_line_conflicts() {
+        assert_eq!(merge("a\nb\n", "a\nnew\nb\n", "a\nB\n"), Merge::Conflict);
+    }
+
+    #[test]
+    fn insertion_after_a_changed_line_conflicts() {
         assert_eq!(
-            clean("a\nb\nc\n", "a\nB\nc\n", "a\nb\nnew\nc\n"),
-            "a\nB\nnew\nc\n"
+            merge("a\nb\nc\n", "a\nB\nc\n", "a\nb\nnew\nc\n"),
+            Merge::Conflict,
+        );
+    }
+
+    #[test]
+    fn insertion_under_a_deleted_line_conflicts() {
+        assert_eq!(
+            merge("a\nb\nc\n", "a\nc\n", "a\nb\nnew\nc\n"),
+            Merge::Conflict,
+        );
+    }
+
+    #[test]
+    fn line_moved_differently_on_each_side_conflicts() {
+        assert_eq!(
+            merge("a\nx\nc\n", "x\na\n", "x\nc\na\nb\n\n"),
+            Merge::Conflict,
         );
     }
 
@@ -269,7 +314,7 @@ mod tests {
 
     #[test]
     fn appends_without_final_newline_do_not_fuse() {
-        assert_eq!(clean("a\n", "a\nx", "a\ny"), "a\nx\ny");
+        assert_eq!(clean("a\n", "a\nx", "a\ny"), "a\nx\ny\n");
     }
 
     #[test]

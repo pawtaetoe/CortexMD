@@ -13,14 +13,16 @@ use crate::index_db::SearchHit;
 use crate::indexer::{Indexer, note_files};
 use crate::links::rewrite_links;
 use crate::merge::{Merge, merge};
-use crate::path::{VaultPath, fold};
+use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
 use crate::state_db::HistoryEntry;
-use crate::writer::{Change, VaultWriter};
+use crate::writer::{Change, VaultWriter, normalize_text};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
 const MAX_SLUG_SUFFIX: usize = 100;
+// Path-hash chars appended to shortened conflict-copy names.
+const CONFLICT_TAG_LEN: usize = 8;
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
 const TYPE_FOLDERS: &[(&str, &str)] = &[
@@ -67,6 +69,10 @@ pub enum EditorSave {
         copy: VaultPath,
         rev: RevHash,
         bytes: Vec<u8>,
+    },
+    // Note was deleted meanwhile: editor text went to `copy`.
+    Deleted {
+        copy: VaultPath,
     },
 }
 
@@ -140,31 +146,56 @@ impl Vault {
         device_id: &str,
         actor: &Actor,
     ) -> Result<EditorSave> {
+        // Merge in the stored form so returned bytes hash to the returned rev.
         let (base_bytes, base_rev) = base;
-        let (base_text, edited_text) = (utf8(base_bytes)?, utf8(edited)?);
+        let (base, edited) = (normalize_text(base_bytes), normalize_text(edited));
+        let (base_text, edited_text) = (utf8(&base)?, utf8(&edited)?);
         let mut expected = base_rev.clone();
-        let mut bytes = edited.to_vec();
+        let mut bytes = edited.clone();
         let mut merged = false;
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
             match self.save(path, &bytes, Some(&expected), actor) {
                 Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
+                Err(VaultError::NotFound(_)) => {
+                    return self.save_deleted(path, &edited, device_id, actor);
+                }
                 result => return result.map(|rev| EditorSave::Saved { rev, bytes, merged }),
             }
-            let (disk, rev) = self.read_text(path)?;
-            match merge(base_text, &disk, edited_text) {
+            let (disk, rev) = match self.writer.read(path) {
+                Err(VaultError::NotFound(_)) => {
+                    return self.save_deleted(path, &edited, device_id, actor);
+                }
+                result => result?,
+            };
+            // Text another app saved in another encoding cannot merge.
+            let normalized = normalize_text(&disk);
+            let outcome = std::str::from_utf8(&normalized)
+                .map_or(Merge::Conflict, |disk| merge(base_text, disk, edited_text));
+            match outcome {
                 Merge::Clean(text) => (bytes, merged, expected) = (text.into_bytes(), true, rev),
                 Merge::Conflict => {
-                    let copy = self.save_conflict_copy(path, edited, device_id, actor)?;
+                    let copy = self.save_conflict_copy(path, &edited, device_id, actor)?;
                     return Ok(EditorSave::Conflict {
                         copy,
                         rev,
-                        bytes: disk.into_bytes(),
+                        bytes: disk,
                     });
                 }
             }
         }
         Err(last_error.unwrap_or_else(|| VaultError::NotFound(path.as_str().to_owned())))
+    }
+
+    fn save_deleted(
+        &mut self,
+        path: &VaultPath,
+        edited: &[u8],
+        device_id: &str,
+        actor: &Actor,
+    ) -> Result<EditorSave> {
+        let copy = self.save_conflict_copy(path, edited, device_id, actor)?;
+        Ok(EditorSave::Deleted { copy })
     }
 
     // Writes `<note>.conflict-<device_id>.md`, replacing this device's earlier copy.
@@ -175,13 +206,7 @@ impl Vault {
         device_id: &str,
         actor: &Actor,
     ) -> Result<VaultPath> {
-        if device_id.contains('/') {
-            return Err(VaultError::PathInvalid {
-                path: device_id.to_owned(),
-                reason: "device id must be one path segment",
-            });
-        }
-        let copy = VaultPath::parse(&format!("{}.conflict-{device_id}.md", slug_of(path)))?;
+        let copy = conflict_copy_path(path, device_id)?;
         let existing = match self.writer.read(&copy) {
             Ok((_, rev)) => Some(rev),
             Err(VaultError::NotFound(_)) => None,
@@ -416,6 +441,40 @@ impl Vault {
         }
         Ok(referrers)
     }
+}
+
+// Long note names are shortened and tagged with a path hash to stay unique.
+fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<VaultPath> {
+    let invalid = |reason| VaultError::PathInvalid {
+        path: device_id.to_owned(),
+        reason,
+    };
+    if device_id.contains('/') {
+        return Err(invalid("device id must be one path segment"));
+    }
+    let slug = slug_of(path);
+    let (dir, stem) = match slug.rsplit_once('/') {
+        Some((dir, stem)) => (format!("{dir}/"), stem),
+        None => (String::new(), slug),
+    };
+    let suffix = format!(".conflict-{device_id}.md");
+    let room = MAX_SEGMENT_BYTES
+        .min(MAX_PATH_CHARS.saturating_sub(dir.len()))
+        .checked_sub(suffix.len())
+        .ok_or_else(|| invalid("device id is too long"))?;
+    if stem.len() <= room {
+        return VaultPath::parse(&format!("{dir}{stem}{suffix}"));
+    }
+    let hash = RevHash::of(path.as_str().as_bytes());
+    let tag = &hash.as_str()[..CONFLICT_TAG_LEN];
+    let keep = room
+        .checked_sub(tag.len() + 1)
+        .ok_or_else(|| invalid("device id is too long"))?;
+    let cut = (0..=keep)
+        .rev()
+        .find(|&i| stem.is_char_boundary(i))
+        .unwrap_or(0);
+    VaultPath::parse(&format!("{dir}{}-{tag}{suffix}", &stem[..cut]))
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str> {
@@ -892,5 +951,102 @@ mod tests {
         let result = vault.save_editor(&path, (b"a\n", &base), b"\xff\n", "me-laptop", &human());
         assert!(matches!(result, Err(VaultError::Io(_))));
         assert_eq!(text(&vault, "notes/a.md"), "a\n");
+    }
+
+    #[test]
+    fn editor_save_returns_the_stored_bytes_for_crlf_input() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\n", None, &human()).unwrap();
+
+        let saved = vault
+            .save_editor(
+                &path,
+                (b"a\nb\n", &base),
+                b"a\r\nB\r\n",
+                "me-laptop",
+                &human(),
+            )
+            .unwrap();
+        let EditorSave::Saved { rev, bytes, .. } = saved else {
+            panic!("expected a save");
+        };
+        assert_eq!(bytes, b"a\nB\n");
+        assert_eq!(RevHash::of(&bytes), rev);
+    }
+
+    #[test]
+    fn editor_save_merges_with_a_crlf_external_edit() {
+        let (dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\nc\n", None, &human()).unwrap();
+        fs::write(dir.path().join("notes/a.md"), b"a\r\nb\r\nc\r\nd\r\n").unwrap();
+
+        let saved = vault
+            .save_editor(
+                &path,
+                (b"a\nb\nc\n", &base),
+                b"A\nb\nc\n",
+                "me-laptop",
+                &human(),
+            )
+            .unwrap();
+        assert!(matches!(saved, EditorSave::Saved { merged: true, .. }));
+        assert_eq!(text(&vault, "notes/a.md"), "A\nb\nc\nd\n");
+    }
+
+    #[test]
+    fn editor_save_over_non_utf8_disk_text_writes_a_conflict_copy() {
+        let (dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\n", None, &human()).unwrap();
+        fs::write(dir.path().join("notes/a.md"), b"caf\xe9\n").unwrap();
+
+        let saved = vault
+            .save_editor(&path, (b"a\n", &base), b"typed\n", "me-laptop", &human())
+            .unwrap();
+        assert!(matches!(saved, EditorSave::Conflict { ref bytes, .. } if bytes == b"caf\xe9\n"));
+        assert_eq!(text(&vault, "notes/a.conflict-me-laptop.md"), "typed\n");
+    }
+
+    #[test]
+    fn editor_save_after_a_delete_writes_a_conflict_copy() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\n", None, &human()).unwrap();
+        vault.writer.delete(&path, &base, &sync()).unwrap();
+
+        let saved = vault
+            .save_editor(&path, (b"a\n", &base), b"typed\n", "me-laptop", &human())
+            .unwrap();
+        assert_eq!(
+            saved,
+            EditorSave::Deleted {
+                copy: note("notes/a.conflict-me-laptop.md"),
+            },
+        );
+        assert_eq!(text(&vault, "notes/a.conflict-me-laptop.md"), "typed\n");
+        assert!(vault.read(&path).is_err());
+    }
+
+    #[test]
+    fn conflict_copy_of_a_long_name_is_shortened_and_tagged() {
+        let at_limit = format!("notes/{}.md", "x".repeat(95));
+        let copy = conflict_copy_path(&note(&at_limit), "alice-laptop").unwrap();
+        assert_eq!(
+            copy.as_str(),
+            format!("notes/{}.conflict-alice-laptop.md", "x".repeat(95))
+        );
+
+        let long = note(&format!("notes/{}.md", "x".repeat(110)));
+        let copy = conflict_copy_path(&long, "alice-laptop").unwrap();
+        let name = copy.as_str().strip_prefix("notes/").unwrap();
+        assert_eq!(name.len(), 120);
+        let hash = RevHash::of(long.as_str().as_bytes());
+        let tag = &hash.as_str()[..CONFLICT_TAG_LEN];
+        assert!(name.ends_with(&format!("-{tag}.conflict-alice-laptop.md")));
+
+        let too_long_device = "d".repeat(120);
+        assert!(conflict_copy_path(&long, &too_long_device).is_err());
     }
 }

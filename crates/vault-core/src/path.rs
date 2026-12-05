@@ -4,8 +4,8 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::error::{Result, VaultError};
 
-const MAX_SEGMENT_BYTES: usize = 120;
-const MAX_PATH_CHARS: usize = 240;
+pub(crate) const MAX_SEGMENT_BYTES: usize = 120;
+pub(crate) const MAX_PATH_CHARS: usize = 240;
 const ATTACHMENTS_DIR: &str = ".attachments";
 const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*', '\\'];
 const RESERVED_NAMES: &[&str] = &[

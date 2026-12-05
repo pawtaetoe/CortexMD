@@ -130,6 +130,8 @@ pub struct SearchResult {
     path: String,
     title: String,
     snippet: String,
+    // Display name of the attachment the text was found in, if not the note itself.
+    attachment: Option<String>,
 }
 
 fn human() -> Actor {
@@ -251,18 +253,34 @@ pub async fn search_notes(
     state: State<'_, AppState>,
     query: String,
 ) -> CommandResult<Vec<SearchResult>> {
-    let hits = state
+    Ok(state
         .vault
-        .run(move |vault| vault.search(&query, SEARCH_LIMIT))
-        .await??;
-    Ok(hits
-        .into_iter()
-        .map(|hit| SearchResult {
-            path: hit.path,
-            title: hit.title,
-            snippet: hit.snippet,
-        })
-        .collect())
+        .run(move |vault| search(vault, &query))
+        .await??)
+}
+
+// Hits on an attachment's text open the note embedding it; orphaned attachments drop out.
+fn search(vault: &Vault, query: &str) -> Result<Vec<SearchResult>, VaultError> {
+    let mut results = Vec::new();
+    for hit in vault.search(query, SEARCH_LIMIT)? {
+        let is_note = VaultPath::parse(&hit.path).is_ok_and(|path| path.is_note());
+        if is_note {
+            results.push(SearchResult {
+                path: hit.path,
+                title: hit.title,
+                snippet: hit.snippet,
+                attachment: None,
+            });
+        } else if let Some((path, title)) = vault.embedding_note(&hit.path)? {
+            results.push(SearchResult {
+                path,
+                title,
+                snippet: hit.snippet,
+                attachment: Some(hit.title),
+            });
+        }
+    }
+    Ok(results)
 }
 
 // Creates an untitled note of `note_type` in its folder and returns it.

@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { errorMessage, searchNotes } from '../vault.js'
+import { useMemo, useState } from 'react'
+import { searchDetail, useNoteSearch } from '../search.js'
 
-// Wait after the last keystroke before searching.
-const SEARCH_DELAY_MS = 150
 const OTHER_GROUP = 'Other'
 
 const labelOf = (folder) => folder.charAt(0).toUpperCase() + folder.slice(1)
@@ -21,29 +19,9 @@ function groupNotes(folders, items) {
 
 export function Sidebar({ folders, notes, activePath, onOpen, onCreate, onRetry }) {
   const [query, setQuery] = useState('')
-  const [search, setSearch] = useState({ status: 'idle', results: [] })
+  const search = useNoteSearch(query)
   const groups = useMemo(() => groupNotes(folders, notes.items), [folders, notes.items])
   const searching = query.trim() !== ''
-
-  useEffect(() => {
-    const text = query.trim()
-    if (!text) {
-      return undefined
-    }
-    let current = true
-    const timer = setTimeout(async () => {
-      try {
-        const results = await searchNotes(text)
-        if (current) setSearch({ status: 'ready', results })
-      } catch (error) {
-        if (current) setSearch({ status: 'error', results: [], error: errorMessage(error) })
-      }
-    }, SEARCH_DELAY_MS)
-    return () => {
-      current = false
-      clearTimeout(timer)
-    }
-  }, [query])
 
   return (
     <nav
@@ -132,7 +110,8 @@ function FolderTree({ groups, notes, activePath, onOpen, onCreate, onRetry }) {
 }
 
 function SearchResults({ search, activePath, onOpen }) {
-  if (search.status === 'idle') {
+  // Older results stay up while a new search runs; with none, show placeholders.
+  if (search.status === 'idle' || (search.status === 'pending' && !search.results.length)) {
     return <SkeletonRows />
   }
   if (search.status === 'error') {
@@ -147,13 +126,14 @@ function SearchResults({ search, activePath, onOpen }) {
   }
   return (
     <ul aria-label="Search results">
-      {search.results.map((result) => (
+      {search.results.map((result, index) => (
         <NoteRow
-          key={result.path}
+          // A note can match twice: in its own text and in an attachment it embeds.
+          key={`${index}:${result.path}`}
           item={result}
           active={result.path === activePath}
           onOpen={onOpen}
-          detail={result.snippet}
+          detail={searchDetail(result)}
         />
       ))}
     </ul>

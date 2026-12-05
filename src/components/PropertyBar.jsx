@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { isComposing } from '../keys.js'
 
 const STATUSES = ['active', 'review', 'backlog', 'done', 'archived']
 
@@ -27,14 +28,10 @@ function isScalar(value) {
   return ['string', 'number', 'boolean'].includes(typeof value)
 }
 
-// Enter that confirms an input-method candidate (CJK typing) is not a submit.
-function isComposing(event) {
-  return event.nativeEvent.isComposing || event.keyCode === 229
-}
-
 // Title plus the frontmatter keys people change by hand; the rest stay in the source.
 // `fallbackTitle` is the title the note shows without a `title` key.
-export function PropertyBar({ properties, fallbackTitle, onChange, onSubmitTitle }) {
+// `titleRef` receives the title input.
+export function PropertyBar({ properties, fallbackTitle, titleRef, onChange, onSubmitTitle }) {
   if (properties === null) {
     return (
       <div className="mb-6">
@@ -55,6 +52,7 @@ export function PropertyBar({ properties, fallbackTitle, onChange, onSubmitTitle
   return (
     <div className="mb-6 space-y-3">
       <input
+        ref={titleRef}
         value={title}
         onChange={(event) => onChange('title', event.target.value)}
         onKeyDown={(event) => {

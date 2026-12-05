@@ -110,6 +110,10 @@ impl Indexer {
         self.db.notes()
     }
 
+    pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
+        self.db.embedding_note(attachment)
+    }
+
     // Returns false when the file no longer exists.
     fn index(&mut self, path: &VaultPath, file: &Path) -> Result<bool> {
         let bytes = match fs::read(file) {

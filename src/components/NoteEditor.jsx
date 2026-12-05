@@ -1,5 +1,5 @@
 import { EditorContent, useEditor } from '@tiptap/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createExtensions } from '../editor/extensions/index.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
@@ -18,14 +18,22 @@ const STATUS_TEXT = {
 
 // Edits one note's properties and body; the review block is kept as loaded.
 // `onTitleSaved` runs after a save that included a title change.
-export function NoteEditor({ path, title, initialNote, onOpen, onTitleSaved }) {
+// `focus` ('title' | 'body', optional) puts the cursor there when the note opens.
+export function NoteEditor({ path, title, initialNote, focus, onOpen, onTitleSaved }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
   const [properties, setLocalProperties] = useState(initialNote.properties)
+  const titleInput = useRef(null)
+
+  // Once per opened note, so a title input that remounts later never steals focus.
+  useEffect(() => {
+    if (focus === 'title') titleInput.current?.focus()
+  }, [focus])
 
   const editor = useEditor({
     extensions: [...createExtensions(), SlashMenu],
     content: codec.parse(initialNote.body),
+    autofocus: focus === 'body' ? 'start' : false,
     editorProps: {
       attributes: { class: 'note-content', 'aria-label': `${title}, note body` },
     },
@@ -79,6 +87,7 @@ export function NoteEditor({ path, title, initialNote, onOpen, onTitleSaved }) {
       <PropertyBar
         properties={properties}
         fallbackTitle={title}
+        titleRef={titleInput}
         onChange={changeProperty}
         onSubmitTitle={() => editor?.commands.focus('start')}
       />

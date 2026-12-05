@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
+import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
 import { createNote, errorMessage, listNotes, noteFolders, readNote } from './vault.js'
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
@@ -25,31 +27,62 @@ export function App() {
   }, [loadNotes])
 
   const openPath = useRef(null)
-  const openNote = useCallback(async (entry) => {
+  // `focus` ('title' | 'body') puts the cursor in the note once it shows.
+  // Resolves to whether the note is open.
+  const openNote = useCallback(async (entry, focus) => {
     // Reopening the open note would start a second saver over a stale base.
-    if (entry.path === openPath.current) return
+    if (entry.path === openPath.current) return true
     try {
       const note = await readNote(entry.path)
       setOpenError(null)
       openPath.current = entry.path
-      setOpen({ ...entry, note })
+      setOpen({ path: entry.path, title: entry.title, note, focus })
+      return true
     } catch (error) {
       setOpenError({ entry, message: errorMessage(error) })
+      return false
     }
   }, [])
+
+  // Ctrl/⌘+K opens the palette from anywhere; inside it, the same keys close it.
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (isPaletteShortcut(event)) {
+        event.preventDefault()
+        setPaletteOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+  const commands = useMemo(() => paletteCommands(folders), [folders])
 
   const createAndOpen = useCallback(
     async (noteType) => {
       try {
         const entry = await createNote(noteType)
         await loadNotes()
-        await openNote(entry)
+        // A new page starts with naming it.
+        return await openNote(entry, 'title')
       } catch (error) {
         setOpenError({ entry: null, message: errorMessage(error) })
+        return false
       }
     },
     [loadNotes, openNote],
   )
+
+  // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
+  const runPaletteAction = async (action, returnTo) => {
+    const alreadyOpen = action.kind === 'open' && action.path === openPath.current
+    const opened =
+      !alreadyOpen &&
+      (action.kind === 'open'
+        ? await openNote({ path: action.path, title: action.title }, 'body')
+        : await createAndOpen(action.noteType))
+    if (!opened) returnTo?.focus?.()
+  }
 
   return (
     <div className="grid h-full grid-cols-[16rem_minmax(0,1fr)] bg-stone-50 text-stone-800 dark:bg-stone-900 dark:text-stone-200">
@@ -86,6 +119,7 @@ export function App() {
               path={open.path}
               title={open.title}
               initialNote={open.note}
+              focus={open.focus}
               onOpen={openNote}
               onTitleSaved={loadNotes}
             />
@@ -94,11 +128,22 @@ export function App() {
           <div className="view-enter flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-lg font-medium">Pick a note to start writing</p>
             <p className="text-sm text-stone-500 dark:text-stone-400">
-              Choose one from the sidebar, or use + beside a folder to create one.
+              Choose one from the sidebar, use + beside a folder to create one, or press{' '}
+              <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
+                {PALETTE_SHORTCUT}
+              </kbd>{' '}
+              to search.
             </p>
           </div>
         )}
       </main>
+      {paletteOpen && (
+        <CommandPalette
+          commands={commands}
+          onRun={runPaletteAction}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
     </div>
   )
 }

@@ -48,6 +48,17 @@ body {
   animation: menu-enter 140ms ease-out;
 }
 
+/* Backdrops fade in behind dialogs. */
+@keyframes fade-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+.fade-enter {
+  animation: fade-enter 140ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   @keyframes view-enter {
     from {

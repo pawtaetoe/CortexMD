@@ -1,0 +1,54 @@
+import { searchDetail } from './search.js'
+
+// What the command palette offers (docs/03 §4 item 6): notes from search, then commands.
+// Commands that need features not built yet (templates, capture, Today, history, agent
+// review) join this list with those features.
+
+export const IS_APPLE =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+export const PALETTE_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K'
+
+// ⌘K on Apple platforms, Ctrl+K elsewhere, so macOS keeps Ctrl+K for its text editing.
+// Non-Latin layouts fall back to the physical K key; held keys do not repeat it.
+export function isPaletteShortcut(event, apple = IS_APPLE) {
+  const modifier = apple
+    ? Boolean(event.metaKey) && !event.ctrlKey
+    : Boolean(event.ctrlKey) && !event.metaKey
+  const latin = /^[a-z]$/i.test(event.key)
+  const isK = latin ? event.key.toLowerCase() === 'k' : event.code === 'KeyK'
+  return modifier && isK && !event.altKey && !event.shiftKey && !event.repeat
+}
+
+// One "New <type> page" command per type folder.
+export function paletteCommands(folders) {
+  return folders.map(({ folder, type }) => ({
+    id: `new:${type}`,
+    title: `New ${type} page`,
+    hint: `Create a page in ${folder}/`,
+    keywords: ['new', 'create', 'page', 'note', type, folder],
+    action: { kind: 'create', noteType: type },
+  }))
+}
+
+// Commands matching every word of `query` by title or keyword prefix.
+export function filterCommands(query, commands) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return commands
+  const terms = (command) => [...command.title.toLowerCase().split(/\s+/), ...command.keywords]
+  return commands.filter((command) =>
+    words.every((word) => terms(command).some((term) => term.startsWith(word))),
+  )
+}
+
+// The palette's options in display order: notes first, then commands. Each option has a
+// stable `id` for the listbox and an `action` the palette runs.
+export function paletteOptions(noteResults, commands) {
+  const notes = noteResults.map((result, index) => ({
+    id: `note:${index}`,
+    group: 'Notes',
+    title: result.title,
+    hint: searchDetail(result),
+    action: { kind: 'open', path: result.path, title: result.title },
+  }))
+  return [...notes, ...commands.map((command) => ({ ...command, group: 'Commands' }))]
+}

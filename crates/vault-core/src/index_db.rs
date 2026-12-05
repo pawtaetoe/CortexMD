@@ -249,6 +249,20 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // First note, by path, that embeds the attachment at `path`, as `(path, title)`.
+    pub fn embedding_note(&self, path: &str) -> Result<Option<(String, String)>> {
+        let note = self
+            .conn
+            .query_row(
+                "SELECT n.path, n.title FROM embeds e JOIN notes n ON n.id = e.note_id
+                 WHERE e.attachment_path = ?1 ORDER BY n.path LIMIT 1",
+                [path],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(note)
+    }
+
     // Renames an indexed entry, leaving its text alone; a no-op when unchanged.
     pub fn retitle(&mut self, path: &str, title: &str) -> Result<()> {
         let stale: Option<i64> = self

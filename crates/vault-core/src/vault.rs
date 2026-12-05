@@ -137,6 +137,12 @@ impl Vault {
         self.indexer.notes()
     }
 
+    // The note, by path, that embeds `attachment`, as `(path, title)`; search hits on an
+    // attachment's text open it.
+    pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
+        self.indexer.embedding_note(attachment)
+    }
+
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
         self.writer.history(path)
     }
@@ -1461,6 +1467,33 @@ mod tests {
             ("projects/b.md".to_owned(), "T".to_owned()),
         ];
         assert_eq!(vault.notes().unwrap(), titles);
+    }
+
+    #[test]
+    fn embedding_note_is_the_first_note_embedding_the_attachment() {
+        let (_dir, mut vault) = setup();
+        let rev_b = put(&mut vault, "projects/b.md", "Text\n", "hybrid");
+        let rev_a = put(&mut vault, "inbox/a.md", "Text\n", "hybrid");
+        let imported = vault
+            .import_attachment(&note("projects/b.md"), &rev_b, (PDF, None), None, &human())
+            .unwrap();
+        let attachment = imported.path.as_str();
+        assert_eq!(
+            vault.embedding_note(attachment).unwrap(),
+            Some(("projects/b.md".to_owned(), "T".to_owned())),
+        );
+
+        vault
+            .import_attachment(&note("inbox/a.md"), &rev_a, (PDF, None), None, &human())
+            .unwrap();
+        assert_eq!(
+            vault
+                .embedding_note(attachment)
+                .unwrap()
+                .map(|(path, _)| path),
+            Some("inbox/a.md".to_owned()),
+        );
+        assert_eq!(vault.embedding_note(".attachments/none.pdf").unwrap(), None);
     }
 
     fn title_of(vault: &Vault, query: &str) -> String {

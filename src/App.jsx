@@ -106,7 +106,8 @@ export function App() {
         onCreate={createAndOpen}
         onRetry={loadNotes}
       />
-      <main className="min-w-0 overflow-y-auto bg-white dark:bg-stone-950">
+      {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
+      <main className="min-w-0 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950">
         {openError && (
           <div
             role="alert"

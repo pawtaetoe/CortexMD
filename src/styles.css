@@ -265,6 +265,14 @@ body {
   height: auto;
 }
 
+.note-content .mermaid-loading {
+  display: flex;
+  align-items: center;
+  min-height: 6rem;
+  font-size: 0.875rem;
+  color: var(--color-stone-400);
+}
+
 .note-content .mermaid-error {
   margin-top: 0.5rem;
   font-size: 0.875rem;

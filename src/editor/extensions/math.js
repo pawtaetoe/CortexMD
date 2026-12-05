@@ -27,8 +27,11 @@ export const StrictInlineMath = InlineMath.extend({
   },
 })
 
-// Upstream starts block math at any `$$`, splitting paragraphs mid-line.
-export const LineStartBlockMath = BlockMath.extend({
+// Block math drawn in display style:
+// - Upstream starts block math at any `$$`, splitting paragraphs mid-line.
+export const LineStartBlockMath = BlockMath.configure({
+  katexOptions: { displayMode: true },
+}).extend({
   markdownTokenizer: {
     ...BlockMath.config.markdownTokenizer,
     start: (src) => src.match(/^\$\$/m)?.index ?? -1,

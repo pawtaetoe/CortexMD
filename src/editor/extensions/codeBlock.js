@@ -99,6 +99,13 @@ class MermaidView {
       this.#diagram.replaceChildren()
       return
     }
+    // The first draw waits for Mermaid to load: hold the space so nothing below jumps.
+    if (!this.#diagram.firstChild) {
+      const loading = document.createElement('p')
+      loading.className = 'mermaid-loading'
+      loading.textContent = 'Drawing diagram…'
+      this.#diagram.replaceChildren(loading)
+    }
     try {
       const mermaid = await loadMermaid()
       diagramCount += 1

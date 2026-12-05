@@ -1,0 +1,268 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { IS_APPLE } from '../palette.js'
+import {
+  blockAt,
+  blockMarkdown,
+  canMoveBlock,
+  deleteBlock,
+  duplicateBlock,
+  isBlockType,
+  isListItem,
+  moveBlock,
+  startBlockDrag,
+  turnBlockInto,
+  turnIntoItems,
+} from '../editor/blockCommands.js'
+import { OPEN_BLOCK_MENU } from '../editor/extensions/blockKeys.js'
+import { BlockMenu } from './BlockMenu.jsx'
+
+const HANDLE_PX = 24
+// Between the handle and the block's left edge.
+const HANDLE_GAP_PX = 4
+// How long "Copied" stays up.
+const NOTICE_MS = 2000
+
+// Shown as `apple` or `other`; `keys` follow the platform modifier for screen readers.
+const shortcut = (apple, other, keys) => ({
+  label: IS_APPLE ? apple : other,
+  aria: `${IS_APPLE ? 'Meta' : 'Control'}+${keys}`,
+})
+const SHORTCUTS = {
+  duplicate: shortcut('⌘D', 'Ctrl+D', 'D'),
+  up: shortcut('⇧⌘↑', 'Ctrl+Shift+↑', 'Shift+ArrowUp'),
+  down: shortcut('⇧⌘↓', 'Ctrl+Shift+↓', 'Shift+ArrowDown'),
+}
+
+// The ⋮⋮ handle beside the hovered block and its menu (docs/03 §3), around the editor.
+// `codec` turns a block into Markdown for "Copy as Markdown"; the editor's
+// `openBlockMenu` event (Ctrl/⌘+/) opens the menu from the keyboard.
+export function BlockHandle({ editor, codec, children }) {
+  const wrapper = useRef(null)
+  const [spot, setSpot] = useState(null)
+  const [menu, setMenu] = useState(null)
+  const [notice, setNotice] = useState(null)
+
+  // Where the handle goes for `block`, relative to the wrapper.
+  const spotFor = useCallback(
+    (block) => {
+      const place = handlePlace(editor.view, block)
+      if (!place) return null
+      const origin = wrapper.current.getBoundingClientRect()
+      return { block, left: place.left - origin.left, top: place.top - origin.top }
+    },
+    [editor],
+  )
+
+  const openMenu = useCallback(
+    (block) => {
+      const next = spotFor(block)
+      if (!next) return
+      setSpot(next)
+      const origin = wrapper.current.getBoundingClientRect()
+      const top = origin.top + next.top
+      setMenu({ block, anchor: { left: origin.left + next.left, top, bottom: top + HANDLE_PX } })
+    },
+    [spotFor],
+  )
+
+  useEffect(() => {
+    if (!editor) return undefined
+    editor.on(OPEN_BLOCK_MENU, openMenu)
+    return () => editor.off(OPEN_BLOCK_MENU, openMenu)
+  }, [editor, openMenu])
+
+  // Typing hides the handle; any edit makes its place stale.
+  useEffect(() => {
+    if (!editor) return undefined
+    const hide = () => setSpot((current) => (menu ? current : null))
+    editor.view.dom.addEventListener('keydown', hide)
+    editor.on('update', hide)
+    return () => {
+      editor.view.dom.removeEventListener('keydown', hide)
+      editor.off('update', hide)
+    }
+  }, [editor, menu])
+
+  // Each notice is new, so a repeat restarts the timer and is announced again.
+  const notices = useRef(0)
+  const announce = (text) => {
+    notices.current += 1
+    setNotice({ text, id: notices.current })
+  }
+
+  useEffect(() => {
+    if (!notice) return undefined
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  const onMouseMove = (event) => {
+    if (!editor || menu || event.target.closest('[data-block-handle]')) return
+    const view = editor.view
+    const bounds = view.dom.getBoundingClientRect()
+    // The gutter counts as the line beside it.
+    const left = Math.min(Math.max(event.clientX, bounds.left + 1), bounds.right - 1)
+    const found = view.posAtCoords({ left, top: event.clientY })
+    const block = found && blockAt(view.state.doc, found.inside >= 0 ? found.inside : found.pos)
+    if (block?.node === spot?.block.node && block?.pos === spot?.block.pos) return
+    setSpot(block ? spotFor(block) : null)
+  }
+
+  const closeMenu = useCallback(
+    (returnFocus) => {
+      setMenu(null)
+      if (returnFocus) editor.commands.focus()
+    },
+    [editor],
+  )
+
+  // The menu's block, if the note has not changed under it.
+  const menuBlock = () => {
+    const { block } = menu
+    return editor.state.doc.nodeAt(block.pos) === block.node ? block : null
+  }
+
+  const runItem = (id) => {
+    const block = menuBlock()
+    setMenu(null)
+    setSpot(null)
+    if (!block) return editor.commands.focus()
+    if (id === 'copy') {
+      const markdown = blockMarkdown(codec, editor.state.doc, block)
+      navigator.clipboard
+        .writeText(markdown)
+        .then(() => announce('Copied as Markdown'))
+        .catch(() => announce('Couldn’t copy. Select the text and copy it instead.'))
+      return editor.commands.focus()
+    }
+    const actions = {
+      duplicate: () => duplicateBlock(editor, block),
+      delete: () => deleteBlock(editor, block),
+      up: () => moveBlock(editor, block, -1),
+      down: () => moveBlock(editor, block, 1),
+    }
+    const turnInto = turnIntoItems(editor, block).find((item) => `turn:${item.id}` === id)
+    if (turnInto) turnBlockInto(editor, block, turnInto)
+    else actions[id]?.()
+    editor.commands.focus()
+  }
+
+  const onDragStart = (event) => {
+    const block = spot?.block
+    if (!block || editor.state.doc.nodeAt(block.pos) !== block.node) return event.preventDefault()
+    startBlockDrag(editor.view, block, event.dataTransfer)
+    const dom = editor.view.nodeDOM(block.pos)
+    if (dom instanceof Element) event.dataTransfer.setDragImage(dom, 0, 0)
+  }
+
+  // A drop outside the note leaves nothing behind for the next drag.
+  const onDragEnd = () => {
+    const { dragging } = editor.view
+    setTimeout(() => {
+      if (editor.view.dragging === dragging) editor.view.dragging = null
+    }, 50)
+    setSpot(null)
+  }
+
+  return (
+    <div
+      ref={wrapper}
+      onMouseMove={onMouseMove}
+      onMouseLeave={() => !menu && setSpot(null)}
+      // The left padding is the gutter the handles sit in.
+      className="relative -ml-12 pl-12"
+    >
+      {children}
+      <button
+        type="button"
+        data-block-handle
+        draggable
+        tabIndex={-1}
+        aria-hidden={!spot || undefined}
+        aria-label="Block options. Drag to move."
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu)}
+        title="Drag to move · Click for options"
+        onClick={() => (menu ? closeMenu(true) : spot && openMenu(spot.block))}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        style={spot ? { transform: `translate(${spot.left}px, ${spot.top}px)` } : undefined}
+        className={`absolute top-0 left-0 flex h-6 w-6 cursor-grab items-center justify-center rounded-md text-stone-400 transition-[opacity,transform,background-color] duration-[120ms] ease-out select-none hover:bg-stone-100 hover:text-stone-600 active:cursor-grabbing motion-reduce:transition-opacity dark:text-stone-500 dark:hover:bg-stone-800 dark:hover:text-stone-300 ${
+          spot ? 'opacity-100' : 'pointer-events-none opacity-0'
+        } ${menu ? 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300' : ''}`}
+      >
+        <span aria-hidden="true" className="text-base leading-none tracking-[-0.2em]">
+          ⋮⋮
+        </span>
+      </button>
+      {menu && <BlockMenuFor editor={editor} menu={menu} onRun={runItem} onClose={closeMenu} />}
+      <p
+        role="status"
+        className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2"
+      >
+        {notice && (
+          <span
+            key={notice.id}
+            className="fade-enter block rounded-lg bg-stone-900 px-3 py-1.5 text-sm text-white shadow-lg dark:bg-stone-100 dark:text-stone-900"
+          >
+            {notice.text}
+          </span>
+        )}
+      </p>
+    </div>
+  )
+}
+
+// The menu's items for `menu.block`, with what does not apply disabled or left out.
+function BlockMenuFor({ editor, menu, onRun, onClose }) {
+  const { block, anchor } = menu
+  const { doc } = editor.state
+  const turnInto = turnIntoItems(editor, block).map((item) => ({
+    id: `turn:${item.id}`,
+    label: item.title,
+    checked: isBlockType(block, item),
+  }))
+  const actions = [
+    { id: 'duplicate', label: 'Duplicate', shortcut: SHORTCUTS.duplicate },
+    { id: 'copy', label: 'Copy as Markdown' },
+    { id: 'up', label: 'Move up', shortcut: SHORTCUTS.up, disabled: !canMoveBlock(doc, block, -1) },
+    {
+      id: 'down',
+      label: 'Move down',
+      shortcut: SHORTCUTS.down,
+      disabled: !canMoveBlock(doc, block, 1),
+    },
+    { id: 'delete', label: 'Delete' },
+  ]
+  const groups = [
+    ...(turnInto.length ? [{ label: 'Turn into', items: turnInto }] : []),
+    { label: 'Actions', items: actions },
+  ]
+  return <BlockMenu groups={groups} anchor={anchor} onRun={onRun} onClose={onClose} />
+}
+
+// Viewport spot for the handle: left of the block (of a list item's marker), centred on
+// its first line.
+function handlePlace(view, block) {
+  const dom = view.nodeDOM(block.pos)
+  if (!(dom instanceof Element)) return null
+  const edge = (isListItem(block.node) ? dom.parentElement : dom).getBoundingClientRect().left
+  const line = firstLine(view, block, dom)
+  return {
+    left: edge - HANDLE_GAP_PX - HANDLE_PX,
+    top: (line.top + line.bottom) / 2 - HANDLE_PX / 2,
+  }
+}
+
+// The block's first line of text, or its top for blocks without text.
+function firstLine(view, block, dom) {
+  let textPos = block.node.isTextblock ? block.pos + 1 : null
+  block.node.descendants((child, offset) => {
+    if (textPos !== null) return false
+    if (child.isTextblock) textPos = block.pos + 1 + offset + 1
+    return !child.isTextblock
+  })
+  if (textPos !== null) return view.coordsAtPos(textPos)
+  const rect = dom.getBoundingClientRect()
+  return { top: rect.top, bottom: rect.top + Math.min(rect.height, HANDLE_PX) }
+}

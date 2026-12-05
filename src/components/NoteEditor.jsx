@@ -1,5 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
@@ -13,6 +14,7 @@ import {
   saveNote,
   setProperties,
 } from '../vault.js'
+import { BlockHandle } from './BlockHandle.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
 import { PropertyBar } from './PropertyBar.jsx'
 
@@ -56,7 +58,7 @@ export function NoteEditor({
   }, [focus])
 
   const editor = useEditor({
-    extensions: [...createExtensions(), SlashMenu],
+    extensions: [...createExtensions(), SlashMenu, BlockKeys],
     content: codec.parse(initialNote.body),
     autofocus: focus === 'body' ? 'start' : false,
     editorProps: {
@@ -156,7 +158,9 @@ export function NoteEditor({
       {(status.kind === 'conflict' || status.kind === 'deleted') && (
         <CopyNotice status={status} onOpen={onOpen} />
       )}
-      <EditorContent editor={editor} />
+      <BlockHandle editor={editor} codec={codec}>
+        <EditorContent editor={editor} />
+      </BlockHandle>
       {historyOpen && saver && (
         <HistoryPanel
           title={

@@ -212,6 +212,12 @@ body {
   background: var(--color-amber-100);
 }
 
+/* Where a dragged block will land. */
+.drop-cursor {
+  border-radius: 1px;
+  background: var(--color-indigo-500);
+}
+
 @media (prefers-color-scheme: dark) {
   .note-content a,
   .note-content .wikilink {
@@ -243,5 +249,9 @@ body {
 
   .note-content mark[data-c] {
     background: var(--color-amber-900);
+  }
+
+  .drop-cursor {
+    background: var(--color-indigo-400);
   }
 }

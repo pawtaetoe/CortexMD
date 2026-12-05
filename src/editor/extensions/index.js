@@ -11,7 +11,11 @@ import { Wikilink } from './wikilink.js'
 // Single extension list shared by the editor UI and the Markdown codec.
 export function createExtensions() {
   return [
-    StarterKit.configure({ paragraph: false }),
+    // The drop line takes its colour from `.drop-cursor` in styles.css.
+    StarterKit.configure({
+      paragraph: false,
+      dropcursor: { color: false, width: 2, class: 'drop-cursor' },
+    }),
     CanonicalParagraph,
     TaskList,
     TaskItem.configure({ nested: true }),

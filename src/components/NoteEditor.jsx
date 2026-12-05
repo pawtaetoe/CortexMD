@@ -16,6 +16,7 @@ import {
   setProperties,
 } from '../vault.js'
 import { BlockHandle } from './BlockHandle.jsx'
+import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
 import { MathEditor } from './MathEditor.jsx'
 import { PropertyBar } from './PropertyBar.jsx'
@@ -163,6 +164,7 @@ export function NoteEditor({
       <BlockHandle editor={editor} codec={codec}>
         <EditorContent editor={editor} />
       </BlockHandle>
+      <FormattingToolbar editor={editor} />
       <MathEditor editor={editor} />
       {historyOpen && saver && (
         <HistoryPanel

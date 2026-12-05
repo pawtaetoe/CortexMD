@@ -67,6 +67,7 @@ pub fn run() {
             commands::set_properties,
             commands::search_notes,
             commands::create_note,
+            commands::create_sub_page,
             commands::note_history,
             commands::compare_version,
             commands::restore_version,

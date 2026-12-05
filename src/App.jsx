@@ -137,6 +137,7 @@ export function App() {
               onHistoryOpenChange={setHistoryOpen}
               onOpen={openNote}
               onTitleSaved={loadNotes}
+              onNoteCreated={loadNotes}
             />
           </div>
         ) : (

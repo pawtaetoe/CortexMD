@@ -1,12 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
-// Block picker shown while typing `/query`; the editor keeps focus and forwards keys here.
-// - `items`: the filtered slash items.
-// - `onPick(item)`: inserts the item's block.
+// Picker shown while typing after a trigger (`/`, `[[`, `@`); the editor keeps focus and
+// forwards keys here.
+// - `items`: `{ id, title, hint }` choices.
+// - `onPick(item)`: acts on the chosen item.
 // - `listboxId`: id the editor's `aria-controls` points at.
+// - `label`: the list's accessible name; `emptyText` is announced when nothing matches.
 // - `onActiveChange(optionId)`: the highlighted option's id, or null when there is none.
-export const SlashMenu = forwardRef(function SlashMenu(
-  { items, onPick, listboxId, onActiveChange },
+export const SuggestionList = forwardRef(function SuggestionList(
+  { items, onPick, listboxId, label, emptyText, onActiveChange },
   ref,
 ) {
   const [active, setActive] = useState({ items, index: 0 })
@@ -46,11 +48,11 @@ export const SlashMenu = forwardRef(function SlashMenu(
     },
   }))
 
-  // A `/` inside a path or URL matches nothing: show no panel, only tell screen readers.
+  // E.g. a `/` inside a path matches nothing: show no panel, only tell screen readers.
   if (items.length === 0) {
     return (
       <p role="status" className="sr-only">
-        No matching blocks
+        {emptyText}
       </p>
     )
   }
@@ -65,7 +67,7 @@ export const SlashMenu = forwardRef(function SlashMenu(
         ref={list}
         id={listboxId}
         role="listbox"
-        aria-label="Insert block"
+        aria-label={label}
         className="max-h-80 overflow-y-auto"
       >
         {items.map((item, itemIndex) => (
@@ -89,10 +91,10 @@ export const SlashMenu = forwardRef(function SlashMenu(
                 : 'border-transparent'
             }`}
           >
-            <span className="text-sm font-medium text-stone-800 dark:text-stone-100">
+            <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
               {item.title}
             </span>
-            <span className="text-xs text-stone-500 dark:text-stone-400">{item.hint}</span>
+            <span className="truncate text-xs text-stone-500 dark:text-stone-400">{item.hint}</span>
           </li>
         ))}
       </ul>

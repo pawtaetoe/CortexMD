@@ -3,16 +3,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { MathEditing } from '../editor/extensions/math.js'
+import { PagePicker } from '../editor/extensions/pagePicker.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
 import {
   compareVersion,
+  createSubPage,
   errorMessage,
+  listNotes,
   noteHistory,
   readNote,
   restoreVersion,
   saveNote,
+  searchNotes,
   setProperties,
 } from '../vault.js'
 import { BlockHandle } from './BlockHandle.jsx'
@@ -40,6 +44,7 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `onTitleSaved()`: after a save that included a title change, or a restore.
 // - `focus` ('title' | 'body', optional): puts the cursor there when the note opens.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
+// - `onNoteCreated()`: after the page picker made a new sub-page.
 export function NoteEditor({
   path,
   title,
@@ -49,6 +54,7 @@ export function NoteEditor({
   onHistoryOpenChange,
   onOpen,
   onTitleSaved,
+  onNoteCreated,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -61,7 +67,22 @@ export function NoteEditor({
   }, [focus])
 
   const editor = useEditor({
-    extensions: [...createExtensions(), SlashMenu, BlockKeys, MathEditing],
+    extensions: [
+      ...createExtensions(),
+      SlashMenu,
+      BlockKeys,
+      MathEditing,
+      PagePicker.configure({
+        currentPath: path,
+        findNotes: (query) => (query.trim() ? searchNotes(query) : listNotes()),
+        createPage: async (pageTitle) => {
+          const page = await createSubPage(path, pageTitle)
+          onNoteCreated()
+          return page
+        },
+        onError: (error) => setStatus({ kind: 'actionFailed', error }),
+      }),
+    ],
     content: codec.parse(initialNote.body),
     autofocus: focus === 'body' ? 'start' : false,
     editorProps: {
@@ -184,7 +205,7 @@ export function NoteEditor({
 }
 
 function SaveStatus({ status, onRetry }) {
-  if (status.kind === 'propertyRefused') {
+  if (status.kind === 'propertyRefused' || status.kind === 'actionFailed') {
     return (
       <span role="alert" className="shrink-0 text-sm text-amber-800 dark:text-amber-200">
         <span aria-hidden="true">⚠ </span>

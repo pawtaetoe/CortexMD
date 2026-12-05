@@ -319,6 +319,51 @@ impl Vault {
         Err(VaultError::AlreadyExists(format!("{folder}/{base}")))
     }
 
+    // New child of `parent` titled `title`, in the sibling folder named after the parent's
+    // slug (docs/01 §1, Sub-Pages). It takes the parent's note type, else the type its top
+    // folder holds, else `entity`.
+    pub fn create_sub_page(
+        &mut self,
+        parent: &VaultPath,
+        title: &str,
+        actor: &Actor,
+    ) -> Result<(VaultPath, RevHash)> {
+        if !parent.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: parent.as_str().to_owned(),
+                reason: "only a note can hold sub-pages",
+            });
+        }
+        let folder = parent.as_str().trim_end_matches(".md");
+        let draft = NoteDraft {
+            title: title.to_owned(),
+            note_type: self.sub_page_type(parent)?,
+            body: String::new(),
+            tags: Vec::new(),
+        };
+        self.create_titled_note(folder, &draft, actor)
+    }
+
+    fn sub_page_type(&self, parent: &VaultPath) -> Result<String> {
+        let declared = match self.read(parent) {
+            Ok((bytes, _)) => String::from_utf8(bytes).ok().and_then(|text| {
+                let map = Envelope::split(&text).frontmatter_map()?;
+                map.get("type")?.as_str().map(str::to_owned)
+            }),
+            Err(VaultError::NotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let top = parent.as_str().split('/').next().unwrap_or_default();
+        let by_folder = TYPE_FOLDERS
+            .iter()
+            .find(|(_, folder)| *folder == top)
+            .map(|(kind, _)| *kind);
+        Ok(declared
+            .filter(|kind| folder_for(kind).is_some())
+            .or(by_folder.map(str::to_owned))
+            .unwrap_or_else(|| "entity".to_owned()))
+    }
+
     // Appends `- HH:MM text` to today's inbox note, creating it if needed (docs/02 §3).
     pub fn capture(
         &mut self,
@@ -931,6 +976,59 @@ mod tests {
             .create_titled_note("", &draft("會議 筆記", "entity", ""), &human())
             .unwrap();
         assert_eq!(cjk.as_str(), "會議-筆記.md");
+    }
+
+    #[test]
+    fn sub_pages_go_in_the_parents_folder_with_its_type() {
+        let (_dir, mut vault) = setup();
+        let (parent, _) = vault
+            .create_note(
+                "projects/cortex-md",
+                &draft("CortexMD", "project", ""),
+                &human(),
+            )
+            .unwrap();
+        let (child, _) = vault
+            .create_sub_page(&parent, "Sync Design", &human())
+            .unwrap();
+        assert_eq!(child.as_str(), "projects/cortex-md/sync-design.md");
+        assert!(text(&vault, child.as_str()).contains("type: project\n"));
+
+        let (grandchild, _) = vault.create_sub_page(&child, "Merge", &human()).unwrap();
+        assert_eq!(
+            grandchild.as_str(),
+            "projects/cortex-md/sync-design/merge.md"
+        );
+
+        let (again, _) = vault
+            .create_sub_page(&parent, "Sync Design", &human())
+            .unwrap();
+        assert_eq!(again.as_str(), "projects/cortex-md/sync-design-2.md");
+    }
+
+    #[test]
+    fn sub_page_type_falls_back_to_the_folder_then_entity() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "meetings/standup.md", "Notes\n", "hybrid");
+        let (child, _) = vault
+            .create_sub_page(&note("meetings/standup.md"), "Actions", &human())
+            .unwrap();
+        assert!(text(&vault, child.as_str()).contains("type: meeting\n"));
+
+        put(&mut vault, "loose.md", "Notes\n", "hybrid");
+        let (child, _) = vault
+            .create_sub_page(&note("loose.md"), "Child", &human())
+            .unwrap();
+        assert_eq!(child.as_str(), "loose/child.md");
+        assert!(text(&vault, child.as_str()).contains("type: entity\n"));
+    }
+
+    #[test]
+    fn only_notes_hold_sub_pages() {
+        let (_dir, mut vault) = setup();
+        let attachment = note(".attachments/0123456789ab.png");
+        let result = vault.create_sub_page(&attachment, "Child", &human());
+        assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
     }
 
     #[test]

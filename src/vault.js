@@ -25,6 +25,9 @@ export const searchNotes = (query) => invoke('search_notes', { query })
 
 export const createNote = (noteType) => invoke('create_note', { noteType })
 
+// New child of the note at `parent` (docs/01 §1); resolves to `{ path, title }`.
+export const createSubPage = (parent, title) => invoke('create_sub_page', { parent, title })
+
 // A note's history: `{ current, entries }`, where `current` is the file's hash now (`null`
 // once deleted) and `entries` its earlier versions, newest first, as
 // `{ hash, replacedAt, actor, restore, replacedBy }`: `replacedAt` in unix seconds, `actor`

@@ -432,6 +432,31 @@ pub async fn create_note(
     })
 }
 
+// Creates a sub-page of `parent` titled `title` ("Untitled" when blank) and returns it.
+#[tauri::command]
+pub async fn create_sub_page(
+    state: State<'_, AppState>,
+    parent: String,
+    title: String,
+) -> CommandResult<NoteEntry> {
+    let parent = note_path(&parent)?;
+    let title = match title.trim() {
+        "" => NEW_PAGE_TITLE.to_owned(),
+        text => text.to_owned(),
+    };
+    let (path, _) = {
+        let title = title.clone();
+        state
+            .vault
+            .run(move |vault| vault.create_sub_page(&parent, &title, &human()))
+            .await??
+    };
+    Ok(NoteEntry {
+        path: path.as_str().to_owned(),
+        title,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -7,35 +7,52 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Temp file + fsync + rename + parent fsync: readers see old or new, never partial.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = parent_of(target)?;
-    ensure_dir(parent)?;
-    let temp = temp_path(target)?;
-    let result = write_and_sync(&temp, bytes).and_then(|()| replace(&temp, target));
-    if result.is_err() {
+    let temp = stage(parent_of(target)?, bytes)?;
+    publish(&temp, target).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
+// Writes `bytes` to a new fsynced temp file in `dir` and returns its path.
+pub fn stage(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    ensure_dir(dir)?;
+    let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = dir.join(format!(".{}-{unique}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result?;
+    written.map(|()| temp)
+}
+
+// Atomically moves a staged file over `target` and makes the rename durable.
+pub fn publish(temp: &Path, target: &Path) -> io::Result<()> {
+    let parent = parent_of(target)?;
+    ensure_dir(parent)?;
+    replace(temp, target)?;
     sync_dir(parent)
 }
 
+// Idempotent, so journal replay can repeat it.
 pub fn remove_durable(target: &Path) -> io::Result<()> {
-    fs::remove_file(target)?;
+    match fs::remove_file(target) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    }
     sync_dir(parent_of(target)?)
 }
 
-fn write_and_sync(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-fn temp_path(target: &Path) -> io::Result<PathBuf> {
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target has no file name"))?
-        .to_string_lossy();
-    let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    Ok(target.with_file_name(format!(".{name}.{}-{unique}.tmp", std::process::id())))
+// Deletes every file in `dir`, creating it if missing.
+pub fn clear_dir(dir: &Path) -> io::Result<()> {
+    ensure_dir(dir)?;
+    for entry in fs::read_dir(dir)? {
+        fs::remove_file(entry?.path())?;
+    }
+    Ok(())
 }
 
 fn parent_of(path: &Path) -> io::Result<&Path> {
@@ -121,11 +138,26 @@ mod tests {
     }
 
     #[test]
-    fn removes_file() {
+    fn removes_file_idempotently() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.md");
         write_atomic(&target, b"text").unwrap();
         remove_durable(&target).unwrap();
+        remove_durable(&target).unwrap();
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn staged_file_publishes_into_new_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("staging");
+        let temp = stage(&staging, b"staged").unwrap();
+        let target = dir.path().join("x/note.md");
+        publish(&temp, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"staged");
+
+        stage(&staging, b"leftover").unwrap();
+        clear_dir(&staging).unwrap();
+        assert!(fs::read_dir(&staging).unwrap().next().is_none());
     }
 }

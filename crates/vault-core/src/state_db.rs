@@ -8,7 +8,8 @@ use crate::hash::RevHash;
 use crate::path::VaultPath;
 
 // Forward-only; index = target user_version - 1. Never edit a shipped entry.
-const MIGRATIONS: &[&str] = &["CREATE TABLE history (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE history (
         id INTEGER PRIMARY KEY,
         path TEXT NOT NULL,
         hash TEXT NOT NULL,
@@ -17,7 +18,15 @@ const MIGRATIONS: &[&str] = &["CREATE TABLE history (
         actor TEXT NOT NULL
     );
     CREATE INDEX history_by_path ON history (path, replaced_at DESC);
-    CREATE INDEX history_by_hash ON history (hash);"];
+    CREATE INDEX history_by_hash ON history (hash);",
+    "CREATE TABLE journal (op_id INTEGER PRIMARY KEY, steps TEXT NOT NULL);",
+];
+
+// A replaced version to record in history.
+pub struct Archived {
+    pub path: VaultPath,
+    pub hash: RevHash,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
@@ -55,18 +64,45 @@ impl StateDb {
         Ok(())
     }
 
-    pub fn record_history(
-        &self,
-        path: &VaultPath,
-        hash: &RevHash,
+    // Commit point of a multi-file op: journal steps and history rows in one transaction.
+    pub fn begin_op(
+        &mut self,
+        steps_json: &str,
+        archived: &[Archived],
         replaced_at: i64,
         actor: &Actor,
-    ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO history (path, hash, replaced_at, user, actor) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![path.as_str(), hash.as_str(), replaced_at, actor.user, actor.kind.as_str()],
-        )?;
+    ) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        tx.execute("INSERT INTO journal (steps) VALUES (?1)", [steps_json])?;
+        let op_id = tx.last_insert_rowid();
+        for entry in archived {
+            tx.execute(
+                "INSERT INTO history (path, hash, replaced_at, user, actor) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    entry.path.as_str(),
+                    entry.hash.as_str(),
+                    replaced_at,
+                    actor.user,
+                    actor.kind.as_str(),
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(op_id)
+    }
+
+    pub fn finish_op(&self, op_id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
         Ok(())
+    }
+
+    pub fn pending_ops(&self) -> Result<Vec<(i64, String)>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT op_id, steps FROM journal ORDER BY op_id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
@@ -111,18 +147,33 @@ mod tests {
         VaultPath::parse("projects/x.md").unwrap()
     }
 
+    fn archive(db: &mut StateDb, hash: &RevHash, at: i64, actor: &Actor) -> i64 {
+        let archived = [Archived {
+            path: note(),
+            hash: hash.clone(),
+        }];
+        db.begin_op("[]", &archived, at, actor).unwrap()
+    }
+
     #[test]
     fn reopening_keeps_data_and_schema() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("state.db");
         let actor = Actor::new("me", ActorKind::Agent);
-        StateDb::open(&file)
-            .unwrap()
-            .record_history(&note(), &RevHash::of(b"v1"), 10, &actor)
-            .unwrap();
-        let history = StateDb::open(&file).unwrap().history(&note()).unwrap();
+        let op_id = archive(
+            &mut StateDb::open(&file).unwrap(),
+            &RevHash::of(b"v1"),
+            10,
+            &actor,
+        );
+
+        let db = StateDb::open(&file).unwrap();
+        let history = db.history(&note()).unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].actor, ActorKind::Agent);
+        assert_eq!(db.pending_ops().unwrap(), vec![(op_id, "[]".to_owned())]);
+        db.finish_op(op_id).unwrap();
+        assert!(db.pending_ops().unwrap().is_empty());
     }
 
     #[test]
@@ -131,9 +182,9 @@ mod tests {
         let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
         let actor = Actor::new("me", ActorKind::Human);
         let (old, shared) = (RevHash::of(b"old"), RevHash::of(b"shared"));
-        db.record_history(&note(), &old, 10, &actor).unwrap();
-        db.record_history(&note(), &shared, 10, &actor).unwrap();
-        db.record_history(&note(), &shared, 100, &actor).unwrap();
+        archive(&mut db, &old, 10, &actor);
+        archive(&mut db, &shared, 10, &actor);
+        archive(&mut db, &shared, 100, &actor);
 
         assert_eq!(db.prune_history(50).unwrap(), vec![old]);
         assert_eq!(db.history(&note()).unwrap().len(), 1);

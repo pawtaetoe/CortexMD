@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,23 +7,45 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fd_lock::RwLock;
 
 use crate::actor::Actor;
-use crate::atomic_fs::{remove_durable, write_atomic};
+use crate::atomic_fs::{clear_dir, stage, write_atomic};
 use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
+use crate::journal::Step;
 use crate::path::{VaultPath, fold};
-use crate::state_db::{HistoryEntry, StateDb};
+use crate::state_db::{Archived, HistoryEntry, StateDb};
 
 const CORTEX_DIR: &str = ".cortex";
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
+// One file mutation inside an all-or-nothing commit.
+#[derive(Clone, Debug)]
+pub enum Change {
+    // `expected: None` creates; `Some(rev)` replaces only if the file still hashes to `rev`.
+    Write {
+        path: VaultPath,
+        bytes: Vec<u8>,
+        expected: Option<RevHash>,
+    },
+    Delete {
+        path: VaultPath,
+        expected: RevHash,
+    },
+}
+
+impl Change {
+    fn path(&self) -> &VaultPath {
+        match self {
+            Self::Write { path, .. } | Self::Delete { path, .. } => path,
+        }
+    }
+}
+
 // The only code that mutates a vault root (docs/03 §2). `&mut self` serializes
 // writes in-process; the advisory lock excludes other processes.
 pub struct VaultWriter {
-    root: PathBuf,
-    history_dir: PathBuf,
     lock: RwLock<File>,
-    state: StateDb,
+    store: Store,
 }
 
 impl VaultWriter {
@@ -37,24 +60,30 @@ impl VaultWriter {
             .write(true)
             .open(cortex.join("write.lock"))?;
         let mut writer = Self {
-            root,
-            history_dir,
             lock: RwLock::new(lock_file),
-            state: StateDb::open(&cortex.join("state.db"))?,
+            store: Store {
+                staging: cortex.join("staging"),
+                state: StateDb::open(&cortex.join("state.db"))?,
+                root,
+                history_dir,
+            },
         };
-        writer.prune_history()?;
+        {
+            let _guard = writer.lock.write()?;
+            writer.store.recover()?;
+            writer.store.prune_history()?;
+        }
         Ok(writer)
     }
 
     // Lock-free: files are only ever replaced atomically.
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
-        let target = resolve(&self.root, path)?;
+        let target = resolve(&self.store.root, path)?;
         let bytes = read_existing(&target)?.ok_or_else(|| not_found(path))?;
         let hash = RevHash::of(&bytes);
         Ok((bytes, hash))
     }
 
-    // `expected: None` creates; `Some(rev)` replaces only if the file still hashes to `rev`.
     pub fn write(
         &mut self,
         path: &VaultPath,
@@ -62,54 +91,179 @@ impl VaultWriter {
         expected: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<RevHash> {
-        let bytes = if path.is_note() {
-            normalize_text(bytes)
-        } else {
-            bytes.to_vec()
+        let change = Change::Write {
+            path: path.clone(),
+            bytes: bytes.to_vec(),
+            expected: expected.cloned(),
         };
-        let _guard = self.lock.write()?;
-        let target = resolve(&self.root, path)?;
-        let current = read_existing(&target)?;
-
-        match (expected, &current) {
-            (None, Some(_)) => return Err(VaultError::AlreadyExists(path.as_str().to_owned())),
-            (None, None) => reject_case_conflict(&self.root, path)?,
-            (Some(_), None) => return Err(not_found(path)),
-            (Some(expected), Some(current)) => check_rev(path, expected, current)?,
-        }
-
-        let new_hash = RevHash::of(&bytes);
-        if let Some(current) = current {
-            if current == bytes {
-                return Ok(new_hash);
-            }
-            archive(&self.history_dir, &self.state, path, &current, actor)?;
-        }
-        write_atomic(&target, &bytes)?;
-        Ok(new_hash)
+        self.commit(vec![change], actor)?
+            .into_iter()
+            .flatten()
+            .next()
+            .ok_or_else(|| not_found(path))
     }
 
     pub fn delete(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
+        let change = Change::Delete {
+            path: path.clone(),
+            expected: expected.clone(),
+        };
+        self.commit(vec![change], actor).map(drop)
+    }
+
+    // Applies every change or none. Returns the new hash per change (`None` for deletes).
+    pub fn commit(&mut self, changes: Vec<Change>, actor: &Actor) -> Result<Vec<Option<RevHash>>> {
         let _guard = self.lock.write()?;
-        let target = resolve(&self.root, path)?;
-        let current = read_existing(&target)?.ok_or_else(|| not_found(path))?;
-        check_rev(path, expected, &current)?;
-        archive(&self.history_dir, &self.state, path, &current, actor)?;
-        remove_durable(&target)?;
-        Ok(())
+        let (results, prepared) = self.store.prepare(changes, actor)?;
+        if let Some(prepared) = prepared {
+            self.store.apply(&prepared)?;
+        }
+        Ok(results)
     }
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
-        self.state.history(path)
+        self.store.state.history(path)
     }
 
     pub fn history_version(&self, hash: &RevHash) -> Result<Vec<u8>> {
-        let blob = self.history_dir.join(hash.as_str());
+        let blob = self.store.history_dir.join(hash.as_str());
         read_existing(&blob)?.ok_or_else(|| VaultError::NotFound(format!("history version {hash}")))
+    }
+}
+
+// Vault files and state; every method assumes the caller holds the write lock.
+struct Store {
+    root: PathBuf,
+    staging: PathBuf,
+    history_dir: PathBuf,
+    state: StateDb,
+}
+
+#[derive(Default)]
+struct Plan {
+    steps: Vec<Step>,
+    archived: Vec<Archived>,
+    results: Vec<Option<RevHash>>,
+}
+
+// A journaled op whose steps are not yet applied.
+struct Prepared {
+    op_id: i64,
+    steps: Vec<Step>,
+}
+
+impl Store {
+    // Validates, stages, archives, then commits the journal: the op's commit point.
+    fn prepare(
+        &mut self,
+        changes: Vec<Change>,
+        actor: &Actor,
+    ) -> Result<(Vec<Option<RevHash>>, Option<Prepared>)> {
+        let mut plan = Plan::default();
+        let begun = self
+            .plan(changes, &mut plan)
+            .and_then(|()| self.begin(&plan, actor));
+        match begun {
+            Ok(op_id) => {
+                let prepared = op_id.map(|op_id| Prepared {
+                    op_id,
+                    steps: plan.steps,
+                });
+                Ok((plan.results, prepared))
+            }
+            Err(error) => {
+                self.discard_staged(&plan.steps);
+                Err(error)
+            }
+        }
+    }
+
+    fn plan(&self, changes: Vec<Change>, plan: &mut Plan) -> Result<()> {
+        let mut seen = HashSet::new();
+        for change in changes {
+            let path = change.path().clone();
+            if !seen.insert(path.fold_key()) {
+                return Err(VaultError::PathInvalid {
+                    path: path.as_str().to_owned(),
+                    reason: "the same path appears twice in one change",
+                });
+            }
+            let target = resolve(&self.root, &path)?;
+            let current = read_existing(&target)?;
+
+            match change {
+                Change::Write {
+                    bytes, expected, ..
+                } => {
+                    let bytes = if path.is_note() {
+                        normalize_text(&bytes)
+                    } else {
+                        bytes
+                    };
+                    match (&expected, &current) {
+                        (None, Some(_)) => {
+                            return Err(VaultError::AlreadyExists(path.as_str().to_owned()));
+                        }
+                        (None, None) => reject_case_conflict(&self.root, &path)?,
+                        (Some(_), None) => return Err(not_found(&path)),
+                        (Some(expected), Some(current)) => check_rev(&path, expected, current)?,
+                    }
+                    let hash = RevHash::of(&bytes);
+                    plan.results.push(Some(hash));
+                    if current.as_deref() == Some(bytes.as_slice()) {
+                        continue;
+                    }
+                    if let Some(current) = &current {
+                        plan.archived.push(self.archive(&path, current)?);
+                    }
+                    let temp = stage(&self.staging, &bytes)?;
+                    plan.steps.push(Step::Publish {
+                        temp: self.relative(&temp)?,
+                        target: path.as_str().to_owned(),
+                    });
+                }
+                Change::Delete { expected, .. } => {
+                    let current = current.ok_or_else(|| not_found(&path))?;
+                    check_rev(&path, &expected, &current)?;
+                    plan.archived.push(self.archive(&path, &current)?);
+                    plan.steps.push(Step::Remove {
+                        target: path.as_str().to_owned(),
+                    });
+                    plan.results.push(None);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn begin(&mut self, plan: &Plan, actor: &Actor) -> Result<Option<i64>> {
+        if plan.steps.is_empty() {
+            return Ok(None);
+        }
+        let steps = serde_json::to_string(&plan.steps).map_err(io::Error::other)?;
+        let op_id = self.state.begin_op(&steps, &plan.archived, now(), actor)?;
+        Ok(Some(op_id))
+    }
+
+    fn apply(&mut self, prepared: &Prepared) -> Result<()> {
+        for step in &prepared.steps {
+            step.apply(&self.root)?;
+        }
+        self.state.finish_op(prepared.op_id)
+    }
+
+    // Finishes ops interrupted by a crash, then drops temp files of uncommitted ones.
+    fn recover(&mut self) -> Result<()> {
+        for (op_id, steps) in self.state.pending_ops()? {
+            let steps: Vec<Step> = serde_json::from_str(&steps)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            self.apply(&Prepared { op_id, steps })?;
+        }
+        clear_dir(&self.staging)?;
+        Ok(())
     }
 
     fn prune_history(&mut self) -> Result<()> {
-        let _guard = self.lock.write()?;
         for hash in self.state.prune_history(now() - HISTORY_RETENTION_SECS)? {
             match fs::remove_file(self.history_dir.join(hash.as_str())) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
@@ -117,6 +271,32 @@ impl VaultWriter {
             }
         }
         Ok(())
+    }
+
+    // Keeps the replaced bytes restorable for the retention window.
+    fn archive(&self, path: &VaultPath, bytes: &[u8]) -> Result<Archived> {
+        let hash = RevHash::of(bytes);
+        let blob = self.history_dir.join(hash.as_str());
+        if !blob.exists() {
+            write_atomic(&blob, bytes)?;
+        }
+        Ok(Archived {
+            path: path.clone(),
+            hash,
+        })
+    }
+
+    fn discard_staged(&self, steps: &[Step]) {
+        for step in steps {
+            if let Step::Publish { temp, .. } = step {
+                let _ = fs::remove_file(self.root.join(temp));
+            }
+        }
+    }
+
+    fn relative(&self, path: &Path) -> Result<String> {
+        let relative = path.strip_prefix(&self.root).map_err(io::Error::other)?;
+        Ok(relative.to_string_lossy().into_owned())
     }
 }
 
@@ -176,22 +356,6 @@ fn check_rev(path: &VaultPath, expected: &RevHash, current: &[u8]) -> Result<()>
     })
 }
 
-// Keeps the replaced bytes restorable for the retention window.
-fn archive(
-    history_dir: &Path,
-    state: &StateDb,
-    path: &VaultPath,
-    bytes: &[u8],
-    actor: &Actor,
-) -> Result<()> {
-    let hash = RevHash::of(bytes);
-    let blob = history_dir.join(hash.as_str());
-    if !blob.exists() {
-        write_atomic(&blob, bytes)?;
-    }
-    state.record_history(path, &hash, now(), actor)
-}
-
 fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -244,6 +408,56 @@ mod tests {
         Actor::new("me", ActorKind::Human)
     }
 
+    fn create(path: &str, bytes: &[u8]) -> Change {
+        Change::Write {
+            path: note(path),
+            bytes: bytes.to_vec(),
+            expected: None,
+        }
+    }
+
+    // A move with a backlink rewrite: create the new path, rewrite a referrer, delete the old.
+    fn move_changes(writer: &VaultWriter) -> Vec<Change> {
+        let (_, old_rev) = writer.read(&note("a.md")).unwrap();
+        let (_, ref_rev) = writer.read(&note("ref.md")).unwrap();
+        vec![
+            create("moved/a.md", b"A\n"),
+            Change::Write {
+                path: note("ref.md"),
+                bytes: b"[[moved/a]]\n".to_vec(),
+                expected: Some(ref_rev),
+            },
+            Change::Delete {
+                path: note("a.md"),
+                expected: old_rev,
+            },
+        ]
+    }
+
+    fn seed_for_move(writer: &mut VaultWriter) {
+        writer
+            .commit(
+                vec![create("a.md", b"A\n"), create("ref.md", b"[[a]]\n")],
+                &human(),
+            )
+            .unwrap();
+    }
+
+    fn assert_moved(writer: &VaultWriter) {
+        assert_eq!(writer.read(&note("moved/a.md")).unwrap().0, b"A\n");
+        assert_eq!(writer.read(&note("ref.md")).unwrap().0, b"[[moved/a]]\n");
+        assert!(matches!(
+            writer.read(&note("a.md")),
+            Err(VaultError::NotFound(_))
+        ));
+    }
+
+    fn staging_is_empty(dir: &Path) -> bool {
+        fs::read_dir(dir.join(".cortex/staging"))
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true)
+    }
+
     #[test]
     fn create_read_and_replace() {
         let (_dir, mut writer) = setup();
@@ -294,14 +508,10 @@ mod tests {
         let (_dir, mut writer) = setup();
         let path = note("projects/missing.md");
         let rev = RevHash::of(b"anything");
-        assert!(matches!(
-            writer.write(&path, b"x", Some(&rev), &human()),
-            Err(VaultError::NotFound(_))
-        ));
-        assert!(matches!(
-            writer.delete(&path, &rev, &human()),
-            Err(VaultError::NotFound(_))
-        ));
+        let write = writer.write(&path, b"x", Some(&rev), &human());
+        assert!(matches!(write, Err(VaultError::NotFound(_))));
+        let delete = writer.delete(&path, &rev, &human());
+        assert!(matches!(delete, Err(VaultError::NotFound(_))));
     }
 
     #[test]
@@ -360,5 +570,86 @@ mod tests {
         let result = writer.write(&note("linked/x.md"), b"x", None, &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn multi_file_commit_applies_everything() {
+        let (dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let changes = move_changes(&writer);
+        let results = writer.commit(changes, &human()).unwrap();
+        assert_eq!(results.len(), 3);
+        assert!(results[2].is_none());
+        assert_moved(&writer);
+        assert!(staging_is_empty(dir.path()));
+    }
+
+    #[test]
+    fn failed_validation_changes_nothing() {
+        let (dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let mut changes = move_changes(&writer);
+        changes[2] = Change::Delete {
+            path: note("a.md"),
+            expected: RevHash::of(b"stale"),
+        };
+        let result = writer.commit(changes, &human());
+        assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        assert!(writer.read(&note("moved/a.md")).is_err());
+        assert_eq!(writer.read(&note("ref.md")).unwrap().0, b"[[a]]\n");
+        assert!(staging_is_empty(dir.path()));
+    }
+
+    #[test]
+    fn same_path_twice_is_rejected() {
+        let (_dir, mut writer) = setup();
+        let changes = vec![create("a.md", b"1\n"), create("A.md", b"2\n")];
+        let result = writer.commit(changes, &human());
+        assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+    }
+
+    // Crash after the journal commit, before any step: reopening finishes the op.
+    #[test]
+    fn crash_after_commit_point_is_replayed() {
+        let (dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let changes = move_changes(&writer);
+        let (_, prepared) = writer.store.prepare(changes, &human()).unwrap();
+        assert!(prepared.is_some());
+        drop(writer);
+
+        let writer = VaultWriter::open(dir.path()).unwrap();
+        assert_moved(&writer);
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert!(staging_is_empty(dir.path()));
+    }
+
+    // Crash midway through the steps: replay skips what already happened.
+    #[test]
+    fn crash_mid_apply_is_replayed() {
+        let (dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let changes = move_changes(&writer);
+        let (_, prepared) = writer.store.prepare(changes, &human()).unwrap();
+        let prepared = prepared.unwrap();
+        prepared.steps[0].apply(&writer.store.root).unwrap();
+        prepared.steps[1].apply(&writer.store.root).unwrap();
+        drop(writer);
+
+        let writer = VaultWriter::open(dir.path()).unwrap();
+        assert_moved(&writer);
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    // Crash before the journal commit: the op never happened and temps are cleaned.
+    #[test]
+    fn crash_before_commit_point_leaves_old_state() {
+        let (dir, writer) = setup();
+        stage(&writer.store.staging, b"orphan").unwrap();
+        drop(writer);
+
+        let writer = VaultWriter::open(dir.path()).unwrap();
+        assert!(staging_is_empty(dir.path()));
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
     }
 }

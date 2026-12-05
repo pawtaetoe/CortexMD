@@ -55,6 +55,15 @@ export const SLASH_ITEMS = [
     run: (chain) => chain.toggleTaskList(),
   },
   {
+    id: 'toggle',
+    title: 'Toggle',
+    hint: 'Section you can collapse',
+    keywords: ['details', 'collapse', 'expand'],
+    // Its HTML lines inside a list item do not survive the Markdown round trip.
+    inList: false,
+    run: (chain) => chain.setToggle(),
+  },
+  {
     id: 'quote',
     title: 'Quote',
     hint: 'Quoted passage',

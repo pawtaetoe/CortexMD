@@ -68,6 +68,12 @@ describe('blockAt', () => {
     expect(blockAt(editor.state.doc, posOf('c')).node.type.name).toBe('table')
   })
 
+  it('treats a toggle’s title as the toggle, and each block in its body as its own', () => {
+    open('<details>\n<summary>Title</summary>\n\nBody\n\n</details>\n')
+    expect(blockAt(editor.state.doc, posOf('Title')).node.type.name).toBe('details')
+    expect(blockAt(editor.state.doc, posOf('Body')).node.textContent).toBe('Body')
+  })
+
   it('picks the block after a position between blocks, and none past the end', () => {
     open('Alpha\n\nBeta\n')
     const between = editor.state.doc.firstChild.nodeSize
@@ -190,6 +196,14 @@ describe('turn into', () => {
     const heading = TURN_INTO_ITEMS.find((item) => item.id === 'heading2')
     turnBlockInto(editor, block, heading)
     expect(markdown()).toBe('First\n\n## Second\n')
+  })
+
+  it('makes a heading’s text the title of a new toggle', () => {
+    open('## Some **bold** plan\n')
+    const toggle = TURN_INTO_ITEMS.find((item) => item.id === 'toggle')
+    turnBlockInto(editor, blockOf('Some'), toggle)
+    expect(markdown()).toBe('<details>\n<summary>Some **bold** plan</summary>\n\n</details>\n')
+    expect(editor.state.doc.firstChild.attrs.open).toBe(true)
   })
 
   it('wraps a paragraph inside a callout in a list', () => {

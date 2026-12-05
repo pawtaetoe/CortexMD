@@ -212,6 +212,67 @@ body {
   background: var(--color-amber-100);
 }
 
+/* Toggle: a caret beside the title; the body indents under the title. */
+.note-content div[data-type='details'] {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.note-content div[data-type='details'] > button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.65em;
+  border-radius: 6px;
+  color: var(--color-stone-500);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.note-content div[data-type='details'] > button:hover {
+  background: var(--color-stone-100);
+}
+
+.note-content div[data-type='details'] > button:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+}
+
+.note-content div[data-type='details'] > button::before {
+  content: '▸';
+  transition: transform 160ms ease-out;
+}
+
+.note-content div[data-type='details'].is-open > button::before {
+  transform: rotate(90deg);
+}
+
+.note-content div[data-type='details'] > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-content summary {
+  display: block;
+  font-weight: 500;
+}
+
+/* An empty text block holds only ProseMirror's placeholder line break. */
+.note-content summary:has(> .ProseMirror-trailingBreak:only-child)::before {
+  content: 'Toggle';
+  color: var(--color-stone-400);
+  pointer-events: none;
+}
+
+.note-content div[data-type='detailsContent'] > * + * {
+  margin-top: 0.75em;
+}
+
+.note-content div[data-type='detailsContent']:not([hidden]) {
+  margin-top: 0.25em;
+}
+
 /* Where a dragged block will land. */
 .drop-cursor {
   border-radius: 1px;
@@ -253,5 +314,23 @@ body {
 
   .drop-cursor {
     background: var(--color-indigo-400);
+  }
+
+  .note-content div[data-type='details'] > button {
+    color: var(--color-stone-400);
+  }
+
+  .note-content div[data-type='details'] > button:hover {
+    background: var(--color-stone-800);
+  }
+
+  .note-content summary:has(> .ProseMirror-trailingBreak:only-child)::before {
+    color: var(--color-stone-500);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-content div[data-type='details'] > button::before {
+    transition: none;
   }
 }

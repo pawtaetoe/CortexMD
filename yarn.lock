@@ -641,6 +641,11 @@
   resolved "https://registry.yarnpkg.com/@tiptap/extension-code/-/extension-code-3.35.1.tgz#37f716ef367bf815b26c5b6919b2a714aadb6e86"
   integrity sha512-RPbxzr2pXVxPUTwanPpMlvkFYq1GfMZ2MuiAsh+ztEvgi1V/yCc9dW1Ept6U7zLid4Fasq8LR9999kWaCp2n6g==
 
+"@tiptap/extension-details@3.35.1":
+  version "3.35.1"
+  resolved "https://registry.yarnpkg.com/@tiptap/extension-details/-/extension-details-3.35.1.tgz#8e81c0f220cc70019a2ff93c85a3751f840b3332"
+  integrity sha512-bBSSgbNJe9tV2CmP6xchKYoctlGo9efCWYTUfw7P0ezYtlyJ/GtbaqdPnNRgUpex1U8BCag546ya2LJ+ekQ/LQ==
+
 "@tiptap/extension-document@3.35.1":
   version "3.35.1"
   resolved "https://registry.yarnpkg.com/@tiptap/extension-document/-/extension-document-3.35.1.tgz#c295b7419e646b8f6db16fcc915cb0c1449ce4d0"

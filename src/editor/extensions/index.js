@@ -6,6 +6,7 @@ import { LineStartBlockMath, StrictInlineMath } from './math.js'
 import { CanonicalParagraph } from './paragraph.js'
 import { ReviewHighlight } from './reviewHighlight.js'
 import { CanonicalTable, TableCell, TableHeader, TableRow } from './table.js'
+import { Toggle, ToggleContent, ToggleSummary } from './toggle.js'
 import { Wikilink } from './wikilink.js'
 
 // Single extension list shared by the editor UI and the Markdown codec.
@@ -26,6 +27,9 @@ export function createExtensions() {
     StrictInlineMath,
     LineStartBlockMath,
     Callout,
+    Toggle,
+    ToggleSummary,
+    ToggleContent,
     Wikilink,
     FileEmbed,
     ReviewHighlight,

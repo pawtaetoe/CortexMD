@@ -133,6 +133,7 @@ describe('runSlashItem', () => {
     ['bulletList', { type: 'bulletList' }],
     ['orderedList', { type: 'orderedList' }],
     ['taskList', { type: 'taskList' }],
+    ['toggle', { type: 'details' }],
     ['quote', { type: 'blockquote' }],
     ['callout', { type: 'callout', attrs: { kind: 'INFO' } }],
     ['divider', { type: 'horizontalRule' }],
@@ -149,6 +150,8 @@ describe('runSlashItem', () => {
     ['bulletList', '- Plan'],
     ['taskList', '- [ ] Plan'],
     ['callout', '> [!INFO]\n> Plan'],
+    // The text becomes the toggle's title, and the caret stays at its end.
+    ['toggle', '<details>\n<summary>Plan </summary>\n\n</details>'],
     // Code keeps the space typed before the slash.
     ['codeBlock', '```\nPlan \n```'],
   ])('%s saves as Markdown', (id, expected) => {

@@ -2,7 +2,7 @@ import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { SLASH_ITEMS } from './slashCommands.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).
-const CONTAINERS = new Set(['doc', 'blockquote', 'callout'])
+const CONTAINERS = new Set(['doc', 'blockquote', 'callout', 'detailsContent'])
 const LIST_ITEMS = new Set(['listItem', 'taskItem'])
 
 // Block types a text block can be turned into, in menu order.
@@ -14,6 +14,7 @@ const TURN_INTO_IDS = [
   'bulletList',
   'orderedList',
   'taskList',
+  'toggle',
   'quote',
   'callout',
   'codeBlock',

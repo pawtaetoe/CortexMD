@@ -44,6 +44,30 @@ describe('prose is never misread as syntax', () => {
   })
 })
 
+describe('toggles', () => {
+  const types = (node) => [node.type, ...(node.content ?? []).flatMap(types)]
+
+  it('parse into a summary and a body', () => {
+    const doc = codec.parse(
+      '<details>\n<summary>Title *here*</summary>\n\nBody\n\n<details>\n<summary>Inner</summary>\n\n</details>\n\n</details>\n',
+    )
+    expect(doc.content).toHaveLength(1)
+    const [summary, body] = doc.content[0].content
+    expect(summary).toMatchObject({ type: 'detailsSummary', content: [{ text: 'Title ' }, {}] })
+    expect(body.content.map((block) => block.type)).toEqual(['paragraph', 'details'])
+  })
+
+  it('stay text when never closed', () => {
+    const doc = codec.parse('<details>\n<summary>Open</summary>\n\nNo end\n')
+    expect(types(doc)).not.toContain('details')
+  })
+
+  it('ignore the `:::` syntax of the upstream extension', () => {
+    const markdown = ':::detailsSummary\nText\n:::\n'
+    expect(types(codec.parse(markdown))).not.toContain('detailsSummary')
+  })
+})
+
 // Text typed in the editor must come back as the same text, never as syntax.
 describe('literal text survives serialize then parse', () => {
   const literals = [
@@ -74,6 +98,8 @@ describe('literal text survives serialize then parse', () => {
     '`not code`',
     '<mark data-c="c1">fake</mark>',
     '<b>not html</b> & &amp; literal',
+    '<details>',
+    '</details>',
   ]
   const paragraphDoc = (text) => ({
     type: 'doc',

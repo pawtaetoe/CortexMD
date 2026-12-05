@@ -12,12 +12,14 @@ use crate::hash::RevHash;
 use crate::index_db::SearchHit;
 use crate::indexer::{Indexer, note_files};
 use crate::links::rewrite_links;
+use crate::merge::{Merge, merge};
 use crate::path::{VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
 use crate::state_db::HistoryEntry;
 use crate::writer::{Change, VaultWriter};
 
-const MAX_CAPTURE_ATTEMPTS: usize = 3;
+// Retries of a read-modify-write that lost a compare-and-swap race.
+const MAX_WRITE_ATTEMPTS: usize = 3;
 const MAX_SLUG_SUFFIX: usize = 100;
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
@@ -49,6 +51,23 @@ pub struct LocalTime<'a> {
 pub struct Moved {
     pub from: VaultPath,
     pub to: VaultPath,
+}
+
+// What an editor save did (docs/03 §2, "Editor Saves vs. Concurrent Writes").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorSave {
+    // Note now holds `bytes`: editor text, or its merge with disk.
+    Saved {
+        rev: RevHash,
+        bytes: Vec<u8>,
+        merged: bool,
+    },
+    // Overlap: editor text went to `copy`; disk `bytes` stand.
+    Conflict {
+        copy: VaultPath,
+        rev: RevHash,
+        bytes: Vec<u8>,
+    },
 }
 
 // Note operations over one vault root; every commit refreshes the index.
@@ -110,6 +129,66 @@ impl Vault {
             .flatten()
             .next()
             .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // Saves editor text over its loaded `base`, merging newer disk writes.
+    pub fn save_editor(
+        &mut self,
+        path: &VaultPath,
+        base: (&[u8], &RevHash),
+        edited: &[u8],
+        device_id: &str,
+        actor: &Actor,
+    ) -> Result<EditorSave> {
+        let (base_bytes, base_rev) = base;
+        let (base_text, edited_text) = (utf8(base_bytes)?, utf8(edited)?);
+        let mut expected = base_rev.clone();
+        let mut bytes = edited.to_vec();
+        let mut merged = false;
+        let mut last_error = None;
+        for _ in 0..MAX_WRITE_ATTEMPTS {
+            match self.save(path, &bytes, Some(&expected), actor) {
+                Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
+                result => return result.map(|rev| EditorSave::Saved { rev, bytes, merged }),
+            }
+            let (disk, rev) = self.read_text(path)?;
+            match merge(base_text, &disk, edited_text) {
+                Merge::Clean(text) => (bytes, merged, expected) = (text.into_bytes(), true, rev),
+                Merge::Conflict => {
+                    let copy = self.save_conflict_copy(path, edited, device_id, actor)?;
+                    return Ok(EditorSave::Conflict {
+                        copy,
+                        rev,
+                        bytes: disk.into_bytes(),
+                    });
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| VaultError::NotFound(path.as_str().to_owned())))
+    }
+
+    // Writes `<note>.conflict-<device_id>.md`, replacing this device's earlier copy.
+    fn save_conflict_copy(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        device_id: &str,
+        actor: &Actor,
+    ) -> Result<VaultPath> {
+        if device_id.contains('/') {
+            return Err(VaultError::PathInvalid {
+                path: device_id.to_owned(),
+                reason: "device id must be one path segment",
+            });
+        }
+        let copy = VaultPath::parse(&format!("{}.conflict-{device_id}.md", slug_of(path)))?;
+        let existing = match self.writer.read(&copy) {
+            Ok((_, rev)) => Some(rev),
+            Err(VaultError::NotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        self.save(&copy, bytes, existing.as_ref(), actor)?;
+        Ok(copy)
     }
 
     // Agent-facing create: `slug_path` is `<folder>/<kebab-slug>` and must match the type folder.
@@ -179,7 +258,7 @@ impl Vault {
         line.push('\n');
 
         let mut last_error = None;
-        for _ in 0..MAX_CAPTURE_ATTEMPTS {
+        for _ in 0..MAX_WRITE_ATTEMPTS {
             let (bytes, expected) = match self.writer.read(&path) {
                 Ok((mut bytes, rev)) => {
                     if !bytes.is_empty() && !bytes.ends_with(b"\n") {
@@ -301,9 +380,7 @@ impl Vault {
 
     fn read_text(&self, path: &VaultPath) -> Result<(String, RevHash)> {
         let (bytes, rev) = self.writer.read(path)?;
-        let text = String::from_utf8(bytes)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        Ok((text, rev))
+        Ok((utf8(&bytes)?.to_owned(), rev))
     }
 
     // The page plus every note in its same-named sub-page folder (docs/01 §1).
@@ -339,6 +416,11 @@ impl Vault {
         }
         Ok(referrers)
     }
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error).into())
 }
 
 fn check_policy(actor: &Actor, op: AgentOp, path: &VaultPath, text: &str) -> Result<()> {
@@ -482,6 +564,10 @@ mod tests {
 
     fn agent() -> Actor {
         Actor::new("me", ActorKind::Agent)
+    }
+
+    fn sync() -> Actor {
+        Actor::new("server", ActorKind::Sync)
     }
 
     fn draft(title: &str, note_type: &str, body: &str) -> NoteDraft {
@@ -714,5 +800,97 @@ mod tests {
             .map(|entry| entry.hash)
             .collect();
         assert_eq!(versions, vec![v2, v1]);
+    }
+
+    #[test]
+    fn editor_save_without_concurrent_writes_saves_as_typed() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\n", None, &human()).unwrap();
+
+        let saved = vault
+            .save_editor(&path, (b"a\nb\n", &base), b"a\nB\n", "me-laptop", &human())
+            .unwrap();
+        assert!(matches!(saved, EditorSave::Saved { merged: false, .. }));
+        assert_eq!(text(&vault, "notes/a.md"), "a\nB\n");
+    }
+
+    #[test]
+    fn editor_save_merges_with_a_concurrent_sync_write() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\nc\n", None, &human()).unwrap();
+        vault
+            .save(&path, b"a\nb\nc\n- agent\n", Some(&base), &sync())
+            .unwrap();
+
+        let saved = vault
+            .save_editor(
+                &path,
+                (b"a\nb\nc\n", &base),
+                b"A\nb\nc\n",
+                "me-laptop",
+                &human(),
+            )
+            .unwrap();
+        let EditorSave::Saved { rev, bytes, merged } = saved else {
+            panic!("expected a merged save");
+        };
+        assert!(merged);
+        assert_eq!(bytes, b"A\nb\nc\n- agent\n");
+        assert_eq!(vault.read(&path).unwrap(), (bytes, rev));
+    }
+
+    #[test]
+    fn editor_save_overlap_keeps_disk_and_writes_a_conflict_copy() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\n", None, &human()).unwrap();
+        let theirs = vault.save(&path, b"a\nX\n", Some(&base), &sync()).unwrap();
+
+        for typed in ["a\nY\n", "a\nZ\n"] {
+            let saved = vault
+                .save_editor(
+                    &path,
+                    (b"a\nb\n", &base),
+                    typed.as_bytes(),
+                    "me-laptop",
+                    &human(),
+                )
+                .unwrap();
+            assert_eq!(
+                saved,
+                EditorSave::Conflict {
+                    copy: note("notes/a.conflict-me-laptop.md"),
+                    rev: theirs.clone(),
+                    bytes: b"a\nX\n".to_vec(),
+                },
+            );
+            assert_eq!(text(&vault, "notes/a.conflict-me-laptop.md"), typed);
+        }
+        assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
+    }
+
+    #[test]
+    fn editor_save_rejects_a_device_id_with_a_slash() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\n", None, &human()).unwrap();
+        vault.save(&path, b"X\n", Some(&base), &sync()).unwrap();
+
+        let result = vault.save_editor(&path, (b"a\n", &base), b"Y\n", "../x", &human());
+        assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        assert_eq!(text(&vault, "notes/a.md"), "X\n");
+    }
+
+    #[test]
+    fn editor_save_rejects_text_that_is_not_utf8() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\n", None, &human()).unwrap();
+
+        let result = vault.save_editor(&path, (b"a\n", &base), b"\xff\n", "me-laptop", &human());
+        assert!(matches!(result, Err(VaultError::Io(_))));
+        assert_eq!(text(&vault, "notes/a.md"), "a\n");
     }
 }

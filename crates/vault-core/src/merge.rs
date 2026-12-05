@@ -1,0 +1,391 @@
+use std::cmp::Ordering;
+use std::iter::Peekable;
+use std::vec::IntoIter;
+
+use diffy::{DiffOptions, Line};
+
+// Merge outcome; on conflict the caller keeps both versions whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Merge {
+    Clean(String),
+    Conflict,
+}
+
+// One side's replacement of base lines `start..end`; empty means insertion.
+#[derive(Debug)]
+struct Edit<'a> {
+    start: usize,
+    end: usize,
+    lines: Vec<&'a str>,
+}
+
+impl Edit<'_> {
+    fn is_insertion(&self) -> bool {
+        self.start == self.end
+    }
+}
+
+type Edits<'a> = Peekable<IntoIter<Edit<'a>>>;
+
+// Line three-way merge for sync and editor saves (docs/02 §4):
+// - `current`: version stored on disk or server; its insertions go first.
+// - `incoming`: version being saved or pushed.
+pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
+    if current == incoming || incoming == base {
+        return Merge::Clean(current.to_owned());
+    }
+    if current == base {
+        return Merge::Clean(incoming.to_owned());
+    }
+
+    let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let mut ours = edits(base, current).into_iter().peekable();
+    let mut theirs = edits(base, incoming).into_iter().peekable();
+    let mut out = String::with_capacity(current.len().max(incoming.len()));
+    let mut at = 0;
+
+    while let Some(first) = next_edit(&mut ours, &mut theirs) {
+        let (mut lo, mut hi) = (first.edit.start, first.edit.end);
+        let (mut group_current, mut group_incoming) = (Vec::new(), Vec::new());
+        match first.side {
+            Side::Current => group_current.push(first.edit),
+            Side::Incoming => group_incoming.push(first.edit),
+        }
+        // Pull in every edit on either side that overlaps the growing span.
+        loop {
+            let mut grew = false;
+            for (side, group) in [
+                (&mut ours, &mut group_current),
+                (&mut theirs, &mut group_incoming),
+            ] {
+                while let Some(edit) = side.next_if(|edit| overlaps(lo, hi, edit)) {
+                    lo = lo.min(edit.start);
+                    hi = hi.max(edit.end);
+                    group.push(edit);
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+
+        push_lines(&mut out, &base_lines[at..lo]);
+        let current_span = render(&base_lines, lo, hi, &group_current);
+        let incoming_span = render(&base_lines, lo, hi, &group_incoming);
+        if group_incoming.is_empty() || current_span == incoming_span {
+            push_lines(&mut out, &current_span);
+        } else if group_current.is_empty() {
+            push_lines(&mut out, &incoming_span);
+        } else if group_current
+            .iter()
+            .chain(&group_incoming)
+            .all(Edit::is_insertion)
+        {
+            // Concurrent insertions at one spot keep both, current first.
+            push_lines(&mut out, &current_span);
+            push_lines(&mut out, &incoming_span);
+        } else {
+            return Merge::Conflict;
+        }
+        at = hi;
+    }
+    push_lines(&mut out, &base_lines[at..]);
+    Merge::Clean(out)
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Current,
+    Incoming,
+}
+
+struct Next<'a> {
+    side: Side,
+    edit: Edit<'a>,
+}
+
+// Earliest pending edit; insertions sort before edits at the same line.
+fn next_edit<'a>(ours: &mut Edits<'a>, theirs: &mut Edits<'a>) -> Option<Next<'a>> {
+    let key = |edit: &Edit| (edit.start, edit.end);
+    let side = match (ours.peek(), theirs.peek()) {
+        (None, None) => return None,
+        (Some(_), None) => Side::Current,
+        (None, Some(_)) => Side::Incoming,
+        (Some(a), Some(b)) => match key(a).cmp(&key(b)) {
+            Ordering::Greater => Side::Incoming,
+            _ => Side::Current,
+        },
+    };
+    let edit = match side {
+        Side::Current => ours.next(),
+        Side::Incoming => theirs.next(),
+    }?;
+    Some(Next { side, edit })
+}
+
+// Touching edits don't overlap, except two insertions at one line.
+fn overlaps(lo: usize, hi: usize, edit: &Edit) -> bool {
+    (lo < edit.end && edit.start < hi) || (lo == hi && edit.is_insertion() && lo == edit.start)
+}
+
+// One side's text for base lines `lo..hi`.
+fn render<'a>(base: &[&'a str], lo: usize, hi: usize, group: &[Edit<'a>]) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut at = lo;
+    for edit in group {
+        lines.extend_from_slice(&base[at..edit.start]);
+        lines.extend_from_slice(&edit.lines);
+        at = edit.end;
+    }
+    lines.extend_from_slice(&base[at..hi]);
+    lines
+}
+
+// Appends lines, adding a missing newline so lines never fuse.
+fn push_lines(out: &mut String, lines: &[&str]) {
+    for line in lines {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+}
+
+// The edits turning `base` into `side`, in base order.
+fn edits<'a>(base: &'a str, side: &'a str) -> Vec<Edit<'a>> {
+    // Context longer than both texts yields one whole-file hunk.
+    let patch = DiffOptions::new()
+        .set_context_len(base.len() + side.len() + 1)
+        .create_patch(base, side);
+    // Hunk lines borrow the patch, so inserted text comes from `side`.
+    let side_lines: Vec<&str> = side.split_inclusive('\n').collect();
+    let mut edits = Vec::new();
+    for hunk in patch.hunks() {
+        let mut at = hunk.old_range().start().saturating_sub(1);
+        let mut side_at = hunk.new_range().start().saturating_sub(1);
+        let mut open: Option<Edit> = None;
+        for line in hunk.lines() {
+            match line {
+                Line::Context(_) => {
+                    edits.extend(open.take());
+                    at += 1;
+                    side_at += 1;
+                }
+                Line::Delete(_) => {
+                    open.get_or_insert_with(|| empty_edit(at)).end += 1;
+                    at += 1;
+                }
+                Line::Insert(_) => {
+                    let edit = open.get_or_insert_with(|| empty_edit(at));
+                    edit.lines.push(side_lines[side_at]);
+                    side_at += 1;
+                }
+            }
+        }
+        edits.extend(open);
+    }
+    edits
+}
+
+fn empty_edit<'a>(at: usize) -> Edit<'a> {
+    Edit {
+        start: at,
+        end: at,
+        lines: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn clean(base: &str, current: &str, incoming: &str) -> String {
+        match merge(base, current, incoming) {
+            Merge::Clean(text) => text,
+            Merge::Conflict => panic!("expected a clean merge"),
+        }
+    }
+
+    #[test]
+    fn disjoint_edits_merge() {
+        let base = "a\nb\nc\nd\ne\n";
+        assert_eq!(
+            clean(base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"),
+            "A\nb\nc\nd\nE\n"
+        );
+    }
+
+    #[test]
+    fn edits_on_adjacent_lines_merge() {
+        assert_eq!(clean("a\nb\n", "A\nb\n", "a\nB\n"), "A\nB\n");
+    }
+
+    #[test]
+    fn same_change_on_both_sides_is_taken_once() {
+        assert_eq!(clean("a\nb\n", "a\nX\n", "a\nX\n"), "a\nX\n");
+    }
+
+    #[test]
+    fn concurrent_appends_keep_both_current_first() {
+        let base = "# Inbox\n- 09:00 one\n";
+        let current = "# Inbox\n- 09:00 one\n- 09:05 server\n";
+        let incoming = "# Inbox\n- 09:00 one\n- 09:06 device\n";
+        assert_eq!(
+            clean(base, current, incoming),
+            "# Inbox\n- 09:00 one\n- 09:05 server\n- 09:06 device\n",
+        );
+    }
+
+    #[test]
+    fn insertion_before_a_changed_line_merges() {
+        assert_eq!(clean("a\nb\n", "a\nnew\nb\n", "a\nB\n"), "a\nnew\nB\n");
+    }
+
+    #[test]
+    fn insertion_after_a_changed_line_merges() {
+        assert_eq!(
+            clean("a\nb\nc\n", "a\nB\nc\n", "a\nb\nnew\nc\n"),
+            "a\nB\nnew\nc\n"
+        );
+    }
+
+    #[test]
+    fn overlapping_changes_conflict() {
+        assert_eq!(
+            merge("a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n"),
+            Merge::Conflict
+        );
+    }
+
+    #[test]
+    fn insertion_inside_a_replaced_block_conflicts() {
+        assert_eq!(merge("a\nb\nc\n", "x\n", "a\nb\nnew\nc\n"), Merge::Conflict);
+    }
+
+    #[test]
+    fn appends_without_final_newline_do_not_fuse() {
+        assert_eq!(clean("a\n", "a\nx", "a\ny"), "a\nx\ny");
+    }
+
+    #[test]
+    fn empty_base_with_two_texts_keeps_both() {
+        assert_eq!(clean("", "x\n", "y\n"), "x\ny\n");
+    }
+
+    // A base of unique lines and one side's random edit of it.
+    #[derive(Clone, Debug)]
+    enum Op {
+        Keep,
+        Delete,
+        Replace,
+        InsertBefore,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            6 => Just(Op::Keep),
+            1 => Just(Op::Delete),
+            1 => Just(Op::Replace),
+            1 => Just(Op::InsertBefore),
+        ]
+    }
+
+    // Applies `ops` to base lines `b0..`; new lines are unique per `tag`.
+    fn apply(len: usize, ops: &[Op], tag: &str, append: bool) -> (String, HashSet<String>) {
+        let (mut text, mut deleted) = (String::new(), HashSet::new());
+        for (i, op) in ops.iter().enumerate().take(len) {
+            let line = format!("b{i}\n");
+            match op {
+                Op::Keep => text.push_str(&line),
+                Op::Delete => {
+                    deleted.insert(line);
+                }
+                Op::Replace => {
+                    text.push_str(&format!("{tag}{i}\n"));
+                    deleted.insert(line);
+                }
+                Op::InsertBefore => text.push_str(&format!("{tag}{i}\n{line}")),
+            }
+        }
+        if append {
+            text.push_str(&format!("{tag}-end\n"));
+        }
+        (text, deleted)
+    }
+
+    fn base_text(len: usize) -> String {
+        (0..len).map(|i| format!("b{i}\n")).collect()
+    }
+
+    proptest! {
+        #[test]
+        fn unchanged_side_yields_the_other(
+            ops in prop::collection::vec(op(), 0..20),
+            append in any::<bool>(),
+        ) {
+            let base = base_text(ops.len());
+            let (side, _) = apply(ops.len(), &ops, "c", append);
+            prop_assert_eq!(merge(&base, &side, &base), Merge::Clean(side.clone()));
+            prop_assert_eq!(merge(&base, &base, &side), Merge::Clean(side.clone()));
+            prop_assert_eq!(merge(&base, &side, &side), Merge::Clean(side.clone()));
+        }
+
+        // No loss in a clean merge:
+        // - Every added line and every line neither side deleted is kept.
+        // - Every line a side deleted is dropped.
+        #[test]
+        fn clean_merges_lose_nothing(
+            current_ops in prop::collection::vec(op(), 0..20),
+            incoming_ops in prop::collection::vec(op(), 0..20),
+            append_current in any::<bool>(),
+            append_incoming in any::<bool>(),
+        ) {
+            let len = current_ops.len().min(incoming_ops.len());
+            let base = base_text(len);
+            let (current, deleted_current) = apply(len, &current_ops, "c", append_current);
+            let (incoming, deleted_incoming) = apply(len, &incoming_ops, "i", append_incoming);
+            if let Merge::Clean(result) = merge(&base, &current, &incoming) {
+                let result: HashSet<&str> = result.split_inclusive('\n').collect();
+                let base_lines: HashSet<&str> = base.split_inclusive('\n').collect();
+                for line in current.split_inclusive('\n').chain(incoming.split_inclusive('\n')) {
+                    let deleted = deleted_current.contains(line) || deleted_incoming.contains(line);
+                    if !base_lines.contains(line) || !deleted {
+                        prop_assert!(result.contains(line), "lost {line:?}");
+                    }
+                }
+                for line in deleted_current.iter().chain(&deleted_incoming) {
+                    prop_assert!(!result.contains(line.as_str()), "kept deleted {line:?}");
+                }
+            }
+        }
+
+        // Insertions alone never conflict, and both sides survive in order.
+        #[test]
+        fn insertions_only_always_merge(
+            current_ops in prop::collection::vec(prop_oneof![Just(Op::Keep), Just(Op::InsertBefore)], 0..20),
+            incoming_ops in prop::collection::vec(prop_oneof![Just(Op::Keep), Just(Op::InsertBefore)], 0..20),
+            append_current in any::<bool>(),
+            append_incoming in any::<bool>(),
+        ) {
+            let len = current_ops.len().min(incoming_ops.len());
+            let base = base_text(len);
+            let (current, _) = apply(len, &current_ops, "c", append_current);
+            let (incoming, _) = apply(len, &incoming_ops, "i", append_incoming);
+            let Merge::Clean(result) = merge(&base, &current, &incoming) else {
+                return Err(TestCaseError::fail("insertions conflicted"));
+            };
+            let result: Vec<&str> = result.split_inclusive('\n').collect();
+            for side in [&current, &incoming] {
+                let mut rest = result.iter();
+                for line in side.split_inclusive('\n') {
+                    prop_assert!(rest.any(|kept| *kept == line), "lost or reordered {line:?}");
+                }
+            }
+        }
+    }
+}

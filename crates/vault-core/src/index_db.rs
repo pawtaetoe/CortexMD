@@ -1,0 +1,380 @@
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use crate::error::Result;
+use crate::extract::NoteFacts;
+use crate::hash::RevHash;
+use crate::path::VaultPath;
+
+// Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
+const SCHEMA_VERSION: i64 = 1;
+const SCHEMA: &str = "
+    CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        type TEXT,
+        status TEXT,
+        author TEXT,
+        write_policy TEXT NOT NULL,
+        open_reviews INTEGER NOT NULL,
+        rev_hash TEXT NOT NULL,
+        mtime INTEGER NOT NULL,
+        size INTEGER NOT NULL
+    );
+    CREATE VIRTUAL TABLE notes_fts USING fts5(title, tags, body, tokenize = 'porter unicode61');
+    CREATE VIRTUAL TABLE notes_cjk USING fts5(title, body, tokenize = 'trigram');
+    CREATE TABLE observations (note_id INTEGER NOT NULL, tag TEXT NOT NULL, content TEXT NOT NULL);
+    CREATE INDEX observations_by_note ON observations (note_id);
+    CREATE INDEX observations_by_tag ON observations (tag);
+    CREATE TABLE links (note_id INTEGER NOT NULL, dst_slug TEXT NOT NULL COLLATE NOCASE);
+    CREATE INDEX links_by_note ON links (note_id);
+    CREATE INDEX links_by_dst ON links (dst_slug);
+    CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL);
+    CREATE INDEX embeds_by_note ON embeds (note_id);
+    CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
+";
+// Trigram matching needs at least three characters.
+const MIN_TRIGRAM_CHARS: usize = 3;
+
+// When a file was last indexed, to skip unchanged files on scan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub rev_hash: RevHash,
+    pub mtime: i64,
+    pub size: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchHit {
+    pub path: String,
+    pub title: String,
+    pub snippet: String,
+}
+
+// Disposable search and link index in `.cortex/index.db` (docs/02 §2).
+pub struct IndexDb {
+    conn: Connection,
+}
+
+impl IndexDb {
+    pub fn open(file: &Path) -> Result<Self> {
+        let conn = Connection::open(file)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let conn = match version {
+            SCHEMA_VERSION => conn,
+            _ => {
+                drop(conn);
+                recreate(file)?
+            }
+        };
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        Ok(Self { conn })
+    }
+
+    pub fn upsert(&mut self, path: &VaultPath, facts: &NoteFacts, stamp: &FileStamp) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some(id) = note_id(&tx, path.as_str())? {
+            delete_rows(&tx, id)?;
+        }
+        tx.execute(
+            "INSERT INTO notes (path, title, type, status, author, write_policy, open_reviews, rev_hash, mtime, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                path.as_str(),
+                facts.title,
+                facts.note_type,
+                facts.status,
+                facts.author,
+                facts.write_policy.as_str(),
+                facts.open_reviews as i64,
+                stamp.rev_hash.as_str(),
+                stamp.mtime,
+                stamp.size,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO notes_fts (rowid, title, tags, body) VALUES (?1, ?2, ?3, ?4)",
+            params![id, facts.title, facts.tags.join(" "), facts.body],
+        )?;
+        tx.execute(
+            "INSERT INTO notes_cjk (rowid, title, body) VALUES (?1, ?2, ?3)",
+            params![id, facts.title, facts.body],
+        )?;
+        for link in &facts.links {
+            tx.execute(
+                "INSERT INTO links (note_id, dst_slug) VALUES (?1, ?2)",
+                params![id, link],
+            )?;
+        }
+        for embed in &facts.embeds {
+            tx.execute(
+                "INSERT INTO embeds (note_id, attachment_path) VALUES (?1, ?2)",
+                params![id, embed],
+            )?;
+        }
+        for observation in &facts.observations {
+            tx.execute(
+                "INSERT INTO observations (note_id, tag, content) VALUES (?1, ?2, ?3)",
+                params![id, observation.tag, observation.content],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove(&mut self, path: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some(id) = note_id(&tx, path)? {
+            delete_rows(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn stamps(&self) -> Result<HashMap<String, FileStamp>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT path, rev_hash, mtime, size FROM notes")?;
+        let rows = statement.query_map([], |row| {
+            let stamp = FileStamp {
+                rev_hash: RevHash::from_stored(row.get(1)?),
+                mtime: row.get(2)?,
+                size: row.get(3)?,
+            };
+            Ok((row.get(0)?, stamp))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Ranked full-text search; CJK queries use the trigram table (docs/02 §2).
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        let limit = limit as i64;
+        if !query.chars().any(is_cjk) {
+            return match fts_query(query) {
+                Some(fts) => self.hits(
+                    "SELECT n.path, n.title, snippet(notes_fts, 2, '', '', '…', 12)
+                     FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+                     WHERE notes_fts MATCH ?1
+                     ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2",
+                    params![fts, limit],
+                ),
+                None => Ok(Vec::new()),
+            };
+        }
+        let query = query.trim();
+        if query.chars().count() >= MIN_TRIGRAM_CHARS {
+            return self.hits(
+                "SELECT n.path, n.title, snippet(notes_cjk, 1, '', '', '…', 12)
+                 FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
+                 WHERE notes_cjk MATCH ?1 ORDER BY rank LIMIT ?2",
+                params![quote_phrase(query), limit],
+            );
+        }
+        self.hits(
+            "SELECT path, title, '' FROM notes
+             WHERE title LIKE '%' || ?1 || '%' ESCAPE '\\' ORDER BY title LIMIT ?2",
+            params![escape_like(query), limit],
+        )
+    }
+
+    // Notes linking to `path` via `[[folder/slug]]`, case-insensitively.
+    pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
+        let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM links l JOIN notes n ON n.id = l.note_id
+             WHERE l.dst_slug = ?1 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([slug], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn hits(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<SearchHit>> {
+        let mut statement = self.conn.prepare(sql)?;
+        let rows = statement.query_map(params, |row| {
+            Ok(SearchHit {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                snippet: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+fn recreate(file: &Path) -> Result<Connection> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = file.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::remove_file(&name) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    let conn = Connection::open(file)?;
+    conn.execute_batch(SCHEMA)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(conn)
+}
+
+fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
+    Ok(tx
+        .query_row("SELECT id FROM notes WHERE path = ?1", [path], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
+fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
+    for sql in [
+        "DELETE FROM notes_fts WHERE rowid = ?1",
+        "DELETE FROM notes_cjk WHERE rowid = ?1",
+        "DELETE FROM links WHERE note_id = ?1",
+        "DELETE FROM embeds WHERE note_id = ?1",
+        "DELETE FROM observations WHERE note_id = ?1",
+        "DELETE FROM notes WHERE id = ?1",
+    ] {
+        tx.execute(sql, [id])?;
+    }
+    Ok(())
+}
+
+// Quotes every term so user text is never FTS syntax; the last term matches as a prefix.
+fn fts_query(query: &str) -> Option<String> {
+    let terms: Vec<String> = query.split_whitespace().map(quote_phrase).collect();
+    let last = terms.last()?;
+    let mut quoted = terms[..terms.len() - 1].to_vec();
+    quoted.push(format!("{last}*"));
+    Some(quoted.join(" "))
+}
+
+fn quote_phrase(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+fn escape_like(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF // Hiragana, Katakana.
+        | 0x3400..=0x4DBF // CJK Extension A.
+        | 0x4E00..=0x9FFF // CJK Unified Ideographs.
+        | 0xAC00..=0xD7AF // Hangul syllables.
+        | 0xF900..=0xFAFF // CJK Compatibility Ideographs.
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn index_note(db: &mut IndexDb, path: &str, text: &str) {
+        let path = VaultPath::parse(path).unwrap();
+        let facts = NoteFacts::extract(&path, text);
+        let stamp = FileStamp {
+            rev_hash: RevHash::of(text.as_bytes()),
+            mtime: 1,
+            size: text.len() as i64,
+        };
+        db.upsert(&path, &facts, &stamp).unwrap();
+    }
+
+    fn open() -> (tempfile::TempDir, IndexDb) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = IndexDb::open(&dir.path().join("index.db")).unwrap();
+        (dir, db)
+    }
+
+    fn paths(hits: Vec<SearchHit>) -> Vec<String> {
+        hits.into_iter().map(|hit| hit.path).collect()
+    }
+
+    #[test]
+    fn searches_with_title_ranked_first_and_prefix_matching() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "a.md",
+            "---\ntitle: Notes\n---\nConsensus appears in the body.\n",
+        );
+        index_note(&mut db, "b.md", "---\ntitle: Consensus\n---\nBody.\n");
+        assert_eq!(
+            paths(db.search("consensus", 10).unwrap()),
+            vec!["b.md", "a.md"]
+        );
+        assert_eq!(paths(db.search("consen", 10).unwrap()).len(), 2);
+        assert!(db.search("\"unbalanced (", 10).unwrap().is_empty());
+        assert!(db.search("   ", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn searches_cjk_text() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "zh.md",
+            "---\ntitle: 會議\n---\n我們討論了分散式共識演算法。\n",
+        );
+        index_note(
+            &mut db,
+            "ja.md",
+            "---\ntitle: メモ\n---\n分散システムの設計。\n",
+        );
+        assert_eq!(paths(db.search("共識演算", 10).unwrap()), vec!["zh.md"]);
+        assert_eq!(paths(db.search("分散", 10).unwrap()), Vec::<String>::new());
+        assert_eq!(paths(db.search("會議", 10).unwrap()), vec!["zh.md"]);
+    }
+
+    #[test]
+    fn upsert_replaces_and_remove_deletes() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "a.md", "Old words [[x]]\n");
+        index_note(&mut db, "a.md", "New words\n");
+        assert!(db.search("old", 10).unwrap().is_empty());
+        assert_eq!(paths(db.search("new", 10).unwrap()), vec!["a.md"]);
+        assert!(
+            db.backlinks(&VaultPath::parse("x.md").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+
+        db.remove("a.md").unwrap();
+        assert!(db.search("new", 10).unwrap().is_empty());
+        assert!(db.stamps().unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_backlinks_case_insensitively() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "a.md", "See [[Projects/X]].\n");
+        index_note(
+            &mut db,
+            "b.md",
+            "See [[projects/x|alias]] and [[projects/x#Part]].\n",
+        );
+        index_note(&mut db, "c.md", "See [[projects/y]].\n");
+        let target = VaultPath::parse("projects/x.md").unwrap();
+        assert_eq!(db.backlinks(&target).unwrap(), vec!["a.md", "b.md"]);
+    }
+
+    #[test]
+    fn schema_change_rebuilds_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("index.db");
+        let mut db = IndexDb::open(&file).unwrap();
+        index_note(&mut db, "a.md", "Text\n");
+        db.conn.pragma_update(None, "user_version", 0).unwrap();
+        drop(db);
+        assert!(IndexDb::open(&file).unwrap().stamps().unwrap().is_empty());
+    }
+}

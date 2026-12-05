@@ -1,9 +1,9 @@
 use std::fmt;
 
-use serde::Deserialize;
+use serde_norway::Mapping;
 
 use crate::actor::{Actor, ActorKind};
-use crate::envelope::Envelope;
+use crate::envelope::{Envelope, frontmatter_str};
 use crate::error::{Result, VaultError};
 use crate::path::VaultPath;
 
@@ -40,17 +40,19 @@ impl WritePolicy {
         }
     }
 
-    // Missing or invalid frontmatter, AGENTS.md, and templates are locked (docs/01 §2).
     pub fn of_note(path: &VaultPath, text: &str) -> Self {
+        Self::from_frontmatter(path, Envelope::split(text).frontmatter_map().as_ref())
+    }
+
+    // Missing or invalid frontmatter, AGENTS.md, and templates are locked (docs/01 §2).
+    pub(crate) fn from_frontmatter(path: &VaultPath, frontmatter: Option<&Mapping>) -> Self {
         let always_locked = path.as_str() == "AGENTS.md" || path.as_str().starts_with("templates/");
         if always_locked {
             return Self::HumanLocked;
         }
-        Envelope::split(text)
-            .frontmatter_yaml()
-            .and_then(|yaml| serde_norway::from_str::<PolicyField>(yaml).ok())
-            .and_then(|field| field.write_policy)
-            .and_then(|value| Self::parse(&value))
+        frontmatter
+            .and_then(|map| frontmatter_str(map, "write_policy"))
+            .and_then(Self::parse)
             .unwrap_or(Self::HumanLocked)
     }
 }
@@ -59,11 +61,6 @@ impl fmt::Display for WritePolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
-}
-
-#[derive(Deserialize)]
-struct PolicyField {
-    write_policy: Option<String>,
 }
 
 // Agent changes gated by the policy matrix; reads are always allowed.

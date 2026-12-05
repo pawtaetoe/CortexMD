@@ -1,3 +1,5 @@
+use serde_norway::{Mapping, Value};
+
 const FENCE: &str = "---";
 const REVIEW_START: &str = "<!-- cortex-review:start -->";
 const REVIEW_END: &str = "<!-- cortex-review:end -->";
@@ -37,6 +39,11 @@ impl<'a> Envelope<'a> {
         Some(&inner[..close])
     }
 
+    // Parsed frontmatter keys; `None` when absent or not a YAML mapping.
+    pub fn frontmatter_map(&self) -> Option<Mapping> {
+        serde_norway::from_str(self.frontmatter_yaml()?).ok()
+    }
+
     pub fn assemble(&self) -> String {
         [
             self.frontmatter.unwrap_or_default(),
@@ -45,6 +52,10 @@ impl<'a> Envelope<'a> {
         ]
         .concat()
     }
+}
+
+pub(crate) fn frontmatter_str<'m>(map: &'m Mapping, key: &str) -> Option<&'m str> {
+    map.get(key).and_then(Value::as_str)
 }
 
 // Length of the leading `---` block, including the closing fence's line break.

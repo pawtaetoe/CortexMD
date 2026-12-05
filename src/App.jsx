@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
-import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
+import { HISTORY_COMMAND, PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
 import { createNote, errorMessage, listNotes, noteFolders, readNote } from './vault.js'
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
@@ -11,6 +11,7 @@ export function App() {
   const [notes, setNotes] = useState({ status: 'loading', items: [] })
   const [open, setOpen] = useState(null)
   const [openError, setOpenError] = useState(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const loadNotes = useCallback(async () => {
     try {
@@ -37,6 +38,7 @@ export function App() {
       setOpenError(null)
       openPath.current = entry.path
       setOpen({ path: entry.path, title: entry.title, note, focus })
+      setHistoryOpen(false)
       return true
     } catch (error) {
       setOpenError({ entry, message: errorMessage(error) })
@@ -56,7 +58,11 @@ export function App() {
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
-  const commands = useMemo(() => paletteCommands(folders), [folders])
+  const noteIsOpen = open !== null
+  const commands = useMemo(
+    () => [...(noteIsOpen ? [HISTORY_COMMAND] : []), ...paletteCommands(folders)],
+    [noteIsOpen, folders],
+  )
 
   const createAndOpen = useCallback(
     async (noteType) => {
@@ -75,6 +81,12 @@ export function App() {
 
   // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
   const runPaletteAction = async (action, returnTo) => {
+    if (action.kind === 'history') {
+      // The panel returns focus to whatever was focused when it opened.
+      returnTo?.focus?.()
+      setHistoryOpen(true)
+      return
+    }
     const alreadyOpen = action.kind === 'open' && action.path === openPath.current
     const opened =
       !alreadyOpen &&
@@ -120,6 +132,8 @@ export function App() {
               title={open.title}
               initialNote={open.note}
               focus={open.focus}
+              historyOpen={historyOpen}
+              onHistoryOpenChange={setHistoryOpen}
               onOpen={openNote}
               onTitleSaved={loadNotes}
             />

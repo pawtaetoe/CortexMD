@@ -44,6 +44,29 @@ export class NoteSaver {
     this.#delayMs = delayMs
   }
 
+  // The note as last loaded or saved.
+  get base() {
+    return this.#base
+  }
+
+  // True while edits wait to be saved, or after a save failed.
+  get hasUnsaved() {
+    return !this.#closed && this.#dirty()
+  }
+
+  // Shows `note`, written by someone else (a restore), as the new base. Only call it with
+  // nothing unsaved, after `flush`. A note restored after deletion saves again.
+  replaceWith(note) {
+    clearTimeout(this.#timer)
+    this.#closed = false
+    this.#base = note
+    this.#frontmatter = note.frontmatter
+    this.#properties = note.properties
+    this.#edits.clear()
+    this.#unsavedKeys.clear()
+    this.#applyNote(note)
+  }
+
   // Sets (`value`) or removes (`null`) a frontmatter key on the next save.
   setProperty(key, value) {
     if (this.#closed) return

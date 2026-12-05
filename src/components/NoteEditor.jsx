@@ -1,10 +1,19 @@
 import { EditorContent, useEditor } from '@tiptap/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createExtensions } from '../editor/extensions/index.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
-import { errorMessage, saveNote, setProperties } from '../vault.js'
+import {
+  compareVersion,
+  errorMessage,
+  noteHistory,
+  readNote,
+  restoreVersion,
+  saveNote,
+  setProperties,
+} from '../vault.js'
+import { HistoryPanel } from './HistoryPanel.jsx'
 import { PropertyBar } from './PropertyBar.jsx'
 
 // Pause after the last keystroke before saving.
@@ -14,12 +23,28 @@ const codec = new MarkdownCodec()
 const STATUS_TEXT = {
   saving: 'Saving…',
   saved: 'Saved',
+  restored: 'Restored',
+}
+
+const UNSAVED_BEFORE_RESTORE = {
+  message:
+    'Your latest changes couldn’t be saved, so nothing was restored. Try again once they save.',
 }
 
 // Edits one note's properties and body; the review block is kept as loaded.
-// `onTitleSaved` runs after a save that included a title change.
-// `focus` ('title' | 'body', optional) puts the cursor there when the note opens.
-export function NoteEditor({ path, title, initialNote, focus, onOpen, onTitleSaved }) {
+// - `onTitleSaved()`: after a save that included a title change, or a restore.
+// - `focus` ('title' | 'body', optional): puts the cursor there when the note opens.
+// - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
+export function NoteEditor({
+  path,
+  title,
+  initialNote,
+  focus,
+  historyOpen,
+  onHistoryOpenChange,
+  onOpen,
+  onTitleSaved,
+}) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
   const [properties, setLocalProperties] = useState(initialNote.properties)
@@ -73,6 +98,36 @@ export function NoteEditor({ path, title, initialNote, focus, onOpen, onTitleSav
     }
   }, [editor, path, initialNote, onTitleSaved])
 
+  // History compares with the file, so pending edits are saved first.
+  const loadHistory = useCallback(async () => {
+    await saver?.flush()
+    return noteHistory(path)
+  }, [saver, path])
+
+  const compare = useCallback((hash) => compareVersion(path, hash), [path])
+
+  const restore = async (version) => {
+    await saver.flush()
+    if (saver.hasUnsaved) throw UNSAVED_BEFORE_RESTORE
+    let note
+    try {
+      note = await restoreVersion(path, saver.base, version.hash)
+    } catch (error) {
+      // Someone else wrote the file since it loaded: show their text, so a retry can work.
+      if (error?.code === 'STALE_REV' && !saver.hasUnsaved) {
+        const fresh = await readNote(path).catch(() => null)
+        if (fresh) saver.replaceWith(fresh)
+      }
+      throw error
+    }
+    saver.replaceWith(note)
+    // A notice about edits kept in a copy stays until read.
+    setStatus((current) => (current.copy ? current : { kind: 'restored' }))
+    onHistoryOpenChange(false)
+    onTitleSaved()
+    editor.commands.focus('start')
+  }
+
   const changeProperty = (key, value) => {
     setLocalProperties((current) => ({ ...current, [key]: value }))
     // An emptied title is removed, so the note falls back to its heading or file name.
@@ -81,8 +136,15 @@ export function NoteEditor({ path, title, initialNote, focus, onOpen, onTitleSav
 
   return (
     <article className="mx-auto max-w-[45rem] px-6 pt-10 pb-24">
-      <div className="flex h-6 justify-end">
+      <div className="flex h-6 items-center justify-end gap-3">
         <SaveStatus status={status} onRetry={() => saver?.flush()} />
+        <button
+          type="button"
+          onClick={() => onHistoryOpenChange(true)}
+          className="shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+        >
+          History
+        </button>
       </div>
       <PropertyBar
         properties={properties}
@@ -95,6 +157,19 @@ export function NoteEditor({ path, title, initialNote, focus, onOpen, onTitleSav
         <CopyNotice status={status} onOpen={onOpen} />
       )}
       <EditorContent editor={editor} />
+      {historyOpen && saver && (
+        <HistoryPanel
+          title={
+            typeof properties?.title === 'string' && properties.title.trim()
+              ? properties.title
+              : title
+          }
+          loadHistory={loadHistory}
+          compare={compare}
+          restore={restore}
+          onClose={() => onHistoryOpenChange(false)}
+        />
+      )}
     </article>
   )
 }

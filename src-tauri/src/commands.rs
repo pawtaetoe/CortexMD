@@ -283,6 +283,125 @@ fn search(vault: &Vault, query: &str) -> Result<Vec<SearchResult>, VaultError> {
     Ok(results)
 }
 
+// One earlier version of a note: `replaced_at` (unix seconds) is when `actor` replaced it;
+// `restore` when that write restored a past version, and `replaced_by` the hash it produced.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryItem {
+    hash: String,
+    replaced_at: i64,
+    actor: &'static str,
+    restore: bool,
+    replaced_by: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiffLineView {
+    kind: &'static str,
+    text: String,
+}
+
+fn version_hash(version: &str) -> CommandResult<RevHash> {
+    RevHash::parse(version).ok_or_else(|| CommandError {
+        code: "PATH_INVALID",
+        message: "That version id is not valid.".to_owned(),
+    })
+}
+
+// A note's history: `current` is the hash of the file now (`None` once deleted), and
+// `entries` its earlier versions, newest first.
+#[derive(Debug, Serialize)]
+pub struct NoteHistory {
+    current: Option<String>,
+    entries: Vec<HistoryItem>,
+}
+
+#[tauri::command]
+pub async fn note_history(state: State<'_, AppState>, path: String) -> CommandResult<NoteHistory> {
+    let path = note_path(&path)?;
+    let (current, entries) = state
+        .vault
+        .run(move |vault| -> vault_core::Result<_> {
+            let current = match vault.read(&path) {
+                Ok((_, rev)) => Some(rev),
+                Err(VaultError::NotFound(_)) => None,
+                Err(error) => return Err(error),
+            };
+            Ok((current, vault.history(&path)?))
+        })
+        .await??;
+    Ok(NoteHistory {
+        current: current.map(|rev| rev.as_str().to_owned()),
+        entries: entries
+            .into_iter()
+            .map(|entry| HistoryItem {
+                hash: entry.hash.as_str().to_owned(),
+                replaced_at: entry.replaced_at,
+                actor: entry.actor.as_str(),
+                restore: entry.restore,
+                replaced_by: entry.replaced_by.map(|hash| hash.as_str().to_owned()),
+            })
+            .collect(),
+    })
+}
+
+// The changes restoring `version` would make: `removed` lines are only in the note as it is
+// now, `added` lines only in the version. Empty when they match.
+#[tauri::command]
+pub async fn compare_version(
+    state: State<'_, AppState>,
+    path: String,
+    version: String,
+) -> CommandResult<Vec<Vec<DiffLineView>>> {
+    let path = note_path(&path)?;
+    let version = version_hash(&version)?;
+    let hunks = state
+        .vault
+        .run(move |vault| vault.compare_version(&path, &version))
+        .await??;
+    Ok(hunks
+        .into_iter()
+        .map(|hunk| {
+            hunk.into_iter()
+                .map(|line| DiffLineView {
+                    kind: line.kind.as_str(),
+                    text: line.text,
+                })
+                .collect()
+        })
+        .collect())
+}
+
+// Writes `version` back over the note the editor loaded as `base`, as a new version, so the
+// current text stays in history; a deleted note comes back. `STALE_REV` if the file changed
+// since `base`; `NOT_TEXT`, writing nothing, for a version the editor could not open.
+#[tauri::command]
+pub async fn restore_version(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    version: String,
+) -> CommandResult<NoteParts> {
+    let path = note_path(&path)?;
+    let version = version_hash(&version)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let bytes = {
+        let path = path.clone();
+        state
+            .vault
+            .run(move |vault| -> CommandResult<Vec<u8>> {
+                let old = vault.note_version(&path, &version)?;
+                NoteParts::from_bytes(&path, old)?;
+                let deleted = matches!(vault.read(&path), Err(VaultError::NotFound(_)));
+                let current = (!deleted).then_some(&expected);
+                vault.restore(&path, &version, current, &human())?;
+                Ok(vault.read(&path)?.0)
+            })
+            .await??
+    };
+    NoteParts::from_bytes(&path, bytes)
+}
+
 // Creates an untitled note of `note_type` in its folder and returns it.
 #[tauri::command]
 pub async fn create_note(

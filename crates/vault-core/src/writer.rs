@@ -249,7 +249,8 @@ impl Store {
     fn stage(&self, planned: Vec<Planned>, staged: &mut Staged) -> Result<()> {
         for change in planned {
             if let Some(replaced) = &change.replaced {
-                let archived = self.archive(&change.path, replaced, staged)?;
+                let replaced_by = change.new_bytes.as_deref().map(RevHash::of);
+                let archived = self.archive(&change.path, replaced, replaced_by, staged)?;
                 staged.archived.push(archived);
             }
             let target = change.path.as_str().to_owned();
@@ -303,8 +304,15 @@ impl Store {
         Ok(())
     }
 
-    // Keeps the replaced bytes restorable for the retention window.
-    fn archive(&self, path: &VaultPath, bytes: &[u8], staged: &mut Staged) -> Result<Archived> {
+    // Keeps the replaced bytes restorable for the retention window. `replaced_by` is the hash
+    // of what replaces them, `None` for a delete.
+    fn archive(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        replaced_by: Option<RevHash>,
+        staged: &mut Staged,
+    ) -> Result<Archived> {
         let hash = RevHash::of(bytes);
         let blob = self.history_dir.join(hash.as_str());
         if !blob.exists() {
@@ -314,6 +322,7 @@ impl Store {
         Ok(Archived {
             path: path.clone(),
             hash,
+            replaced_by,
         })
     }
 

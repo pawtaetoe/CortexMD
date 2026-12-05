@@ -30,6 +30,15 @@ export function paletteCommands(folders) {
   }))
 }
 
+// Opens the open note's history panel.
+export const HISTORY_COMMAND = {
+  id: 'history',
+  title: 'Show page history',
+  hint: 'Earlier versions of this page, to compare and restore',
+  keywords: ['history', 'versions', 'restore', 'undo', 'revert', 'compare'],
+  action: { kind: 'history' },
+}
+
 // Commands matching every word of `query` by title or keyword prefix.
 export function filterCommands(query, commands) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

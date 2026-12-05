@@ -299,3 +299,59 @@ describe('NoteSaver property edits', () => {
     ])
   })
 })
+
+describe('NoteSaver restores', () => {
+  it('reports unsaved work until a save succeeds', async () => {
+    const { editor, saver } = setup('A\n', [new Error('disk full'), saved('AB\n')])
+    expect(saver.hasUnsaved).toBe(false)
+    editor.body = 'AB\n'
+    expect(saver.hasUnsaved).toBe(true)
+    await saver.flush()
+    expect(saver.hasUnsaved).toBe(true)
+    await saver.flush()
+    expect(saver.hasUnsaved).toBe(false)
+    expect(saver.base.body).toBe('AB\n')
+  })
+
+  it('counts a queued property edit as unsaved', () => {
+    const { saver } = setup('A\n', [])
+    saver.setProperty('status', 'done')
+    expect(saver.hasUnsaved).toBe(true)
+  })
+
+  it('shows a restored note and saves later edits over it', async () => {
+    const restored = parts('Old\n', '---\ntitle: Old\n---\n')
+    const { editor, calls, saver } = setup('A\n', [saved('Old!\n', false, restored.frontmatter)])
+    saver.replaceWith(restored)
+    expect(editor.body).toBe('Old\n')
+    expect(editor.shown).toBe(restored)
+    expect(saver.hasUnsaved).toBe(false)
+    editor.body = 'Old!\n'
+    await saver.flush()
+    expect(calls).toEqual([{ base: 'Old\n', frontmatter: restored.frontmatter, body: 'Old!\n' }])
+  })
+
+  it('saves again once a deleted note is restored', async () => {
+    const { editor, calls, saver } = setup('A\n', [
+      { status: 'deleted', copy: 'a.conflict-d.md' },
+      saved('Back!\n'),
+    ])
+    editor.body = 'AB\n'
+    await saver.flush()
+    saver.replaceWith(parts('Back\n'))
+    editor.body = 'Back!\n'
+    await saver.flush()
+    expect(calls.map((call) => call.body)).toEqual(['AB\n', 'Back!\n'])
+  })
+
+  it('cancels a save that was waiting for the typing pause', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, saver } = setup('A\n', [])
+    editor.body = 'AB\n'
+    saver.schedule()
+    editor.body = 'Old\n'
+    saver.replaceWith(parts('Old\n'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toEqual([])
+  })
+})

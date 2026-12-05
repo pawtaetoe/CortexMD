@@ -59,7 +59,25 @@ body {
   animation: fade-enter 140ms ease-out;
 }
 
+/* Side panels slide in from the right edge. */
+@keyframes sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+.sheet-enter {
+  animation: sheet-enter 200ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  @keyframes sheet-enter {
+    from {
+      opacity: 0;
+    }
+  }
+
   @keyframes view-enter {
     from {
       opacity: 0;

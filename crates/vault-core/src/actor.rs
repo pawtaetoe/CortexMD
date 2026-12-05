@@ -25,10 +25,12 @@ impl ActorKind {
 }
 
 // Who makes a change: a user, acting directly, through an agent, or via sync.
+// `restore` marks a change that writes back a past version, so history can tell it apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Actor {
     pub user: String,
     pub kind: ActorKind,
+    pub restore: bool,
 }
 
 impl Actor {
@@ -36,6 +38,15 @@ impl Actor {
         Self {
             user: user.into(),
             kind,
+            restore: false,
+        }
+    }
+
+    // The same actor, writing back a past version.
+    pub fn restoring(&self) -> Self {
+        Self {
+            restore: true,
+            ..self.clone()
         }
     }
 }

@@ -67,6 +67,9 @@ pub fn run() {
             commands::set_properties,
             commands::search_notes,
             commands::create_note,
+            commands::note_history,
+            commands::compare_version,
+            commands::restore_version,
         ])
         .run(tauri::generate_context!())
         .expect("CortexMD failed to start");

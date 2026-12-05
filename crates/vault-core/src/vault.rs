@@ -8,6 +8,7 @@ use serde_norway::{Mapping, Value};
 use crate::actor::{Actor, ActorKind};
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
 use crate::attachment_index::AttachmentIndexer;
+use crate::diff::{DiffLine, line_diff};
 use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
@@ -145,6 +146,22 @@ impl Vault {
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
         self.writer.history(path)
+    }
+
+    // The bytes of one of `path`'s past versions; `NotFound` for a version that is not in
+    // its history or has been pruned.
+    pub fn note_version(&self, path: &VaultPath, version: &RevHash) -> Result<Vec<u8>> {
+        let known = self
+            .history(path)?
+            .iter()
+            .any(|entry| entry.hash == *version);
+        if !known {
+            return Err(VaultError::NotFound(format!(
+                "version {version} of {}",
+                path.as_str()
+            )));
+        }
+        self.writer.history_version(version)
     }
 
     // Saves a whole note; an agent may only rewrite notes whose policy allows it.
@@ -412,7 +429,28 @@ impl Vault {
         Ok(moved)
     }
 
-    // Writes a past version back as a new version, so nothing is lost.
+    // What restoring `version` would change: `Removed` lines are only in the note now, `Added`
+    // lines only in the version. Both sides are normalized as writes are (no BOM, LF endings),
+    // so a version differing only in those matches. A deleted note compares as empty.
+    pub fn compare_version(
+        &self,
+        path: &VaultPath,
+        version: &RevHash,
+    ) -> Result<Vec<Vec<DiffLine>>> {
+        let old = normalize_text(&self.note_version(path, version)?);
+        let current = match self.read(path) {
+            Ok((bytes, _)) => normalize_text(&bytes),
+            Err(VaultError::NotFound(_)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        Ok(line_diff(
+            &String::from_utf8_lossy(&current),
+            &String::from_utf8_lossy(&old),
+        ))
+    }
+
+    // Writes a past version back as a new version, so nothing is lost. `current: None`
+    // brings back a deleted note. History marks the replaced version as restored over.
     pub fn restore(
         &mut self,
         path: &VaultPath,
@@ -420,8 +458,8 @@ impl Vault {
         current: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<RevHash> {
-        let bytes = self.writer.history_version(version)?;
-        self.save(path, &bytes, current, actor)
+        let bytes = self.note_version(path, version)?;
+        self.save(path, &bytes, current, &actor.restoring())
     }
 
     // Stores a file and embeds it in `note` in one commit (docs/01 §3):
@@ -800,6 +838,7 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
 mod tests {
     use super::*;
     use crate::attachment_text::tests::pdf_with_pages;
+    use crate::diff::DiffKind;
 
     fn open(root: &Path) -> Vault {
         Vault::open_with(root, TextExtractor::InProcess).unwrap()
@@ -1057,6 +1096,97 @@ mod tests {
             .map(|entry| entry.hash)
             .collect();
         assert_eq!(versions, vec![v2, v1]);
+    }
+
+    #[test]
+    fn compare_version_ignores_line_endings_and_a_bom() {
+        let (dir, mut vault) = setup();
+        let path = note("projects/x.md");
+        // Another app wrote CRLF with a BOM; the app's next save normalizes it.
+        fs::create_dir_all(dir.path().join("projects")).unwrap();
+        fs::write(dir.path().join("projects/x.md"), b"\xef\xbb\xbfa\r\nb\r\n").unwrap();
+        let raw = RevHash::of(b"\xef\xbb\xbfa\r\nb\r\n");
+        let lf = vault.save(&path, b"a\nb\n", Some(&raw), &human()).unwrap();
+        assert!(vault.compare_version(&path, &raw).unwrap().is_empty());
+
+        vault.save(&path, b"a\nc\n", Some(&lf), &human()).unwrap();
+        let changed: Vec<(DiffKind, String)> = vault
+            .compare_version(&path, &raw)
+            .unwrap()
+            .concat()
+            .into_iter()
+            .map(|line| (line.kind, line.text))
+            .collect();
+        assert_eq!(
+            changed,
+            vec![
+                (DiffKind::Same, "a".to_owned()),
+                (DiffKind::Removed, "c".to_owned()),
+                (DiffKind::Added, "b".to_owned()),
+            ],
+        );
+    }
+
+    #[test]
+    fn history_marks_versions_a_restore_replaced() {
+        let (_dir, mut vault) = setup();
+        let path = note("projects/x.md");
+        let v1 = vault.save(&path, b"v1\n", None, &human()).unwrap();
+        let v2 = vault.save(&path, b"v2\n", Some(&v1), &human()).unwrap();
+        let v3 = vault.restore(&path, &v1, Some(&v2), &human()).unwrap();
+        vault.save(&path, b"v4\n", Some(&v3), &human()).unwrap();
+
+        let marks: Vec<(RevHash, bool)> = vault
+            .history(&path)
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.hash, entry.restore))
+            .collect();
+        assert_eq!(marks, vec![(v1.clone(), false), (v2, true), (v1, false)]);
+        // Each row names what replaced it, so the newest shows who wrote the note as it is.
+        let newest = vault.history(&path).unwrap().remove(0);
+        assert_eq!(newest.replaced_by, Some(RevHash::of(b"v4\n")));
+    }
+
+    #[test]
+    fn a_deleted_note_compares_as_empty_and_can_be_restored() {
+        let (dir, mut vault) = setup();
+        let path = note("projects/x.md");
+        let v1 = vault.save(&path, b"kept\n", None, &human()).unwrap();
+        vault.save(&path, b"later\n", Some(&v1), &human()).unwrap();
+        // Deleted by another app.
+        fs::remove_file(dir.path().join("projects/x.md")).unwrap();
+
+        let added: Vec<DiffKind> = vault
+            .compare_version(&path, &v1)
+            .unwrap()
+            .concat()
+            .into_iter()
+            .map(|line| line.kind)
+            .collect();
+        assert_eq!(added, vec![DiffKind::Added]);
+        vault.restore(&path, &v1, None, &human()).unwrap();
+        assert_eq!(text(&vault, "projects/x.md"), "kept\n");
+    }
+
+    #[test]
+    fn only_a_notes_own_versions_can_be_read_or_restored() {
+        let (_dir, mut vault) = setup();
+        let (a, b) = (note("projects/a.md"), note("projects/b.md"));
+        let a1 = vault.save(&a, b"a1\n", None, &human()).unwrap();
+        vault.save(&a, b"a2\n", Some(&a1), &human()).unwrap();
+        let b1 = vault.save(&b, b"b1\n", None, &human()).unwrap();
+
+        assert_eq!(vault.note_version(&a, &a1).unwrap(), b"a1\n");
+        assert!(matches!(
+            vault.note_version(&b, &a1),
+            Err(VaultError::NotFound(_))
+        ));
+        assert!(matches!(
+            vault.restore(&b, &a1, Some(&b1), &human()),
+            Err(VaultError::NotFound(_))
+        ));
+        assert_eq!(text(&vault, "projects/b.md"), "b1\n");
     }
 
     #[test]

@@ -25,6 +25,22 @@ export const searchNotes = (query) => invoke('search_notes', { query })
 
 export const createNote = (noteType) => invoke('create_note', { noteType })
 
+// A note's history: `{ current, entries }`, where `current` is the file's hash now (`null`
+// once deleted) and `entries` its earlier versions, newest first, as
+// `{ hash, replacedAt, actor, restore, replacedBy }`: `replacedAt` in unix seconds, `actor`
+// 'human', 'agent' or 'sync', `restore` true when that write restored a past version, and
+// `replacedBy` the hash it produced (`null` for a delete).
+export const noteHistory = (path) => invoke('note_history', { path })
+
+// What restoring `version` would change, as hunks of `{ kind, text }` lines: 'removed'
+// lines are only in the note now, 'added' lines only in the version. `[]` when they match.
+export const compareVersion = (path, version) => invoke('compare_version', { path, version })
+
+// Writes `version` back as a new version over the note loaded as `base`; resolves to the
+// note as saved. Rejects with code STALE_REV if the file changed since `base`.
+export const restoreVersion = (path, base, version) =>
+  invoke('restore_version', { path, base, version })
+
 // Message for a rejected command, falling back for unexpected failures.
 export function errorMessage(error) {
   return error?.message ?? 'Something went wrong. Try again.'

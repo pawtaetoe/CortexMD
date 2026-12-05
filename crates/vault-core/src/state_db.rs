@@ -20,12 +20,18 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX history_by_path ON history (path, replaced_at DESC);
     CREATE INDEX history_by_hash ON history (hash);",
     "CREATE TABLE journal (op_id INTEGER PRIMARY KEY, steps TEXT NOT NULL);",
+    // `restore`: 1 when the replacing write restored a past version.
+    // `replaced_by`: hash the replacing write produced; NULL for deletes and older rows.
+    "ALTER TABLE history ADD COLUMN restore INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE history ADD COLUMN replaced_by TEXT;",
 ];
 
 // A replaced version to record in history.
 pub struct Archived {
     pub path: VaultPath,
     pub hash: RevHash,
+    // What replaced it; `None` for a delete.
+    pub replaced_by: Option<RevHash>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +40,10 @@ pub struct HistoryEntry {
     pub replaced_at: i64,
     pub user: String,
     pub actor: ActorKind,
+    // The write that replaced this version restored a past one.
+    pub restore: bool,
+    // What that write produced; `None` for a delete or a row from before this was kept.
+    pub replaced_by: Option<RevHash>,
 }
 
 // Durable per-vault state in `.cortex/state.db` (WAL, synchronous=FULL).
@@ -77,13 +87,16 @@ impl StateDb {
         let op_id = tx.last_insert_rowid();
         for entry in archived {
             tx.execute(
-                "INSERT INTO history (path, hash, replaced_at, user, actor) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO history (path, hash, replaced_at, user, actor, restore, replaced_by)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     entry.path.as_str(),
                     entry.hash.as_str(),
                     replaced_at,
                     actor.user,
                     actor.kind.as_str(),
+                    actor.restore,
+                    entry.replaced_by.as_ref().map(RevHash::as_str),
                 ],
             )?;
         }
@@ -107,7 +120,7 @@ impl StateDb {
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
         let mut statement = self.conn.prepare(
-            "SELECT hash, replaced_at, user, actor FROM history
+            "SELECT hash, replaced_at, user, actor, restore, replaced_by FROM history
              WHERE path = ?1 ORDER BY replaced_at DESC, id DESC",
         )?;
         let rows = statement.query_map([path.as_str()], |row| {
@@ -117,6 +130,8 @@ impl StateDb {
                 replaced_at: row.get(1)?,
                 user: row.get(2)?,
                 actor: ActorKind::parse(&actor).unwrap_or(ActorKind::Human),
+                restore: row.get(4)?,
+                replaced_by: row.get::<_, Option<String>>(5)?.map(RevHash::from_stored),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -151,6 +166,7 @@ mod tests {
         let archived = [Archived {
             path: note(),
             hash: hash.clone(),
+            replaced_by: None,
         }];
         db.begin_op("[]", &archived, at, actor).unwrap()
     }

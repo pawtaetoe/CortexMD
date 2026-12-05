@@ -1,5 +1,6 @@
 mod actor;
 mod atomic_fs;
+mod attachment;
 mod envelope;
 mod error;
 mod extract;
@@ -16,6 +17,7 @@ mod vault;
 mod writer;
 
 pub use actor::{Actor, ActorKind};
+pub use attachment::{FileKind, MAX_ATTACHMENT_BYTES};
 pub use envelope::Envelope;
 pub use error::{Result, VaultError};
 pub use extract::{NoteFacts, Observation};
@@ -26,5 +28,5 @@ pub use merge::{Merge, merge};
 pub use path::VaultPath;
 pub use policy::{AgentOp, WritePolicy, authorize};
 pub use state_db::HistoryEntry;
-pub use vault::{EditorSave, LocalTime, Moved, NoteDraft, Vault};
+pub use vault::{EditorSave, Imported, LocalTime, Moved, NoteDraft, Vault};
 pub use writer::{Change, VaultWriter};

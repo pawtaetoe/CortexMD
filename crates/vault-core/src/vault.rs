@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use serde_norway::{Mapping, Value};
 
 use crate::actor::{Actor, ActorKind};
+use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
 use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
 use crate::index_db::SearchHit;
 use crate::indexer::{Indexer, note_files};
-use crate::links::rewrite_links;
+use crate::links::{code_free_lines, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
@@ -53,6 +54,14 @@ pub struct LocalTime<'a> {
 pub struct Moved {
     pub from: VaultPath,
     pub to: VaultPath,
+}
+
+// An imported file and the note line that embeds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Imported {
+    pub path: VaultPath,
+    pub embed: String,
+    pub note_rev: RevHash,
 }
 
 // What an editor save did (docs/03 §2, "Editor Saves vs. Concurrent Writes").
@@ -389,6 +398,90 @@ impl Vault {
         self.save(path, &bytes, current, actor)
     }
 
+    // Stores a file and embeds it in `note` in one commit (docs/01 §3):
+    // - `name`: original filename, shown as the embed alias; `None` for pasted images.
+    // - `at`: body line to insert before; `None` or past the end appends.
+    pub fn import_attachment(
+        &mut self,
+        note: &VaultPath,
+        expected: &RevHash,
+        (bytes, name): (&[u8], Option<&str>),
+        at: Option<usize>,
+        actor: &Actor,
+    ) -> Result<Imported> {
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(VaultError::TooLarge {
+                size: bytes.len(),
+                limit: MAX_ATTACHMENT_BYTES,
+            });
+        }
+        if !note.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: note.as_str().to_owned(),
+                reason: "attachments embed only in notes",
+            });
+        }
+        // The edit must be built from the exact version the caller expects.
+        let (text, current) = self.read_text(note)?;
+        if &current != expected {
+            return Err(VaultError::StaleRev {
+                path: note.as_str().to_owned(),
+                current,
+            });
+        }
+        check_policy(actor, AgentOp::PatchReplace, note, &text)?;
+        let (path, is_new) = self.attachment_slot(bytes, name)?;
+        let file = path.as_str().rsplit('/').next().unwrap_or_default();
+        let embed = embed_line(file, name);
+
+        let mut changes = Vec::new();
+        if is_new {
+            changes.push(Change::Write {
+                path: path.clone(),
+                bytes: bytes.to_vec(),
+                expected: None,
+            });
+        }
+        changes.push(Change::Write {
+            path: note.clone(),
+            bytes: insert_block(&text, at, &embed).into_bytes(),
+            expected: Some(expected.clone()),
+        });
+        let note_rev = self
+            .commit(changes, actor)?
+            .pop()
+            .flatten()
+            .ok_or_else(|| VaultError::NotFound(note.as_str().to_owned()))?;
+        Ok(Imported {
+            path,
+            embed,
+            note_rev,
+        })
+    }
+
+    // `.attachments/<id>.<ext>`, reused while it holds these bytes, else `<id>-N`.
+    fn attachment_slot(&self, bytes: &[u8], name: Option<&str>) -> Result<(VaultPath, bool)> {
+        let hash = RevHash::of(bytes);
+        let id = &hash.as_str()[..ID_LEN];
+        let ext = FileKind::sniff(bytes).extension(name);
+        for attempt in 1..=MAX_SLUG_SUFFIX {
+            let stem = match attempt {
+                1 => id.to_owned(),
+                n => format!("{id}-{n}"),
+            };
+            let path = VaultPath::parse(&format!(".attachments/{stem}.{ext}"))?;
+            match self.writer.read(&path) {
+                Ok((_, existing)) if existing == hash => return Ok((path, false)),
+                Ok(_) => continue,
+                Err(VaultError::NotFound(_)) => return Ok((path, true)),
+                Err(error) => return Err(error),
+            }
+        }
+        Err(VaultError::AlreadyExists(format!(
+            ".attachments/{id}.{ext}"
+        )))
+    }
+
     fn create(&mut self, path: &VaultPath, draft: &NoteDraft, actor: &Actor) -> Result<RevHash> {
         let markdown = note_markdown(draft, actor)?;
         self.save(path, markdown.as_bytes(), None, actor)
@@ -512,6 +605,63 @@ fn renamed_slug(slug: &str, from: &str, to: &str) -> Option<String> {
 
 fn slug_of(path: &VaultPath) -> &str {
     path.as_str().strip_suffix(".md").unwrap_or(path.as_str())
+}
+
+// Inserts `block` as its own blank-separated block:
+// - At the first block boundary at or after body line `at`.
+// - Never inside a code fence, list or paragraph.
+fn insert_block(text: &str, at: Option<usize>, block: &str) -> String {
+    let envelope = Envelope::split(text);
+    let lines: Vec<&str> = envelope.body.split_inclusive('\n').collect();
+    let blank_outside_code: HashSet<usize> = code_free_lines(envelope.body)
+        .into_iter()
+        .filter(|(_, line)| line.trim().is_empty())
+        .map(|(offset, _)| offset)
+        .collect();
+    let starts: Vec<usize> = lines
+        .iter()
+        .scan(0, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some(start)
+        })
+        .collect();
+    let is_boundary =
+        |i: usize| i == 0 || i == lines.len() || blank_outside_code.contains(&starts[i - 1]);
+    let at = at.unwrap_or(lines.len()).min(lines.len());
+    let at = (at..=lines.len())
+        .find(|&i| is_boundary(i))
+        .unwrap_or(lines.len());
+    let (before, after) = lines.split_at(at);
+    let is_text = |line: &&str| !line.trim().is_empty();
+
+    // A closing fence without a newline would swallow the block.
+    let frontmatter = envelope.frontmatter.map(|fence| {
+        if fence.ends_with('\n') {
+            fence.to_owned()
+        } else {
+            format!("{fence}\n")
+        }
+    });
+    let mut body = before.concat();
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    if before.last().is_some_and(is_text) {
+        body.push('\n');
+    }
+    body.push_str(block);
+    body.push('\n');
+    if after.first().is_some_and(is_text) {
+        body.push('\n');
+    }
+    body.push_str(&after.concat());
+    Envelope {
+        frontmatter: frontmatter.as_deref(),
+        body: &body,
+        review: envelope.review,
+    }
+    .assemble()
 }
 
 fn folder_for(note_type: &str) -> Option<&'static str> {
@@ -1048,5 +1198,146 @@ mod tests {
 
         let too_long_device = "d".repeat(120);
         assert!(conflict_copy_path(&long, &too_long_device).is_err());
+    }
+
+    const PDF: &[u8] = b"%PDF-1.7\nreport";
+
+    fn pdf_file() -> String {
+        format!("{}.pdf", &RevHash::of(PDF).as_str()[..ID_LEN])
+    }
+
+    fn import(vault: &mut Vault, at: Option<usize>, actor: &Actor) -> Result<Imported> {
+        let path = note("notes/a.md");
+        let (_, rev) = vault.read(&path).unwrap();
+        vault.import_attachment(&path, &rev, (PDF, Some("Q3 Report.pdf")), at, actor)
+    }
+
+    #[test]
+    fn import_stores_the_file_and_appends_its_embed() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+
+        let imported = import(&mut vault, None, &human()).unwrap();
+        let file = pdf_file();
+        assert_eq!(imported.path, note(&format!(".attachments/{file}")));
+        assert_eq!(imported.embed, format!("![[{file}|Q3 Report.pdf]]"));
+        assert_eq!(vault.read(&imported.path).unwrap().0, PDF);
+        let (bytes, rev) = vault.read(&note("notes/a.md")).unwrap();
+        assert_eq!(rev, imported.note_rev);
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            format!(
+                "---\ntitle: T\nwrite_policy: hybrid\n---\nText\n\n{}\n",
+                imported.embed
+            ),
+        );
+    }
+
+    #[test]
+    fn import_inserts_the_embed_as_its_own_block() {
+        let cases = [
+            ("a\n\nb\n", Some(2), "a\n\nE\n\nb\n"),
+            ("a\nb\n", Some(0), "E\n\na\nb\n"),
+            ("a", None, "a\n\nE\n"),
+            ("", None, "E\n"),
+            ("a\n", Some(9), "a\n\nE\n"),
+        ];
+        for (body, at, expected) in cases {
+            assert_eq!(insert_block(body, at, "E"), expected, "{body:?} at {at:?}");
+        }
+    }
+
+    #[test]
+    fn import_moves_the_embed_past_the_block_it_would_split() {
+        let fenced = "```\ncode\n\nmore\n```\n\nafter\n";
+        let cases = [
+            ("a\nb\n", Some(1), "a\nb\n\nE\n"),
+            ("- a\n- b\n", Some(1), "- a\n- b\n\nE\n"),
+            (fenced, Some(1), "```\ncode\n\nmore\n```\n\nE\n\nafter\n"),
+            (fenced, Some(3), "```\ncode\n\nmore\n```\n\nE\n\nafter\n"),
+        ];
+        for (body, at, expected) in cases {
+            assert_eq!(insert_block(body, at, "E"), expected, "{body:?} at {at:?}");
+        }
+    }
+
+    #[test]
+    fn import_keeps_frontmatter_and_review_block_in_place() {
+        let text = "---\ntitle: T\n---\nBody\n<!-- cortex-review:start -->\nR\n<!-- cortex-review:end -->\n";
+        assert_eq!(
+            insert_block(text, None, "E"),
+            "---\ntitle: T\n---\nBody\n\nE\n<!-- cortex-review:start -->\nR\n<!-- cortex-review:end -->\n",
+        );
+        assert_eq!(
+            insert_block("---\ntitle: T\n---", None, "E"),
+            "---\ntitle: T\n---\nE\n",
+        );
+    }
+
+    #[test]
+    fn import_reuses_identical_bytes_but_not_an_edited_file() {
+        let (dir, mut vault) = setup();
+        put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        let first = import(&mut vault, None, &human()).unwrap();
+        let again = import(&mut vault, None, &human()).unwrap();
+        assert_eq!(again.path, first.path);
+
+        fs::write(dir.path().join(first.path.as_str()), b"%PDF-1.7\nedited").unwrap();
+        let third = import(&mut vault, None, &human()).unwrap();
+        let stem = pdf_file().replace(".pdf", "-2.pdf");
+        assert_eq!(third.path, note(&format!(".attachments/{stem}")));
+        assert_eq!(vault.read(&first.path).unwrap().0, b"%PDF-1.7\nedited");
+    }
+
+    #[test]
+    fn import_enforces_the_size_limit() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        let path = note("notes/a.md");
+        let (before, rev) = vault.read(&path).unwrap();
+
+        let over = vec![0u8; MAX_ATTACHMENT_BYTES + 1];
+        let result = vault.import_attachment(&path, &rev, (&over, None), None, &human());
+        assert!(matches!(result, Err(VaultError::TooLarge { .. })));
+        assert_eq!(vault.read(&path).unwrap().0, before);
+
+        let at_limit = vec![0u8; MAX_ATTACHMENT_BYTES];
+        let imported = vault
+            .import_attachment(&path, &rev, (&at_limit, Some("blob.dat")), None, &human())
+            .unwrap();
+        assert!(imported.path.as_str().ends_with(".dat"));
+    }
+
+    #[test]
+    fn import_with_a_stale_rev_writes_nothing() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        vault
+            .save(&note("notes/a.md"), b"Changed\n", Some(&rev), &human())
+            .unwrap();
+
+        let result =
+            vault.import_attachment(&note("notes/a.md"), &rev, (PDF, None), None, &human());
+        assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        assert!(!dir.path().join(".attachments").join(pdf_file()).exists());
+    }
+
+    #[test]
+    fn agent_import_follows_the_note_policy() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "notes/a.md", "Text\n", "human_locked");
+        let result = import(&mut vault, None, &agent());
+        assert!(matches!(result, Err(VaultError::PolicyDenied { .. })));
+    }
+
+    #[test]
+    fn import_into_an_attachment_is_refused() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        let imported = import(&mut vault, None, &human()).unwrap();
+        let (_, rev) = vault.read(&imported.path).unwrap();
+
+        let result = vault.import_attachment(&imported.path, &rev, (PDF, None), None, &human());
+        assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
     }
 }

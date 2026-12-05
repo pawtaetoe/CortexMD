@@ -45,5 +45,6 @@ export const ReviewHighlight = Mark.create({
       commentId: token.commentId,
     }),
 
-  renderMarkdown: (node, h) => `<mark data-c="${node.attrs.commentId}">${h.renderChildren(node)}</mark>`,
+  renderMarkdown: (node, h) =>
+    `<mark data-c="${node.attrs.commentId}">${h.renderChildren(node)}</mark>`,
 })

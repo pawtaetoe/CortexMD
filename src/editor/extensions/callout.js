@@ -29,11 +29,7 @@ export const Callout = Blockquote.extend({
   },
 
   renderHTML({ node }) {
-    return [
-      'aside',
-      { 'data-callout': node.attrs.kind, 'data-title': node.attrs.title },
-      0,
-    ]
+    return ['aside', { 'data-callout': node.attrs.kind, 'data-title': node.attrs.title }, 0]
   },
 
   // Blockquote's `>` input rule and shortcut must stay with blockquote.

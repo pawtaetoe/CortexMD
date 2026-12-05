@@ -51,7 +51,12 @@ export const Wikilink = Node.create({
       if (!match) {
         return undefined
       }
-      return { type: 'wikilink', raw: match[0], target: match[1].trim(), alias: match[2]?.trim() ?? null }
+      return {
+        type: 'wikilink',
+        raw: match[0],
+        target: match[1].trim(),
+        alias: match[2]?.trim() ?? null,
+      }
     },
   },
 

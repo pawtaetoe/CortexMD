@@ -79,8 +79,7 @@ describe('literal text survives serialize then parse', () => {
     type: 'doc',
     content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
   })
-  const textOf = (node) =>
-    node.text ?? (node.content ?? []).map(textOf).join('')
+  const textOf = (node) => node.text ?? (node.content ?? []).map(textOf).join('')
 
   it.each(literals)('%s', (text) => {
     const markdown = codec.serialize(paragraphDoc(text))

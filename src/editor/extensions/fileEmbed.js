@@ -42,7 +42,12 @@ export const FileEmbed = Node.create({
       if (!match) {
         return undefined
       }
-      return { type: 'fileEmbed', raw: match[0], src: match[1].trim(), name: match[2]?.trim() ?? null }
+      return {
+        type: 'fileEmbed',
+        raw: match[0],
+        src: match[1].trim(),
+        name: match[2]?.trim() ?? null,
+      }
     },
   },
 

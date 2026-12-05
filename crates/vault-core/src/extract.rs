@@ -1,12 +1,12 @@
 use serde_norway::{Mapping, Value};
 
 use crate::envelope::{Envelope, frontmatter_str};
+use crate::links::{code_free_lines, note_links};
 use crate::path::VaultPath;
 use crate::policy::WritePolicy;
 
-const LINK_OPEN: &str = "[[";
-const LINK_CLOSE: &str = "]]";
 const EMBED_OPEN: &str = "![[";
+const EMBED_CLOSE: &str = "]]";
 
 // Everything the index stores about one note, read from its text.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,31 +53,17 @@ impl NoteFacts {
             write_policy: WritePolicy::from_frontmatter(path, frontmatter.as_ref()),
             open_reviews: envelope.review.map(count_open_reviews).unwrap_or_default(),
             body: envelope.body.to_owned(),
-            links: lines.iter().flat_map(|line| wikilinks(line)).collect(),
-            embeds: lines.iter().filter_map(|line| embed(line)).collect(),
-            observations: lines.iter().filter_map(|line| observation(line)).collect(),
+            links: note_links(envelope.body)
+                .into_iter()
+                .map(|link| link.slug.to_owned())
+                .collect(),
+            embeds: lines.iter().filter_map(|(_, line)| embed(line)).collect(),
+            observations: lines
+                .iter()
+                .filter_map(|(_, line)| observation(line))
+                .collect(),
         }
     }
-}
-
-// Body lines outside fenced code, with inline code spans removed.
-fn code_free_lines(body: &str) -> Vec<String> {
-    let mut in_fence = false;
-    let mut lines = Vec::new();
-    for line in body.lines() {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if !in_fence {
-            lines.push(strip_inline_code(line));
-        }
-    }
-    lines
-}
-
-fn strip_inline_code(line: &str) -> String {
-    line.split('`').step_by(2).collect::<Vec<_>>().join(" ")
 }
 
 fn first_heading(body: &str) -> Option<String> {
@@ -111,43 +97,12 @@ fn count_open_reviews(review: &str) -> usize {
         .count()
 }
 
-// Note targets of `[[...]]`, skipping embeds, escapes, GitHub refs, and space links.
-fn wikilinks(line: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    let mut rest = line;
-    let mut consumed = 0;
-    while let Some(open) = rest.find(LINK_OPEN) {
-        let start = consumed + open;
-        let preceded_by = line[..start].chars().last();
-        let after_open = &rest[open + LINK_OPEN.len()..];
-        let Some(close) = after_open.find(LINK_CLOSE) else {
-            break;
-        };
-        let inner = &after_open[..close];
-        if !matches!(preceded_by, Some('\\') | Some('!'))
-            && let Some(target) = link_target(inner)
-        {
-            targets.push(target);
-        }
-        let advance = open + LINK_OPEN.len() + close + LINK_CLOSE.len();
-        consumed += advance;
-        rest = &rest[advance..];
-    }
-    targets
-}
-
-fn link_target(inner: &str) -> Option<String> {
-    let target = inner.split('|').next()?.split('#').next()?.trim();
-    let external = target.starts_with("gh:") || target.starts_with('@');
-    (!target.is_empty() && !external).then(|| target.to_owned())
-}
-
 // `![[<id>.<ext>|Name]]` on its own line becomes `.attachments/<id>.<ext>`.
 fn embed(line: &str) -> Option<String> {
     let inner = line
         .trim()
         .strip_prefix(EMBED_OPEN)?
-        .strip_suffix(LINK_CLOSE)?;
+        .strip_suffix(EMBED_CLOSE)?;
     let file = inner.split('|').next()?.trim();
     (!file.is_empty()).then(|| format!(".attachments/{file}"))
 }

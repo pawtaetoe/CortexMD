@@ -34,7 +34,7 @@ pub enum Change {
 }
 
 impl Change {
-    fn path(&self) -> &VaultPath {
+    pub(crate) fn path(&self) -> &VaultPath {
         match self {
             Self::Write { path, .. } | Self::Delete { path, .. } => path,
         }

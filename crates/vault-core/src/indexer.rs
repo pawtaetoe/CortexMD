@@ -38,7 +38,7 @@ impl Indexer {
         let stamps = self.db.stamps()?;
         let mut seen = HashSet::new();
         let mut report = ScanReport::default();
-        for (path, file) in note_files(&self.root)? {
+        for (path, file) in note_files(&self.root, &self.root)? {
             let meta = fs::metadata(&file)?;
             let (mtime, size) = (mtime_nanos(&meta)?, meta.len() as i64);
             let unchanged = stamps
@@ -96,12 +96,17 @@ impl Indexer {
     }
 }
 
-// Every `.md` note under `root`, skipping hidden folders, symlinks, and invalid names.
-fn note_files(root: &Path) -> Result<Vec<(VaultPath, PathBuf)>> {
+// Every `.md` note under `start` (inside `root`), skipping hidden folders, symlinks, and invalid names.
+pub(crate) fn note_files(root: &Path, start: &Path) -> Result<Vec<(VaultPath, PathBuf)>> {
     let mut found = Vec::new();
-    let mut pending = vec![root.to_path_buf()];
+    let mut pending = vec![start.to_path_buf()];
     while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(&dir)? {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
             let entry = entry?;
             let kind = entry.file_type()?;
             let name = entry.file_name();

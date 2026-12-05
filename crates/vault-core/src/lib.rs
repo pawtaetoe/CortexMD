@@ -7,9 +7,11 @@ mod hash;
 mod index_db;
 mod indexer;
 mod journal;
+mod links;
 mod path;
 mod policy;
 mod state_db;
+mod vault;
 mod writer;
 
 pub use actor::{Actor, ActorKind};
@@ -22,4 +24,5 @@ pub use indexer::{Indexer, ScanReport};
 pub use path::VaultPath;
 pub use policy::{AgentOp, WritePolicy, authorize};
 pub use state_db::HistoryEntry;
+pub use vault::{LocalTime, Moved, NoteDraft, Vault};
 pub use writer::{Change, VaultWriter};

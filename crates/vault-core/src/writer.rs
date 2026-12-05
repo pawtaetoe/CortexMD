@@ -139,11 +139,20 @@ struct Store {
     state: StateDb,
 }
 
+// A validated change; nothing has touched disk yet.
+struct Planned {
+    path: VaultPath,
+    // `None` deletes.
+    new_bytes: Option<Vec<u8>>,
+    replaced: Option<Vec<u8>>,
+}
+
+// Disk effects of an op before its commit point, undone if the op fails.
 #[derive(Default)]
-struct Plan {
+struct Staged {
     steps: Vec<Step>,
     archived: Vec<Archived>,
-    results: Vec<Option<RevHash>>,
+    created_blobs: Vec<PathBuf>,
 }
 
 // A journaled op whose steps are not yet applied.
@@ -153,32 +162,36 @@ struct Prepared {
 }
 
 impl Store {
-    // Validates, stages, archives, then commits the journal: the op's commit point.
+    // Validates everything, then stages and archives, then commits the journal.
     fn prepare(
         &mut self,
         changes: Vec<Change>,
         actor: &Actor,
     ) -> Result<(Vec<Option<RevHash>>, Option<Prepared>)> {
-        let mut plan = Plan::default();
+        let (planned, results) = self.plan(changes)?;
+        let mut staged = Staged::default();
         let begun = self
-            .plan(changes, &mut plan)
-            .and_then(|()| self.begin(&plan, actor));
+            .stage(planned, &mut staged)
+            .and_then(|()| self.begin(&staged, actor));
         match begun {
             Ok(op_id) => {
                 let prepared = op_id.map(|op_id| Prepared {
                     op_id,
-                    steps: plan.steps,
+                    steps: staged.steps,
                 });
-                Ok((plan.results, prepared))
+                Ok((results, prepared))
             }
             Err(error) => {
-                self.discard_staged(&plan.steps);
+                self.discard(&staged);
                 Err(error)
             }
         }
     }
 
-    fn plan(&self, changes: Vec<Change>, plan: &mut Plan) -> Result<()> {
+    // Validation only: reads disk, never writes it.
+    fn plan(&self, changes: Vec<Change>) -> Result<(Vec<Planned>, Vec<Option<RevHash>>)> {
+        let mut planned = Vec::new();
+        let mut results = Vec::new();
         let mut seen = HashSet::new();
         for change in changes {
             let path = change.path().clone();
@@ -208,40 +221,57 @@ impl Store {
                         (Some(_), None) => return Err(not_found(&path)),
                         (Some(expected), Some(current)) => check_rev(&path, expected, current)?,
                     }
-                    let hash = RevHash::of(&bytes);
-                    plan.results.push(Some(hash));
-                    if current.as_deref() == Some(bytes.as_slice()) {
-                        continue;
+                    results.push(Some(RevHash::of(&bytes)));
+                    if current.as_deref() != Some(bytes.as_slice()) {
+                        planned.push(Planned {
+                            path,
+                            new_bytes: Some(bytes),
+                            replaced: current,
+                        });
                     }
-                    if let Some(current) = &current {
-                        plan.archived.push(self.archive(&path, current)?);
-                    }
-                    let temp = stage(&self.staging, &bytes)?;
-                    plan.steps.push(Step::Publish {
-                        temp: self.relative(&temp)?,
-                        target: path.as_str().to_owned(),
-                    });
                 }
                 Change::Delete { expected, .. } => {
                     let current = current.ok_or_else(|| not_found(&path))?;
                     check_rev(&path, &expected, &current)?;
-                    plan.archived.push(self.archive(&path, &current)?);
-                    plan.steps.push(Step::Remove {
-                        target: path.as_str().to_owned(),
+                    results.push(None);
+                    planned.push(Planned {
+                        path,
+                        new_bytes: None,
+                        replaced: Some(current),
                     });
-                    plan.results.push(None);
                 }
             }
+        }
+        Ok((planned, results))
+    }
+
+    // Writes staged files and history blobs, recording each in `staged` for undo.
+    fn stage(&self, planned: Vec<Planned>, staged: &mut Staged) -> Result<()> {
+        for change in planned {
+            if let Some(replaced) = &change.replaced {
+                let archived = self.archive(&change.path, replaced, staged)?;
+                staged.archived.push(archived);
+            }
+            let target = change.path.as_str().to_owned();
+            staged.steps.push(match change.new_bytes {
+                Some(bytes) => Step::Publish {
+                    temp: self.relative(&stage(&self.staging, &bytes)?)?,
+                    target,
+                },
+                None => Step::Remove { target },
+            });
         }
         Ok(())
     }
 
-    fn begin(&mut self, plan: &Plan, actor: &Actor) -> Result<Option<i64>> {
-        if plan.steps.is_empty() {
+    fn begin(&mut self, staged: &Staged, actor: &Actor) -> Result<Option<i64>> {
+        if staged.steps.is_empty() {
             return Ok(None);
         }
-        let steps = serde_json::to_string(&plan.steps).map_err(io::Error::other)?;
-        let op_id = self.state.begin_op(&steps, &plan.archived, now(), actor)?;
+        let steps = serde_json::to_string(&staged.steps).map_err(io::Error::other)?;
+        let op_id = self
+            .state
+            .begin_op(&steps, &staged.archived, now(), actor)?;
         Ok(Some(op_id))
     }
 
@@ -274,11 +304,12 @@ impl Store {
     }
 
     // Keeps the replaced bytes restorable for the retention window.
-    fn archive(&self, path: &VaultPath, bytes: &[u8]) -> Result<Archived> {
+    fn archive(&self, path: &VaultPath, bytes: &[u8], staged: &mut Staged) -> Result<Archived> {
         let hash = RevHash::of(bytes);
         let blob = self.history_dir.join(hash.as_str());
         if !blob.exists() {
             write_atomic(&blob, bytes)?;
+            staged.created_blobs.push(blob);
         }
         Ok(Archived {
             path: path.clone(),
@@ -286,11 +317,15 @@ impl Store {
         })
     }
 
-    fn discard_staged(&self, steps: &[Step]) {
-        for step in steps {
+    // Undoes a failed op's staged files and the history blobs it created.
+    fn discard(&self, staged: &Staged) {
+        for step in &staged.steps {
             if let Step::Publish { temp, .. } = step {
                 let _ = fs::remove_file(self.root.join(temp));
             }
+        }
+        for blob in &staged.created_blobs {
+            let _ = fs::remove_file(blob);
         }
     }
 
@@ -598,6 +633,29 @@ mod tests {
         assert!(writer.read(&note("moved/a.md")).is_err());
         assert_eq!(writer.read(&note("ref.md")).unwrap().0, b"[[a]]\n");
         assert!(staging_is_empty(dir.path()));
+        assert!(history_is_empty(dir.path()));
+    }
+
+    // Staging fails after the replaced version was archived: the blob is removed too.
+    #[test]
+    fn failed_staging_removes_new_history_blobs() {
+        let (dir, mut writer) = setup();
+        let path = note("x.md");
+        let rev = writer.write(&path, b"v1\n", None, &human()).unwrap();
+        fs::remove_dir(&writer.store.staging).unwrap();
+        fs::write(&writer.store.staging, b"not a directory").unwrap();
+
+        assert!(writer.write(&path, b"v2\n", Some(&rev), &human()).is_err());
+        assert_eq!(writer.read(&path).unwrap().0, b"v1\n");
+        assert!(history_is_empty(dir.path()));
+        assert!(writer.history(&path).unwrap().is_empty());
+    }
+
+    fn history_is_empty(dir: &Path) -> bool {
+        fs::read_dir(dir.join(".cortex/history"))
+            .unwrap()
+            .next()
+            .is_none()
     }
 
     #[test]

@@ -46,6 +46,24 @@ pub fn remove_durable(target: &Path) -> io::Result<()> {
     sync_dir(parent_of(target)?)
 }
 
+// Removes `dir` and its ancestors below `root` while empty; stops at the first that is not.
+pub fn remove_empty_dirs(root: &Path, dir: &Path) -> io::Result<()> {
+    let mut current = dir;
+    let mut removed = false;
+    while current != root && current.starts_with(root) {
+        // Not empty, already gone, or held open: leave it.
+        if fs::remove_dir(current).is_err() {
+            break;
+        }
+        removed = true;
+        current = parent_of(current)?;
+    }
+    match removed {
+        true => sync_dir(current),
+        false => Ok(()),
+    }
+}
+
 // Deletes every file in `dir`, creating it if missing.
 pub fn clear_dir(dir: &Path) -> io::Result<()> {
     ensure_dir(dir)?;

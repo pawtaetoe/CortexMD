@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::atomic_fs::{publish, remove_durable};
+use crate::atomic_fs::{publish, remove_durable, remove_empty_dirs};
 
 // One redo step of a multi-file op; paths are relative to the vault root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +24,15 @@ impl Step {
                 }
                 Ok(())
             }
-            Self::Remove { target } => remove_durable(&root.join(target)),
+            // Also drops folders the delete left empty, e.g. a moved page's sub-page folder.
+            Self::Remove { target } => {
+                let target = root.join(target);
+                remove_durable(&target)?;
+                match target.parent() {
+                    Some(parent) => remove_empty_dirs(root, parent),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }
@@ -62,6 +70,22 @@ mod tests {
         }
         assert_eq!(fs::read(root.join("dir/new.md")).unwrap(), b"new");
         assert!(!root.join("old.md").exists());
+    }
+
+    #[test]
+    fn remove_drops_emptied_folders_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a/b/c")).unwrap();
+        fs::write(root.join("a/keep.md"), b"keep").unwrap();
+        fs::write(root.join("a/b/c/x.md"), b"x").unwrap();
+        let step = Step::Remove {
+            target: "a/b/c/x.md".to_owned(),
+        };
+        step.apply(root).unwrap();
+        assert!(!root.join("a/b").exists());
+        assert!(root.join("a/keep.md").exists());
+        step.apply(root).unwrap();
     }
 
     #[test]

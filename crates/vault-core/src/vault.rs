@@ -174,7 +174,7 @@ impl Vault {
         let path = VaultPath::parse(&format!("inbox/{}.md", at.date))?;
         let mut line = format!("- {} {}", at.time, single_line(text));
         if let Some(url) = source_url {
-            line.push_str(&format!(" ([source](<{url}>))"));
+            line.push_str(&format!(" ([source](<{}>))", link_destination(url)));
         }
         line.push('\n');
 
@@ -413,6 +413,24 @@ fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// Percent-encodes what cannot appear inside a `<...>` link destination (CommonMark).
+fn link_destination(url: &str) -> String {
+    let mut encoded = String::with_capacity(url.len());
+    for c in url.trim().chars() {
+        match c {
+            '<' | '>' | '\\' => encoded.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_whitespace() || c.is_control() => {
+                let mut bytes = [0; 4];
+                for byte in c.encode_utf8(&mut bytes).bytes() {
+                    encoded.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            c => encoded.push(c),
+        }
+    }
+    encoded
+}
+
 fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
     let author = match actor.kind {
         ActorKind::Agent => "agent",
@@ -563,8 +581,20 @@ mod tests {
     }
 
     #[test]
+    fn capture_encodes_characters_that_would_break_the_link() {
+        assert_eq!(
+            link_destination(" https://x.test/a>b<c d\\e\n "),
+            "https://x.test/a%3Eb%3Cc%20d%5Ce",
+        );
+        assert_eq!(
+            link_destination("https://x.test/會議"),
+            "https://x.test/會議"
+        );
+    }
+
+    #[test]
     fn move_carries_sub_pages_and_rewrites_links() {
-        let (_dir, mut vault) = setup();
+        let (dir, mut vault) = setup();
         let rev = put(
             &mut vault,
             "projects/x.md",
@@ -602,6 +632,7 @@ mod tests {
                 .ends_with("See [[archive/x]], [[archive/x/child|kid]], and `[[projects/x]]`.\n",)
         );
         assert!(vault.read(&note("projects/x.md")).is_err());
+        assert!(!dir.path().join("projects").exists());
         assert_eq!(
             vault.backlinks(&note("archive/x.md")).unwrap(),
             vec!["archive/x/child.md", "notes/ref.md"]

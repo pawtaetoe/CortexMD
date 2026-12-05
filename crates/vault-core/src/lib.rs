@@ -36,5 +36,5 @@ pub use policy::{AgentOp, WritePolicy, authorize};
 pub use serde_norway::Value as YamlValue;
 pub use state_db::HistoryEntry;
 pub use text_extractor::TextExtractor;
-pub use vault::{EditorSave, Imported, LocalTime, Moved, NoteDraft, TYPE_FOLDERS, Vault};
+pub use vault::{EditorSave, Imported, LocalTime, Moved, NoteDraft, Vault};
 pub use writer::{Change, VaultWriter};

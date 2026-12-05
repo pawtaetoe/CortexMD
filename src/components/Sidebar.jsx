@@ -1,26 +1,13 @@
 import { useMemo, useState } from 'react'
+import { ancestorKeys, buildNoteTree } from '../noteTree.js'
 import { searchDetail, useNoteSearch } from '../search.js'
 
-const OTHER_GROUP = 'Other'
-
-const labelOf = (folder) => folder.charAt(0).toUpperCase() + folder.slice(1)
-
-// One group per type folder, in schema order, then everything else.
-function groupNotes(folders, items) {
-  const groups = folders.map(({ folder, type }) => ({ key: folder, type, items: [] }))
-  const byFolder = new Map(groups.map((group) => [group.key, group]))
-  const other = { key: OTHER_GROUP, type: null, items: [] }
-  for (const item of items) {
-    const top = item.path.split('/')[0]
-    ;(byFolder.get(top) ?? other).items.push(item)
-  }
-  return other.items.length ? [...groups, other] : groups
-}
-
-export function Sidebar({ folders, notes, activePath, onOpen, onCreate, onRetry }) {
+// The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
+// - `onCreate(parentPath?)`: a new page at the top, or inside `parentPath`.
+export function Sidebar({ notes, activePath, onOpen, onCreate, onRetry }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
-  const groups = useMemo(() => groupNotes(folders, notes.items), [folders, notes.items])
+  const tree = useMemo(() => buildNoteTree(notes.items), [notes.items])
   const searching = query.trim() !== ''
 
   return (
@@ -28,7 +15,16 @@ export function Sidebar({ folders, notes, activePath, onOpen, onCreate, onRetry 
       aria-label="Notes"
       className="flex min-h-0 flex-col gap-3 border-r border-stone-200/80 px-3 py-4 dark:border-stone-800"
     >
-      <p className="px-2 text-sm font-semibold tracking-tight">CortexMD</p>
+      <div className="flex items-center justify-between gap-2 pl-2">
+        <p className="text-sm font-semibold tracking-tight">CortexMD</p>
+        <button
+          type="button"
+          onClick={() => onCreate()}
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800"
+        >
+          <span aria-hidden="true">+</span> New page
+        </button>
+      </div>
       <input
         type="search"
         value={query}
@@ -41,8 +37,8 @@ export function Sidebar({ folders, notes, activePath, onOpen, onCreate, onRetry 
         {searching ? (
           <SearchResults search={search} activePath={activePath} onOpen={onOpen} />
         ) : (
-          <FolderTree
-            groups={groups}
+          <PageTree
+            tree={tree}
             notes={notes}
             activePath={activePath}
             onOpen={onOpen}
@@ -55,7 +51,22 @@ export function Sidebar({ folders, notes, activePath, onOpen, onCreate, onRetry 
   )
 }
 
-function FolderTree({ groups, notes, activePath, onOpen, onCreate, onRetry }) {
+function PageTree({ tree, notes, activePath, onOpen, onCreate, onRetry }) {
+  const [expanded, setExpanded] = useState(() => new Set())
+  // The open page's parents unfold so it is always visible; set during render, not in an
+  // effect, so the tree never shows a frame with the page hidden.
+  const [shownPath, setShownPath] = useState(null)
+  if (activePath !== shownPath) {
+    setShownPath(activePath)
+    const hidden = activePath ? ancestorKeys(activePath).filter((key) => !expanded.has(key)) : []
+    if (hidden.length) setExpanded(new Set([...expanded, ...hidden]))
+  }
+  const toggle = (key) => {
+    const next = new Set(expanded)
+    if (!next.delete(key)) next.add(key)
+    setExpanded(next)
+  }
+
   if (notes.status === 'loading') {
     return <SkeletonRows />
   }
@@ -69,43 +80,123 @@ function FolderTree({ groups, notes, activePath, onOpen, onCreate, onRetry }) {
       </div>
     )
   }
+  if (tree.length === 0) {
+    return (
+      <p className="px-2 text-sm text-stone-500 dark:text-stone-400">
+        No pages yet. Use New page to start one.
+      </p>
+    )
+  }
   return (
-    <ul className="space-y-4">
-      {groups.map((group) => (
-        <li key={group.key}>
-          <div className="group flex items-center justify-between px-2">
-            <h2 className="text-xs font-medium uppercase tracking-wide text-stone-500 dark:text-stone-400">
-              {labelOf(group.key)}
-            </h2>
-            {group.type && (
-              <button
-                type="button"
-                aria-label={`New page in ${labelOf(group.key)}`}
-                title={`New page in ${labelOf(group.key)}`}
-                className="rounded-md px-1.5 text-stone-500 opacity-60 transition-opacity duration-[120ms] hover:bg-stone-200/70 hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-stone-800"
-                onClick={() => onCreate(group.type)}
-              >
-                +
-              </button>
-            )}
-          </div>
-          {group.items.length ? (
-            <ul className="mt-1">
-              {group.items.map((item) => (
-                <NoteRow
-                  key={item.path}
-                  item={item}
-                  active={item.path === activePath}
-                  onOpen={onOpen}
-                />
-              ))}
-            </ul>
-          ) : (
-            <p className="px-2 pt-1 text-xs text-stone-400 dark:text-stone-500">No notes yet</p>
-          )}
-        </li>
+    <TreeLevel
+      nodes={tree}
+      depth={0}
+      expanded={expanded}
+      onToggle={toggle}
+      activePath={activePath}
+      onOpen={onOpen}
+      onCreate={onCreate}
+    />
+  )
+}
+
+// Indent per level, in rem.
+const INDENT_REM = 0.75
+
+function TreeLevel({ nodes, depth, ...rest }) {
+  return (
+    <ul>
+      {nodes.map((node) => (
+        <TreeNode key={node.key} node={node} depth={depth} {...rest} />
       ))}
     </ul>
+  )
+}
+
+function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreate }) {
+  const open = expanded.has(node.key)
+  const hasChildren = node.children.length > 0
+  const active = node.path !== null && node.path === activePath
+  const rowTone = active
+    ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
+    : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
+  return (
+    <li>
+      <div
+        className={`group flex items-center rounded-md transition-colors duration-[120ms] ${rowTone}`}
+        style={{ paddingLeft: `${depth * INDENT_REM}rem` }}
+      >
+        {hasChildren ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={`${open ? 'Hide' : 'Show'} pages inside ${node.title}`}
+            onClick={() => onToggle(node.key)}
+            className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-stone-400 hover:text-stone-700 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:text-stone-200"
+          >
+            <span
+              aria-hidden="true"
+              className={`text-[0.6rem] transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+            >
+              ▶
+            </span>
+          </button>
+        ) : (
+          <span aria-hidden="true" className="w-5 shrink-0" />
+        )}
+        {node.path === null ? (
+          // A folder with no page of its own: it only groups what is inside.
+          <button
+            type="button"
+            onClick={() => onToggle(node.key)}
+            className="min-w-0 flex-1 truncate py-1 pr-2 text-left text-sm text-stone-500 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400"
+          >
+            {node.title}
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onOpen({ path: node.path, title: node.title })}
+              className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
+            >
+              {node.title}
+            </button>
+            <button
+              type="button"
+              aria-label={`Add a page inside ${node.title}`}
+              title="Add a page inside"
+              onClick={() => onCreate(node.path)}
+              className="mr-1 shrink-0 rounded px-1.5 text-stone-500 opacity-0 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-stone-700"
+            >
+              +
+            </button>
+          </>
+        )}
+      </div>
+      {hasChildren && (
+        // Grows and shrinks to its content; `inert` keeps hidden rows out of the tab order.
+        <div
+          inert={!open}
+          className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${
+            open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+          }`}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <TreeLevel
+              nodes={node.children}
+              depth={depth + 1}
+              expanded={expanded}
+              onToggle={onToggle}
+              activePath={activePath}
+              onOpen={onOpen}
+              onCreate={onCreate}
+            />
+          </div>
+        </div>
+      )}
+    </li>
   )
 }
 

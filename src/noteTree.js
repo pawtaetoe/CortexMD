@@ -1,0 +1,36 @@
+// Note paths as a nested tree: `a/b.md` holds the pages in `a/b/` (docs/01 §1, Sub-Pages).
+// A folder with no note of its own, e.g. from another app, shows as a plain group.
+// Each node: `{ key, path, title, children }`; `path` is null for such a group.
+export function buildNoteTree(items) {
+  const root = []
+  const nodes = new Map()
+  const nodeAt = (key) => {
+    let node = nodes.get(key)
+    if (node) return node
+    const slash = key.lastIndexOf('/')
+    node = { key, path: null, title: key.slice(slash + 1), children: [] }
+    nodes.set(key, node)
+    ;(slash < 0 ? root : nodeAt(key.slice(0, slash)).children).push(node)
+    return node
+  }
+  for (const item of items) {
+    const node = nodeAt(item.path.replace(/\.md$/, ''))
+    node.path = item.path
+    node.title = item.title
+  }
+  sortByTitle(root)
+  return root
+}
+
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+function sortByTitle(nodes) {
+  nodes.sort((a, b) => collator.compare(a.title, b.title) || a.key.localeCompare(b.key))
+  for (const node of nodes) sortByTitle(node.children)
+}
+
+// Keys of the nodes holding `path`, outermost first: `a/b/c.md` gives `a`, `a/b`.
+export function ancestorKeys(path) {
+  const segments = path.replace(/\.md$/, '').split('/').slice(0, -1)
+  return segments.map((_, index) => segments.slice(0, index + 1).join('/'))
+}

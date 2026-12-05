@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, EditorSave, Envelope, NoteDraft, RevHash, TYPE_FOLDERS, Vault, VaultError,
-    VaultPath, YamlValue, edit_frontmatter,
+    Actor, ActorKind, EditorSave, Envelope, NoteDraft, RevHash, Vault, VaultError, VaultPath,
+    YamlValue, edit_frontmatter,
 };
 
 use crate::AppState;
@@ -43,13 +43,6 @@ type CommandResult<T> = Result<T, CommandError>;
 pub struct NoteEntry {
     path: String,
     title: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Folder {
-    folder: &'static str,
-    #[serde(rename = "type")]
-    note_type: &'static str,
 }
 
 // A note split for the editor; joining the three parts gives the file back (docs/03 §3).
@@ -148,14 +141,6 @@ fn note_path(path: &str) -> CommandResult<VaultPath> {
         .into());
     }
     Ok(path)
-}
-
-#[tauri::command]
-pub fn note_folders() -> Vec<Folder> {
-    TYPE_FOLDERS
-        .iter()
-        .map(|&(note_type, folder)| Folder { folder, note_type })
-        .collect()
 }
 
 #[tauri::command]
@@ -402,29 +387,18 @@ pub async fn restore_version(
     NoteParts::from_bytes(&path, bytes)
 }
 
-// Creates an untitled note of `note_type` in its folder and returns it.
+// Creates an untitled note at the top of the vault and returns it.
 #[tauri::command]
-pub async fn create_note(
-    state: State<'_, AppState>,
-    note_type: String,
-) -> CommandResult<NoteEntry> {
-    let folder = TYPE_FOLDERS
-        .iter()
-        .find(|(known, _)| *known == note_type)
-        .map(|&(_, folder)| folder)
-        .ok_or_else(|| CommandError {
-            code: "PATH_INVALID",
-            message: format!("{note_type} is not a note type."),
-        })?;
+pub async fn create_note(state: State<'_, AppState>) -> CommandResult<NoteEntry> {
     let draft = NoteDraft {
         title: NEW_PAGE_TITLE.to_owned(),
-        note_type,
+        note_type: None,
         body: String::new(),
         tags: Vec::new(),
     };
     let (path, _) = state
         .vault
-        .run(move |vault| vault.create_titled_note(folder, &draft, &human()))
+        .run(move |vault| vault.create_titled_note("", &draft, &human()))
         .await??;
     Ok(NoteEntry {
         path: path.as_str().to_owned(),

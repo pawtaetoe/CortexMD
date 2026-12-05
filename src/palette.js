@@ -19,15 +19,13 @@ export function isPaletteShortcut(event, apple = IS_APPLE) {
   return modifier && isK && !event.altKey && !event.shiftKey && !event.repeat
 }
 
-// One "New <type> page" command per type folder.
-export function paletteCommands(folders) {
-  return folders.map(({ folder, type }) => ({
-    id: `new:${type}`,
-    title: `New ${type} page`,
-    hint: `Create a page in ${folder}/`,
-    keywords: ['new', 'create', 'page', 'note', type, folder],
-    action: { kind: 'create', noteType: type },
-  }))
+// Starts an untitled page at the top of the vault.
+export const NEW_PAGE_COMMAND = {
+  id: 'new',
+  title: 'New page',
+  hint: 'Start an untitled page at the top level',
+  keywords: ['new', 'create', 'page', 'note'],
+  action: { kind: 'create' },
 }
 
 // Opens the open note's history panel.

@@ -29,20 +29,12 @@ const MAX_SLUG_SUFFIX: usize = 100;
 const CONFLICT_TAG_LEN: usize = 8;
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
-// Each note type and the top-level folder its notes live in (docs/01 §1).
-pub const TYPE_FOLDERS: &[(&str, &str)] = &[
-    ("project", "projects"),
-    ("essay", "essays"),
-    ("meeting", "meetings"),
-    ("handoff", "handoffs"),
-    ("entity", "entities"),
-    ("inbox", "inbox"),
-];
 
 #[derive(Clone, Debug)]
 pub struct NoteDraft {
     pub title: String,
-    pub note_type: String,
+    // Optional `type` key; it never decides where the note lives (docs/01 §1).
+    pub note_type: Option<String>,
     pub body: String,
     pub tags: Vec<String>,
 }
@@ -268,25 +260,18 @@ impl Vault {
         Ok(copy)
     }
 
-    // Agent-facing create: `slug_path` is `<folder>/<kebab-slug>` and must match the type folder.
+    // Agent-facing create: `slug_path` is `<kebab-slug>` or `<parent-path>/<kebab-slug>`.
     pub fn create_note(
         &mut self,
         slug_path: &str,
         draft: &NoteDraft,
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
-        let invalid = |reason| VaultError::PathInvalid {
-            path: slug_path.to_owned(),
-            reason,
-        };
-        let folder = folder_for(&draft.note_type).ok_or_else(|| invalid("unknown note type"))?;
-        let mut segments = slug_path.split('/');
-        if segments.next() != Some(folder) {
-            return Err(invalid("folder does not match the note type"));
-        }
-        let slugs: Vec<&str> = segments.collect();
-        if slugs.is_empty() || !slugs.iter().all(|slug| is_kebab(slug)) {
-            return Err(invalid("slug must be lowercase kebab-case"));
+        if !slug_path.split('/').all(is_kebab) {
+            return Err(VaultError::PathInvalid {
+                path: slug_path.to_owned(),
+                reason: "slug must be lowercase kebab-case",
+            });
         }
         let path = VaultPath::parse(&format!("{slug_path}.md"))?;
         let rev = self.create(&path, draft, actor)?;
@@ -320,8 +305,7 @@ impl Vault {
     }
 
     // New child of `parent` titled `title`, in the sibling folder named after the parent's
-    // slug (docs/01 §1, Sub-Pages). It takes the parent's note type, else the type its top
-    // folder holds, else `entity`.
+    // slug (docs/01 §1, Sub-Pages).
     pub fn create_sub_page(
         &mut self,
         parent: &VaultPath,
@@ -337,31 +321,11 @@ impl Vault {
         let folder = parent.as_str().trim_end_matches(".md");
         let draft = NoteDraft {
             title: title.to_owned(),
-            note_type: self.sub_page_type(parent)?,
+            note_type: None,
             body: String::new(),
             tags: Vec::new(),
         };
         self.create_titled_note(folder, &draft, actor)
-    }
-
-    fn sub_page_type(&self, parent: &VaultPath) -> Result<String> {
-        let declared = match self.read(parent) {
-            Ok((bytes, _)) => String::from_utf8(bytes).ok().and_then(|text| {
-                let map = Envelope::split(&text).frontmatter_map()?;
-                map.get("type")?.as_str().map(str::to_owned)
-            }),
-            Err(VaultError::NotFound(_)) => None,
-            Err(error) => return Err(error),
-        };
-        let top = parent.as_str().split('/').next().unwrap_or_default();
-        let by_folder = TYPE_FOLDERS
-            .iter()
-            .find(|(_, folder)| *folder == top)
-            .map(|(kind, _)| *kind);
-        Ok(declared
-            .filter(|kind| folder_for(kind).is_some())
-            .or(by_folder.map(str::to_owned))
-            .unwrap_or_else(|| "entity".to_owned()))
     }
 
     // Appends `- HH:MM text` to today's inbox note, creating it if needed (docs/02 §3).
@@ -392,7 +356,7 @@ impl Vault {
                 Err(VaultError::NotFound(_)) => {
                     let draft = NoteDraft {
                         title: at.date.to_owned(),
-                        note_type: "inbox".to_owned(),
+                        note_type: Some("inbox".to_owned()),
                         body: line.clone(),
                         tags: Vec::new(),
                     };
@@ -790,13 +754,6 @@ fn insert_block(text: &str, at: Option<usize>, block: &str) -> String {
     .assemble()
 }
 
-fn folder_for(note_type: &str) -> Option<&'static str> {
-    TYPE_FOLDERS
-        .iter()
-        .find(|(kind, _)| *kind == note_type)
-        .map(|(_, folder)| *folder)
-}
-
 fn is_kebab(slug: &str) -> bool {
     !slug.is_empty()
         && !slug.starts_with('-')
@@ -854,14 +811,17 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
         ActorKind::Human | ActorKind::Sync => "human",
     };
     let mut frontmatter = Mapping::new();
-    for (key, value) in [
-        ("title", draft.title.as_str()),
-        ("type", draft.note_type.as_str()),
-        ("status", "active"),
-        ("author", author),
-        ("write_policy", "hybrid"),
-    ] {
-        frontmatter.insert(Value::from(key), Value::from(value));
+    let fields = [
+        ("title", Some(draft.title.as_str())),
+        ("type", draft.note_type.as_deref()),
+        ("status", Some("active")),
+        ("author", Some(author)),
+        ("write_policy", Some("hybrid")),
+    ];
+    for (key, value) in fields {
+        if let Some(value) = value {
+            frontmatter.insert(Value::from(key), Value::from(value));
+        }
     }
     if !draft.tags.is_empty() {
         let tags = draft
@@ -911,10 +871,10 @@ mod tests {
         Actor::new("server", ActorKind::Sync)
     }
 
-    fn draft(title: &str, note_type: &str, body: &str) -> NoteDraft {
+    fn draft(title: &str, body: &str) -> NoteDraft {
         NoteDraft {
             title: title.to_owned(),
-            note_type: note_type.to_owned(),
+            note_type: None,
             body: body.to_owned(),
             tags: Vec::new(),
         }
@@ -932,95 +892,77 @@ mod tests {
     }
 
     #[test]
-    fn agent_create_validates_folder_and_slug() {
+    fn agent_create_takes_any_kebab_path() {
         let (_dir, mut vault) = setup();
-        let project = draft("CortexMD", "project", "Spec");
-        let (path, _) = vault
-            .create_note("projects/cortex-md", &project, &agent())
+        let spec = draft("CortexMD", "Spec");
+        let (path, _) = vault.create_note("cortex-md", &spec, &agent()).unwrap();
+        assert_eq!(path.as_str(), "cortex-md.md");
+        assert_eq!(
+            text(&vault, "cortex-md.md"),
+            "---\ntitle: CortexMD\nstatus: active\nauthor: agent\nwrite_policy: hybrid\n---\nSpec\n",
+        );
+        assert_eq!(vault.search("cortexmd", 5).unwrap()[0].path, "cortex-md.md");
+        let (nested, _) = vault
+            .create_note("cortex-md/sync-design", &spec, &agent())
             .unwrap();
-        assert_eq!(path.as_str(), "projects/cortex-md.md");
-        assert_eq!(
-            text(&vault, "projects/cortex-md.md"),
-            "---\ntitle: CortexMD\ntype: project\nstatus: active\nauthor: agent\nwrite_policy: hybrid\n---\nSpec\n",
-        );
-        assert_eq!(
-            vault.search("cortexmd", 5).unwrap()[0].path,
-            "projects/cortex-md.md"
-        );
+        assert_eq!(nested.as_str(), "cortex-md/sync-design.md");
 
-        for bad in ["essays/x", "projects/Bad_Slug", "projects", "projects/-x"] {
-            let result = vault.create_note(bad, &project, &agent());
+        for bad in ["", "Bad_Slug", "cortex-md/-x", "cortex-md//x"] {
+            let result = vault.create_note(bad, &spec, &agent());
             assert!(
                 matches!(result, Err(VaultError::PathInvalid { .. })),
                 "{bad}"
             );
         }
-        let result = vault.create_note("projects/cortex-md", &project, &agent());
+        let result = vault.create_note("cortex-md", &spec, &agent());
         assert!(matches!(result, Err(VaultError::AlreadyExists(_))));
+    }
+
+    #[test]
+    fn a_given_type_is_written_to_frontmatter() {
+        let (_dir, mut vault) = setup();
+        let typed = NoteDraft {
+            note_type: Some("meeting".to_owned()),
+            ..draft("Standup", "")
+        };
+        vault.create_note("standup", &typed, &human()).unwrap();
+        assert!(text(&vault, "standup.md").contains("title: Standup\ntype: meeting\n"));
     }
 
     #[test]
     fn titled_notes_get_unique_slugs() {
         let (_dir, mut vault) = setup();
-        let meeting = draft("Weekly Sync: Q3 / Plans!", "meeting", "");
-        let (first, _) = vault
-            .create_titled_note("meetings", &meeting, &human())
-            .unwrap();
-        let (second, _) = vault
-            .create_titled_note("meetings", &meeting, &human())
-            .unwrap();
-        assert_eq!(first.as_str(), "meetings/weekly-sync-q3-plans.md");
-        assert_eq!(second.as_str(), "meetings/weekly-sync-q3-plans-2.md");
+        let sync = draft("Weekly Sync: Q3 / Plans!", "");
+        let (first, _) = vault.create_titled_note("", &sync, &human()).unwrap();
+        let (second, _) = vault.create_titled_note("", &sync, &human()).unwrap();
+        assert_eq!(first.as_str(), "weekly-sync-q3-plans.md");
+        assert_eq!(second.as_str(), "weekly-sync-q3-plans-2.md");
 
         let (cjk, _) = vault
-            .create_titled_note("", &draft("會議 筆記", "entity", ""), &human())
+            .create_titled_note("", &draft("會議 筆記", ""), &human())
             .unwrap();
         assert_eq!(cjk.as_str(), "會議-筆記.md");
     }
 
     #[test]
-    fn sub_pages_go_in_the_parents_folder_with_its_type() {
+    fn sub_pages_go_in_the_parents_folder() {
         let (_dir, mut vault) = setup();
         let (parent, _) = vault
-            .create_note(
-                "projects/cortex-md",
-                &draft("CortexMD", "project", ""),
-                &human(),
-            )
+            .create_note("cortex-md", &draft("CortexMD", ""), &human())
             .unwrap();
         let (child, _) = vault
             .create_sub_page(&parent, "Sync Design", &human())
             .unwrap();
-        assert_eq!(child.as_str(), "projects/cortex-md/sync-design.md");
-        assert!(text(&vault, child.as_str()).contains("type: project\n"));
+        assert_eq!(child.as_str(), "cortex-md/sync-design.md");
+        assert!(!text(&vault, child.as_str()).contains("type:"));
 
         let (grandchild, _) = vault.create_sub_page(&child, "Merge", &human()).unwrap();
-        assert_eq!(
-            grandchild.as_str(),
-            "projects/cortex-md/sync-design/merge.md"
-        );
+        assert_eq!(grandchild.as_str(), "cortex-md/sync-design/merge.md");
 
         let (again, _) = vault
             .create_sub_page(&parent, "Sync Design", &human())
             .unwrap();
-        assert_eq!(again.as_str(), "projects/cortex-md/sync-design-2.md");
-    }
-
-    #[test]
-    fn sub_page_type_falls_back_to_the_folder_then_entity() {
-        let (_dir, mut vault) = setup();
-        put(&mut vault, "meetings/standup.md", "Notes\n", "hybrid");
-        let (child, _) = vault
-            .create_sub_page(&note("meetings/standup.md"), "Actions", &human())
-            .unwrap();
-        assert!(text(&vault, child.as_str()).contains("type: meeting\n"));
-
-        put(&mut vault, "loose.md", "Notes\n", "hybrid");
-        let (child, _) = vault
-            .create_sub_page(&note("loose.md"), "Child", &human())
-            .unwrap();
-        assert_eq!(child.as_str(), "loose/child.md");
-        assert!(text(&vault, child.as_str()).contains("type: entity\n"));
+        assert_eq!(again.as_str(), "cortex-md/sync-design-2.md");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 import { StrictMode, act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { paletteCommands } from '../../palette.js'
+import { HISTORY_COMMAND, NEW_PAGE_COMMAND } from '../../palette.js'
 import { CommandPalette } from '../CommandPalette.jsx'
 
 const searchNotes = vi.fn()
@@ -15,10 +15,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // jsdom has no layout, so scrolling into view is a no-op.
 Element.prototype.scrollIntoView = () => {}
 
-const commands = paletteCommands([
-  { folder: 'projects', type: 'project' },
-  { folder: 'meetings', type: 'meeting' },
-])
+const commands = [NEW_PAGE_COMMAND, HISTORY_COMMAND]
 
 let root, container, opener, onRun, onClose
 
@@ -88,19 +85,19 @@ describe('CommandPalette', () => {
   it('opens focused on the input, listing the commands, under StrictMode', () => {
     expect(document.activeElement).toBe(input())
     expect(options().map((option) => option.textContent)).toEqual([
-      'New project pageCreate a page in projects/',
-      'New meeting pageCreate a page in meetings/',
+      `New page${NEW_PAGE_COMMAND.hint}`,
+      `Show page history${HISTORY_COMMAND.hint}`,
     ])
     expect(input().getAttribute('aria-activedescendant')).toBe(options()[0].id)
   })
 
   it('moves the highlight with the arrow keys, wrapping around', () => {
     press('ArrowDown')
-    expect(selected()).toMatch(/^New meeting page/)
+    expect(selected()).toMatch(/^Show page history/)
     press('ArrowDown')
-    expect(selected()).toMatch(/^New project page/)
+    expect(selected()).toMatch(/^New page/)
     press('ArrowUp')
-    expect(selected()).toMatch(/^New meeting page/)
+    expect(selected()).toMatch(/^Show page history/)
   })
 
   it('lists matching notes before commands and opens one with Enter', async () => {
@@ -132,7 +129,7 @@ describe('CommandPalette', () => {
     searchNotes.mockResolvedValue([hit('Newsletter')])
     typeOnly('new')
     press('Enter')
-    expect(onRun).toHaveBeenCalledWith({ kind: 'create', noteType: 'project' }, opener)
+    expect(onRun).toHaveBeenCalledWith({ kind: 'create' }, opener)
   })
 
   it('drops a waiting Enter when the query changes again', async () => {
@@ -184,7 +181,7 @@ describe('CommandPalette', () => {
 
   it('runs a command on click, leaving focus to the action', () => {
     act(() => options()[1].click())
-    expect(onRun).toHaveBeenCalledWith({ kind: 'create', noteType: 'meeting' }, opener)
+    expect(onRun).toHaveBeenCalledWith({ kind: 'history' }, opener)
     expect(document.activeElement).not.toBe(opener)
   })
 

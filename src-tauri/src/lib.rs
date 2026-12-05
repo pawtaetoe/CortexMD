@@ -60,7 +60,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::note_folders,
             commands::list_notes,
             commands::read_note,
             commands::save_note,

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { filterCommands, isPaletteShortcut, paletteCommands, paletteOptions } from '../palette.js'
+import {
+  HISTORY_COMMAND,
+  NEW_PAGE_COMMAND,
+  filterCommands,
+  isPaletteShortcut,
+  paletteOptions,
+} from '../palette.js'
 
-const FOLDERS = [
-  { folder: 'projects', type: 'project' },
-  { folder: 'meetings', type: 'meeting' },
-]
-const commands = paletteCommands(FOLDERS)
+const commands = [HISTORY_COMMAND, NEW_PAGE_COMMAND]
 const titles = (items) => items.map((item) => item.title)
 
 describe('isPaletteShortcut', () => {
@@ -35,10 +37,9 @@ describe('isPaletteShortcut', () => {
   })
 })
 
-describe('paletteCommands', () => {
-  it('offers a new-page command per type folder', () => {
-    expect(titles(commands)).toEqual(['New project page', 'New meeting page'])
-    expect(commands[0].action).toEqual({ kind: 'create', noteType: 'project' })
+describe('NEW_PAGE_COMMAND', () => {
+  it('creates a page with no type or folder', () => {
+    expect(NEW_PAGE_COMMAND.action).toEqual({ kind: 'create' })
   })
 })
 
@@ -48,8 +49,8 @@ describe('filterCommands', () => {
   })
 
   it('needs every word to prefix-match a title word or keyword', () => {
-    expect(titles(filterCommands('new meet', commands))).toEqual(['New meeting page'])
-    expect(titles(filterCommands('CREATE proj', commands))).toEqual(['New project page'])
+    expect(titles(filterCommands('new pa', commands))).toEqual(['New page'])
+    expect(titles(filterCommands('CREATE note', commands))).toEqual(['New page'])
     expect(titles(filterCommands('page', commands))).toHaveLength(2)
     expect(filterCommands('delete', commands)).toEqual([])
   })

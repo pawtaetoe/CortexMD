@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
-import { HISTORY_COMMAND, PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
-import { createNote, errorMessage, listNotes, noteFolders, readNote } from './vault.js'
+import {
+  HISTORY_COMMAND,
+  NEW_PAGE_COMMAND,
+  PALETTE_SHORTCUT,
+  isPaletteShortcut,
+} from './palette.js'
+import { createNote, createSubPage, errorMessage, listNotes, readNote } from './vault.js'
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
 export function App() {
-  const [folders, setFolders] = useState([])
   const [notes, setNotes] = useState({ status: 'loading', items: [] })
   const [open, setOpen] = useState(null)
   const [openError, setOpenError] = useState(null)
@@ -15,9 +19,7 @@ export function App() {
 
   const loadNotes = useCallback(async () => {
     try {
-      const [folderList, items] = await Promise.all([noteFolders(), listNotes()])
-      setFolders(folderList)
-      setNotes({ status: 'ready', items })
+      setNotes({ status: 'ready', items: await listNotes() })
     } catch (error) {
       setNotes((current) => ({ ...current, status: 'error', error: errorMessage(error) }))
     }
@@ -60,14 +62,15 @@ export function App() {
   }, [])
   const noteIsOpen = open !== null
   const commands = useMemo(
-    () => [...(noteIsOpen ? [HISTORY_COMMAND] : []), ...paletteCommands(folders)],
-    [noteIsOpen, folders],
+    () => [...(noteIsOpen ? [HISTORY_COMMAND] : []), NEW_PAGE_COMMAND],
+    [noteIsOpen],
   )
 
+  // A new page at the top of the vault, or inside `parentPath`.
   const createAndOpen = useCallback(
-    async (noteType) => {
+    async (parentPath) => {
       try {
-        const entry = await createNote(noteType)
+        const entry = parentPath ? await createSubPage(parentPath, '') : await createNote()
         await loadNotes()
         // A new page starts with naming it.
         return await openNote(entry, 'title')
@@ -92,14 +95,13 @@ export function App() {
       !alreadyOpen &&
       (action.kind === 'open'
         ? await openNote({ path: action.path, title: action.title }, 'body')
-        : await createAndOpen(action.noteType))
+        : await createAndOpen())
     if (!opened) returnTo?.focus?.()
   }
 
   return (
     <div className="grid h-full grid-cols-[16rem_minmax(0,1fr)] bg-stone-50 text-stone-800 dark:bg-stone-900 dark:text-stone-200">
       <Sidebar
-        folders={folders}
         notes={notes}
         activePath={open?.path ?? null}
         onOpen={openNote}
@@ -144,7 +146,7 @@ export function App() {
           <div className="view-enter flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-lg font-medium">Pick a note to start writing</p>
             <p className="text-sm text-stone-500 dark:text-stone-400">
-              Choose one from the sidebar, use + beside a folder to create one, or press{' '}
+              Choose one from the sidebar, use New page to start one, or press{' '}
               <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
                 {PALETTE_SHORTCUT}
               </kbd>{' '}

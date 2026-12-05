@@ -3,8 +3,6 @@ import { invoke } from '@tauri-apps/api/core'
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
 // Failures reject with `{ code, message }`, where `message` is safe to show.
 
-export const noteFolders = () => invoke('note_folders')
-
 export const listNotes = () => invoke('list_notes')
 
 // Resolves to `{ frontmatter, body, review, properties }`; `properties` is `null` when the
@@ -23,7 +21,8 @@ export const setProperties = (frontmatter, edits) =>
 
 export const searchNotes = (query) => invoke('search_notes', { query })
 
-export const createNote = (noteType) => invoke('create_note', { noteType })
+// An untitled page at the top of the vault; resolves to `{ path, title }`.
+export const createNote = () => invoke('create_note')
 
 // New child of the note at `parent` (docs/01 §1); resolves to `{ path, title }`.
 export const createSubPage = (parent, title) => invoke('create_sub_page', { parent, title })

@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::extract::NoteFacts;
@@ -11,7 +12,7 @@ use crate::hash::RevHash;
 use crate::path::VaultPath;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -34,12 +35,13 @@ const SCHEMA: &str = "
     CREATE TABLE links (note_id INTEGER NOT NULL, dst_slug TEXT NOT NULL COLLATE NOCASE);
     CREATE INDEX links_by_note ON links (note_id);
     CREATE INDEX links_by_dst ON links (dst_slug);
-    CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL);
+    CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL, alias TEXT);
     CREATE INDEX embeds_by_note ON embeds (note_id);
     CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
 ";
 // Trigram matching needs at least three characters.
 const MIN_TRIGRAM_CHARS: usize = 3;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 // When a file was last indexed, to skip unchanged files on scan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,11 +76,13 @@ impl IndexDb {
         };
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // The attachment worker writes through a second connection.
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         Ok(Self { conn })
     }
 
     pub fn upsert(&mut self, path: &VaultPath, facts: &NoteFacts, stamp: &FileStamp) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_transaction()?;
         if let Some(id) = note_id(&tx, path.as_str())? {
             delete_rows(&tx, id)?;
         }
@@ -115,8 +119,8 @@ impl IndexDb {
         }
         for embed in &facts.embeds {
             tx.execute(
-                "INSERT INTO embeds (note_id, attachment_path) VALUES (?1, ?2)",
-                params![id, embed],
+                "INSERT INTO embeds (note_id, attachment_path, alias) VALUES (?1, ?2, ?3)",
+                params![id, embed.path, embed.alias],
             )?;
         }
         for observation in &facts.observations {
@@ -130,7 +134,7 @@ impl IndexDb {
     }
 
     pub fn remove(&mut self, path: &str) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_transaction()?;
         if let Some(id) = note_id(&tx, path)? {
             delete_rows(&tx, id)?;
         }
@@ -193,6 +197,83 @@ impl IndexDb {
         )?;
         let rows = statement.query_map([slug], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn stamp(&self, path: &str) -> Result<Option<FileStamp>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT rev_hash, mtime, size FROM notes WHERE path = ?1",
+                [path],
+                |row| {
+                    Ok(FileStamp {
+                        rev_hash: RevHash::from_stored(row.get(0)?),
+                        mtime: row.get(1)?,
+                        size: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    // Display name from the first note, by path, that embeds `path` with one.
+    pub fn embed_alias(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT e.alias FROM embeds e JOIN notes n ON n.id = e.note_id
+                 WHERE e.attachment_path = ?1 AND e.alias IS NOT NULL
+                 ORDER BY n.path LIMIT 1",
+                [path],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    // Attachment paths the indexed note `path` embeds.
+    pub fn embeds_of(&self, path: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT e.attachment_path FROM embeds e JOIN notes n ON n.id = e.note_id
+             WHERE n.path = ?1",
+        )?;
+        let rows = statement.query_map([path], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Renames an indexed entry, leaving its text alone; a no-op when unchanged.
+    pub fn retitle(&mut self, path: &str, title: &str) -> Result<()> {
+        let stale: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM notes WHERE path = ?1 AND title IS NOT ?2",
+                params![path, title],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(id) = stale else {
+            return Ok(());
+        };
+        let tx = self.write_transaction()?;
+        tx.execute(
+            "UPDATE notes SET title = ?2 WHERE id = ?1",
+            params![id, title],
+        )?;
+        tx.execute(
+            "UPDATE notes_fts SET title = ?2 WHERE rowid = ?1",
+            params![id, title],
+        )?;
+        tx.execute(
+            "UPDATE notes_cjk SET title = ?2 WHERE rowid = ?1",
+            params![id, title],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Locks up front; a read upgraded to a write fails at once in WAL mode.
+    fn write_transaction(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
     fn hits(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<SearchHit>> {

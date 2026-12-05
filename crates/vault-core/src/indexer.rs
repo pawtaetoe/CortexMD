@@ -11,6 +11,8 @@ use crate::index_db::{FileStamp, IndexDb, SearchHit};
 use crate::path::VaultPath;
 
 const CORTEX_DIR: &str = ".cortex";
+const ATTACHMENTS_DIR: &str = ".attachments";
+const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
@@ -49,11 +51,39 @@ impl Indexer {
             }
             seen.insert(path.as_str().to_owned());
         }
-        for path in stamps.keys().filter(|path| !seen.contains(*path)) {
+        let vanished = stamps
+            .keys()
+            .filter(|path| !path.starts_with(ATTACHMENTS_PREFIX) && !seen.contains(*path));
+        for path in vanished {
             self.db.remove(path)?;
             report.removed += 1;
         }
         Ok(report)
+    }
+
+    // Attachments on disk, for the worker to check; vanished ones are unindexed.
+    pub(crate) fn attachment_paths(&mut self) -> Result<Vec<VaultPath>> {
+        let paths = attachment_files(&self.root)?;
+        let seen: HashSet<&str> = paths.iter().map(VaultPath::as_str).collect();
+        let vanished: Vec<String> = self
+            .db
+            .stamps()?
+            .into_keys()
+            .filter(|path| path.starts_with(ATTACHMENTS_PREFIX) && !seen.contains(path.as_str()))
+            .collect();
+        for path in vanished {
+            self.db.remove(&path)?;
+        }
+        Ok(paths)
+    }
+
+    // Attachments the indexed note embeds.
+    pub(crate) fn embedded_attachments(&self, note: &VaultPath) -> Result<Vec<VaultPath>> {
+        let paths = self.db.embeds_of(note.as_str())?;
+        Ok(paths
+            .iter()
+            .filter_map(|path| VaultPath::parse(path).ok())
+            .collect())
     }
 
     // Brings one note up to date after a commit or a watcher event.
@@ -124,19 +154,42 @@ pub(crate) fn note_files(root: &Path, start: &Path) -> Result<Vec<(VaultPath, Pa
     Ok(found)
 }
 
-fn vault_path(root: &Path, file: &Path) -> Option<VaultPath> {
-    let relative = file.strip_prefix(root).ok()?;
-    let segments: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
-    let path = VaultPath::parse(&segments?.join("/")).ok()?;
-    path.is_note().then_some(path)
+// Regular files directly inside `.attachments/` with valid names.
+fn attachment_files(root: &Path) -> Result<Vec<VaultPath>> {
+    let entries = match fs::read_dir(root.join(ATTACHMENTS_DIR)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if let Ok(path) = VaultPath::parse(&format!("{ATTACHMENTS_PREFIX}{name}")) {
+            found.push(path);
+        }
+    }
+    Ok(found)
 }
 
-fn mtime_nanos(meta: &fs::Metadata) -> Result<i64> {
+pub(crate) fn mtime_nanos(meta: &fs::Metadata) -> Result<i64> {
     let modified = meta
         .modified()?
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     Ok(modified.as_nanos() as i64)
+}
+
+fn vault_path(root: &Path, file: &Path) -> Option<VaultPath> {
+    let relative = file.strip_prefix(root).ok()?;
+    let segments: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
+    let path = VaultPath::parse(&segments?.join("/")).ok()?;
+    path.is_note().then_some(path)
 }
 
 #[cfg(test)]
@@ -179,6 +232,37 @@ mod tests {
         );
         assert!(indexer.search("alpha", 5).unwrap().is_empty());
         assert!(indexer.search("hidden", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn attachment_paths_lists_attachment_files_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".attachments/aaaaaaaaaaaa.pdf", "%PDF-1.7\n");
+        write(root, ".attachments/nested/bbbbbbbbbbbb.pdf", "%PDF-1.7\n");
+        write(root, "projects/a.md", "Alpha\n");
+        let mut indexer = Indexer::open(root).unwrap();
+        indexer.scan().unwrap();
+
+        let expected = VaultPath::parse(".attachments/aaaaaaaaaaaa.pdf").unwrap();
+        assert_eq!(indexer.attachment_paths().unwrap(), vec![expected.clone()]);
+
+        // An indexed attachment survives the note scan; once gone, its row goes too.
+        let file = expected.to_fs_path(root);
+        let meta = fs::metadata(&file).unwrap();
+        let stamp = FileStamp {
+            rev_hash: RevHash::of(&fs::read(&file).unwrap()),
+            mtime: mtime_nanos(&meta).unwrap(),
+            size: meta.len() as i64,
+        };
+        let facts = NoteFacts::extract(&expected, "");
+        indexer.db.upsert(&expected, &facts, &stamp).unwrap();
+        assert_eq!(indexer.scan().unwrap(), ScanReport::default());
+        assert!(indexer.db.stamp(expected.as_str()).unwrap().is_some());
+
+        fs::remove_file(&file).unwrap();
+        assert!(indexer.attachment_paths().unwrap().is_empty());
+        assert!(indexer.db.stamp(expected.as_str()).unwrap().is_none());
     }
 
     #[test]

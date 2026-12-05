@@ -20,8 +20,15 @@ pub struct NoteFacts {
     pub open_reviews: usize,
     pub body: String,
     pub links: Vec<String>,
-    pub embeds: Vec<String>,
+    pub embeds: Vec<Embed>,
     pub observations: Vec<Observation>,
+}
+
+// An embedded attachment and the display name the note gives it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Embed {
+    pub path: String,
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -98,13 +105,19 @@ fn count_open_reviews(review: &str) -> usize {
 }
 
 // `![[<id>.<ext>|Name]]` on its own line becomes `.attachments/<id>.<ext>`.
-fn embed(line: &str) -> Option<String> {
+fn embed(line: &str) -> Option<Embed> {
     let inner = line
         .trim()
         .strip_prefix(EMBED_OPEN)?
         .strip_suffix(EMBED_CLOSE)?;
-    let file = inner.split('|').next()?.trim();
-    (!file.is_empty()).then(|| format!(".attachments/{file}"))
+    let (file, alias) = match inner.split_once('|') {
+        Some((file, alias)) => (file.trim(), Some(alias.trim()).filter(|a| !a.is_empty())),
+        None => (inner.trim(), None),
+    };
+    (!file.is_empty()).then(|| Embed {
+        path: format!(".attachments/{file}"),
+        alias: alias.map(str::to_owned),
+    })
 }
 
 // `- [tag] content`, with a lowercase tag (docs/01 §5).
@@ -168,7 +181,13 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         assert_eq!(facts.write_policy, WritePolicy::Hybrid);
         assert_eq!(facts.open_reviews, 1);
         assert_eq!(facts.links, vec!["entities/sqlite", "projects/sync"]);
-        assert_eq!(facts.embeds, vec![".attachments/9f86d081884c.pdf"]);
+        assert_eq!(
+            facts.embeds,
+            vec![Embed {
+                path: ".attachments/9f86d081884c.pdf".to_owned(),
+                alias: Some("Report.pdf".to_owned()),
+            }],
+        );
         assert_eq!(
             facts.observations,
             vec![Observation {

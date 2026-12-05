@@ -7,6 +7,7 @@ use serde_norway::{Mapping, Value};
 
 use crate::actor::{Actor, ActorKind};
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
+use crate::attachment_index::AttachmentIndexer;
 use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
@@ -17,6 +18,7 @@ use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
 use crate::state_db::HistoryEntry;
+use crate::text_extractor::TextExtractor;
 use crate::writer::{Change, VaultWriter, normalize_text};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
@@ -90,18 +92,30 @@ pub struct Vault {
     root: PathBuf,
     writer: VaultWriter,
     indexer: Indexer,
+    attachments: AttachmentIndexer,
 }
 
 impl Vault {
+    // Extracts attachment text with the `cortex-extract` helper shipped beside the app.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with(root, TextExtractor::beside_current_exe())
+    }
+
+    pub fn open_with(root: impl AsRef<Path>, extractor: TextExtractor) -> Result<Self> {
         let root = fs::canonicalize(root)?;
         let writer = VaultWriter::open(&root)?;
         let mut indexer = Indexer::open(&root)?;
         indexer.scan()?;
+        let attachments = AttachmentIndexer::start(&root, extractor)?;
+        // Every attachment: titles may follow notes edited while the vault was closed.
+        for path in indexer.attachment_paths()? {
+            attachments.enqueue(path);
+        }
         Ok(Self {
             root,
             writer,
             indexer,
+            attachments,
         })
     }
 
@@ -490,10 +504,27 @@ impl Vault {
     fn commit(&mut self, changes: Vec<Change>, actor: &Actor) -> Result<Vec<Option<RevHash>>> {
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
         let results = self.writer.commit(changes, actor)?;
-        for path in &paths {
+        // Notes first, so an attachment's title can come from its embed.
+        let (notes, mut attachments): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(VaultPath::is_note);
+        for path in &notes {
+            // Embeds before and after, so added, renamed and dropped aliases all retitle.
+            attachments.extend(self.indexer.embedded_attachments(path)?);
             self.indexer.refresh(path)?;
+            attachments.extend(self.indexer.embedded_attachments(path)?);
+        }
+        let mut queued = HashSet::new();
+        for path in attachments {
+            if queued.insert(path.clone()) {
+                self.attachments.enqueue(path);
+            }
         }
         Ok(results)
+    }
+
+    #[cfg(test)]
+    fn flush_attachment_index(&self) {
+        self.attachments.flush();
     }
 
     fn read_text(&self, path: &VaultPath) -> Result<(String, RevHash)> {
@@ -756,10 +787,15 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attachment_text::tests::pdf_with_pages;
+
+    fn open(root: &Path) -> Vault {
+        Vault::open_with(root, TextExtractor::InProcess).unwrap()
+    }
 
     fn setup() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
-        let vault = Vault::open(dir.path()).unwrap();
+        let vault = open(dir.path());
         (dir, vault)
     }
 
@@ -1339,5 +1375,136 @@ mod tests {
 
         let result = vault.import_attachment(&imported.path, &rev, (PDF, None), None, &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+    }
+
+    fn hit_titles(vault: &Vault, query: &str) -> Vec<(String, String)> {
+        vault
+            .search(query, 10)
+            .unwrap()
+            .into_iter()
+            .map(|hit| (hit.path, hit.title))
+            .collect()
+    }
+
+    #[test]
+    fn imported_pdf_text_is_searchable_under_its_display_name() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        let pdf = pdf_with_pages(&["Quarterly revenue grew"]);
+        let imported = vault
+            .import_attachment(
+                &note("notes/a.md"),
+                &rev,
+                (&pdf, Some("Q3.pdf")),
+                None,
+                &human(),
+            )
+            .unwrap();
+        vault.flush_attachment_index();
+
+        let expected = (imported.path.as_str().to_owned(), "Q3.pdf".to_owned());
+        assert_eq!(hit_titles(&vault, "quarterly"), vec![expected]);
+
+        let (_, rev) = vault.read(&imported.path).unwrap();
+        vault.writer.delete(&imported.path, &rev, &human()).unwrap();
+        vault.attachments.enqueue(imported.path.clone());
+        vault.flush_attachment_index();
+        assert!(hit_titles(&vault, "quarterly").is_empty());
+    }
+
+    #[test]
+    fn reopening_indexes_attachments_added_by_other_apps() {
+        let (dir, vault) = setup();
+        drop(vault);
+        let folder = dir.path().join(".attachments");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("0123456789ab.pdf"),
+            pdf_with_pages(&["Dropped in"]),
+        )
+        .unwrap();
+
+        let vault = open(dir.path());
+        vault.flush_attachment_index();
+        let expected = (
+            ".attachments/0123456789ab.pdf".to_owned(),
+            "0123456789ab.pdf".to_owned(),
+        );
+        assert_eq!(hit_titles(&vault, "dropped"), vec![expected]);
+        drop(vault);
+
+        fs::remove_file(folder.join("0123456789ab.pdf")).unwrap();
+        let vault = open(dir.path());
+        assert!(hit_titles(&vault, "dropped").is_empty());
+    }
+
+    fn title_of(vault: &Vault, query: &str) -> String {
+        vault.flush_attachment_index();
+        let hits = hit_titles(vault, query);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        hits[0].1.clone()
+    }
+
+    #[test]
+    fn attachment_title_follows_the_embedding_notes() {
+        let (dir, mut vault) = setup();
+        let folder = dir.path().join(".attachments");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("0123456789ab.pdf"), pdf_with_pages(&["Budget"])).unwrap();
+        drop(vault);
+        vault = open(dir.path());
+        assert_eq!(title_of(&vault, "budget"), "0123456789ab.pdf");
+
+        let embed = |alias: &str| format!("Text\n\n![[0123456789ab.pdf|{alias}]]\n");
+        let rev = put(&mut vault, "notes/a.md", &embed("Plan.pdf"), "hybrid");
+        assert_eq!(title_of(&vault, "budget"), "Plan.pdf");
+
+        let path = note("notes/a.md");
+        let rev = vault
+            .save(&path, embed("Final.pdf").as_bytes(), Some(&rev), &human())
+            .unwrap();
+        assert_eq!(title_of(&vault, "budget"), "Final.pdf");
+
+        vault.save(&path, b"Text\n", Some(&rev), &human()).unwrap();
+        assert_eq!(title_of(&vault, "budget"), "0123456789ab.pdf");
+    }
+
+    #[test]
+    fn reopening_retitles_after_notes_edited_elsewhere() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        let pdf = pdf_with_pages(&["Roadmap"]);
+        vault
+            .import_attachment(
+                &note("notes/a.md"),
+                &rev,
+                (&pdf, Some("Old.pdf")),
+                None,
+                &human(),
+            )
+            .unwrap();
+        assert_eq!(title_of(&vault, "roadmap"), "Old.pdf");
+        drop(vault);
+
+        let file = dir.path().join("notes/a.md");
+        let text = fs::read_to_string(&file)
+            .unwrap()
+            .replace("|Old.pdf]]", "|New.pdf]]");
+        fs::write(&file, text).unwrap();
+        let vault = open(dir.path());
+        assert_eq!(title_of(&vault, "roadmap"), "New.pdf");
+    }
+
+    #[test]
+    fn an_attachment_without_text_is_stamped_and_found_by_title() {
+        let (dir, vault) = setup();
+        let folder = dir.path().join(".attachments");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("0123456789ab.pdf"), b"%PDF-1.7\ndamaged").unwrap();
+        drop(vault);
+
+        // An indexed row carries its stamp, so the file is not retried until it changes.
+        let vault = open(dir.path());
+        assert_eq!(title_of(&vault, "0123456789ab"), "0123456789ab.pdf");
     }
 }

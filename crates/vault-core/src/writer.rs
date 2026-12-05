@@ -356,26 +356,33 @@ fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf> {
 }
 
 // A create must not differ only in case from an existing entry on any segment.
+// Listed names, not lookups: case-insensitive filesystems resolve `Projects` to `projects`.
 fn reject_case_conflict(root: &Path, path: &VaultPath) -> Result<()> {
     let mut dir = root.to_path_buf();
     for segment in path.segments() {
-        let exact = dir.join(segment);
-        if fs::symlink_metadata(&exact).is_ok() {
-            dir = exact;
-            continue;
-        }
-        let wanted = fold(segment);
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
+        let wanted = fold(segment);
+        let (mut exact, mut variant) = (false, false);
         for entry in entries {
-            if fold(&entry?.file_name().to_string_lossy()) == wanted {
-                return Err(VaultError::AlreadyExists(path.as_str().to_owned()));
+            let name = entry?.file_name();
+            let name = name.to_string_lossy();
+            if name == segment {
+                exact = true;
+            } else if fold(&name) == wanted {
+                variant = true;
             }
         }
-        return Ok(());
+        if exact {
+            dir.push(segment);
+        } else if variant {
+            return Err(VaultError::AlreadyExists(path.as_str().to_owned()));
+        } else {
+            return Ok(());
+        }
     }
     Ok(())
 }

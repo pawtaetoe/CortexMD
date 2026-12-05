@@ -1,39 +1,64 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NoteSaver } from '../noteSaver.js'
 
-const parts = (body) => ({ frontmatter: '---\ntitle: T\n---\n', body, review: '' })
+const FRONTMATTER = '---\ntitle: T\n---\n'
+const parts = (body, frontmatter = FRONTMATTER) => ({
+  frontmatter,
+  body,
+  review: '',
+  properties: { title: 'T' },
+})
+
+// Stand-in for the Rust edit: appends `key: value` lines, which is enough to see the order.
+const fakeEdit = async (frontmatter, edits) => ({
+  frontmatter: edits.reduce(
+    (block, [key, value]) => block.replace(/---\n$/, `${key}: ${value}\n---\n`),
+    frontmatter,
+  ),
+  properties: {},
+})
 
 // An editor stand-in plus a saver whose `save` answers from `responses` in order.
-function setup(loaded, responses) {
-  const editor = { body: loaded }
+function setup(loaded, responses, { editFrontmatter = fakeEdit, base = parts(loaded) } = {}) {
+  const editor = { body: loaded, shown: null }
   const calls = []
   const reports = []
+  const statuses = []
   const saver = new NoteSaver({
-    base: parts(loaded),
-    save: async (base, body) => {
-      calls.push({ base: base.body, body })
+    base,
+    save: async (base, frontmatter, body) => {
+      calls.push({ base: base.body, frontmatter, body })
       const next = responses.shift()
       if (next instanceof Error) throw next
-      return typeof next === 'function' ? next(body) : next
+      return typeof next === 'function' ? next(body, frontmatter) : next
     },
+    editFrontmatter,
     currentBody: () => editor.body,
-    applyBody: (body) => {
-      editor.body = body
+    applyNote: (note) => {
+      if (note.body !== undefined) editor.body = note.body
+      editor.shown = note
     },
-    report: (status) => reports.push(status.kind),
+    report: (status) => {
+      reports.push(status.kind)
+      statuses.push(status)
+    },
     delayMs: 800,
   })
-  return { editor, calls, reports, saver }
+  return { editor, calls, reports, statuses, saver }
 }
 
-const saved = (body, merged = false) => ({ status: 'saved', note: parts(body), merged })
+const saved = (body, merged = false, frontmatter = FRONTMATTER) => ({
+  status: 'saved',
+  note: parts(body, frontmatter),
+  merged,
+})
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('NoteSaver', () => {
-  it('does not save a body that was never edited', async () => {
+describe('NoteSaver body edits', () => {
+  it('does not save a note that was never edited', async () => {
     const { calls, saver } = setup('A\n', [])
     await saver.flush()
     expect(calls).toEqual([])
@@ -47,7 +72,7 @@ describe('NoteSaver', () => {
     await vi.advanceTimersByTimeAsync(799)
     expect(calls).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
-    expect(calls).toEqual([{ base: 'A\n', body: 'AB\n' }])
+    expect(calls).toEqual([{ base: 'A\n', frontmatter: FRONTMATTER, body: 'AB\n' }])
   })
 
   it('uses the saved note as the next base', async () => {
@@ -56,10 +81,10 @@ describe('NoteSaver', () => {
     await saver.flush()
     editor.body = 'ABC\n'
     await saver.flush()
-    expect(calls[1]).toEqual({ base: 'AB\n', body: 'ABC\n' })
+    expect(calls[1]).toMatchObject({ base: 'AB\n', body: 'ABC\n' })
   })
 
-  it('shows a clean merge when the editor has not moved on', async () => {
+  it('shows a clean merge when nothing changed meanwhile', async () => {
     const { editor, reports, saver } = setup('A\n', [saved('Z\nAB\n', true)])
     editor.body = 'AB\n'
     await saver.flush()
@@ -78,9 +103,9 @@ describe('NoteSaver', () => {
     ])
     editor.body = 'AB\n'
     await saver.flush()
-    expect(calls).toEqual([
-      { base: 'A\n', body: 'AB\n' },
-      { base: 'A\n', body: 'ABC\n' },
+    expect(calls.map(({ base, body }) => [base, body])).toEqual([
+      ['A\n', 'AB\n'],
+      ['A\n', 'ABC\n'],
     ])
     expect(editor.body).toBe('Z\nABC\n')
   })
@@ -98,7 +123,7 @@ describe('NoteSaver', () => {
     expect(calls).toHaveLength(1)
     finish()
     await Promise.all([first, second])
-    expect(calls[1]).toEqual({ base: 'AB\n', body: 'ABC\n' })
+    expect(calls[1]).toMatchObject({ base: 'AB\n', body: 'ABC\n' })
   })
 
   it('shows the file as it stands after a conflict', async () => {
@@ -128,5 +153,149 @@ describe('NoteSaver', () => {
     await saver.flush()
     expect(reports).toEqual(['saving', 'error', 'saving', 'saved'])
     expect(calls).toHaveLength(2)
+  })
+})
+
+describe('NoteSaver property edits', () => {
+  it('writes queued properties into the frontmatter of one save', async () => {
+    vi.useFakeTimers()
+    const withStatus = '---\ntitle: T\nstatus: done\ntags: x\n---\n'
+    const { calls, saver } = setup('A\n', [saved('A\n', false, withStatus)])
+    saver.setProperty('status', 'done')
+    saver.setProperty('tags', 'x')
+    await vi.advanceTimersByTimeAsync(800)
+    expect(calls).toEqual([{ base: 'A\n', frontmatter: withStatus, body: 'A\n' }])
+  })
+
+  it('saves properties and body together', async () => {
+    const { editor, calls, saver } = setup('A\n', [saved('B\n')])
+    editor.body = 'B\n'
+    saver.setProperty('status', 'done')
+    await saver.flush()
+    expect(calls).toEqual([
+      { base: 'A\n', frontmatter: '---\ntitle: T\nstatus: done\n---\n', body: 'B\n' },
+    ])
+  })
+
+  it('drops a refused edit, shows the old properties and stops saving', async () => {
+    const refuse = async () => {
+      throw new Error('FRONTMATTER_INVALID')
+    }
+    const { editor, calls, reports, saver } = setup('A\n', [], { editFrontmatter: refuse })
+    saver.setProperty('title', 'X')
+    await saver.flush()
+    await saver.flush()
+    expect(calls).toEqual([])
+    expect(editor.shown.properties).toEqual({ title: 'T' })
+    expect(reports).toEqual(['saving', 'propertyRefused'])
+  })
+
+  it('still saves the body when a property edit is refused', async () => {
+    const refuse = async () => {
+      throw new Error('FRONTMATTER_INVALID')
+    }
+    const { editor, calls, reports, saver } = setup('A\n', [saved('B\n')], {
+      editFrontmatter: refuse,
+    })
+    editor.body = 'B\n'
+    saver.setProperty('title', 'X')
+    await saver.flush()
+    expect(calls).toEqual([{ base: 'A\n', frontmatter: FRONTMATTER, body: 'B\n' }])
+    expect(reports).toEqual(['saving', 'saved', 'propertyRefused'])
+  })
+
+  it('reports the keys a save wrote, even after a failed save', async () => {
+    const { statuses, saver } = setup('A\n', [new Error('disk full'), saved('A\n')])
+    saver.setProperty('title', 'X')
+    await saver.flush()
+    await saver.flush()
+    expect(statuses.at(-1)).toEqual({ kind: 'saved', merged: false, keys: ['title'] })
+  })
+
+  it('does not report a title queued during a save as written by it', async () => {
+    let saver
+    const result = setup('A\n', [
+      () => {
+        saver.setProperty('title', 'X')
+        return saved('B\n')
+      },
+      saved('B\n'),
+    ])
+    saver = result.saver
+    result.editor.body = 'B\n'
+    await saver.flush()
+    expect(result.statuses.at(-1).keys).toEqual([])
+    await saver.flush()
+    expect(result.statuses.at(-1).keys).toEqual(['title'])
+  })
+
+  it('adopts the normalized frontmatter after a save, so the note settles', async () => {
+    const crlf = '---\r\ntitle: T\r\n---\r\n'
+    const { editor, calls, saver } = setup('A\n', [saved('B\n')], {
+      base: { frontmatter: crlf, body: 'A\n', review: '', properties: { title: 'T' } },
+    })
+    editor.body = 'B\n'
+    await saver.flush()
+    await saver.flush()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps a property changed while its edit was being applied', async () => {
+    let saver
+    const editFrontmatter = async (frontmatter, edits) => {
+      // The user picks another status while the first edit is applied.
+      if (edits[0][1] === 'review') saver.setProperty('status', 'done')
+      return fakeEdit(frontmatter, edits)
+    }
+    // Each save stores the frontmatter it was sent.
+    const store = (body, frontmatter) => saved(body, false, frontmatter)
+    const setupResult = setup('A\n', [store, store], { editFrontmatter })
+    saver = setupResult.saver
+    saver.setProperty('status', 'review')
+    await saver.flush()
+    await saver.flush()
+    expect(setupResult.calls.map((call) => call.frontmatter)).toEqual([
+      '---\ntitle: T\nstatus: review\n---\n',
+      '---\ntitle: T\nstatus: review\nstatus: done\n---\n',
+    ])
+  })
+
+  it('shows the properties on disk after a conflict; the saved edits are in the copy', async () => {
+    const theirs = '---\ntitle: Theirs\n---\n'
+    const conflict = {
+      status: 'conflict',
+      note: { ...parts('A\n', theirs), properties: { title: 'Theirs' } },
+      copy: 'a.conflict-d.md',
+    }
+    const { editor, calls, saver } = setup('A\n', [conflict])
+    saver.setProperty('title', 'Mine')
+    await saver.flush()
+    expect(editor.shown.properties).toEqual({ title: 'Theirs' })
+    await saver.flush()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps an edit made during a conflicting save and applies it to the disk note', async () => {
+    const theirs = '---\ntitle: Theirs\n---\n'
+    let saver
+    const result = setup('A\n', [
+      () => {
+        saver.setProperty('status', 'done')
+        return {
+          status: 'conflict',
+          note: { ...parts('A\n', theirs), properties: { title: 'Theirs' } },
+          copy: 'a.conflict-d.md',
+        }
+      },
+      saved('A\n'),
+    ])
+    saver = result.saver
+    saver.setProperty('title', 'Mine')
+    await saver.flush()
+    expect(result.editor.shown.properties).toEqual({ title: 'Theirs', status: 'done' })
+    expect(result.calls.map((call) => call.frontmatter)).toEqual([
+      '---\ntitle: T\ntitle: Mine\n---\n',
+      '---\ntitle: Theirs\nstatus: done\n---\n',
+    ])
   })
 })

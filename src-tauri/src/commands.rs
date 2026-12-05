@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 use tauri::State;
 use vault_core::{
     Actor, ActorKind, EditorSave, Envelope, NoteDraft, RevHash, TYPE_FOLDERS, Vault, VaultError,
-    VaultPath,
+    VaultPath, YamlValue, edit_frontmatter,
 };
 
 use crate::AppState;
@@ -52,11 +53,14 @@ pub struct Folder {
 }
 
 // A note split for the editor; joining the three parts gives the file back (docs/03 §3).
+// `properties` is the parsed frontmatter, or `null` when it is not a YAML mapping.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct NoteParts {
     frontmatter: String,
     body: String,
     review: String,
+    #[serde(default, skip_deserializing)]
+    properties: Option<JsonValue>,
 }
 
 impl NoteParts {
@@ -69,16 +73,45 @@ impl NoteParts {
             ),
         })?;
         let envelope = Envelope::split(&text);
+        let frontmatter = envelope.frontmatter.unwrap_or_default();
         Ok(Self {
-            frontmatter: envelope.frontmatter.unwrap_or_default().to_owned(),
+            frontmatter: frontmatter.to_owned(),
             body: envelope.body.to_owned(),
             review: envelope.review.unwrap_or_default().to_owned(),
+            properties: if looks_like_frontmatter(envelope.body) && frontmatter.is_empty() {
+                None
+            } else {
+                properties(frontmatter)
+            },
         })
     }
 
-    fn text_with_body(&self, body: &str) -> String {
-        [self.frontmatter.as_str(), body, self.review.as_str()].concat()
+    fn assemble(&self, frontmatter: &str, body: &str) -> String {
+        [frontmatter, body, self.review.as_str()].concat()
     }
+}
+
+// An empty object for no or empty frontmatter, `None` when the YAML is not a mapping.
+fn properties(frontmatter: &str) -> Option<JsonValue> {
+    let envelope = Envelope::split(frontmatter);
+    match envelope.frontmatter_yaml() {
+        None if frontmatter.is_empty() => Some(JsonValue::Object(Default::default())),
+        Some(yaml) if yaml.trim().is_empty() => Some(JsonValue::Object(Default::default())),
+        _ => serde_json::to_value(envelope.frontmatter_map()?).ok(),
+    }
+}
+
+// A body opening with a fence that `split` did not take as frontmatter (a leading BOM or no
+// closing fence). Adding properties would put a second block above it, so the bar stays read-only.
+fn looks_like_frontmatter(body: &str) -> bool {
+    let first_line = body.trim_start_matches('\u{feff}').lines().next();
+    first_line.is_some_and(|line| line.trim_end() == "---")
+}
+
+#[derive(Debug, Serialize)]
+pub struct EditedFrontmatter {
+    frontmatter: String,
+    properties: Option<JsonValue>,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,18 +175,19 @@ pub async fn read_note(state: State<'_, AppState>, path: String) -> CommandResul
     NoteParts::from_bytes(&path, bytes)
 }
 
-// Saves a new body over the loaded note, merging writes made since it loaded.
+// Saves new frontmatter and body over the loaded note, merging writes made since it loaded.
 #[tauri::command]
 pub async fn save_note(
     state: State<'_, AppState>,
     path: String,
     base: NoteParts,
+    frontmatter: String,
     body: String,
 ) -> CommandResult<SaveResult> {
     let path = note_path(&path)?;
     let device_id = state.device_id.clone();
-    let base_text = base.text_with_body(&base.body);
-    let edited = base.text_with_body(&body);
+    let base_text = base.assemble(&base.frontmatter, &base.body);
+    let edited = base.assemble(&frontmatter, &body);
     let saved = {
         let path = path.clone();
         state
@@ -173,6 +207,30 @@ pub async fn save_note(
         EditorSave::Deleted { copy } => SaveResult::Deleted {
             copy: copy.as_str().to_owned(),
         },
+    })
+}
+
+// Applies property edits to a frontmatter block; `null` removes a key. Touches no file.
+#[tauri::command]
+pub fn set_properties(
+    frontmatter: String,
+    edits: Vec<(String, JsonValue)>,
+) -> CommandResult<EditedFrontmatter> {
+    let mut yaml_edits = Vec::with_capacity(edits.len());
+    for (key, value) in &edits {
+        let value = match value {
+            JsonValue::Null => None,
+            value => Some(
+                serde_json::from_value::<YamlValue>(value.clone())
+                    .map_err(|_| VaultError::FrontmatterInvalid)?,
+            ),
+        };
+        yaml_edits.push((key.as_str(), value));
+    }
+    let frontmatter = edit_frontmatter(&frontmatter, &yaml_edits)?;
+    Ok(EditedFrontmatter {
+        properties: properties(&frontmatter),
+        frontmatter,
     })
 }
 
@@ -235,4 +293,43 @@ pub async fn create_note(
         path: path.as_str().to_owned(),
         title: NEW_PAGE_TITLE.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn parts(text: &str) -> NoteParts {
+        let path = VaultPath::parse("projects/a.md").unwrap();
+        NoteParts::from_bytes(&path, text.as_bytes().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn properties_parse_the_frontmatter() {
+        let note = parts("---\ntitle: T\ntags: [a]\n---\nBody\n");
+        assert_eq!(
+            note.properties,
+            Some(json!({ "title": "T", "tags": ["a"] }))
+        );
+    }
+
+    #[test]
+    fn a_note_without_frontmatter_has_empty_properties() {
+        assert_eq!(parts("Body\n").properties, Some(json!({})));
+        assert_eq!(parts("---\n---\nBody\n").properties, Some(json!({})));
+    }
+
+    #[test]
+    fn frontmatter_the_editor_cannot_edit_has_no_properties() {
+        for text in [
+            "---\n- a list\n---\nBody\n",
+            "---\ntitle: [unclosed\n---\nBody\n",
+            "\u{feff}---\ntitle: T\n---\nBody\n",
+            "---\ntitle: T\nno closing fence\n",
+        ] {
+            assert_eq!(parts(text).properties, None, "{text:?}");
+        }
+    }
 }

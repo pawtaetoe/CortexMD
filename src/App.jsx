@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { createNote, errorMessage, listNotes, noteFolders, readNote } from './vault.js'
@@ -24,10 +24,14 @@ export function App() {
     loadNotes()
   }, [loadNotes])
 
+  const openPath = useRef(null)
   const openNote = useCallback(async (entry) => {
+    // Reopening the open note would start a second saver over a stale base.
+    if (entry.path === openPath.current) return
     try {
       const note = await readNote(entry.path)
       setOpenError(null)
+      openPath.current = entry.path
       setOpen({ ...entry, note })
     } catch (error) {
       setOpenError({ entry, message: errorMessage(error) })
@@ -83,6 +87,7 @@ export function App() {
               title={open.title}
               initialNote={open.note}
               onOpen={openNote}
+              onTitleSaved={loadNotes}
             />
           </div>
         ) : (

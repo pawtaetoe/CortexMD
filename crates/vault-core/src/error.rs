@@ -20,6 +20,10 @@ pub enum VaultError {
     StaleRev { path: String, current: RevHash },
     #[error("file is {size} bytes, over the {limit}-byte attachment limit")]
     TooLarge { size: usize, limit: usize },
+    #[error(
+        "this property can't be changed here because of how the frontmatter is written; edit it in the Markdown file"
+    )]
+    FrontmatterInvalid,
     #[error("storage error: {0}")]
     Io(#[from] io::Error),
     #[error("state database error: {0}")]
@@ -35,6 +39,7 @@ impl VaultError {
             Self::PolicyDenied { .. } => "POLICY_DENIED",
             Self::StaleRev { .. } => "STALE_REV",
             Self::TooLarge { .. } => "TOO_LARGE",
+            Self::FrontmatterInvalid => "FRONTMATTER_INVALID",
             Self::Io(_) | Self::Db(_) => "INTERNAL",
         }
     }

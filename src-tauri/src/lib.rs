@@ -64,6 +64,7 @@ pub fn run() {
             commands::list_notes,
             commands::read_note,
             commands::save_note,
+            commands::set_properties,
             commands::search_notes,
             commands::create_note,
         ])

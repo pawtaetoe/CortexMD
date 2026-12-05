@@ -1,13 +1,23 @@
-// Debounced, one-at-a-time saves of an editor body (docs/03 §2, "Editor Saves"):
+// Debounced, one-at-a-time saves of a note's frontmatter and body (docs/03 §2, "Editor Saves"):
 // - Saves only after a real edit, so opening a note never rewrites it.
-// - A clean merge is shown only if the editor has not moved on; otherwise the old base is
+// - Property edits wait in a queue and are written into the frontmatter at save time,
+//   so each save sends one consistent frontmatter and body over one base.
+// - A property edit the frontmatter refuses is dropped and shown as reverted; the body
+//   still saves.
+// - A clean merge is shown only if nothing changed meanwhile; otherwise the old base is
 //   kept, so the next save merges against disk again instead of dropping the other change.
 // - A conflict or deletion keeps the edits in a copy, and the editor shows the file as it is.
 export class NoteSaver {
   #base
+  #frontmatter
+  #properties
+  #edits = new Map()
+  // Keys written into `#frontmatter` but not yet saved.
+  #unsavedKeys = new Set()
   #save
+  #editFrontmatter
   #currentBody
-  #applyBody
+  #applyNote
   #report
   #delayMs
   #timer = null
@@ -15,17 +25,30 @@ export class NoteSaver {
   #queued = false
   #closed = false
 
-  // - `base`: the loaded `{ frontmatter, body, review }`.
-  // - `save(base, body)`: resolves to a save result (see `saveNote` in vault.js).
-  // - `currentBody()`: the editor's body now; `applyBody(body)` replaces it.
-  // - `report(status)`: `{ kind: 'saving' | 'saved' | 'conflict' | 'deleted' | 'error', ... }`.
-  constructor({ base, save, currentBody, applyBody, report, delayMs }) {
+  // - `base`: the loaded `{ frontmatter, body, review, properties }`.
+  // - `save(base, frontmatter, body)`: resolves to a save result (see `saveNote` in vault.js).
+  // - `editFrontmatter(frontmatter, edits)`: resolves to `{ frontmatter, properties }`.
+  // - `currentBody()`: the editor's body now.
+  // - `applyNote({ body?, properties })`: shows what came from disk; no `body` keeps the text.
+  // - `report(status)`: `{ kind: 'saving' | 'saved' | 'conflict' | 'deleted' | 'error' |
+  //   'propertyRefused', ... }`; `saved` carries the property `keys` it wrote.
+  constructor({ base, save, editFrontmatter, currentBody, applyNote, report, delayMs }) {
     this.#base = base
+    this.#frontmatter = base.frontmatter
+    this.#properties = base.properties
     this.#save = save
+    this.#editFrontmatter = editFrontmatter
     this.#currentBody = currentBody
-    this.#applyBody = applyBody
+    this.#applyNote = applyNote
     this.#report = report
     this.#delayMs = delayMs
+  }
+
+  // Sets (`value`) or removes (`null`) a frontmatter key on the next save.
+  setProperty(key, value) {
+    if (this.#closed) return
+    this.#edits.set(key, value)
+    this.schedule()
   }
 
   schedule() {
@@ -42,10 +65,9 @@ export class NoteSaver {
       this.#queued = true
       return this.#inFlight
     }
-    const body = this.#currentBody()
-    if (body === this.#base.body) return
+    if (!this.#dirty()) return
     this.#report({ kind: 'saving' })
-    this.#inFlight = this.#run(body)
+    this.#inFlight = this.#run()
     try {
       await this.#inFlight
     } finally {
@@ -57,30 +79,96 @@ export class NoteSaver {
     }
   }
 
-  async #run(body) {
+  #dirty() {
+    return (
+      this.#edits.size > 0 ||
+      this.#frontmatter !== this.#base.frontmatter ||
+      this.#currentBody() !== this.#base.body
+    )
+  }
+
+  async #run() {
+    const refused = this.#edits.size > 0 ? await this.#applyEdits() : null
+    if (refused && !this.#dirty()) {
+      this.#report({ kind: 'propertyRefused', error: refused })
+      return
+    }
+    const frontmatter = this.#frontmatter
+    const body = this.#currentBody()
+    const keys = [...this.#unsavedKeys]
     let result
     try {
-      result = await this.#save(this.#base, body)
+      result = await this.#save(this.#base, frontmatter, body)
     } catch (error) {
       this.#report({ kind: 'error', error })
       return
     }
     if (result.status === 'saved') {
-      const unchanged = this.#currentBody() === body
-      if (!result.merged || unchanged) {
-        this.#base = result.note
-      } else {
-        this.#queued = true
-      }
-      if (result.merged && unchanged) this.#applyBody(result.note.body)
-      this.#report({ kind: 'saved', merged: result.merged })
+      this.#saved(result, frontmatter, body, keys)
     } else if (result.status === 'conflict') {
-      this.#base = result.note
-      this.#applyBody(result.note.body)
-      this.#report({ kind: 'conflict', copy: result.copy })
+      this.#conflict(result)
     } else {
       this.#closed = true
       this.#report({ kind: 'deleted', copy: result.copy })
     }
+    if (refused) this.#report({ kind: 'propertyRefused', error: refused })
+  }
+
+  // Writes queued edits into `#frontmatter`; returns the error if they were refused.
+  async #applyEdits() {
+    const edits = [...this.#edits]
+    let edited, refused
+    try {
+      edited = await this.#editFrontmatter(this.#frontmatter, edits)
+    } catch (error) {
+      refused = error
+    }
+    // Edits made while waiting stay queued for the next save.
+    for (const [key, value] of edits) {
+      if (this.#edits.get(key) === value) this.#edits.delete(key)
+    }
+    if (refused) {
+      this.#applyNote({ properties: this.#withPending(this.#properties) })
+      return refused
+    }
+    this.#frontmatter = edited.frontmatter
+    this.#properties = edited.properties
+    for (const [key] of edits) this.#unsavedKeys.add(key)
+    return null
+  }
+
+  #saved(result, frontmatter, body, keys) {
+    for (const key of keys) this.#unsavedKeys.delete(key)
+    const unchanged =
+      this.#edits.size === 0 && this.#frontmatter === frontmatter && this.#currentBody() === body
+    if (!result.merged || unchanged) {
+      this.#base = result.note
+      // The saved text is normalized (line endings, BOM), so adopt it when nothing moved on.
+      if (this.#frontmatter === frontmatter) {
+        this.#frontmatter = result.note.frontmatter
+        this.#properties = result.note.properties
+      }
+    } else {
+      this.#queued = true
+    }
+    if (result.merged && unchanged) this.#applyNote(result.note)
+    this.#report({ kind: 'saved', merged: result.merged, keys })
+  }
+
+  // The saved edits went to the copy; edits made since are kept and reapplied to the disk note.
+  #conflict(result) {
+    this.#base = result.note
+    this.#frontmatter = result.note.frontmatter
+    this.#properties = result.note.properties
+    this.#unsavedKeys.clear()
+    this.#applyNote({ ...result.note, properties: this.#withPending(result.note.properties) })
+    if (this.#edits.size > 0) this.#queued = true
+    this.#report({ kind: 'conflict', copy: result.copy })
+  }
+
+  // Properties as shown: `properties` with the edits still queued on top.
+  #withPending(properties) {
+    if (properties === null || this.#edits.size === 0) return properties
+    return { ...properties, ...Object.fromEntries(this.#edits) }
   }
 }

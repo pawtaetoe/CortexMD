@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react'
 import { createExtensions } from '../editor/extensions/index.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
-import { errorMessage, saveNote } from '../vault.js'
+import { errorMessage, saveNote, setProperties } from '../vault.js'
+import { PropertyBar } from './PropertyBar.jsx'
 
 // Pause after the last keystroke before saving.
 const SAVE_DELAY_MS = 800
@@ -14,10 +15,12 @@ const STATUS_TEXT = {
   saved: 'Saved',
 }
 
-// Edits one note's body; frontmatter and the review block are kept as loaded.
-export function NoteEditor({ path, title, initialNote, onOpen }) {
+// Edits one note's properties and body; the review block is kept as loaded.
+// `onTitleSaved` runs after a save that included a title change.
+export function NoteEditor({ path, title, initialNote, onOpen, onTitleSaved }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
+  const [properties, setLocalProperties] = useState(initialNote.properties)
 
   const editor = useEditor({
     extensions: createExtensions(),
@@ -31,20 +34,27 @@ export function NoteEditor({ path, title, initialNote, onOpen }) {
     if (!editor) return undefined
     const noteSaver = new NoteSaver({
       base: initialNote,
-      save: (base, body) => saveNote(path, base, body),
+      save: (base, frontmatter, body) => saveNote(path, base, frontmatter, body),
+      editFrontmatter: setProperties,
       currentBody: () => codec.serialize(editor.getJSON()),
-      applyBody: (body) => {
-        // Keep the cursor at the same position, clamped to the new text.
-        const { from } = editor.state.selection
-        editor.commands.setContent(codec.parse(body), { emitUpdate: false })
-        editor.commands.setTextSelection(Math.min(from, editor.state.doc.content.size))
+      applyNote: (note) => {
+        if (note.body !== undefined) {
+          // Keep the cursor at the same position, clamped to the new text.
+          const { from } = editor.state.selection
+          editor.commands.setContent(codec.parse(note.body), { emitUpdate: false })
+          editor.commands.setTextSelection(Math.min(from, editor.state.doc.content.size))
+        }
+        setLocalProperties(note.properties)
       },
-      report: setStatus,
+      report: (next) => {
+        if (next.kind === 'saved' && next.keys.includes('title')) onTitleSaved()
+        setStatus(next)
+      },
       delayMs: SAVE_DELAY_MS,
     })
     const onUpdate = () => noteSaver.schedule()
     editor.on('update', onUpdate)
-    // The saver lives as long as this editor; state only feeds the retry button.
+    // The saver lives as long as this editor; state only feeds the property bar and retry.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSaver(noteSaver)
     return () => {
@@ -52,14 +62,25 @@ export function NoteEditor({ path, title, initialNote, onOpen }) {
       // Leaving the note saves what was typed in the last pause.
       noteSaver.flush()
     }
-  }, [editor, path, initialNote])
+  }, [editor, path, initialNote, onTitleSaved])
+
+  const changeProperty = (key, value) => {
+    setLocalProperties((current) => ({ ...current, [key]: value }))
+    // An emptied title is removed, so the note falls back to its heading or file name.
+    saver?.setProperty(key, key === 'title' && !value.trim() ? null : value)
+  }
 
   return (
     <article className="mx-auto max-w-[45rem] px-6 pt-10 pb-24">
-      <header className="mb-6 flex items-baseline justify-between gap-4">
-        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{title}</h1>
+      <div className="flex h-6 justify-end">
         <SaveStatus status={status} onRetry={() => saver?.flush()} />
-      </header>
+      </div>
+      <PropertyBar
+        properties={properties}
+        fallbackTitle={title}
+        onChange={changeProperty}
+        onSubmitTitle={() => editor?.commands.focus('start')}
+      />
       {(status.kind === 'conflict' || status.kind === 'deleted') && (
         <CopyNotice status={status} onOpen={onOpen} />
       )}
@@ -69,6 +90,14 @@ export function NoteEditor({ path, title, initialNote, onOpen }) {
 }
 
 function SaveStatus({ status, onRetry }) {
+  if (status.kind === 'propertyRefused') {
+    return (
+      <span role="alert" className="shrink-0 text-sm text-amber-800 dark:text-amber-200">
+        <span aria-hidden="true">⚠ </span>
+        {errorMessage(status.error)}
+      </span>
+    )
+  }
   if (status.kind === 'error') {
     return (
       <span

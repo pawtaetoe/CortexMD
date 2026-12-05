@@ -1,5 +1,7 @@
 use serde_norway::{Mapping, Value};
 
+use crate::error::{Result, VaultError};
+
 const FENCE: &str = "---";
 const REVIEW_START: &str = "<!-- cortex-review:start -->";
 const REVIEW_END: &str = "<!-- cortex-review:end -->";
@@ -56,6 +58,73 @@ impl<'a> Envelope<'a> {
 
 pub(crate) fn frontmatter_str<'m>(map: &'m Mapping, key: &str) -> Option<&'m str> {
     map.get(key).and_then(Value::as_str)
+}
+
+// Sets (`Some`) or removes (`None`) top-level keys of a frontmatter block, fences included:
+// - Only the edited keys' lines change, so comments and other keys keep their layout.
+// - An empty block gains fences; removing every key leaves an empty block.
+// - The result is re-parsed, and anything but the requested change is refused.
+pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<String> {
+    let invalid = || VaultError::FrontmatterInvalid;
+    let (mut lines, mut expected): (Vec<String>, Mapping) = if block.is_empty() {
+        (Vec::new(), Mapping::new())
+    } else {
+        let envelope = Envelope::split(block);
+        if envelope.frontmatter != Some(block) {
+            return Err(invalid());
+        }
+        let yaml = envelope.frontmatter_yaml().ok_or_else(invalid)?;
+        let map = match serde_norway::from_str::<Option<Mapping>>(yaml) {
+            Ok(map) => map.unwrap_or_default(),
+            Err(_) => return Err(invalid()),
+        };
+        (yaml.lines().map(str::to_owned).collect(), map)
+    };
+    for (key, value) in edits {
+        let rendered = match value {
+            Some(value) => {
+                expected.insert(Value::from(*key), value.clone());
+                let mut entry = Mapping::new();
+                entry.insert(Value::from(*key), value.clone());
+                serde_norway::to_string(&entry).map_err(|_| invalid())?
+            }
+            None => {
+                expected.remove(*key);
+                String::new()
+            }
+        };
+        let rendered = rendered.lines().map(str::to_owned);
+        match lines.iter().position(|line| is_key_line(line, key)) {
+            Some(start) => {
+                let end = (start + 1..lines.len())
+                    .find(|&index| !continues_value(&lines[index]))
+                    .unwrap_or(lines.len());
+                lines.splice(start..end, rendered);
+            }
+            None => lines.extend(rendered),
+        }
+    }
+    if lines.is_empty() {
+        return Ok(String::new());
+    }
+    let edited = format!("{FENCE}\n{}\n{FENCE}\n", lines.join("\n"));
+    let parsed = Envelope::split(&edited).frontmatter_map();
+    match parsed {
+        Some(map) if map == expected => Ok(edited),
+        _ => Err(invalid()),
+    }
+}
+
+// `key:` at the start of a line, followed by a space, a tab, or nothing.
+fn is_key_line(line: &str, key: &str) -> bool {
+    line.strip_prefix(key)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+}
+
+// Indented lines and block-sequence items belong to the key above them.
+fn continues_value(line: &str) -> bool {
+    line.starts_with([' ', '\t']) || line == "-" || line.starts_with("- ")
 }
 
 // Length of the leading `---` block, including the closing fence's line break.
@@ -127,6 +196,70 @@ mod tests {
         let envelope = Envelope::split("No frontmatter here.\n---\nnot: yaml\n---\n");
         assert_eq!(envelope.frontmatter, None);
         assert_eq!(envelope.review, None);
+    }
+
+    fn set(key: &'static str, value: &str) -> (&'static str, Option<Value>) {
+        (key, Some(Value::from(value)))
+    }
+
+    #[test]
+    fn edit_replaces_one_key_and_keeps_every_other_line() {
+        let block = "---\n# Keep me\ntitle: Draft   # old\nstatus: active\n---\n";
+        let edited = edit_frontmatter(block, &[set("title", "Final")]).unwrap();
+        assert_eq!(
+            edited,
+            "---\n# Keep me\ntitle: Final\nstatus: active\n---\n"
+        );
+    }
+
+    #[test]
+    fn edit_appends_a_missing_key() {
+        let edited = edit_frontmatter("---\ntitle: T\n---\n", &[set("status", "done")]).unwrap();
+        assert_eq!(edited, "---\ntitle: T\nstatus: done\n---\n");
+    }
+
+    #[test]
+    fn edit_replaces_a_multi_line_value_whole() {
+        let block = "---\ntags:\n- a\n- b\ntitle: T\n---\n";
+        let tags = Value::Sequence(vec![Value::from("c")]);
+        let edited = edit_frontmatter(block, &[("tags", Some(tags))]).unwrap();
+        assert_eq!(edited, "---\ntags:\n- c\ntitle: T\n---\n");
+
+        let removed = edit_frontmatter(block, &[("tags", None)]).unwrap();
+        assert_eq!(removed, "---\ntitle: T\n---\n");
+    }
+
+    #[test]
+    fn edit_creates_and_empties_the_block() {
+        let created = edit_frontmatter("", &[set("title", "New")]).unwrap();
+        assert_eq!(created, "---\ntitle: New\n---\n");
+        assert_eq!(edit_frontmatter(&created, &[("title", None)]).unwrap(), "");
+    }
+
+    #[test]
+    fn edit_quotes_values_that_would_read_as_other_types() {
+        for value in ["yes", "1.5", "a: b", "#hash", ""] {
+            let edited = edit_frontmatter("---\ntitle: T\n---\n", &[set("title", value)]).unwrap();
+            let map = Envelope::split(&edited).frontmatter_map().unwrap();
+            assert_eq!(frontmatter_str(&map, "title"), Some(value), "{edited}");
+        }
+    }
+
+    #[test]
+    fn edit_refuses_what_it_cannot_change_safely() {
+        for block in [
+            "---\ntitle: [unclosed\n---\n",
+            "---\n- a list\n---\n",
+            "title: T\n",
+            // A quoted key is not matched by line, so editing it would duplicate it.
+            "---\n\"title\": T\n---\n",
+        ] {
+            let result = edit_frontmatter(block, &[set("title", "X")]);
+            assert!(
+                matches!(result, Err(VaultError::FrontmatterInvalid)),
+                "{block}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,176 @@
+use std::path::{Path, PathBuf};
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::error::{Result, VaultError};
+
+const MAX_SEGMENT_BYTES: usize = 120;
+const MAX_PATH_CHARS: usize = 240;
+const ATTACHMENTS_DIR: &str = ".attachments";
+const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*', '\\'];
+const RESERVED_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+// A validated, portable, NFC-normalized path relative to a vault root (docs/03 §2).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct VaultPath(String);
+
+impl VaultPath {
+    pub fn parse(input: &str) -> Result<Self> {
+        let normalized: String = input.nfc().collect();
+        let invalid = |reason| VaultError::PathInvalid {
+            path: input.to_owned(),
+            reason,
+        };
+
+        if normalized.is_empty() {
+            return Err(invalid("path is empty"));
+        }
+        if normalized.starts_with('/') {
+            return Err(invalid("path must be relative"));
+        }
+        if normalized.chars().count() > MAX_PATH_CHARS {
+            return Err(invalid("path is longer than 240 characters"));
+        }
+
+        let segments: Vec<&str> = normalized.split('/').collect();
+        for segment in &segments {
+            check_segment(segment).map_err(invalid)?;
+        }
+        check_location(&segments).map_err(invalid)?;
+        Ok(Self(normalized))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = &str> {
+        self.0.split('/')
+    }
+
+    pub fn is_note(&self) -> bool {
+        !self.0.starts_with(ATTACHMENTS_DIR)
+    }
+
+    // Comparison key for case-insensitive filesystems.
+    pub fn fold_key(&self) -> String {
+        fold(&self.0)
+    }
+
+    pub fn to_fs_path(&self, root: &Path) -> PathBuf {
+        self.segments()
+            .fold(root.to_path_buf(), |path, segment| path.join(segment))
+    }
+}
+
+pub(crate) fn fold(name: &str) -> String {
+    name.nfc().collect::<String>().to_lowercase()
+}
+
+fn check_segment(segment: &str) -> std::result::Result<(), &'static str> {
+    if segment.is_empty() {
+        return Err("empty path segment");
+    }
+    if segment == "." || segment == ".." {
+        return Err("relative segments are not allowed");
+    }
+    if segment.len() > MAX_SEGMENT_BYTES {
+        return Err("path segment is longer than 120 bytes");
+    }
+    if segment
+        .chars()
+        .any(|c| c.is_control() || FORBIDDEN_CHARS.contains(&c))
+    {
+        return Err("path contains a character that is invalid on Windows");
+    }
+    if segment.ends_with('.') || segment.ends_with(' ') {
+        return Err("path segment ends with a dot or space");
+    }
+    let stem = segment.split('.').next().unwrap_or_default();
+    if RESERVED_NAMES.contains(&stem.to_ascii_uppercase().as_str()) {
+        return Err("path uses a name reserved on Windows");
+    }
+    Ok(())
+}
+
+// Notes are `.md` files outside hidden folders; attachments sit flat in `.attachments/`.
+fn check_location(segments: &[&str]) -> std::result::Result<(), &'static str> {
+    if segments[0] == ATTACHMENTS_DIR {
+        return match segments.len() {
+            2 => Ok(()),
+            _ => Err("attachments must sit directly inside .attachments/"),
+        };
+    }
+    if segments.iter().any(|segment| segment.starts_with('.')) {
+        return Err("hidden files and folders are not part of the vault");
+    }
+    match segments.last() {
+        Some(name) if name.ends_with(".md") && name.len() > 3 => Ok(()),
+        _ => Err("notes must be .md files"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_portable_paths() {
+        for input in [
+            "AGENTS.md",
+            "projects/cortexmd.md",
+            "projects/cortexmd/architecture.md",
+            ".attachments/9f86d081884c.pdf",
+            "entities/café notes.md",
+        ] {
+            assert_eq!(VaultPath::parse(input).unwrap().as_str(), input);
+        }
+    }
+
+    #[test]
+    fn normalizes_to_nfc() {
+        let decomposed = "entities/cafe\u{301}.md";
+        assert_eq!(
+            VaultPath::parse(decomposed).unwrap().as_str(),
+            "entities/caf\u{e9}.md",
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_or_non_portable_paths() {
+        let long_segment = format!("{}.md", "a".repeat(118));
+        for input in [
+            "",
+            "/etc/passwd.md",
+            "../outside.md",
+            "projects/../../outside.md",
+            "projects//x.md",
+            ".cortex/state.db",
+            ".git/config",
+            ".obsidian/x.md",
+            "projects/x.txt",
+            ".md",
+            ".attachments/nested/x.pdf",
+            "a:b.md",
+            "back\\slash.md",
+            "trailing /x.md",
+            "dot./x.md",
+            "con.md",
+            "projects/COM1.notes.md",
+            "tab\there.md",
+            long_segment.as_str(),
+        ] {
+            assert!(VaultPath::parse(input).is_err(), "accepted {input:?}");
+        }
+    }
+
+    #[test]
+    fn fold_key_ignores_case() {
+        let upper = VaultPath::parse("Projects/Foo.md").unwrap();
+        let lower = VaultPath::parse("projects/foo.md").unwrap();
+        assert_eq!(upper.fold_key(), lower.fold_key());
+    }
+}

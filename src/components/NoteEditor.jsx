@@ -2,6 +2,7 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
+import { EmbedView } from '../editor/extensions/embedView.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -11,9 +12,11 @@ import { NoteSaver } from '../editor/noteSaver.js'
 import {
   compareVersion,
   createSubPage,
+  describeAttachment,
   errorMessage,
   listNotes,
   noteHistory,
+  openAttachment,
   readNote,
   restoreVersion,
   saveNote,
@@ -86,6 +89,11 @@ export function NoteEditor({
         // A page made from the slash menu opens to be named.
         openPage: (pagePath) => onOpen({ path: pagePath, title: 'Untitled' }, 'title'),
         onError: (error) => setStatus({ kind: 'actionFailed', error }),
+      }),
+      EmbedView.configure({
+        describe: describeAttachment,
+        open: (src) =>
+          openAttachment(src).catch((error) => setStatus({ kind: 'actionFailed', error })),
       }),
       PageLinks.configure({
         titles,

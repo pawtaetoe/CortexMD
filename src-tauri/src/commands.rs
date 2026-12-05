@@ -1,3 +1,7 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::State;
@@ -431,6 +435,61 @@ pub async fn create_sub_page(
     })
 }
 
+// Where an embed's file is on disk, for the webview's asset URL.
+#[derive(Debug, Serialize)]
+pub struct AttachmentInfo {
+    path: String,
+    size: u64,
+}
+
+// `<vault>/.attachments/<src>`; `src` must be one plain file name from an embed line.
+fn attachment_file(attachments: &Path, src: &str) -> CommandResult<PathBuf> {
+    let plain = !src.is_empty() && !src.starts_with('.') && !src.contains(['/', '\\']);
+    if !plain {
+        return Err(VaultError::PathInvalid {
+            path: src.to_owned(),
+            reason: "an embed names one file in .attachments",
+        }
+        .into());
+    }
+    VaultPath::parse(&format!(".attachments/{src}"))?;
+    Ok(attachments.join(src))
+}
+
+fn missing_file(src: &str, error: io::Error) -> CommandError {
+    match error.kind() {
+        io::ErrorKind::NotFound => VaultError::NotFound(src.to_owned()).into(),
+        _ => CommandError {
+            code: "IO",
+            message: format!("Couldn’t read {src}: {error}"),
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn attachment_info(
+    state: State<'_, AppState>,
+    src: String,
+) -> CommandResult<AttachmentInfo> {
+    let file = attachment_file(&state.attachments, &src)?;
+    let metadata = fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
+    Ok(AttachmentInfo {
+        path: file.to_string_lossy().into_owned(),
+        size: metadata.len(),
+    })
+}
+
+// Hands an embedded file to the system's default app, only on the user's click (docs/03 §4).
+#[tauri::command]
+pub async fn open_attachment(state: State<'_, AppState>, src: String) -> CommandResult<()> {
+    let file = attachment_file(&state.attachments, &src)?;
+    fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
+    tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|error| CommandError {
+        code: "IO",
+        message: format!("Couldn’t open {src}: {error}"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -466,6 +525,26 @@ mod tests {
             "---\ntitle: T\nno closing fence\n",
         ] {
             assert_eq!(parts(text).properties, None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn embeds_reach_only_files_directly_in_attachments() {
+        let dir = Path::new("/vault/.attachments");
+        assert_eq!(
+            attachment_file(dir, "9f86d081884c.pdf").unwrap(),
+            dir.join("9f86d081884c.pdf")
+        );
+        for bad in [
+            "",
+            "../notes.md",
+            "a/b.png",
+            "a\\b.png",
+            ".hidden",
+            "..",
+            "x\0.png",
+        ] {
+            assert!(attachment_file(dir, bad).is_err(), "{bad:?}");
         }
     }
 }

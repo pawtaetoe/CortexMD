@@ -1,0 +1,147 @@
+import { Extension } from '@tiptap/core'
+import { Plugin } from '@tiptap/pm/state'
+import { embedKind, embedName, formatSize } from '../embeds.js'
+import { renderFirstPage } from '../pdfPreview.js'
+
+// Widest preview, in CSS pixels: the note column.
+const MAX_PREVIEW_PX = 720
+
+// `![[file]]` blocks shown as the file: an image, a PDF's first page, or a card with an
+// Open button (docs/03 §4). The Markdown stays `![[<id>.<ext>|Name]]`.
+// - `describe(src)`: resolves to `{ url, size }`, or rejects with `{ code: 'NOT_FOUND' }`.
+// - `open(src)`: hands the file to the system's default app.
+export const EmbedView = Extension.create({
+  name: 'embedView',
+
+  addOptions() {
+    return { describe: async () => null, open: async () => {} }
+  },
+
+  addProseMirrorPlugins() {
+    const options = this.options
+    return [
+      new Plugin({
+        props: { nodeViews: { fileEmbed: (node) => new EmbedNodeView(node, options) } },
+      }),
+    ]
+  },
+})
+
+class EmbedNodeView {
+  constructor(node, { describe, open }) {
+    this.node = node
+    this.open = open
+    this.dom = element('div', { class: 'file-embed', 'data-kind': embedKind(node.attrs.src) })
+    this.dom.contentEditable = 'false'
+    this.show(this.placeholder())
+    describe(node.attrs.src).then(
+      (info) => !this.destroyed && this.showFile(info),
+      (error) => !this.destroyed && this.show(this.card(null, cardProblem(error))),
+    )
+  }
+
+  // Images and PDFs hold their space while loading; a file shows its card at once.
+  placeholder() {
+    if (embedKind(this.node.attrs.src) === 'file') return this.card(null)
+    return element('div', { class: 'embed-loading', 'aria-label': 'Loading file' })
+  }
+
+  showFile(info) {
+    const kind = embedKind(this.node.attrs.src)
+    if (kind === 'image') this.showImage(info)
+    else if (kind === 'pdf') this.showPdf(info)
+    else this.show(this.card(info))
+  }
+
+  showImage(info) {
+    const image = element('img', {
+      src: info.url,
+      alt: this.node.attrs.name ?? '',
+      loading: 'lazy',
+      decoding: 'async',
+      draggable: 'false',
+    })
+    // Fades in once decoded; a file that is not a readable image becomes a card.
+    image.addEventListener('load', () => image.classList.add('is-loaded'), { once: true })
+    image.addEventListener('error', () => this.show(this.card(info, 'Couldn’t show this image.')))
+    this.show(image)
+  }
+
+  showPdf(info) {
+    const canvas = element('canvas', {
+      'aria-label': `First page of ${embedName(this.node.attrs)}`,
+    })
+    const frame = element('div', { class: 'embed-pdf' }, [canvas, this.caption(info)])
+    const width = Math.min(this.dom.clientWidth || MAX_PREVIEW_PX, MAX_PREVIEW_PX)
+    renderFirstPage(info.url, canvas, width).then(
+      () => !this.destroyed && this.show(frame),
+      () => !this.destroyed && this.show(this.card(info, 'Couldn’t show this PDF.')),
+    )
+  }
+
+  // Name and size under a preview, with Open.
+  caption(info) {
+    return element('div', { class: 'embed-caption' }, [
+      element('span', { class: 'embed-name' }, [embedName(this.node.attrs)]),
+      element('span', { class: 'embed-size' }, [formatSize(info.size)]),
+      this.openButton(),
+    ])
+  }
+
+  // - `info`: null while loading or when the file is unreadable.
+  // - `problem`: why the file is not shown, if it is not.
+  card(info, problem) {
+    const details = problem ?? (info ? formatSize(info.size) : ' ')
+    return element('div', { class: 'embed-card' }, [
+      element('span', { class: 'embed-icon', 'aria-hidden': 'true' }),
+      element('span', { class: 'embed-text' }, [
+        element('span', { class: 'embed-name' }, [embedName(this.node.attrs)]),
+        element('span', { class: problem ? 'embed-problem' : 'embed-size' }, [details]),
+      ]),
+      ...(info ? [this.openButton()] : []),
+    ])
+  }
+
+  openButton() {
+    const button = element('button', { type: 'button', class: 'embed-open' }, ['Open'])
+    button.setAttribute('aria-label', `Open ${embedName(this.node.attrs)}`)
+    button.addEventListener('click', () => this.open(this.node.attrs.src))
+    return button
+  }
+
+  show(content) {
+    this.dom.replaceChildren(content)
+  }
+
+  update(node) {
+    if (node.type !== this.node.type || node.attrs.src !== this.node.attrs.src) return false
+    this.node = node
+    return true
+  }
+
+  // The Open button works like a button, not like a click that selects the block.
+  stopEvent(event) {
+    return event.target instanceof Element && event.target.closest('button') !== null
+  }
+
+  ignoreMutation() {
+    return true
+  }
+
+  destroy() {
+    this.destroyed = true
+  }
+}
+
+function cardProblem(error) {
+  return error?.code === 'NOT_FOUND'
+    ? 'This file is missing from the vault.'
+    : 'Couldn’t read this file.'
+}
+
+function element(tag, attributes = {}, children = []) {
+  const node = document.createElement(tag)
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value)
+  node.append(...children)
+  return node
+}

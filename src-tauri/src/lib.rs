@@ -4,7 +4,7 @@ mod vault_service;
 use std::error::Error;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tauri::Manager;
 use vault_core::Vault;
@@ -12,19 +12,21 @@ use vault_core::Vault;
 use crate::vault_service::VaultService;
 
 const VAULT_FOLDER: &str = "CortexMD";
+const ATTACHMENTS_FOLDER: &str = ".attachments";
 const DEVICE_ID_FILE: &str = "device-id";
 
 pub struct AppState {
     vault: VaultService,
     // Names this device's conflict copies (docs/03 §2).
     device_id: String,
+    // Absolute `<vault>/.attachments`, the only folder the webview may read files from.
+    attachments: PathBuf,
 }
 
 // Desktop vault location: `<home>/CortexMD` (docs/03 §5).
-fn open_vault(home: &Path) -> Result<Vault, Box<dyn Error>> {
-    let root = home.join(VAULT_FOLDER);
-    fs::create_dir_all(&root)?;
-    Ok(Vault::open(&root)?)
+fn open_vault(root: &Path) -> Result<Vault, Box<dyn Error>> {
+    fs::create_dir_all(root)?;
+    Ok(Vault::open(root)?)
 }
 
 // A random id made on first launch and kept in the app's data folder.
@@ -51,11 +53,17 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let paths = app.path();
-            let vault = open_vault(&paths.home_dir()?)?;
+            let root = paths.home_dir()?.join(VAULT_FOLDER);
+            let vault = open_vault(&root)?;
             let device_id = device_id(&paths.app_data_dir()?)?;
+            // Embeds load through the asset protocol, scoped to attachments (docs/03 §4).
+            let attachments = root.join(ATTACHMENTS_FOLDER);
+            app.asset_protocol_scope()
+                .allow_directory(&attachments, true)?;
             app.manage(AppState {
                 vault: VaultService::start(vault)?,
                 device_id,
+                attachments,
             });
             Ok(())
         })
@@ -70,6 +78,8 @@ pub fn run() {
             commands::note_history,
             commands::compare_version,
             commands::restore_version,
+            commands::attachment_info,
+            commands::open_attachment,
         ])
         .run(tauri::generate_context!())
         .expect("CortexMD failed to start");

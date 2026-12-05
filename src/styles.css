@@ -413,6 +413,139 @@ body {
   margin-top: 0.25em;
 }
 
+/* Embedded files (docs/03 §4). */
+.note-content .file-embed {
+  border-radius: 8px;
+  transition: box-shadow 120ms;
+}
+
+.note-content .file-embed.ProseMirror-selectednode {
+  box-shadow: 0 0 0 2px var(--color-indigo-400);
+}
+
+/* Holds the space of a preview while it loads, so the page does not jump. */
+.note-content .embed-loading {
+  height: 10rem;
+  border-radius: 8px;
+  background: var(--color-stone-100);
+  animation: embed-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes embed-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.note-content .file-embed img {
+  display: block;
+  max-width: 100%;
+  border-radius: 8px;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.note-content .file-embed img.is-loaded {
+  opacity: 1;
+}
+
+.note-content .embed-pdf {
+  overflow: hidden;
+  border: 1px solid var(--color-stone-200);
+  border-radius: 8px;
+}
+
+.note-content .embed-pdf canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.note-content .embed-card,
+.note-content .embed-caption {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.note-content .embed-card {
+  border: 1px solid var(--color-stone-200);
+  border-radius: 8px;
+  padding: 0.625rem 0.75rem;
+}
+
+.note-content .embed-caption {
+  border-top: 1px solid var(--color-stone-200);
+  padding: 0.5rem 0.75rem;
+}
+
+.note-content .embed-icon {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  background: var(--color-stone-500);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.note-content .embed-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.note-content .embed-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-content .embed-caption .embed-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-content .embed-size {
+  color: var(--color-stone-500);
+  font-size: 0.8125rem;
+}
+
+.note-content .embed-problem {
+  color: var(--color-red-700);
+  font-size: 0.8125rem;
+}
+
+.note-content .embed-open {
+  flex: none;
+  border: 1px solid var(--color-stone-200);
+  border-radius: 6px;
+  padding: 0.2rem 0.625rem;
+  font-size: 0.8125rem;
+  transition: background-color 120ms;
+}
+
+.note-content .embed-open:hover {
+  background: var(--color-stone-100);
+}
+
+.note-content .embed-open:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-content .embed-loading {
+    animation: none;
+  }
+
+  .note-content .file-embed img {
+    transition: none;
+  }
+}
+
 /* Blocks selected with Esc and Shift+↑/↓; the text caret is hidden meanwhile. */
 .note-content .is-block-selected {
   border-radius: 4px;
@@ -436,6 +569,26 @@ body {
 
   .note-content p.page-link-line .wikilink:hover {
     background: var(--color-stone-800);
+  }
+
+  .note-content .embed-loading,
+  .note-content .embed-open:hover {
+    background: var(--color-stone-800);
+  }
+
+  .note-content .embed-pdf,
+  .note-content .embed-card,
+  .note-content .embed-caption,
+  .note-content .embed-open {
+    border-color: var(--color-stone-700);
+  }
+
+  .note-content .embed-size {
+    color: var(--color-stone-400);
+  }
+
+  .note-content .embed-problem {
+    color: var(--color-red-300);
   }
 
   .note-content code,

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
 // Failures reject with `{ code, message }`, where `message` is safe to show.
@@ -42,6 +42,16 @@ export const compareVersion = (path, version) => invoke('compare_version', { pat
 // note as saved. Rejects with code STALE_REV if the file changed since `base`.
 export const restoreVersion = (path, base, version) =>
   invoke('restore_version', { path, base, version })
+
+// An embedded file as `{ url, size }`: an asset URL the webview may load, and its bytes.
+// Rejects with code NOT_FOUND when the file is gone.
+export async function describeAttachment(src) {
+  const { path, size } = await invoke('attachment_info', { src })
+  return { url: convertFileSrc(path), size }
+}
+
+// Opens an embedded file in the system's default app.
+export const openAttachment = (src) => invoke('open_attachment', { src })
 
 // Message for a rejected command, falling back for unexpected failures.
 export function errorMessage(error) {

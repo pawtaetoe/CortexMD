@@ -1,4 +1,5 @@
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
+import { BlockSelection } from './blockSelection.js'
 import { SLASH_ITEMS } from './slashCommands.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).
@@ -52,46 +53,68 @@ export function currentBlock(state) {
 
 const blockEnd = (block) => block.pos + block.node.nodeSize
 
-// Whether `block` has a neighbour to swap with: `step` -1 is up, 1 is down.
-export function canMoveBlock(doc, block, step) {
-  const $pos = doc.resolve(block.pos)
-  const index = $pos.index()
-  return step < 0 ? index > 0 : index < $pos.parent.childCount - 1
+// `{ from, to }` around `block`. Block commands act on such a range of sibling blocks.
+export const blockRange = (block) => ({ from: block.pos, to: blockEnd(block) })
+
+// The selected blocks, else the caret's block, as a range; null past the last block.
+export function selectedRange(state) {
+  if (state.selection instanceof BlockSelection) {
+    return { from: state.selection.from, to: state.selection.to }
+  }
+  const block = currentBlock(state)
+  return block ? blockRange(block) : null
 }
 
-// Swaps `block` with its neighbour inside the same list, note, quote or callout.
-export function moveBlock(editor, block, step) {
+// Whether `range` has a neighbour to swap with: `step` -1 is up, 1 is down.
+export function canMoveBlocks(doc, range, step) {
+  if (step < 0) return doc.resolve(range.from).index() > 0
+  const $end = doc.resolve(range.to)
+  return $end.index() < $end.parent.childCount
+}
+
+export const canMoveBlock = (doc, block, step) => canMoveBlocks(doc, blockRange(block), step)
+
+// Swaps the blocks in `range` with their neighbour inside the same list, note, quote or
+// callout.
+export function moveBlocks(editor, range, step) {
   const { doc } = editor.state
-  if (!canMoveBlock(doc, block, step)) return false
-  const $pos = doc.resolve(block.pos)
-  const neighbour = $pos.parent.child($pos.index() + step)
-  const from = step < 0 ? block.pos - neighbour.nodeSize : block.pos
-  const to = step < 0 ? blockEnd(block) : blockEnd(block) + neighbour.nodeSize
-  const order = step < 0 ? [block.node, neighbour] : [neighbour, block.node]
+  if (!canMoveBlocks(doc, range, step)) return false
+  const blocks = doc.slice(range.from, range.to).content
+  const neighbour = step < 0 ? doc.resolve(range.from).nodeBefore : doc.resolve(range.to).nodeAfter
+  const from = step < 0 ? range.from - neighbour.nodeSize : range.from
+  const to = step < 0 ? range.to : range.to + neighbour.nodeSize
+  const order = step < 0 ? blocks.addToEnd(neighbour) : blocks.addToStart(neighbour)
   const newPos = step < 0 ? from : from + neighbour.nodeSize
   return run(editor, (tr) => {
     tr.replaceWith(from, to, order)
-    keepSelectionIn(tr, editor.state.selection, block, newPos)
+    keepSelectionIn(tr, editor.state.selection, range, newPos)
   })
 }
 
-// Inserts a copy of `block` after it, with the caret in the copy.
-export function duplicateBlock(editor, block) {
-  const end = blockEnd(block)
+export const moveBlock = (editor, block, step) => moveBlocks(editor, blockRange(block), step)
+
+// Inserts a copy of the blocks in `range` after them, with the selection in the copy.
+export function duplicateBlocks(editor, range) {
+  const blocks = editor.state.doc.slice(range.from, range.to).content
   return run(editor, (tr) => {
-    tr.insert(end, block.node)
-    keepSelectionIn(tr, editor.state.selection, block, end)
+    tr.insert(range.to, blocks)
+    keepSelectionIn(tr, editor.state.selection, range, range.to)
   })
 }
 
-// Removes `block`, and a list or quote it leaves empty; the caret goes to the block before.
-export function deleteBlock(editor, block) {
+export const duplicateBlock = (editor, block) => duplicateBlocks(editor, blockRange(block))
+
+// Removes the blocks in `range`, and a list or quote they leave empty; the caret goes to
+// the block before.
+export function deleteBlocks(editor, range) {
   return run(editor, (tr) => {
-    tr.deleteRange(block.pos, blockEnd(block))
-    const $pos = tr.doc.resolve(Math.min(tr.mapping.map(block.pos), tr.doc.content.size))
+    tr.deleteRange(range.from, range.to)
+    const $pos = tr.doc.resolve(Math.min(tr.mapping.map(range.from), tr.doc.content.size))
     tr.setSelection(Selection.near($pos, -1))
   })
 }
+
+export const deleteBlock = (editor, block) => deleteBlocks(editor, blockRange(block))
 
 // Turn-into items that apply to `block`; only text blocks outside lists change type.
 export function turnIntoItems(editor, block) {
@@ -135,18 +158,22 @@ export function blockMarkdown(codec, doc, block) {
   })
 }
 
-// Starts dragging `block` with ProseMirror's own drop handling, which moves it on drop
-// and shows the drop cursor.
+// Starts dragging `block`, with any blocks selected along with it, using ProseMirror's own
+// drop handling, which moves them on drop and shows the drop cursor.
 export function startBlockDrag(view, block, dataTransfer) {
-  const selection = NodeSelection.create(view.state.doc, block.pos)
-  view.dispatch(view.state.tr.setSelection(selection))
+  const current = view.state.selection
+  const withSelected =
+    current instanceof BlockSelection && block.pos >= current.from && block.pos < current.to
+  const selection = withSelected ? current : NodeSelection.create(view.state.doc, block.pos)
+  if (!withSelected) view.dispatch(view.state.tr.setSelection(selection))
   const slice = selection.content()
   const { dom, text } = view.serializeForClipboard(slice)
   dataTransfer.clearData()
   dataTransfer.setData('text/html', dom.innerHTML)
   dataTransfer.setData('text/plain', text)
   dataTransfer.effectAllowed = 'copyMove'
-  view.dragging = { slice, move: true, node: selection }
+  // Without `node`, the drop deletes the current selection: the selected blocks.
+  view.dragging = withSelected ? { slice, move: true } : { slice, move: true, node: selection }
 }
 
 // Leaves a selection inside the block as it was, else puts the caret at its start.
@@ -167,12 +194,16 @@ function run(editor, change) {
     .run()
 }
 
-// The block moved to `newPos`: a selection inside it moves along; any other selection
-// becomes the first spot in the block (the block itself when it holds no text).
-function keepSelectionIn(tr, selection, block, newPos) {
-  const shift = newPos - block.pos
-  const inside = selection.from >= block.pos && selection.to <= blockEnd(block)
-  if (inside && selection instanceof NodeSelection) {
+// The blocks in `range` moved to `newPos`: a selection inside them moves along; any other
+// selection becomes the first spot in them (the block itself when it holds no text).
+function keepSelectionIn(tr, selection, range, newPos) {
+  const shift = newPos - range.from
+  const inside = selection.from >= range.from && selection.to <= range.to
+  if (inside && selection instanceof BlockSelection) {
+    tr.setSelection(
+      BlockSelection.create(tr.doc, selection.anchorBlock + shift, selection.headBlock + shift),
+    )
+  } else if (inside && selection instanceof NodeSelection) {
     tr.setSelection(NodeSelection.create(tr.doc, selection.from + shift))
   } else if (inside && selection instanceof TextSelection) {
     tr.setSelection(TextSelection.create(tr.doc, selection.anchor + shift, selection.head + shift))

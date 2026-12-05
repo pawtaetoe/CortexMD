@@ -413,6 +413,14 @@ body {
   margin-top: 0.25em;
 }
 
+/* Blocks selected with Esc and Shift+↑/↓; the text caret is hidden meanwhile. */
+.note-content .is-block-selected {
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--color-indigo-500) 14%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-indigo-500) 14%, transparent);
+  transition: background-color 120ms;
+}
+
 /* Where a dragged block will land. */
 .drop-cursor {
   border-radius: 1px;

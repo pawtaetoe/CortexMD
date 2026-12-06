@@ -32,6 +32,7 @@ import {
 } from '../vault.js'
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
+import { Breadcrumbs } from './Breadcrumbs.jsx'
 import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
@@ -325,11 +326,16 @@ export function NoteEditor({
     refocus(addCoverButton)
   }
   const cover = properties?.cover
+  // As typed, before the save reaches the notes list.
+  const shownTitle =
+    typeof properties?.title === 'string' && properties.title.trim() ? properties.title : title
 
   return (
     <>
-      {/* Pinned to the window's top right, whatever the note's width. */}
+      {/* Pinned to the window's top, whatever the note's width: the page's trail on the
+          left, its actions on the right. */}
       <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
+        <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
         <SaveStatus status={status} onRetry={() => saver?.flush()} />
         <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
           History
@@ -392,11 +398,7 @@ export function NoteEditor({
         <MathEditor editor={editor} />
         {historyOpen && saver && (
           <HistoryPanel
-            title={
-              typeof properties?.title === 'string' && properties.title.trim()
-                ? properties.title
-                : title
-            }
+            title={shownTitle}
             loadHistory={loadHistory}
             compare={compare}
             restore={restore}
@@ -446,8 +448,12 @@ function SaveStatus({ status, onRetry }) {
     )
   }
   const text = STATUS_TEXT[status.kind]
+  // A fixed slot, wide enough for each, so the page's trail never shifts as saves come and go.
   return (
-    <span aria-live="polite" className="shrink-0 text-sm text-stone-500 dark:text-stone-400">
+    <span
+      aria-live="polite"
+      className="min-w-18 shrink-0 text-right text-sm text-stone-500 dark:text-stone-400"
+    >
       {text}
     </span>
   )

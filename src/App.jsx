@@ -11,6 +11,15 @@ import { noteToReopen, rememberNote } from './lastNote.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { fontStyleVars } from './noteFont.js'
 import { loadPins, pinnedNotes, pinsAfterMoves, savePins, togglePin } from './pins.js'
+import {
+  loadRecents,
+  recentNotes,
+  recentsAfterMoves,
+  recentsAfterVisit,
+  recentsListed,
+  recentsWithout,
+  saveRecents,
+} from './recents.js'
 import { usePageFonts } from './usePageFonts.js'
 import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
@@ -100,6 +109,25 @@ export function App({ vault, initial, onSwitched }) {
     if (!initial?.items) loadNotes()
   }, [initial, loadNotes])
 
+  // Pages opened lately, this vault's, for the palette; kept as they change.
+  const root = vault?.root
+  const [recents, setRecents] = useState(() => (root ? loadRecents(root) : []))
+  const [recentsFor, setRecentsFor] = useState(root)
+  if (root !== recentsFor) {
+    setRecentsFor(root)
+    setRecents(root ? loadRecents(root) : [])
+  }
+  useEffect(() => {
+    if (root) saveRecents(root, recents)
+  }, [root, recents])
+  // The listed paths; the latest for `openNote`, so a page left after another app deleted or
+  // moved it never turns recent once the pruning below has run.
+  const listed = useMemo(() => new Set(notes.items.map((item) => item.path)), [notes.items])
+  const listedNow = useRef(listed)
+  useEffect(() => {
+    listedNow.current = listed
+  }, [listed])
+
   const openPath = useRef(initial?.last?.entry.path ?? null)
   // `focus` ('title' | 'rename' | 'body') puts the cursor in the note once it shows, 'rename'
   // selecting the title; `withHistory`
@@ -110,7 +138,9 @@ export function App({ vault, initial, onSwitched }) {
     if (entry.path === openPath.current) return true
     try {
       const note = await readNote(entry.path)
+      const left = openPath.current
       openPath.current = entry.path
+      setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
       showView(() => {
         setOpenError(null)
         setOpen({ path: entry.path, title: entry.title, note, focus })
@@ -127,7 +157,6 @@ export function App({ vault, initial, onSwitched }) {
   // launch reopen.
   const launched = useRef(Boolean(initial))
   const openedPath = open?.path ?? null
-  const root = vault?.root
   useEffect(() => {
     if (root && (openedPath || launched.current)) rememberNote(openedPath, root)
   }, [openedPath, root])
@@ -145,18 +174,18 @@ export function App({ vault, initial, onSwitched }) {
   // The notes' font and text size, by default and per page.
   const fonts = usePageFonts(root)
   const { afterMoves: fontsAfterMoves, keepOnly: keepFontsOf } = fonts
-  // In-app moves under way: their pins and fonts follow them only once each is done.
+  // In-app moves under way: their pins, fonts and recents follow them only once each is done.
   const movesUnderWay = useRef(0)
-  // Pages deleted or moved by another app take their pins and fonts with them, so none
-  // lands on a later page at the same path.
+  // Pages deleted or moved by another app take their pins, fonts and recents with them, so
+  // none lands on a later page at the same path.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
-    const listed = new Set(notes.items.map((item) => item.path))
     keepFontsOf(listed)
+    setRecents((recent) => recentsListed(recent, listed))
     setPins((pinned) =>
       pinned.every((pin) => listed.has(pin)) ? pinned : pinned.filter((pin) => listed.has(pin)),
     )
-  }, [notes, keepFontsOf])
+  }, [notes, listed, keepFontsOf])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -192,6 +221,10 @@ export function App({ vault, initial, onSwitched }) {
     [notes.items],
   )
   const pinnedItems = useMemo(() => pinnedNotes(pins, notes.items), [pins, notes.items])
+  const recentItems = useMemo(
+    () => recentNotes(recents, notes.items, openedPath),
+    [recents, notes.items, openedPath],
+  )
   const commands = useMemo(
     () => [
       ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
@@ -281,6 +314,7 @@ export function App({ vault, initial, onSwitched }) {
         await loadNotes()
         // With the new list, so a pinned row never drops out for a frame.
         setPins((pinned) => pinsAfterMoves(pinned, moves))
+        setRecents((recent) => recentsAfterMoves(recent, moves))
         if (current === null || !stillOpen()) return true
         if (now !== current) {
           // The open page moved: what was typed during the move is saved at the new path
@@ -340,8 +374,9 @@ export function App({ vault, initial, onSwitched }) {
   const discard = async (page) => {
     const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
-    // Its pins and fonts go too, so none lands on a page later made at the same path.
+    // Its pins, fonts and recents go too, so none lands on a page later made at the same path.
     setPins((pinned) => pinned.filter((pin) => !isWithin(pin, page)))
+    setRecents((recent) => recentsWithout(recent, page))
     fonts.forget(page)
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
@@ -740,6 +775,8 @@ export function App({ vault, initial, onSwitched }) {
         {paletteOpen && (
           <CommandPalette
             commands={commands}
+            recent={recentItems}
+            titles={titles}
             onRun={runPaletteAction}
             onClose={() => setPaletteOpen(false)}
           />

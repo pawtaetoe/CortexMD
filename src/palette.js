@@ -1,6 +1,8 @@
+import { ancestorPages } from './noteTree.js'
 import { searchDetail } from './search.js'
 
-// What the command palette offers (docs/03 §4 item 6): notes from search, then commands.
+// What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
+// notes from search, then commands.
 // Commands that need features not built yet (templates, capture, Today, history, agent
 // review) join this list with those features.
 
@@ -65,15 +67,33 @@ export function filterCommands(query, commands) {
   )
 }
 
-// The palette's options in display order: notes first, then commands. Each option has a
-// stable `id` for the listbox and an `action` the palette runs.
-export function paletteOptions(noteResults, commands) {
-  const notes = noteResults.map((result, index) => ({
-    id: `note:${index}`,
-    group: 'Notes',
-    title: result.title,
-    hint: searchDetail(result),
-    action: { kind: 'open', path: result.path, title: result.title },
-  }))
-  return [...notes, ...commands.map((command) => ({ ...command, group: 'Commands' }))]
+// The titles of the pages holding `path`, as "Projects / CortexMD"; '' at the top level.
+function parentPath(path, titles) {
+  return ancestorPages(path, titles)
+    .map((page) => page.title)
+    .join(' / ')
+}
+
+// The palette's options in display order: recent pages, notes from search, then commands.
+// Each option has a stable `id` for the listbox and an `action` the palette runs; a page
+// also has its `parent` path, so same-named pages can be told apart.
+// - `recent`: listed notes (`{ path, title }`), shown for an empty query only.
+// - `titles`: every note's path to its title.
+export function paletteOptions(noteResults, recent, commands, titles) {
+  const page = (group, id, note, hint) => ({
+    id,
+    group,
+    title: note.title,
+    parent: parentPath(note.path, titles),
+    hint,
+    action: { kind: 'open', path: note.path, title: note.title },
+  })
+  return [
+    // By path, so the highlight stays on its page as the list reloads.
+    ...recent.map((note) => page('Recent', `recent:${encodeURIComponent(note.path)}`, note)),
+    ...noteResults.map((result, index) =>
+      page('Notes', `note:${index}`, result, searchDetail(result)),
+    ),
+    ...commands.map((command) => ({ ...command, group: 'Commands' })),
+  ]
 }

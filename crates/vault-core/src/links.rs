@@ -3,6 +3,10 @@ use std::ops::Range;
 const OPEN: &str = "[[";
 const CLOSE: &str = "]]";
 const FENCE: &str = "```";
+// Longest link snippet, in chars, before the ellipses a cut adds.
+const SNIPPET_CHARS: usize = 160;
+// Chars a cut snippet keeps before its link.
+const SNIPPET_LEAD_CHARS: usize = 60;
 
 // A `[[slug#heading|alias]]` link to a note; `target` covers only `slug`.
 #[derive(Debug, PartialEq, Eq)]
@@ -65,6 +69,35 @@ pub fn rewrite_links(text: &str, rename: impl Fn(&str) -> Option<String>) -> Opt
     Some(rewritten)
 }
 
+// The trimmed line holding the first link to `slug`, matched as the index does (ASCII
+// case-insensitively); a long line is cut to SNIPPET_CHARS around the link.
+pub fn link_snippet(text: &str, slug: &str) -> Option<String> {
+    let link = note_links(text)
+        .into_iter()
+        .find(|link| link.slug.eq_ignore_ascii_case(slug))?;
+    let at = link.target.start;
+    let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let end = text[at..]
+        .find('\n')
+        .map_or(text.len(), |newline| at + newline);
+    let line = text[start..end].trim_end();
+    let indent = line.len() - line.trim_start().len();
+    let line = line.trim_start();
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() <= SNIPPET_CHARS {
+        return Some(line.to_owned());
+    }
+    let link_char = line[..at - start - indent].chars().count();
+    let from = link_char
+        .saturating_sub(SNIPPET_LEAD_CHARS)
+        .min(chars.len() - SNIPPET_CHARS);
+    let to = from + SNIPPET_CHARS;
+    let kept: String = chars[from..to].iter().collect();
+    let lead = if from > 0 { "…" } else { "" };
+    let tail = if to < chars.len() { "…" } else { "" };
+    Some(format!("{lead}{}{tail}", kept.trim()))
+}
+
 // Lines outside fenced code blocks, with their byte offset into `text`.
 pub fn code_free_lines(text: &str) -> Vec<(usize, &str)> {
     let mut lines = Vec::new();
@@ -117,5 +150,41 @@ After [[a/b|again]]
                 .replace("[[a/b|again]]", "[[z/b|again]]"),
         );
         assert_eq!(rewrite_links(TEXT, |_| None), None);
+    }
+
+    #[test]
+    fn snippets_are_the_trimmed_line_of_the_first_link() {
+        let text = "Intro\n  - Plan with [[A/C#Part|Alias]] soon  \r\nSee [[a/b]] too\n";
+        assert_eq!(
+            link_snippet(text, "a/c").as_deref(),
+            Some("- Plan with [[A/C#Part|Alias]] soon"),
+        );
+        assert_eq!(
+            link_snippet(text, "A/B").as_deref(),
+            Some("See [[a/b]] too")
+        );
+    }
+
+    #[test]
+    fn snippets_skip_links_the_index_skips() {
+        assert_eq!(link_snippet(TEXT, "code"), None);
+        assert_eq!(link_snippet(TEXT, "fenced"), None);
+        assert_eq!(link_snippet(TEXT, "a/bc"), None);
+    }
+
+    #[test]
+    fn long_lines_are_cut_around_the_link() {
+        let fits = format!("{}[[x]]", "a".repeat(155));
+        assert_eq!(link_snippet(&fits, "x"), Some(fits.clone()));
+
+        let before = "é".repeat(100);
+        let after = "b".repeat(100);
+        let cut = link_snippet(&format!("{before}[[x]]{after}"), "x").unwrap();
+        // Slug at char 102 of 205: chars 42 to 202 are kept.
+        assert_eq!(cut, format!("…{}[[x]]{}…", "é".repeat(58), "b".repeat(97)));
+
+        // Slug at char 202 of 205: the last 160 chars are kept.
+        let near_end = link_snippet(&format!("{}[[x]]", "b".repeat(200)), "x").unwrap();
+        assert_eq!(near_end, format!("…{}[[x]]", "b".repeat(155)));
     }
 }

@@ -12,6 +12,7 @@ import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
 import { replaceDocument } from '../editor/replaceDocument.js'
+import { refocus } from '../refocus.js'
 import {
   compareVersion,
   createSubPage,
@@ -36,6 +37,7 @@ import { Breadcrumbs } from './Breadcrumbs.jsx'
 import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
+import { LinkedFrom } from './LinkedFrom.jsx'
 import { MathEditor } from './MathEditor.jsx'
 import { PageCover } from './PageCover.jsx'
 import {
@@ -69,8 +71,10 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `focus` ('title' | 'rename' | 'body', optional): puts the cursor there when the note
 //   opens; 'rename' selects the title.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
-// - `onNoteCreated()`: after the page picker made a new sub-page.
-// - `titles`, `icons`: every note's path to its title and to its icon, for page links.
+// - `onNoteCreated()`: after the page picker made a new sub-page, or blocks moved out to a
+//   page.
+// - `titles`, `icons`: every note's path to its title and to its icon, for page links; a new
+//   `titles` also reloads the Linked from list.
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
 //   saves and send later ones to the page's new path.
 // - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
@@ -227,12 +231,14 @@ export function NoteEditor({
         subPagePath: (pageTitle) => subPagePath(path, pageTitle),
         moveBlocks: (base, body, blocks, where) => moveBlocks(path, base, body, blocks, where),
       })
-      // The new page joins the sidebar.
-      if (target.kind === 'newPage') onNoteCreated()
+      // A new page joins the sidebar; links moved to another page show in Linked from.
+      onNoteCreated()
       return target
     },
     [editor, saver, path, onNoteCreated],
   )
+  // Where the keyboard goes when the Linked from list leaves from under it.
+  const focusTextEnd = useCallback(() => editor?.commands.focus('end'), [editor])
 
   const restore = async (version) => {
     await saver.flush()
@@ -310,7 +316,7 @@ export function NoteEditor({
       if (!hadCover) {
         setCoverAdded(true)
         // Add cover is gone; the keyboard moves to the new banner's Change cover.
-        refocus(changeCoverButton)
+        refocus(() => changeCoverButton.current?.focus())
       }
     } catch (error) {
       setStatus({ kind: 'actionFailed', error })
@@ -323,7 +329,7 @@ export function NoteEditor({
   const coverGone = () => {
     setLocalProperties((current) => current && { ...current, cover: null })
     setCoverNews('Cover removed')
-    refocus(addCoverButton)
+    refocus(() => addCoverButton.current?.focus())
   }
   const cover = properties?.cover
   // As typed, before the save reaches the notes list.
@@ -394,6 +400,7 @@ export function NoteEditor({
             <EditorContent editor={editor} />
           </TableControls>
         </BlockHandle>
+        <LinkedFrom path={path} titles={titles} onOpen={onOpen} onLeave={focusTextEnd} />
         <FormattingToolbar editor={editor} />
         <MathEditor editor={editor} />
         {historyOpen && saver && (
@@ -409,15 +416,6 @@ export function NoteEditor({
       </article>
     </>
   )
-}
-
-// After the next render, focuses `ref`'s element if focus fell to the page because the
-// control holding it went away; focus the person moved elsewhere stays put.
-function refocus(ref) {
-  requestAnimationFrame(() => {
-    const lost = !document.activeElement || document.activeElement === document.body
-    if (lost) ref.current?.focus()
-  })
 }
 
 function SaveStatus({ status, onRetry }) {

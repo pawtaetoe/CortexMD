@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BinPanel } from './components/BinPanel.jsx'
 import { CommandPalette } from './components/CommandPalette.jsx'
+import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
@@ -301,6 +302,8 @@ export function App({ vault, initial, onSwitched }) {
         return false
       }
       if (!moves.length) return true
+      // So the moved page reopens with its Linked from list, never without it for a moment.
+      linkedFromAfterMoves(moves)
       const now = current && movedPath(current, moves)
       // Opening another note meanwhile wins; its view is left alone.
       const stillOpen = () => openPath.current === current || openPath.current === now

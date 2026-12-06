@@ -293,6 +293,34 @@ fn search(vault: &Vault, query: &str) -> Result<Vec<SearchResult>, VaultError> {
     Ok(results)
 }
 
+#[derive(Debug, Serialize)]
+pub struct LinkedFromEntry {
+    path: String,
+    title: String,
+    snippet: String,
+}
+
+// Other pages linking to the note at `path`, by title, each with the line holding the link.
+#[tauri::command]
+pub async fn linked_from(
+    state: State<'_, AppState>,
+    path: String,
+) -> CommandResult<Vec<LinkedFromEntry>> {
+    let path = note_path(&path)?;
+    let links = state
+        .vault
+        .run(move |vault| vault.linked_from(&path))
+        .await??;
+    Ok(links
+        .into_iter()
+        .map(|link| LinkedFromEntry {
+            path: link.path,
+            title: link.title,
+            snippet: link.snippet,
+        })
+        .collect())
+}
+
 // One earlier version of a note: `replaced_at` (unix seconds) is when `actor` replaced it;
 // `restore` when that write restored a past version, and `replaced_by` the hash it produced.
 #[derive(Debug, Serialize)]

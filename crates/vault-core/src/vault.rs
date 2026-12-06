@@ -14,7 +14,7 @@ use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
 use crate::index_db::{NoteListing, SearchHit};
 use crate::indexer::{Indexer, note_files};
-use crate::links::{code_free_lines, rewrite_links};
+use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
@@ -50,6 +50,14 @@ pub struct LocalTime<'a> {
 pub struct Moved {
     pub from: VaultPath,
     pub to: VaultPath,
+}
+
+// A page linking to another, with the trimmed line holding the link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backlink {
+    pub path: String,
+    pub title: String,
+    pub snippet: String,
 }
 
 // Where `move_blocks` puts the blocks it takes out of a note (docs/03 §3).
@@ -202,6 +210,27 @@ impl Vault {
 
     pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
         self.indexer.backlinks(path)
+    }
+
+    // Other pages linking to `path`, by title, each with the line of its first link
+    // (docs/03 §4, Linked From). Read from the index alone: no file is opened.
+    pub fn linked_from(&self, path: &VaultPath) -> Result<Vec<Backlink>> {
+        let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
+        let mut linked = Vec::new();
+        for note in self.indexer.linking_notes(path)? {
+            if VaultPath::parse(&note.path)?.fold_key() == path.fold_key() {
+                continue;
+            }
+            if let Some(snippet) = link_snippet(&note.body, slug) {
+                linked.push(Backlink {
+                    path: note.path,
+                    title: note.title,
+                    snippet,
+                });
+            }
+        }
+        linked.sort_by_cached_key(|link| (link.title.to_lowercase(), link.path.clone()));
+        Ok(linked)
     }
 
     // Every note as (path, title), by path; attachments excluded.
@@ -1606,6 +1635,69 @@ mod tests {
              Step one\n\nStep two\n",
         );
         assert_eq!(vault.backlinks(&page).unwrap(), vec!["plan.md"]);
+    }
+
+    #[test]
+    fn linked_from_lists_other_pages_by_title_with_their_line() {
+        let (dir, mut vault) = setup();
+        let mut write = |path: &str, title: &str, body: &str| {
+            let markdown = format!("---\ntitle: {title}\nwrite_policy: hybrid\n---\n{body}");
+            vault
+                .save(&note(path), markdown.as_bytes(), None, &human())
+                .unwrap();
+        };
+        write("plan.md", "Plan", "Back to [[plan#Top]] itself.\n");
+        write(
+            "zeta.md",
+            "zeta",
+            "Intro\n\n  See [[Plan|the plan]] here.\n",
+        );
+        write(
+            "notes/alpha.md",
+            "Alpha",
+            "First [[plan#Goals]], then [[plan]].\n",
+        );
+        write(
+            "other.md",
+            "Other",
+            "Only `[[plan]]` in code and [[planning]].\n",
+        );
+
+        let linked = vault.linked_from(&note("plan.md")).unwrap();
+        let backlink = |path: &str, title: &str, snippet: &str| Backlink {
+            path: path.to_owned(),
+            title: title.to_owned(),
+            snippet: snippet.to_owned(),
+        };
+        assert_eq!(
+            linked,
+            vec![
+                backlink(
+                    "notes/alpha.md",
+                    "Alpha",
+                    "First [[plan#Goals]], then [[plan]]."
+                ),
+                backlink("zeta.md", "zeta", "See [[Plan|the plan]] here."),
+            ],
+        );
+
+        assert!(vault.linked_from(&note("other.md")).unwrap().is_empty());
+
+        // Another app saved a page in Latin-1 and removed a linking page's file.
+        fs::write(dir.path().join("cafe.md"), b"Caf\xe9, see [[plan]]\n").unwrap();
+        fs::remove_file(dir.path().join("zeta.md")).unwrap();
+        vault.rescan().unwrap();
+        let linked = vault.linked_from(&note("plan.md")).unwrap();
+        assert_eq!(
+            linked
+                .iter()
+                .map(|link| (link.path.as_str(), link.snippet.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("notes/alpha.md", "First [[plan#Goals]], then [[plan]]."),
+                ("cafe.md", "Caf\u{fffd}, see [[plan]]"),
+            ],
+        );
     }
 
     #[test]

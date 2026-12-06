@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 use crate::error::Result;
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
-use crate::index_db::{FileStamp, IndexDb, NoteListing, SearchHit};
+use crate::index_db::{FileStamp, IndexDb, LinkingNote, NoteListing, SearchHit};
 use crate::path::VaultPath;
 
 use crate::folder::CORTEX_DIR;
@@ -130,6 +130,10 @@ impl Indexer {
 
     pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
         self.db.backlinks(path)
+    }
+
+    pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
+        self.db.linking_notes(path)
     }
 
     pub fn notes(&self) -> Result<Vec<NoteListing>> {

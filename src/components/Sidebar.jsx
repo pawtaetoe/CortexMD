@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ancestorKeys, buildNoteTree } from '../noteTree.js'
 import { canMoveTo } from '../pageMoves.js'
 import { searchDetail, useNoteSearch } from '../search.js'
@@ -69,11 +69,16 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }
     const hidden = activePath ? ancestorKeys(activePath).filter((key) => !expanded.has(key)) : []
     if (hidden.length) setExpanded(new Set([...expanded, ...hidden]))
   }
-  const toggle = (key) => {
-    const next = new Set(expanded)
-    if (!next.delete(key)) next.add(key)
-    setExpanded(next)
-  }
+  // Stable, so a drag's unfold timer is not restarted by every render.
+  const toggle = useCallback(
+    (key) =>
+      setExpanded((current) => {
+        const next = new Set(current)
+        if (!next.delete(key)) next.add(key)
+        return next
+      }),
+    [],
+  )
 
   if (notes.status === 'loading') {
     return <SkeletonRows />
@@ -125,6 +130,8 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }
         if (dragging.enter(null)) {
           event.preventDefault()
           event.dataTransfer.dropEffect = 'move'
+        } else {
+          dragging.refuse()
         }
       }}
       onDragLeave={(event) => {
@@ -154,6 +161,8 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }
 
 // Indent per level, in rem.
 const INDENT_REM = 0.75
+// How long a drag rests on a folded page before it unfolds.
+const UNFOLD_DELAY_MS = 600
 
 function TreeLevel({ nodes, depth, ...rest }) {
   return (
@@ -176,7 +185,27 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
       ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
       : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
   const lifted = dragging.page !== null && dragging.page === node.path
+  // Held over a folded page, a drag unfolds it, so the page can go deeper.
+  const unfoldOnHover = target && hasChildren && !open
+  useEffect(() => {
+    if (!unfoldOnHover) return undefined
+    const timer = setTimeout(() => onToggle(node.key), UNFOLD_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [unfoldOnHover, onToggle, node.key])
   // Rows handle drags over them, so the top-level space behind never does.
+  // A page row is what lifts; WebKit does not reliably drag a button.
+  const dragProps =
+    node.path === null
+      ? {}
+      : {
+          draggable: true,
+          onDragStart: (event) => {
+            event.dataTransfer.setData(PAGE_DRAG, node.path)
+            event.dataTransfer.effectAllowed = 'move'
+            dragging.start(node.path)
+          },
+          onDragEnd: dragging.end,
+        }
   const dropProps = {
     onDragOver: (event) => {
       event.stopPropagation()
@@ -199,6 +228,7 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
   return (
     <li>
       <div
+        {...dragProps}
         {...dropProps}
         className={`group flex items-center rounded-md transition-[background-color,opacity] duration-[120ms] ${rowTone} ${
           lifted ? 'opacity-40' : ''
@@ -238,14 +268,6 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => onOpen({ path: node.path, title: node.title })}
-              // Drag onto another page to put it inside; Move page to… does it by keyboard.
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData(PAGE_DRAG, node.path)
-                event.dataTransfer.effectAllowed = 'move'
-                dragging.start(node.path)
-              }}
-              onDragEnd={dragging.end}
               data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
             >

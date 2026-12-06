@@ -153,6 +153,49 @@ describe('Sidebar page drags', () => {
     expect(onMove).toHaveBeenCalledWith('cortex/sync.md', null)
   })
 
+  it('lifts the whole row, so a drag can start anywhere on it', () => {
+    render({ onMove })
+    expect(row('Reading').getAttribute('draggable')).toBe('true')
+    const start = drag('dragstart', row('Reading'))
+    expect(start.dataTransfer.setData).toHaveBeenCalledWith(
+      'application/x-cortex-page',
+      'reading.md',
+    )
+    expect(row('Reading').className).toContain('opacity-40')
+  })
+
+  it('unfolds a folded page held under a drag, so the page can go deeper', () => {
+    vi.useFakeTimers()
+    try {
+      render({ onMove })
+      drag('dragstart', button('Reading'))
+      drag('dragover', row('Cortex'))
+      act(() => vi.advanceTimersByTime(300))
+      expect(reachable()).not.toContain('Sync')
+      act(() => vi.advanceTimersByTime(300))
+      expect(reachable()).toContain('Sync')
+      drag('drop', row('Sync'))
+      expect(onMove).toHaveBeenCalledWith('reading.md', 'cortex/sync.md')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves a page folded when the drag moves on before the delay', () => {
+    vi.useFakeTimers()
+    try {
+      render({ onMove })
+      drag('dragstart', button('Reading'))
+      drag('dragover', row('Cortex'))
+      act(() => vi.advanceTimersByTime(300))
+      drag('dragover', tree())
+      act(() => vi.advanceTimersByTime(600))
+      expect(reachable()).not.toContain('Sync')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('ignores drags that are not sidebar pages, like files', () => {
     render({ onMove })
     expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)

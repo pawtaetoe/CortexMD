@@ -3,10 +3,66 @@ import {
   canMoveTo,
   discardPage,
   isWithin,
+  keyedAfterMoves,
+  keyedListed,
+  keyedWithout,
   movedPath,
   parentOf,
+  pathsAfterMoves,
+  pathsListed,
+  pathsWithout,
   relocatePage,
 } from '../pageMoves.js'
+
+describe('per-page device state', () => {
+  const pages = { 'a.md': 'mono', 'a/b.md': 'large', 'c.md': 'small' }
+
+  it('follows moved pages, sub-pages included', () => {
+    // A page's moves list each sub-page too.
+    const moves = [
+      { from: 'a.md', to: 'x/a.md' },
+      { from: 'a/b.md', to: 'x/a/b.md' },
+    ]
+    expect(keyedAfterMoves(pages, moves)).toEqual({
+      'x/a.md': 'mono',
+      'x/a/b.md': 'large',
+      'c.md': 'small',
+    })
+  })
+
+  it('forgets a binned page with its sub-pages', () => {
+    expect(keyedWithout(pages, 'a.md')).toEqual({ 'c.md': 'small' })
+  })
+
+  it('keeps only listed pages, unchanged when all are', () => {
+    expect(keyedListed(pages, new Set(['c.md']))).toEqual({ 'c.md': 'small' })
+    expect(keyedListed(pages, new Set(['a.md', 'a/b.md', 'c.md']))).toBe(pages)
+  })
+})
+
+describe('per-page device path lists', () => {
+  it('follow moved pages, sub-pages included, in their order', () => {
+    const moves = [
+      { from: 'a.md', to: 'x/a.md' },
+      { from: 'a/b.md', to: 'x/a/b.md' },
+    ]
+    expect(pathsAfterMoves(['a/b.md', 'c.md', 'a.md'], moves)).toEqual([
+      'x/a/b.md',
+      'c.md',
+      'x/a.md',
+    ])
+  })
+
+  it('drop a binned page with its sub-pages, keeping pages that only share a prefix', () => {
+    expect(pathsWithout(['a/b.md', 'c.md', 'a.md', 'ab.md'], 'a.md')).toEqual(['c.md', 'ab.md'])
+  })
+
+  it('keep only listed pages, the same list when all are', () => {
+    const paths = ['a.md', 'gone.md', 'b.md']
+    expect(pathsListed(paths, new Set(['a.md', 'b.md']))).toEqual(['a.md', 'b.md'])
+    expect(pathsListed(paths, new Set(paths))).toBe(paths)
+  })
+})
 
 describe('page move rules', () => {
   it('knows a page’s sub-pages and parent', () => {

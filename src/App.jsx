@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BinPanel } from './components/BinPanel.jsx'
 import { CommandPalette } from './components/CommandPalette.jsx'
+import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
+import { foldsWith } from './folds.js'
 import { noteToReopen, rememberNote } from './lastNote.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { fontStyleVars } from './noteFont.js'
-import { loadPins, pinnedNotes, pinsAfterMoves, savePins, togglePin } from './pins.js'
-import { usePageFonts } from './usePageFonts.js'
+import { pinnedNotes, togglePin } from './pins.js'
+import { recentNotes, recentsAfterVisit } from './recents.js'
+import { usePageStores } from './usePageStores.js'
 import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
@@ -100,63 +103,70 @@ export function App({ vault, initial, onSwitched }) {
     if (!initial?.items) loadNotes()
   }, [initial, loadNotes])
 
+  // This vault's pinned and recent pages, fonts and folded headings, kept on the device.
+  const root = vault?.root
+  const stores = usePageStores(root)
+  const { pins, setPins, recents, setRecents, folds, setFolds, fonts } = stores
+  const { afterMoves, forget, keepListed } = stores
+  // The listed paths; the latest for `openNote`, so a page left after another app deleted or
+  // moved it never turns recent once the pruning below has run.
+  const listed = useMemo(() => new Set(notes.items.map((item) => item.path)), [notes.items])
+  const listedNow = useRef(listed)
+  useEffect(() => {
+    listedNow.current = listed
+  }, [listed])
+
   const openPath = useRef(initial?.last?.entry.path ?? null)
   // `focus` ('title' | 'rename' | 'body') puts the cursor in the note once it shows, 'rename'
   // selecting the title; `withHistory`
   // opens its history panel too.
   // Resolves to whether the note is open.
-  const openNote = useCallback(async (entry, focus, withHistory = false) => {
-    // Reopening the open note would start a second saver over a stale base.
-    if (entry.path === openPath.current) return true
-    try {
-      const note = await readNote(entry.path)
-      openPath.current = entry.path
-      showView(() => {
-        setOpenError(null)
-        setOpen({ path: entry.path, title: entry.title, note, focus })
-        setHistoryOpen(withHistory)
-      }, noteSource(entry.path))
-      return true
-    } catch (error) {
-      setOpenError({ entry, message: errorMessage(error) })
-      return false
-    }
-  }, [])
+  const openNote = useCallback(
+    async (entry, focus, withHistory = false) => {
+      // Reopening the open note would start a second saver over a stale base.
+      if (entry.path === openPath.current) return true
+      try {
+        const note = await readNote(entry.path)
+        const left = openPath.current
+        openPath.current = entry.path
+        setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
+        showView(() => {
+          setOpenError(null)
+          setOpen({ path: entry.path, title: entry.title, note, focus })
+          setHistoryOpen(withHistory)
+        }, noteSource(entry.path))
+        return true
+      } catch (error) {
+        setOpenError({ entry, message: errorMessage(error) })
+        return false
+      }
+    },
+    [setRecents],
+  )
 
   // The vault reopens the note open now when it next opens; nothing is open yet before the
   // launch reopen.
   const launched = useRef(Boolean(initial))
   const openedPath = open?.path ?? null
-  const root = vault?.root
   useEffect(() => {
     if (root && (openedPath || launched.current)) rememberNote(openedPath, root)
   }, [openedPath, root])
 
-  // Pages pinned to the top of the sidebar, this vault's; kept as they change.
-  const [pins, setPins] = useState(() => (root ? loadPins(root) : []))
-  const [pinsFor, setPinsFor] = useState(root)
-  if (root !== pinsFor) {
-    setPinsFor(root)
-    setPins(root ? loadPins(root) : [])
-  }
-  useEffect(() => {
-    if (root) savePins(root, pins)
-  }, [root, pins])
-  // The notes' font and text size, by default and per page.
-  const fonts = usePageFonts(root)
-  const { afterMoves: fontsAfterMoves, keepOnly: keepFontsOf } = fonts
-  // In-app moves under way: their pins and fonts follow them only once each is done.
+  const foldsChanged = useCallback(
+    (keys) => setFolds((current) => foldsWith(current, openedPath, keys)),
+    [openedPath, setFolds],
+  )
+  // The open note's `flush()` for fold changes still waiting, so a move or Bin takes them.
+  const foldsRef = useRef(null)
+  // In-app moves under way: their pins, fonts, folds and recents follow them only once each
+  // is done.
   const movesUnderWay = useRef(0)
-  // Pages deleted or moved by another app take their pins and fonts with them, so none
-  // lands on a later page at the same path.
+  // Pages deleted or moved by another app take their pins, fonts, folds and recents with
+  // them, so none lands on a later page at the same path.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
-    const listed = new Set(notes.items.map((item) => item.path))
-    keepFontsOf(listed)
-    setPins((pinned) =>
-      pinned.every((pin) => listed.has(pin)) ? pinned : pinned.filter((pin) => listed.has(pin)),
-    )
-  }, [notes, keepFontsOf])
+    keepListed(listed)
+  }, [notes, listed, keepListed])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -192,6 +202,10 @@ export function App({ vault, initial, onSwitched }) {
     [notes.items],
   )
   const pinnedItems = useMemo(() => pinnedNotes(pins, notes.items), [pins, notes.items])
+  const recentItems = useMemo(
+    () => recentNotes(recents, notes.items, openedPath),
+    [recents, notes.items, openedPath],
+  )
   const commands = useMemo(
     () => [
       ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
@@ -276,42 +290,53 @@ export function App({ vault, initial, onSwitched }) {
       setNews(
         `Moved ${title(page) ?? 'the page'} ${parent ? `inside ${title(parent)}` : 'to the top level'}`,
       )
+      const failed = (error) => setOpenError({ entry: null, message: errorMessage(error) })
       movesUnderWay.current += 1
+      // The open page at its new path, once read.
+      let reopened = null
       try {
+        try {
+          if (current === null || !stillOpen()) {
+            // No open page, or another opened meanwhile: nothing to read again.
+          } else if (now !== current) {
+            // The open page moved: what was typed during the move is saved at the new path
+            // first, so the editor reopens there with it.
+            await saver?.flush()
+            reopened = await readNote(now)
+          } else if (saver && !saver.hasUnsaved) {
+            // Its links to the moved pages may have been rewritten on disk.
+            const fresh = await readNote(current)
+            const unchanged = openPath.current === current && !saver.hasUnsaved
+            if (unchanged && fresh.rev !== saver.base.rev) saver.replaceWith(fresh)
+          }
+        } catch (error) {
+          failed(error)
+        }
         await loadNotes()
-        // With the new list, so a pinned row never drops out for a frame.
-        setPins((pinned) => pinsAfterMoves(pinned, moves))
-        if (current === null || !stillOpen()) return true
-        if (now !== current) {
-          // The open page moved: what was typed during the move is saved at the new path
-          // first, so the editor reopens there with it.
-          await saver?.flush()
-          const note = await readNote(now)
-          if (openPath.current !== now) return true
+      } catch (error) {
+        failed(error)
+      } finally {
+        // Every page store follows at once, in the same update as the new list and the open
+        // page's new path, even if listing failed: a pinned row never drops out for a frame,
+        // the font never falls back to the default, and the page reopens with its folds and
+        // Linked from list. Fold changes still waiting go along first.
+        foldsRef.current?.()
+        afterMoves(moves)
+        linkedFromAfterMoves(moves)
+        if (reopened && openPath.current === now) {
           const active = document.activeElement
           const focus = active?.classList.contains('note-title')
             ? 'title'
             : active?.closest('.note-content')
               ? 'body'
               : undefined
-          setOpen((shown) => shown && { ...shown, path: now, note, focus })
-        } else if (saver && !saver.hasUnsaved) {
-          // Its links to the moved pages may have been rewritten on disk.
-          const fresh = await readNote(current)
-          const unchanged = openPath.current === current && !saver.hasUnsaved
-          if (unchanged && fresh.rev !== saver.base.rev) saver.replaceWith(fresh)
+          setOpen((shown) => shown && { ...shown, path: now, note: reopened, focus })
         }
-      } catch (error) {
-        setOpenError({ entry: null, message: errorMessage(error) })
-      } finally {
-        // In the same update as the open note's new path, so its font never falls back to
-        // the default for a moment.
-        fontsAfterMoves(moves)
         movesUnderWay.current -= 1
       }
       return true
     },
-    [loadNotes, notes.items, fontsAfterMoves],
+    [loadNotes, notes.items, afterMoves],
   )
   // "Move page to…" for the open page: `{ page, anchor, returnTo }` while picking.
   const [moving, setMoving] = useState(null)
@@ -340,9 +365,10 @@ export function App({ vault, initial, onSwitched }) {
   const discard = async (page) => {
     const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
-    // Its pins and fonts go too, so none lands on a page later made at the same path.
-    setPins((pinned) => pinned.filter((pin) => !isWithin(pin, page)))
-    fonts.forget(page)
+    // Its pins, fonts, folds and recents go too, so none lands on a page later made at the
+    // same path; fold changes still waiting go first.
+    foldsRef.current?.()
+    forget(page)
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
       showView(() => {
@@ -702,7 +728,8 @@ export function App({ vault, initial, onSwitched }) {
             </div>
           )}
           {open ? (
-            <div key={open.path} className="view-enter note-view">
+            // At least the pane's height, so the note's blank space below its text fills it.
+            <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
               <NoteEditor
                 path={open.path}
                 title={open.title}
@@ -718,6 +745,10 @@ export function App({ vault, initial, onSwitched }) {
                 saverRef={saverRef}
                 pageRef={pageRef}
                 outsideChanges={outsideChanges}
+                folds={folds[open.path]}
+                onFoldsChange={foldsChanged}
+                foldsRef={foldsRef}
+                root={root}
                 onPageMenu={(opener) => openPageMenu(open.path, opener)}
                 pageMenuOpen={Boolean(
                   pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
@@ -740,6 +771,8 @@ export function App({ vault, initial, onSwitched }) {
         {paletteOpen && (
           <CommandPalette
             commands={commands}
+            recent={recentItems}
+            titles={titles}
             onRun={runPaletteAction}
             onClose={() => setPaletteOpen(false)}
           />

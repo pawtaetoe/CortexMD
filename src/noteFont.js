@@ -1,4 +1,4 @@
-import { isWithin, movedPath } from './pageMoves.js'
+import { readPerPage, readStored, writeStored } from './deviceStore.js'
 
 // The notes' typeface and text size (docs/03 §4): a default for every note, set in
 // Settings, and per-page choices from a page's ⋯ menu. Both are per device, so the
@@ -44,44 +44,24 @@ function cleanFont(stored) {
   return font
 }
 
-function read(storage, key) {
-  try {
-    return JSON.parse(storage.getItem(key) ?? 'null')
-  } catch {
-    return null
-  }
-}
-
-function write(storage, key, value) {
-  try {
-    storage.setItem(key, JSON.stringify(value))
-  } catch {
-    // Storage full or blocked: the choice holds until the app closes.
-  }
-}
-
 export function loadFontDefaults(storage = window.localStorage) {
-  return { ...DEFAULT_FONT, ...cleanFont(read(storage, DEFAULTS_KEY)) }
+  return { ...DEFAULT_FONT, ...cleanFont(readStored(storage, DEFAULTS_KEY)) }
 }
 
 export function saveFontDefaults(font, storage = window.localStorage) {
-  write(storage, DEFAULTS_KEY, font)
+  writeStored(storage, DEFAULTS_KEY, font)
 }
 
 // Per-page choices of the vault at `root`: `{ [path]: { style?, size? } }`.
 export function loadPageFonts(root, storage = window.localStorage) {
-  const stored = read(storage, pagesKey(root))
-  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
-  const pages = {}
-  for (const [path, font] of Object.entries(stored)) {
+  return readPerPage(storage, pagesKey(root), (font) => {
     const clean = cleanFont(font)
-    if (Object.keys(clean).length) pages[path] = clean
-  }
-  return pages
+    return Object.keys(clean).length ? clean : null
+  })
 }
 
 export function savePageFonts(root, pages, storage = window.localStorage) {
-  write(storage, pagesKey(root), pages)
+  writeStored(storage, pagesKey(root), pages)
 }
 
 // The font the page at `path` shows in.
@@ -98,25 +78,6 @@ export function choosePageFont(pages, path, kind, id, defaults) {
   const others = { ...pages }
   delete others[path]
   return Object.keys(font).length ? { ...others, [path]: font } : others
-}
-
-// `pages` after `moves` (`[{ from, to }]`), so a choice stays with its page.
-export function pageFontsAfterMoves(pages, moves) {
-  return Object.fromEntries(
-    Object.entries(pages).map(([path, font]) => [movedPath(path, moves), font]),
-  )
-}
-
-// `pages` without `page` and its sub-pages, so none lands on a later page at their path.
-export function pageFontsWithout(pages, page) {
-  return Object.fromEntries(Object.entries(pages).filter(([path]) => !isWithin(path, page)))
-}
-
-// `pages` with only the listed `paths` (a Set), so a page deleted or moved by another app
-// leaves no choice behind for a later page at its path.
-export function pageFontsListed(pages, paths) {
-  const kept = Object.entries(pages).filter(([path]) => paths.has(path))
-  return kept.length === Object.keys(pages).length ? pages : Object.fromEntries(kept)
 }
 
 // The CSS variables that show `font`.

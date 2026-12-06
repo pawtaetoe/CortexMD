@@ -62,7 +62,7 @@ describe('paletteOptions', () => {
       { path: 'projects/a.md', title: 'A', snippet: 'alpha' },
       { path: 'projects/a.md', title: 'A', snippet: 'deck', attachment: 'Deck.pdf' },
     ]
-    const options = paletteOptions(results, commands)
+    const options = paletteOptions(results, [], commands, new Map())
     expect(options.map((option) => option.group)).toEqual([
       'Notes',
       'Notes',
@@ -72,5 +72,37 @@ describe('paletteOptions', () => {
     expect(new Set(options.map((option) => option.id)).size).toBe(options.length)
     expect(options[1].hint).toBe('In Deck.pdf: deck')
     expect(options[0].action).toEqual({ kind: 'open', path: 'projects/a.md', title: 'A' })
+  })
+
+  it('lists recent pages first, with no hint, opening them like notes', () => {
+    const recent = [{ path: 'b.md', title: 'B' }]
+    const results = [{ path: 'a.md', title: 'A', snippet: 'alpha' }]
+    const options = paletteOptions(results, recent, commands, new Map())
+    expect(options.map((option) => option.group)).toEqual([
+      'Recent',
+      'Notes',
+      'Commands',
+      'Commands',
+    ])
+    expect(options[0]).toMatchObject({
+      title: 'B',
+      hint: undefined,
+      action: { kind: 'open', path: 'b.md', title: 'B' },
+    })
+    expect(new Set(options.map((option) => option.id)).size).toBe(options.length)
+  })
+
+  it('gives each page its parent path, and a top-level page none', () => {
+    const titles = new Map([
+      ['projects.md', 'Projects'],
+      ['projects/cortex.md', 'CortexMD'],
+    ])
+    const recent = [{ path: 'projects/cortex/plan.md', title: 'Plan' }]
+    const results = [
+      { path: 'plan.md', title: 'Plan', snippet: '' },
+      { path: 'meetings/plan.md', title: 'Plan', snippet: '' },
+    ]
+    const parents = paletteOptions(results, recent, [], titles).map((option) => option.parent)
+    expect(parents).toEqual(['Projects / CortexMD', '', 'meetings'])
   })
 })

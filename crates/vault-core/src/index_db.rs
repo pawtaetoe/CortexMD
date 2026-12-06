@@ -60,6 +60,14 @@ pub struct NoteListing {
     pub icon: Option<String>,
 }
 
+// A note linking to another, with its body as last indexed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkingNote {
+    pub path: String,
+    pub title: String,
+    pub body: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
     pub path: String,
@@ -206,6 +214,23 @@ impl IndexDb {
              WHERE l.dst_slug = ?1 ORDER BY n.path",
         )?;
         let rows = statement.query_map([slug], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // As `backlinks`, with each note's title and indexed body, so no file is read.
+    pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
+        let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, f.body FROM notes n JOIN notes_fts f ON f.rowid = n.id
+             WHERE n.id IN (SELECT note_id FROM links WHERE dst_slug = ?1) ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([slug], |row| {
+            Ok(LinkingNote {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                body: row.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -485,6 +510,20 @@ mod tests {
         index_note(&mut db, "c.md", "See [[projects/y]].\n");
         let target = VaultPath::parse("projects/x.md").unwrap();
         assert_eq!(db.backlinks(&target).unwrap(), vec!["a.md", "b.md"]);
+        let linking = db.linking_notes(&target).unwrap();
+        assert_eq!(
+            linking
+                .iter()
+                .map(|note| (note.path.as_str(), note.body.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("a.md", "See [[Projects/X]].\n"),
+                (
+                    "b.md",
+                    "See [[projects/x|alias]] and [[projects/x#Part]].\n"
+                ),
+            ],
+        );
     }
 
     #[test]

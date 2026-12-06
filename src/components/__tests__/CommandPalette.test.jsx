@@ -16,12 +16,22 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 Element.prototype.scrollIntoView = () => {}
 
 const commands = [NEW_PAGE_COMMAND, HISTORY_COMMAND]
+const titles = new Map([
+  ['projects.md', 'Projects'],
+  ['projects/cortex.md', 'CortexMD'],
+])
 
 let root, container, opener, onRun, onClose
 
 // The app renders under StrictMode, which mounts effects twice in development.
-function mount() {
-  const palette = createElement(CommandPalette, { commands, onRun, onClose })
+function mount(recent = [], pageTitles = titles) {
+  const palette = createElement(CommandPalette, {
+    commands,
+    recent,
+    titles: pageTitles,
+    onRun,
+    onClose,
+  })
   act(() => root.render(createElement(StrictMode, null, palette)))
 }
 
@@ -78,8 +88,8 @@ async function type(text) {
   await settle()
 }
 
-const hit = (title) => ({ path: `projects/${title.toLowerCase()}.md`, title, snippet: '' })
-const opened = (title) => ({ kind: 'open', path: `projects/${title.toLowerCase()}.md`, title })
+const hit = (title) => ({ path: `notes/${title.toLowerCase()}.md`, title, snippet: '' })
+const opened = (title) => ({ kind: 'open', path: `notes/${title.toLowerCase()}.md`, title })
 
 describe('CommandPalette', () => {
   it('opens focused on the input, listing the commands, under StrictMode', () => {
@@ -91,6 +101,42 @@ describe('CommandPalette', () => {
     expect(input().getAttribute('aria-activedescendant')).toBe(options()[0].id)
   })
 
+  it('lists recent pages before the commands on an empty query, with parent paths', () => {
+    mount([
+      { path: 'projects/cortex/plan.md', title: 'Plan' },
+      { path: 'inbox.md', title: 'Inbox' },
+    ])
+    const groups = [...container.querySelectorAll('[role="group"]')]
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual(['Recent', 'Commands'])
+    expect(options().map((option) => option.textContent)).toEqual([
+      'Plan, in Projects / CortexMD',
+      'Inbox',
+      `New page${NEW_PAGE_COMMAND.hint}`,
+      `Show page history${HISTORY_COMMAND.hint}`,
+    ])
+    press('Enter')
+    expect(onRun).toHaveBeenCalledWith(
+      { kind: 'open', path: 'projects/cortex/plan.md', title: 'Plan' },
+      opener,
+    )
+  })
+
+  it('hides recent pages once something is typed', async () => {
+    mount([{ path: 'inbox.md', title: 'Inbox' }])
+    await type('page')
+    expect(container.querySelector('[role="group"][aria-label="Recent"]')).toBeNull()
+  })
+
+  it('shows a search hit’s parent path', async () => {
+    searchNotes.mockResolvedValue([
+      { path: 'projects/plan.md', title: 'Plan', snippet: 'goals' },
+      { path: 'plan.md', title: 'Plan', snippet: 'other' },
+    ])
+    await type('plan')
+    expect(options()[0].textContent).toBe('Plan, in Projectsgoals')
+    expect(options()[1].textContent).toBe('Planother')
+  })
+
   it('moves the highlight with the arrow keys, wrapping around', () => {
     press('ArrowDown')
     expect(selected()).toMatch(/^Show page history/)
@@ -98,6 +144,26 @@ describe('CommandPalette', () => {
     expect(selected()).toMatch(/^New page/)
     press('ArrowUp')
     expect(selected()).toMatch(/^Show page history/)
+  })
+
+  it('keeps the highlight on its page as the notes list reloads', () => {
+    const recent = [
+      { path: 'inbox.md', title: 'Inbox' },
+      { path: 'plan.md', title: 'Plan' },
+      { path: 'ideas.md', title: 'Ideas' },
+    ]
+    mount(recent)
+    press('ArrowDown')
+    press('ArrowDown')
+    expect(selected()).toBe('Ideas')
+    // Another app binned Inbox: the list and the titles come back new.
+    mount(
+      recent.slice(1).map((note) => ({ ...note })),
+      new Map(titles),
+    )
+    expect(selected()).toBe('Ideas')
+    press('Enter')
+    expect(onRun).toHaveBeenCalledWith({ kind: 'open', path: 'ideas.md', title: 'Ideas' }, opener)
   })
 
   it('lists matching notes before commands and opens one with Enter', async () => {

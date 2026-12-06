@@ -191,6 +191,7 @@ pub fn run() {
             commands::save_note,
             commands::set_properties,
             commands::search_notes,
+            commands::linked_from,
             commands::create_note,
             commands::create_sub_page,
             commands::sub_page_path,

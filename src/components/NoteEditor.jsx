@@ -1,10 +1,12 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { transferBlocks } from '../editor/blockTransfer.js'
+import { clickBelow } from '../editor/clickBelow.js'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
 import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
+import { FOLDS_CHANGED, HeadingFolds } from '../editor/extensions/headingFolds.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -12,6 +14,7 @@ import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
 import { replaceDocument } from '../editor/replaceDocument.js'
+import { refocus } from '../refocus.js'
 import {
   compareVersion,
   createSubPage,
@@ -32,9 +35,11 @@ import {
 } from '../vault.js'
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
+import { Breadcrumbs } from './Breadcrumbs.jsx'
 import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
+import { LinkedFrom } from './LinkedFrom.jsx'
 import { MathEditor } from './MathEditor.jsx'
 import { PageCover } from './PageCover.jsx'
 import {
@@ -46,6 +51,7 @@ import {
 
 // Pause after the last keystroke before saving.
 const SAVE_DELAY_MS = 800
+const FOLDS_DELAY_MS = 500
 const codec = new MarkdownCodec()
 
 const STATUS_TEXT = {
@@ -68,14 +74,20 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `focus` ('title' | 'rename' | 'body', optional): puts the cursor there when the note
 //   opens; 'rename' selects the title.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
-// - `onNoteCreated()`: after the page picker made a new sub-page.
-// - `titles`, `icons`: every note's path to its title and to its icon, for page links.
+// - `onNoteCreated()`: after the page picker made a new sub-page, or blocks moved out to a
+//   page.
+// - `titles`, `icons`: every note's path to its title and to its icon, for page links; a new
+//   `titles` also reloads the Linked from list.
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
 //   saves and send later ones to the page's new path.
 // - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
 // - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
 // - `pageRef`: receives `{ missing(), add(key) }`: the optional properties the page doesn't
 //   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
+// - `folds`: keys of the headings folded when the note opens; `onFoldsChange(keys)` after
+//   they change. `foldsRef` receives `flush()`, passing on a pending change at once, so a
+//   page move or Bin takes it along.
+// - `root`: the open vault's folder, for the Linked from list.
 export function NoteEditor({
   path,
   title,
@@ -93,6 +105,10 @@ export function NoteEditor({
   pageMenuOpen,
   outsideChanges,
   pageRef,
+  folds = [],
+  onFoldsChange,
+  foldsRef,
+  root,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -114,6 +130,7 @@ export function NoteEditor({
       ...createExtensions(),
       SlashMenu,
       BlockKeys,
+      HeadingFolds.configure({ folded: folds }),
       MathEditing,
       PagePicker.configure({
         currentPath: path,
@@ -151,6 +168,31 @@ export function NoteEditor({
       scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },
     },
   })
+
+  // Passed on after a pause, as typing in a folded heading changes its key at each keystroke;
+  // leaving the note passes on what is pending.
+  useEffect(() => {
+    if (!editor || !onFoldsChange) return undefined
+    let pending = null
+    let timer
+    const flush = () => {
+      clearTimeout(timer)
+      if (pending) onFoldsChange(pending)
+      pending = null
+    }
+    const changed = (keys) => {
+      pending = keys
+      clearTimeout(timer)
+      timer = setTimeout(flush, FOLDS_DELAY_MS)
+    }
+    editor.on(FOLDS_CHANGED, changed)
+    if (foldsRef) foldsRef.current = flush
+    return () => {
+      editor.off(FOLDS_CHANGED, changed)
+      if (foldsRef?.current === flush) foldsRef.current = null
+      flush()
+    }
+  }, [editor, onFoldsChange, foldsRef])
 
   // Renamed, created or deleted pages, and new icons, update the links that show them.
   useEffect(() => {
@@ -226,12 +268,14 @@ export function NoteEditor({
         subPagePath: (pageTitle) => subPagePath(path, pageTitle),
         moveBlocks: (base, body, blocks, where) => moveBlocks(path, base, body, blocks, where),
       })
-      // The new page joins the sidebar.
-      if (target.kind === 'newPage') onNoteCreated()
+      // A new page joins the sidebar; links moved to another page show in Linked from.
+      onNoteCreated()
       return target
     },
     [editor, saver, path, onNoteCreated],
   )
+  // Where the keyboard goes when the Linked from list leaves from under it.
+  const focusTextEnd = useCallback(() => editor?.commands.focus('end'), [editor])
 
   const restore = async (version) => {
     await saver.flush()
@@ -309,7 +353,7 @@ export function NoteEditor({
       if (!hadCover) {
         setCoverAdded(true)
         // Add cover is gone; the keyboard moves to the new banner's Change cover.
-        refocus(changeCoverButton)
+        refocus(() => changeCoverButton.current?.focus())
       }
     } catch (error) {
       setStatus({ kind: 'actionFailed', error })
@@ -322,14 +366,19 @@ export function NoteEditor({
   const coverGone = () => {
     setLocalProperties((current) => current && { ...current, cover: null })
     setCoverNews('Cover removed')
-    refocus(addCoverButton)
+    refocus(() => addCoverButton.current?.focus())
   }
   const cover = properties?.cover
+  // As typed, before the save reaches the notes list.
+  const shownTitle =
+    typeof properties?.title === 'string' && properties.title.trim() ? properties.title : title
 
   return (
     <>
-      {/* Pinned to the window's top right, whatever the note's width. */}
+      {/* Pinned to the window's top, whatever the note's width: the page's trail on the
+          left, its actions on the right. */}
       <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
+        <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
         <SaveStatus status={status} onRetry={() => saver?.flush()} />
         <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
           History
@@ -357,65 +406,71 @@ export function NoteEditor({
           onGone={coverGone}
         />
       )}
-      <article
-        className={`mx-auto max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
+      {/* Fills the pane below the note: a press on it or the article's own space, under
+          the text, starts a new line there. */}
+      <div
+        className="flex-1"
+        onMouseDown={(event) => {
+          const { target, currentTarget } = event
+          const blank = target === currentTarget || target.parentNode === currentTarget
+          if (blank && editor) clickBelow(editor.view, event)
+        }}
       >
-        <p role="status" className="sr-only">
-          {coverNews}
-        </p>
-        <PropertyBar
-          properties={properties}
-          shown={shownProperties}
-          fallbackTitle={title}
-          titleRef={titleInput}
-          onChange={changeProperty}
-          onSubmitTitle={() => editor?.commands.focus('start')}
-          onAddCover={saver ? chooseCover : null}
-          coverBusy={coverBusy}
-          addCoverRef={addCoverButton}
-        />
-        {(status.kind === 'conflict' || status.kind === 'deleted') && (
-          <CopyNotice status={status} onOpen={onOpen} />
-        )}
-        <BlockHandle
-          editor={editor}
-          codec={codec}
-          transfer={saver ? transfer : null}
-          notePath={path}
-          onError={(error) => setStatus({ kind: 'actionFailed', error })}
+        <article
+          // At least 1.5rem left of it, so a heading's handle and fold caret stay in the pane.
+          className={`mr-auto ml-[max(1.5rem,(100%_-_var(--note-width))/2)] max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
         >
-          <TableControls editor={editor}>
-            <EditorContent editor={editor} />
-          </TableControls>
-        </BlockHandle>
-        <FormattingToolbar editor={editor} />
-        <MathEditor editor={editor} />
-        {historyOpen && saver && (
-          <HistoryPanel
-            title={
-              typeof properties?.title === 'string' && properties.title.trim()
-                ? properties.title
-                : title
-            }
-            loadHistory={loadHistory}
-            compare={compare}
-            restore={restore}
-            changes={outsideChanges}
-            onClose={() => onHistoryOpenChange(false)}
+          <p role="status" className="sr-only">
+            {coverNews}
+          </p>
+          <PropertyBar
+            properties={properties}
+            shown={shownProperties}
+            fallbackTitle={title}
+            titleRef={titleInput}
+            onChange={changeProperty}
+            onSubmitTitle={() => editor?.commands.focus('start')}
+            onAddCover={saver ? chooseCover : null}
+            coverBusy={coverBusy}
+            addCoverRef={addCoverButton}
           />
-        )}
-      </article>
+          {(status.kind === 'conflict' || status.kind === 'deleted') && (
+            <CopyNotice status={status} onOpen={onOpen} />
+          )}
+          <BlockHandle
+            editor={editor}
+            codec={codec}
+            transfer={saver ? transfer : null}
+            notePath={path}
+            onError={(error) => setStatus({ kind: 'actionFailed', error })}
+          >
+            <TableControls editor={editor}>
+              <EditorContent editor={editor} />
+            </TableControls>
+          </BlockHandle>
+          <LinkedFrom
+            root={root}
+            path={path}
+            titles={titles}
+            onOpen={onOpen}
+            onLeave={focusTextEnd}
+          />
+          <FormattingToolbar editor={editor} />
+          <MathEditor editor={editor} />
+          {historyOpen && saver && (
+            <HistoryPanel
+              title={shownTitle}
+              loadHistory={loadHistory}
+              compare={compare}
+              restore={restore}
+              changes={outsideChanges}
+              onClose={() => onHistoryOpenChange(false)}
+            />
+          )}
+        </article>
+      </div>
     </>
   )
-}
-
-// After the next render, focuses `ref`'s element if focus fell to the page because the
-// control holding it went away; focus the person moved elsewhere stays put.
-function refocus(ref) {
-  requestAnimationFrame(() => {
-    const lost = !document.activeElement || document.activeElement === document.body
-    if (lost) ref.current?.focus()
-  })
 }
 
 function SaveStatus({ status, onRetry }) {
@@ -446,8 +501,12 @@ function SaveStatus({ status, onRetry }) {
     )
   }
   const text = STATUS_TEXT[status.kind]
+  // A fixed slot, wide enough for each, so the page's trail never shifts as saves come and go.
   return (
-    <span aria-live="polite" className="shrink-0 text-sm text-stone-500 dark:text-stone-400">
+    <span
+      aria-live="polite"
+      className="min-w-18 shrink-0 text-right text-sm text-stone-500 dark:text-stone-400"
+    >
       {text}
     </span>
   )

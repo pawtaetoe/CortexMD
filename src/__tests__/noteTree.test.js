@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ancestorKeys, buildNoteTree } from '../noteTree.js'
+import { ancestorKeys, ancestorPages, buildNoteTree } from '../noteTree.js'
 
 const note = (path, title) => ({ path, title })
 // `title` per node, with children nested, for readable expectations.
@@ -45,5 +45,30 @@ describe('ancestorKeys', () => {
 
   it('is empty for a top-level page', () => {
     expect(ancestorKeys('a.md')).toEqual([])
+  })
+})
+
+describe('ancestorPages', () => {
+  const titles = new Map([
+    ['projects.md', 'Projects'],
+    ['projects/cortex.md', 'CortexMD'],
+  ])
+
+  it('titles each holding page, outermost first', () => {
+    expect(ancestorPages('projects/cortex/plan.md', titles)).toEqual([
+      { path: 'projects.md', title: 'Projects' },
+      { path: 'projects/cortex.md', title: 'CortexMD' },
+    ])
+  })
+
+  it('names a folder with no page of its own after it, with no path', () => {
+    expect(ancestorPages('meetings/2026/standup.md', titles)).toEqual([
+      { path: null, title: 'meetings' },
+      { path: null, title: '2026' },
+    ])
+  })
+
+  it('is empty for a top-level page', () => {
+    expect(ancestorPages('plan.md', titles)).toEqual([])
   })
 })

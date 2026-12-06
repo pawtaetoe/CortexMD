@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadPins, pinnedNotes, pinsAfterMoves, savePins, togglePin } from '../pins.js'
+import { loadPins, pinnedNotes, savePins, togglePin } from '../pins.js'
 
 function memory() {
   const values = new Map()
@@ -38,14 +38,6 @@ describe('pins', () => {
   it('pins at the end and unpins', () => {
     expect(togglePin(['a.md'], 'b.md')).toEqual(['a.md', 'b.md'])
     expect(togglePin(['a.md', 'b.md'], 'a.md')).toEqual(['b.md'])
-  })
-
-  it('follows a pinned page and its sub-pages when they move', () => {
-    const moves = [
-      { from: 'a.md', to: 'x/a.md' },
-      { from: 'a/b.md', to: 'x/a/b.md' },
-    ]
-    expect(pinsAfterMoves(['a/b.md', 'c.md'], moves)).toEqual(['x/a/b.md', 'c.md'])
   })
 
   it('shows only pinned pages that are listed', () => {

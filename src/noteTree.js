@@ -35,3 +35,14 @@ export function ancestorKeys(path) {
   const segments = path.replace(/\.md$/, '').split('/').slice(0, -1)
   return segments.map((_, index) => segments.slice(0, index + 1).join('/'))
 }
+
+// The pages holding `path`, outermost first, as `{ path, title }` from `titles` (path to
+// title); a folder with no note of its own gives its name and a null `path`.
+export function ancestorPages(path, titles) {
+  return ancestorKeys(path).map((key) => {
+    const page = `${key}.md`
+    return titles.has(page)
+      ? { path: page, title: titles.get(page) }
+      : { path: null, title: key.slice(key.lastIndexOf('/') + 1) }
+  })
+}

@@ -30,6 +30,38 @@ export function movedPath(path, moves) {
   return moves.find((move) => move.from === path)?.to ?? path
 }
 
+// Per-page device state `{ [path]: value }` (fonts, folds) kept with its pages:
+// - after `moves`, so each value stays with its page;
+// - without `page` and its sub-pages, so none lands on a later page at their path;
+// - with only the listed `paths` (a Set), dropping pages another app deleted or moved.
+export function keyedAfterMoves(pages, moves) {
+  return Object.fromEntries(
+    Object.entries(pages).map(([path, value]) => [movedPath(path, moves), value]),
+  )
+}
+
+export function keyedWithout(pages, page) {
+  return Object.fromEntries(Object.entries(pages).filter(([path]) => !isWithin(path, page)))
+}
+
+export function keyedListed(pages, paths) {
+  const kept = Object.entries(pages).filter(([path]) => paths.has(path))
+  return kept.length === Object.keys(pages).length ? pages : Object.fromEntries(kept)
+}
+
+// Per-page device path lists (pins, recents) kept with their pages, as for `keyed*` above.
+export function pathsAfterMoves(paths, moves) {
+  return paths.map((path) => movedPath(path, moves))
+}
+
+export function pathsWithout(paths, page) {
+  return paths.filter((path) => !isWithin(path, page))
+}
+
+export function pathsListed(paths, listed) {
+  return paths.every((path) => listed.has(path)) ? paths : paths.filter((path) => listed.has(path))
+}
+
 // Moves `page` with its sub-pages to the Bin.
 // - `open`: as for `relocatePage`. If the note being edited is in it, its edits are saved
 //   first and it saves nothing after, as its file is gone; the caller closes it.

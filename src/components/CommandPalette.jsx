@@ -17,20 +17,36 @@ function groupOptions(options) {
 
 // Ctrl/⌘+K: one input that jumps to notes and runs commands (docs/03 §4 item 6).
 // - `commands`: from `paletteCommands`.
+// - `recent`: pages opened lately (`{ path, title }`), listed while the query is empty.
+// - `titles`: every note's path to its title, for each page's parent path.
 // - `onRun(action, returnTo)`: runs an option's action after the palette closes;
 //   `returnTo` is the element focused before it opened.
 // - `onClose()`: closes the palette.
-export function CommandPalette({ commands, onRun, onClose }) {
+export function CommandPalette({ commands, recent, titles, onRun, onClose }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   const pending = search.status === 'pending'
   const options = useMemo(
-    () => paletteOptions(search.results, filterCommands(query, commands)),
-    [search.results, query, commands],
+    () =>
+      paletteOptions(
+        search.results,
+        query.trim() ? [] : recent,
+        filterCommands(query, commands),
+        titles,
+      ),
+    [search.results, query, recent, commands, titles],
   )
-  const [active, setActive] = useState({ options, index: 0 })
-  // New results restart the highlight at the top.
-  const index = active.options === options ? active.index : 0
+  // The highlighted option's id, for these results and query.
+  const [active, setActive] = useState({ results: search.results, query, id: null })
+  // New results restart the highlight at the top; a notes-list reload keeps it on its option.
+  const index =
+    active.results === search.results && active.query === query
+      ? Math.max(
+          options.findIndex((option) => option.id === active.id),
+          0,
+        )
+      : 0
+  const highlight = (option) => setActive({ results: search.results, query, id: option.id })
   // Enter pressed before this query's results arrived runs the top one once they do.
   const [queuedEnter, setQueuedEnter] = useState(false)
   const input = useRef(null)
@@ -69,7 +85,7 @@ export function CommandPalette({ commands, onRun, onClose }) {
       cancel()
     } else if (step && options.length) {
       event.preventDefault()
-      setActive({ options, index: (index + step + options.length) % options.length })
+      highlight(options[(index + step + options.length) % options.length])
     } else if (event.key === 'Enter') {
       event.preventDefault()
       // Commands match the current text already; only notes can be out of date.
@@ -152,7 +168,7 @@ export function CommandPalette({ commands, onRun, onClose }) {
                       const point = `${event.clientX},${event.clientY}`
                       if (point === pointer.current) return
                       pointer.current = point
-                      if (!selected) setActive({ options, index: optionIndex })
+                      if (!selected) highlight(option)
                     }}
                     className={`mx-2 flex cursor-pointer flex-col rounded-lg border-l-2 px-3 py-2 transition-colors duration-[120ms] ${
                       selected
@@ -160,8 +176,17 @@ export function CommandPalette({ commands, onRun, onClose }) {
                         : 'border-transparent'
                     }`}
                   >
-                    <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
-                      {option.title}
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
+                        {option.title}
+                      </span>
+                      {option.parent && (
+                        // Shrinks before the title does.
+                        <span className="min-w-0 shrink-[4] truncate text-xs text-stone-500 dark:text-stone-400">
+                          <span className="sr-only">, in </span>
+                          {option.parent}
+                        </span>
+                      )}
                     </span>
                     {option.hint && (
                       <span className="truncate text-xs text-stone-500 dark:text-stone-400">

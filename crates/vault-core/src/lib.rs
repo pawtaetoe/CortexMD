@@ -40,5 +40,5 @@ pub use policy::{AgentOp, WritePolicy, authorize};
 pub use serde_norway::Value as YamlValue;
 pub use state_db::{BinEntry, Binned, HistoryEntry};
 pub use text_extractor::TextExtractor;
-pub use vault::{BlockTarget, EditorSave, Imported, LocalTime, Moved, NoteDraft, Vault};
+pub use vault::{Backlink, BlockTarget, EditorSave, Imported, LocalTime, Moved, NoteDraft, Vault};
 pub use writer::{Change, VaultWriter};

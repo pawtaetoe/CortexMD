@@ -22,6 +22,10 @@ export const setProperties = (frontmatter, edits) =>
 
 export const searchNotes = (query) => invoke('search_notes', { query })
 
+// Other pages linking to the note at `path`, by title: `[{ path, title, snippet }]`, `snippet`
+// the trimmed line holding the link.
+export const linkedFrom = (path) => invoke('linked_from', { path })
+
 // An untitled page at the top of the vault; resolves to `{ path, title }`.
 export const createNote = () => invoke('create_note')
 

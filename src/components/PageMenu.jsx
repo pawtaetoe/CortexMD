@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { NOTE_WIDTHS } from '../noteWidth.js'
 import { pageInfo } from '../vault.js'
 import { BlockMenu } from './BlockMenu.jsx'
 
@@ -26,8 +27,12 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 // The ⋯ menu of the page at `path`, from the sidebar or the page itself; ends with when it
 // was last edited and its length.
 // - `anchor`, `opener`, `onClose(returnFocus)`: as for BlockMenu.
-// - `onRun(id)`: runs one of PAGE_ACTIONS; the caller closes the menu.
-export function PageMenu({ path, anchor, opener, onRun, onClose }) {
+// - `width`: the notes' width id (noteWidth.js), chosen on a strip as `width-<id>`.
+// - `missing`: `{ key, label }` of properties the open page could show, added as
+//   `property-<key>`; empty for other pages.
+// - `onRun(id)`: runs one of PAGE_ACTIONS, the caller closing the menu, or one of the
+//   above.
+export function PageMenu({ path, anchor, opener, width, missing = [], onRun, onClose }) {
   const [info, setInfo] = useState(null)
   useEffect(() => {
     let current = true
@@ -48,10 +53,27 @@ export function PageMenu({ path, anchor, opener, onRun, onClose }) {
       </p>
     </>
   )
+  const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({ items }))
+  const strip = {
+    label: 'Page width',
+    segmented: true,
+    items: NOTE_WIDTHS.map(({ id, label, short }) => ({
+      id: `width-${id}`,
+      label: `${label} width`,
+      short,
+      checked: id === width,
+    })),
+  }
+  const properties = {
+    label: 'Add property',
+    items: missing.map(({ key, label }) => ({ id: `property-${key}`, label })),
+  }
+  // Actions first, as the first item takes focus; Move to Bin stays last.
+  const groups = [copy, edit, ...(missing.length ? [properties] : []), find, strip, bin]
   return (
     <BlockMenu
       label="Page options"
-      groups={PAGE_ACTIONS.map((items) => ({ items }))}
+      groups={groups}
       anchor={anchor}
       opener={opener}
       footer={footer}

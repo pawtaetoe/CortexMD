@@ -36,7 +36,12 @@ import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
 import { MathEditor } from './MathEditor.jsx'
 import { PageCover } from './PageCover.jsx'
-import { PropertyBar } from './PropertyBar.jsx'
+import {
+  PROPERTY_FIELDS,
+  PropertyBar,
+  missingProperties,
+  presentProperties,
+} from './PropertyBar.jsx'
 
 // Pause after the last keystroke before saving.
 const SAVE_DELAY_MS = 800
@@ -68,6 +73,8 @@ const UNSAVED_BEFORE_RESTORE = {
 //   saves and send later ones to the page's new path.
 // - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
 // - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
+// - `pageRef`: receives `{ missing(), add(key) }`: the optional properties the page doesn't
+//   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
 export function NoteEditor({
   path,
   title,
@@ -84,6 +91,7 @@ export function NoteEditor({
   onPageMenu,
   pageMenuOpen,
   outsideChanges,
+  pageRef,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -137,6 +145,9 @@ export function NoteEditor({
     autofocus: focus === 'body' ? 'start' : false,
     editorProps: {
       attributes: { class: 'note-content', 'aria-label': `${title}, note body` },
+      // The caret stays clear of the pinned page bar (h-11, 44 px).
+      scrollThreshold: { top: 52, right: 0, bottom: 0, left: 0 },
+      scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },
     },
   })
 
@@ -243,6 +254,27 @@ export function NoteEditor({
     editor.commands.focus('start')
   }
 
+  // Optional properties showing: those the note has had while open, and those added; one
+  // emptied stays, so its field doesn't vanish under the cursor.
+  const [shownProperties, setShownProperties] = useState(() => presentProperties(properties))
+  const newlyPresent = presentProperties(properties).filter((key) => !shownProperties.includes(key))
+  if (newlyPresent.length) setShownProperties([...shownProperties, ...newlyPresent])
+  // The page's ⋯ menu adds the rest.
+  useEffect(() => {
+    if (!pageRef) return undefined
+    const handle = {
+      missing: () => missingProperties(properties, shownProperties),
+      add: (key) => {
+        setShownProperties((current) => (current.includes(key) ? current : [...current, key]))
+        requestAnimationFrame(() => document.querySelector(PROPERTY_FIELDS[key])?.focus())
+      },
+    }
+    pageRef.current = handle
+    return () => {
+      if (pageRef.current === handle) pageRef.current = null
+    }
+  }, [pageRef, properties, shownProperties])
+
   const changeProperty = (key, value) => {
     setLocalProperties((current) => ({ ...current, [key]: value }))
     // An emptied title is removed, so the note falls back to its heading or file name.
@@ -295,6 +327,24 @@ export function NoteEditor({
 
   return (
     <>
+      {/* Pinned to the window's top right, whatever the note's width. */}
+      <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
+        <SaveStatus status={status} onRetry={() => saver?.flush()} />
+        <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
+          History
+        </button>
+        <button
+          type="button"
+          aria-label="Page options"
+          title="Delete, duplicate and more"
+          aria-haspopup="menu"
+          aria-expanded={pageMenuOpen}
+          onClick={(event) => onPageMenu(event.currentTarget)}
+          className={`${headerButton} -ml-2 px-1.5 ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
+        >
+          <span aria-hidden="true">⋯</span>
+        </button>
+      </div>
       {cover != null && (
         <PageCover
           cover={cover}
@@ -306,29 +356,15 @@ export function NoteEditor({
           onGone={coverGone}
         />
       )}
-      <article className={`mx-auto max-w-[45rem] px-6 pb-24 ${cover != null ? 'pt-4' : 'pt-10'}`}>
+      <article
+        className={`mx-auto max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
+      >
         <p role="status" className="sr-only">
           {coverNews}
         </p>
-        <div className="flex h-6 items-center justify-end gap-3">
-          <SaveStatus status={status} onRetry={() => saver?.flush()} />
-          <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
-            History
-          </button>
-          <button
-            type="button"
-            aria-label="Page options"
-            title="Delete, duplicate and more"
-            aria-haspopup="menu"
-            aria-expanded={pageMenuOpen}
-            onClick={(event) => onPageMenu(event.currentTarget)}
-            className={`${headerButton} -ml-2 px-1.5 ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
-          >
-            <span aria-hidden="true">⋯</span>
-          </button>
-        </div>
         <PropertyBar
           properties={properties}
+          shown={shownProperties}
           fallbackTitle={title}
           titleRef={titleInput}
           onChange={changeProperty}

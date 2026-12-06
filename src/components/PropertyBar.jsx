@@ -45,6 +45,32 @@ const AGENT_ACCESS = [
   },
 ]
 
+// Properties a page shows only once it has them or they are added from its ⋯ menu.
+export const OPTIONAL_PROPERTIES = [
+  { key: 'status', label: 'Status' },
+  { key: 'tags', label: 'Tags' },
+  { key: 'write_policy', label: 'Agent access' },
+]
+
+// Whether the page has a value for `key`.
+export function hasProperty(properties, key) {
+  if (key === 'tags') return tagsOf(properties).length > 0
+  return scalarText(properties?.[key]) !== ''
+}
+
+// Keys of the optional properties `properties` has values for.
+export function presentProperties(properties) {
+  if (!properties) return []
+  return OPTIONAL_PROPERTIES.map(({ key }) => key).filter((key) => hasProperty(properties, key))
+}
+
+// The optional properties a page could add, given the keys it shows; none if its
+// frontmatter can't be read.
+export function missingProperties(properties, shown) {
+  if (properties === null) return []
+  return OPTIONAL_PROPERTIES.filter(({ key }) => !shown.includes(key))
+}
+
 // A missing or non-list `tags` value reads as no tags.
 export function tagsOf(properties) {
   const tags = properties?.tags
@@ -66,8 +92,10 @@ function isScalar(value) {
 // `titleRef` receives the title input.
 // `onAddCover(file)` stores a picked image as the cover; `coverBusy` while it does.
 // `addCoverRef` receives the Add cover button.
+// `shown`: keys of OPTIONAL_PROPERTIES to show.
 export function PropertyBar({
   properties,
+  shown = [],
   fallbackTitle,
   titleRef,
   onChange,
@@ -128,42 +156,50 @@ export function PropertyBar({
         aria-label="Title"
         className="note-title w-full rounded-md bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-stone-300 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:placeholder:text-stone-600 dark:focus-visible:ring-indigo-900"
       />
-      <dl className="grid grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-1 gap-y-0.5 text-sm">
-        {noteType && (
-          <Row icon="type" label="Type">
-            <span className="flex min-h-7 items-center px-2 text-stone-700 dark:text-stone-300">
-              {noteType}
-            </span>
-          </Row>
-        )}
-        <Row icon="status" label="Status" id="property-status">
-          <PropertyMenu
-            labelledBy="property-status"
-            value={scalarText(properties.status)}
-            options={STATUSES}
-            renderValue={(option) => <StatusChip option={option} />}
-            onChange={(value) => onChange('status', value || null)}
-          />
-        </Row>
-        <Row icon="tags" label="Tags" id="property-tags" htmlFor="property-tags-input">
-          <TagEditor
-            id="property-tags-input"
-            tags={tagsOf(properties)}
-            onChange={(tags) => onChange('tags', tags.length ? tags : null)}
-          />
-        </Row>
-        <Row icon="agent" label="Agent access" id="property-agent-access">
-          <PropertyMenu
-            labelledBy="property-agent-access"
-            value={scalarText(properties.write_policy)}
-            options={AGENT_ACCESS}
-            renderValue={(option) => (
-              <span className="text-stone-800 dark:text-stone-200">{option.label}</span>
-            )}
-            onChange={(value) => onChange('write_policy', value || null)}
-          />
-        </Row>
-      </dl>
+      {(noteType || shown.length > 0) && (
+        <dl className="grid grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-1 gap-y-0.5 text-sm">
+          {noteType && (
+            <Row icon="type" label="Type">
+              <span className="flex min-h-7 items-center px-2 text-stone-700 dark:text-stone-300">
+                {noteType}
+              </span>
+            </Row>
+          )}
+          {shown.includes('status') && (
+            <Row icon="status" label="Status" id="property-status">
+              <PropertyMenu
+                labelledBy="property-status"
+                value={scalarText(properties.status)}
+                options={STATUSES}
+                renderValue={(option) => <StatusChip option={option} />}
+                onChange={(value) => onChange('status', value || null)}
+              />
+            </Row>
+          )}
+          {shown.includes('tags') && (
+            <Row icon="tags" label="Tags" id="property-tags" htmlFor="property-tags-input">
+              <TagEditor
+                id="property-tags-input"
+                tags={tagsOf(properties)}
+                onChange={(tags) => onChange('tags', tags.length ? tags : null)}
+              />
+            </Row>
+          )}
+          {shown.includes('write_policy') && (
+            <Row icon="agent" label="Agent access" id="property-agent-access">
+              <PropertyMenu
+                labelledBy="property-agent-access"
+                value={scalarText(properties.write_policy)}
+                options={AGENT_ACCESS}
+                renderValue={(option) => (
+                  <span className="text-stone-800 dark:text-stone-200">{option.label}</span>
+                )}
+                onChange={(value) => onChange('write_policy', value || null)}
+              />
+            </Row>
+          )}
+        </dl>
+      )}
     </div>
   )
 }
@@ -208,6 +244,13 @@ function PageIcon({ icon, onChange }) {
 // Add icon and Add cover: hidden until the header is hovered or the button has focus.
 const quietHeaderButton =
   'block rounded-md px-2 py-0.5 text-sm text-stone-500 opacity-0 transition-[opacity,background-color] duration-[120ms] group-hover/header:opacity-100 hover:bg-stone-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 aria-busy:opacity-100 aria-expanded:opacity-100 dark:text-stone-400 dark:hover:bg-stone-800'
+
+// The control to focus once a property is added, by key.
+export const PROPERTY_FIELDS = {
+  status: 'button[aria-labelledby="property-status"]',
+  tags: '#property-tags-input',
+  write_policy: 'button[aria-labelledby="property-agent-access"]',
+}
 
 // A property's icon and name, then its value. `id` names the label for the value's control;
 // `htmlFor` ties the label to a text field instead.

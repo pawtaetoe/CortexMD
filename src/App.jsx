@@ -7,6 +7,7 @@ import { PageMenu } from './components/PageMenu.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
 import { noteToReopen, rememberNote } from './lastNote.js'
+import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
@@ -297,13 +298,19 @@ export function App({ vault, initial, onSwitched }) {
     await loadNotes()
   }
 
-  // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener }` while open.
+  // How wide notes are, for every note.
+  const [noteWidth, setNoteWidth] = useState(loadNoteWidth)
+  // The open page's optional properties, for its ⋯ menu (see NoteEditor `pageRef`).
+  const pageRef = useRef(null)
+  // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener, missing }`
+  // while open.
   const [pageMenu, setPageMenu] = useState(null)
   const openPageMenu = useCallback((path, opener) => {
     const { left, top, bottom } = opener.getBoundingClientRect()
+    const missing = path === openPath.current ? (pageRef.current?.missing() ?? []) : []
     // Its own button closes it again.
     setPageMenu((current) =>
-      current?.opener === opener ? null : { path, opener, anchor: { left, top, bottom } },
+      current?.opener === opener ? null : { path, opener, missing, anchor: { left, top, bottom } },
     )
   }, [])
   const closePageMenu = useCallback(
@@ -371,7 +378,18 @@ export function App({ vault, initial, onSwitched }) {
   }
   const runPageAction = async (id) => {
     const { path, opener, anchor } = pageMenu
+    // The menu stays, showing the width picked.
+    if (id.startsWith('width-')) {
+      const width = id.slice('width-'.length)
+      setNoteWidth(width)
+      saveNoteWidth(width)
+      return
+    }
     setPageMenu(null)
+    if (id.startsWith('property-')) {
+      pageRef.current?.add(id.slice('property-'.length))
+      return
+    }
     const entry = { path, title: titles.get(path) ?? 'Untitled' }
     const isOpen = path === openPath.current
     try {
@@ -519,11 +537,15 @@ export function App({ vault, initial, onSwitched }) {
           {news}
         </p>
         {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
-        <main className="min-w-0 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950">
+        <main
+          style={{ '--note-width': noteWidthSize(noteWidth) }}
+          // Focused fields scroll clear of the note's pinned page bar.
+          className="min-w-0 scroll-pt-11 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950"
+        >
           {notice && vault?.unavailable && (
             <div
               role="status"
-              className="mx-auto mt-6 flex max-w-[45rem] flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
             >
               <span className="min-w-0 flex-1 basis-64">
                 Couldn’t open “{vault.unavailable.name}” ({vault.unavailable.reason}), so CortexMD
@@ -564,7 +586,7 @@ export function App({ vault, initial, onSwitched }) {
           {openError && (
             <div
               role="alert"
-              className="mx-auto mt-6 flex max-w-[45rem] items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
+              className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
             >
               <span aria-hidden="true">⚠</span>
               <span className="min-w-0 flex-1">{openError.message}</span>
@@ -594,6 +616,7 @@ export function App({ vault, initial, onSwitched }) {
                 titles={titles}
                 icons={icons}
                 saverRef={saverRef}
+                pageRef={pageRef}
                 outsideChanges={outsideChanges}
                 onPageMenu={(opener) => openPageMenu(open.path, opener)}
                 pageMenuOpen={Boolean(
@@ -626,6 +649,8 @@ export function App({ vault, initial, onSwitched }) {
             path={pageMenu.path}
             anchor={pageMenu.anchor}
             opener={pageMenu.opener}
+            width={noteWidth}
+            missing={pageMenu.missing}
             onRun={runPageAction}
             onClose={closePageMenu}
           />

@@ -2,7 +2,7 @@
 import { StrictMode, act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PropertyBar } from '../PropertyBar.jsx'
+import { PropertyBar, missingProperties, presentProperties } from '../PropertyBar.jsx'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -11,6 +11,7 @@ let root, container, onChange
 function mount(properties) {
   const bar = createElement(PropertyBar, {
     properties,
+    shown: ['status', 'tags', 'write_policy'],
     fallbackTitle: 'Plan',
     titleRef: { current: null },
     onChange,
@@ -42,7 +43,40 @@ const active = () => document.getElementById(list().getAttribute('aria-activedes
 const key = (element, name) =>
   act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })))
 
+describe('Optional properties', () => {
+  it('counts only properties with a value as present', () => {
+    expect(presentProperties({ status: 'x', tags: ['a'], write_policy: '' })).toEqual([
+      'status',
+      'tags',
+    ])
+    expect(presentProperties({ tags: [] })).toEqual([])
+    expect(presentProperties(null)).toEqual([])
+  })
+
+  it('offers what isn’t shown, and nothing for unreadable frontmatter', () => {
+    const keys = (list) => list.map(({ key }) => key)
+    expect(keys(missingProperties({}, ['status']))).toEqual(['tags', 'write_policy'])
+    // An emptied property still shows, so it isn't offered again.
+    expect(keys(missingProperties({ status: '' }, ['status']))).not.toContain('status')
+    expect(missingProperties(null, [])).toEqual([])
+  })
+})
+
 describe('Property menus', () => {
+  it('shows only the properties asked for', () => {
+    const bar = createElement(PropertyBar, {
+      properties: { status: 'review', tags: ['a'] },
+      shown: ['status'],
+      fallbackTitle: 'Plan',
+      titleRef: { current: null },
+      onChange,
+      onSubmitTitle: () => {},
+    })
+    act(() => root.render(bar))
+    const names = [...container.querySelectorAll('dt')].map((each) => each.textContent)
+    expect(names).toEqual(['Status'])
+  })
+
   it('shows the value as a chip, or Empty', () => {
     mount({ status: 'review' })
     expect(field('Status').textContent).toBe('Review')

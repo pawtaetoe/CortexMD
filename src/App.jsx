@@ -9,6 +9,7 @@ import {
   isPaletteShortcut,
 } from './palette.js'
 import { createNote, createSubPage, errorMessage, listNotes, readNote } from './vault.js'
+import { noteSource, showView } from './viewTransition.js'
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
 export function App() {
@@ -37,10 +38,12 @@ export function App() {
     if (entry.path === openPath.current) return true
     try {
       const note = await readNote(entry.path)
-      setOpenError(null)
       openPath.current = entry.path
-      setOpen({ path: entry.path, title: entry.title, note, focus })
-      setHistoryOpen(false)
+      showView(() => {
+        setOpenError(null)
+        setOpen({ path: entry.path, title: entry.title, note, focus })
+        setHistoryOpen(false)
+      }, noteSource(entry.path))
       return true
     } catch (error) {
       setOpenError({ entry, message: errorMessage(error) })
@@ -133,7 +136,7 @@ export function App() {
           </div>
         )}
         {open ? (
-          <div key={open.path} className="view-enter">
+          <div key={open.path} className="view-enter note-view">
             <NoteEditor
               path={open.path}
               title={open.title}
@@ -148,7 +151,7 @@ export function App() {
             />
           </div>
         ) : (
-          <div className="view-enter flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+          <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-lg font-medium">Pick a note to start writing</p>
             <p className="text-sm text-stone-500 dark:text-stone-400">
               Choose one from the sidebar, use New page to start one, or press{' '}

@@ -63,7 +63,7 @@ export function PropertyBar({ properties, fallbackTitle, titleRef, onChange, onS
         }}
         placeholder={fallbackTitle || 'Untitled'}
         aria-label="Title"
-        className="w-full rounded-md bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-stone-300 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:placeholder:text-stone-600 dark:focus-visible:ring-indigo-900"
+        className="note-title w-full rounded-md bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-stone-300 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:placeholder:text-stone-600 dark:focus-visible:ring-indigo-900"
       />
       <dl className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-sm">
         {noteType && (

@@ -95,6 +95,56 @@ body {
   }
 }
 
+/* With the View Transitions API, opening a note crossfades the old view into the new one with
+   a slight upward slide, and the clicked row morphs into the title (src/viewTransition.js). */
+.note-view {
+  view-transition-name: note-view;
+}
+
+[data-morph-from],
+.morph-to-title .note-title {
+  view-transition-name: note-title;
+}
+
+/* The sidebar and the rest of the window stay still. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+@keyframes view-leave {
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+::view-transition-old(note-view) {
+  animation: view-leave 180ms ease-out both;
+}
+
+::view-transition-new(note-view) {
+  animation: view-enter 200ms ease-out both;
+}
+
+::view-transition-group(note-title) {
+  animation-duration: 220ms;
+  animation-timing-function: ease-out;
+}
+
+/* The transition already animates the new view. */
+.view-transition .view-enter {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes view-leave {
+    to {
+      opacity: 0;
+    }
+  }
+}
+
 /* Note body typography, about 720 px wide with relaxed line height. */
 .note-content {
   outline: none;

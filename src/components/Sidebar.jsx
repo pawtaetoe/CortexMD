@@ -159,6 +159,7 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => onOpen({ path: node.path, title: node.title })}
+              data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
               {node.title}
@@ -244,7 +245,9 @@ function NoteRow({ item, active, onOpen, detail }) {
             : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
         }`}
       >
-        <span className="block truncate">{item.title}</span>
+        <span data-note-link={item.path} className="block truncate">
+          {item.title}
+        </span>
         {detail && (
           <span className="block truncate text-xs text-stone-500 dark:text-stone-400">
             {detail}

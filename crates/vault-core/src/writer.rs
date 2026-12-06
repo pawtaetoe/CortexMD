@@ -16,7 +16,7 @@ use crate::journal::Step;
 use crate::path::{VaultPath, fold};
 use crate::state_db::{Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, StateDb};
 
-const CORTEX_DIR: &str = ".cortex";
+use crate::folder::CORTEX_DIR;
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 

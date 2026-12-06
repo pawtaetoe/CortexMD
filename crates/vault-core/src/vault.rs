@@ -122,6 +122,11 @@ impl Vault {
         })
     }
 
+    // The vault's folder, as `fs::canonicalize` gave it on open.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
         self.writer.read(path)
     }

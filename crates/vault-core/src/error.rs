@@ -26,6 +26,12 @@ pub enum VaultError {
         "this property can't be changed here because of how the frontmatter is written; edit it in the Markdown file"
     )]
     FrontmatterInvalid,
+    #[error("That's CortexMD's own data folder. Choose the vault folder that holds it.")]
+    InAppFolder,
+    #[error("That folder is inside the vault “{0}”. Choose “{0}” to open it.")]
+    InsideVault(String),
+    #[error("That folder holds the vault “{0}”. Choose that folder, or one beside it.")]
+    HoldsVault(String),
     #[error("storage error: {0}")]
     Io(#[from] io::Error),
     #[error("state database error: {0}")]
@@ -43,6 +49,9 @@ impl VaultError {
             Self::TooLarge { .. } => "TOO_LARGE",
             Self::NotAnImage(_) => "NOT_AN_IMAGE",
             Self::FrontmatterInvalid => "FRONTMATTER_INVALID",
+            Self::InAppFolder => "IN_APP_FOLDER",
+            Self::InsideVault(_) => "IN_VAULT",
+            Self::HoldsVault(_) => "HOLDS_VAULT",
             Self::Io(_) | Self::Db(_) => "INTERNAL",
         }
     }

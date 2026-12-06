@@ -10,7 +10,7 @@ use crate::hash::RevHash;
 use crate::index_db::{FileStamp, IndexDb, NoteListing, SearchHit};
 use crate::path::VaultPath;
 
-const CORTEX_DIR: &str = ".cortex";
+use crate::folder::CORTEX_DIR;
 const ATTACHMENTS_DIR: &str = ".attachments";
 const ATTACHMENTS_PREFIX: &str = ".attachments/";
 

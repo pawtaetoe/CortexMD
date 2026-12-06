@@ -11,7 +11,7 @@ use vault_core::{
 };
 
 use crate::vault_service::VaultGone;
-use crate::{AppState, LOCAL_USER};
+use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER};
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
@@ -41,7 +41,25 @@ impl From<VaultGone> for CommandError {
     }
 }
 
-type CommandResult<T> = Result<T, CommandError>;
+pub(crate) type CommandResult<T> = Result<T, CommandError>;
+
+impl CommandError {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct NoteEntry {
@@ -666,6 +684,15 @@ pub struct AttachmentInfo {
     media: Option<MediaSize>,
 }
 
+// `<vault>/.attachments/<src>` in the vault open now.
+async fn open_vault_attachment(state: &AppState, src: &str) -> CommandResult<PathBuf> {
+    let attachments = state
+        .vault
+        .run(|vault| vault.root().join(ATTACHMENTS_FOLDER))
+        .await?;
+    attachment_file(&attachments, src)
+}
+
 // `<vault>/.attachments/<src>`; `src` must be one plain file name from an embed line.
 fn attachment_file(attachments: &Path, src: &str) -> CommandResult<PathBuf> {
     let plain = !src.is_empty() && !src.starts_with('.') && !src.contains(['/', '\\']);
@@ -695,7 +722,7 @@ pub async fn attachment_info(
     state: State<'_, AppState>,
     src: String,
 ) -> CommandResult<AttachmentInfo> {
-    let file = attachment_file(&state.attachments, &src)?;
+    let file = open_vault_attachment(&state, &src).await?;
     let metadata = fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
     // A PDF is parsed to find its first page, so it stays off the async workers.
     let probed = file.clone();
@@ -825,7 +852,7 @@ fn stored_name(stored: &VaultPath) -> String {
 // Hands an embedded file to the system's default app, only on the user's click (docs/03 §4).
 #[tauri::command]
 pub async fn open_attachment(state: State<'_, AppState>, src: String) -> CommandResult<()> {
-    let file = attachment_file(&state.attachments, &src)?;
+    let file = open_vault_attachment(&state, &src).await?;
     fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
     tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|error| CommandError {
         code: "IO",

@@ -4,7 +4,7 @@ use std::time::Duration;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{VaultError, VaultPath};
+use vault_core::{Vault, VaultError, VaultPath};
 
 use crate::{AppState, LOCAL_USER};
 
@@ -34,7 +34,7 @@ impl VaultWatcher {
                 Ok(_) | Err(_) => false,
             };
             if relevant {
-                rescan(&app);
+                rescan(&app, &root_for_events);
             }
         })?;
         debouncer.watcher().watch(root, RecursiveMode::Recursive)?;
@@ -53,26 +53,35 @@ fn hidden(root: &Path, path: &Path) -> bool {
     })
 }
 
-// Runs on the debouncer's thread, so it waits for the vault thread in place. The changed
-// notes also go into their history; failing that, the webview still hears of them.
-fn rescan(app: &AppHandle) {
+// Runs on the debouncer's thread, so it waits for the vault thread in place.
+fn rescan(app: &AppHandle, root: &Path) {
     let state = app.state::<AppState>();
-    let changed = tauri::async_runtime::block_on(state.vault.run(|vault| {
-        let paths = vault.rescan()?;
-        match vault.adopt_external(&paths, LOCAL_USER) {
-            Ok(failed) => report_unadopted(&failed),
-            Err(error) => eprintln!("Couldn't keep outside changes in history: {error}"),
-        }
-        Ok::<_, vault_core::VaultError>(paths)
-    }));
+    let root = root.to_path_buf();
+    let changed =
+        tauri::async_runtime::block_on(state.vault.run(move |vault| rescan_vault(vault, &root)));
     match changed {
-        Ok(Ok(paths)) if !paths.is_empty() => {
+        Ok(Ok(Some(paths))) if !paths.is_empty() => {
             let _ = app.emit(VAULT_CHANGED, paths);
         }
         Ok(Ok(_)) => {}
         Ok(Err(error)) => eprintln!("Couldn't take in outside changes: {error}"),
         Err(_) => {}
     }
+}
+
+// The notes changed outside the app, also taken into their history; failing that, the
+// webview still hears of them. None once the vault at `root` is no longer the open one: a
+// stopped watcher may still report a last burst.
+fn rescan_vault(vault: &mut Vault, root: &Path) -> Result<Option<Vec<String>>, VaultError> {
+    if vault.root() != root {
+        return Ok(None);
+    }
+    let paths = vault.rescan()?;
+    match vault.adopt_external(&paths, LOCAL_USER) {
+        Ok(failed) => report_unadopted(&failed),
+        Err(error) => eprintln!("Couldn't keep outside changes in history: {error}"),
+    }
+    Ok(Some(paths))
 }
 
 // Notes whose outside change could not be read; the next change or launch tries again.
@@ -93,5 +102,19 @@ mod tests {
         assert!(hidden(root, &root.join("plan/.plan.md.swp")));
         assert!(!hidden(root, &root.join("plan/steps.md")));
         assert!(!hidden(root, root));
+    }
+
+    #[test]
+    fn a_rescan_for_a_vault_no_longer_open_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("a.md"), "# A\n").unwrap();
+        let other = Path::new("/elsewhere");
+        assert_eq!(rescan_vault(&mut vault, other).unwrap(), None);
+        let root = vault.root().to_path_buf();
+        assert_eq!(
+            rescan_vault(&mut vault, &root).unwrap(),
+            Some(vec!["a.md".to_owned()]),
+        );
     }
 }

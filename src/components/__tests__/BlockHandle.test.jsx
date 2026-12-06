@@ -80,7 +80,7 @@ const nextFrame = () => act(() => new Promise((resolve) => requestAnimationFrame
 const menu = () => document.querySelector('[role="menu"]')
 const items = () => [...document.querySelectorAll('[role="menu"] [data-item]')]
 const item = (label) => items().find((element) => element.textContent.includes(label))
-const handle = () => container.querySelector('[data-block-handle]')
+const handle = () => container.querySelector('[data-block-handle] button')
 
 function press(target, key, init = {}) {
   act(() => {
@@ -247,6 +247,59 @@ describe('BlockHandle', () => {
     expect(menu()).not.toBeNull()
     act(() => handle().click())
     expect(menu()).toBeNull()
+  })
+})
+
+describe('dragging a block', () => {
+  // A drag event as the browser fires it, carrying `transfer`.
+  const dragEvent = (type, transfer) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: transfer })
+    return event
+  }
+  const transfer = () => {
+    const data = {}
+    return {
+      data,
+      clearData: () => {},
+      setData: (type, value) => (data[type] = value),
+      setDragImage: () => {},
+      effectAllowed: 'none',
+    }
+  }
+
+  // The pointer over the block holding `text`; jsdom has no layout, so the view says where.
+  async function hover(text) {
+    let pos = null
+    editor.state.doc.descendants((node, at) => {
+      if (pos === null && node.isText && node.text.includes(text)) pos = at
+    })
+    editor.view.posAtCoords = () => ({ pos, inside: -1 })
+    act(() =>
+      editor.view.dom.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, clientX: 10, clientY: 10 }),
+      ),
+    )
+    await nextFrame()
+  }
+
+  it('starts on the first move after pressing the handle, with no hover wait', async () => {
+    await mount('Alpha\n\nBeta\n')
+    await hover('Beta')
+    // Ready one frame after the pointer reached the block.
+    const lifts = handle().closest('[draggable="true"]')
+    expect(lifts.className).not.toMatch(/pointer-events-none/)
+    // WebKit does not reliably drag a draggable button, so a plain box lifts.
+    expect(lifts.tagName).toBe('DIV')
+    expect(handle().getAttribute('draggable')).toBeNull()
+    act(() => handle().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+    // What the browser fires on the first move past its drag threshold.
+    const data = transfer()
+    const start = dragEvent('dragstart', data)
+    act(() => handle().dispatchEvent(start))
+    expect(start.defaultPrevented).toBe(false)
+    expect(editor.view.dragging.node.from).toBe(7)
+    expect(data.data['text/plain']).toBe('Beta')
   })
 })
 

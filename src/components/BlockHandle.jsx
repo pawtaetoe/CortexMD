@@ -248,31 +248,39 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
       className="relative -ml-12 pl-12"
     >
       {children}
-      <button
-        type="button"
+      {/* A plain box around the button is what lifts: WebKit does not reliably start a drag
+          from a draggable button (as in Sidebar.jsx). */}
+      <div
         data-block-handle
         draggable
-        tabIndex={-1}
-        aria-hidden={!spot || undefined}
-        aria-label="Block options. Drag to move."
-        aria-haspopup="menu"
-        aria-expanded={Boolean(menu)}
-        title="Drag to move · Click for options"
-        onClick={() => (menu ? closeMenu(true) : spot && openMenu(spot.block))}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         // It jumps to the next block rather than sliding, so a press lands on it at once.
         style={
           shownAt ? { transform: `translate(${shownAt.left}px, ${shownAt.top}px)` } : undefined
         }
-        className={`absolute top-0 left-0 flex h-6 w-6 cursor-grab items-center justify-center rounded-md text-stone-400 transition-[opacity,background-color] duration-[120ms] ease-out select-none hover:bg-stone-100 hover:text-stone-600 active:cursor-grabbing dark:text-stone-500 dark:hover:bg-stone-800 dark:hover:text-stone-300 ${
+        className={`absolute top-0 left-0 transition-opacity duration-[120ms] ease-out ${
           spot ? 'opacity-100' : 'pointer-events-none opacity-0'
-        } ${menu ? 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300' : ''}`}
+        }`}
       >
-        <span aria-hidden="true" className="text-base leading-none tracking-[-0.2em]">
-          ⋮⋮
-        </span>
-      </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden={!spot || undefined}
+          aria-label="Block options. Drag to move."
+          aria-haspopup="menu"
+          aria-expanded={Boolean(menu)}
+          title="Drag to move · Click for options"
+          onClick={() => (menu ? closeMenu(true) : spot && openMenu(spot.block))}
+          className={`flex h-6 w-6 cursor-grab items-center justify-center rounded-md text-stone-400 transition-colors duration-[120ms] ease-out hover:bg-stone-100 hover:text-stone-600 active:cursor-grabbing dark:text-stone-500 dark:hover:bg-stone-800 dark:hover:text-stone-300 ${
+            menu ? 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300' : ''
+          }`}
+        >
+          <span aria-hidden="true" className="text-base leading-none tracking-[-0.2em]">
+            ⋮⋮
+          </span>
+        </button>
+      </div>
       {menu && (
         <BlockMenuFor
           editor={editor}

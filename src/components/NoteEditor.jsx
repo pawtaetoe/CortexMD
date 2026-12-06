@@ -1,6 +1,7 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { transferBlocks } from '../editor/blockTransfer.js'
+import { clickBelow } from '../editor/clickBelow.js'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
@@ -399,52 +400,63 @@ export function NoteEditor({
           onGone={coverGone}
         />
       )}
-      <article
-        // At least 1.5rem left of it, so a heading's handle and fold caret stay in the pane.
-        className={`mr-auto ml-[max(1.5rem,(100%_-_var(--note-width))/2)] max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
+      {/* Fills the pane below the note: a press on it or the article's own space, under
+          the text, starts a new line there. */}
+      <div
+        className="flex-1"
+        onMouseDown={(event) => {
+          const { target, currentTarget } = event
+          const blank = target === currentTarget || target.parentNode === currentTarget
+          if (blank && editor) clickBelow(editor.view, event)
+        }}
       >
-        <p role="status" className="sr-only">
-          {coverNews}
-        </p>
-        <PropertyBar
-          properties={properties}
-          shown={shownProperties}
-          fallbackTitle={title}
-          titleRef={titleInput}
-          onChange={changeProperty}
-          onSubmitTitle={() => editor?.commands.focus('start')}
-          onAddCover={saver ? chooseCover : null}
-          coverBusy={coverBusy}
-          addCoverRef={addCoverButton}
-        />
-        {(status.kind === 'conflict' || status.kind === 'deleted') && (
-          <CopyNotice status={status} onOpen={onOpen} />
-        )}
-        <BlockHandle
-          editor={editor}
-          codec={codec}
-          transfer={saver ? transfer : null}
-          notePath={path}
-          onError={(error) => setStatus({ kind: 'actionFailed', error })}
+        <article
+          // At least 1.5rem left of it, so a heading's handle and fold caret stay in the pane.
+          className={`mr-auto ml-[max(1.5rem,(100%_-_var(--note-width))/2)] max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
         >
-          <TableControls editor={editor}>
-            <EditorContent editor={editor} />
-          </TableControls>
-        </BlockHandle>
-        <LinkedFrom path={path} titles={titles} onOpen={onOpen} onLeave={focusTextEnd} />
-        <FormattingToolbar editor={editor} />
-        <MathEditor editor={editor} />
-        {historyOpen && saver && (
-          <HistoryPanel
-            title={shownTitle}
-            loadHistory={loadHistory}
-            compare={compare}
-            restore={restore}
-            changes={outsideChanges}
-            onClose={() => onHistoryOpenChange(false)}
+          <p role="status" className="sr-only">
+            {coverNews}
+          </p>
+          <PropertyBar
+            properties={properties}
+            shown={shownProperties}
+            fallbackTitle={title}
+            titleRef={titleInput}
+            onChange={changeProperty}
+            onSubmitTitle={() => editor?.commands.focus('start')}
+            onAddCover={saver ? chooseCover : null}
+            coverBusy={coverBusy}
+            addCoverRef={addCoverButton}
           />
-        )}
-      </article>
+          {(status.kind === 'conflict' || status.kind === 'deleted') && (
+            <CopyNotice status={status} onOpen={onOpen} />
+          )}
+          <BlockHandle
+            editor={editor}
+            codec={codec}
+            transfer={saver ? transfer : null}
+            notePath={path}
+            onError={(error) => setStatus({ kind: 'actionFailed', error })}
+          >
+            <TableControls editor={editor}>
+              <EditorContent editor={editor} />
+            </TableControls>
+          </BlockHandle>
+          <LinkedFrom path={path} titles={titles} onOpen={onOpen} onLeave={focusTextEnd} />
+          <FormattingToolbar editor={editor} />
+          <MathEditor editor={editor} />
+          {historyOpen && saver && (
+            <HistoryPanel
+              title={shownTitle}
+              loadHistory={loadHistory}
+              compare={compare}
+              restore={restore}
+              changes={outsideChanges}
+              onClose={() => onHistoryOpenChange(false)}
+            />
+          )}
+        </article>
+      </div>
     </>
   )
 }

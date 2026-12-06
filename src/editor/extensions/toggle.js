@@ -86,7 +86,8 @@ export const Toggle = Details.extend({
   addCommands() {
     return {
       ...this.parent(),
-      // Turns the caret's text block into an open toggle titled with its text.
+      // Turns the caret's text block into an open toggle titled with its text; the caret
+      // keeps its place in the text.
       setToggle:
         () =>
         ({ state, tr, dispatch }) => {
@@ -96,9 +97,14 @@ export const Toggle = Details.extend({
           const { details, detailsSummary, detailsContent, paragraph } = state.schema.nodes
           const index = $from.index($from.depth - 1)
           if (!$from.node($from.depth - 1).canReplaceWith(index, index + 1, details)) return false
-          // A summary holds plain text runs only.
+          // A summary holds plain text runs only; the caret skips what is left out before it.
           const title = []
-          block.content.forEach((child) => child.isText && title.push(child))
+          let caret = 0
+          block.content.forEach((child, offset) => {
+            if (!child.isText) return
+            title.push(child)
+            caret += Math.min(Math.max($from.parentOffset - offset, 0), child.nodeSize)
+          })
           const toggle = details.create({ open: true }, [
             detailsSummary.create(null, Fragment.from(title)),
             detailsContent.create(null, paragraph.create()),
@@ -106,8 +112,7 @@ export const Toggle = Details.extend({
           if (dispatch) {
             const start = $from.before()
             tr.replaceWith(start, $from.after(), toggle)
-            const summaryEnd = start + 2 + toggle.firstChild.content.size
-            tr.setSelection(TextSelection.create(tr.doc, summaryEnd))
+            tr.setSelection(TextSelection.create(tr.doc, start + 2 + caret))
           }
           return true
         },

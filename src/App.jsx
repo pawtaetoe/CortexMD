@@ -762,7 +762,8 @@ export function App({ vault, initial, onSwitched }) {
             </div>
           )}
           {open ? (
-            <div key={open.path} className="view-enter note-view">
+            // At least the pane's height, so the note's blank space below its text fills it.
+            <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
               <NoteEditor
                 path={open.path}
                 title={open.title}

@@ -121,9 +121,12 @@ function importHeaders(target) {
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
-// The open vault: `{ root, name, unavailable }`, `root` its folder as shown, and
-// `unavailable` `{ name, reason }` when the chosen folder couldn't open at launch and the
-// default opened instead.
+// What launch opened: `{ status: 'open', root, name, unavailable, readOnly }` for a vault,
+// `root` its folder as shown, `unavailable` the chosen folder that couldn't open (the
+// default opened instead) and `readOnly` true for a vault made by a newer CortexMD. With no
+// vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that couldn't
+// open: `reason` says why and what to do, `missing` if the folder isn't there. `unavailable`
+// has the same fields.
 export const vaultInfo = () => invoke('vault_info')
 
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
@@ -132,11 +135,14 @@ export const vaultInfo = () => invoke('vault_info')
 export const chooseVaultFolder = () => invoke('choose_vault_folder')
 
 // Opens the folder `chooseVaultFolder` kept, in place of the open vault; resolves to the
-// new vault as `vaultInfo` gives it.
+// new vault as `vaultInfo` gives it, without `status`.
 export const openChosenVault = () => invoke('open_chosen_vault')
 
-// Tries again to open the chosen folder that couldn't open at launch.
-export const reopenSavedVault = () => invoke('reopen_saved_vault')
+// Tries again to open the folder that couldn't open at launch; resolves as `openChosenVault`.
+export const reopenVault = () => invoke('reopen_vault')
+
+// Shows the folder that couldn't open at launch in the system's file manager.
+export const showUnavailableFolder = () => invoke('show_unavailable_folder')
 
 // Message for a rejected command, falling back for unexpected failures.
 export function errorMessage(error) {

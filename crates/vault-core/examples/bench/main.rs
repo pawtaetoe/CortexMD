@@ -51,16 +51,18 @@ struct Row {
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let factor = budget_factor()?;
     let dir = tempfile::tempdir()?;
+    // Only read-only vaults keep an index there.
+    let cache = tempfile::tempdir()?;
     eprintln!("Generating {NOTES} notes in {}…", dir.path().display());
     let generated = generate(dir.path(), NOTES, SEED)?;
 
     // Fresh `.cortex/`: every note is read and indexed. Files sit in the OS cache.
     let started = Instant::now();
-    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled)?;
+    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled, cache.path())?;
     let cold = started.elapsed();
     drop(vault);
     let started = Instant::now();
-    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled)?;
+    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled, cache.path())?;
     let warm = started.elapsed();
 
     let queries: Vec<&str> = QUERIES

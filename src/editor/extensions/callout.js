@@ -94,6 +94,9 @@ class CalloutView {
     this.#kindButton.setAttribute('aria-label', `${label} callout. Change kind`)
     this.#kindButton.title = 'Change kind'
     this.#title.placeholder = label
+    // A read-only note shows the header without letting it change.
+    this.#kindButton.disabled = !this.#editor.isEditable
+    this.#title.readOnly = !this.#editor.isEditable
     // Rewriting the value while typing would move the caret.
     if (this.#title.value !== title) this.#title.value = title
   }

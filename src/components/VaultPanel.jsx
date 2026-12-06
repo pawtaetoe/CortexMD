@@ -3,7 +3,7 @@ import { chooseVaultFolder, errorMessage, openChosenVault } from '../vault.js'
 import { usePopover } from './usePopover.js'
 
 // The open vault's folder, and choosing another one to open instead (docs/03 §5).
-// - `vault`: `{ root, name }` of the open vault.
+// - `vault`: `{ root, name }` of the open vault; null when none could open.
 // - `anchor`: viewport `{ left, top, bottom }` of the vault button; `opener` is the button.
 // - `picking`: opens the folder picker straight away (the palette's Open vault folder…).
 // - `onOpen(open)`: switches vaults with `open` (vault.js `openChosenVault`); resolves once
@@ -51,7 +51,8 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
       return show({ kind: 'refused', message: errorMessage(error) })
     }
     if (!live.current) return
-    if (!choice) return setStep({ kind: 'idle' })
+    // Cancelled: with no vault open, the idle panel would only repeat this, so it closes.
+    if (!choice) return vault ? setStep({ kind: 'idle' }) : onClose()
     if (choice.status === 'refused') return setStep({ kind: 'refused', message: choice.message })
     if (choice.status === 'current') {
       onCurrent?.()
@@ -59,7 +60,7 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
     }
     if (choice.status === 'confirm') return setStep({ kind: 'confirm', ...choice })
     return open(choice.name)
-  }, [onCurrent, open, show])
+  }, [vault, onCurrent, onClose, open, show])
 
   // The palette asked for the picker; it opens once.
   const started = useRef(false)
@@ -83,9 +84,15 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
       }}
       className="menu-enter fixed z-50 w-80 rounded-xl border border-stone-200 bg-white p-4 shadow-lg shadow-stone-900/10 outline-none dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
-      <p className="truncate text-sm font-semibold">{vault?.name}</p>
-      <p className="mt-0.5 text-xs break-all text-stone-500 dark:text-stone-400">{vault?.root}</p>
-      <div className="mt-3 text-sm">
+      {vault && (
+        <div className="mb-3">
+          <p className="truncate text-sm font-semibold">{vault.name}</p>
+          <p className="mt-0.5 text-xs break-all text-stone-500 dark:text-stone-400">
+            {vault.root}
+          </p>
+        </div>
+      )}
+      <div className="text-sm">
         {/* Always present, so what it says next is read out. */}
         <p
           role="status"
@@ -151,7 +158,7 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
   )
 }
 
-const primaryButton =
+export const primaryButton =
   'rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-[120ms] hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400'
-const plainButton =
+export const plainButton =
   'rounded-md border border-stone-200 px-3 py-1.5 text-sm transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:border-stone-700 dark:hover:bg-stone-800'

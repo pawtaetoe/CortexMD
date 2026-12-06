@@ -34,7 +34,7 @@ import {
   movePage,
   onVaultChanged,
   readNote,
-  reopenSavedVault,
+  reopenVault,
   revealPage,
 } from './vault.js'
 import { switchVault } from './vaultSwitch.js'
@@ -444,7 +444,7 @@ export function App({ vault, initial, onSwitched }) {
     setVaultView(null)
   }, [vaultView])
   // Switches to the vault `openNext` opens (vault.js `openChosenVault` or
-  // `reopenSavedVault`), once the open note's edits are saved; rejects, staying here, if
+  // `reopenVault`), once the open note's edits are saved; rejects, staying here, if
   // they or the vault can't.
   const openVault = async (openNext) => {
     switchingNow.current = true
@@ -659,115 +659,129 @@ export function App({ vault, initial, onSwitched }) {
         <p role="status" className="sr-only">
           {news}
         </p>
-        {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
-        <main
-          style={{
-            '--note-width': noteWidthSize(noteWidth),
-            ...fontStyleVars(fonts.fontOf(openedPath)),
-          }}
-          // Focused fields scroll clear of the note's pinned page bar.
-          className="min-w-0 scroll-pt-11 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950"
-        >
-          {notice && vault?.unavailable && (
+        <div className="flex min-h-0 min-w-0 flex-col bg-white dark:bg-stone-950">
+          {vault?.readOnly && (
+            // Above the scroller, so it stays in view and full-height views keep their size.
             <div
               role="status"
-              className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              className="shrink-0 border-b border-indigo-200 bg-indigo-50 px-6 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-100"
             >
-              <span className="min-w-0 flex-1 basis-64">
-                Couldn’t open “{vault.unavailable.name}” ({vault.unavailable.reason}), so CortexMD
-                opened “{vault.name}”. Your notes there are untouched.
-                {notice.message && <span className="mt-1 block">{notice.message}</span>}
-              </span>
-              <span className="flex gap-1">
-                <button
-                  type="button"
-                  className={noticeButton}
-                  onClick={(event) => {
-                    const button = event.currentTarget
-                    openVault(reopenSavedVault).catch((error) => {
-                      setNotice({ message: errorMessage(error) })
-                      // The window took no focus while opening; it comes back once it does.
-                      requestAnimationFrame(() => button.isConnected && button.focus())
-                    })
-                  }}
-                >
-                  Try again
-                </button>
-                <button
-                  type="button"
-                  className={noticeButton}
-                  onClick={() => {
-                    const button = document.querySelector('[data-vault-button]')
-                    if (button) showVaultPanel(button, true)
-                  }}
-                >
-                  Choose folder…
-                </button>
-                <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
-                  Dismiss
-                </button>
-              </span>
+              <strong className="font-semibold">Read-only.</strong> A newer version of CortexMD made
+              this vault, so you can read and search your notes here but not change them. Update
+              CortexMD to edit them.
             </div>
           )}
-          {openError && (
-            <div
-              role="alert"
-              className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
-            >
-              <span aria-hidden="true">⚠</span>
-              <span className="min-w-0 flex-1">{openError.message}</span>
-              {openError.entry && (
-                <button
-                  type="button"
-                  className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
-                  onClick={() => openNote(openError.entry)}
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-          )}
-          {open ? (
-            // At least the pane's height, so the note's blank space below its text fills it.
-            <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
-              <NoteEditor
-                path={open.path}
-                title={open.title}
-                initialNote={open.note}
-                focus={open.focus}
-                historyOpen={historyOpen}
-                onHistoryOpenChange={setHistoryOpen}
-                onOpen={openNote}
-                onTitleSaved={loadNotes}
-                onNoteCreated={loadNotes}
-                titles={titles}
-                icons={icons}
-                saverRef={saverRef}
-                pageRef={pageRef}
-                outsideChanges={outsideChanges}
-                folds={folds[open.path]}
-                onFoldsChange={foldsChanged}
-                foldsRef={foldsRef}
-                root={root}
-                onPageMenu={(opener) => openPageMenu(open.path, opener)}
-                pageMenuOpen={Boolean(
-                  pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+          {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
+          <main
+            style={{
+              '--note-width': noteWidthSize(noteWidth),
+              ...fontStyleVars(fonts.fontOf(openedPath)),
+            }}
+            // Focused fields scroll clear of the note's pinned page bar.
+            className="min-h-0 min-w-0 flex-1 scroll-pt-11 overflow-y-auto [scrollbar-gutter:stable]"
+          >
+            {notice && vault?.unavailable && (
+              <div
+                role="status"
+                className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <span className="min-w-0 flex-1 basis-64">
+                  Couldn’t open “{vault.unavailable.name}”, so CortexMD opened “{vault.name}”
+                  instead. {vault.unavailable.reason}
+                  {notice.message && <span className="mt-1 block">{notice.message}</span>}
+                </span>
+                <span className="flex gap-1">
+                  <button
+                    type="button"
+                    className={noticeButton}
+                    onClick={(event) => {
+                      const button = event.currentTarget
+                      openVault(reopenVault).catch((error) => {
+                        setNotice({ message: errorMessage(error) })
+                        // The window took no focus while opening; it comes back once it does.
+                        requestAnimationFrame(() => button.isConnected && button.focus())
+                      })
+                    }}
+                  >
+                    Try again
+                  </button>
+                  <button
+                    type="button"
+                    className={noticeButton}
+                    onClick={() => {
+                      const button = document.querySelector('[data-vault-button]')
+                      if (button) showVaultPanel(button, true)
+                    }}
+                  >
+                    Choose folder…
+                  </button>
+                  <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
+                    Dismiss
+                  </button>
+                </span>
+              </div>
+            )}
+            {openError && (
+              <div
+                role="alert"
+                className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
+              >
+                <span aria-hidden="true">⚠</span>
+                <span className="min-w-0 flex-1">{openError.message}</span>
+                {openError.entry && (
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
+                    onClick={() => openNote(openError.entry)}
+                  >
+                    Retry
+                  </button>
                 )}
-              />
-            </div>
-          ) : (
-            <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-              <p className="text-lg font-medium">Pick a note to start writing</p>
-              <p className="text-sm text-stone-500 dark:text-stone-400">
-                Choose one from the sidebar, use New page to start one, or press{' '}
-                <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
-                  {PALETTE_SHORTCUT}
-                </kbd>{' '}
-                to search.
-              </p>
-            </div>
-          )}
-        </main>
+              </div>
+            )}
+            {open ? (
+              // At least the pane's height, so the note's blank space below its text fills it.
+              <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
+                <NoteEditor
+                  path={open.path}
+                  title={open.title}
+                  initialNote={open.note}
+                  focus={open.focus}
+                  historyOpen={historyOpen}
+                  onHistoryOpenChange={setHistoryOpen}
+                  onOpen={openNote}
+                  onTitleSaved={loadNotes}
+                  onNoteCreated={loadNotes}
+                  titles={titles}
+                  icons={icons}
+                  saverRef={saverRef}
+                  pageRef={pageRef}
+                  outsideChanges={outsideChanges}
+                  folds={folds[open.path]}
+                  onFoldsChange={foldsChanged}
+                  foldsRef={foldsRef}
+                  root={root}
+                  readOnly={Boolean(vault?.readOnly)}
+                  onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                  pageMenuOpen={Boolean(
+                    pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+                  )}
+                />
+              </div>
+            ) : (
+              <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+                <p className="text-lg font-medium">Pick a note to start writing</p>
+                <p className="text-sm text-stone-500 dark:text-stone-400">
+                  Choose one from the sidebar, use New page to start one, or press{' '}
+                  <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
+                    {PALETTE_SHORTCUT}
+                  </kbd>{' '}
+                  to search.
+                </p>
+              </div>
+            )}
+          </main>
+        </div>
         {paletteOpen && (
           <CommandPalette
             commands={commands}

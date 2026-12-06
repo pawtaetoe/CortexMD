@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use vault_core::is_vault;
+use vault_core::VaultError;
 
 const VAULT_ROOT_FILE: &str = "vault-root";
 
@@ -38,16 +38,48 @@ pub fn forget_root(data_dir: &Path) -> io::Result<()> {
     }
 }
 
+const MISSING: &str =
+    "The folder is missing. If it's on a drive that isn't connected, connect it and try again.";
+const NOT_A_FOLDER: &str = "That's a file, not a folder. Choose a folder instead.";
+const DENIED: &str = "CortexMD isn't allowed to read or write there. Check the folder's permissions, then try again.";
+
 // Why a saved folder can't open at launch, or None if it can. It must already be a vault:
-// an empty mount point left by an unplugged drive is never made into one.
+// an empty mount point left by an unplugged drive is never made into one. Metadata errors
+// are told apart, so a folder CortexMD can't read is never called missing.
 pub fn unusable(root: &Path) -> Option<&'static str> {
-    if !root.is_dir() {
-        Some("the folder is missing")
-    } else if !is_vault(root) {
-        Some("it no longer has CortexMD's data folder")
-    } else {
-        None
+    let denied = |error: &io::Error| error.kind() == io::ErrorKind::PermissionDenied;
+    match fs::metadata(root) {
+        Err(error) if denied(&error) => Some(DENIED),
+        Err(_) => Some(MISSING),
+        Ok(meta) if !meta.is_dir() => Some(NOT_A_FOLDER),
+        Ok(_) => match fs::metadata(root.join(".cortex")) {
+            Ok(meta) if meta.is_dir() => None,
+            Err(error) if denied(&error) => Some(DENIED),
+            _ => Some(
+                "It no longer has CortexMD's data folder, .cortex. If the vault moved, choose it in its new place.",
+            ),
+        },
     }
+}
+
+// Why a vault wouldn't open, in words for the user, with what to do about it.
+pub fn open_failure(error: &VaultError) -> String {
+    let io = match error {
+        VaultError::Io(io) => io.kind(),
+        VaultError::Db(_) => io::ErrorKind::Other,
+        // The rest are written for the user already.
+        _ => return error.to_string(),
+    };
+    match io {
+        io::ErrorKind::NotFound => MISSING,
+        // Making the folder found a file in its place.
+        io::ErrorKind::NotADirectory | io::ErrorKind::AlreadyExists => NOT_A_FOLDER,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => DENIED,
+        _ => {
+            "CortexMD couldn't set up its data folder, .cortex, inside it. Check that the drive has free space and isn't read-only, then try again."
+        }
+    }
+    .to_owned()
 }
 
 // Whether `root` is too broad to be a vault: a drive root, the home folder or one above it.
@@ -82,14 +114,48 @@ mod tests {
     #[test]
     fn a_saved_folder_must_still_be_a_vault() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            unusable(&dir.path().join("gone")),
-            Some("the folder is missing")
-        );
+        assert_eq!(unusable(&dir.path().join("gone")), Some(MISSING));
+        fs::write(dir.path().join("notes.txt"), "").unwrap();
+        assert_eq!(unusable(&dir.path().join("notes.txt")), Some(NOT_A_FOLDER));
         // An empty mount point: there, but not a vault.
-        assert!(unusable(dir.path()).is_some());
+        assert!(unusable(dir.path()).unwrap().contains(".cortex"));
         fs::create_dir(dir.path().join(".cortex")).unwrap();
         assert_eq!(unusable(dir.path()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_it_cant_read_is_not_called_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("Locked");
+        let vault = locked.join("Notes");
+        fs::create_dir_all(vault.join(".cortex")).unwrap();
+        let lock = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        lock(&vault, 0o000).unwrap();
+        // Root reads anything, so there is nothing to tell apart.
+        let enforced = fs::read_dir(&vault).is_err();
+        let own = unusable(&vault);
+        lock(&vault, 0o755).unwrap();
+        lock(&locked, 0o000).unwrap();
+        let parent = unusable(&vault);
+        lock(&locked, 0o755).unwrap();
+        if enforced {
+            assert_eq!(own, Some(DENIED));
+            assert_eq!(parent, Some(DENIED));
+        }
+    }
+
+    #[test]
+    fn open_failures_say_what_to_do_without_the_raw_error() {
+        let denied = VaultError::Io(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(open_failure(&denied).contains("permissions"));
+        let full = VaultError::Io(io::Error::from(io::ErrorKind::StorageFull));
+        assert!(open_failure(&full).contains("free space"));
+        let gone = VaultError::Io(io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(open_failure(&gone), MISSING);
+        let damaged = VaultError::FormatUnreadable;
+        assert_eq!(open_failure(&damaged), damaged.to_string());
     }
 
     #[test]

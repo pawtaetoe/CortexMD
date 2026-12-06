@@ -10,7 +10,7 @@ use crate::hash::RevHash;
 use crate::index_db::{FileStamp, IndexDb, LinkingNote, NoteListing, SearchHit};
 use crate::path::VaultPath;
 
-use crate::folder::CORTEX_DIR;
+use crate::folder::{CORTEX_DIR, INDEX_FILE};
 const ATTACHMENTS_DIR: &str = ".attachments";
 const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
@@ -35,8 +35,16 @@ impl Indexer {
         let root = fs::canonicalize(root)?;
         let cortex = root.join(CORTEX_DIR);
         fs::create_dir_all(&cortex)?;
-        let db = IndexDb::open(&cortex.join("index.db"))?;
-        Ok(Self { root, db })
+        Self::open_at(&root, &cortex.join(INDEX_FILE))
+    }
+
+    // Indexes the notes under the canonical `root` into `index`, wherever it is.
+    pub(crate) fn open_at(root: &Path, index: &Path) -> Result<Self> {
+        let db = IndexDb::open(index)?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            db,
+        })
     }
 
     // Startup scan: reindexes changed notes and drops vanished ones.

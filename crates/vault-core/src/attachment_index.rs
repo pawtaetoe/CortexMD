@@ -16,8 +16,6 @@ use crate::path::VaultPath;
 use crate::policy::WritePolicy;
 use crate::text_extractor::TextExtractor;
 
-const INDEX_FILE: &str = ".cortex/index.db";
-
 enum Job {
     Index(VaultPath),
     #[cfg(test)]
@@ -35,8 +33,9 @@ pub(crate) struct AttachmentIndexer {
 }
 
 impl AttachmentIndexer {
-    pub fn start(root: &Path, extractor: TextExtractor) -> Result<Self> {
-        let db = IndexDb::open(&root.join(INDEX_FILE))?;
+    // Indexes the attachments under `root` into the index file `index`.
+    pub fn start(root: &Path, index: &Path, extractor: TextExtractor) -> Result<Self> {
+        let db = IndexDb::open(index)?;
         let (jobs, queue) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let worker = Worker {

@@ -8,6 +8,7 @@ mod envelope;
 mod error;
 mod extract;
 mod folder;
+mod format;
 mod hash;
 mod index_db;
 mod indexer;

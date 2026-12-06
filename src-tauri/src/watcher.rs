@@ -69,14 +69,17 @@ fn rescan(app: &AppHandle, root: &Path) {
     }
 }
 
-// The notes changed outside the app, also taken into their history; failing that, the
-// webview still hears of them. None once the vault at `root` is no longer the open one: a
-// stopped watcher may still report a last burst.
+// The notes changed outside the app, also taken into their history unless the vault is
+// read-only; failing that, the webview still hears of them. None once the vault at `root` is
+// no longer the open one: a stopped watcher may still report a last burst.
 fn rescan_vault(vault: &mut Vault, root: &Path) -> Result<Option<Vec<String>>, VaultError> {
     if vault.root() != root {
         return Ok(None);
     }
     let paths = vault.rescan()?;
+    if vault.is_read_only() {
+        return Ok(Some(paths));
+    }
     match vault.adopt_external(&paths, LOCAL_USER) {
         Ok(failed) => report_unadopted(&failed),
         Err(error) => eprintln!("Couldn't keep outside changes in history: {error}"),
@@ -107,7 +110,8 @@ mod tests {
     #[test]
     fn a_rescan_for_a_vault_no_longer_open_does_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let mut vault = Vault::open(dir.path()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(dir.path(), cache.path()).unwrap();
         std::fs::write(dir.path().join("a.md"), "# A\n").unwrap();
         let other = Path::new("/elsewhere");
         assert_eq!(rescan_vault(&mut vault, other).unwrap(), None);

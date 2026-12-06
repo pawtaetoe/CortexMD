@@ -11,7 +11,17 @@ import { pickCoverImage } from './coverImage.js'
 // - `changeRef`: receives the Change cover button.
 // - `onChoose(file)`: a picked image, null while the note can't take one yet.
 // - `onRemove()`: the cover is removed, at the click; `onGone()`: the banner has folded away.
-export function PageCover({ cover, busy, appear, changeRef, onChoose, onRemove, onGone }) {
+// - `readOnly`: the image alone, without Change and Remove.
+export function PageCover({
+  cover,
+  busy,
+  appear,
+  changeRef,
+  onChoose,
+  onRemove,
+  onGone,
+  readOnly = false,
+}) {
   const [leaving, setLeaving] = useState(false)
   const banner = useRef(null)
   const idle = !busy && !leaving && onChoose !== null
@@ -38,24 +48,26 @@ export function PageCover({ cover, busy, appear, changeRef, onChoose, onRemove, 
     >
       {/* Keyed, so a new cover starts from its own loading state. */}
       <CoverImage key={cover} cover={cover} />
-      <div
-        className={`absolute right-4 bottom-3 flex gap-1.5 transition-opacity duration-[120ms] group-focus-within/cover:opacity-100 group-hover/cover:opacity-100 ${
-          busy ? 'opacity-100' : 'opacity-0'
-        }`}
-      >
-        <button
-          ref={changeRef}
-          type="button"
-          disabled={!idle}
-          onClick={() => pickCoverImage(onChoose)}
-          className={coverButton}
+      {!readOnly && (
+        <div
+          className={`absolute right-4 bottom-3 flex gap-1.5 transition-opacity duration-[120ms] group-focus-within/cover:opacity-100 group-hover/cover:opacity-100 ${
+            busy ? 'opacity-100' : 'opacity-0'
+          }`}
         >
-          {busy ? 'Changing cover…' : 'Change cover'}
-        </button>
-        <button type="button" disabled={!idle} onClick={remove} className={coverButton}>
-          Remove cover
-        </button>
-      </div>
+          <button
+            ref={changeRef}
+            type="button"
+            disabled={!idle}
+            onClick={() => pickCoverImage(onChoose)}
+            className={coverButton}
+          >
+            {busy ? 'Changing cover…' : 'Change cover'}
+          </button>
+          <button type="button" disabled={!idle} onClick={remove} className={coverButton}>
+            Remove cover
+          </button>
+        </div>
+      )}
     </div>
   )
 }

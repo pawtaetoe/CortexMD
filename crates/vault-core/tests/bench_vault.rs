@@ -69,7 +69,8 @@ fn pages_nest_up_to_the_depth_limit() {
 fn every_note_indexes_and_links_resolve() {
     let dir = tempfile::tempdir().unwrap();
     let generated = generate(dir.path(), NOTES, SEED).unwrap();
-    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled, cache.path()).unwrap();
     assert_eq!(vault.notes().unwrap().len(), NOTES);
     for (path, inbound) in generated.paths.iter().zip(&generated.inbound) {
         let path = VaultPath::parse(path).unwrap();
@@ -82,7 +83,8 @@ fn every_note_indexes_and_links_resolve() {
 fn cjk_text_is_searchable() {
     let dir = tempfile::tempdir().unwrap();
     generate(dir.path(), NOTES, SEED).unwrap();
-    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled, cache.path()).unwrap();
     let found = CJK_PHRASES
         .iter()
         .filter(|phrase| !vault.search(phrase, 1).unwrap().is_empty())

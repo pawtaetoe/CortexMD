@@ -14,21 +14,37 @@ use vault_core::{
 };
 
 use crate::commands::{CommandError, CommandResult};
+use crate::vault_service::VaultGone;
 use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, vault_place};
 
-// The open vault: `root` to show and to key what the webview keeps per vault, and the
-// chosen folder that couldn't open at launch, if any.
+// The open vault: `root` to show and to key what the webview keeps per vault, the chosen
+// folder that couldn't open at launch, if any, and whether it is in a newer format, so
+// read-only (docs/05 §3).
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
     root: String,
     name: String,
     unavailable: Option<UnavailableInfo>,
+    read_only: bool,
 }
 
+// A folder that couldn't open: `reason` says why and what to do; `missing` if it isn't there,
+// so it can't be shown in the file manager.
 #[derive(Debug, Serialize)]
 pub struct UnavailableInfo {
+    root: String,
     name: String,
     reason: String,
+    missing: bool,
+}
+
+// What launch left open: a vault, or only the folder that couldn't open.
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum VaultState {
+    Open(VaultInfo),
+    Failed(UnavailableInfo),
 }
 
 // What the picked folder would be; `notes` counts its Markdown files, `more` if there are
@@ -63,20 +79,41 @@ fn shown(path: &Path) -> String {
     dunce::simplified(path).display().to_string()
 }
 
-fn info(state: &AppState, root: &Path) -> VaultInfo {
-    let unavailable = lock(&state.unavailable).clone();
-    VaultInfo {
-        root: shown(root),
-        name: folder_name(root),
-        unavailable: unavailable.map(|Unavailable { root, reason }| UnavailableInfo {
-            name: folder_name(&root),
-            reason,
-        }),
+fn unavailable_info(unavailable: &Unavailable) -> UnavailableInfo {
+    UnavailableInfo {
+        root: shown(&unavailable.root),
+        name: folder_name(&unavailable.root),
+        reason: unavailable.reason.clone(),
+        // Only when truly gone: a folder CortexMD can't read is still there to show.
+        missing: fs::metadata(&unavailable.root)
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound),
     }
 }
 
-async fn open_root(state: &AppState) -> CommandResult<PathBuf> {
-    Ok(state.vault.run(|vault| vault.root().to_path_buf()).await?)
+fn info(state: &AppState, (root, read_only): &OpenVault) -> VaultInfo {
+    VaultInfo {
+        root: shown(root),
+        name: folder_name(root),
+        unavailable: lock(&state.unavailable).as_ref().map(unavailable_info),
+        read_only: *read_only,
+    }
+}
+
+// The open vault's folder and whether it is read-only.
+type OpenVault = (PathBuf, bool);
+
+async fn open_vault(state: &AppState) -> CommandResult<Option<OpenVault>> {
+    Ok(state
+        .vault
+        .with_slot(|open| {
+            open.as_ref()
+                .map(|vault| (vault.root().to_path_buf(), vault.is_read_only()))
+        })
+        .await?)
+}
+
+async fn open_root(state: &AppState) -> CommandResult<Option<PathBuf>> {
+    Ok(open_vault(state).await?.map(|(root, _)| root))
 }
 
 fn home(app: &AppHandle) -> CommandResult<PathBuf> {
@@ -89,7 +126,7 @@ fn home(app: &AppHandle) -> CommandResult<PathBuf> {
 
 // Whether `picked` may be the vault: plain-text name, not a whole drive or home folder,
 // not inside or around another vault. Reads the folder, so it runs off the async workers.
-fn check_folder(picked: &Path, home: &Path, current: &Path) -> CommandResult<Checked> {
+fn check_folder(picked: &Path, home: &Path, current: Option<&Path>) -> CommandResult<Checked> {
     let root = fs::canonicalize(picked).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => VaultError::NotFound(picked.display().to_string()).into(),
         _ => CommandError::from(VaultError::from(error)),
@@ -100,7 +137,7 @@ fn check_folder(picked: &Path, home: &Path, current: &Path) -> CommandResult<Che
             "Folder names must be plain text. Choose or rename another folder.",
         ));
     }
-    if root == current {
+    if Some(root.as_path()) == current {
         return Ok(Checked::Current);
     }
     if vault_place::too_broad(&root, home) {
@@ -113,14 +150,14 @@ fn check_folder(picked: &Path, home: &Path, current: &Path) -> CommandResult<Che
     Ok(Checked::Fits(root, kind))
 }
 
-// Asks for a folder, starting beside the open vault; None if the user cancels.
-async fn pick_folder(app: &AppHandle, current: &Path) -> Option<PathBuf> {
+// Asks for a folder, starting beside `near`; None if the user cancels.
+async fn pick_folder(app: &AppHandle, near: Option<&Path>) -> Option<PathBuf> {
     let (picked, choice) = oneshot::channel();
     let mut dialog = app
         .dialog()
         .file()
         .set_title("Choose a folder for your vault");
-    if let Some(beside) = current.parent() {
+    if let Some(beside) = near.and_then(Path::parent).filter(|dir| dir.is_dir()) {
         dialog = dialog.set_directory(beside);
     }
     if let Some(window) = app.get_webview_window("main") {
@@ -142,9 +179,14 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultInfo> {
-    let root = open_root(&state).await?;
-    Ok(info(&state, &root))
+pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState> {
+    if let Some(open) = open_vault(&state).await? {
+        return Ok(VaultState::Open(info(&state, &open)));
+    }
+    let unavailable = lock(&state.unavailable).clone();
+    Ok(VaultState::Failed(unavailable_info(
+        &unavailable.ok_or(VaultGone)?,
+    )))
 }
 
 // Shows the folder picker and checks the folder picked, keeping it for `open_chosen_vault`.
@@ -155,14 +197,15 @@ pub async fn choose_vault_folder(
     state: State<'_, AppState>,
 ) -> CommandResult<Option<FolderChoice>> {
     let current = open_root(&state).await?;
-    let Some(picked) = pick_folder(&app, &current).await else {
+    let failed = lock(&state.unavailable).clone().map(|failed| failed.root);
+    let Some(picked) = pick_folder(&app, current.as_deref().or(failed.as_deref())).await else {
         return Ok(None);
     };
     let home = home(&app)?;
-    let checked = blocking(move || check_folder(&picked, &home, &current)).await;
+    let checked = blocking(move || check_folder(&picked, &home, current.as_deref())).await;
     let (root, kind) = match checked {
         Ok(Checked::Current) => {
-            let root = open_root(&state).await?;
+            let root = open_root(&state).await?.ok_or(VaultGone)?;
             // Picked after a launch fallback, the open folder becomes the choice.
             if lock(&state.unavailable).take().is_some() {
                 remember(&app, &root);
@@ -200,25 +243,57 @@ pub async fn open_chosen_vault(
     switch_to(&app, &state, root).await
 }
 
-// Tries again to open the chosen folder that couldn't open at launch.
+// Tries again to open the folder that couldn't open at launch.
 #[tauri::command]
-pub async fn reopen_saved_vault(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> CommandResult<VaultInfo> {
-    let data_dir = data_dir(&app)?;
-    let saved = vault_place::saved_root(&data_dir)
-        .map_err(|error| CommandError::from(VaultError::from(error)))?;
-    let root =
-        saved.ok_or_else(|| CommandError::new("NOT_FOUND", "No vault folder was chosen."))?;
-    if let Some(reason) = vault_place::unusable(&root) {
-        let name = folder_name(&root);
-        return Err(CommandError::new(
-            "NOT_FOUND",
-            format!("Still couldn't open “{name}”: {reason}."),
-        ));
-    }
+pub async fn reopen_vault(app: AppHandle, state: State<'_, AppState>) -> CommandResult<VaultInfo> {
+    let unavailable = lock(&state.unavailable).clone();
+    let Unavailable { root, default, .. } = unavailable
+        .ok_or_else(|| CommandError::new("NOT_FOUND", "There's no folder to try again."))?;
+    let checked = root.clone();
+    blocking(move || ready_to_retry(&checked, default)).await?;
     switch_to(&app, &state, root).await
+}
+
+// Whether the folder that couldn't open at launch is worth trying again, in words for the
+// user if not. The default folder is made again, as at launch.
+fn ready_to_retry(root: &Path, default: bool) -> CommandResult<()> {
+    let reason = if default {
+        let Err(error) = fs::create_dir_all(root) else {
+            return Ok(());
+        };
+        eprintln!("Couldn't make the vault folder {}: {error}", root.display());
+        vault_place::open_failure(&VaultError::from(error))
+    } else {
+        let Some(reason) = vault_place::unusable(root) else {
+            return Ok(());
+        };
+        reason.to_owned()
+    };
+    let name = folder_name(root);
+    Err(CommandError::new(
+        "NOT_FOUND",
+        format!("Still couldn’t open “{name}”. {reason}"),
+    ))
+}
+
+// Shows the folder that couldn't open at launch in the system's file manager.
+#[tauri::command]
+pub async fn show_unavailable_folder(state: State<'_, AppState>) -> CommandResult<()> {
+    let root = lock(&state.unavailable).clone().map(|failed| failed.root);
+    let root = root.ok_or_else(|| CommandError::new("NOT_FOUND", "There's no folder to show."))?;
+    tauri_plugin_opener::reveal_item_in_dir(&root).map_err(|error| {
+        eprintln!(
+            "Couldn't show {} in the file manager: {error}",
+            root.display()
+        );
+        CommandError::new(
+            "IO",
+            format!(
+                "Couldn’t open the file manager. The folder is at {}.",
+                shown(&root),
+            ),
+        )
+    })
 }
 
 fn data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
@@ -229,9 +304,9 @@ fn data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
 
 // Opens the vault at `root`, which was `kind` when checked. A vault this made but couldn't
 // finish is removed again, so the folder is as it was.
-fn open_checked(root: &Path, kind: &FolderKind) -> CommandResult<Vault> {
+fn open_checked(root: &Path, kind: &FolderKind, index_cache: &Path) -> CommandResult<Vault> {
     let fresh = *kind != FolderKind::Vault;
-    Vault::open(root).map_err(|error| {
+    Vault::open(root, index_cache).map_err(|error| {
         // Its data folder was made, so the failure was reading the notes, not writing.
         let made = fresh && is_vault(root);
         if made && let Err(left) = remove_vault_data(root) {
@@ -244,19 +319,26 @@ fn open_checked(root: &Path, kind: &FolderKind) -> CommandResult<Vault> {
 // A vault that wouldn't open, in words for the user; `wrote` if writing in it worked.
 fn cannot_open(root: &Path, error: VaultError, wrote: bool) -> CommandError {
     let name = folder_name(root);
-    let VaultError::Io(io) = &error else {
-        return error.into();
+    let kind = match &error {
+        VaultError::Io(io) => Some(io.kind()),
+        _ => None,
     };
-    match io.kind() {
-        io::ErrorKind::PermissionDenied if wrote => CommandError::new(
+    match kind {
+        Some(io::ErrorKind::PermissionDenied) if wrote => CommandError::new(
             "NOT_READABLE",
             format!("CortexMD can't read some files in “{name}”. Check their permissions."),
         ),
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => CommandError::new(
-            "NOT_WRITABLE",
-            format!("CortexMD can't write to “{name}”. Choose a folder you can write to."),
-        ),
-        _ => error.into(),
+        Some(io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => {
+            CommandError::new(
+                "NOT_WRITABLE",
+                format!("CortexMD can't write to “{name}”. Choose a folder you can write to."),
+            )
+        }
+        _ => {
+            eprintln!("Couldn't open the vault at {}: {error}", root.display());
+            let reason = vault_place::open_failure(&error);
+            CommandError::new(error.code(), format!("Couldn’t open “{name}”. {reason}"))
+        }
     }
 }
 
@@ -269,29 +351,32 @@ async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandR
     };
     let current = open_root(state).await?;
     let home = home(app)?;
-    let opened = blocking(move || match check_folder(&root, &home, &current)? {
-        Checked::Current => Ok(None),
-        Checked::Fits(root, kind) => open_checked(&root, &kind).map(Some),
-    })
+    let index_cache = state.index_cache.clone();
+    let opened = blocking(
+        move || match check_folder(&root, &home, current.as_deref())? {
+            Checked::Current => Ok(None),
+            Checked::Fits(root, kind) => open_checked(&root, &kind, &index_cache).map(Some),
+        },
+    )
     .await?;
     let Some(vault) = opened else {
-        let root = open_root(state).await?;
-        return Ok(info(state, &root));
+        let open = open_vault(state).await?.ok_or(VaultGone)?;
+        return Ok(info(state, &open));
     };
-    let root = vault.root().to_path_buf();
+    let open = (vault.root().to_path_buf(), vault.is_read_only());
     // Dropping only signals the watcher's thread; `rescan` skips a vault no longer open.
     drop(lock(&state.watcher).take());
     let old = state
         .vault
-        .run(move |open| std::mem::replace(open, vault))
+        .with_slot(move |slot| slot.replace(vault))
         .await?;
     *lock(&state.unavailable) = None;
-    attach(app, &root);
-    remember(app, &root);
+    attach(app, &open.0);
+    remember(app, &open.0);
     // Closing joins the old vault's attachment worker, which may be mid-extraction; that
     // waits on a blocking thread, not on the vault thread or the switch.
     tauri::async_runtime::spawn_blocking(move || drop(old));
-    Ok(info(state, &root))
+    Ok(info(state, &open))
 }
 
 // Remembers `root` for the next launch; the default is kept as no choice, so it follows
@@ -328,13 +413,19 @@ mod tests {
         let current = home.join("CortexMD");
         fs::create_dir_all(current.join(".cortex")).unwrap();
 
+        let open = Some(current.as_path());
         assert!(matches!(
-            check_folder(&current, &home, &current),
+            check_folder(&current, &home, open),
             Ok(Checked::Current)
         ));
-        let broad = check_folder(&home, &home, &current).err().unwrap();
+        // With no vault open, the same folder is one to open.
+        assert!(matches!(
+            check_folder(&current, &home, None),
+            Ok(Checked::Fits(_, FolderKind::Vault))
+        ));
+        let broad = check_folder(&home, &home, open).err().unwrap();
         assert_eq!(broad.code(), "TOO_BROAD");
-        let inside = check_folder(&current.join(".cortex"), &home, &current)
+        let inside = check_folder(&current.join(".cortex"), &home, open)
             .err()
             .unwrap();
         assert_eq!(inside.code(), "IN_APP_FOLDER");
@@ -342,7 +433,7 @@ mod tests {
         let notes = home.join("Notes");
         fs::create_dir(&notes).unwrap();
         fs::write(notes.join("a.md"), "").unwrap();
-        let fits = check_folder(&notes, &home, &current).ok().unwrap();
+        let fits = check_folder(&notes, &home, open).ok().unwrap();
         assert!(matches!(
             fits,
             Checked::Fits(
@@ -353,5 +444,26 @@ mod tests {
                 }
             )
         ));
+    }
+
+    #[test]
+    fn a_retry_says_why_in_plain_words() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the default folder goes.
+        let taken = dir.path().join("CortexMD");
+        fs::write(&taken, "").unwrap();
+        let refused = ready_to_retry(&taken, true).err().unwrap();
+        assert_eq!(
+            refused.message(),
+            "Still couldn’t open “CortexMD”. That's a file, not a folder. Choose a folder instead.",
+        );
+        let gone = ready_to_retry(&dir.path().join("Gone"), false)
+            .err()
+            .unwrap();
+        assert!(gone.message().contains("The folder is missing."));
+        // The default folder is made again.
+        let made = dir.path().join("Made");
+        ready_to_retry(&made, true).unwrap();
+        assert!(made.is_dir());
     }
 }

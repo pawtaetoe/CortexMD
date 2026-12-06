@@ -8,6 +8,8 @@ use crate::error::{Result, VaultError};
 
 // Where a vault keeps its index, history and journal.
 pub(crate) const CORTEX_DIR: &str = ".cortex";
+// The search and link index inside it.
+pub(crate) const INDEX_FILE: &str = "index.db";
 // Entries looked at before a folder's note count gives up as "more".
 const MAX_ENTRIES: usize = 10_000;
 

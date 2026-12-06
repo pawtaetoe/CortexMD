@@ -10,6 +10,7 @@ import { FOLDS_CHANGED, HeadingFolds } from '../editor/extensions/headingFolds.j
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
+import { ReadOnlyDocument } from '../editor/extensions/readOnlyDocument.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
@@ -88,6 +89,7 @@ const UNSAVED_BEFORE_RESTORE = {
 //   they change. `foldsRef` receives `flush()`, passing on a pending change at once, so a
 //   page move or Bin takes it along.
 // - `root`: the open vault's folder, for the Linked from list.
+// - `readOnly`: the vault is in a newer format, so the note can be read but not edited.
 export function NoteEditor({
   path,
   title,
@@ -109,6 +111,7 @@ export function NoteEditor({
   onFoldsChange,
   foldsRef,
   root,
+  readOnly = false,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -158,8 +161,10 @@ export function NoteEditor({
         icons,
         onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
       }),
+      ...(readOnly ? [ReadOnlyDocument] : []),
     ],
     content: codec.parse(initialNote.body),
+    editable: !readOnly,
     autofocus: focus === 'body' ? 'start' : false,
     editorProps: {
       attributes: { class: 'note-content', 'aria-label': `${title}, note body` },
@@ -369,6 +374,7 @@ export function NoteEditor({
     refocus(() => addCoverButton.current?.focus())
   }
   const cover = properties?.cover
+  const coverChooser = saver && !readOnly ? chooseCover : null
   // As typed, before the save reaches the notes list.
   const shownTitle =
     typeof properties?.title === 'string' && properties.title.trim() ? properties.title : title
@@ -401,9 +407,10 @@ export function NoteEditor({
           busy={coverBusy}
           appear={coverAdded}
           changeRef={changeCoverButton}
-          onChoose={saver ? chooseCover : null}
+          onChoose={coverChooser}
           onRemove={removeCover}
           onGone={coverGone}
+          readOnly={readOnly}
         />
       )}
       {/* Fills the pane below the note: a press on it or the article's own space, under
@@ -430,24 +437,30 @@ export function NoteEditor({
             titleRef={titleInput}
             onChange={changeProperty}
             onSubmitTitle={() => editor?.commands.focus('start')}
-            onAddCover={saver ? chooseCover : null}
+            onAddCover={coverChooser}
             coverBusy={coverBusy}
             addCoverRef={addCoverButton}
+            readOnly={readOnly}
           />
           {(status.kind === 'conflict' || status.kind === 'deleted') && (
             <CopyNotice status={status} onOpen={onOpen} />
           )}
-          <BlockHandle
-            editor={editor}
-            codec={codec}
-            transfer={saver ? transfer : null}
-            notePath={path}
-            onError={(error) => setStatus({ kind: 'actionFailed', error })}
-          >
-            <TableControls editor={editor}>
-              <EditorContent editor={editor} />
-            </TableControls>
-          </BlockHandle>
+          {/* Read-only, the block handle and table controls, which edit, stay away. */}
+          {readOnly ? (
+            <EditorContent editor={editor} />
+          ) : (
+            <BlockHandle
+              editor={editor}
+              codec={codec}
+              transfer={saver ? transfer : null}
+              notePath={path}
+              onError={(error) => setStatus({ kind: 'actionFailed', error })}
+            >
+              <TableControls editor={editor}>
+                <EditorContent editor={editor} />
+              </TableControls>
+            </BlockHandle>
+          )}
           <LinkedFrom
             root={root}
             path={path}

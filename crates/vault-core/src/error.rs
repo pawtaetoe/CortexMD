@@ -32,6 +32,14 @@ pub enum VaultError {
     InsideVault(String),
     #[error("That folder holds the vault “{0}”. Choose that folder, or one beside it.")]
     HoldsVault(String),
+    #[error(
+        "This vault was made by a newer version of CortexMD, so it's open read-only. Update CortexMD to make changes."
+    )]
+    ReadOnly,
+    #[error(
+        "CortexMD can't read this vault's format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again."
+    )]
+    FormatUnreadable,
     #[error("storage error: {0}")]
     Io(#[from] io::Error),
     #[error("state database error: {0}")]
@@ -52,6 +60,8 @@ impl VaultError {
             Self::InAppFolder => "IN_APP_FOLDER",
             Self::InsideVault(_) => "IN_VAULT",
             Self::HoldsVault(_) => "HOLDS_VAULT",
+            Self::ReadOnly => "READ_ONLY",
+            Self::FormatUnreadable => "FORMAT_UNREADABLE",
             Self::Io(_) | Self::Db(_) => "INTERNAL",
         }
     }

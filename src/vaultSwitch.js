@@ -4,7 +4,7 @@
 // shows first, so the switch shows as one change.
 // - `steps`: `{ flushOpen, open, listNotes, readNote, noteToReopen }`. `flushOpen()`
 //   resolves once the open note is saved, rejecting if it can't be; `open()` opens the
-//   vault and resolves to its info (vault.js `openChosenVault` or `reopenSavedVault`).
+//   vault and resolves to its info (vault.js `openChosenVault` or `reopenVault`).
 // Resolves to `{ info, items, last }`, `last` being `{ entry, note }` for the note to reopen
 // or null, and `items` null if the new vault couldn't be listed. Rejects only before the
 // vault opens: once it has, the switch has happened.

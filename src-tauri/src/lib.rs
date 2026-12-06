@@ -4,7 +4,6 @@ mod vault_place;
 mod vault_service;
 mod watcher;
 
-use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,17 +33,22 @@ pub struct AppState {
     watcher: Mutex<Option<VaultWatcher>>,
     // The folder picked in the vault panel, waiting to be opened; the webview never names one.
     chosen: Mutex<Option<PathBuf>>,
-    // The chosen folder that couldn't open at launch, until another vault opens.
+    // The folder that couldn't open at launch, until another vault opens. With no vault
+    // open, the window shows why (docs/03 §5).
     unavailable: Mutex<Option<Unavailable>>,
     // Held while a switch runs, so two never overlap.
     switching: tokio::sync::Mutex<()>,
+    // Where a read-only vault keeps its index, in the app's cache folder.
+    index_cache: PathBuf,
 }
 
-// Why the chosen vault folder couldn't open at launch.
+// Why a vault folder couldn't open at launch.
+// - `default`: it is `<home>/CortexMD`, which Try again may make if it's missing.
 #[derive(Clone, Debug)]
 pub struct Unavailable {
     root: PathBuf,
     reason: String,
+    default: bool,
 }
 
 // A lock nothing can leave half-changed, so a panic elsewhere doesn't poison it for good.
@@ -53,28 +57,56 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 // The default desktop vault, `<home>/CortexMD` (docs/03 §5), made if missing.
-fn open_vault(root: &Path) -> Result<Vault, Box<dyn Error>> {
+fn open_vault(root: &Path, index_cache: &Path) -> Result<Vault, VaultError> {
     fs::create_dir_all(root)?;
-    Ok(Vault::open(root)?)
+    Vault::open(root, index_cache)
 }
 
-// The vault to open at launch: the chosen folder if it still is one, else the default with
-// the reason. A folder that is gone is never made again.
+// Why the vault at `root` didn't open, for the user; the full error goes to the log.
+fn failed(root: PathBuf, error: &VaultError, default: bool) -> Unavailable {
+    eprintln!("Couldn't open the vault at {}: {error}", root.display());
+    let reason = vault_place::open_failure(error);
+    Unavailable {
+        root,
+        reason,
+        default,
+    }
+}
+
+// The vault to open at launch, and the folder that couldn't open, if any: the chosen folder
+// if it still is a vault, else the default with the reason. A folder that is gone is never
+// made again. If neither opens, no vault is open and the window says why.
 fn open_at_launch(
     saved: Option<PathBuf>,
     default: &Path,
-) -> Result<(Vault, Option<Unavailable>), Box<dyn Error>> {
-    let Some(root) = saved else {
-        return Ok((open_vault(default)?, None));
-    };
-    let reason = match vault_place::unusable(&root) {
-        Some(reason) => reason.to_owned(),
-        None => match Vault::open(&root) {
-            Ok(vault) => return Ok((vault, None)),
-            Err(error) => error.to_string(),
+    index_cache: &Path,
+) -> (Option<Vault>, Option<Unavailable>) {
+    let unavailable = match saved {
+        None => match open_vault(default, index_cache) {
+            Ok(vault) => return (Some(vault), None),
+            Err(error) => failed(default.to_path_buf(), &error, true),
         },
+        Some(root) => {
+            let unavailable = match vault_place::unusable(&root) {
+                Some(reason) => Unavailable {
+                    root,
+                    reason: reason.to_owned(),
+                    default: false,
+                },
+                None => match Vault::open(&root, index_cache) {
+                    Ok(vault) => return (Some(vault), None),
+                    Err(error) => failed(root, &error, false),
+                },
+            };
+            match open_vault(default, index_cache) {
+                Ok(vault) => return (Some(vault), Some(unavailable)),
+                // The chosen folder is the one to show and try again.
+                Err(error) => eprintln!("The default vault didn't open either: {error}"),
+            }
+            unavailable
+        }
     };
-    Ok((open_vault(default)?, Some(Unavailable { root, reason })))
+    (None, Some(unavailable))
 }
 
 // A random id made on first launch and kept in the app's data folder.
@@ -172,8 +204,9 @@ pub fn run() {
                 None
             });
             let default = paths.home_dir()?.join(VAULT_FOLDER);
-            let (vault, unavailable) = open_at_launch(saved, &default)?;
-            let root = vault.root().to_path_buf();
+            let index_cache = paths.app_cache_dir()?.join("read-only-indexes");
+            let (vault, unavailable) = open_at_launch(saved, &default, &index_cache);
+            let root = vault.as_ref().map(|vault| vault.root().to_path_buf());
             app.manage(AppState {
                 vault: VaultService::start(vault)?,
                 device_id: device_id(&data_dir)?,
@@ -181,8 +214,11 @@ pub fn run() {
                 chosen: Mutex::new(None),
                 unavailable: Mutex::new(unavailable),
                 switching: tokio::sync::Mutex::new(()),
+                index_cache,
             });
-            attach(app.handle(), &root);
+            if let Some(root) = root {
+                attach(app.handle(), &root);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -214,7 +250,8 @@ pub fn run() {
             vault_commands::vault_info,
             vault_commands::choose_vault_folder,
             vault_commands::open_chosen_vault,
-            vault_commands::reopen_saved_vault,
+            vault_commands::reopen_vault,
+            vault_commands::show_unavailable_folder,
         ])
         .run(tauri::generate_context!())
         .expect("CortexMD failed to start");
@@ -230,24 +267,50 @@ mod tests {
         let default = dir.path().join("CortexMD");
         let chosen = dir.path().join("Notes");
         fs::create_dir_all(chosen.join(".cortex")).unwrap();
+        let cache = dir.path().join("cache");
 
-        let (vault, unavailable) = open_at_launch(Some(chosen.clone()), &default).unwrap();
-        assert_eq!(vault.root(), fs::canonicalize(&chosen).unwrap());
+        let (vault, unavailable) = open_at_launch(Some(chosen.clone()), &default, &cache);
+        assert_eq!(vault.unwrap().root(), fs::canonicalize(&chosen).unwrap());
         assert!(unavailable.is_none());
         assert!(!default.exists());
-        drop(vault);
 
         let gone = dir.path().join("Unplugged");
-        let (vault, unavailable) = open_at_launch(Some(gone.clone()), &default).unwrap();
-        assert_eq!(vault.root(), fs::canonicalize(&default).unwrap());
-        assert_eq!(unavailable.unwrap().root, gone);
+        let (vault, unavailable) = open_at_launch(Some(gone.clone()), &default, &cache);
+        assert_eq!(vault.unwrap().root(), fs::canonicalize(&default).unwrap());
+        let unavailable = unavailable.unwrap();
+        assert_eq!(unavailable.root, gone);
+        assert!(!unavailable.default);
         assert!(!gone.exists());
+    }
+
+    #[test]
+    fn launch_opens_no_vault_when_neither_folder_can_be_one() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the default folder would go can't become a vault.
+        let default = dir.path().join("CortexMD");
+        fs::write(&default, "").unwrap();
+        let cache = dir.path().join("cache");
+
+        let (vault, unavailable) = open_at_launch(None, &default, &cache);
+        assert!(vault.is_none());
+        let unavailable = unavailable.unwrap();
+        assert_eq!(unavailable.root, default);
+        assert!(unavailable.default);
+        assert!(unavailable.reason.contains("not a folder"));
+
+        let gone = dir.path().join("Unplugged");
+        let (vault, unavailable) = open_at_launch(Some(gone.clone()), &default, &cache);
+        assert!(vault.is_none());
+        let unavailable = unavailable.unwrap();
+        assert_eq!(unavailable.root, gone);
+        assert!(!unavailable.default);
     }
 
     #[test]
     fn the_launch_pass_stops_once_another_vault_is_open() {
         let dir = tempfile::tempdir().unwrap();
-        let mut vault = Vault::open(dir.path()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(dir.path(), cache.path()).unwrap();
         fs::write(dir.path().join("a.md"), "# A\n").unwrap();
         let chunk = ["a.md".to_owned()];
         assert!(adopt_chunk(&mut vault, Path::new("/elsewhere"), &chunk).is_none());

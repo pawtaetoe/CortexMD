@@ -93,6 +93,7 @@ function isScalar(value) {
 // `onAddCover(file)` stores a picked image as the cover; `coverBusy` while it does.
 // `addCoverRef` receives the Add cover button.
 // `shown`: keys of OPTIONAL_PROPERTIES to show.
+// `readOnly`: values show as text, with nothing to add, remove or change.
 export function PropertyBar({
   properties,
   shown = [],
@@ -103,6 +104,7 @@ export function PropertyBar({
   onAddCover,
   coverBusy,
   addCoverRef,
+  readOnly = false,
 }) {
   if (properties === null) {
     return (
@@ -121,30 +123,34 @@ export function PropertyBar({
   }
   const title = typeof properties.title === 'string' ? properties.title : ''
   const noteType = scalarText(properties.type)
+  const icon = typeof properties.icon === 'string' ? properties.icon.trim() : ''
   return (
     <div className="group/header mb-6 space-y-3">
-      <div className="flex items-end gap-1">
-        <PageIcon
-          icon={typeof properties.icon === 'string' ? properties.icon.trim() : ''}
-          onChange={(icon) => onChange('icon', icon)}
-        />
-        {properties.cover == null && (
-          <button
-            ref={addCoverRef}
-            type="button"
-            disabled={coverBusy || !onAddCover}
-            aria-busy={coverBusy}
-            onClick={() => pickCoverImage(onAddCover)}
-            className={quietHeaderButton}
-          >
-            <span aria-hidden="true">▭ </span>
-            {coverBusy ? 'Adding cover…' : 'Add cover'}
-          </button>
-        )}
-      </div>
+      {readOnly ? (
+        icon && <span className="-ml-1 block px-1 text-5xl leading-tight">{icon}</span>
+      ) : (
+        <div className="flex items-end gap-1">
+          <PageIcon icon={icon} onChange={(next) => onChange('icon', next)} />
+          {properties.cover == null && (
+            <button
+              ref={addCoverRef}
+              type="button"
+              disabled={coverBusy || !onAddCover}
+              aria-busy={coverBusy}
+              onClick={() => pickCoverImage(onAddCover)}
+              className={quietHeaderButton}
+            >
+              <span aria-hidden="true">▭ </span>
+              {coverBusy ? 'Adding cover…' : 'Add cover'}
+            </button>
+          )}
+        </div>
+      )}
+      {/* Read-only, still selectable for copying. */}
       <input
         ref={titleRef}
-        value={title}
+        readOnly={readOnly}
+        value={readOnly ? title || fallbackTitle : title}
         onChange={(event) => onChange('title', event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !isComposing(event)) {
@@ -173,16 +179,26 @@ export function PropertyBar({
                 options={STATUSES}
                 renderValue={(option) => <StatusChip option={option} />}
                 onChange={(value) => onChange('status', value || null)}
+                readOnly={readOnly}
               />
             </Row>
           )}
           {shown.includes('tags') && (
-            <Row icon="tags" label="Tags" id="property-tags" htmlFor="property-tags-input">
-              <TagEditor
-                id="property-tags-input"
-                tags={tagsOf(properties)}
-                onChange={(tags) => onChange('tags', tags.length ? tags : null)}
-              />
+            <Row
+              icon="tags"
+              label="Tags"
+              id="property-tags"
+              htmlFor={readOnly ? undefined : 'property-tags-input'}
+            >
+              {readOnly ? (
+                <TagList tags={tagsOf(properties)} />
+              ) : (
+                <TagEditor
+                  id="property-tags-input"
+                  tags={tagsOf(properties)}
+                  onChange={(tags) => onChange('tags', tags.length ? tags : null)}
+                />
+              )}
             </Row>
           )}
           {shown.includes('write_policy') && (
@@ -195,6 +211,7 @@ export function PropertyBar({
                   <span className="text-stone-800 dark:text-stone-200">{option.label}</span>
                 )}
                 onChange={(value) => onChange('write_policy', value || null)}
+                readOnly={readOnly}
               />
             </Row>
           )}
@@ -316,6 +333,26 @@ function PropertyIcon({ name }) {
   )
 }
 
+const tagChip =
+  'inline-flex items-center rounded-md bg-stone-200/70 py-px pl-1.5 text-[0.8125rem] text-stone-700 dark:bg-stone-700/60 dark:text-stone-200'
+
+// The tags as plain chips, for a read-only note.
+function TagList({ tags }) {
+  return (
+    <div className="flex min-h-7 flex-wrap items-center gap-1 px-2 py-1">
+      {tags.length ? (
+        tags.map((tag, index) => (
+          <span key={`${index}:${tag}`} className={`${tagChip} pr-1.5`}>
+            {tag}
+          </span>
+        ))
+      ) : (
+        <span className="text-stone-400 dark:text-stone-500">Empty</span>
+      )}
+    </div>
+  )
+}
+
 // Chips with remove buttons; Enter or a comma adds the typed tag.
 function TagEditor({ id, tags, onChange }) {
   const [draft, setDraft] = useState('')
@@ -337,10 +374,7 @@ function TagEditor({ id, tags, onChange }) {
       className="flex min-h-7 cursor-text flex-wrap items-center gap-1 rounded-md px-2 py-1 transition-colors duration-[120ms] focus-within:bg-stone-100 hover:bg-stone-100 dark:focus-within:bg-stone-800 dark:hover:bg-stone-800"
     >
       {tags.map((tag, index) => (
-        <span
-          key={`${index}:${tag}`}
-          className="inline-flex items-center rounded-md bg-stone-200/70 py-px pr-0.5 pl-1.5 text-[0.8125rem] text-stone-700 dark:bg-stone-700/60 dark:text-stone-200"
-        >
+        <span key={`${index}:${tag}`} className={`${tagChip} pr-0.5`}>
           {tag}
           <button
             type="button"

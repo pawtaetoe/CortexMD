@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
-import { listNotes, movePage } from '../vault.js'
+import { listNotes, movePage, saveNote } from '../vault.js'
 
 vi.mock('../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -119,5 +119,69 @@ describe('App, page stores across moves and the Bin', () => {
     expect(container.querySelector('.note-content')).toBeNull()
     await act(() => vi.advanceTimersByTimeAsync(1000))
     expect(stored('folds')).toEqual({})
+  })
+})
+
+describe('App, a vault made by a newer CortexMD', () => {
+  async function openIn(vault, body = 'Text\n', properties = { title: 'A' }) {
+    const note = { body, properties, rev: 'r1' }
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note } }
+    await act(async () => root.render(<App vault={vault} initial={initial} />))
+  }
+
+  const buttonNamed = (label) =>
+    [...container.querySelectorAll('button')].find((button) =>
+      [button.textContent, button.getAttribute('aria-label')].includes(label),
+    )
+
+  it('shows the note read-only with a banner that says to update', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true })
+    const banner = [...container.querySelectorAll('[role="status"]')].find((status) =>
+      status.textContent.startsWith('Read-only.'),
+    )
+    expect(banner.textContent).toContain('Update CortexMD to edit them.')
+    // Outside the scroller, so the note keeps the pane's full height.
+    expect(banner.closest('main')).toBeNull()
+    expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('false')
+    expect(container.querySelector('.note-title').readOnly).toBe(true)
+  })
+
+  it('offers nothing in a read-only note that would change it', async () => {
+    const body = '> [!TIP] Remember\n> Text\n\n| A | B |\n| - | - |\n| 1 | 2 |\n'
+    const properties = { title: 'A', tags: ['plan'], status: 'active', cover: 'c.png' }
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true }, body, properties)
+    // No block handle or table controls, whose menus edit the note.
+    expect(container.querySelector('[data-block-handle]')).toBeNull()
+    expect(container.querySelector('.callout-title').readOnly).toBe(true)
+    expect(container.querySelector('.callout-kind').disabled).toBe(true)
+    for (const label of ['Add icon', 'Remove tag plan', 'Change cover', 'Remove cover']) {
+      expect(buttonNamed(label)).toBeUndefined()
+    }
+    expect(container.querySelector('#property-tags-input')).toBeNull()
+    expect(container.querySelector('button[aria-labelledby="property-status"]')).toBeNull()
+    expect(container.textContent).toContain('Active')
+    expect(container.textContent).toContain('plan')
+  })
+
+  it('drops any change to a read-only note, so nothing waits to save', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true }, '> [!TIP] Remember\n> Text\n')
+    const { editor } = container.querySelector('.note-content')
+    const before = editor.getJSON()
+    act(() => editor.view.dispatch(editor.state.tr.insertText('Typed ', 2)))
+    // Input forced past the read-only field.
+    const callout = container.querySelector('.callout-title')
+    callout.value = 'Changed'
+    act(() => callout.dispatchEvent(new Event('input')))
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(editor.getJSON()).toEqual(before)
+    expect(saveNote).not.toHaveBeenCalled()
+  })
+
+  it('leaves a current vault editable, without the banner', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: false })
+    expect(container.textContent).not.toContain('Read-only.')
+    expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('true')
+    expect(container.querySelector('.note-title').readOnly).toBe(false)
+    expect(container.querySelector('[data-block-handle]')).not.toBeNull()
   })
 })

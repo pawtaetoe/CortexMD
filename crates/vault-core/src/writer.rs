@@ -17,6 +17,7 @@ use crate::path::{VaultPath, fold};
 use crate::state_db::{Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, StateDb};
 
 use crate::folder::CORTEX_DIR;
+use crate::format::{is_newer, record_format};
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
@@ -51,8 +52,12 @@ pub struct VaultWriter {
 }
 
 impl VaultWriter {
+    // Refuses a vault in a newer format with ReadOnly: its files and state stay as they are.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(root)?;
+        if is_newer(&root)? {
+            return Err(VaultError::ReadOnly);
+        }
         let cortex = root.join(CORTEX_DIR);
         let history_dir = cortex.join("history");
         fs::create_dir_all(&history_dir)?;
@@ -72,27 +77,19 @@ impl VaultWriter {
         };
         {
             let _guard = writer.lock.write()?;
+            record_format(&writer.store.root)?;
             writer.store.recover()?;
             writer.store.prune_history()?;
         }
         Ok(writer)
     }
 
-    // Lock-free: files are only ever replaced atomically.
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
-        let target = resolve(&self.store.root, path)?;
-        let bytes = read_existing(&target)?.ok_or_else(|| not_found(path))?;
-        let hash = RevHash::of(&bytes);
-        Ok((bytes, hash))
+        read_file(&self.store.root, path)
     }
 
-    // Whether a create at `path` would pass: nothing there, nor a name differing only in case.
     pub fn is_free(&self, path: &VaultPath) -> Result<bool> {
-        match reject_case_conflict(&self.store.root, path) {
-            Err(VaultError::AlreadyExists(_)) => Ok(false),
-            Err(error) => Err(error),
-            Ok(()) => Ok(read_existing(&resolve(&self.store.root, path)?)?.is_none()),
-        }
+        is_free(&self.store.root, path)
     }
 
     pub fn write(
@@ -548,6 +545,23 @@ impl Store {
     }
 }
 
+// A vault file and its hash. Lock-free: files are only ever replaced atomically.
+pub(crate) fn read_file(root: &Path, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
+    let target = resolve(root, path)?;
+    let bytes = read_existing(&target)?.ok_or_else(|| not_found(path))?;
+    let hash = RevHash::of(&bytes);
+    Ok((bytes, hash))
+}
+
+// Whether a create at `path` would pass: nothing there, nor a name differing only in case.
+pub(crate) fn is_free(root: &Path, path: &VaultPath) -> Result<bool> {
+    match reject_case_conflict(root, path) {
+        Err(VaultError::AlreadyExists(_)) => Ok(false),
+        Err(error) => Err(error),
+        Ok(()) => Ok(read_existing(&resolve(root, path)?)?.is_none()),
+    }
+}
+
 // Joins under the root, refusing any symlink on the way (docs/03 §2).
 fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf> {
     let mut current = root.to_path_buf();
@@ -919,6 +933,22 @@ mod tests {
         let changes = vec![create("a.md", b"1\n"), create("A.md", b"2\n")];
         let result = writer.commit(changes, &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+    }
+
+    #[test]
+    fn a_newer_vault_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(CORTEX_DIR)).unwrap();
+        fs::write(dir.path().join(".cortex/vault.json"), "{ \"format\": 2 }").unwrap();
+        assert!(matches!(
+            VaultWriter::open(dir.path()),
+            Err(VaultError::ReadOnly)
+        ));
+        let made: Vec<_> = fs::read_dir(dir.path().join(CORTEX_DIR))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(made, ["vault.json"]);
     }
 
     // Crash after the journal commit, before any step: reopening finishes the op.

@@ -35,8 +35,8 @@ impl From<VaultError> for CommandError {
 impl From<VaultGone> for CommandError {
     fn from(_: VaultGone) -> Self {
         Self {
-            code: "INTERNAL",
-            message: "The vault is closed. Restart CortexMD.".to_owned(),
+            code: "NO_VAULT",
+            message: "No vault is open. Choose a vault folder, or restart CortexMD.".to_owned(),
         }
     }
 }

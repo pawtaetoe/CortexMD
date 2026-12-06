@@ -85,7 +85,8 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `pageRef`: receives `{ missing(), add(key) }`: the optional properties the page doesn't
 //   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
 // - `folds`: keys of the headings folded when the note opens; `onFoldsChange(keys)` after
-//   they change.
+//   they change. `foldsRef` receives `flush()`, passing on a pending change at once, so a
+//   page move or Bin takes it along.
 // - `root`: the open vault's folder, for the Linked from list.
 export function NoteEditor({
   path,
@@ -106,6 +107,7 @@ export function NoteEditor({
   pageRef,
   folds = [],
   onFoldsChange,
+  foldsRef,
   root,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
@@ -184,11 +186,13 @@ export function NoteEditor({
       timer = setTimeout(flush, FOLDS_DELAY_MS)
     }
     editor.on(FOLDS_CHANGED, changed)
+    if (foldsRef) foldsRef.current = flush
     return () => {
       editor.off(FOLDS_CHANGED, changed)
+      if (foldsRef?.current === flush) foldsRef.current = null
       flush()
     }
-  }, [editor, onFoldsChange])
+  }, [editor, onFoldsChange, foldsRef])
 
   // Renamed, created or deleted pages, and new icons, update the links that show them.
   useEffect(() => {

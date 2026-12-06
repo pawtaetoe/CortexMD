@@ -156,6 +156,8 @@ export function App({ vault, initial, onSwitched }) {
     (keys) => setFolds((current) => foldsWith(current, openedPath, keys)),
     [openedPath, setFolds],
   )
+  // The open note's `flush()` for fold changes still waiting, so a move or Bin takes them.
+  const foldsRef = useRef(null)
   // In-app moves under way: their pins, fonts, folds and recents follow them only once each
   // is done.
   const movesUnderWay = useRef(0)
@@ -317,7 +319,8 @@ export function App({ vault, initial, onSwitched }) {
         // Every page store follows at once, in the same update as the new list and the open
         // page's new path, even if listing failed: a pinned row never drops out for a frame,
         // the font never falls back to the default, and the page reopens with its folds and
-        // Linked from list.
+        // Linked from list. Fold changes still waiting go along first.
+        foldsRef.current?.()
         afterMoves(moves)
         linkedFromAfterMoves(moves)
         if (reopened && openPath.current === now) {
@@ -363,7 +366,8 @@ export function App({ vault, initial, onSwitched }) {
     const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
     // Its pins, fonts, folds and recents go too, so none lands on a page later made at the
-    // same path.
+    // same path; fold changes still waiting go first.
+    foldsRef.current?.()
     forget(page)
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
@@ -743,6 +747,7 @@ export function App({ vault, initial, onSwitched }) {
                 outsideChanges={outsideChanges}
                 folds={folds[open.path]}
                 onFoldsChange={foldsChanged}
+                foldsRef={foldsRef}
                 root={root}
                 onPageMenu={(opener) => openPageMenu(open.path, opener)}
                 pageMenuOpen={Boolean(

@@ -47,6 +47,7 @@ type CommandResult<T> = Result<T, CommandError>;
 pub struct NoteEntry {
     path: String,
     title: String,
+    icon: Option<String>,
 }
 
 // A note split for the editor; joining the three parts gives the file back (docs/03 §3).
@@ -157,7 +158,11 @@ pub async fn list_notes(state: State<'_, AppState>) -> CommandResult<Vec<NoteEnt
     let notes = state.vault.run(|vault| vault.notes()).await??;
     Ok(notes
         .into_iter()
-        .map(|(path, title)| NoteEntry { path, title })
+        .map(|note| NoteEntry {
+            path: note.path,
+            title: note.title,
+            icon: note.icon,
+        })
         .collect())
 }
 
@@ -412,6 +417,7 @@ pub async fn create_note(state: State<'_, AppState>) -> CommandResult<NoteEntry>
     Ok(NoteEntry {
         path: path.as_str().to_owned(),
         title: NEW_PAGE_TITLE.to_owned(),
+        icon: None,
     })
 }
 
@@ -442,6 +448,7 @@ pub async fn create_sub_page(
     Ok(NoteEntry {
         path: path.as_str().to_owned(),
         title,
+        icon: None,
     })
 }
 

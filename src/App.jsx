@@ -68,6 +68,10 @@ export function App() {
     () => new Map(notes.items.map((item) => [item.path, item.title])),
     [notes.items],
   )
+  const icons = useMemo(
+    () => new Map(notes.items.filter((item) => item.icon).map((item) => [item.path, item.icon])),
+    [notes.items],
+  )
   const commands = useMemo(
     () => [...(noteIsOpen ? [HISTORY_COMMAND] : []), NEW_PAGE_COMMAND],
     [noteIsOpen],
@@ -148,6 +152,7 @@ export function App() {
               onTitleSaved={loadNotes}
               onNoteCreated={loadNotes}
               titles={titles}
+              icons={icons}
             />
           </div>
         ) : (

@@ -7,11 +7,15 @@ use crate::policy::WritePolicy;
 
 const EMBED_OPEN: &str = "![[";
 const EMBED_CLOSE: &str = "]]";
+// Room for the longest emoji sequences, such as family groups with skin tones.
+const MAX_ICON_CHARS: usize = 16;
 
 // Everything the index stores about one note, read from its text.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NoteFacts {
     pub title: String,
+    // The page icon, an emoji shown beside the title (docs/01 §2).
+    pub icon: Option<String>,
     pub note_type: Option<String>,
     pub status: Option<String>,
     pub author: Option<String>,
@@ -53,6 +57,7 @@ impl NoteFacts {
             title: field("title")
                 .or_else(|| first_heading(envelope.body))
                 .unwrap_or_else(|| file_stem(path)),
+            icon: field("icon").and_then(|icon| page_icon(&icon)),
             note_type: field("type"),
             status: field("status"),
             author: field("author"),
@@ -71,6 +76,14 @@ impl NoteFacts {
                 .collect(),
         }
     }
+}
+
+// An `icon` value fit to show beside a title: trimmed, non-empty and short, as an emoji is
+// (some take several code points).
+fn page_icon(value: &str) -> Option<String> {
+    let icon = value.trim();
+    let short = icon.chars().count() <= MAX_ICON_CHARS;
+    (!icon.is_empty() && short).then(|| icon.to_owned())
 }
 
 fn first_heading(body: &str) -> Option<String> {
@@ -203,6 +216,20 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         let path = VaultPath::parse("inbox/2026-12-05.md").unwrap();
         assert_eq!(NoteFacts::extract(&path, "# Today\nText\n").title, "Today");
         assert_eq!(NoteFacts::extract(&path, "Text only\n").title, "2026-12-05");
+    }
+
+    #[test]
+    fn icons_are_short_trimmed_and_optional() {
+        let path = VaultPath::parse("notes/x.md").unwrap();
+        let icon = |value: &str| {
+            let text = format!("---\nicon: {value}\n---\nBody\n");
+            NoteFacts::extract(&path, &text).icon
+        };
+        assert_eq!(icon("\"🧠\"").as_deref(), Some("🧠"));
+        assert_eq!(icon("\" 👨‍👩‍👧‍👦 \"").as_deref(), Some("👨‍👩‍👧‍👦"));
+        assert_eq!(icon("\"  \""), None);
+        assert_eq!(icon("a much longer sentence than any emoji"), None);
+        assert_eq!(NoteFacts::extract(&path, "Body\n").icon, None);
     }
 
     #[test]

@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { isComposing } from '../keys.js'
+import { IconPicker } from './IconPicker.jsx'
 
 const STATUSES = ['active', 'review', 'backlog', 'done', 'archived']
 
@@ -50,7 +51,11 @@ export function PropertyBar({ properties, fallbackTitle, titleRef, onChange, onS
   const title = typeof properties.title === 'string' ? properties.title : ''
   const noteType = scalarText(properties.type)
   return (
-    <div className="mb-6 space-y-3">
+    <div className="group/header mb-6 space-y-3">
+      <PageIcon
+        icon={typeof properties.icon === 'string' ? properties.icon.trim() : ''}
+        onChange={(icon) => onChange('icon', icon)}
+      />
       <input
         ref={titleRef}
         value={title}
@@ -96,6 +101,43 @@ export function PropertyBar({ properties, fallbackTitle, titleRef, onChange, onS
         </Row>
       </dl>
     </div>
+  )
+}
+
+// The page icon above the title, or a quiet "Add icon" that shows on hover or focus.
+function PageIcon({ icon, onChange }) {
+  // The button while the picker is open, else null.
+  const [trigger, setTrigger] = useState(null)
+  const close = useCallback(() => setTrigger(null), [])
+  const pick = (next) => {
+    trigger.focus()
+    setTrigger(null)
+    onChange(next)
+  }
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={icon ? 'Change icon' : 'Add icon'}
+        aria-haspopup="dialog"
+        aria-expanded={trigger !== null}
+        onClick={(event) => setTrigger(trigger ? null : event.currentTarget)}
+        className={
+          icon
+            ? '-ml-1 block rounded-lg px-1 text-5xl leading-tight transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800'
+            : '-ml-2 block rounded-md px-2 py-0.5 text-sm text-stone-500 opacity-0 transition-[opacity,background-color] duration-[120ms] group-hover/header:opacity-100 hover:bg-stone-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 aria-expanded:opacity-100 dark:text-stone-400 dark:hover:bg-stone-800'
+        }
+      >
+        {icon || (
+          <>
+            <span aria-hidden="true">☺ </span>Add icon
+          </>
+        )}
+      </button>
+      {trigger && (
+        <IconPicker trigger={trigger} icon={icon || null} onPick={pick} onClose={close} />
+      )}
+    </>
   )
 }
 

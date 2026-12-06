@@ -76,4 +76,13 @@ describe('PageLinks', () => {
     expect(links()[0].textContent).toBe('Later on')
     expect(links()[0].classList.contains('is-missing')).toBe(false)
   })
+
+  it("marks links with the page's icon, and follows icon changes", () => {
+    open('[[cortex]] and [[cortex/sync]]\n')
+    expect(links().map((link) => link.dataset.icon)).toEqual([undefined, undefined])
+    setPageTitles(editor, TITLES, new Map([['cortex.md', '🧠']]))
+    expect(links().map((link) => link.dataset.icon)).toEqual(['🧠', undefined])
+    setPageTitles(editor, TITLES, new Map())
+    expect(links()[0].hasAttribute('data-icon')).toBe(false)
+  })
 })

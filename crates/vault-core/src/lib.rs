@@ -28,7 +28,7 @@ pub use envelope::{Envelope, edit_frontmatter};
 pub use error::{Result, VaultError};
 pub use extract::{Embed, NoteFacts, Observation};
 pub use hash::RevHash;
-pub use index_db::SearchHit;
+pub use index_db::{NoteListing, SearchHit};
 pub use indexer::{Indexer, ScanReport};
 pub use merge::{Merge, merge};
 pub use path::VaultPath;

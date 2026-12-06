@@ -12,12 +12,13 @@ use crate::hash::RevHash;
 use crate::path::VaultPath;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
         path TEXT NOT NULL UNIQUE,
         title TEXT NOT NULL,
+        icon TEXT,
         type TEXT,
         status TEXT,
         author TEXT,
@@ -49,6 +50,14 @@ pub struct FileStamp {
     pub rev_hash: RevHash,
     pub mtime: i64,
     pub size: i64,
+}
+
+// A note as lists show it: its title and page icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteListing {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,11 +96,12 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, type, status, author, write_policy, open_reviews, rev_hash, mtime, size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, rev_hash, mtime, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 path.as_str(),
                 facts.title,
+                facts.icon,
                 facts.note_type,
                 facts.status,
                 facts.author,
@@ -230,12 +240,18 @@ impl IndexDb {
             .optional()?)
     }
 
-    // Every indexed note as (path, title), by path.
-    pub fn notes(&self) -> Result<Vec<(String, String)>> {
+    // Every indexed note, by path.
+    pub fn notes(&self) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
-            "SELECT path, title FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
+            "SELECT path, title, icon FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
         )?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let rows = statement.query_map([], |row| {
+            Ok(NoteListing {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                icon: row.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

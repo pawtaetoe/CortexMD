@@ -162,6 +162,11 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
               data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
+              {node.icon && (
+                <span aria-hidden="true" className="mr-1.5">
+                  {node.icon}
+                </span>
+              )}
               {node.title}
             </button>
             <button

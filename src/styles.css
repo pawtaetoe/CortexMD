@@ -253,6 +253,21 @@ body {
     center / contain no-repeat;
 }
 
+/* A page with its own icon shows it, inline links too. */
+.note-content .wikilink[data-icon]::before {
+  content: attr(data-icon) ' ';
+}
+
+.note-content p.page-link-line .wikilink[data-icon]::before {
+  content: attr(data-icon);
+  background: none;
+  opacity: 1;
+  mask: none;
+  font-size: 1rem;
+  line-height: 1.1rem;
+  text-align: center;
+}
+
 .note-content p.page-link-line .wikilink:hover {
   background: var(--color-stone-100);
 }

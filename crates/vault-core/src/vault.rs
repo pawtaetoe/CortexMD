@@ -12,7 +12,7 @@ use crate::diff::{DiffLine, line_diff};
 use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
-use crate::index_db::SearchHit;
+use crate::index_db::{NoteListing, SearchHit};
 use crate::indexer::{Indexer, note_files};
 use crate::links::{code_free_lines, rewrite_links};
 use crate::merge::{Merge, merge};
@@ -135,7 +135,7 @@ impl Vault {
     }
 
     // Every note as (path, title), by path; attachments excluded.
-    pub fn notes(&self) -> Result<Vec<(String, String)>> {
+    pub fn notes(&self) -> Result<Vec<NoteListing>> {
         self.indexer.notes()
     }
 
@@ -1855,22 +1855,30 @@ mod tests {
     }
 
     #[test]
-    fn notes_lists_titles_by_path_without_attachments() {
+    fn notes_lists_titles_and_icons_by_path_without_attachments() {
         let (_dir, mut vault) = setup();
         assert!(vault.notes().unwrap().is_empty());
 
         let rev = put(&mut vault, "projects/b.md", "Text\n", "hybrid");
-        put(&mut vault, "inbox/a.md", "Text\n", "hybrid");
+        let with_icon = "---\ntitle: A\nicon: \" 🧠 \"\n---\nText\n";
+        vault
+            .save(&note("inbox/a.md"), with_icon.as_bytes(), None, &human())
+            .unwrap();
         vault
             .import_attachment(&note("projects/b.md"), &rev, (PDF, None), None, &human())
             .unwrap();
         vault.flush_attachment_index();
 
-        let titles = vec![
-            ("inbox/a.md".to_owned(), "T".to_owned()),
-            ("projects/b.md".to_owned(), "T".to_owned()),
+        let listing = |path: &str, title: &str, icon: Option<&str>| NoteListing {
+            path: path.to_owned(),
+            title: title.to_owned(),
+            icon: icon.map(str::to_owned),
+        };
+        let notes = vec![
+            listing("inbox/a.md", "A", Some("🧠")),
+            listing("projects/b.md", "T", None),
         ];
-        assert_eq!(vault.notes().unwrap(), titles);
+        assert_eq!(vault.notes().unwrap(), notes);
     }
 
     #[test]

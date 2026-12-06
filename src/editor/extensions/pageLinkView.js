@@ -7,13 +7,13 @@ export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
 
 // Wikilinks show the linked note's title and open it on click or Enter; a line holding
 // only a link reads as a page block (docs/03 §3). The Markdown stays `[[target]]`.
-// - `titles`: note path to title; replace it later with `setPageTitles`.
+// - `titles`, `icons`: note path to title and to page icon; replace both with `setPageTitles`.
 // - `onOpen(path, title)`: opens the note at `path`.
 export const PageLinks = Extension.create({
   name: 'pageLinks',
 
   addOptions() {
-    return { titles: new Map(), onOpen: () => {} }
+    return { titles: new Map(), icons: new Map(), onOpen: () => {} }
   },
 
   addProseMirrorPlugins() {
@@ -28,11 +28,11 @@ export const PageLinks = Extension.create({
       new Plugin({
         key: PAGE_LINKS_KEY,
         state: {
-          init: (_, state) => withDecorations(this.options.titles, state.doc),
+          init: (_, state) => withDecorations(this.options, state.doc),
           apply(tr, value) {
-            const titles = tr.getMeta(PAGE_LINKS_KEY) ?? value.titles
-            if (!tr.docChanged && titles === value.titles) return value
-            return withDecorations(titles, tr.doc)
+            const pages = tr.getMeta(PAGE_LINKS_KEY) ?? value
+            if (!tr.docChanged && pages === value) return value
+            return withDecorations(pages, tr.doc)
           },
         },
         props: {
@@ -58,26 +58,29 @@ export const PageLinks = Extension.create({
   },
 })
 
-// Replaces the titles links show, e.g. after the note list reloads.
-export function setPageTitles(editor, titles) {
-  if (PAGE_LINKS_KEY.getState(editor.state).titles === titles) return
-  editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINKS_KEY, titles))
+// Replaces the titles and icons links show, e.g. after the note list reloads.
+export function setPageTitles(editor, titles, icons = new Map()) {
+  const current = PAGE_LINKS_KEY.getState(editor.state)
+  if (current.titles === titles && current.icons === icons) return
+  editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINKS_KEY, { titles, icons }))
 }
 
-// Each link's title, and a class on page link lines.
-function withDecorations(titles, doc) {
+// Each link's title and icon, and a class on page link lines.
+function withDecorations({ titles, icons }, doc) {
   const decorations = []
   doc.descendants((node, pos) => {
     if (isPageLinkLine(node)) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'page-link-line' }))
     }
     if (node.type.name !== 'wikilink') return true
+    const path = targetPath(node.attrs.target)
     const title = linkTitle(node.attrs.target, titles)
-    const missing = titles.size > 0 && !titles.has(targetPath(node.attrs.target))
-    decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { title, missing }))
+    const missing = titles.size > 0 && !titles.has(path)
+    const icon = icons.get(path) ?? null
+    decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { title, missing, icon }))
     return false
   })
-  return { titles, decorations: DecorationSet.create(doc, decorations) }
+  return { titles, icons, decorations: DecorationSet.create(doc, decorations) }
 }
 
 function linkView(node, decorations) {
@@ -88,6 +91,9 @@ function linkView(node, decorations) {
     const spec = decos.find((deco) => 'title' in deco.spec)?.spec ?? {}
     const title = current.attrs.alias ?? spec.title ?? current.attrs.target
     dom.textContent = title
+    // CSS shows the icon before the title, in place of the page glyph on page link lines.
+    if (spec.icon) dom.setAttribute('data-icon', spec.icon)
+    else dom.removeAttribute('data-icon')
     dom.classList.toggle('is-missing', Boolean(spec.missing))
     dom.title = spec.missing ? 'No page with this name yet' : `Open ${title}`
   }

@@ -153,6 +153,7 @@ impl Worker {
         };
         let facts = NoteFacts {
             title,
+            icon: None,
             note_type: Some("attachment".to_owned()),
             status: None,
             author: None,

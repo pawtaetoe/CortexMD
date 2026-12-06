@@ -50,11 +50,11 @@ const UNSAVED_BEFORE_RESTORE = {
 }
 
 // Edits one note's properties and body; the review block is kept as loaded.
-// - `onTitleSaved()`: after a save that included a title change, or a restore.
+// - `onTitleSaved()`: after a save that changed the title or icon, or a restore.
 // - `focus` ('title' | 'body', optional): puts the cursor there when the note opens.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page.
-// - `titles`: every note's path to its title, for page links.
+// - `titles`, `icons`: every note's path to its title and to its icon, for page links.
 export function NoteEditor({
   path,
   title,
@@ -66,6 +66,7 @@ export function NoteEditor({
   onTitleSaved,
   onNoteCreated,
   titles,
+  icons,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -106,6 +107,7 @@ export function NoteEditor({
       }),
       PageLinks.configure({
         titles,
+        icons,
         onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
       }),
     ],
@@ -116,10 +118,10 @@ export function NoteEditor({
     },
   })
 
-  // Renamed, created or deleted pages update the links that show them.
+  // Renamed, created or deleted pages, and new icons, update the links that show them.
   useEffect(() => {
-    if (editor) setPageTitles(editor, titles)
-  }, [editor, titles])
+    if (editor) setPageTitles(editor, titles, icons)
+  }, [editor, titles, icons])
 
   useEffect(() => {
     if (!editor) return undefined
@@ -138,7 +140,8 @@ export function NoteEditor({
         setLocalProperties(note.properties)
       },
       report: (next) => {
-        if (next.kind === 'saved' && next.keys.includes('title')) onTitleSaved()
+        const listed = next.keys?.some((key) => key === 'title' || key === 'icon')
+        if (next.kind === 'saved' && listed) onTitleSaved()
         setStatus(next)
       },
       delayMs: SAVE_DELAY_MS,

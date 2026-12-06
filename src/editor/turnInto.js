@@ -2,6 +2,7 @@ import { Fragment } from '@tiptap/pm/model'
 import { Selection, TextSelection } from '@tiptap/pm/state'
 import { findWrapping } from '@tiptap/pm/transform'
 import { blockRange, isContainer, isListItem } from './blockCommands.js'
+import { BlockSelection } from './blockSelection.js'
 import { HEADING_FOLDS_KEY } from './extensions/headingFolds.js'
 import { toggleTitle } from './extensions/toggle.js'
 import { MarkdownCodec } from './markdownCodec.js'
@@ -31,15 +32,49 @@ const NODE_NAMES = { text: 'paragraph', quote: 'blockquote', toggle: 'details' }
 const LIST_ITEMS = { bulletList: 'listItem', orderedList: 'listItem', taskList: 'taskItem' }
 const WRAPPERS = new Set(['blockquote', 'callout', 'details'])
 
-// Turn-into items that apply to `block`, checked by a dry run.
-export function turnIntoItems(editor, block) {
-  if (!block.node.isTextblock) {
-    return TURN_INTO_ITEMS.filter((item) => turnNode(editor.state.tr, block, item.id))
+// Turn-into items that apply to each of `blocks`, checked by a dry run on one block of each
+// kind.
+export function turnIntoItems(editor, blocks) {
+  const { doc } = editor.state
+  const kinds = [...new Map(blocks.map((block) => [kindOf(doc, block), block])).values()]
+  return TURN_INTO_ITEMS.filter((item) => kinds.every((block) => canTurn(editor, block, item)))
+}
+
+// What decides whether `block` can turn: its type, level, callout title and first child,
+// and the nodes around it.
+function kindOf(doc, block) {
+  const { node, pos } = block
+  const $pos = doc.resolve(pos)
+  return [
+    node.type.name,
+    node.attrs.level,
+    Boolean(node.attrs.title?.trim()),
+    node.firstChild?.type.name,
+    $pos.parent.type.name,
+    $pos.node(Math.max($pos.depth - 1, 0)).type.name,
+  ].join(' ')
+}
+
+function canTurn(editor, block, item) {
+  if (!block.node.isTextblock) return turnNode(editor.state.tr, block, item.id)
+  if (!isContainer(editor.state.doc.resolve(block.pos).parent)) return false
+  return item.run(caretIn(editor.can().chain(), editor, block)).run()
+}
+
+// The blocks Turn into changes for the selected blocks in `range`: a list counts as its
+// items.
+export function turnTargets(doc, range) {
+  const blocks = []
+  for (let pos = range.from; pos < range.to;) {
+    const node = doc.nodeAt(pos)
+    if (LIST_ITEMS[node.type.name]) {
+      node.forEach((item, offset) => blocks.push({ node: item, pos: pos + 1 + offset }))
+    } else {
+      blocks.push({ node, pos })
+    }
+    pos += node.nodeSize
   }
-  if (!isContainer(editor.state.doc.resolve(block.pos).parent)) return []
-  return TURN_INTO_ITEMS.filter((item) =>
-    item.run(caretIn(editor.can().chain(), editor, block)).run(),
-  )
+  return blocks
 }
 
 // Whether `block` already is the item's type, for the menu's check mark; a list item is
@@ -54,13 +89,91 @@ export function isBlockType(doc, block, item) {
 }
 
 export function turnBlockInto(editor, block, item) {
-  const chain = block.node.isTextblock
-    ? item.run(caretIn(editor.chain(), editor, block))
-    : editor.chain().command(({ tr, state }) => {
-        const folded = HEADING_FOLDS_KEY.getState(state)?.folded ?? []
-        return turnNode(tr, block, item.id, folded)
-      })
-  return chain.scrollIntoView().run()
+  const chain = block.node.isTextblock ? caretIn(editor.chain(), editor, block) : editor.chain()
+  return turnStep(chain, block, item, foldedIn(editor.state)).scrollIntoView().run()
+}
+
+// Turns every block in `range` (see `turnTargets`) into `item` as one undo step, then
+// selects the blocks they became.
+export function turnBlocksInto(editor, range, item) {
+  const { state } = editor
+  const folded = foldedIn(state)
+  // Last first: each change leaves the positions before it as they were.
+  const chain = turnTargets(state.doc, range)
+    .reverse()
+    .reduce(
+      (chain, block) =>
+        turnStep(
+          block.node.isTextblock ? caretAt(chain, block.pos + 1) : chain,
+          block,
+          item,
+          folded,
+        ),
+      editor.chain(),
+    )
+  return chain
+    .command(({ tr }) => {
+      keepFolds(tr)
+      tr.setSelection(turnedSelection(state.doc, tr.doc, range))
+      return true
+    })
+    .scrollIntoView()
+    .run()
+}
+
+const foldedIn = (state) => HEADING_FOLDS_KEY.getState(state)?.folded ?? []
+
+// A text block turns at the chain's caret; other blocks by `turnNode`.
+const turnStep = (chain, block, item, folded) =>
+  block.node.isTextblock
+    ? item.run(chain)
+    : chain.command(({ tr }) => turnNode(tr, block, item.id, folded))
+
+// What `range` of `before` became in `doc`, as a block selection: a lone list stands for
+// its items. A caret at its start when that is no run of sibling blocks, as when it joined
+// a list beside it.
+function turnedSelection(before, doc, range) {
+  // Past the changed part on either side, else the range's own ends, still in place.
+  const start = before.content.findDiffStart(doc.content) ?? range.from
+  const end = diffEnd(before.content, doc.content, doc.content.size) ?? 0
+  const $from = stepOut(doc, Math.min(range.from, start), 1)
+  const $to = stepOut(doc, Math.max(doc.content.size - before.content.size + range.to, end), -1)
+  if ($from.sameParent($to) && !$from.parent.inlineContent && $from.pos < $to.pos) {
+    const first = $from.pos
+    const last = $to.pos - $to.nodeBefore.nodeSize
+    const list = first === last && LIST_ITEMS[$from.nodeAfter.type.name] && $from.nodeAfter
+    const selection = list
+      ? BlockSelection.create(doc, first + 1, $to.pos - 1 - list.lastChild.nodeSize)
+      : BlockSelection.create(doc, first, last)
+    if (selection) return selection
+  }
+  return Selection.findFrom($from, 1) ?? Selection.near($from)
+}
+
+// Where fragments `a` and `b` stop matching, counted back from their ends, as a position
+// in `b`, which ends at `end`; null when they match. Unlike `findDiffEnd`, attributes are
+// ignored, so a list split off with a new start number still matches.
+function diffEnd(a, b, end) {
+  let pos = end
+  for (let i = a.childCount - 1, j = b.childCount - 1; ; i -= 1, j -= 1) {
+    if (i < 0 || j < 0) return i < 0 && j < 0 ? null : pos
+    const childA = a.child(i)
+    const childB = b.child(j)
+    if (childA.type !== childB.type || (childA.isText && !childA.eq(childB))) return pos
+    const inner = childA.isText ? null : diffEnd(childA.content, childB.content, pos - 1)
+    if (inner !== null) return inner
+    pos -= childB.nodeSize
+  }
+}
+
+// `pos` moved out of the nodes it ends (`side` 1) or starts (`side` -1).
+function stepOut(doc, pos, side) {
+  let $pos = doc.resolve(pos)
+  while ($pos.depth > 0 && pos === (side > 0 ? $pos.end() : $pos.start())) {
+    pos = side > 0 ? $pos.after() : $pos.before()
+    $pos = doc.resolve(pos)
+  }
+  return $pos
 }
 
 // Leaves a selection inside the block as it was, else puts the caret at its start.
@@ -68,8 +181,15 @@ const caretIn = (chain, editor, block) => {
   const { from, to } = editor.state.selection
   const { from: start, to: end } = blockRange(block)
   if (from > start && to < end) return chain
-  return chain.setTextSelection(block.pos + 1)
+  return caretAt(chain, block.pos + 1)
 }
+
+// Also in a dry run, where `setTextSelection` leaves the selection as it was.
+const caretAt = (chain, pos) =>
+  chain.command(({ tr }) => {
+    tr.setSelection(TextSelection.create(tr.doc, pos))
+    return true
+  })
 
 // Turns list item, quote, callout or toggle `block` into `id` in `tr`, keeping its text
 // and the selection's place in it (docs/03 §3). `folded`: positions of folded headings,
@@ -249,8 +369,17 @@ function replaceBlock(tr, block, out, folded) {
     const same = $moved.depth > 0 && $moved.parent.sameMarkup(node.nodeAt(at - pos - 1))
     return same ? [$moved.before()] : []
   })
-  if (kept.length) tr.setMeta(HEADING_FOLDS_KEY, { fold: kept })
+  keepFolds(tr, kept)
   return true
+}
+
+// Adds `kept` to the folded headings `tr` keeps, moving those kept before along the steps
+// since: several blocks may turn in one transaction.
+function keepFolds(tr, kept = []) {
+  const prior = tr.getMeta(HEADING_FOLDS_KEY)
+  const moved = (prior?.fold ?? []).map((at) => tr.mapping.slice(prior.steps).map(at))
+  const fold = [...kept, ...moved]
+  if (fold.length) tr.setMeta(HEADING_FOLDS_KEY, { fold, steps: tr.steps.length })
 }
 
 // What replaces `block` with `nodes`: a list item's list splits into the items before

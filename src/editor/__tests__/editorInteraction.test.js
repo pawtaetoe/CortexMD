@@ -7,7 +7,8 @@ import { BlockKeys } from '../extensions/blockKeys.js'
 import { HEADING_FOLDS_KEY, HeadingFolds, isFolded } from '../extensions/headingFolds.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
-import { TURN_INTO_ITEMS, turnBlockInto, turnIntoItems } from '../turnInto.js'
+import { BlockSelection } from '../blockSelection.js'
+import { TURN_INTO_ITEMS, turnBlockInto, turnBlocksInto, turnIntoItems } from '../turnInto.js'
 
 // Editor interaction invariants (docs/05 §5); BlockHandle.test.jsx covers the drag.
 const codec = new MarkdownCodec()
@@ -74,7 +75,7 @@ describe('Turn into keeps the caret at the same text offset', () => {
     open(source)
     caretIn(TEXT, 9)
     for (const id of ['heading2', 'text', 'callout', 'quote', 'bulletList']) {
-      const offered = turnIntoItems(editor, currentBlock(editor.state)).map((each) => each.id)
+      const offered = turnIntoItems(editor, [currentBlock(editor.state)]).map((each) => each.id)
       expect(offered).toContain(id)
       turnBlockInto(editor, currentBlock(editor.state), item(id))
       expect(caret()).toEqual({ empty: true, text: TEXT, offset: 9 })
@@ -187,6 +188,22 @@ describe('Turn into keeps folds', () => {
     turnQuote(id)
     expect(markdown()).toBe(expected)
     expect(isFolded(editor.state, headingPos())).toBe(true)
+  })
+
+  it('of headings in each of several blocks turned at once', () => {
+    open('Intro\n\n> ## Plan\n>\n> a\n\n> ## Next\n>\n> b\n', ['2:0:Plan', '2:0:Next'])
+    const { doc } = editor.state
+    const last = doc.content.size - doc.lastChild.nodeSize
+    const selection = BlockSelection.create(doc, 0, last)
+    editor.view.dispatch(editor.state.tr.setSelection(selection))
+    turnBlocksInto(editor, { from: selection.from, to: selection.to }, item('callout'))
+    expect(markdown()).toBe(
+      '> [!INFO]\n> Intro\n\n> [!INFO]\n> ## Plan\n>\n> a\n\n> [!INFO]\n> ## Next\n>\n> b\n',
+    )
+    expect(folds()).toHaveLength(2)
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading') expect(isFolded(editor.state, pos)).toBe(true)
+    })
   })
 
   it('but not of a heading that changes type', () => {

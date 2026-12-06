@@ -46,7 +46,7 @@ export function FormattingToolbar({ editor }) {
       const block = canFormat(current.state) && currentBlock(current.state)
       return {
         ...Object.fromEntries(marks.map((mark) => [mark, current.isActive(mark)])),
-        turnable: Boolean(block && turnIntoItems(current, block).length),
+        turnable: Boolean(block && turnIntoItems(current, [block]).length),
       }
     },
   })
@@ -63,7 +63,7 @@ export function FormattingToolbar({ editor }) {
   // The menu's block, unless the note changed under it.
   const turnBlock = turnMenu && liveBlock(editor.state.doc, turnMenu.block)
   const turnItems = turnBlock
-    ? turnIntoItems(editor, turnBlock).map((item) => ({
+    ? turnIntoItems(editor, [turnBlock]).map((item) => ({
         id: item.id,
         label: item.title,
         checked: isBlockType(editor.state.doc, turnBlock, item),

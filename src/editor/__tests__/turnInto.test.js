@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { blockAt, currentBlock } from '../blockCommands.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
-import { TURN_INTO_ITEMS, isBlockType, turnBlockInto, turnIntoItems } from '../turnInto.js'
+import { BlockSelection } from '../blockSelection.js'
+import {
+  TURN_INTO_ITEMS,
+  isBlockType,
+  turnBlockInto,
+  turnBlocksInto,
+  turnIntoItems,
+  turnTargets,
+} from '../turnInto.js'
 
 const codec = new MarkdownCodec()
 let editor
@@ -55,22 +63,33 @@ function turn(block, id) {
   return result
 }
 
-const checked = (block) =>
-  ids(turnIntoItems(editor, block).filter((each) => isBlockType(editor.state.doc, block, each)))
+const checked = (blocks) =>
+  ids(
+    turnIntoItems(editor, blocks).filter((each) =>
+      blocks.every((block) => isBlockType(editor.state.doc, block, each)),
+    ),
+  )
 
 describe('turn a text block into', () => {
   it('offers every type for a paragraph, and checks its own', () => {
     open('Plain\n')
     const block = blockOf('Plain')
-    expect(ids(turnIntoItems(editor, block))).toEqual(ALL)
-    expect(checked(block)).toEqual(['text'])
+    expect(ids(turnIntoItems(editor, [block]))).toEqual(ALL)
+    expect(checked([block])).toEqual(['text'])
+  })
+
+  it('checks a block away from the caret on that block itself', () => {
+    open('Plain\n\n```\ncode\n```\n')
+    const block = blockOf('Plain')
+    blockOf('code')
+    expect(ids(turnIntoItems(editor, [block]))).toEqual(ALL)
   })
 
   it('offers nothing for blocks without text of their own', () => {
     open('---\n')
     const rule = blockAt(editor.state.doc, 0)
     expect(rule.node.type.name).toBe('horizontalRule')
-    expect(turnIntoItems(editor, rule)).toEqual([])
+    expect(turnIntoItems(editor, [rule])).toEqual([])
   })
 
   it('keeps each line when code becomes text', () => {
@@ -110,13 +129,13 @@ describe('turn a list item into', () => {
   it('any type at a list’s top level, checking its list’s type', () => {
     open('1. one\n')
     const block = blockOf('one')
-    expect(ids(turnIntoItems(editor, block))).toEqual(ALL)
-    expect(checked(block)).toEqual(['orderedList'])
+    expect(ids(turnIntoItems(editor, [block]))).toEqual(ALL)
+    expect(checked([block])).toEqual(['orderedList'])
   })
 
   it('only another list type when nested in another item', () => {
     open('- outer\n  - inner\n')
-    expect(ids(turnIntoItems(editor, blockOf('inner')))).toEqual([
+    expect(ids(turnIntoItems(editor, [blockOf('inner')]))).toEqual([
       'bulletList',
       'orderedList',
       'taskList',
@@ -183,17 +202,120 @@ describe('turn a list item into', () => {
   })
 })
 
+describe('turn selected blocks into', () => {
+  // Selects the sibling blocks from `first` to `last`, each `{ node, pos }`.
+  function select(first, last = first) {
+    const selection = BlockSelection.create(editor.state.doc, first.pos, last.pos)
+    editor.view.dispatch(editor.state.tr.setSelection(selection))
+    return { from: selection.from, to: selection.to }
+  }
+
+  function turnAll(range, id) {
+    expect(turnBlocksInto(editor, range, item(id))).toBe(true)
+    const result = markdown()
+    expect(codec.serialize(codec.parse(result))).toBe(result)
+    return result
+  }
+
+  const selectedTexts = () => {
+    expect(editor.state.selection).toBeInstanceOf(BlockSelection)
+    return editor.state.selection.blocks().map(({ node }) => node.textContent)
+  }
+
+  const targets = (range) => turnTargets(editor.state.doc, range)
+
+  it('offers only the types every block can take, checked when every block is one', () => {
+    open('One\n\nTwo\n\n> - x\n')
+    expect(ids(turnIntoItems(editor, targets(select(blockOf('One'), blockOf('Two')))))).toEqual(ALL)
+    expect(checked(targets(select(blockOf('One'), blockOf('Two'))))).toEqual(['text'])
+    const range = select(blockOf('One'), wrapperBlock('blockquote'))
+    expect(ids(turnIntoItems(editor, targets(range)))).toEqual(['toggle', 'quote', 'callout'])
+  })
+
+  it('dry-runs one block of each kind, however many are selected', () => {
+    open(Array.from({ length: 50 }, (_, i) => `Line ${i}\n`).join('\n'))
+    const range = select(blockOf('Line 0'), blockOf('Line 49'))
+    const can = vi.spyOn(editor, 'can')
+    expect(ids(turnIntoItems(editor, targets(range)))).toEqual(ALL)
+    expect(can).toHaveBeenCalledTimes(ALL.length)
+  })
+
+  it('offers nothing when one block has no text of its own', () => {
+    open('One\n\n---\n')
+    const rule = blockAt(editor.state.doc, editor.state.doc.firstChild.nodeSize)
+    expect(turnIntoItems(editor, targets(select(blockOf('One'), rule)))).toEqual([])
+  })
+
+  it('a list from paragraphs, its items selected, undoing in one step', () => {
+    open('One\n\nTwo\n\nThree\n')
+    expect(turnAll(select(blockOf('One'), blockOf('Three')), 'bulletList')).toBe(
+      '- One\n- Two\n- Three\n',
+    )
+    expect(selectedTexts()).toEqual(['One', 'Two', 'Three'])
+    editor.commands.undo()
+    expect(markdown()).toBe('One\n\nTwo\n\nThree\n')
+  })
+
+  it('text from a paragraph and a whole list, each item its own block', () => {
+    open('Intro\n\n- a\n- b\n')
+    expect(turnAll(select(blockOf('Intro'), wrapperBlock('bulletList')), 'text')).toBe(
+      'Intro\n\na\n\nb\n',
+    )
+    expect(selectedTexts()).toEqual(['Intro', 'a', 'b'])
+  })
+
+  it('text from items in the middle of a list, which splits around them', () => {
+    open('1. a\n2. b\n3. c\n4. d\n')
+    expect(turnAll(select(blockOf('b'), blockOf('c')), 'text')).toBe('1. a\n\nb\n\nc\n\n4. d\n')
+    expect(selectedTexts()).toEqual(['b', 'c'])
+  })
+
+  it('another list type from every item of a list', () => {
+    open('Intro\n\n- a\n- b\n')
+    expect(turnAll(select(blockOf('a'), blockOf('b')), 'orderedList')).toBe('Intro\n\n1. a\n2. b\n')
+    expect(selectedTexts()).toEqual(['a', 'b'])
+  })
+
+  it('a quote from each item of a list, the list gone', () => {
+    open('- a\n- b\n')
+    expect(turnAll(select(blockOf('a'), blockOf('b')), 'quote')).toBe('> a\n\n> b\n')
+    expect(selectedTexts()).toEqual(['a', 'b'])
+  })
+
+  it('a quote each, keeping them selected', () => {
+    open('One\n\nTwo\n')
+    expect(turnAll(select(blockOf('One'), blockOf('Two')), 'quote')).toBe('> One\n\n> Two\n')
+    expect(selectedTexts()).toEqual(['One', 'Two'])
+  })
+
+  it('headings, changing only the blocks not already one', () => {
+    open('# One\n\nTwo\n')
+    expect(turnAll(select(blockOf('One'), blockOf('Two')), 'heading1')).toBe('# One\n\n# Two\n')
+    expect(selectedTexts()).toEqual(['One', 'Two'])
+  })
+
+  it('a list joining the list before them, with the caret in the first', () => {
+    open('- a\n\nOne\n\nTwo\n')
+    expect(turnAll(select(blockOf('One'), blockOf('Two')), 'bulletList')).toBe(
+      '- a\n- One\n- Two\n',
+    )
+    const { selection } = editor.state
+    expect(selection).not.toBeInstanceOf(BlockSelection)
+    expect(selection.$from.parent.textContent).toBe('One')
+  })
+})
+
 describe('turn a quote, callout or toggle into', () => {
   it('any type, checking its own', () => {
     open('> a\n')
     const block = wrapperBlock('blockquote')
-    expect(ids(turnIntoItems(editor, block))).toEqual(ALL)
-    expect(checked(block)).toEqual(['quote'])
+    expect(ids(turnIntoItems(editor, [block]))).toEqual(ALL)
+    expect(checked([block])).toEqual(['quote'])
   })
 
   it('only a quote, callout or toggle when it starts with a list', () => {
     open('> - x\n')
-    expect(ids(turnIntoItems(editor, wrapperBlock('blockquote')))).toEqual([
+    expect(ids(turnIntoItems(editor, [wrapperBlock('blockquote')]))).toEqual([
       'toggle',
       'quote',
       'callout',
@@ -255,7 +377,7 @@ describe('turn a quote, callout or toggle into', () => {
 
   it('no toggle when it starts with code', () => {
     open('> ```\n> x\n> ```\n')
-    expect(ids(turnIntoItems(editor, wrapperBlock('blockquote')))).not.toContain('toggle')
+    expect(ids(turnIntoItems(editor, [wrapperBlock('blockquote')]))).not.toContain('toggle')
   })
 
   it('text from a toggle: its title, then its body', () => {

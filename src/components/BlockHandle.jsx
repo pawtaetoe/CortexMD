@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IS_APPLE } from '../palette.js'
 import {
   blockAt,
-  blockMarkdown,
   blockRange,
   blocksMarkdown,
-  canMoveBlock,
-  deleteBlock,
-  duplicateBlock,
+  canMoveBlocks,
+  deleteBlocks,
+  duplicateBlocks,
   isListItem,
   liveBlock,
-  moveBlock,
+  moveBlocks,
   startBlockDrag,
 } from '../editor/blockCommands.js'
 import { BlockSelection } from '../editor/blockSelection.js'
@@ -23,7 +22,14 @@ import {
   toggleFold,
 } from '../editor/extensions/headingFolds.js'
 import { caretLines, lineItems, runLineItem } from '../editor/tableMenu.js'
-import { isBlockType, turnBlockInto, turnIntoItems } from '../editor/turnInto.js'
+import {
+  TURN_INTO_ITEMS,
+  isBlockType,
+  turnBlockInto,
+  turnBlocksInto,
+  turnIntoItems,
+  turnTargets,
+} from '../editor/turnInto.js'
 import { BlockMenu } from './BlockMenu.jsx'
 import { NotePicker } from './NotePicker.jsx'
 
@@ -153,8 +159,9 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
     setMenu(null)
     setSpot(null)
     if (!block) return editor.commands.focus()
+    const range = menuRange(editor.state, block)
     if (id === 'copy') {
-      const markdown = blockMarkdown(codec, editor.state.doc, block)
+      const markdown = blocksMarkdown(codec, editor.state.doc, range)
       navigator.clipboard
         .writeText(markdown)
         .then(() => announce('Copied as Markdown'))
@@ -163,21 +170,22 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
     }
     const lines = caretLines(editor.state)
     if (lines && runLineItem(editor, lines, id)) return editor.commands.focus()
-    const range = menuRange(editor.state, block)
     if (id === 'moveTo') return setPicker({ range, doc: editor.state.doc, anchor: menu.anchor })
     if (id === 'page') {
       moveOut(range, { kind: 'newPage' }, 'Turned into a page')
       return editor.commands.focus()
     }
     const actions = {
-      duplicate: () => duplicateBlock(editor, block),
-      delete: () => deleteBlock(editor, block),
-      up: () => moveBlock(editor, block, -1),
-      down: () => moveBlock(editor, block, 1),
+      duplicate: () => duplicateBlocks(editor, range),
+      delete: () => deleteBlocks(editor, range),
+      up: () => moveBlocks(editor, range, -1),
+      down: () => moveBlocks(editor, range, 1),
       fold: () => toggleFold(editor.view, block.pos),
     }
-    const turnInto = turnIntoItems(editor, block).find((item) => `turn:${item.id}` === id)
-    if (turnInto) turnBlockInto(editor, block, turnInto)
+    // The menu offered only the types that apply.
+    const turnInto = TURN_INTO_ITEMS.find((item) => `turn:${item.id}` === id)
+    if (turnInto && isSelected(editor.state, block)) turnBlocksInto(editor, range, turnInto)
+    else if (turnInto) turnBlockInto(editor, block, turnInto)
     else actions[id]?.()
     editor.commands.focus()
   }
@@ -310,42 +318,61 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
   )
 }
 
-// The menu's block, or every selected block when it is one of them.
-function menuRange(state, block) {
-  const { selection } = state
-  // One of the selected blocks themselves, not a block nested inside one.
-  const selected =
-    selection instanceof BlockSelection && selection.blocks().some((each) => each.pos === block.pos)
-  return selected ? { from: selection.from, to: selection.to } : blockRange(block)
-}
+// Whether `block` is one of the selected blocks themselves, not a block nested in one.
+const isSelected = ({ selection }, block) =>
+  selection instanceof BlockSelection && selection.blocks().some((each) => each.pos === block.pos)
 
-// The menu's items for `menu.block`, with what does not apply disabled or left out.
-// `canTransfer`: whether Turn into page and Move to… can run; blocks without content
-// have nothing to move.
+// The menu's block, or every selected block when it is one of them.
+const menuRange = (state, block) =>
+  isSelected(state, block)
+    ? { from: state.selection.from, to: state.selection.to }
+    : blockRange(block)
+
+// The blocks the menu's Turn into changes.
+const menuTargets = (state, block) =>
+  isSelected(state, block) ? turnTargets(state.doc, menuRange(state, block)) : [block]
+
+// The menu's items for `menu.block`, or the whole block selection when it is one of
+// them, with what does not apply disabled or left out. `canTransfer`: whether Turn into
+// page and Move to… can run; blocks without content have nothing to move.
 function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
   const { block, anchor } = menu
-  const { doc } = editor.state
-  const turnInto = turnIntoItems(editor, block).map((item) => ({
-    id: `turn:${item.id}`,
-    label: item.title,
-    icon: <BlockIcon id={item.id} />,
-    checked: isBlockType(doc, block, item),
-  }))
-  const empty = !blocksMarkdown(codec, doc, menuRange(editor.state, block)).trim()
-  const fold = foldable(editor.state, block.pos) && {
-    id: 'fold',
-    label: isFolded(editor.state, block.pos) ? 'Expand section' : 'Collapse section',
-  }
+  const { state } = editor
+  const { doc } = state
+  const range = menuRange(state, block)
+  // Dry runs for each type: once per menu, not on every render.
+  const turnInto = useMemo(() => {
+    const targets = menuTargets(state, block)
+    return turnIntoItems(editor, targets).map((item) => ({
+      id: `turn:${item.id}`,
+      label: item.title,
+      icon: <BlockIcon id={item.id} />,
+      checked: targets.every((each) => isBlockType(state.doc, each, item)),
+    }))
+  }, [editor, state, block])
+  const empty = !blocksMarkdown(codec, doc, range).trim()
+  // Folding and a table's rows and columns are the menu's block's own.
+  const several = range.to - range.from > block.node.nodeSize
+  const fold = !several &&
+    foldable(editor.state, block.pos) && {
+      id: 'fold',
+      label: isFolded(editor.state, block.pos) ? 'Expand section' : 'Collapse section',
+    }
   const actions = [
     ...(fold ? [fold] : []),
     { id: 'duplicate', label: 'Duplicate', shortcut: SHORTCUTS.duplicate },
     { id: 'copy', label: 'Copy as Markdown' },
-    { id: 'up', label: 'Move up', shortcut: SHORTCUTS.up, disabled: !canMoveBlock(doc, block, -1) },
+    {
+      id: 'up',
+      label: 'Move up',
+      shortcut: SHORTCUTS.up,
+      disabled: !canMoveBlocks(doc, range, -1),
+    },
     {
       id: 'down',
       label: 'Move down',
       shortcut: SHORTCUTS.down,
-      disabled: !canMoveBlock(doc, block, 1),
+      disabled: !canMoveBlocks(doc, range, 1),
     },
     { id: 'page', label: 'Turn into page', disabled: !canTransfer || empty },
     { id: 'moveTo', label: 'Move to…', disabled: !canTransfer || empty },
@@ -353,7 +380,7 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
   ]
   // With the caret in this table, its row and column too: the keyboard way to them.
   const lines = caretLines(editor.state)
-  const tableLines = lines?.row.tablePos === block.pos ? lines : null
+  const tableLines = !several && lines?.row.tablePos === block.pos ? lines : null
   const groups = [
     ...(turnInto.length ? [{ label: 'Turn into', items: turnInto }] : []),
     ...(tableLines
@@ -364,7 +391,15 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
       : []),
     { label: 'Actions', items: actions },
   ]
-  return <BlockMenu groups={groups} anchor={anchor} onRun={onRun} onClose={onClose} />
+  return (
+    <BlockMenu
+      groups={groups}
+      anchor={anchor}
+      label={several ? 'Options for the selected blocks' : undefined}
+      onRun={onRun}
+      onClose={onClose}
+    />
+  )
 }
 
 // Viewport spot for the handle: left of the block (of a list item's marker), centred on

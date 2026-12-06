@@ -61,8 +61,6 @@ export function canMoveBlocks(doc, range, step) {
   return $end.index() < $end.parent.childCount
 }
 
-export const canMoveBlock = (doc, block, step) => canMoveBlocks(doc, blockRange(block), step)
-
 // Swaps the blocks in `range` with their neighbour inside the same list, note, quote or
 // callout.
 export function moveBlocks(editor, range, step) {
@@ -80,8 +78,6 @@ export function moveBlocks(editor, range, step) {
   })
 }
 
-export const moveBlock = (editor, block, step) => moveBlocks(editor, blockRange(block), step)
-
 // Inserts a copy of the blocks in `range` after them, with the selection in the copy.
 export function duplicateBlocks(editor, range) {
   const blocks = editor.state.doc.slice(range.from, range.to).content
@@ -90,8 +86,6 @@ export function duplicateBlocks(editor, range) {
     keepSelectionIn(tr, editor.state.selection, range, range.to)
   })
 }
-
-export const duplicateBlock = (editor, block) => duplicateBlocks(editor, blockRange(block))
 
 // Removes the blocks in `range` in `tr`, and a list or quote they leave empty; the caret
 // goes to the block before.
@@ -102,8 +96,6 @@ export function removeBlocks(tr, range) {
 }
 
 export const deleteBlocks = (editor, range) => run(editor, (tr) => removeBlocks(tr, range))
-
-export const deleteBlock = (editor, block) => deleteBlocks(editor, blockRange(block))
 
 // The blocks in `range` alone as Markdown; list items keep their list's marker and numbers.
 export function blocksMarkdown(codec, doc, range) {
@@ -120,8 +112,6 @@ export function blocksMarkdown(codec, doc, range) {
     content: [{ type: list.type.name, attrs, content: nodes }],
   })
 }
-
-export const blockMarkdown = (codec, doc, block) => blocksMarkdown(codec, doc, blockRange(block))
 
 // Starts dragging `block`, with any blocks selected along with it, using ProseMirror's own
 // drop handling, which moves them on drop and shows the drop cursor.

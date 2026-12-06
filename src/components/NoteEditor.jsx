@@ -32,6 +32,7 @@ import {
 } from '../vault.js'
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
+import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
 import { MathEditor } from './MathEditor.jsx'
@@ -383,7 +384,9 @@ export function NoteEditor({
           notePath={path}
           onError={(error) => setStatus({ kind: 'actionFailed', error })}
         >
-          <EditorContent editor={editor} />
+          <TableControls editor={editor}>
+            <EditorContent editor={editor} />
+          </TableControls>
         </BlockHandle>
         <FormattingToolbar editor={editor} />
         <MathEditor editor={editor} />

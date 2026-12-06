@@ -412,17 +412,43 @@ body {
   margin: 1.5rem 0;
 }
 
+/* Tables fill the note; columns widened past it scroll sideways. */
+.note-content .tableWrapper {
+  overflow-x: auto;
+  margin: 1rem 0;
+}
+
 .note-content table {
   border-collapse: collapse;
+  table-layout: fixed;
   width: 100%;
+  margin: 0;
 }
 
 .note-content th,
 .note-content td {
+  position: relative;
   border: 1px solid var(--color-stone-200);
   padding: 0.4rem 0.6rem;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+/* Drag a column's right edge to resize it. */
+.note-content .column-resize-handle {
+  position: absolute;
+  /* Inside the cell, so it never overflows the scrolling wrapper. */
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--color-indigo-400);
+  pointer-events: none;
+}
+
+.note-content.resize-cursor {
+  cursor: col-resize;
 }
 
 .note-content mark[data-c] {

@@ -27,13 +27,13 @@ const GROUPS = [
 
 let root, container, onRun, onClose
 
-function mount(anchor = { left: 100, top: 100, bottom: 124 }) {
+function mount(anchor = { left: 100, top: 100, bottom: 124 }, props = {}) {
   onRun = vi.fn()
   onClose = vi.fn()
   act(() =>
     root.render(
       <StrictMode>
-        <BlockMenu groups={GROUPS} anchor={anchor} onRun={onRun} onClose={onClose} />
+        <BlockMenu groups={GROUPS} anchor={anchor} onRun={onRun} onClose={onClose} {...props} />
       </StrictMode>,
     ),
   )
@@ -101,6 +101,32 @@ describe('BlockMenu', () => {
     expect(label()).toContain('Duplicate')
     press('d')
     expect(label()).toContain('Delete')
+  })
+
+  it('filters by a search, keeping focus in the box while arrows move the highlight', () => {
+    mount(undefined, { searchable: true })
+    const search = container.querySelector('input[type="search"]')
+    expect(document.activeElement).toBe(search)
+    expect(search.getAttribute('role')).toBe('combobox')
+    const list = document.getElementById(search.getAttribute('aria-controls'))
+    expect(list.getAttribute('role')).toBe('listbox')
+    expect(search.getAttribute('aria-activedescendant')).toBe(
+      list.querySelector('[role="option"][aria-selected="true"]').id,
+    )
+    const type = (value) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, value)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    type('de')
+    const shown = [...container.querySelectorAll('[data-item]')].map((item) => item.textContent)
+    expect(shown).toEqual(['Delete'])
+    press('d')
+    expect(document.activeElement).toBe(search)
+    press('Enter')
+    expect(onRun).toHaveBeenCalledWith('delete')
+    type('nothing')
+    expect(container.querySelector('[role="status"]').textContent).toBe('No matching actions')
   })
 
   it('runs an item with Enter or Space, but not a disabled one', () => {

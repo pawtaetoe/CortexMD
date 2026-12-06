@@ -7,8 +7,8 @@ import { SuggestionList } from '../../components/SuggestionList.jsx'
 const COMBOBOX_ATTRIBUTES = ['aria-expanded', 'aria-controls', 'aria-autocomplete', 'aria-haspopup']
 
 // `render` for a Suggestion plugin keyed `pluginKey`: a SuggestionList at the caret.
-// - `listboxId`, `label`, `emptyText`: passed to the list.
-export function renderSuggestionMenu({ pluginKey, listboxId, label, emptyText }) {
+// - `listboxId`, `label`, `emptyText`, `icon`: passed to the list.
+export function renderSuggestionMenu({ pluginKey, listboxId, label, emptyText, icon }) {
   return () => {
     let renderer = null
     let unmount = null
@@ -21,6 +21,7 @@ export function renderSuggestionMenu({ pluginKey, listboxId, label, emptyText })
       listboxId,
       label,
       emptyText,
+      icon,
       onActiveChange: (optionId) => {
         if (!editorDom) return
         if (optionId) editorDom.setAttribute('aria-activedescendant', optionId)

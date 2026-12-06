@@ -1,6 +1,8 @@
 import { Extension } from '@tiptap/core'
 import { PluginKey } from '@tiptap/pm/state'
 import Suggestion from '@tiptap/suggestion'
+import { createElement } from 'react'
+import { BlockIcon } from '../BlockIcon.jsx'
 import {
   availableSlashItems,
   filterSlashItems,
@@ -33,6 +35,7 @@ export const SlashMenu = Extension.create({
           listboxId: 'slash-menu-options',
           label: 'Insert block',
           emptyText: 'No matching blocks',
+          icon: (item) => createElement(BlockIcon, { id: item.id }),
         }),
       }),
     ]

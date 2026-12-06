@@ -16,7 +16,9 @@ import {
   turnIntoItems,
 } from '../editor/blockCommands.js'
 import { BlockSelection } from '../editor/blockSelection.js'
+import { BlockIcon } from '../editor/BlockIcon.jsx'
 import { OPEN_BLOCK_MENU } from '../editor/extensions/blockKeys.js'
+import { caretLines, lineItems, runLineItem } from '../editor/tableMenu.js'
 import { BlockMenu } from './BlockMenu.jsx'
 import { NotePicker } from './NotePicker.jsx'
 
@@ -158,6 +160,8 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
         .catch(() => announce('Couldn’t copy. Select the text and copy it instead.'))
       return editor.commands.focus()
     }
+    const lines = caretLines(editor.state)
+    if (lines && runLineItem(editor, lines, id)) return editor.commands.focus()
     const range = menuRange(editor.state, block)
     if (id === 'moveTo') return setPicker({ range, doc: editor.state.doc, anchor: menu.anchor })
     if (id === 'page') {
@@ -300,6 +304,7 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
   const turnInto = turnIntoItems(editor, block).map((item) => ({
     id: `turn:${item.id}`,
     label: item.title,
+    icon: <BlockIcon id={item.id} />,
     checked: isBlockType(block, item),
   }))
   const empty = !blocksMarkdown(codec, doc, menuRange(editor.state, block)).trim()
@@ -317,8 +322,17 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
     { id: 'moveTo', label: 'Move to…', disabled: !canTransfer || empty },
     { id: 'delete', label: 'Delete' },
   ]
+  // With the caret in this table, its row and column too: the keyboard way to them.
+  const lines = caretLines(editor.state)
+  const tableLines = lines?.row.tablePos === block.pos ? lines : null
   const groups = [
     ...(turnInto.length ? [{ label: 'Turn into', items: turnInto }] : []),
+    ...(tableLines
+      ? [
+          { label: 'Row', items: lineItems(doc, tableLines.row) },
+          { label: 'Column', items: lineItems(doc, tableLines.column) },
+        ]
+      : []),
     { label: 'Actions', items: actions },
   ]
   return <BlockMenu groups={groups} anchor={anchor} onRun={onRun} onClose={onClose} />

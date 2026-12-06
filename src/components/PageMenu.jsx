@@ -10,6 +10,7 @@ export const PAGE_ACTIONS = [
     { id: 'copy-contents', label: 'Copy page contents' },
   ],
   [
+    { id: 'pin', label: 'Pin to sidebar' },
     { id: 'duplicate', label: 'Duplicate' },
     { id: 'rename', label: 'Rename' },
     { id: 'sub-page', label: 'Add sub-page' },
@@ -30,9 +31,19 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 // - `width`: the notes' width id (noteWidth.js), chosen on a strip as `width-<id>`.
 // - `missing`: `{ key, label }` of properties the open page could show, added as
 //   `property-<key>`; empty for other pages.
+// - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
 // - `onRun(id)`: runs one of PAGE_ACTIONS, the caller closing the menu, or one of the
 //   above.
-export function PageMenu({ path, anchor, opener, width, missing = [], onRun, onClose }) {
+export function PageMenu({
+  path,
+  anchor,
+  opener,
+  width,
+  missing = [],
+  pinned = false,
+  onRun,
+  onClose,
+}) {
   const [info, setInfo] = useState(null)
   useEffect(() => {
     let current = true
@@ -53,7 +64,11 @@ export function PageMenu({ path, anchor, opener, width, missing = [], onRun, onC
       </p>
     </>
   )
-  const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({ items }))
+  const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({
+    items: items.map((item) =>
+      item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,
+    ),
+  }))
   const strip = {
     label: 'Page width',
     segmented: true,

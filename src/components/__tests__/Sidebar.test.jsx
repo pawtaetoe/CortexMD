@@ -73,13 +73,50 @@ describe('Sidebar page menus and Bin', () => {
     act(() => bin.click())
     expect(onBin).toHaveBeenCalledWith(bin)
   })
+
+  it('opens Settings from its button below the Bin', () => {
+    const onSettings = vi.fn()
+    render({ onSettings })
+    const settings = button('Settings')
+    expect(button('Bin').compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    act(() => settings.click())
+    expect(onSettings).toHaveBeenCalledWith(settings)
+  })
 })
 
 describe('Sidebar', () => {
   it('lists top-level pages with no built-in sections', () => {
     render()
     expect(reachable()).toEqual(['Cortex', 'Reading'])
-    expect(container.querySelector('h2')).toBeNull()
+    // Only the user's own pages: no Projects, Areas or other built-in groups.
+    const headings = [...container.querySelectorAll('h2')].map((each) => each.textContent)
+    expect(headings).toEqual(['Pages'])
+  })
+
+  it('shows pinned pages above the tree, opening them on click', () => {
+    render({ pinned: [{ path: 'reading.md', title: 'Reading' }] })
+    const pinned = container.querySelector('section[aria-labelledby="sidebar-pinned"]')
+    expect(pinned.textContent).toContain('Reading')
+    act(() =>
+      [...pinned.querySelectorAll('button')].find((each) => each.textContent === 'Reading').click(),
+    )
+    expect(onOpen).toHaveBeenCalledWith({ path: 'reading.md', title: 'Reading' })
+  })
+
+  it('shows only the row whose ⋯ opened the menu as open', () => {
+    render({ pinned: [{ path: 'reading.md', title: 'Reading' }], pinnedMenuPath: 'reading.md' })
+    const expanded = [...container.querySelectorAll('[aria-label="Options for Reading"]')].map(
+      (each) => each.getAttribute('aria-expanded'),
+    )
+    expect(expanded).toEqual(['true', 'false'])
+  })
+
+  it('collapses every page at once', () => {
+    render()
+    act(() => button('Show pages inside Cortex').click())
+    expect(reachable()).toEqual(['Cortex', 'Sync', 'Reading'])
+    act(() => button('Collapse all pages').click())
+    expect(reachable()).toEqual(['Cortex', 'Reading'])
   })
 
   it('shows and hides the pages inside a page', () => {

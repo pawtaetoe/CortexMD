@@ -9,14 +9,20 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?)`: a new page at the top, or inside `parentPath`.
 // - `onMove(page, parent)`: a page dragged inside `parent`, or to the top level (null).
-// - `onPageMenu(path, button)`: opens a page's ⋯ menu; `menuPath` is the page whose is open.
+// - `onPageMenu(path, button)`: opens a page's ⋯ menu; `menuPath` is the page whose is open
+//   from the tree, `pinnedMenuPath` from Pinned.
 // - `onBin(button)`: opens the Bin.
 // - `vault`: `{ name, root }` of the open vault, null until known; `onVault(button)` opens
 //   its panel, which shows while `vaultOpen`.
+// - `pinned`: listed notes pinned to the top, in pin order.
+// - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
 export function Sidebar({
   vault,
   vaultOpen,
   onVault,
+  pinned = [],
+  onSettings,
+  settingsOpen,
   notes,
   activePath,
   onOpen,
@@ -25,6 +31,7 @@ export function Sidebar({
   onRetry,
   onPageMenu,
   menuPath,
+  pinnedMenuPath,
   onBin,
 }) {
   const [query, setQuery] = useState('')
@@ -73,29 +80,128 @@ export function Sidebar({
         {searching ? (
           <SearchResults search={search} activePath={activePath} onOpen={onOpen} />
         ) : (
-          <PageTree
-            tree={tree}
-            notes={notes}
-            activePath={activePath}
-            onOpen={onOpen}
-            onCreate={onCreate}
-            onMove={onMove}
-            onRetry={onRetry}
-            onPageMenu={onPageMenu}
-            menuPath={menuPath}
-          />
+          <>
+            {pinned.length > 0 && (
+              <section data-pinned aria-labelledby="sidebar-pinned" className="mb-3">
+                <h2 id="sidebar-pinned" className={sectionHeading}>
+                  Pinned
+                </h2>
+                <ul>
+                  {pinned.map((item) => (
+                    <PinnedRow
+                      key={item.path}
+                      item={item}
+                      active={item.path === activePath}
+                      menuOpen={item.path === pinnedMenuPath}
+                      onOpen={onOpen}
+                      onPageMenu={onPageMenu}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+            <PageTree
+              tree={tree}
+              notes={notes}
+              activePath={activePath}
+              onOpen={onOpen}
+              onCreate={onCreate}
+              onMove={onMove}
+              onRetry={onRetry}
+              onPageMenu={onPageMenu}
+              menuPath={menuPath}
+            />
+          </>
         )}
       </div>
+      <div className="flex flex-col">
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(event) => onBin(event.currentTarget)}
+          className={footerButton}
+        >
+          <BinIcon />
+          Bin
+        </button>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={Boolean(settingsOpen)}
+          onClick={(event) => onSettings(event.currentTarget)}
+          className={footerButton}
+        >
+          <SettingsIcon />
+          Settings
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+// A pinned page: opens it, with its ⋯ menu as in the tree.
+function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
+  return (
+    <li
+      className={`group flex items-center rounded-md transition-colors duration-[120ms] ${
+        active
+          ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
+          : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
+      }`}
+    >
       <button
         type="button"
-        aria-haspopup="dialog"
-        onClick={(event) => onBin(event.currentTarget)}
-        className="flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800"
+        aria-current={active ? 'page' : undefined}
+        onClick={() => onOpen({ path: item.path, title: item.title })}
+        data-note-link={item.path}
+        className="min-w-0 flex-1 truncate py-1 pr-1 pl-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
       >
-        <BinIcon />
-        Bin
+        {item.icon && (
+          <span aria-hidden="true" className="mr-1.5">
+            {item.icon}
+          </span>
+        )}
+        {item.title}
       </button>
-    </nav>
+      <button
+        type="button"
+        aria-label={`Options for ${item.title}`}
+        title="Unpin, delete, duplicate and more"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(event) => onPageMenu(item.path, event.currentTarget)}
+        className={`${rowAction} mr-1 ${menuOpen ? 'bg-stone-300/60 opacity-100 dark:bg-stone-700' : 'opacity-0'}`}
+      >
+        <span aria-hidden="true">⋯</span>
+      </button>
+    </li>
+  )
+}
+
+// Two chevrons meeting, drawn in the text colour.
+function CollapseIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <path d="m7 4 5 5 5-5M7 20l5-5 5 5" />
+    </svg>
+  )
+}
+
+// A gear, drawn in the text colour.
+function SettingsIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+    </svg>
   )
 }
 
@@ -230,6 +336,18 @@ function PageTree({
         topLevelTarget ? 'outline-indigo-300 dark:outline-indigo-700' : 'outline-transparent'
       }`}
     >
+      <div className="group/pages flex items-center justify-between pr-1">
+        <h2 className={sectionHeading}>Pages</h2>
+        <button
+          type="button"
+          aria-label="Collapse all pages"
+          title="Collapse all"
+          onClick={() => setExpanded(new Set())}
+          className={`${rowAction} opacity-0 group-hover/pages:opacity-100`}
+        >
+          <CollapseIcon />
+        </button>
+      </div>
       <TreeLevel
         nodes={tree}
         depth={0}
@@ -501,6 +619,13 @@ function SkeletonRows() {
 // A row's ⋯ and + buttons, shown while the row is hovered or they have focus.
 const rowAction =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-500 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 group-hover:opacity-100 dark:text-stone-400 dark:hover:bg-stone-700'
+
+// Bin and Settings at the foot of the sidebar.
+const footerButton =
+  'flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800'
+
+// A section's name in the sidebar: Pinned, Pages.
+const sectionHeading = 'px-2 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400'
 
 const quietButton =
   'rounded-md border border-stone-200 px-2 py-1 text-sm transition-colors duration-[120ms] hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-stone-800'

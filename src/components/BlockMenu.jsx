@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isComposing } from '../keys.js'
 import { placePopover } from './placePopover.js'
+import { segmentClass, segmentedTrack } from './segmented.js'
 
 // What a click can focus by itself, so the menu leaves focus to it.
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]'
@@ -167,22 +168,14 @@ export function BlockMenu({
               </p>
             )}
             {group.segmented && (
-              <div className="mx-2.5 my-1 flex gap-0.5 rounded-lg bg-stone-100 p-0.5 dark:bg-stone-800">
+              <div className={`mx-2.5 my-1 ${segmentedTrack}`}>
                 {group.items.map((item) => (
                   <div
                     key={item.id}
                     {...itemProps(item)}
                     aria-label={item.label}
                     title={item.label}
-                    className={`flex-1 cursor-pointer rounded-md py-1 text-center text-sm outline-none transition-colors duration-[120ms] ${
-                      item.checked
-                        ? 'bg-white font-medium text-stone-900 shadow-sm dark:bg-stone-600 dark:text-stone-50'
-                        : 'text-stone-600 hover:text-stone-900 dark:text-stone-300 dark:hover:text-stone-50'
-                    } ${
-                      items.indexOf(item) === index
-                        ? 'ring-2 ring-indigo-400 ring-inset dark:ring-indigo-300'
-                        : ''
-                    }`}
+                    className={segmentClass(item.checked, items.indexOf(item) === index)}
                   >
                     {item.short ?? item.label}
                   </div>

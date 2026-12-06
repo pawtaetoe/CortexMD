@@ -4,10 +4,12 @@ import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
+import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
 import { noteToReopen, rememberNote } from './lastNote.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
+import { loadPins, pinnedNotes, pinsAfterMoves, savePins, togglePin } from './pins.js'
 import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
@@ -39,13 +41,27 @@ async function saveAll(saver) {
   while (saver.running)
 }
 
-// Focuses `opener` once a page action's changes show, or the sidebar's first button if it
-// went away.
-function refocusFrom(opener) {
+// Focuses `opener` once a page action's changes show; if it went away, `near` (found
+// before the change), else the sidebar's first button.
+function refocusFrom(opener, near = null) {
   requestAnimationFrame(() => {
     if (opener.isConnected) opener.focus()
+    else if (near?.isConnected) near.focus()
     else document.querySelector('nav button')?.focus()
   })
+}
+
+// Where focus goes when a pinned row goes: the next or previous pinned page, else the
+// page's row in the tree.
+function nearPinnedRow(opener, path) {
+  const row = opener.closest('[data-pinned] li')
+  if (!row) return null
+  const beside = row.nextElementSibling ?? row.previousElementSibling
+  return (
+    beside?.querySelector('button') ??
+    document.querySelector(`nav [data-pinned] ~ * [data-note-link="${CSS.escape(path)}"]`) ??
+    null
+  )
 }
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
@@ -114,6 +130,17 @@ export function App({ vault, initial, onSwitched }) {
     if (root && (openedPath || launched.current)) rememberNote(openedPath, root)
   }, [openedPath, root])
 
+  // Pages pinned to the top of the sidebar, this vault's; kept as they change.
+  const [pins, setPins] = useState(() => (root ? loadPins(root) : []))
+  const [pinsFor, setPinsFor] = useState(root)
+  if (root !== pinsFor) {
+    setPinsFor(root)
+    setPins(root ? loadPins(root) : [])
+  }
+  useEffect(() => {
+    if (root) savePins(root, pins)
+  }, [root, pins])
+
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
   useEffect(() => {
@@ -147,6 +174,7 @@ export function App({ vault, initial, onSwitched }) {
     () => new Map(notes.items.filter((item) => item.icon).map((item) => [item.path, item.icon])),
     [notes.items],
   )
+  const pinnedItems = useMemo(() => pinnedNotes(pins, notes.items), [pins, notes.items])
   const commands = useMemo(
     () => [
       ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
@@ -232,6 +260,8 @@ export function App({ vault, initial, onSwitched }) {
         `Moved ${title(page) ?? 'the page'} ${parent ? `inside ${title(parent)}` : 'to the top level'}`,
       )
       await loadNotes()
+      // With the new list, so a pinned row never drops out for a frame.
+      setPins((pinned) => pinsAfterMoves(pinned, moves))
       if (current === null || !stillOpen()) return true
       try {
         if (now !== current) {
@@ -287,6 +317,8 @@ export function App({ vault, initial, onSwitched }) {
   const discard = async (page) => {
     const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
+    // Its pins go too, so none lands on a page later made at the same path.
+    setPins((pinned) => pinned.filter((pin) => !isWithin(pin, page)))
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
       showView(() => {
@@ -298,8 +330,18 @@ export function App({ vault, initial, onSwitched }) {
     await loadNotes()
   }
 
-  // How wide notes are, for every note.
+  // How wide notes are, for every note; picked in a page's ⋯ menu or in Settings.
   const [noteWidth, setNoteWidth] = useState(loadNoteWidth)
+  const chooseWidth = useCallback((width) => {
+    setNoteWidth(width)
+    saveNoteWidth(width)
+  }, [])
+  // Settings, opened from the sidebar: `{ anchor, opener }` while open.
+  const [settingsView, setSettingsView] = useState(null)
+  const closeSettings = useCallback(() => {
+    settingsView?.opener.focus()
+    setSettingsView(null)
+  }, [settingsView])
   // The open page's optional properties, for its ⋯ menu (see NoteEditor `pageRef`).
   const pageRef = useRef(null)
   // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener, missing }`
@@ -313,6 +355,13 @@ export function App({ vault, initial, onSwitched }) {
       current?.opener === opener ? null : { path, opener, missing, anchor: { left, top, bottom } },
     )
   }, [])
+  // Where in the sidebar the open menu came from, if there.
+  const menuOpener = pageMenu?.opener
+  const menuFrom = !menuOpener?.closest('nav')
+    ? null
+    : menuOpener.closest('[data-pinned]')
+      ? 'pinned'
+      : 'tree'
   const closePageMenu = useCallback(
     (returnFocus) => {
       if (returnFocus) pageMenu?.opener.focus()
@@ -353,6 +402,7 @@ export function App({ vault, initial, onSwitched }) {
     setPaletteOpen(false)
     setPageMenu(null)
     setBinView(null)
+    setSettingsView(null)
     setMoving(null)
     const flushOpen = async () => {
       const saver = saverRef.current?.saver
@@ -380,14 +430,21 @@ export function App({ vault, initial, onSwitched }) {
     const { path, opener, anchor } = pageMenu
     // The menu stays, showing the width picked.
     if (id.startsWith('width-')) {
-      const width = id.slice('width-'.length)
-      setNoteWidth(width)
-      saveNoteWidth(width)
+      chooseWidth(id.slice('width-'.length))
       return
     }
     setPageMenu(null)
     if (id.startsWith('property-')) {
       pageRef.current?.add(id.slice('property-'.length))
+      return
+    }
+    if (id === 'pin') {
+      const title = titles.get(path) ?? 'the page'
+      setNews(pins.includes(path) ? `Unpinned ${title}` : `Pinned ${title}`)
+      const near = nearPinnedRow(opener, path)
+      setPins((current) => togglePin(current, path))
+      // An unpinned row's ⋯ goes with it.
+      refocusFrom(opener, near)
       return
     }
     const entry = { path, title: titles.get(path) ?? 'Untitled' }
@@ -512,7 +569,8 @@ export function App({ vault, initial, onSwitched }) {
         inert={switching}
         aria-busy={switching}
         onAnimationEnd={(event) => event.target === event.currentTarget && setEntering(false)}
-        className={`grid h-full grid-cols-[16rem_minmax(0,1fr)] bg-stone-50 text-stone-800 transition-opacity duration-[120ms] dark:bg-stone-900 dark:text-stone-200 ${
+        // The sidebar narrows to its old width only in a narrow window.
+        className={`grid h-full grid-cols-[clamp(16rem,30vw,24rem)_minmax(0,1fr)] bg-stone-50 text-stone-800 transition-opacity duration-[120ms] dark:bg-stone-900 dark:text-stone-200 ${
           switching ? 'opacity-70' : ''
         } ${entering ? 'vault-enter' : ''}`}
       >
@@ -520,6 +578,14 @@ export function App({ vault, initial, onSwitched }) {
           vault={vault}
           vaultOpen={Boolean(vaultView)}
           onVault={(opener) => showVaultPanel(opener)}
+          pinned={pinnedItems}
+          settingsOpen={Boolean(settingsView)}
+          onSettings={(opener) => {
+            const { left, top, bottom } = opener.getBoundingClientRect()
+            setSettingsView((current) =>
+              current ? null : { opener, anchor: { left, top, bottom } },
+            )
+          }}
           notes={notes}
           activePath={open?.path ?? null}
           onOpen={openNote}
@@ -527,7 +593,9 @@ export function App({ vault, initial, onSwitched }) {
           onMove={movePageTo}
           onRetry={loadNotes}
           onPageMenu={openPageMenu}
-          menuPath={pageMenu?.opener.closest('nav') ? pageMenu.path : null}
+          // Only the row whose ⋯ opened the menu shows it open.
+          menuPath={menuFrom === 'tree' ? pageMenu.path : null}
+          pinnedMenuPath={menuFrom === 'pinned' ? pageMenu.path : null}
           onBin={(opener) => {
             const { left, top, bottom } = opener.getBoundingClientRect()
             setBinView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
@@ -650,9 +718,19 @@ export function App({ vault, initial, onSwitched }) {
             anchor={pageMenu.anchor}
             opener={pageMenu.opener}
             width={noteWidth}
+            pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
             onRun={runPageAction}
             onClose={closePageMenu}
+          />
+        )}
+        {settingsView && (
+          <SettingsPanel
+            anchor={settingsView.anchor}
+            opener={settingsView.opener}
+            width={noteWidth}
+            onWidth={chooseWidth}
+            onClose={closeSettings}
           />
         )}
         {binView && (

@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { errorMessage, forgetBinned, listBin, restoreBinned } from '../vault.js'
-import { placePopover } from './placePopover.js'
+import { usePopover } from './usePopover.js'
 
 const BINNED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
@@ -26,27 +26,8 @@ export function BinPanel({ anchor, opener, onRestored, onClose }) {
     }
   }, [])
 
-  // Placed again as the list fills in and changes its height.
-  useLayoutEffect(() => placePopover(panel.current, anchor), [anchor, bin])
-  useEffect(() => panel.current?.focus(), [])
-  // Focus that fell to the page, as the button holding it went or was disabled, comes back
-  // to the panel, so Esc still closes it; focus moved elsewhere stays.
-  useEffect(() => {
-    const lost = !document.activeElement || document.activeElement === document.body
-    if (busy === null && lost) panel.current?.focus()
-  }, [busy, bin, confirming])
-
   // A click elsewhere closes it; so does Esc.
-  useEffect(() => {
-    const outside = (event) => {
-      const target = event.target
-      const inside = panel.current?.contains(target) || opener?.contains(target)
-      if (target instanceof Node && inside) return
-      onClose()
-    }
-    document.addEventListener('pointerdown', outside, true)
-    return () => document.removeEventListener('pointerdown', outside, true)
-  }, [onClose, opener])
+  usePopover(panel, { anchor, opener, onClose })
 
   const run = async (item, action) => {
     setBusy(item.id)

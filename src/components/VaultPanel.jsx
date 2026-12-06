@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { chooseVaultFolder, errorMessage, openChosenVault } from '../vault.js'
-import { placePopover } from './placePopover.js'
+import { usePopover } from './usePopover.js'
 
 // The open vault's folder, and choosing another one to open instead (docs/03 §5).
 // - `vault`: `{ root, name }` of the open vault.
@@ -25,28 +25,10 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
   }, [])
   const show = useCallback((next) => live.current && setStep(next), [])
 
-  useLayoutEffect(() => placePopover(panel.current, anchor), [anchor, step])
-  useEffect(() => panel.current?.focus(), [])
-  // Focus that fell to the page, as its button went or was disabled, comes back here.
-  useEffect(() => {
-    const lost = !document.activeElement || document.activeElement === document.body
-    if (lost) panel.current?.focus()
-  }, [step])
-
   // A click elsewhere closes it, unless a folder is being picked or opened; so does Esc.
   const opening = step.kind === 'opening'
   const busy = opening || step.kind === 'checking'
-  useEffect(() => {
-    if (busy) return undefined
-    const outside = (event) => {
-      const target = event.target
-      const inside = panel.current?.contains(target) || opener?.contains(target)
-      if (target instanceof Node && inside) return
-      onClose()
-    }
-    document.addEventListener('pointerdown', outside, true)
-    return () => document.removeEventListener('pointerdown', outside, true)
-  }, [onClose, opener, busy])
+  usePopover(panel, { anchor, opener, onClose, holding: busy })
 
   const open = useCallback(
     async (name) => {

@@ -4696,6 +4696,7 @@ dependencies = [
  "diffy",
  "fd-lock",
  "imagesize",
+ "libc",
  "pdf-extract",
  "proptest",
  "quick-xml",

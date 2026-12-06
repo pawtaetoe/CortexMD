@@ -122,6 +122,75 @@ describe('App, page stores across moves and the Bin', () => {
   })
 })
 
+describe('App, pages renamed on opening the vault', () => {
+  const render = (vault, initial = { items: BEFORE, last: null }) =>
+    act(async () => root.render(<App vault={vault} initial={initial} />))
+  const notice = () => container.querySelector('section[aria-label="Renamed pages"]') ?? undefined
+  const news = () => container.querySelector('p[role="status"]').textContent
+  const page = (from, to) => ({ from, to, linksUpdated: true })
+
+  it('lists the renames, the first five and how many more, until dismissed', async () => {
+    const renamed = Array.from({ length: 7 }, (_, i) => page(`n:${i}.md`, `n-${i}.md`))
+    await render({ root: VAULT, name: 'Notes', renamed })
+    expect(notice().textContent).toContain('7 pages were renamed')
+    expect(notice().textContent).toContain('Links to them were updated.')
+    expect(news()).toContain('7 pages were renamed')
+    const items = [...notice().querySelectorAll('li')].map((item) => item.textContent)
+    expect(items).toEqual([
+      'n:0 →is now n-0',
+      'n:1 →is now n-1',
+      'n:2 →is now n-2',
+      'n:3 →is now n-3',
+      'n:4 →is now n-4',
+      'and 2 more',
+    ])
+    const dismiss = notice().querySelector('button')
+    dismiss.focus()
+    act(() => dismiss.click())
+    expect(notice()).toBeUndefined()
+    expect(document.activeElement).toBe(container.querySelector('nav button'))
+  })
+
+  it('says one page was renamed, and nothing when none were', async () => {
+    await render({ root: VAULT, name: 'Notes', renamed: [page('a:b.md', 'a-b.md')] })
+    expect(notice().textContent).toContain('A page was renamed')
+    await render({ root: VAULT, name: 'Notes', renamed: [] })
+    expect(notice()).toBeUndefined()
+  })
+
+  it('says when some links still use the old names', async () => {
+    const renamed = [page('a:b.md', 'a-b.md'), { ...page('c:d.md', 'c-d.md'), linksUpdated: false }]
+    await render({ root: VAULT, name: 'Notes', renamed })
+    expect(notice().textContent).toContain('Some links still use the old names')
+    expect(notice().textContent).not.toContain('Links to them were updated.')
+  })
+
+  it('keeps the pin, recent, font, folds and last note of a page renamed with its sub-page', async () => {
+    const after = [
+      { path: 'Idea.md', title: 'Upper' },
+      { path: 'idea-2.md', title: 'Lower' },
+      { path: 'idea-2/child.md', title: 'Child' },
+    ]
+    localStorage.setItem(`cortexmd.pins:${VAULT}`, JSON.stringify(['idea.md', 'Idea.md']))
+    localStorage.setItem(`cortexmd.recent:${VAULT}`, JSON.stringify(['idea.md']))
+    localStorage.setItem(
+      `cortexmd.pageFonts:${VAULT}`,
+      JSON.stringify({ 'idea.md': { size: 'l' } }),
+    )
+    localStorage.setItem(`cortexmd.folds:${VAULT}`, JSON.stringify({ 'idea/child.md': [FOLD] }))
+    localStorage.setItem(`cortexmd.lastNote:${VAULT}`, 'idea/child.md')
+    listNotes.mockResolvedValue(after)
+    await render({ root: VAULT, name: 'Notes', renamed: [page('idea.md', 'idea-2.md')] }, null)
+    await settle()
+    expect(stored('pins')).toEqual(['idea-2.md', 'Idea.md'])
+    expect(stored('recent')).toEqual(['idea-2.md'])
+    expect(stored('pageFonts')).toEqual({ 'idea-2.md': { size: 'l' } })
+    expect(stored('folds')).toEqual({ 'idea-2/child.md': [FOLD] })
+    expect(localStorage.getItem(`cortexmd.lastNote:${VAULT}`)).toBe('idea-2/child.md')
+    expect(container.querySelector('.note-content')).not.toBeNull()
+  })
+})
+
 describe('App, a vault made by a newer CortexMD', () => {
   async function openIn(vault, body = 'Text\n', properties = { title: 'A' }) {
     const note = { body, properties, rev: 'r1' }

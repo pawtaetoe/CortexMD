@@ -5,17 +5,25 @@ import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
+import { RenamedNotice, renamedSummary } from './components/RenamedNotice.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
 import { foldsWith } from './folds.js'
-import { noteToReopen, rememberNote } from './lastNote.js'
+import { noteToReopen, rememberNote, rememberedAfterMoves } from './lastNote.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { fontStyleVars } from './noteFont.js'
 import { pinnedNotes, togglePin } from './pins.js'
 import { recentNotes, recentsAfterVisit } from './recents.js'
 import { usePageStores } from './usePageStores.js'
-import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
+import {
+  canMoveTo,
+  discardPage,
+  isWithin,
+  movedPath,
+  movesFromRenames,
+  relocatePage,
+} from './pageMoves.js'
 import {
   HISTORY_COMMAND,
   MOVE_PAGE_COMMAND,
@@ -161,12 +169,23 @@ export function App({ vault, initial, onSwitched }) {
   // In-app moves under way: their pins, fonts, folds and recents follow them only once each
   // is done.
   const movesUnderWay = useRef(0)
+  // The vault's renames on opening (`vault.renamed`) whose page stores have followed them.
+  const followedRenames = useRef(null)
   // Pages deleted or moved by another app take their pins, fonts, folds and recents with
-  // them, so none lands on a later page at the same path.
+  // them, so none lands on a later page at the same path. Pages renamed on opening keep
+  // theirs, and the last note, as after a move; before the launch reopen below runs.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
+    const renamed = vault?.renamed ?? []
+    if (renamed.length && followedRenames.current !== renamed) {
+      followedRenames.current = renamed
+      const moves = movesFromRenames([...listed], renamed)
+      afterMoves(moves)
+      linkedFromAfterMoves(moves)
+      rememberedAfterMoves(root, moves)
+    }
     keepListed(listed)
-  }, [notes, listed, keepListed])
+  }, [notes, listed, keepListed, vault, afterMoves, root])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -580,11 +599,18 @@ export function App({ vault, initial, onSwitched }) {
   }, [initial])
   // The chosen vault couldn't open at launch: `{ message }` once Try again failed too.
   const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
+  // Pages renamed on opening the vault, listed until dismissed.
+  const [renamed, setRenamed] = useState(vault?.renamed ?? [])
   const [noticeFor, setNoticeFor] = useState(vault)
   if (vault !== noticeFor) {
     setNoticeFor(vault)
     setNotice(vault?.unavailable ? {} : null)
+    setRenamed(vault?.renamed ?? [])
   }
+  // Read out through the status region already in place, so screen readers hear it.
+  useEffect(() => {
+    if (vault?.renamed?.length) setNews(renamedSummary(vault.renamed))
+  }, [vault])
 
   // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
   const runPaletteAction = async (action, returnTo) => {
@@ -720,6 +746,18 @@ export function App({ vault, initial, onSwitched }) {
                   </button>
                 </span>
               </div>
+            )}
+            {renamed.length > 0 && (
+              <RenamedNotice
+                renamed={renamed}
+                onDismiss={() => {
+                  // Focus goes on to the note, else the sidebar, not lost with the button.
+                  const next =
+                    document.querySelector('.note-content') ?? document.querySelector('nav button')
+                  next?.focus()
+                  setRenamed([])
+                }}
+              />
             )}
             {openError && (
               <div

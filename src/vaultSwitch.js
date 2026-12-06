@@ -1,5 +1,8 @@
 // Switching to another vault folder (docs/03 §5), apart from the UI around it.
 
+import { rememberedAfterMoves } from './lastNote.js'
+import { movesFromRenames } from './pageMoves.js'
+
 // Opens another vault once the open note's edits are saved, and loads what the new vault
 // shows first, so the switch shows as one change.
 // - `steps`: `{ flushOpen, open, listNotes, readNote, noteToReopen }`. `flushOpen()`
@@ -18,6 +21,12 @@ export async function switchVault({ flushOpen, open, listNotes, readNote, noteTo
     // The new vault's sidebar loads its list again, with Retry.
     return { info, items: null, last: null }
   }
+  // A last note opening the vault renamed reopens at its new name.
+  const moves = movesFromRenames(
+    items.map((item) => item.path),
+    info.renamed ?? [],
+  )
+  if (moves.length) rememberedAfterMoves(info.root, moves)
   const entry = noteToReopen(items, info.root)
   let last = null
   if (entry) {

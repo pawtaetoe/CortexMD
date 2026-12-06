@@ -59,7 +59,22 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 // The default desktop vault, `<home>/CortexMD` (docs/03 §5), made if missing.
 fn open_vault(root: &Path, index_cache: &Path) -> Result<Vault, VaultError> {
     fs::create_dir_all(root)?;
-    Vault::open(root, index_cache)
+    open_renaming(root, index_cache)
+}
+
+// Opens the vault at `root`, renaming pages whose names won't work on every device
+// (docs/03 §2); the window lists them. A failure there leaves the vault open as it is.
+pub(crate) fn open_renaming(root: &Path, index_cache: &Path) -> Result<Vault, VaultError> {
+    let mut vault = Vault::open(root, index_cache)?;
+    match vault.rename_non_portable(&commands::human()) {
+        Ok(skipped) => {
+            for (path, error) in skipped {
+                eprintln!("Left {path} as it was while renaming pages for every device: {error}");
+            }
+        }
+        Err(error) => eprintln!("Couldn't finish renaming pages for every device: {error}"),
+    }
+    Ok(vault)
 }
 
 // Why the vault at `root` didn't open, for the user; the full error goes to the log.
@@ -93,7 +108,7 @@ fn open_at_launch(
                     reason: reason.to_owned(),
                     default: false,
                 },
-                None => match Vault::open(&root, index_cache) {
+                None => match open_renaming(&root, index_cache) {
                     Ok(vault) => return (Some(vault), None),
                     Err(error) => failed(root, &error, false),
                 },
@@ -281,6 +296,23 @@ mod tests {
         assert_eq!(unavailable.root, gone);
         assert!(!unavailable.default);
         assert!(!gone.exists());
+    }
+
+    // Windows can't hold the name, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn launch_renames_pages_whose_names_wont_work_everywhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("Notes");
+        fs::create_dir_all(chosen.join(".cortex")).unwrap();
+        fs::write(chosen.join("Plan: Q3.md"), "# Plan\n").unwrap();
+        let cache = dir.path().join("cache");
+
+        let (vault, _) = open_at_launch(Some(chosen.clone()), &dir.path().join("x"), &cache);
+        let renamed = vault.unwrap().take_renamed();
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0].to, "Plan- Q3.md");
+        assert!(chosen.join("Plan- Q3.md").is_file());
     }
 
     #[test]

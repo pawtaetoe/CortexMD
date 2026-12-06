@@ -10,16 +10,17 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 use vault_core::{
-    FolderKind, Vault, VaultError, folder_name, inspect_folder, is_vault, remove_vault_data,
+    FolderKind, Renamed, Vault, VaultError, folder_name, inspect_folder, is_vault,
+    remove_vault_data,
 };
 
 use crate::commands::{CommandError, CommandResult};
 use crate::vault_service::VaultGone;
-use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, vault_place};
+use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, vault_place};
 
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen
-// folder that couldn't open at launch, if any, and whether it is in a newer format, so
-// read-only (docs/05 §3).
+// folder that couldn't open at launch, if any, whether it is in a newer format, so
+// read-only (docs/05 §3), and the pages renamed on opening it, told once (docs/03 §2).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
@@ -27,6 +28,7 @@ pub struct VaultInfo {
     name: String,
     unavailable: Option<UnavailableInfo>,
     read_only: bool,
+    renamed: Vec<Renamed>,
 }
 
 // A folder that couldn't open: `reason` says why and what to do; `missing` if it isn't there,
@@ -90,12 +92,13 @@ fn unavailable_info(unavailable: &Unavailable) -> UnavailableInfo {
     }
 }
 
-fn info(state: &AppState, (root, read_only): &OpenVault) -> VaultInfo {
+fn info(state: &AppState, (root, read_only): &OpenVault, renamed: Vec<Renamed>) -> VaultInfo {
     VaultInfo {
         root: shown(root),
         name: folder_name(root),
         unavailable: lock(&state.unavailable).as_ref().map(unavailable_info),
         read_only: *read_only,
+        renamed,
     }
 }
 
@@ -180,8 +183,17 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState> {
-    if let Some(open) = open_vault(&state).await? {
-        return Ok(VaultState::Open(info(&state, &open)));
+    let open = state
+        .vault
+        .with_slot(|open| {
+            open.as_mut().map(|vault| {
+                let open = (vault.root().to_path_buf(), vault.is_read_only());
+                (open, vault.take_renamed())
+            })
+        })
+        .await?;
+    if let Some((open, renamed)) = open {
+        return Ok(VaultState::Open(info(&state, &open, renamed)));
     }
     let unavailable = lock(&state.unavailable).clone();
     Ok(VaultState::Failed(unavailable_info(
@@ -306,7 +318,7 @@ fn data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
 // finish is removed again, so the folder is as it was.
 fn open_checked(root: &Path, kind: &FolderKind, index_cache: &Path) -> CommandResult<Vault> {
     let fresh = *kind != FolderKind::Vault;
-    Vault::open(root, index_cache).map_err(|error| {
+    open_renaming(root, index_cache).map_err(|error| {
         // Its data folder was made, so the failure was reading the notes, not writing.
         let made = fresh && is_vault(root);
         if made && let Err(left) = remove_vault_data(root) {
@@ -359,11 +371,12 @@ async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandR
         },
     )
     .await?;
-    let Some(vault) = opened else {
+    let Some(mut vault) = opened else {
         let open = open_vault(state).await?.ok_or(VaultGone)?;
-        return Ok(info(state, &open));
+        return Ok(info(state, &open, Vec::new()));
     };
     let open = (vault.root().to_path_buf(), vault.is_read_only());
+    let renamed = vault.take_renamed();
     // Dropping only signals the watcher's thread; `rescan` skips a vault no longer open.
     drop(lock(&state.watcher).take());
     let old = state
@@ -376,7 +389,7 @@ async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandR
     // Closing joins the old vault's attachment worker, which may be mid-extraction; that
     // waits on a blocking thread, not on the vault thread or the switch.
     tauri::async_runtime::spawn_blocking(move || drop(old));
-    Ok(info(state, &open))
+    Ok(info(state, &open, renamed))
 }
 
 // Remembers `root` for the next launch; the default is kept as no choice, so it follows

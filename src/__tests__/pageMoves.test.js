@@ -7,6 +7,7 @@ import {
   keyedListed,
   keyedWithout,
   movedPath,
+  movesFromRenames,
   parentOf,
   pathsAfterMoves,
   pathsListed,
@@ -37,6 +38,30 @@ describe('per-page device state', () => {
   it('keeps only listed pages, unchanged when all are', () => {
     expect(keyedListed(pages, new Set(['c.md']))).toEqual({ 'c.md': 'small' })
     expect(keyedListed(pages, new Set(['a.md', 'a/b.md', 'c.md']))).toBe(pages)
+  })
+})
+
+describe('movesFromRenames', () => {
+  it('finds each listed page moved by renamed pages and folders, in the order made', () => {
+    const renamed = [
+      { from: 'Plan: Q3.md', to: 'Plan- Q3.md' },
+      { from: 'Plan- Q3/Tasks?.md', to: 'Plan- Q3/Tasks-.md' },
+      { from: 'notes', to: 'notes-2' },
+    ]
+    const paths = [
+      'Plan- Q3.md',
+      'Plan- Q3/Tasks-.md',
+      'Plan- Q3/ok.md',
+      'notes-2/x.md',
+      'Notes.md',
+    ]
+    expect(movesFromRenames(paths, renamed)).toEqual([
+      { from: 'Plan: Q3.md', to: 'Plan- Q3.md' },
+      { from: 'Plan: Q3/Tasks?.md', to: 'Plan- Q3/Tasks-.md' },
+      { from: 'Plan: Q3/ok.md', to: 'Plan- Q3/ok.md' },
+      { from: 'notes/x.md', to: 'notes-2/x.md' },
+    ])
+    expect(movesFromRenames(paths, [])).toEqual([])
   })
 })
 

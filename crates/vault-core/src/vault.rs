@@ -1,9 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_norway::{Mapping, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::actor::{Actor, ActorKind};
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
@@ -20,6 +21,7 @@ use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
+use crate::portable::{self, Renamed, SlugRename};
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
 use crate::writer::{Change, VaultWriter, is_free, normalize_text, read_file};
@@ -109,6 +111,10 @@ pub struct Vault {
     writer: Option<VaultWriter>,
     indexer: Indexer,
     attachments: AttachmentIndexer,
+    // Whether the opening scan saw a page `rename_non_portable` would rename.
+    non_portable: bool,
+    // What `rename_non_portable` renamed, until `take_renamed` hands it over.
+    renamed: Vec<Renamed>,
 }
 
 impl Vault {
@@ -135,7 +141,7 @@ impl Vault {
             (Some(writer), root.join(CORTEX_DIR).join(INDEX_FILE))
         };
         let mut indexer = Indexer::open_at(&root, &index)?;
-        indexer.scan()?;
+        let scanned = indexer.scan()?;
         let attachments = AttachmentIndexer::start(&root, &index, extractor)?;
         // Every attachment: titles may follow notes edited while the vault was closed.
         for path in indexer.attachment_paths()? {
@@ -146,7 +152,100 @@ impl Vault {
             writer,
             indexer,
             attachments,
+            non_portable: scanned.non_portable,
+            renamed: Vec::new(),
         })
+    }
+
+    // Gives pages and folders whose names break the portable rules (made by other apps)
+    // portable ones, sub-pages moving along, and points links at the new names
+    // (docs/03 §2). Run once after opening, and only if the opening scan saw such a page;
+    // a read-only vault is left as it is. Returns what was left undone, and why: a page
+    // that kept its name or a note whose links weren't updated. `take_renamed` gives what
+    // was renamed.
+    pub fn rename_non_portable(&mut self, actor: &Actor) -> Result<Vec<(String, VaultError)>> {
+        if self.is_read_only() || !std::mem::take(&mut self.non_portable) {
+            return Ok(Vec::new());
+        }
+        let mut pass = portable::rename_non_portable(&self.root);
+        if pass.slugs.is_empty() {
+            return Ok(pass.skipped);
+        }
+        // Recorded first, so a failure below still shows the renames, links not updated.
+        let first = self.renamed.len();
+        self.renamed.extend(pass.renamed);
+        let updated = self.point_links(&pass.slugs, actor, &mut pass.skipped)?;
+        for (renamed, updated) in self.renamed[first..].iter_mut().zip(updated) {
+            renamed.links_updated = updated;
+        }
+        Ok(pass.skipped)
+    }
+
+    // Points links at the renamed pages' new names, each note in its own commit, so one
+    // that can't be written holds back no other. Returns, per rename, whether every note
+    // linking to it was updated; the rest go in `skipped`.
+    fn point_links(
+        &mut self,
+        slugs: &[SlugRename],
+        actor: &Actor,
+        skipped: &mut Vec<(String, VaultError)>,
+    ) -> Result<Vec<bool>> {
+        self.rescan()?;
+        // Each rename in turn, so a link into a renamed page's renamed sub-page gets both.
+        let rename = |slug: &str| {
+            slugs.iter().fold(None, |renamed: Option<String>, moved| {
+                let slug = renamed.as_deref().unwrap_or(slug);
+                let found = match moved.exact {
+                    true => renamed_exactly(slug, &moved.from, &moved.to),
+                    false => renamed_slug(slug, &moved.from, &moved.to),
+                };
+                found.or(renamed)
+            })
+        };
+        // Each linking note, with the renames it may link to.
+        let mut referrers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, moved) in slugs.iter().enumerate() {
+            for path in self.indexer.backlinks_under(&moved.from)? {
+                referrers.entry(path).or_default().push(index);
+            }
+        }
+        let mut updated = vec![true; slugs.len()];
+        for (path, renames) in referrers {
+            if let Err(error) = self.point_links_in(&path, rename, actor) {
+                for index in renames {
+                    updated[index] = false;
+                }
+                skipped.push((path, error));
+            }
+        }
+        Ok(updated)
+    }
+
+    fn point_links_in(
+        &mut self,
+        path: &str,
+        rename: impl Fn(&str) -> Option<String>,
+        actor: &Actor,
+    ) -> Result<()> {
+        let path = VaultPath::parse(path)?;
+        let (text, rev) = self.read_text(&path)?;
+        let Some(text) = rewrite_body(&text, rename) else {
+            return Ok(());
+        };
+        // A write failing after its journal entry fails again at every open, keeping the
+        // vault shut; this pass was not asked for, so a note that looks unwritable is left.
+        check_writable(&path.to_fs_path(&self.root))?;
+        let change = Change::Write {
+            path,
+            bytes: text.into_bytes(),
+            expected: Some(rev),
+        };
+        self.commit(vec![change], actor).map(drop)
+    }
+
+    // Pages renamed since the last call, once each, for the window to list.
+    pub fn take_renamed(&mut self) -> Vec<Renamed> {
+        std::mem::take(&mut self.renamed)
     }
 
     // The vault's folder, as `fs::canonicalize` gave it on open.
@@ -1139,7 +1238,7 @@ impl Vault {
             from: VaultPath::parse(&format!("{from_slug}.md"))?,
             to: VaultPath::parse(&format!("{to_slug}.md"))?,
         }];
-        let mut children = note_files(&self.root, &self.root.join(from_slug))?;
+        let mut children = note_files(&self.root, &self.root.join(from_slug))?.notes;
         children.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         for (child, _) in children {
             let rest = &child.as_str()[from_slug.len()..];
@@ -1259,6 +1358,26 @@ fn renamed_slug(slug: &str, from: &str, to: &str) -> Option<String> {
     None
 }
 
+// As `renamed_slug`, matching only `from`'s own spelling (in NFC), not other cases.
+fn renamed_exactly(slug: &str, from: &str, to: &str) -> Option<String> {
+    let (slug, from): (String, String) = (slug.nfc().collect(), from.nfc().collect());
+    if slug == from {
+        return Some(to.to_owned());
+    }
+    let rest = slug.strip_prefix(&from)?.strip_prefix('/')?;
+    Some(format!("{to}/{rest}"))
+}
+
+// Whether `file` and its folder look writable, an error saying why not; only writing knows.
+fn check_writable(file: &Path) -> Result<()> {
+    fs::OpenOptions::new().write(true).open(file)?;
+    let folder = file.parent().unwrap_or(file);
+    if fs::metadata(folder)?.permissions().readonly() {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+    }
+    Ok(())
+}
+
 // `<id>.<ext>`: how an embed or a `cover` names a file in `.attachments`.
 fn attachment_name(path: &VaultPath) -> &str {
     path.segments().last().unwrap_or_default()
@@ -1307,7 +1426,10 @@ fn titled_paths<'a>(folder: &'a str, title: &str) -> impl Iterator<Item = Result
 }
 
 // `<folder>/<base>.md`, then with `-2`, `-3`, … appended to `base`.
-fn numbered_paths(folder: &str, base: String) -> impl Iterator<Item = Result<VaultPath>> + '_ {
+pub(crate) fn numbered_paths(
+    folder: &str,
+    base: String,
+) -> impl Iterator<Item = Result<VaultPath>> + '_ {
     (1..=MAX_SLUG_SUFFIX).map(move |attempt| {
         let name = match attempt {
             1 => base.clone(),
@@ -1579,6 +1701,245 @@ mod tests {
         files
     }
 
+    // Writes a file as another app would, folders and all.
+    fn outside(root: &Path, path: &str, text: &str) {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    // Every file under `dir` outside `.cortex`, as sorted paths from `dir`.
+    fn files(dir: &Path) -> Vec<String> {
+        let mut files: Vec<String> = snapshot(dir)
+            .into_iter()
+            .map(|(path, _)| {
+                let relative = path.strip_prefix(dir).unwrap();
+                let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+                parts.join("/")
+            })
+            .filter(|path| !path.starts_with(".cortex/"))
+            .collect();
+        files.sort();
+        files
+    }
+
+    // A rename whose links were all updated.
+    fn renamed(from: &str, to: &str) -> Renamed {
+        Renamed {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            links_updated: true,
+        }
+    }
+
+    // Whether names in `dir` differ by case, as on Linux.
+    fn case_sensitive(dir: &Path) -> bool {
+        fs::write(dir.join("Probe"), "").unwrap();
+        let sensitive = !dir.join("probe").exists();
+        fs::remove_file(dir.join("Probe")).unwrap();
+        sensitive
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn non_portable_pages_are_renamed_with_their_sub_pages_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let index = "See [[Plan: Q3]], [[plan: q3/ok|Ok]] and [[Plan: Q3/Tasks?#Part]].\n";
+        outside(root, "index.md", index);
+        outside(root, "Plan: Q3.md", "# Plan\n\n[[Plan: Q3/Tasks?]]\n");
+        outside(root, "Plan: Q3/Tasks?.md", "Tasks\n");
+        outside(root, "Plan: Q3/ok.md", "Ok\n");
+        outside(root, "Plan- Q3.md", "Taken\n");
+        outside(root, "CON.md", "Console\n");
+        outside(root, "Archive|old/x.md", "X\n");
+        outside(root, "Junk:/n.txt", "Not a page\n");
+        outside(root, "a:b.txt", "Not a page\n");
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(
+            files(root),
+            vec![
+                "Archive-old/x.md",
+                "CON_.md",
+                "Junk:/n.txt",
+                "Plan- Q3-2.md",
+                "Plan- Q3-2/Tasks-.md",
+                "Plan- Q3-2/ok.md",
+                "Plan- Q3.md",
+                "a:b.txt",
+                "index.md",
+            ],
+        );
+        assert_eq!(
+            text(&vault, "index.md"),
+            "See [[Plan- Q3-2]], [[Plan- Q3-2/ok|Ok]] and [[Plan- Q3-2/Tasks-#Part]].\n",
+        );
+        assert_eq!(
+            text(&vault, "Plan- Q3-2.md"),
+            "# Plan\n\n[[Plan- Q3-2/Tasks-]]\n"
+        );
+        assert_eq!(text(&vault, "Plan- Q3-2/Tasks-.md"), "Tasks\n");
+        assert_eq!(
+            vault.take_renamed(),
+            vec![
+                renamed("Archive|old", "Archive-old"),
+                renamed("CON.md", "CON_.md"),
+                renamed("Plan: Q3.md", "Plan- Q3-2.md"),
+                renamed("Plan- Q3-2/Tasks?.md", "Plan- Q3-2/Tasks-.md"),
+            ],
+        );
+        assert!(vault.take_renamed().is_empty());
+        let listed: Vec<String> = vault.notes().unwrap().into_iter().map(|n| n.path).collect();
+        assert!(listed.contains(&"Plan- Q3-2/Tasks-.md".to_owned()));
+        // The link rewrite is a version like any other, so it can be undone.
+        let before = RevHash::of(index.as_bytes());
+        let kept = vault.note_version(&note("index.md"), &before).unwrap();
+        assert_eq!(kept, index.as_bytes());
+
+        // Nothing is left to rename the next time.
+        drop(vault);
+        let pages = || {
+            let data = root.join(CORTEX_DIR);
+            let mut files = snapshot(root);
+            files.retain(|(path, _)| !path.starts_with(&data));
+            files
+        };
+        let before = pages();
+        let mut vault = open(root);
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert!(vault.take_renamed().is_empty());
+        assert_eq!(pages(), before);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_and_numbered_past_a_name_taken_in_another_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let long = "A".repeat(125);
+        let cut = "A".repeat(113);
+        outside(root, &format!("{long}.md"), "Long\n");
+        outside(root, &format!("{long}/child.md"), "Child\n");
+        outside(root, &format!("{}.md", "a".repeat(113)), "Taken\n");
+        outside(root, "links.md", &format!("[[{long}/child]]\n"));
+        outside(root, "cafe\u{301}.md", "Decomposed\n");
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(text(&vault, &format!("{cut}-2.md")), "Long\n");
+        assert_eq!(text(&vault, &format!("{cut}-2/child.md")), "Child\n");
+        assert_eq!(text(&vault, "links.md"), format!("[[{cut}-2/child]]\n"));
+        assert_eq!(text(&vault, "caf\u{e9}.md"), "Decomposed\n");
+        assert_eq!(files(root).len(), 5);
+        let taken = format!("{}.md", "a".repeat(113));
+        assert_eq!(fs::read_to_string(root.join(taken)).unwrap(), "Taken\n");
+    }
+
+    #[test]
+    fn pages_named_alike_but_for_case_keep_the_first_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A case-insensitive filesystem can't hold both.
+        if !case_sensitive(root) {
+            return;
+        }
+        outside(root, "Idea.md", "Upper\n");
+        outside(root, "idea.md", "Lower\n");
+        outside(root, "idea/child.md", "Child\n");
+        outside(root, "Notes.md", "Notes\n");
+        outside(root, "notes/x.md", "X\n");
+        let links = "[[Idea]], [[idea]], [[idea/child]], [[Notes]] and [[notes/x]]\n";
+        outside(root, "links.md", links);
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(text(&vault, "Idea.md"), "Upper\n");
+        assert_eq!(text(&vault, "idea-2.md"), "Lower\n");
+        assert_eq!(text(&vault, "idea-2/child.md"), "Child\n");
+        assert_eq!(text(&vault, "notes-2/x.md"), "X\n");
+        // Only links spelled as the renamed page or folder follow it.
+        assert_eq!(
+            text(&vault, "links.md"),
+            "[[Idea]], [[idea-2]], [[idea-2/child]], [[Notes]] and [[notes-2/x]]\n",
+        );
+        assert_eq!(
+            vault.take_renamed(),
+            vec![renamed("idea.md", "idea-2.md"), renamed("notes", "notes-2"),],
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_note_whose_links_cannot_be_updated_holds_back_no_other_nor_the_next_open() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "a:b.md", "Page\n");
+        outside(root, "top.md", "[[a:b]]\n");
+        outside(root, "ro/ref.md", "[[a:b]]\n");
+        outside(root, "c:d.md", "Unlinked\n");
+        let locked = root.join("ro");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root may write anyway, so there is nothing to test.
+        let writable = fs::write(locked.join("probe"), "").is_ok();
+        let mut vault = open(root);
+        let skipped = (!writable).then(|| vault.rename_non_portable(&human()).unwrap());
+        let Some(skipped) = skipped else {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        };
+
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "ro/ref.md");
+        assert!(
+            matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(text(&vault, "top.md"), "[[a-b]]\n");
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a:b]]\n");
+        let mut held_back = renamed("a:b.md", "a-b.md");
+        held_back.links_updated = false;
+        assert_eq!(
+            vault.take_renamed(),
+            vec![held_back, renamed("c:d.md", "c-d.md")],
+        );
+        drop(vault);
+        let reopened = Vault::open_with(root, TextExtractor::InProcess, &index_cache(root));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(reopened.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_page_that_cannot_be_renamed_keeps_its_name_and_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "locked/a:b.md", "Kept\n");
+        outside(root, "c:d.md", "Renamed\n");
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root may write anyway, so there is nothing to test.
+        let writable = fs::write(locked.join("probe"), "").is_ok();
+        let mut vault = open(root);
+        let skipped = (!writable).then(|| vault.rename_non_portable(&human()).unwrap());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let Some(skipped) = skipped else {
+            return;
+        };
+
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "locked/a:b.md");
+        assert!(
+            matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(fs::read_to_string(locked.join("a:b.md")).unwrap(), "Kept\n");
+        assert_eq!(vault.take_renamed(), vec![renamed("c:d.md", "c-d.md")]);
+    }
+
     #[test]
     fn opening_records_the_format_once() {
         let (dir, vault) = setup();
@@ -1601,6 +1962,7 @@ mod tests {
         let batch = vault.bin_entries().unwrap()[0].batch;
         drop(vault);
         fs::write(dir.path().join(".cortex/vault.json"), "{ \"format\": 2 }\n").unwrap();
+        outside(dir.path(), &format!("{}.md", "a".repeat(125)), "Too long\n");
         let before = snapshot(dir.path());
 
         let mut vault = open(dir.path());
@@ -1644,6 +2006,8 @@ mod tests {
                 .adopt_external(&["plan.md".to_owned()], "me")
                 .map(drop)
         ));
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert!(vault.take_renamed().is_empty());
         assert_eq!(snapshot(dir.path()), before);
 
         // Another app's edit still shows in search, and is not kept in history.

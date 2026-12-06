@@ -148,7 +148,7 @@ pub struct SearchResult {
     attachment: Option<String>,
 }
 
-fn human() -> Actor {
+pub(crate) fn human() -> Actor {
     Actor::new(LOCAL_USER, ActorKind::Human)
 }
 

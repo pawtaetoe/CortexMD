@@ -217,6 +217,17 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // Notes linking to `slug` or to anything under it, ASCII case-insensitively.
+    pub fn backlinks_under(&self, slug: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM links l JOIN notes n ON n.id = l.note_id
+             WHERE l.dst_slug = ?1 OR l.dst_slug LIKE ?2 ESCAPE '\\' ORDER BY n.path",
+        )?;
+        let under = format!("{}/%", escape_like(slug));
+        let rows = statement.query_map(params![slug, under], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // As `backlinks`, with each note's title and indexed body, so no file is read.
     pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
         let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());

@@ -37,6 +37,12 @@ pub fn publish(temp: &Path, target: &Path) -> io::Result<()> {
     sync_dir(parent)
 }
 
+// Renames a file or folder, never over an entry already at `to`, and makes it durable.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    move_new(from, to)?;
+    sync_dir(parent_of(to)?)
+}
+
 // Idempotent, so journal replay can repeat it.
 pub fn remove_durable(target: &Path) -> io::Result<()> {
     match fs::remove_file(target) {
@@ -96,6 +102,65 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+// The kernel refuses to replace `to`, in the same step as the rename.
+#[cfg(target_os = "linux")]
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (from_c, to_c) = (c_path(from)?, c_path(to)?);
+    // SAFETY: Both are NUL-terminated paths that outlive the call.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from_c.as_ptr(),
+            libc::AT_FDCWD,
+            to_c.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    no_replace_result(result, from, to)
+}
+
+#[cfg(target_vendor = "apple")]
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (from_c, to_c) = (c_path(from)?, c_path(to)?);
+    // SAFETY: Both are NUL-terminated paths that outlive the call.
+    let result = unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) };
+    no_replace_result(result, from, to)
+}
+
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::from)
+}
+
+// A filesystem without a no-replace rename (some network or FUSE ones) gets the check.
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn no_replace_result(result: libc::c_int, from: &Path, to: &Path) -> io::Result<()> {
+    if result == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => check_then_rename(from, to),
+        _ => Err(error),
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_vendor = "apple"))))]
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    check_then_rename(from, to)
+}
+
+// Racy: an entry made between the check and the rename is replaced.
+#[cfg(unix)]
+fn check_then_rename(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
@@ -104,10 +169,24 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 // Windows cannot fsync a directory; write-through rename gives the same durability.
 #[cfg(windows)]
 fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING;
+    move_file(from, to, MOVEFILE_REPLACE_EXISTING)
+}
+
+// Fails if `to` exists, so nothing is ever replaced.
+#[cfg(windows)]
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    move_file(from, to, 0)
+}
+
+#[cfg(windows)]
+fn move_file(
+    from: &Path,
+    to: &Path,
+    flags: windows_sys::Win32::Storage::FileSystem::MOVE_FILE_FLAGS,
+) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
     let wide = |path: &Path| {
         path.as_os_str()
@@ -116,9 +195,8 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
             .collect::<Vec<u16>>()
     };
     let (from, to) = (wide(from), wide(to));
-    let flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
     // SAFETY: Both buffers are NUL-terminated UTF-16 that outlive the call.
-    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) };
+    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags | MOVEFILE_WRITE_THROUGH) };
     if moved == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -163,6 +241,27 @@ mod tests {
         remove_durable(&target).unwrap();
         remove_durable(&target).unwrap();
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn rename_new_never_replaces_a_file_or_an_empty_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to, folder) = (
+            dir.path().join("a.md"),
+            dir.path().join("b.md"),
+            dir.path().join("empty"),
+        );
+        fs::write(&from, "A").unwrap();
+        fs::write(&to, "B").unwrap();
+        fs::create_dir(&folder).unwrap();
+        for taken in [&to, &folder] {
+            let error = rename_new(&from, taken).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(fs::read(&to).unwrap(), b"B");
+        rename_new(&from, &dir.path().join("c.md")).unwrap();
+        assert_eq!(fs::read(dir.path().join("c.md")).unwrap(), b"A");
+        assert!(!from.exists());
     }
 
     #[test]

@@ -121,13 +121,16 @@ function importHeaders(target) {
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
-// What launch opened: `{ status: 'open', root, name, unavailable, readOnly }` for a vault,
-// `root` its folder as shown, `unavailable` the chosen folder that couldn't open (the
-// default opened instead) and `readOnly` true for a vault made by a newer CortexMD. With no
-// vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that couldn't
-// open: `reason` says why and what to do, `missing` if the folder isn't there. `unavailable`
-// has the same fields.
-export const vaultInfo = () => invoke('vault_info')
+// What launch opened: `{ status: 'open', root, name, unavailable, readOnly, renamed }` for a
+// vault, `root` its folder as shown, `unavailable` the chosen folder that couldn't open (the
+// default opened instead), `readOnly` true for a vault made by a newer CortexMD and `renamed`
+// the `{ from, to, linksUpdated }` pages opening it renamed to portable names, given once.
+// With no vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that
+// couldn't open: `reason` says why and what to do, `missing` if the folder isn't there.
+// `unavailable` has the same fields. Asked once per window load, as the backend hands
+// `renamed` over only once: StrictMode's second effect run shares the first answer.
+let launchInfo = null
+export const vaultInfo = () => (launchInfo ??= invoke('vault_info'))
 
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
 // `{ status, ... }`: 'refused' with `message`, 'current' or 'ready' with `name`, or

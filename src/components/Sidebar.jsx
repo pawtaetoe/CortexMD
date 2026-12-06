@@ -1,10 +1,15 @@
 import { useMemo, useState } from 'react'
 import { ancestorKeys, buildNoteTree } from '../noteTree.js'
+import { canMoveTo } from '../pageMoves.js'
 import { searchDetail, useNoteSearch } from '../search.js'
+
+// The drag data type of a sidebar page, so other drags (files, text) are ignored.
+const PAGE_DRAG = 'application/x-cortex-page'
 
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?)`: a new page at the top, or inside `parentPath`.
-export function Sidebar({ notes, activePath, onOpen, onCreate, onRetry }) {
+// - `onMove(page, parent)`: a page dragged inside `parent`, or to the top level (null).
+export function Sidebar({ notes, activePath, onOpen, onCreate, onMove, onRetry }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   const tree = useMemo(() => buildNoteTree(notes.items), [notes.items])
@@ -43,6 +48,7 @@ export function Sidebar({ notes, activePath, onOpen, onCreate, onRetry }) {
             activePath={activePath}
             onOpen={onOpen}
             onCreate={onCreate}
+            onMove={onMove}
             onRetry={onRetry}
           />
         )}
@@ -51,8 +57,10 @@ export function Sidebar({ notes, activePath, onOpen, onCreate, onRetry }) {
   )
 }
 
-function PageTree({ tree, notes, activePath, onOpen, onCreate, onRetry }) {
+function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }) {
   const [expanded, setExpanded] = useState(() => new Set())
+  // The page being dragged, and where it would land: a page path, or null for the top level.
+  const [drag, setDrag] = useState(null)
   // The open page's parents unfold so it is always visible; set during render, not in an
   // effect, so the tree never shows a frame with the page hidden.
   const [shownPath, setShownPath] = useState(null)
@@ -87,16 +95,60 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onRetry }) {
       </p>
     )
   }
+  // Drop targets: a page row, or the empty space below the tree for the top level.
+  const dragging = {
+    page: drag?.page ?? null,
+    over: drag?.over,
+    start: (page) => setDrag({ page, over: undefined }),
+    end: () => setDrag(null),
+    // Whether the dragged page may land at `target`; marks it as where it would land.
+    enter: (target) => {
+      if (!drag || !canMoveTo(drag.page, target)) return false
+      if (drag.over !== target) setDrag({ ...drag, over: target })
+      return true
+    },
+    leave: (target) => drag?.over === target && setDrag({ ...drag, over: undefined }),
+    // Over a row that refuses the page, nothing shows as where it would land.
+    refuse: () => drag && drag.over !== undefined && setDrag({ ...drag, over: undefined }),
+    drop: (target) => {
+      if (!drag || !canMoveTo(drag.page, target)) return
+      setDrag(null)
+      // The new parent unfolds, so the page stays in sight.
+      if (target) setExpanded(new Set([...expanded, target.replace(/\.md$/, '')]))
+      onMove(drag.page, target)
+    },
+  }
+  const topLevelTarget = dragging.over === null
   return (
-    <TreeLevel
-      nodes={tree}
-      depth={0}
-      expanded={expanded}
-      onToggle={toggle}
-      activePath={activePath}
-      onOpen={onOpen}
-      onCreate={onCreate}
-    />
+    <div
+      onDragOver={(event) => {
+        if (dragging.enter(null)) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) dragging.leave(null)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        dragging.drop(null)
+      }}
+      className={`min-h-full rounded-lg pb-8 outline-2 -outline-offset-2 transition-[outline-color] duration-[120ms] ${
+        topLevelTarget ? 'outline-indigo-300 dark:outline-indigo-700' : 'outline-transparent'
+      }`}
+    >
+      <TreeLevel
+        nodes={tree}
+        depth={0}
+        expanded={expanded}
+        onToggle={toggle}
+        activePath={activePath}
+        onOpen={onOpen}
+        onCreate={onCreate}
+        dragging={dragging}
+      />
+    </div>
   )
 }
 
@@ -113,17 +165,44 @@ function TreeLevel({ nodes, depth, ...rest }) {
   )
 }
 
-function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreate }) {
+function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreate, dragging }) {
   const open = expanded.has(node.key)
   const hasChildren = node.children.length > 0
   const active = node.path !== null && node.path === activePath
-  const rowTone = active
-    ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
-    : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
+  const target = node.path !== null && dragging.over === node.path
+  const rowTone = target
+    ? 'bg-indigo-100 ring-1 ring-indigo-300 ring-inset dark:bg-indigo-950/70 dark:ring-indigo-700'
+    : active
+      ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
+      : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
+  const lifted = dragging.page !== null && dragging.page === node.path
+  // Rows handle drags over them, so the top-level space behind never does.
+  const dropProps = {
+    onDragOver: (event) => {
+      event.stopPropagation()
+      if (node.path !== null && dragging.enter(node.path)) {
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+      } else {
+        dragging.refuse()
+      }
+    },
+    onDragLeave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) dragging.leave(node.path)
+    },
+    onDrop: (event) => {
+      event.stopPropagation()
+      event.preventDefault()
+      if (node.path !== null) dragging.drop(node.path)
+    },
+  }
   return (
     <li>
       <div
-        className={`group flex items-center rounded-md transition-colors duration-[120ms] ${rowTone}`}
+        {...dropProps}
+        className={`group flex items-center rounded-md transition-[background-color,opacity] duration-[120ms] ${rowTone} ${
+          lifted ? 'opacity-40' : ''
+        }`}
         style={{ paddingLeft: `${depth * INDENT_REM}rem` }}
       >
         {hasChildren ? (
@@ -159,6 +238,14 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => onOpen({ path: node.path, title: node.title })}
+              // Drag onto another page to put it inside; Move page to… does it by keyboard.
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData(PAGE_DRAG, node.path)
+                event.dataTransfer.effectAllowed = 'move'
+                dragging.start(node.path)
+              }}
+              onDragEnd={dragging.end}
               data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
@@ -198,6 +285,7 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
               activePath={activePath}
               onOpen={onOpen}
               onCreate={onCreate}
+              dragging={dragging}
             />
           </div>
         </div>

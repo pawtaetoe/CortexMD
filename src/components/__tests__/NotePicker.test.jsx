@@ -18,8 +18,14 @@ Element.prototype.scrollIntoView = () => {}
 const ANCHOR = { left: 10, top: 10, bottom: 34 }
 let root, container, onPick, onClose
 
-async function mount() {
-  const picker = createElement(NotePicker, { anchor: ANCHOR, exclude: 'here.md', onPick, onClose })
+async function mount(props) {
+  const picker = createElement(NotePicker, {
+    anchor: ANCHOR,
+    exclude: 'here.md',
+    onPick,
+    onClose,
+    ...props,
+  })
   await act(async () => root.render(createElement(StrictMode, null, picker)))
 }
 
@@ -64,6 +70,18 @@ async function type(text) {
   })
   await act(async () => vi.advanceTimersByTimeAsync(200))
 }
+
+describe('NotePicker for a page move', () => {
+  it('offers Top level first and only the pages it allows', async () => {
+    await mount({ allows: (path) => !path.startsWith('plan/'), topLevel: true })
+    expect(titles()).toEqual(['Top level', 'Plan'])
+    press('Enter')
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ path: null }))
+
+    await type('top')
+    expect(titles()).toEqual(['Top level'])
+  })
+})
 
 describe('NotePicker', () => {
   it('lists the other notes with their paths, focused on the search box', async () => {

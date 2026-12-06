@@ -520,6 +520,42 @@ impl Vault {
         Ok(moved)
     }
 
+    // Moves a page and its sub-pages inside `parent`, or to the top level with `None`
+    // (docs/01 §1, Sub-Pages). The page keeps its file name, with `-2`, `-3`, … if taken.
+    // Moving to where it already is changes nothing and returns no moves.
+    pub fn move_page(
+        &mut self,
+        from: &VaultPath,
+        parent: Option<&VaultPath>,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<Vec<Moved>> {
+        let folder = match parent {
+            Some(parent) => {
+                let folder = sub_page_folder(parent)?;
+                if self.writer.is_free(parent)? {
+                    return Err(VaultError::NotFound(parent.as_str().to_owned()));
+                }
+                folder
+            }
+            None => "",
+        };
+        let from_slug = slug_of(from);
+        let current = from_slug.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if fold(current) == fold(folder) {
+            return Ok(Vec::new());
+        }
+        let name = from_slug.rsplit('/').next().unwrap_or(from_slug);
+        for path in numbered_paths(folder, name.to_owned()) {
+            let path = path?;
+            // A leftover folder of that name, in any case, would collide with the sub-pages.
+            if self.writer.is_free(&path)? && !self.has_folder(slug_of(&path))? {
+                return self.move_note(from, &path, expected, actor);
+            }
+        }
+        Err(VaultError::AlreadyExists(format!("{folder}/{name}")))
+    }
+
     // What restoring `version` would change: `Removed` lines are only in the note now, `Added`
     // lines only in the version. Both sides are normalized as writes are (no BOM, LF endings),
     // so a version differing only in those matches. A deleted note compares as empty.
@@ -733,6 +769,25 @@ impl Vault {
     }
 
     // The page plus every note in its same-named sub-page folder (docs/01 §1).
+    // Whether a folder at `slug` exists, comparing its name case-insensitively as the
+    // writer does for files.
+    fn has_folder(&self, slug: &str) -> Result<bool> {
+        let (parent, name) = slug.rsplit_once('/').unwrap_or(("", slug));
+        let entries = match fs::read_dir(self.root.join(parent)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let folded = fold(&entry.file_name().to_string_lossy()) == fold(name);
+            if folded && entry.file_type()?.is_dir() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn moved_pages(&self, from_slug: &str, to_slug: &str) -> Result<Vec<Moved>> {
         let mut pages = vec![Moved {
             from: VaultPath::parse(&format!("{from_slug}.md"))?,
@@ -856,7 +911,11 @@ fn sub_page_folder(parent: &VaultPath) -> Result<&str> {
 
 // `<folder>/<slug>.md` for a title, then with `-2`, `-3`, … appended to the slug.
 fn titled_paths<'a>(folder: &'a str, title: &str) -> impl Iterator<Item = Result<VaultPath>> + 'a {
-    let base = slugify(title);
+    numbered_paths(folder, slugify(title))
+}
+
+// `<folder>/<base>.md`, then with `-2`, `-3`, … appended to `base`.
+fn numbered_paths(folder: &str, base: String) -> impl Iterator<Item = Result<VaultPath>> + '_ {
     (1..=MAX_SLUG_SUFFIX).map(move |attempt| {
         let name = match attempt {
             1 => base.clone(),
@@ -1402,6 +1461,86 @@ mod tests {
             &human(),
         );
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+    }
+
+    #[test]
+    fn move_page_goes_inside_a_page_with_its_sub_pages_and_back_out() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "Plan.md", "Kid: [[Plan/kid]]\n", "human_locked");
+        put(&mut vault, "Plan/kid.md", "Body\n", "hybrid");
+        put(&mut vault, "work.md", "Body\n", "hybrid");
+        put(&mut vault, "notes.md", "See [[Plan]]\n", "hybrid");
+
+        let moved = vault
+            .move_page(&note("Plan.md"), Some(&note("work.md")), &rev, &human())
+            .unwrap();
+        let destinations: Vec<&str> = moved.iter().map(|page| page.to.as_str()).collect();
+        // The file name is kept as it was, not re-slugged.
+        assert_eq!(destinations, vec!["work/Plan.md", "work/Plan/kid.md"]);
+        assert!(text(&vault, "work/Plan.md").contains("[[work/Plan/kid]]"));
+        assert!(text(&vault, "notes.md").contains("[[work/Plan]]"));
+
+        let rev = vault.read(&note("work/Plan.md")).unwrap().1;
+        let moved = vault
+            .move_page(&note("work/Plan.md"), None, &rev, &human())
+            .unwrap();
+        assert_eq!(moved[0].to.as_str(), "Plan.md");
+        assert!(text(&vault, "notes.md").contains("[[Plan]]"));
+    }
+
+    #[test]
+    fn move_page_numbers_a_taken_name_and_skips_a_leftover_folder() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "a/x.md", "Mine\n", "hybrid");
+        put(&mut vault, "b.md", "Body\n", "hybrid");
+        put(&mut vault, "a/x/kid.md", "Kid\n", "hybrid");
+        put(&mut vault, "b/X.md", "Taken, in another case\n", "hybrid");
+        // A folder with no page of its own, named in another case.
+        put(&mut vault, "b/X-2/old.md", "Leftover\n", "hybrid");
+        fs::create_dir_all(dir.path().join("b/x-3")).unwrap();
+
+        let moved = vault
+            .move_page(&note("a/x.md"), Some(&note("b.md")), &rev, &human())
+            .unwrap();
+        assert_eq!(moved[0].to.as_str(), "b/x-4.md");
+        assert_eq!(moved[1].to.as_str(), "b/x-4/kid.md");
+        assert_eq!(
+            text(&vault, "b/X.md").lines().last(),
+            Some("Taken, in another case")
+        );
+    }
+
+    #[test]
+    fn move_page_where_it_is_already_changes_nothing() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "a/x.md", "Mine\n", "hybrid");
+        put(&mut vault, "a.md", "Body\n", "hybrid");
+        let moved = vault
+            .move_page(&note("a/x.md"), Some(&note("A.md")), &rev, &human())
+            .unwrap();
+        assert!(moved.is_empty());
+        assert!(vault.read(&note("a/x.md")).is_ok());
+    }
+
+    #[test]
+    fn move_page_refuses_a_missing_parent_its_own_subtree_and_a_stale_rev() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "x.md", "Mine\n", "hybrid");
+        put(&mut vault, "x/y.md", "Kid\n", "hybrid");
+
+        let missing = vault.move_page(&note("x.md"), Some(&note("gone.md")), &rev, &human());
+        assert!(matches!(missing, Err(VaultError::NotFound(_))));
+        let into_self = vault.move_page(&note("x.md"), Some(&note("x.md")), &rev, &human());
+        assert!(matches!(into_self, Err(VaultError::PathInvalid { .. })));
+        let into_child = vault.move_page(&note("x.md"), Some(&note("x/y.md")), &rev, &human());
+        assert!(matches!(into_child, Err(VaultError::PathInvalid { .. })));
+
+        put(&mut vault, "z.md", "Body\n", "hybrid");
+        let stale = RevHash::of(b"old");
+        let result = vault.move_page(&note("x.md"), Some(&note("z.md")), &stale, &human());
+        assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        assert!(vault.read(&note("x.md")).is_ok());
+        assert!(vault.read(&note("x/y.md")).is_ok());
     }
 
     #[test]

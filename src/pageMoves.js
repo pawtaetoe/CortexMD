@@ -1,0 +1,54 @@
+// Moving pages between parents (docs/01 §1, Sub-Pages): where a page may go, and the move.
+// Paths compare case-insensitively, as the vault does.
+
+const slug = (path) => path.replace(/\.md$/, '').toLowerCase()
+
+// Whether `path` is `page` or one of its sub-pages, at any depth.
+export function isWithin(path, page) {
+  const inner = slug(path)
+  const outer = slug(page)
+  return inner === outer || inner.startsWith(`${outer}/`)
+}
+
+// The page holding `path` (`a/b.md` gives `a.md`), or null at the top level.
+export function parentOf(path) {
+  const name = path.replace(/\.md$/, '')
+  const slash = name.lastIndexOf('/')
+  return slash < 0 ? null : `${name.slice(0, slash)}.md`
+}
+
+// Whether `page` may move inside `parent` (null: the top level): never into itself or its
+// sub-pages, and not where it already is.
+export function canMoveTo(page, parent) {
+  if (parent !== null && isWithin(parent, page)) return false
+  const current = parentOf(page)
+  return (current === null ? null : slug(current)) !== (parent === null ? null : slug(parent))
+}
+
+// Where `path` is after `moves` (`[{ from, to }]`): `path` itself if it did not move.
+export function movedPath(path, moves) {
+  return moves.find((move) => move.from === path)?.to ?? path
+}
+
+// Moves `page` with its sub-pages inside `parent` (null: the top level).
+// - `open`: `{ path, saver, retarget(path) }` of the note being edited, or null. Its saves
+//   wait meanwhile; if it moved, later saves go to its new path, so none lands on the old
+//   one. If it is `page`, the move starts from its base.
+// - `api`: `{ readNote, movePage }` from vault.js.
+// Resolves to the moves made; rejects as `movePage` does, or with UNSAVED_EDITS.
+export async function relocatePage(page, parent, open, api) {
+  const move = async (editing) => {
+    const base = editing && open.path === page ? editing : await api.readNote(page)
+    return api.movePage(page, base, parent)
+  }
+  if (!open?.saver) return move(null)
+  let moves = []
+  await open.saver.exclusive(async (base) => {
+    moves = await move(base)
+    const now = movedPath(open.path, moves)
+    if (now !== open.path) open.retarget(now)
+    // The note keeps the base it had: a save merges with any links the move rewrote.
+    return base
+  })
+  return moves
+}

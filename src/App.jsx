@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
+import { NotePicker } from './components/NotePicker.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
+import { canMoveTo, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
+  MOVE_PAGE_COMMAND,
   NEW_PAGE_COMMAND,
   PALETTE_SHORTCUT,
   isPaletteShortcut,
 } from './palette.js'
-import { createNote, createSubPage, errorMessage, listNotes, readNote } from './vault.js'
+import { createNote, createSubPage, errorMessage, listNotes, movePage, readNote } from './vault.js'
 import { noteSource, showView } from './viewTransition.js'
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
@@ -73,9 +76,72 @@ export function App() {
     [notes.items],
   )
   const commands = useMemo(
-    () => [...(noteIsOpen ? [HISTORY_COMMAND] : []), NEW_PAGE_COMMAND],
+    () => [...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []), NEW_PAGE_COMMAND],
     [noteIsOpen],
   )
+
+  // The open note's saver, so a move can hold its saves.
+  const saverRef = useRef(null)
+  // Read out after a move, as the moved row leaves its place.
+  const [moveNews, setMoveNews] = useState('')
+  // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.
+  const movePageTo = useCallback(
+    async (page, parent) => {
+      const current = openPath.current
+      const handle = saverRef.current
+      const saver = handle?.saver
+      let moves
+      try {
+        const open = current && handle ? { path: current, ...handle } : null
+        moves = await relocatePage(page, parent, open, { readNote, movePage })
+      } catch (error) {
+        setOpenError({ entry: null, message: errorMessage(error) })
+        return false
+      }
+      if (!moves.length) return true
+      const now = current && movedPath(current, moves)
+      // Opening another note meanwhile wins; its view is left alone.
+      const stillOpen = () => openPath.current === current || openPath.current === now
+      if (now !== current && stillOpen()) openPath.current = now
+      const title = (path) => notes.items.find((item) => item.path === path)?.title
+      setMoveNews(
+        `Moved ${title(page) ?? 'the page'} ${parent ? `inside ${title(parent)}` : 'to the top level'}`,
+      )
+      await loadNotes()
+      if (current === null || !stillOpen()) return true
+      try {
+        if (now !== current) {
+          // The open page moved: what was typed during the move is saved at the new path
+          // first, so the editor reopens there with it.
+          await saver?.flush()
+          const note = await readNote(now)
+          if (openPath.current !== now) return true
+          const active = document.activeElement
+          const focus = active?.classList.contains('note-title')
+            ? 'title'
+            : active?.closest('.note-content')
+              ? 'body'
+              : undefined
+          setOpen((shown) => shown && { ...shown, path: now, note, focus })
+        } else if (saver && !saver.hasUnsaved) {
+          // Its links to the moved pages may have been rewritten on disk.
+          const fresh = await readNote(current)
+          const unchanged = openPath.current === current && !saver.hasUnsaved
+          if (unchanged && fresh.rev !== saver.base.rev) saver.replaceWith(fresh)
+        }
+      } catch (error) {
+        setOpenError({ entry: null, message: errorMessage(error) })
+      }
+      return true
+    },
+    [loadNotes, notes.items],
+  )
+  // "Move page to…" for the open page: `{ page, anchor, returnTo }` while picking.
+  const [moving, setMoving] = useState(null)
+  const closeMoving = useCallback(() => {
+    moving?.returnTo?.focus?.()
+    setMoving(null)
+  }, [moving])
 
   // A new page at the top of the vault, or inside `parentPath`.
   const createAndOpen = useCallback(
@@ -101,6 +167,15 @@ export function App() {
       setHistoryOpen(true)
       return
     }
+    if (action.kind === 'move') {
+      const title = document.querySelector('.note-title')
+      setMoving({
+        page: openPath.current,
+        anchor: title?.getBoundingClientRect() ?? { left: 0, top: 0, bottom: 0 },
+        returnTo: title ?? returnTo,
+      })
+      return
+    }
     const alreadyOpen = action.kind === 'open' && action.path === openPath.current
     const opened =
       !alreadyOpen &&
@@ -117,8 +192,12 @@ export function App() {
         activePath={open?.path ?? null}
         onOpen={openNote}
         onCreate={createAndOpen}
+        onMove={movePageTo}
         onRetry={loadNotes}
       />
+      <p role="status" className="sr-only">
+        {moveNews}
+      </p>
       {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
       <main className="min-w-0 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950">
         {openError && (
@@ -153,6 +232,7 @@ export function App() {
               onNoteCreated={loadNotes}
               titles={titles}
               icons={icons}
+              saverRef={saverRef}
             />
           </div>
         ) : (
@@ -173,6 +253,19 @@ export function App() {
           commands={commands}
           onRun={runPaletteAction}
           onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {moving && (
+        <NotePicker
+          anchor={moving.anchor}
+          exclude={moving.page}
+          allows={(path) => canMoveTo(moving.page, path)}
+          topLevel={canMoveTo(moving.page, null)}
+          onPick={(target) => {
+            closeMoving()
+            movePageTo(moving.page, target.path)
+          }}
+          onClose={closeMoving}
         />
       )}
     </div>

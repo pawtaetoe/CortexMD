@@ -38,6 +38,12 @@ export const subPagePath = (parent, title) => invoke('sub_page_path', { parent, 
 export const moveBlocks = (path, base, body, blocks, to) =>
   invoke('move_blocks', { path, base, body, blocks, to })
 
+// Moves the page at `path`, read as `base`, with its sub-pages inside the page at `parent`,
+// or to the top level when `parent` is null; links to them are rewritten (docs/01 §1).
+// Resolves to `[{ from, to }]` for every moved page, empty if it was already there; rejects
+// with STALE_REV if the page changed since `base`.
+export const movePage = (path, base, parent) => invoke('move_page', { path, base, parent })
+
 // A note's history: `{ current, entries }`, where `current` is the file's hash now (`null`
 // once deleted) and `entries` its earlier versions, newest first, as
 // `{ hash, replacedAt, actor, restore, replacedBy }`: `replacedAt` in unix seconds, `actor`

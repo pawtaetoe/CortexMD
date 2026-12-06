@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from 'vitest'
+import { canMoveTo, isWithin, movedPath, parentOf, relocatePage } from '../pageMoves.js'
+
+describe('page move rules', () => {
+  it('knows a page’s sub-pages and parent', () => {
+    expect(isWithin('a/b/c.md', 'a.md')).toBe(true)
+    expect(isWithin('A.md', 'a.md')).toBe(true)
+    expect(isWithin('ab.md', 'a.md')).toBe(false)
+    expect(parentOf('a/b/c.md')).toBe('a/b.md')
+    expect(parentOf('a.md')).toBeNull()
+  })
+
+  it('refuses moves into the page itself, its sub-pages, or where it already is', () => {
+    expect(canMoveTo('a/b.md', 'c.md')).toBe(true)
+    expect(canMoveTo('a/b.md', null)).toBe(true)
+    expect(canMoveTo('a.md', null)).toBe(false)
+    expect(canMoveTo('a/b.md', 'A.md')).toBe(false)
+    expect(canMoveTo('a.md', 'a.md')).toBe(false)
+    expect(canMoveTo('a.md', 'a/b.md')).toBe(false)
+  })
+
+  it('maps a path through the moves', () => {
+    const moves = [
+      { from: 'a.md', to: 'c/a.md' },
+      { from: 'a/b.md', to: 'c/a/b.md' },
+    ]
+    expect(movedPath('a/b.md', moves)).toBe('c/a/b.md')
+    expect(movedPath('x.md', moves)).toBe('x.md')
+  })
+})
+
+describe('relocatePage', () => {
+  const moves = [{ from: 'a.md', to: 'c/a.md' }]
+  const api = () => ({
+    readNote: vi.fn(async (path) => ({ path, rev: 'disk' })),
+    movePage: vi.fn(async () => moves),
+  })
+  // A saver whose exclusive runs the write over its base, as NoteSaver does.
+  const saver = () => ({
+    exclusive: vi.fn(async (write) => write({ path: 'open', rev: 'editor' })),
+  })
+
+  it('reads the page and moves it when no note is open', async () => {
+    const calls = api()
+    expect(await relocatePage('a.md', 'c.md', null, calls)).toBe(moves)
+    expect(calls.movePage).toHaveBeenCalledWith('a.md', { path: 'a.md', rev: 'disk' }, 'c.md')
+  })
+
+  it('moves the open page from the editor’s base, with its saves held and retargeted', async () => {
+    const calls = api()
+    const open = { path: 'a.md', saver: saver(), retarget: vi.fn() }
+    expect(await relocatePage('a.md', null, open, calls)).toBe(moves)
+    expect(open.saver.exclusive).toHaveBeenCalledOnce()
+    expect(calls.readNote).not.toHaveBeenCalled()
+    expect(calls.movePage).toHaveBeenCalledWith('a.md', { path: 'open', rev: 'editor' }, null)
+    // Saves made after the move go to the new path.
+    expect(open.retarget).toHaveBeenCalledWith('c/a.md')
+  })
+
+  it('holds another open note’s saves too, as its links may be rewritten', async () => {
+    const calls = api()
+    const open = { path: 'notes.md', saver: saver(), retarget: vi.fn() }
+    await relocatePage('a.md', 'c.md', open, calls)
+    expect(open.saver.exclusive).toHaveBeenCalledOnce()
+    expect(calls.movePage).toHaveBeenCalledWith('a.md', { path: 'a.md', rev: 'disk' }, 'c.md')
+    expect(open.retarget).not.toHaveBeenCalled()
+  })
+
+  it('passes a refusal on', async () => {
+    const calls = api()
+    calls.movePage.mockRejectedValue({ code: 'STALE_REV' })
+    await expect(relocatePage('a.md', 'c.md', null, calls)).rejects.toEqual({ code: 'STALE_REV' })
+  })
+})

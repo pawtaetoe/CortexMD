@@ -7,12 +7,16 @@ import { placePopover } from './placePopover.js'
 
 const LISTBOX_ID = 'note-picker-options'
 
-// Picks the note that blocks move to (docs/03 §3, Move to…): a search box over the notes,
-// opened from the block menu. Before anything is typed it lists the first notes.
+const TOP_LEVEL = { id: 'top', path: null, title: 'Top level', hint: 'Not inside any page' }
+
+// Picks where blocks or a page move to (docs/03 §3, Move to…): a search box over the notes.
+// Before anything is typed it lists the first notes.
 // - `anchor`: viewport `{ left, top, bottom }` of what opened it.
 // - `exclude`: the open note's path, never offered.
+// - `allows(path)`: optional; only notes it accepts are offered.
+// - `topLevel`: offers "Top level" first, picked as `{ path: null }`.
 // - `onPick({ path, title })`; `onClose()` without a choice.
-export function NotePicker({ anchor, exclude, onPick, onClose }) {
+export function NotePicker({ anchor, exclude, allows, topLevel = false, onPick, onClose }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   const [all, setAll] = useState({ status: 'pending', results: [] })
@@ -33,10 +37,14 @@ export function NotePicker({ anchor, exclude, onPick, onClose }) {
   }, [])
 
   const source = query.trim() ? search : all
-  const options = useMemo(
-    () => pagePickerItems(query, source.results, exclude).filter((item) => item.kind === 'note'),
-    [query, source.results, exclude],
-  )
+  const options = useMemo(() => {
+    const notes = pagePickerItems(query, source.results, exclude).filter(
+      (item) => item.kind === 'note' && (!allows || allows(item.path)),
+    )
+    const typed = query.trim().toLowerCase()
+    const top = topLevel && TOP_LEVEL.title.toLowerCase().startsWith(typed)
+    return top ? [TOP_LEVEL, ...notes] : notes
+  }, [query, source.results, exclude, allows, topLevel])
   const [active, setActive] = useState({ options, index: 0 })
   // New results restart the highlight at the top.
   const index = active.options === options ? active.index : 0

@@ -509,6 +509,38 @@ pub async fn move_blocks(
     NoteParts::from_bytes(&path, bytes)
 }
 
+#[derive(Debug, Serialize)]
+pub struct MovedPage {
+    from: String,
+    to: String,
+}
+
+// Moves the page the caller read as `base`, with its sub-pages, inside `parent`, or to the
+// top level when `parent` is null; links to every moved page are rewritten. Returns each
+// move, none if the page was already there; STALE_REV if the page changed since `base`.
+#[tauri::command]
+pub async fn move_page(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    parent: Option<String>,
+) -> CommandResult<Vec<MovedPage>> {
+    let path = note_path(&path)?;
+    let parent = parent.as_deref().map(note_path).transpose()?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let moved = state
+        .vault
+        .run(move |vault| vault.move_page(&path, parent.as_ref(), &expected, &human()))
+        .await??;
+    Ok(moved
+        .into_iter()
+        .map(|page| MovedPage {
+            from: page.from.as_str().to_owned(),
+            to: page.to.as_str().to_owned(),
+        })
+        .collect())
+}
+
 // Where an embed's file is on disk, for the webview's asset URL.
 #[derive(Debug, Serialize)]
 pub struct AttachmentInfo {

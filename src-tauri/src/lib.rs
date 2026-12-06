@@ -77,6 +77,7 @@ pub fn run() {
             commands::create_sub_page,
             commands::sub_page_path,
             commands::move_blocks,
+            commands::move_page,
             commands::note_history,
             commands::compare_version,
             commands::restore_version,

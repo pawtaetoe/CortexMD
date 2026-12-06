@@ -58,6 +58,8 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page.
 // - `titles`, `icons`: every note's path to its title and to its icon, for page links.
+// - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
+//   saves and send later ones to the page's new path.
 export function NoteEditor({
   path,
   title,
@@ -70,11 +72,14 @@ export function NoteEditor({
   onNoteCreated,
   titles,
   icons,
+  saverRef,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
   const [properties, setLocalProperties] = useState(initialNote.properties)
   const titleInput = useRef(null)
+  // Where saves go; a page move points it at the new path before the editor reopens there.
+  const savePath = useRef(path)
 
   // Once per opened note, so a title input that remounts later never steals focus.
   useEffect(() => {
@@ -130,7 +135,7 @@ export function NoteEditor({
     if (!editor) return undefined
     const noteSaver = new NoteSaver({
       base: initialNote,
-      save: (base, frontmatter, body) => saveNote(path, base, frontmatter, body),
+      save: (base, frontmatter, body) => saveNote(savePath.current, base, frontmatter, body),
       editFrontmatter: setProperties,
       currentBody: () => codec.serialize(editor.getJSON()),
       applyNote: (note) => {
@@ -152,12 +157,24 @@ export function NoteEditor({
     const onUpdate = () => noteSaver.schedule()
     editor.on('update', onUpdate)
     // The saver lives as long as this editor; state only feeds the property bar and retry.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSaver(noteSaver)
+    const handle = {
+      saver: noteSaver,
+      retarget: (moved) => {
+        savePath.current = moved
+      },
+    }
+    if (saverRef) saverRef.current = handle
     // A file lands in one vault commit with its embed, with saves held meanwhile.
     setFileImporter(editor, (bytes, name, spot) =>
       noteSaver.exclusive(async (base) => {
-        const imported = await importAttachment(path, base.rev, bytes, name, spot.line())
+        const imported = await importAttachment(
+          savePath.current,
+          base.rev,
+          bytes,
+          name,
+          spot.line(),
+        )
         spot.insert(imported)
         return imported.note
       }),
@@ -165,10 +182,11 @@ export function NoteEditor({
     return () => {
       editor.off('update', onUpdate)
       setFileImporter(editor, null)
+      if (saverRef?.current === handle) saverRef.current = null
       // Leaving the note saves what was typed in the last pause.
       noteSaver.flush()
     }
-  }, [editor, path, initialNote, onTitleSaved])
+  }, [editor, path, initialNote, onTitleSaved, saverRef])
 
   // History compares with the file, so pending edits are saved first.
   const loadHistory = useCallback(async () => {

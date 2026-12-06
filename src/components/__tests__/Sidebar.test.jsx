@@ -97,3 +97,66 @@ describe('Sidebar', () => {
     expect(container.textContent).toContain('No pages yet')
   })
 })
+
+// jsdom has no DragEvent, so drags are plain events carrying a fake dataTransfer.
+function drag(type, element) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  event.dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+  act(() => element.dispatchEvent(event))
+  return event
+}
+const row = (title) => button(title).parentElement
+const tree = () => container.querySelector('nav ul').parentElement
+
+describe('Sidebar page drags', () => {
+  let onMove
+  beforeEach(() => {
+    onMove = vi.fn()
+  })
+
+  it('puts a page dropped on another page inside it, and unfolds that page', () => {
+    render({ onMove })
+    drag('dragstart', button('Reading'))
+    expect(row('Reading').className).toContain('opacity-40')
+    expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(true)
+    expect(row('Cortex').className).toContain('ring-indigo-300')
+    drag('drop', row('Cortex'))
+    expect(onMove).toHaveBeenCalledWith('reading.md', 'cortex.md')
+    expect(reachable()).toContain('Sync')
+    expect(row('Reading').className).not.toContain('opacity-40')
+  })
+
+  it('never offers a page itself, its sub-pages, or where it already is', () => {
+    render({ onMove, activePath: 'cortex/sync.md' })
+    drag('dragstart', button('Cortex'))
+    expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
+    expect(drag('dragover', row('Sync')).defaultPrevented).toBe(false)
+    // Already at the top level.
+    expect(drag('dragover', tree()).defaultPrevented).toBe(false)
+    drag('drop', row('Sync'))
+    expect(onMove).not.toHaveBeenCalled()
+
+    drag('dragstart', button('Sync'))
+    expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
+  })
+
+  it('moves a sub-page to the top level when dropped below the tree', () => {
+    render({ onMove, activePath: 'cortex/sync.md' })
+    drag('dragstart', button('Sync'))
+    expect(drag('dragover', tree()).defaultPrevented).toBe(true)
+    expect(tree().className).toContain('outline-indigo-300')
+    // Over a row that refuses it, the top level no longer shows as the target.
+    drag('dragover', row('Sync'))
+    expect(tree().className).not.toContain('outline-indigo-300')
+    drag('dragover', tree())
+    drag('drop', tree())
+    expect(onMove).toHaveBeenCalledWith('cortex/sync.md', null)
+  })
+
+  it('ignores drags that are not sidebar pages, like files', () => {
+    render({ onMove })
+    expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
+    drag('drop', row('Cortex'))
+    expect(onMove).not.toHaveBeenCalled()
+  })
+})

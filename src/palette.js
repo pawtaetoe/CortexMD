@@ -37,6 +37,15 @@ export const HISTORY_COMMAND = {
   action: { kind: 'history' },
 }
 
+// Moves the open page, with its sub-pages, inside another page or to the top level.
+export const MOVE_PAGE_COMMAND = {
+  id: 'move',
+  title: 'Move page to…',
+  hint: 'Put this page and its sub-pages inside another page',
+  keywords: ['move', 'parent', 'nest', 'reorganize', 'organise', 'organize'],
+  action: { kind: 'move' },
+}
+
 // Commands matching every word of `query` by title or keyword prefix.
 export function filterCommands(query, commands) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

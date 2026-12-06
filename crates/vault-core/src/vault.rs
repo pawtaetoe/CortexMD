@@ -52,6 +52,15 @@ pub struct Moved {
     pub to: VaultPath,
 }
 
+// Where `move_blocks` puts the blocks it takes out of a note (docs/03 §3).
+#[derive(Clone, Copy, Debug)]
+pub enum BlockTarget<'a> {
+    // A new sub-page of the note at `path`, from `sub_page_path` (Turn into page).
+    NewPage { path: &'a VaultPath, title: &'a str },
+    // The end of another note (Move to…).
+    Note(&'a VaultPath),
+}
+
 // An imported file and the note line that embeds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Imported {
@@ -285,23 +294,14 @@ impl Vault {
         draft: &NoteDraft,
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
-        let base = slugify(&draft.title);
-        for attempt in 1..=MAX_SLUG_SUFFIX {
-            let name = match attempt {
-                1 => base.clone(),
-                n => format!("{base}-{n}"),
-            };
-            let joined = match folder {
-                "" => name,
-                folder => format!("{folder}/{name}"),
-            };
-            let path = VaultPath::parse(&format!("{joined}.md"))?;
+        for path in titled_paths(folder, &draft.title) {
+            let path = path?;
             match self.create(&path, draft, actor) {
                 Err(VaultError::AlreadyExists(_)) => continue,
                 result => return result.map(|rev| (path, rev)),
             }
         }
-        Err(VaultError::AlreadyExists(format!("{folder}/{base}")))
+        Err(taken(folder, &draft.title))
     }
 
     // New child of `parent` titled `title`, in the sibling folder named after the parent's
@@ -312,13 +312,7 @@ impl Vault {
         title: &str,
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
-        if !parent.is_note() {
-            return Err(VaultError::PathInvalid {
-                path: parent.as_str().to_owned(),
-                reason: "only a note can hold sub-pages",
-            });
-        }
-        let folder = parent.as_str().trim_end_matches(".md");
+        let folder = sub_page_folder(parent)?;
         let draft = NoteDraft {
             title: title.to_owned(),
             note_type: None,
@@ -326,6 +320,94 @@ impl Vault {
             tags: Vec::new(),
         };
         self.create_titled_note(folder, &draft, actor)
+    }
+
+    // The first free path for a child of `parent` titled `title`, as `create_sub_page`
+    // names it; nothing is written.
+    pub fn sub_page_path(&self, parent: &VaultPath, title: &str) -> Result<VaultPath> {
+        let folder = sub_page_folder(parent)?;
+        for path in titled_paths(folder, title) {
+            let path = path?;
+            if self.writer.is_free(&path)? {
+                return Ok(path);
+            }
+        }
+        Err(taken(folder, title))
+    }
+
+    // Takes blocks out of `note` and puts them in `target`, in one commit that checks
+    // both files' revs (docs/03 §3):
+    // - `text`: the whole note without the blocks, or with a link in their place.
+    // - `blocks`: the blocks as Markdown; a note target gets them appended.
+    // Returns the note's new rev.
+    pub fn move_blocks(
+        &mut self,
+        note: &VaultPath,
+        expected: &RevHash,
+        text: &str,
+        blocks: &str,
+        target: BlockTarget,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let invalid = |path: &VaultPath, reason| VaultError::PathInvalid {
+            path: path.as_str().to_owned(),
+            reason,
+        };
+        if !note.is_note() {
+            return Err(invalid(note, "only notes hold blocks"));
+        }
+        let blocks = blocks.trim_end_matches('\n');
+        if blocks.trim().is_empty() {
+            return Err(invalid(note, "there are no blocks to move"));
+        }
+        let (current, rev) = self.read_text(note)?;
+        if &rev != expected {
+            return Err(VaultError::StaleRev {
+                path: note.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        check_policy(actor, AgentOp::PatchReplace, note, &current)?;
+        let moved = match target {
+            BlockTarget::NewPage { path, title } => {
+                let parent = slug_of(path).rsplit_once('/').map(|(parent, _)| parent);
+                if !path.is_note() || parent != Some(slug_of(note)) {
+                    return Err(invalid(path, "a new page must be a sub-page of the note"));
+                }
+                let draft = NoteDraft {
+                    title: title.to_owned(),
+                    note_type: None,
+                    body: blocks.to_owned(),
+                    tags: Vec::new(),
+                };
+                Change::Write {
+                    path: path.clone(),
+                    bytes: note_markdown(&draft, actor)?.into_bytes(),
+                    expected: None,
+                }
+            }
+            BlockTarget::Note(path) => {
+                if !path.is_note() || path.fold_key() == note.fold_key() {
+                    return Err(invalid(path, "blocks can only move to another note"));
+                }
+                let (target_text, target_rev) = self.read_text(path)?;
+                check_policy(actor, AgentOp::PatchReplace, path, &target_text)?;
+                Change::Write {
+                    path: path.clone(),
+                    bytes: insert_block(&target_text, None, blocks).into_bytes(),
+                    expected: Some(target_rev),
+                }
+            }
+        };
+        let kept = Change::Write {
+            path: note.clone(),
+            bytes: text.as_bytes().to_vec(),
+            expected: Some(rev),
+        };
+        self.commit(vec![moved, kept], actor)?
+            .pop()
+            .flatten()
+            .ok_or_else(|| VaultError::NotFound(note.as_str().to_owned()))
     }
 
     // Appends `- HH:MM text` to today's inbox note, creating it if needed (docs/02 §3).
@@ -697,6 +779,38 @@ fn slug_of(path: &VaultPath) -> &str {
     path.as_str().strip_suffix(".md").unwrap_or(path.as_str())
 }
 
+// The folder holding `parent`'s sub-pages: its path without `.md` (docs/01 §1).
+fn sub_page_folder(parent: &VaultPath) -> Result<&str> {
+    if !parent.is_note() {
+        return Err(VaultError::PathInvalid {
+            path: parent.as_str().to_owned(),
+            reason: "only a note can hold sub-pages",
+        });
+    }
+    Ok(slug_of(parent))
+}
+
+// `<folder>/<slug>.md` for a title, then with `-2`, `-3`, … appended to the slug.
+fn titled_paths<'a>(folder: &'a str, title: &str) -> impl Iterator<Item = Result<VaultPath>> + 'a {
+    let base = slugify(title);
+    (1..=MAX_SLUG_SUFFIX).map(move |attempt| {
+        let name = match attempt {
+            1 => base.clone(),
+            n => format!("{base}-{n}"),
+        };
+        let joined = match folder {
+            "" => name,
+            folder => format!("{folder}/{name}"),
+        };
+        VaultPath::parse(&format!("{joined}.md"))
+    })
+}
+
+// Every name `titled_paths` tries is taken.
+fn taken(folder: &str, title: &str) -> VaultError {
+    VaultError::AlreadyExists(format!("{folder}/{}", slugify(title)))
+}
+
 // Inserts `block` as its own blank-separated block:
 // - At the first block boundary at or after body line `at`.
 // - Never inside a code fence, list or paragraph.
@@ -971,6 +1085,126 @@ mod tests {
         let attachment = note(".attachments/0123456789ab.png");
         let result = vault.create_sub_page(&attachment, "Child", &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        let result = vault.sub_page_path(&attachment, "Child");
+        assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+    }
+
+    const HEAD: &str = "---\ntitle: T\nwrite_policy: hybrid\n---\n";
+
+    #[test]
+    fn sub_page_path_names_the_next_free_child_without_writing() {
+        let (dir, mut vault) = setup();
+        let parent = note("plan.md");
+        put(&mut vault, "plan.md", "Body\n", "hybrid");
+        let first = vault.sub_page_path(&parent, "Next Steps").unwrap();
+        assert_eq!(first.as_str(), "plan/next-steps.md");
+        assert!(!dir.path().join("plan").exists());
+
+        vault
+            .create_sub_page(&parent, "Next Steps", &human())
+            .unwrap();
+        let second = vault.sub_page_path(&parent, "Next Steps").unwrap();
+        assert_eq!(second.as_str(), "plan/next-steps-2.md");
+
+        // Another app's file differing only in case takes the name too.
+        fs::write(dir.path().join("plan/Step-One.md"), b"Other\n").unwrap();
+        let cased = vault.sub_page_path(&parent, "Step one").unwrap();
+        assert_eq!(cased.as_str(), "plan/step-one-2.md");
+    }
+
+    #[test]
+    fn turn_into_page_writes_the_page_and_the_link_in_one_commit() {
+        let (_dir, mut vault) = setup();
+        let parent = note("plan.md");
+        let rev = put(
+            &mut vault,
+            "plan.md",
+            "Intro\n\nStep one\n\nStep two\n\nEnd\n",
+            "hybrid",
+        );
+        let page = vault.sub_page_path(&parent, "Step one").unwrap();
+        let kept = format!("{HEAD}Intro\n\n[[plan/step-one]]\n\nEnd\n");
+
+        let new_rev = vault
+            .move_blocks(
+                &parent,
+                &rev,
+                &kept,
+                "Step one\n\nStep two\n",
+                BlockTarget::NewPage {
+                    path: &page,
+                    title: "Step one",
+                },
+                &human(),
+            )
+            .unwrap();
+        assert_eq!(new_rev, RevHash::of(kept.as_bytes()));
+        assert_eq!(text(&vault, "plan.md"), kept);
+        assert_eq!(
+            text(&vault, "plan/step-one.md"),
+            "---\ntitle: Step one\nstatus: active\nauthor: human\nwrite_policy: hybrid\n---\n\
+             Step one\n\nStep two\n",
+        );
+        assert_eq!(vault.backlinks(&page).unwrap(), vec!["plan.md"]);
+    }
+
+    #[test]
+    fn move_to_appends_the_blocks_after_the_other_notes_body() {
+        let (_dir, mut vault) = setup();
+        let source = note("a.md");
+        let rev = put(&mut vault, "a.md", "Keep\n\nGo\n", "hybrid");
+        put(&mut vault, "b.md", "Existing", "hybrid");
+        let kept = format!("{HEAD}Keep\n");
+
+        vault
+            .move_blocks(
+                &source,
+                &rev,
+                &kept,
+                "Go\n",
+                BlockTarget::Note(&note("b.md")),
+                &human(),
+            )
+            .unwrap();
+        assert_eq!(text(&vault, "a.md"), kept);
+        assert_eq!(text(&vault, "b.md"), format!("{HEAD}Existing\n\nGo\n"));
+    }
+
+    #[test]
+    fn a_failed_block_move_changes_neither_note() {
+        let (_dir, mut vault) = setup();
+        let source = note("a.md");
+        let rev = put(&mut vault, "a.md", "Keep\n\nGo\n", "hybrid");
+        put(&mut vault, "b.md", "B\n", "review_only");
+        put(&mut vault, "a/taken.md", "Taken\n", "hybrid");
+        let kept = format!("{HEAD}Keep\n");
+        let stale = RevHash::of(b"older");
+        let (outside, grandchild, taken) = (note("c/x.md"), note("a/b/x.md"), note("a/taken.md"));
+        let new_page = |path| BlockTarget::NewPage { path, title: "X" };
+
+        let attempts = [
+            (&stale, "Go\n", BlockTarget::Note(&note("b.md")), &human()),
+            (&rev, "\n", BlockTarget::Note(&note("b.md")), &human()),
+            (&rev, "Go\n", BlockTarget::Note(&note("A.md")), &human()),
+            (
+                &rev,
+                "Go\n",
+                BlockTarget::Note(&note("missing.md")),
+                &human(),
+            ),
+            (&rev, "Go\n", new_page(&outside), &human()),
+            (&rev, "Go\n", new_page(&grandchild), &human()),
+            (&rev, "Go\n", new_page(&taken), &human()),
+            (&rev, "Go\n", BlockTarget::Note(&note("b.md")), &agent()),
+        ];
+        for (expected, blocks, target, actor) in attempts {
+            let result = vault.move_blocks(&source, expected, &kept, blocks, target, actor);
+            assert!(result.is_err(), "{target:?} by {:?}", actor.kind);
+            assert_eq!(text(&vault, "a.md"), format!("{HEAD}Keep\n\nGo\n"));
+            assert!(text(&vault, "b.md").ends_with("---\nB\n"));
+        }
+        assert!(vault.read(&outside).is_err());
+        assert!(vault.read(&grandchild).is_err());
     }
 
     #[test]

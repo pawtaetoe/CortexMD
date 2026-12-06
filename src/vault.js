@@ -27,6 +27,17 @@ export const createNote = () => invoke('create_note')
 // New child of the note at `parent` (docs/01 §1); resolves to `{ path, title }`.
 export const createSubPage = (parent, title) => invoke('create_sub_page', { parent, title })
 
+// The path a new sub-page of `parent` titled `title` would get; nothing is written.
+export const subPagePath = (parent, title) => invoke('sub_page_path', { parent, title })
+
+// Takes blocks out of the note at `path`, loaded as `base`, in one commit with their new
+// home (docs/03 §3): its body becomes `body`, and `blocks` (Markdown) go to `to`, either
+// `{ kind: 'newPage', path, title }` with `path` from `subPagePath`, or `{ kind: 'note', path }`
+// to append them there. Resolves to the note as written; rejects with STALE_REV if either
+// note changed meanwhile.
+export const moveBlocks = (path, base, body, blocks, to) =>
+  invoke('move_blocks', { path, base, body, blocks, to })
+
 // A note's history: `{ current, entries }`, where `current` is the file's hash now (`null`
 // once deleted) and `entries` its earlier versions, newest first, as
 // `{ hash, replacedAt, actor, restore, replacedBy }`: `replacedAt` in unix seconds, `actor`

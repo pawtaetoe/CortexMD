@@ -75,6 +75,8 @@ pub fn run() {
             commands::search_notes,
             commands::create_note,
             commands::create_sub_page,
+            commands::sub_page_path,
+            commands::move_blocks,
             commands::note_history,
             commands::compare_version,
             commands::restore_version,

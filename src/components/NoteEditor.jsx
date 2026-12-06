@@ -1,5 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { transferBlocks } from '../editor/blockTransfer.js'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
@@ -17,6 +18,7 @@ import {
   errorMessage,
   importAttachment,
   listNotes,
+  moveBlocks,
   noteHistory,
   openAttachment,
   readNote,
@@ -24,6 +26,7 @@ import {
   saveNote,
   searchNotes,
   setProperties,
+  subPagePath,
 } from '../vault.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
@@ -169,6 +172,21 @@ export function NoteEditor({
 
   const compare = useCallback((hash) => compareVersion(path, hash), [path])
 
+  // Turn into page and Move to…: one vault commit with saves held meanwhile.
+  const transfer = useCallback(
+    async (range, to) => {
+      const target = await transferBlocks(editor, codec, range, to, {
+        exclusive: (write) => saver.exclusive(write),
+        subPagePath: (pageTitle) => subPagePath(path, pageTitle),
+        moveBlocks: (base, body, blocks, where) => moveBlocks(path, base, body, blocks, where),
+      })
+      // The new page joins the sidebar.
+      if (target.kind === 'newPage') onNoteCreated()
+      return target
+    },
+    [editor, saver, path, onNoteCreated],
+  )
+
   const restore = async (version) => {
     await saver.flush()
     if (saver.hasUnsaved) throw UNSAVED_BEFORE_RESTORE
@@ -219,7 +237,13 @@ export function NoteEditor({
       {(status.kind === 'conflict' || status.kind === 'deleted') && (
         <CopyNotice status={status} onOpen={onOpen} />
       )}
-      <BlockHandle editor={editor} codec={codec}>
+      <BlockHandle
+        editor={editor}
+        codec={codec}
+        transfer={saver ? transfer : null}
+        notePath={path}
+        onError={(error) => setStatus({ kind: 'actionFailed', error })}
+      >
         <EditorContent editor={editor} />
       </BlockHandle>
       <FormattingToolbar editor={editor} />

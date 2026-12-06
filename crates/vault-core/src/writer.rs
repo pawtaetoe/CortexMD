@@ -84,6 +84,15 @@ impl VaultWriter {
         Ok((bytes, hash))
     }
 
+    // Whether a create at `path` would pass: nothing there, nor a name differing only in case.
+    pub fn is_free(&self, path: &VaultPath) -> Result<bool> {
+        match reject_case_conflict(&self.store.root, path) {
+            Err(VaultError::AlreadyExists(_)) => Ok(false),
+            Err(error) => Err(error),
+            Ok(()) => Ok(read_existing(&resolve(&self.store.root, path)?)?.is_none()),
+        }
+    }
+
     pub fn write(
         &mut self,
         path: &VaultPath,

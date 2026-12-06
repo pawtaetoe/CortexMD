@@ -3,10 +3,18 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import { StrictMode, act, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BlockSelection } from '../../editor/blockSelection.js'
 import { BlockKeys } from '../../editor/extensions/blockKeys.js'
 import { createExtensions } from '../../editor/extensions/index.js'
 import { MarkdownCodec } from '../../editor/markdownCodec.js'
 import { BlockHandle } from '../BlockHandle.jsx'
+
+const listNotes = vi.fn()
+vi.mock('../../vault.js', () => ({
+  listNotes: () => listNotes(),
+  searchNotes: async () => [],
+  errorMessage: (error) => error.message,
+}))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // jsdom has no layout: every text range sits at the top left, one line high.
@@ -18,7 +26,7 @@ Element.prototype.scrollIntoView = () => {}
 const codec = new MarkdownCodec()
 let root, container, editor
 
-function Harness({ markdown }) {
+function Harness({ markdown, transfer, onError }) {
   const instance = useEditor({
     extensions: [...createExtensions(), BlockKeys],
     content: codec.parse(markdown),
@@ -27,17 +35,23 @@ function Harness({ markdown }) {
     editor = instance
   }, [instance])
   return (
-    <BlockHandle editor={instance} codec={codec}>
+    <BlockHandle
+      editor={instance}
+      codec={codec}
+      transfer={transfer}
+      notePath="here.md"
+      onError={onError}
+    >
       <EditorContent editor={instance} />
     </BlockHandle>
   )
 }
 
-async function mount(markdown) {
+async function mount(markdown, { transfer, onError } = {}) {
   await act(async () =>
     root.render(
       <StrictMode>
-        <Harness markdown={markdown} />
+        <Harness markdown={markdown} transfer={transfer} onError={onError} />
       </StrictMode>,
     ),
   )
@@ -196,6 +210,117 @@ describe('BlockHandle', () => {
     expect(menu()).not.toBeNull()
     act(() => handle().click())
     expect(menu()).toBeNull()
+  })
+})
+
+describe('Turn into page and Move to…', () => {
+  const status = () => container.querySelector('[role="status"]').textContent
+  const picker = () => document.querySelector('[role="dialog"][aria-label="Move to"]')
+  const pickerInput = () => picker().querySelector('input')
+  const noteOptions = () => [...picker().querySelectorAll('[role="option"]')]
+
+  beforeEach(() => {
+    listNotes.mockReset().mockResolvedValue([
+      { path: 'here.md', title: 'Here' },
+      { path: 'other.md', title: 'Other' },
+    ])
+  })
+
+  it('turns the block into a page and says so', async () => {
+    const transfer = vi.fn(async (range, to) => to)
+    await mount('Alpha\n\nBeta\n', { transfer })
+    openMenuAt('Beta')
+    await act(async () => item('Turn into page').click())
+    // "Alpha" is 7 positions long, "Beta" 6.
+    expect(transfer).toHaveBeenCalledWith({ from: 7, to: 13 }, { kind: 'newPage' })
+    expect(status()).toBe('Turned into a page')
+  })
+
+  it('takes every selected block along', async () => {
+    const transfer = vi.fn(async (range, to) => to)
+    await mount('A\n\nB\n\nC\n', { transfer })
+    act(() => editor.commands.focus())
+    act(() =>
+      editor.view.dispatch(
+        editor.state.tr.setSelection(BlockSelection.create(editor.state.doc, 0, 3)),
+      ),
+    )
+    press(editor.view.dom, '/', { ctrlKey: true })
+    await act(async () => item('Turn into page').click())
+    expect(transfer).toHaveBeenCalledWith({ from: 0, to: 6 }, { kind: 'newPage' })
+  })
+
+  it('takes only the block itself when it sits inside a selected block', async () => {
+    const transfer = vi.fn(async (range, to) => to)
+    await mount('> [!TIP]\n> inside\n\nAfter\n', { transfer })
+    act(() => editor.commands.focus())
+    act(() =>
+      editor.view.dispatch(
+        editor.state.tr.setSelection(BlockSelection.create(editor.state.doc, 0)),
+      ),
+    )
+    // The handle of the callout's own paragraph, at position 1.
+    act(() => editor.emit('openBlockMenu', { node: editor.state.doc.nodeAt(1), pos: 1 }))
+    await act(async () => item('Turn into page').click())
+    const inner = editor.state.doc.nodeAt(1).nodeSize
+    expect(transfer).toHaveBeenCalledWith({ from: 1, to: 1 + inner }, { kind: 'newPage' })
+  })
+
+  it('offers neither while the note cannot take the write, nor for an empty block', async () => {
+    await mount('Alpha\n')
+    openMenuAt('Alpha')
+    expect(item('Turn into page').getAttribute('aria-disabled')).toBe('true')
+    expect(item('Move to…').getAttribute('aria-disabled')).toBe('true')
+    press(document.activeElement, 'Escape')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    await mount('Alpha\n', { transfer: vi.fn() })
+    act(() => editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph' }))
+    act(() => editor.commands.setTextSelection(editor.state.doc.content.size - 1))
+    act(() => editor.commands.focus())
+    press(editor.view.dom, '/', { ctrlKey: true })
+    expect(item('Turn into page').getAttribute('aria-disabled')).toBe('true')
+    expect(item('Move to…').getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('moves the block to the note picked, never offering this one', async () => {
+    const transfer = vi.fn(async (range, to) => to)
+    await mount('Alpha\n\nBeta\n', { transfer })
+    openMenuAt('Beta')
+    await act(async () => item('Move to…').click())
+    expect(menu()).toBeNull()
+    await nextFrame()
+    expect(document.activeElement).toBe(pickerInput())
+    expect(noteOptions().map((option) => option.textContent)).toEqual(['Otherother'])
+    await act(async () => press(pickerInput(), 'Enter'))
+    expect(picker()).toBeNull()
+    expect(transfer).toHaveBeenCalledWith({ from: 7, to: 13 }, { kind: 'note', path: 'other.md' })
+    expect(status()).toBe('Moved to Other')
+    await nextFrame()
+    expect(editor.view.hasFocus()).toBe(true)
+  })
+
+  it('closes the picker on Esc without moving anything', async () => {
+    const transfer = vi.fn()
+    await mount('Alpha\n', { transfer })
+    openMenuAt('Alpha')
+    await act(async () => item('Move to…').click())
+    press(pickerInput(), 'Escape')
+    expect(picker()).toBeNull()
+    expect(transfer).not.toHaveBeenCalled()
+    await nextFrame()
+    expect(editor.view.hasFocus()).toBe(true)
+  })
+
+  it('shows a move that failed', async () => {
+    const failure = { code: 'STALE_REV', message: 'Changed.' }
+    const onError = vi.fn()
+    await mount('Alpha\n', { transfer: vi.fn(async () => Promise.reject(failure)), onError })
+    openMenuAt('Alpha')
+    await act(async () => item('Turn into page').click())
+    expect(onError).toHaveBeenCalledWith(failure)
+    expect(status()).toBe('')
   })
 })
 

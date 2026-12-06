@@ -12,7 +12,7 @@
 export const UNSAVED_EDITS = {
   code: 'UNSAVED_EDITS',
   message:
-    'Your latest changes couldn’t be saved, so the file wasn’t added. Try again once they save.',
+    'Your latest changes couldn’t be saved, so nothing else was changed. Try again once they save.',
 }
 
 export class NoteSaver {

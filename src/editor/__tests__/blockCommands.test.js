@@ -6,12 +6,15 @@ import {
   TURN_INTO_ITEMS,
   blockAt,
   blockMarkdown,
+  blockRange,
+  blocksMarkdown,
   canMoveBlock,
   currentBlock,
   deleteBlock,
   duplicateBlock,
   isBlockType,
   moveBlock,
+  removeBlocks,
   startBlockDrag,
   turnBlockInto,
   turnIntoItems,
@@ -228,6 +231,38 @@ describe('blockMarkdown', () => {
   it('keeps a to-do item’s checkbox', () => {
     open('- [x] done\n')
     expect(blockMarkdown(codec, editor.state.doc, blockOf('done'))).toBe('- [x] done\n')
+  })
+})
+
+describe('blocksMarkdown', () => {
+  // From the block holding `first` to the end of the one holding `last`.
+  const rangeOf = (first, last) => ({
+    from: blockOf(first).pos,
+    to: blockRange(blockOf(last)).to,
+  })
+
+  it('writes several blocks apart from the rest of the note', () => {
+    open('Intro\n\n## Plan\n\nStep\n\nEnd\n')
+    expect(blocksMarkdown(codec, editor.state.doc, rangeOf('Plan', 'Step'))).toBe(
+      '## Plan\n\nStep\n',
+    )
+  })
+
+  it('numbers items from where they were in their list', () => {
+    open('1. one\n2. two\n3. three\n')
+    expect(blocksMarkdown(codec, editor.state.doc, rangeOf('two', 'three'))).toBe(
+      '2. two\n3. three\n',
+    )
+  })
+})
+
+describe('removeBlocks', () => {
+  it('removes the blocks in one transaction, leaving the caret before them', () => {
+    open('Alpha\n\nBeta\n\nGamma\n')
+    const range = blockRange(blockOf('Beta'))
+    editor.view.dispatch(removeBlocks(editor.state.tr, range))
+    expect(markdown()).toBe('Alpha\n\nGamma\n')
+    expect(caretText()).toBe('Alpha')
   })
 })
 

@@ -3,6 +3,8 @@ import { IS_APPLE } from '../palette.js'
 import {
   blockAt,
   blockMarkdown,
+  blockRange,
+  blocksMarkdown,
   canMoveBlock,
   deleteBlock,
   duplicateBlock,
@@ -13,8 +15,10 @@ import {
   turnBlockInto,
   turnIntoItems,
 } from '../editor/blockCommands.js'
+import { BlockSelection } from '../editor/blockSelection.js'
 import { OPEN_BLOCK_MENU } from '../editor/extensions/blockKeys.js'
 import { BlockMenu } from './BlockMenu.jsx'
+import { NotePicker } from './NotePicker.jsx'
 
 const HANDLE_PX = 24
 // Between the handle and the block's left edge.
@@ -36,10 +40,15 @@ const SHORTCUTS = {
 // The ⋮⋮ handle beside the hovered block and its menu (docs/03 §3), around the editor.
 // `codec` turns a block into Markdown for "Copy as Markdown"; the editor's
 // `openBlockMenu` event (Ctrl/⌘+/) opens the menu from the keyboard.
-export function BlockHandle({ editor, codec, children }) {
+// - `transfer(range, to)`: takes blocks out of the note (see `transferBlocks`), resolving to
+//   where they went; null while the note cannot take such a write.
+// - `notePath`: the open note's path, which Move to… never offers.
+// - `onError(error)`: shows a failed Turn into page or Move to….
+export function BlockHandle({ editor, codec, transfer = null, notePath, onError, children }) {
   const wrapper = useRef(null)
   const [spot, setSpot] = useState(null)
   const [menu, setMenu] = useState(null)
+  const [picker, setPicker] = useState(null)
   const [notice, setNotice] = useState(null)
 
   // Where the handle goes for `block`, relative to the wrapper.
@@ -135,6 +144,12 @@ export function BlockHandle({ editor, codec, children }) {
         .catch(() => announce('Couldn’t copy. Select the text and copy it instead.'))
       return editor.commands.focus()
     }
+    const range = menuRange(editor.state, block)
+    if (id === 'moveTo') return setPicker({ range, doc: editor.state.doc, anchor: menu.anchor })
+    if (id === 'page') {
+      moveOut(range, { kind: 'newPage' }, 'Turned into a page')
+      return editor.commands.focus()
+    }
     const actions = {
       duplicate: () => duplicateBlock(editor, block),
       delete: () => deleteBlock(editor, block),
@@ -145,6 +160,26 @@ export function BlockHandle({ editor, codec, children }) {
     if (turnInto) turnBlockInto(editor, block, turnInto)
     else actions[id]?.()
     editor.commands.focus()
+  }
+
+  const moveOut = (range, to, done) => {
+    transfer(range, to)
+      .then(() => announce(done))
+      .catch(onError)
+  }
+
+  const closePicker = useCallback(() => {
+    setPicker(null)
+    editor.commands.focus()
+  }, [editor])
+
+  const pickNote = (note) => {
+    const { range, doc } = picker
+    closePicker()
+    if (editor.state.doc !== doc) {
+      return onError({ message: 'The note changed while you chose. Try Move to… again.' })
+    }
+    moveOut(range, { kind: 'note', path: note.path }, `Moved to ${note.title}`)
   }
 
   const onDragStart = (event) => {
@@ -195,7 +230,24 @@ export function BlockHandle({ editor, codec, children }) {
           ⋮⋮
         </span>
       </button>
-      {menu && <BlockMenuFor editor={editor} menu={menu} onRun={runItem} onClose={closeMenu} />}
+      {menu && (
+        <BlockMenuFor
+          editor={editor}
+          codec={codec}
+          canTransfer={Boolean(transfer)}
+          menu={menu}
+          onRun={runItem}
+          onClose={closeMenu}
+        />
+      )}
+      {picker && (
+        <NotePicker
+          anchor={picker.anchor}
+          exclude={notePath}
+          onPick={pickNote}
+          onClose={closePicker}
+        />
+      )}
       <p
         role="status"
         className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2"
@@ -213,8 +265,19 @@ export function BlockHandle({ editor, codec, children }) {
   )
 }
 
+// The menu's block, or every selected block when it is one of them.
+function menuRange(state, block) {
+  const { selection } = state
+  // One of the selected blocks themselves, not a block nested inside one.
+  const selected =
+    selection instanceof BlockSelection && selection.blocks().some((each) => each.pos === block.pos)
+  return selected ? { from: selection.from, to: selection.to } : blockRange(block)
+}
+
 // The menu's items for `menu.block`, with what does not apply disabled or left out.
-function BlockMenuFor({ editor, menu, onRun, onClose }) {
+// `canTransfer`: whether Turn into page and Move to… can run; blocks without content
+// have nothing to move.
+function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
   const { block, anchor } = menu
   const { doc } = editor.state
   const turnInto = turnIntoItems(editor, block).map((item) => ({
@@ -222,6 +285,7 @@ function BlockMenuFor({ editor, menu, onRun, onClose }) {
     label: item.title,
     checked: isBlockType(block, item),
   }))
+  const empty = !blocksMarkdown(codec, doc, menuRange(editor.state, block)).trim()
   const actions = [
     { id: 'duplicate', label: 'Duplicate', shortcut: SHORTCUTS.duplicate },
     { id: 'copy', label: 'Copy as Markdown' },
@@ -232,6 +296,8 @@ function BlockMenuFor({ editor, menu, onRun, onClose }) {
       shortcut: SHORTCUTS.down,
       disabled: !canMoveBlock(doc, block, 1),
     },
+    { id: 'page', label: 'Turn into page', disabled: !canTransfer || empty },
+    { id: 'moveTo', label: 'Move to…', disabled: !canTransfer || empty },
     { id: 'delete', label: 'Delete' },
   ]
   const groups = [

@@ -104,15 +104,15 @@ export function duplicateBlocks(editor, range) {
 
 export const duplicateBlock = (editor, block) => duplicateBlocks(editor, blockRange(block))
 
-// Removes the blocks in `range`, and a list or quote they leave empty; the caret goes to
-// the block before.
-export function deleteBlocks(editor, range) {
-  return run(editor, (tr) => {
-    tr.deleteRange(range.from, range.to)
-    const $pos = tr.doc.resolve(Math.min(tr.mapping.map(range.from), tr.doc.content.size))
-    tr.setSelection(Selection.near($pos, -1))
-  })
+// Removes the blocks in `range` in `tr`, and a list or quote they leave empty; the caret
+// goes to the block before.
+export function removeBlocks(tr, range) {
+  tr.deleteRange(range.from, range.to)
+  const $pos = tr.doc.resolve(Math.min(tr.mapping.map(range.from), tr.doc.content.size))
+  return tr.setSelection(Selection.near($pos, -1))
 }
+
+export const deleteBlocks = (editor, range) => run(editor, (tr) => removeBlocks(tr, range))
 
 export const deleteBlock = (editor, block) => deleteBlocks(editor, blockRange(block))
 
@@ -142,21 +142,23 @@ export function turnBlockInto(editor, block, item) {
     .run()
 }
 
-// `block` alone as Markdown; a list item keeps its list's marker and number.
-export function blockMarkdown(codec, doc, block) {
-  const node = block.node.toJSON()
-  const $pos = doc.resolve(block.pos)
-  if (!isListItem(block.node)) return codec.serialize({ type: 'doc', content: [node] })
-  const list = $pos.parent
+// The blocks in `range` alone as Markdown; list items keep their list's marker and numbers.
+export function blocksMarkdown(codec, doc, range) {
+  const nodes = doc.slice(range.from, range.to).content.toJSON()
+  const $from = doc.resolve(range.from)
+  if (!isListItem($from.nodeAfter)) return codec.serialize({ type: 'doc', content: nodes })
+  const list = $from.parent
   const attrs =
     list.type.name === 'orderedList'
-      ? { ...list.attrs, start: (list.attrs.start ?? 1) + $pos.index() }
+      ? { ...list.attrs, start: (list.attrs.start ?? 1) + $from.index() }
       : list.attrs
   return codec.serialize({
     type: 'doc',
-    content: [{ type: list.type.name, attrs, content: [node] }],
+    content: [{ type: list.type.name, attrs, content: nodes }],
   })
 }
+
+export const blockMarkdown = (codec, doc, block) => blocksMarkdown(codec, doc, blockRange(block))
 
 // Starts dragging `block`, with any blocks selected along with it, using ProseMirror's own
 // drop handling, which moves them on drop and shows the drop cursor.

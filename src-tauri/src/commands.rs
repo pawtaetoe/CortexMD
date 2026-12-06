@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, EditorSave, Envelope, NoteDraft, RevHash, Vault, VaultError, VaultPath,
-    YamlValue, edit_frontmatter,
+    Actor, ActorKind, BlockTarget, EditorSave, Envelope, NoteDraft, RevHash, Vault, VaultError,
+    VaultPath, YamlValue, edit_frontmatter,
 };
 
 use crate::AppState;
@@ -415,6 +415,14 @@ pub async fn create_note(state: State<'_, AppState>) -> CommandResult<NoteEntry>
     })
 }
 
+// A new page's title: `title` trimmed, "Untitled" when blank.
+fn page_title(title: &str) -> String {
+    match title.trim() {
+        "" => NEW_PAGE_TITLE.to_owned(),
+        text => text.to_owned(),
+    }
+}
+
 // Creates a sub-page of `parent` titled `title` ("Untitled" when blank) and returns it.
 #[tauri::command]
 pub async fn create_sub_page(
@@ -423,10 +431,7 @@ pub async fn create_sub_page(
     title: String,
 ) -> CommandResult<NoteEntry> {
     let parent = note_path(&parent)?;
-    let title = match title.trim() {
-        "" => NEW_PAGE_TITLE.to_owned(),
-        text => text.to_owned(),
-    };
+    let title = page_title(&title);
     let (path, _) = {
         let title = title.clone();
         state
@@ -438,6 +443,70 @@ pub async fn create_sub_page(
         path: path.as_str().to_owned(),
         title,
     })
+}
+
+// The path a new sub-page of `parent` titled `title` would get; nothing is written.
+#[tauri::command]
+pub async fn sub_page_path(
+    state: State<'_, AppState>,
+    parent: String,
+    title: String,
+) -> CommandResult<String> {
+    let parent = note_path(&parent)?;
+    let title = page_title(&title);
+    let path = state
+        .vault
+        .run(move |vault| vault.sub_page_path(&parent, &title))
+        .await??;
+    Ok(path.as_str().to_owned())
+}
+
+// Where `move_blocks` puts the blocks: a new sub-page at a path from `sub_page_path`
+// (Turn into page), or the end of another note (Move to…).
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BlocksTo {
+    NewPage { path: String, title: String },
+    Note { path: String },
+}
+
+// Takes blocks out of the note the editor loaded as `base`, in one commit with their new
+// home (docs/03 §3): the note's body becomes `body`, and `blocks` (Markdown) go to `to`.
+// Returns the note as written; STALE_REV if either note changed meanwhile.
+#[tauri::command]
+pub async fn move_blocks(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    body: String,
+    blocks: String,
+    to: BlocksTo,
+) -> CommandResult<NoteParts> {
+    let path = note_path(&path)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let text = base.assemble(&base.frontmatter, &body);
+    let (target, title) = match to {
+        BlocksTo::NewPage { path, title } => (note_path(&path)?, Some(page_title(&title))),
+        BlocksTo::Note { path } => (note_path(&path)?, None),
+    };
+    let bytes = {
+        let path = path.clone();
+        state
+            .vault
+            .run(move |vault| -> vault_core::Result<Vec<u8>> {
+                let target = match &title {
+                    Some(title) => BlockTarget::NewPage {
+                        path: &target,
+                        title,
+                    },
+                    None => BlockTarget::Note(&target),
+                };
+                vault.move_blocks(&path, &expected, &text, &blocks, target, &human())?;
+                Ok(vault.read(&path)?.0)
+            })
+            .await??
+    };
+    NoteParts::from_bytes(&path, bytes)
 }
 
 // Where an embed's file is on disk, for the webview's asset URL.
@@ -629,6 +698,20 @@ mod tests {
         assert!(import_target(&tauri::http::HeaderMap::new()).is_err());
         headers.insert(IMPORT_HEADER, "%7Bnot-json".parse().unwrap());
         assert!(import_target(&headers).is_err());
+    }
+
+    #[test]
+    fn block_targets_parse_as_the_editor_sends_them() {
+        let page: BlocksTo =
+            serde_json::from_value(json!({ "kind": "newPage", "path": "a/b.md", "title": "B" }))
+                .unwrap();
+        assert!(
+            matches!(page, BlocksTo::NewPage { path, title } if path == "a/b.md" && title == "B")
+        );
+        let note: BlocksTo =
+            serde_json::from_value(json!({ "kind": "note", "path": "c.md" })).unwrap();
+        assert!(matches!(note, BlocksTo::Note { path } if path == "c.md"));
+        assert!(serde_json::from_value::<BlocksTo>(json!({ "kind": "folder" })).is_err());
     }
 
     #[test]

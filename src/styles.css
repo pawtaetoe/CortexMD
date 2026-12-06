@@ -145,6 +145,37 @@ body {
   }
 }
 
+/* A cover added to an open note grows in; a removed one folds away (src/components/PageCover.jsx). */
+@keyframes cover-enter {
+  from {
+    min-height: 0;
+    height: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes cover-leave {
+  to {
+    min-height: 0;
+    height: 0;
+    opacity: 0;
+  }
+}
+
+.cover-enter {
+  animation: cover-enter 220ms ease-out;
+}
+
+.cover-leave {
+  animation: cover-leave 200ms ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover-enter {
+    animation: none;
+  }
+}
+
 /* Note body typography, about 720 px wide with relaxed line height. */
 .note-content {
   outline: none;

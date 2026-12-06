@@ -20,6 +20,8 @@ pub enum VaultError {
     StaleRev { path: String, current: RevHash },
     #[error("file is {size} bytes, over the {limit}-byte attachment limit")]
     TooLarge { size: usize, limit: usize },
+    #[error("{0} isn't a PNG, JPEG, GIF, WebP or SVG image, so it can't be a cover")]
+    NotAnImage(String),
     #[error(
         "this property can't be changed here because of how the frontmatter is written; edit it in the Markdown file"
     )]
@@ -39,6 +41,7 @@ impl VaultError {
             Self::PolicyDenied { .. } => "POLICY_DENIED",
             Self::StaleRev { .. } => "STALE_REV",
             Self::TooLarge { .. } => "TOO_LARGE",
+            Self::NotAnImage(_) => "NOT_AN_IMAGE",
             Self::FrontmatterInvalid => "FRONTMATTER_INVALID",
             Self::Io(_) | Self::Db(_) => "INTERNAL",
         }

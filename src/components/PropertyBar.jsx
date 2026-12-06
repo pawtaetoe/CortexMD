@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { isComposing } from '../keys.js'
+import { pickCoverImage } from './coverImage.js'
 import { IconPicker } from './IconPicker.jsx'
 
 const STATUSES = ['active', 'review', 'backlog', 'done', 'archived']
@@ -32,7 +33,18 @@ function isScalar(value) {
 // Title plus the frontmatter keys people change by hand; the rest stay in the source.
 // `fallbackTitle` is the title the note shows without a `title` key.
 // `titleRef` receives the title input.
-export function PropertyBar({ properties, fallbackTitle, titleRef, onChange, onSubmitTitle }) {
+// `onAddCover(file)` stores a picked image as the cover; `coverBusy` while it does.
+// `addCoverRef` receives the Add cover button.
+export function PropertyBar({
+  properties,
+  fallbackTitle,
+  titleRef,
+  onChange,
+  onSubmitTitle,
+  onAddCover,
+  coverBusy,
+  addCoverRef,
+}) {
   if (properties === null) {
     return (
       <div className="mb-6">
@@ -52,10 +64,25 @@ export function PropertyBar({ properties, fallbackTitle, titleRef, onChange, onS
   const noteType = scalarText(properties.type)
   return (
     <div className="group/header mb-6 space-y-3">
-      <PageIcon
-        icon={typeof properties.icon === 'string' ? properties.icon.trim() : ''}
-        onChange={(icon) => onChange('icon', icon)}
-      />
+      <div className="flex items-end gap-1">
+        <PageIcon
+          icon={typeof properties.icon === 'string' ? properties.icon.trim() : ''}
+          onChange={(icon) => onChange('icon', icon)}
+        />
+        {properties.cover == null && (
+          <button
+            ref={addCoverRef}
+            type="button"
+            disabled={coverBusy || !onAddCover}
+            aria-busy={coverBusy}
+            onClick={() => pickCoverImage(onAddCover)}
+            className={quietHeaderButton}
+          >
+            <span aria-hidden="true">▭ </span>
+            {coverBusy ? 'Adding cover…' : 'Add cover'}
+          </button>
+        )}
+      </div>
       <input
         ref={titleRef}
         value={title}
@@ -125,7 +152,7 @@ function PageIcon({ icon, onChange }) {
         className={
           icon
             ? '-ml-1 block rounded-lg px-1 text-5xl leading-tight transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800'
-            : '-ml-2 block rounded-md px-2 py-0.5 text-sm text-stone-500 opacity-0 transition-[opacity,background-color] duration-[120ms] group-hover/header:opacity-100 hover:bg-stone-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 aria-expanded:opacity-100 dark:text-stone-400 dark:hover:bg-stone-800'
+            : `-ml-2 ${quietHeaderButton}`
         }
       >
         {icon || (
@@ -140,6 +167,10 @@ function PageIcon({ icon, onChange }) {
     </>
   )
 }
+
+// Add icon and Add cover: hidden until the header is hovered or the button has focus.
+const quietHeaderButton =
+  'block rounded-md px-2 py-0.5 text-sm text-stone-500 opacity-0 transition-[opacity,background-color] duration-[120ms] group-hover/header:opacity-100 hover:bg-stone-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 aria-busy:opacity-100 aria-expanded:opacity-100 dark:text-stone-400 dark:hover:bg-stone-800'
 
 function Row({ label, htmlFor, children }) {
   return (

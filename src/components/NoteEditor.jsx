@@ -25,13 +25,16 @@ import {
   restoreVersion,
   saveNote,
   searchNotes,
+  setCover,
   setProperties,
   subPagePath,
 } from '../vault.js'
+import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
 import { MathEditor } from './MathEditor.jsx'
+import { PageCover } from './PageCover.jsx'
 import { PropertyBar } from './PropertyBar.jsx'
 
 // Pause after the last keystroke before saving.
@@ -218,54 +221,130 @@ export function NoteEditor({
     saver?.setProperty(key, key === 'title' && !value.trim() ? null : value)
   }
 
+  // A picked image becomes the cover in one vault commit, with saves held meanwhile.
+  const [coverBusy, setCoverBusy] = useState(false)
+  // A cover added while the note is open grows in; one it opened with is just there.
+  const [coverAdded, setCoverAdded] = useState(false)
+  // Read out after a cover change, as the controls that started it go away.
+  const [coverNews, setCoverNews] = useState('')
+  const addCoverButton = useRef(null)
+  const changeCoverButton = useRef(null)
+  const chooseCover = async (file) => {
+    const problem = coverFileProblem(file)
+    if (problem) {
+      setStatus({ kind: 'actionFailed', error: { message: problem } })
+      return
+    }
+    const hadCover = properties?.cover != null
+    setCoverBusy(true)
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const note = await saver.exclusive(
+        async (base) => (await setCover(path, base.rev, bytes, file.name)).note,
+      )
+      // Only the cover: other properties typed meanwhile are still waiting to save.
+      setLocalProperties((current) => current && { ...current, cover: note.properties?.cover })
+      setCoverNews(hadCover ? 'Cover changed' : 'Cover added')
+      if (!hadCover) {
+        setCoverAdded(true)
+        // Add cover is gone; the keyboard moves to the new banner's Change cover.
+        refocus(changeCoverButton)
+      }
+    } catch (error) {
+      setStatus({ kind: 'actionFailed', error })
+    } finally {
+      setCoverBusy(false)
+    }
+  }
+  // The removal is saved at once, so leaving the note while the banner folds still keeps it.
+  const removeCover = () => saver?.setProperty('cover', null)
+  const coverGone = () => {
+    setLocalProperties((current) => current && { ...current, cover: null })
+    setCoverNews('Cover removed')
+    refocus(addCoverButton)
+  }
+  const cover = properties?.cover
+
   return (
-    <article className="mx-auto max-w-[45rem] px-6 pt-10 pb-24">
-      <div className="flex h-6 items-center justify-end gap-3">
-        <SaveStatus status={status} onRetry={() => saver?.flush()} />
-        <button
-          type="button"
-          onClick={() => onHistoryOpenChange(true)}
-          className="shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
-        >
-          History
-        </button>
-      </div>
-      <PropertyBar
-        properties={properties}
-        fallbackTitle={title}
-        titleRef={titleInput}
-        onChange={changeProperty}
-        onSubmitTitle={() => editor?.commands.focus('start')}
-      />
-      {(status.kind === 'conflict' || status.kind === 'deleted') && (
-        <CopyNotice status={status} onOpen={onOpen} />
-      )}
-      <BlockHandle
-        editor={editor}
-        codec={codec}
-        transfer={saver ? transfer : null}
-        notePath={path}
-        onError={(error) => setStatus({ kind: 'actionFailed', error })}
-      >
-        <EditorContent editor={editor} />
-      </BlockHandle>
-      <FormattingToolbar editor={editor} />
-      <MathEditor editor={editor} />
-      {historyOpen && saver && (
-        <HistoryPanel
-          title={
-            typeof properties?.title === 'string' && properties.title.trim()
-              ? properties.title
-              : title
-          }
-          loadHistory={loadHistory}
-          compare={compare}
-          restore={restore}
-          onClose={() => onHistoryOpenChange(false)}
+    <>
+      {cover != null && (
+        <PageCover
+          cover={cover}
+          busy={coverBusy}
+          appear={coverAdded}
+          changeRef={changeCoverButton}
+          onChoose={saver ? chooseCover : null}
+          onRemove={removeCover}
+          onGone={coverGone}
         />
       )}
-    </article>
+      <article
+        className={`mx-auto max-w-[45rem] px-6 pb-24 transition-[padding-top] duration-200 ease-out motion-reduce:transition-none ${
+          cover != null ? 'pt-4' : 'pt-10'
+        }`}
+      >
+        <p role="status" className="sr-only">
+          {coverNews}
+        </p>
+        <div className="flex h-6 items-center justify-end gap-3">
+          <SaveStatus status={status} onRetry={() => saver?.flush()} />
+          <button
+            type="button"
+            onClick={() => onHistoryOpenChange(true)}
+            className="shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+          >
+            History
+          </button>
+        </div>
+        <PropertyBar
+          properties={properties}
+          fallbackTitle={title}
+          titleRef={titleInput}
+          onChange={changeProperty}
+          onSubmitTitle={() => editor?.commands.focus('start')}
+          onAddCover={saver ? chooseCover : null}
+          coverBusy={coverBusy}
+          addCoverRef={addCoverButton}
+        />
+        {(status.kind === 'conflict' || status.kind === 'deleted') && (
+          <CopyNotice status={status} onOpen={onOpen} />
+        )}
+        <BlockHandle
+          editor={editor}
+          codec={codec}
+          transfer={saver ? transfer : null}
+          notePath={path}
+          onError={(error) => setStatus({ kind: 'actionFailed', error })}
+        >
+          <EditorContent editor={editor} />
+        </BlockHandle>
+        <FormattingToolbar editor={editor} />
+        <MathEditor editor={editor} />
+        {historyOpen && saver && (
+          <HistoryPanel
+            title={
+              typeof properties?.title === 'string' && properties.title.trim()
+                ? properties.title
+                : title
+            }
+            loadHistory={loadHistory}
+            compare={compare}
+            restore={restore}
+            onClose={() => onHistoryOpenChange(false)}
+          />
+        )}
+      </article>
+    </>
   )
+}
+
+// After the next render, focuses `ref`'s element if focus fell to the page because the
+// control holding it went away; focus the person moved elsewhere stays put.
+function refocus(ref) {
+  requestAnimationFrame(() => {
+    const lost = !document.activeElement || document.activeElement === document.body
+    if (lost) ref.current?.focus()
+  })
 }
 
 function SaveStatus({ status, onRetry }) {

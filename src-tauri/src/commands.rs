@@ -80,7 +80,7 @@ impl NoteParts {
             frontmatter: frontmatter.to_owned(),
             body: envelope.body.to_owned(),
             review: envelope.review.unwrap_or_default().to_owned(),
-            properties: if looks_like_frontmatter(envelope.body) && frontmatter.is_empty() {
+            properties: if envelope.has_unreadable_frontmatter() {
                 None
             } else {
                 properties(frontmatter)
@@ -102,13 +102,6 @@ fn properties(frontmatter: &str) -> Option<JsonValue> {
         Some(yaml) if yaml.trim().is_empty() => Some(JsonValue::Object(Default::default())),
         _ => serde_json::to_value(envelope.frontmatter_map()?).ok(),
     }
-}
-
-// A body opening with a fence that `split` did not take as frontmatter (a leading BOM or no
-// closing fence). Adding properties would put a second block above it, so the bar stays read-only.
-fn looks_like_frontmatter(body: &str) -> bool {
-    let first_line = body.trim_start_matches('\u{feff}').lines().next();
-    first_line.is_some_and(|line| line.trim_end() == "---")
 }
 
 #[derive(Debug, Serialize)]
@@ -630,15 +623,46 @@ pub async fn import_attachment(
         })
         .await??;
     Ok(ImportedFile {
-        src: stored
-            .as_str()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
+        src: stored_name(&stored),
         name: target.name,
         note,
     })
+}
+
+// Stores the request body as an image and makes it the note's cover, in one commit
+// (docs/01 §2). Takes the same header as `import_attachment`, without `at`.
+#[tauri::command]
+pub async fn set_cover(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> CommandResult<ImportedFile> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad_import("The cover has no image."));
+    };
+    let target = import_target(request.headers())?;
+    let path = note_path(&target.path)?;
+    let expected = version_hash(&target.rev)?;
+    let bytes = bytes.clone();
+    let name = target.name.clone();
+    let (stored, note) = state
+        .vault
+        .run(move |vault| -> CommandResult<_> {
+            let (stored, _) =
+                vault.set_cover(&path, &expected, (&bytes, name.as_deref()), &human())?;
+            let note = NoteParts::from_bytes(&path, vault.read(&path)?.0)?;
+            Ok((stored, note))
+        })
+        .await??;
+    Ok(ImportedFile {
+        src: stored_name(&stored),
+        name: target.name,
+        note,
+    })
+}
+
+// How embeds and covers name a stored file: `<id>.<ext>`.
+fn stored_name(stored: &VaultPath) -> String {
+    stored.segments().last().unwrap_or_default().to_owned()
 }
 
 // Hands an embedded file to the system's default app, only on the user's click (docs/03 §4).

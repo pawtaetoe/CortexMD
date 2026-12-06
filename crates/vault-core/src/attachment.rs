@@ -53,6 +53,14 @@ impl FileKind {
         }
     }
 
+    // Kinds the editor shows as pictures, and so the only ones a cover may be.
+    pub fn is_image(self) -> bool {
+        matches!(
+            self,
+            Self::Png | Self::Jpeg | Self::Gif | Self::Webp | Self::Svg
+        )
+    }
+
     // Stored extension; a name may pick a variant of the sniffed family.
     // - Office kinds keep `xlsm`, `docm`, `ppsx` and similar variants.
     // - Zip and Other keep any safe extension no sniffed type claims.

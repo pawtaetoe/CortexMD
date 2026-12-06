@@ -65,11 +65,18 @@ export async function describeAttachment(src) {
 // `at` (`null` appends). `name` is the original file name, `null` for a pasted image.
 // Resolves to `{ src, name, note }`; rejects with STALE_REV if the note moved on.
 export const importAttachment = (path, rev, bytes, name, at) =>
-  invoke('import_attachment', bytes, {
-    headers: {
-      'x-cortex-import': encodeURIComponent(JSON.stringify({ path, rev, at, name })),
-    },
-  })
+  invoke('import_attachment', bytes, importHeaders({ path, rev, at, name }))
+
+// Stores the image `bytes` and makes it the cover of the note at `path`, still at `rev`, in
+// one vault commit. Resolves to `{ src, name, note }`; rejects with STALE_REV if the note
+// moved on, or NOT_AN_IMAGE when the bytes are not one.
+export const setCover = (path, rev, bytes, name) =>
+  invoke('set_cover', bytes, importHeaders({ path, rev, name }))
+
+// Where the raw-bytes commands store a file, in their one header.
+function importHeaders(target) {
+  return { headers: { 'x-cortex-import': encodeURIComponent(JSON.stringify(target)) } }
+}
 
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })

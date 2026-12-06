@@ -9,7 +9,7 @@ use crate::actor::{Actor, ActorKind};
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
 use crate::attachment_index::AttachmentIndexer;
 use crate::diff::{DiffLine, line_diff};
-use crate::envelope::Envelope;
+use crate::envelope::{Envelope, edit_frontmatter};
 use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
 use crate::index_db::{NoteListing, SearchHit};
@@ -564,6 +564,62 @@ impl Vault {
         at: Option<usize>,
         actor: &Actor,
     ) -> Result<Imported> {
+        let text = self.attachment_note_text(note, expected, bytes, actor)?;
+        let (path, is_new) = self.attachment_slot(bytes, name)?;
+        let embed = embed_line(attachment_name(&path), name);
+        let edited = insert_block(&text, at, &embed);
+        let note_rev =
+            self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
+        Ok(Imported {
+            path,
+            embed,
+            note_rev,
+        })
+    }
+
+    // Stores an image and makes it the note's `cover`, in one commit (docs/01 §2). The old
+    // cover's file stays, as attachments are never deleted. Returns the stored path and the
+    // note's new rev.
+    pub fn set_cover(
+        &mut self,
+        note: &VaultPath,
+        expected: &RevHash,
+        (bytes, name): (&[u8], Option<&str>),
+        actor: &Actor,
+    ) -> Result<(VaultPath, RevHash)> {
+        let text = self.attachment_note_text(note, expected, bytes, actor)?;
+        if !FileKind::sniff(bytes).is_image() {
+            return Err(VaultError::NotAnImage(
+                name.unwrap_or("This file").to_owned(),
+            ));
+        }
+        let envelope = Envelope::split(&text);
+        if envelope.has_unreadable_frontmatter() {
+            return Err(VaultError::FrontmatterInvalid);
+        }
+        let (path, is_new) = self.attachment_slot(bytes, name)?;
+        let cover = Value::String(attachment_name(&path).to_owned());
+        let block = envelope.frontmatter.unwrap_or_default();
+        let frontmatter = edit_frontmatter(block, &[("cover", Some(cover))])?;
+        let edited = Envelope {
+            frontmatter: Some(&frontmatter),
+            ..envelope
+        }
+        .assemble();
+        let note_rev =
+            self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
+        Ok((path, note_rev))
+    }
+
+    // The text of the note a file is being stored for, once the file and the note pass the
+    // checks every attachment write needs.
+    fn attachment_note_text(
+        &self,
+        note: &VaultPath,
+        expected: &RevHash,
+        bytes: &[u8],
+        actor: &Actor,
+    ) -> Result<String> {
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(VaultError::TooLarge {
                 size: bytes.len(),
@@ -573,7 +629,7 @@ impl Vault {
         if !note.is_note() {
             return Err(VaultError::PathInvalid {
                 path: note.as_str().to_owned(),
-                reason: "attachments embed only in notes",
+                reason: "attachments belong only to notes",
             });
         }
         // The edit must be built from the exact version the caller expects.
@@ -585,10 +641,19 @@ impl Vault {
             });
         }
         check_policy(actor, AgentOp::PatchReplace, note, &text)?;
-        let (path, is_new) = self.attachment_slot(bytes, name)?;
-        let file = path.as_str().rsplit('/').next().unwrap_or_default();
-        let embed = embed_line(file, name);
+        Ok(text)
+    }
 
+    // Writes the file, unless its slot already holds it, and the edited note in one commit;
+    // returns the note's new rev.
+    fn store_with_note(
+        &mut self,
+        note: &VaultPath,
+        expected: &RevHash,
+        (path, is_new, bytes): (&VaultPath, bool, &[u8]),
+        edited: String,
+        actor: &Actor,
+    ) -> Result<RevHash> {
         let mut changes = Vec::new();
         if is_new {
             changes.push(Change::Write {
@@ -599,19 +664,13 @@ impl Vault {
         }
         changes.push(Change::Write {
             path: note.clone(),
-            bytes: insert_block(&text, at, &embed).into_bytes(),
+            bytes: edited.into_bytes(),
             expected: Some(expected.clone()),
         });
-        let note_rev = self
-            .commit(changes, actor)?
+        self.commit(changes, actor)?
             .pop()
             .flatten()
-            .ok_or_else(|| VaultError::NotFound(note.as_str().to_owned()))?;
-        Ok(Imported {
-            path,
-            embed,
-            note_rev,
-        })
+            .ok_or_else(|| VaultError::NotFound(note.as_str().to_owned()))
     }
 
     // `.attachments/<id>.<ext>`, reused while it holds these bytes, else `<id>-N`.
@@ -773,6 +832,11 @@ fn renamed_slug(slug: &str, from: &str, to: &str) -> Option<String> {
         return slug.get(from.len()..).map(|rest| format!("{to}{rest}"));
     }
     None
+}
+
+// `<id>.<ext>`: how an embed or a `cover` names a file in `.attachments`.
+fn attachment_name(path: &VaultPath) -> &str {
+    path.segments().last().unwrap_or_default()
 }
 
 fn slug_of(path: &VaultPath) -> &str {
@@ -1791,6 +1855,147 @@ mod tests {
 
         let result = vault.import_attachment(&imported.path, &rev, (PDF, None), None, &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
+
+    fn png_file() -> String {
+        format!("{}.png", &RevHash::of(PNG).as_str()[..ID_LEN])
+    }
+
+    fn cover(vault: &mut Vault, bytes: &[u8], actor: &Actor) -> Result<(VaultPath, RevHash)> {
+        cover_on(vault, "notes/a.md", bytes, actor)
+    }
+
+    fn cover_on(
+        vault: &mut Vault,
+        path: &str,
+        bytes: &[u8],
+        actor: &Actor,
+    ) -> Result<(VaultPath, RevHash)> {
+        let path = note(path);
+        let (_, rev) = vault.read(&path).unwrap();
+        vault.set_cover(&path, &rev, (bytes, Some("Beach.png")), actor)
+    }
+
+    #[test]
+    fn set_cover_stores_the_image_and_sets_the_key_in_one_commit() {
+        let (_dir, mut vault) = setup();
+        let text_before = "---\n# keep me\ntitle: T\nwrite_policy: hybrid\n---\nBody\n<!-- cortex-review:start -->\nR\n<!-- cortex-review:end -->\n";
+        vault
+            .save(&note("notes/a.md"), text_before.as_bytes(), None, &human())
+            .unwrap();
+        let versions = vault.history(&note("notes/a.md")).unwrap().len();
+
+        let (stored, rev) = cover(&mut vault, PNG, &human()).unwrap();
+        let file = png_file();
+        assert_eq!(stored, note(&format!(".attachments/{file}")));
+        assert_eq!(vault.read(&stored).unwrap().0, PNG);
+        let (_, current) = vault.read(&note("notes/a.md")).unwrap();
+        assert_eq!(current, rev);
+        assert_eq!(
+            text(&vault, "notes/a.md"),
+            format!(
+                "---\n# keep me\ntitle: T\nwrite_policy: hybrid\ncover: {file}\n---\nBody\n<!-- cortex-review:start -->\nR\n<!-- cortex-review:end -->\n"
+            ),
+        );
+        // One write of the note: one more version in its history.
+        assert_eq!(
+            vault.history(&note("notes/a.md")).unwrap().len(),
+            versions + 1
+        );
+    }
+
+    #[test]
+    fn set_cover_replaces_the_cover_and_keeps_the_old_file() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        let (first, _) = cover(&mut vault, PNG, &human()).unwrap();
+        let gif = b"GIF89a-other";
+        let (second, _) = cover(&mut vault, gif, &human()).unwrap();
+
+        assert!(second.as_str().ends_with(".gif"));
+        assert_eq!(vault.read(&first).unwrap().0, PNG);
+        let name = attachment_name(&second);
+        assert_eq!(
+            text(&vault, "notes/a.md"),
+            format!("---\ntitle: T\nwrite_policy: hybrid\ncover: {name}\n---\nText\n"),
+        );
+
+        // The same image again reuses its file.
+        let (again, _) = cover(&mut vault, PNG, &human()).unwrap();
+        assert_eq!(again, first);
+    }
+
+    #[test]
+    fn set_cover_adds_frontmatter_to_a_note_without_any() {
+        let (_dir, mut vault) = setup();
+        vault
+            .save(&note("notes/a.md"), b"Just text\n", None, &human())
+            .unwrap();
+        cover(&mut vault, PNG, &human()).unwrap();
+        assert_eq!(
+            text(&vault, "notes/a.md"),
+            format!("---\ncover: {}\n---\nJust text\n", png_file()),
+        );
+    }
+
+    #[test]
+    fn set_cover_refuses_what_it_cannot_do_and_writes_nothing() {
+        let (dir, mut vault) = setup();
+        let unreadable = [
+            "---\ntitle: [unclosed\n---\nBody\n",
+            "---\ntitle: never closed\n",
+        ];
+        for (index, text_before) in unreadable.into_iter().enumerate() {
+            let path = format!("notes/broken-{index}.md");
+            vault
+                .save(&note(&path), text_before.as_bytes(), None, &human())
+                .unwrap();
+            let result = cover_on(&mut vault, &path, PNG, &human());
+            assert!(
+                matches!(result, Err(VaultError::FrontmatterInvalid)),
+                "{text_before:?}: {result:?}",
+            );
+            assert_eq!(text(&vault, &path), text_before);
+        }
+
+        put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        for not_image in [PDF, b"plain text".as_slice()] {
+            let result = cover(&mut vault, not_image, &human());
+            assert!(matches!(result, Err(VaultError::NotAnImage(_))));
+        }
+        let over = vec![0u8; MAX_ATTACHMENT_BYTES + 1];
+        let result = cover(&mut vault, &over, &human());
+        assert!(matches!(result, Err(VaultError::TooLarge { .. })));
+        assert!(!dir.path().join(".attachments").exists());
+        assert_eq!(
+            text(&vault, "notes/a.md"),
+            "---\ntitle: T\nwrite_policy: hybrid\n---\nText\n"
+        );
+    }
+
+    #[test]
+    fn set_cover_with_a_stale_rev_writes_nothing() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Text\n", "hybrid");
+        vault
+            .save(&note("notes/a.md"), b"Changed\n", Some(&rev), &human())
+            .unwrap();
+        let result = vault.set_cover(&note("notes/a.md"), &rev, (PNG, None), &human());
+        assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        assert!(!dir.path().join(".attachments").join(png_file()).exists());
+    }
+
+    #[test]
+    fn agent_cover_follows_the_note_policy() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "notes/locked.md", "Text\n", "human_locked");
+        let result = cover_on(&mut vault, "notes/locked.md", PNG, &agent());
+        assert!(matches!(result, Err(VaultError::PolicyDenied { .. })));
+
+        put(&mut vault, "notes/open.md", "Text\n", "hybrid");
+        assert!(cover_on(&mut vault, "notes/open.md", PNG, &agent()).is_ok());
     }
 
     fn hit_titles(vault: &Vault, query: &str) -> Vec<(String, String)> {

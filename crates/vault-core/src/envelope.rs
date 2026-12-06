@@ -54,6 +54,14 @@ impl<'a> Envelope<'a> {
         ]
         .concat()
     }
+
+    // No frontmatter was found, yet the body opens with a fence (a leading BOM or no closing
+    // fence). Adding properties would put a second block above it, so they stay read-only.
+    pub fn has_unreadable_frontmatter(&self) -> bool {
+        let first_line = self.body.trim_start_matches('\u{feff}').lines().next();
+        let fenced = first_line.is_some_and(|line| line.trim_end() == FENCE);
+        self.frontmatter.is_none_or(str::is_empty) && fenced
+    }
 }
 
 pub(crate) fn frontmatter_str<'m>(map: &'m Mapping, key: &str) -> Option<&'m str> {
@@ -188,6 +196,25 @@ mod tests {
             "Body mentions <!-- cortex-review:start --> mid-line.\n<!-- cortex-review:end -->\n",
         ] {
             assert_eq!(Envelope::split(text).assemble(), text);
+        }
+    }
+
+    #[test]
+    fn a_fence_outside_frontmatter_is_unreadable_frontmatter() {
+        let cases = [
+            ("---\ntitle: T\n---\nBody\n", false),
+            ("Body\n---\n", false),
+            ("", false),
+            ("\u{feff}---\ntitle: T\n---\nBody\n", true),
+            ("---\ntitle: never closed\n", true),
+        ];
+        for (text, unreadable) in cases {
+            let envelope = Envelope::split(text);
+            assert_eq!(
+                envelope.has_unreadable_frontmatter(),
+                unreadable,
+                "{text:?}"
+            );
         }
     }
 

@@ -10,10 +10,10 @@ import { SlashMenu } from '../src/editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../src/editor/markdownCodec.js'
 import { longNote } from './longNote.js'
 
-// Opening a 5,000-line note (docs/05 §6), through the app's codec and an editor built as
-// NoteEditor builds it. `BENCH_BUDGET_FACTOR` scales the budget (CI: 3).
-// - Only the parse is held to the budget: jsdom's DOM is far slower than a WebView's, so
-//   editor timings here are reported, not judged.
+// The parse part of opening a 5,000-line note (docs/05 §6), through the app's codec, plus an
+// editor built as NoteEditor builds it. `BENCH_BUDGET_FACTOR` scales the budget (CI: 3).
+// - Only the parse is held to the open budget; it is not a full open, which needs a WebView.
+// - jsdom's DOM is far slower than a WebView's, so editor timings are informational.
 const LINES = 5000
 const RUNS = 10
 const OPEN_BUDGET_MS = 200
@@ -65,10 +65,10 @@ it(`parses a ${LINES}-line note within budget`, () => {
   const note = longNote(LINES)
   const doc = codec.parse(note)
   const rows = [
-    ['Parse', median(() => codec.parse(note)), OPEN_BUDGET_MS],
-    ['Serialize', median(() => codec.serialize(doc))],
-    ['Create editor (jsdom)', median(() => openEditor(doc))],
-    ['Open: parse + editor (jsdom)', median(() => openEditor(codec.parse(note)))],
+    [`Open ${LINES}-line note, parse part`, median(() => codec.parse(note)), OPEN_BUDGET_MS],
+    ['Serialize (info)', median(() => codec.serialize(doc))],
+    ['Create editor, jsdom (info)', median(() => openEditor(doc))],
+    ['Parse + create editor, jsdom (info)', median(() => openEditor(codec.parse(note)))],
   ]
 
   if (factor !== 1) console.log(`Budgets scaled by ${factor}×.`)

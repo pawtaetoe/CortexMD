@@ -109,7 +109,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             budget: Some(STARTUP_SCAN_BUDGET),
         },
         Row {
-            measure: "Search p50".to_owned(),
+            measure: "Search p50 (info)".to_owned(),
             result: percentile(&search, 50),
             budget: None,
         },
@@ -119,12 +119,12 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             budget: Some(SEARCH_P95_BUDGET),
         },
         Row {
-            measure: "Linked from p50".to_owned(),
+            measure: "Linked from p50 (info)".to_owned(),
             result: percentile(&linked_from, 50),
             budget: None,
         },
         Row {
-            measure: "Linked from p95".to_owned(),
+            measure: "Linked from p95 (info)".to_owned(),
             result: percentile(&linked_from, 95),
             budget: None,
         },

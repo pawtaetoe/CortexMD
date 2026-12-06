@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import { embedKind, embedName, formatSize } from '../embeds.js'
 import { openImageViewer } from '../imageViewer.js'
+import { openPdfViewer } from '../pdfViewer.js'
 import { renderFirstPage } from '../pdfPreview.js'
 
 // Widest preview, in CSS pixels: the note column.
@@ -72,17 +73,21 @@ class EmbedNodeView {
     image.addEventListener('error', () => this.show(this.card(info, 'Couldn’t show this image.')))
     // A click shows it full screen.
     const name = embedName(this.node.attrs)
-    const view = element('button', { type: 'button', class: 'embed-image' }, [image])
+    const view = element('button', { type: 'button', class: 'embed-view embed-image' }, [image])
     view.setAttribute('aria-label', `View ${name} full screen`)
     view.addEventListener('click', () => openImageViewer(info.url, name))
     this.show(view)
   }
 
   showPdf(info) {
-    const canvas = element('canvas', {
-      'aria-label': `First page of ${embedName(this.node.attrs)}`,
-    })
-    const frame = element('div', { class: 'embed-pdf' }, [canvas, this.caption(info)])
+    const name = embedName(this.node.attrs)
+    // The button names it; the page is its picture.
+    const canvas = element('canvas', { 'aria-hidden': 'true' })
+    // A click on the page reads every page.
+    const view = element('button', { type: 'button', class: 'embed-view' }, [canvas])
+    view.setAttribute('aria-label', `Read ${name}`)
+    view.addEventListener('click', () => openPdfViewer(info.url, name))
+    const frame = element('div', { class: 'embed-pdf' }, [view, this.caption(info)])
     const width = Math.min(this.dom.clientWidth || MAX_PREVIEW_PX, MAX_PREVIEW_PX)
     // The frame shows as soon as the page's shape is known, from the vault or else from
     // pdf.js, and the page draws into it.

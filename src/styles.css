@@ -546,14 +546,18 @@ body {
   opacity: 1;
 }
 
-.note-content .embed-image {
+/* An image or a PDF's first page, which opens full screen on click. */
+.note-content .embed-view {
   display: block;
   max-width: 100%;
   padding: 0;
   border: 0;
-  border-radius: 8px;
   background: none;
   cursor: zoom-in;
+}
+
+.note-content .embed-image {
+  border-radius: 8px;
 }
 
 /* The held space shows softly until the image fades in over it. */
@@ -561,36 +565,127 @@ body {
   background: var(--color-stone-100);
 }
 
-.note-content .embed-image:focus-visible {
+.note-content .embed-view:focus-visible {
   outline: 2px solid var(--color-indigo-400);
   outline-offset: 2px;
 }
 
-/* Full-screen image: fades and zooms in from slightly smaller. */
-.image-viewer {
+/* Inside the PDF frame, which clips anything outside it. */
+.note-content .embed-pdf .embed-view:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Full-screen viewers over a dimmed page; they fade in, the image zooming a little. */
+.image-viewer,
+.pdf-viewer {
   width: 100vw;
   max-width: none;
   height: 100vh;
   max-height: none;
   margin: 0;
-  padding: 2rem;
   border: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   background: transparent;
-  cursor: zoom-out;
   outline: none;
 }
 
-.image-viewer::backdrop {
+.image-viewer {
+  padding: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-out;
+}
+
+.image-viewer::backdrop,
+.pdf-viewer::backdrop {
   background: rgb(28 25 23 / 0.85);
   opacity: 0;
   transition: opacity 200ms ease-out;
 }
 
-.image-viewer.is-shown::backdrop {
+.image-viewer.is-shown::backdrop,
+.pdf-viewer.is-shown::backdrop {
   opacity: 1;
+}
+
+.pdf-viewer {
+  padding: 0;
+  flex-direction: column;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.pdf-viewer[open] {
+  display: flex;
+}
+
+.pdf-viewer.is-shown {
+  opacity: 1;
+}
+
+.pdf-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  color: var(--color-stone-100);
+  font-size: 0.875rem;
+}
+
+.pdf-viewer-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.pdf-viewer-close {
+  border-radius: 6px;
+  padding: 0.25rem 0.75rem;
+  color: var(--color-stone-100);
+  background: rgb(255 255 255 / 0.1);
+  transition: background-color 120ms;
+}
+
+.pdf-viewer-close:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+
+.pdf-viewer-close:focus-visible,
+.pdf-pages:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+  outline-offset: -2px;
+}
+
+.pdf-pages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Room for the scrollbar from the start, so page width does not change once it shows. */
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 1rem 2rem;
+}
+
+.pdf-pages canvas {
+  display: block;
+  flex-shrink: 0;
+  max-width: 100%;
+  height: auto;
+  border-radius: 2px;
+  background: white;
+  box-shadow: 0 4px 20px rgb(0 0 0 / 0.3);
+}
+
+.pdf-viewer-status {
+  margin: auto;
+  color: var(--color-stone-300);
+  font-size: 0.875rem;
 }
 
 .image-viewer img {
@@ -712,7 +807,9 @@ body {
 
   .note-content .file-embed img,
   .image-viewer img,
-  .image-viewer::backdrop {
+  .image-viewer::backdrop,
+  .pdf-viewer,
+  .pdf-viewer::backdrop {
     transition: none;
   }
 

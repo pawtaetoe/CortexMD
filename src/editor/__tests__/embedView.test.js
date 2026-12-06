@@ -13,6 +13,11 @@ vi.mock('../pdfPreview.js', () => ({
   renderFirstPage: (...args) => renderFirstPage(...args),
 }))
 
+const openPdfViewer = vi.fn()
+vi.mock('../pdfViewer.js', () => ({
+  openPdfViewer: (...args) => openPdfViewer(...args),
+}))
+
 const codec = new MarkdownCodec()
 let editor
 
@@ -158,6 +163,15 @@ describe('EmbedView', () => {
     expect(embed().querySelector('.embed-pdf')).toBeNull()
     sized()
     expect(embed().querySelector('.embed-pdf')).not.toBeNull()
+  })
+
+  it('opens every page of a PDF from its first page', async () => {
+    open('![[0123456789ab.pdf|Board.pdf]]\n')
+    await vi.waitFor(() => expect(embed().querySelector('.embed-pdf')).not.toBeNull())
+    const button = embed().querySelector('.embed-view')
+    expect(button.getAttribute('aria-label')).toBe('Read Board.pdf')
+    button.click()
+    expect(openPdfViewer).toHaveBeenCalledWith(INFO.url, 'Board.pdf')
   })
 
   it('falls back to a card when a PDF cannot be drawn', async () => {

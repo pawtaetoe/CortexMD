@@ -249,7 +249,8 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
     >
       {children}
       {/* A plain box around the button is what lifts: WebKit does not reliably start a drag
-          from a draggable button (as in Sidebar.jsx). */}
+          from a draggable button (as in Sidebar.jsx). Unselectable, so a press never starts
+          a text selection instead. */}
       <div
         data-block-handle
         draggable
@@ -259,7 +260,7 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
         style={
           shownAt ? { transform: `translate(${shownAt.left}px, ${shownAt.top}px)` } : undefined
         }
-        className={`absolute top-0 left-0 transition-opacity duration-[120ms] ease-out ${
+        className={`absolute top-0 left-0 transition-opacity duration-[120ms] ease-out select-none ${
           spot ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >

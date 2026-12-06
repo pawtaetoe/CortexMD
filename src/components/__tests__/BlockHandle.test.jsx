@@ -292,6 +292,8 @@ describe('dragging a block', () => {
     // WebKit does not reliably drag a draggable button, so a plain box lifts.
     expect(lifts.tagName).toBe('DIV')
     expect(handle().getAttribute('draggable')).toBeNull()
+    // A press on it never starts a text selection.
+    expect(lifts.classList).toContain('select-none')
     act(() => handle().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
     // What the browser fires on the first move past its drag threshold.
     const data = transfer()

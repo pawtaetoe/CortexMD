@@ -30,6 +30,24 @@ export function movedPath(path, moves) {
   return moves.find((move) => move.from === path)?.to ?? path
 }
 
+// Moves `page` with its sub-pages to the Bin.
+// - `open`: as for `relocatePage`. If the note being edited is in it, its edits are saved
+//   first and it saves nothing after, as its file is gone; the caller closes it.
+// - `api`: `{ readNote, binPage }` from vault.js.
+// Resolves once binned; rejects as `binPage` does, or with UNSAVED_EDITS.
+export async function discardPage(page, open, api) {
+  const bin = async (editing) => {
+    const base = editing && open.path === page ? editing : await api.readNote(page)
+    await api.binPage(page, base)
+  }
+  if (!open?.saver || !isWithin(open.path, page)) return bin(null)
+  await open.saver.exclusive(async (base) => {
+    await bin(base)
+    open.saver.close()
+    return base
+  })
+}
+
 // Moves `page` with its sub-pages inside `parent` (null: the top level).
 // - `open`: `{ path, saver, retarget(path) }` of the note being edited, or null. Its saves
 //   wait meanwhile; if it moved, later saves go to its new path, so none lands on the old

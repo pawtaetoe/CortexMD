@@ -24,7 +24,50 @@ const MIGRATIONS: &[&str] = &[
     // `replaced_by`: hash the replacing write produced; NULL for deletes and older rows.
     "ALTER TABLE history ADD COLUMN restore INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE history ADD COLUMN replaced_by TEXT;",
+    // Pages moved to the Bin: one batch per page with its sub-pages, `top` marking the page
+    // itself. Their bytes are the history blobs of `hash`.
+    "CREATE TABLE bin (
+        id INTEGER PRIMARY KEY,
+        batch INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        title TEXT NOT NULL,
+        top INTEGER NOT NULL,
+        binned_at INTEGER NOT NULL
+    );
+    CREATE INDEX bin_by_batch ON bin (batch);",
+    // Bin batch ids, never reused even after a batch leaves.
+    "CREATE TABLE bin_batches (id INTEGER PRIMARY KEY AUTOINCREMENT);",
 ];
+
+// A page in a Bin batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binned {
+    pub path: VaultPath,
+    pub hash: RevHash,
+    pub title: String,
+    // The page that was binned, rather than one of its sub-pages.
+    pub top: bool,
+}
+
+// What a commit does to the Bin, in its own transaction.
+#[derive(Clone, Debug, Default)]
+pub enum BinChange {
+    #[default]
+    None,
+    // A new batch of the pages being deleted.
+    Add(Vec<Binned>),
+    // A batch restored or removed.
+    Remove(i64),
+}
+
+// One Bin batch, by its top page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinEntry {
+    pub batch: i64,
+    pub pages: Vec<Binned>,
+    pub binned_at: i64,
+}
 
 // A replaced version to record in history.
 pub struct Archived {
@@ -74,17 +117,43 @@ impl StateDb {
         Ok(())
     }
 
-    // Commit point of a multi-file op: journal steps and history rows in one transaction.
+    // Commit point of a multi-file op: journal steps, history rows and the Bin change in one
+    // transaction. A batch added to the Bin gets a new id.
     pub fn begin_op(
         &mut self,
         steps_json: &str,
         archived: &[Archived],
+        bin: &BinChange,
         replaced_at: i64,
         actor: &Actor,
     ) -> Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute("INSERT INTO journal (steps) VALUES (?1)", [steps_json])?;
         let op_id = tx.last_insert_rowid();
+        match bin {
+            BinChange::None => {}
+            BinChange::Add(pages) => {
+                tx.execute("INSERT INTO bin_batches DEFAULT VALUES", [])?;
+                let batch = tx.last_insert_rowid();
+                for page in pages {
+                    tx.execute(
+                        "INSERT INTO bin (batch, path, hash, title, top, binned_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            batch,
+                            page.path.as_str(),
+                            page.hash.as_str(),
+                            page.title,
+                            page.top,
+                            replaced_at,
+                        ],
+                    )?;
+                }
+            }
+            BinChange::Remove(batch) => {
+                tx.execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
+            }
+        }
         for entry in archived {
             tx.execute(
                 "INSERT INTO history (path, hash, replaced_at, user, actor, restore, replaced_by)
@@ -137,13 +206,66 @@ impl StateDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // Drops entries older than `cutoff`; returns blob hashes no longer referenced.
+    // Every Bin batch, most recently binned first, each with its top page first.
+    pub fn bin(&self) -> Result<Vec<BinEntry>> {
+        let mut statement = self.conn.prepare(
+            "SELECT batch, path, hash, title, top, binned_at FROM bin
+             ORDER BY binned_at DESC, batch DESC, top DESC, path",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let path: String = row.get(1)?;
+            Ok((
+                row.get::<_, i64>(0)?,
+                path,
+                RevHash::from_stored(row.get(2)?),
+                row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut entries: Vec<BinEntry> = Vec::new();
+        for row in rows {
+            let (batch, path, hash, title, top, binned_at) = row?;
+            // A row whose path no longer parses is skipped rather than failing the list.
+            let Ok(path) = VaultPath::parse(&path) else {
+                continue;
+            };
+            let page = Binned {
+                path,
+                hash,
+                title,
+                top,
+            };
+            match entries.last_mut() {
+                Some(entry) if entry.batch == batch => entry.pages.push(page),
+                _ => entries.push(BinEntry {
+                    batch,
+                    pages: vec![page],
+                    binned_at,
+                }),
+            }
+        }
+        Ok(entries)
+    }
+
+    // Removes a batch without touching any file; false if there was none.
+    pub fn forget_binned(&self, batch: i64) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
+        Ok(removed > 0)
+    }
+
+    // Drops history entries and Bin batches older than `cutoff`; returns blob hashes no
+    // longer referenced by either.
     pub fn prune_history(&mut self, cutoff: i64) -> Result<Vec<RevHash>> {
         let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM bin WHERE binned_at < ?1", [cutoff])?;
         let orphaned = {
             let mut statement = tx.prepare(
                 "SELECT DISTINCT hash FROM history h WHERE replaced_at < ?1
-                 AND NOT EXISTS (SELECT 1 FROM history k WHERE k.hash = h.hash AND k.replaced_at >= ?1)",
+                 AND NOT EXISTS (SELECT 1 FROM history k WHERE k.hash = h.hash AND k.replaced_at >= ?1)
+                 AND NOT EXISTS (SELECT 1 FROM bin b WHERE b.hash = h.hash)",
             )?;
             let rows = statement.query_map([cutoff], |row| row.get::<_, String>(0))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -168,7 +290,8 @@ mod tests {
             hash: hash.clone(),
             replaced_by: None,
         }];
-        db.begin_op("[]", &archived, at, actor).unwrap()
+        db.begin_op("[]", &archived, &BinChange::None, at, actor)
+            .unwrap()
     }
 
     #[test]
@@ -204,5 +327,30 @@ mod tests {
 
         assert_eq!(db.prune_history(50).unwrap(), vec![old]);
         assert_eq!(db.history(&note()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn prune_drops_old_bin_batches_and_keeps_the_blobs_of_newer_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let actor = Actor::new("me", ActorKind::Human);
+        let binned = |hash: &RevHash| {
+            BinChange::Add(vec![Binned {
+                path: note(),
+                hash: hash.clone(),
+                title: "X".to_owned(),
+                top: true,
+            }])
+        };
+        let (old, kept) = (RevHash::of(b"old"), RevHash::of(b"kept"));
+        db.begin_op("[]", &[], &binned(&old), 10, &actor).unwrap();
+        // History of `kept` is old, but its Bin batch is not.
+        archive(&mut db, &kept, 10, &actor);
+        db.begin_op("[]", &[], &binned(&kept), 100, &actor).unwrap();
+
+        assert_eq!(db.prune_history(50).unwrap(), Vec::<RevHash>::new());
+        let bin = db.bin().unwrap();
+        assert_eq!(bin.len(), 1);
+        assert_eq!(bin[0].pages[0].hash, kept);
     }
 }

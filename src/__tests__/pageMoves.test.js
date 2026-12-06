@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { canMoveTo, isWithin, movedPath, parentOf, relocatePage } from '../pageMoves.js'
+import {
+  canMoveTo,
+  discardPage,
+  isWithin,
+  movedPath,
+  parentOf,
+  relocatePage,
+} from '../pageMoves.js'
 
 describe('page move rules', () => {
   it('knows a page’s sub-pages and parent', () => {
@@ -70,5 +77,52 @@ describe('relocatePage', () => {
     const calls = api()
     calls.movePage.mockRejectedValue({ code: 'STALE_REV' })
     await expect(relocatePage('a.md', 'c.md', null, calls)).rejects.toEqual({ code: 'STALE_REV' })
+  })
+})
+
+describe('discardPage', () => {
+  const api = () => ({
+    readNote: vi.fn(async (path) => ({ path, rev: 'disk' })),
+    binPage: vi.fn(async () => {}),
+  })
+  const editing = (path) => ({
+    path,
+    saver: {
+      exclusive: vi.fn(async (write) => write({ path: 'open', rev: 'editor' })),
+      close: vi.fn(),
+    },
+  })
+
+  it('bins the open page from the editor’s base and stops its saves', async () => {
+    const calls = api()
+    const open = editing('a.md')
+    await discardPage('a.md', open, calls)
+    expect(calls.binPage).toHaveBeenCalledWith('a.md', { path: 'open', rev: 'editor' })
+    expect(calls.readNote).not.toHaveBeenCalled()
+    expect(open.saver.close).toHaveBeenCalledOnce()
+  })
+
+  it('stops the saves of an open sub-page, binned with its parent', async () => {
+    const calls = api()
+    const open = editing('a/b.md')
+    await discardPage('a.md', open, calls)
+    expect(calls.binPage).toHaveBeenCalledWith('a.md', { path: 'a.md', rev: 'disk' })
+    expect(open.saver.close).toHaveBeenCalledOnce()
+  })
+
+  it('leaves another open note alone', async () => {
+    const calls = api()
+    const open = editing('notes.md')
+    await discardPage('a.md', open, calls)
+    expect(open.saver.exclusive).not.toHaveBeenCalled()
+    expect(calls.binPage).toHaveBeenCalledWith('a.md', { path: 'a.md', rev: 'disk' })
+  })
+
+  it('keeps saving if the Bin refuses', async () => {
+    const calls = api()
+    calls.binPage.mockRejectedValue({ code: 'STALE_REV' })
+    const open = editing('a.md')
+    await expect(discardPage('a.md', open, calls)).rejects.toEqual({ code: 'STALE_REV' })
+    expect(open.saver.close).not.toHaveBeenCalled()
   })
 })

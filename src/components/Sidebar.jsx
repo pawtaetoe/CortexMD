@@ -9,7 +9,19 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?)`: a new page at the top, or inside `parentPath`.
 // - `onMove(page, parent)`: a page dragged inside `parent`, or to the top level (null).
-export function Sidebar({ notes, activePath, onOpen, onCreate, onMove, onRetry }) {
+// - `onPageMenu(path, button)`: opens a page's ⋯ menu; `menuPath` is the page whose is open.
+// - `onBin(button)`: opens the Bin.
+export function Sidebar({
+  notes,
+  activePath,
+  onOpen,
+  onCreate,
+  onMove,
+  onRetry,
+  onPageMenu,
+  menuPath,
+  onBin,
+}) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   const tree = useMemo(() => buildNoteTree(notes.items), [notes.items])
@@ -50,14 +62,48 @@ export function Sidebar({ notes, activePath, onOpen, onCreate, onMove, onRetry }
             onCreate={onCreate}
             onMove={onMove}
             onRetry={onRetry}
+            onPageMenu={onPageMenu}
+            menuPath={menuPath}
           />
         )}
       </div>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={(event) => onBin(event.currentTarget)}
+        className="flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800"
+      >
+        <BinIcon />
+        Bin
+      </button>
     </nav>
   )
 }
 
-function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }) {
+// A bin, drawn in the text colour.
+function BinIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
+    </svg>
+  )
+}
+
+function PageTree({
+  tree,
+  notes,
+  activePath,
+  onOpen,
+  onCreate,
+  onMove,
+  onRetry,
+  onPageMenu,
+  menuPath,
+}) {
   const [expanded, setExpanded] = useState(() => new Set())
   // The page being dragged, and where it would land: a page path, or null for the top level.
   const [drag, setDrag] = useState(null)
@@ -174,6 +220,8 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }
         onOpen={onOpen}
         onCreate={onCreate}
         dragging={dragging}
+        onPageMenu={onPageMenu}
+        menuPath={menuPath}
       />
     </div>
   )
@@ -194,7 +242,19 @@ function TreeLevel({ nodes, depth, ...rest }) {
   )
 }
 
-function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreate, dragging }) {
+function TreeNode({
+  node,
+  depth,
+  expanded,
+  onToggle,
+  activePath,
+  onOpen,
+  onCreate,
+  dragging,
+  onPageMenu,
+  menuPath,
+}) {
+  const menuOpen = node.path !== null && node.path === menuPath
   const open = expanded.has(node.key)
   const hasChildren = node.children.length > 0
   const active = node.path !== null && node.path === activePath
@@ -304,12 +364,23 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
             </button>
             <button
               type="button"
+              aria-label={`Options for ${node.title}`}
+              title="Delete, duplicate and more"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={(event) => onPageMenu(node.path, event.currentTarget)}
+              className={`${rowAction} ${menuOpen ? 'bg-stone-300/60 opacity-100 dark:bg-stone-700' : 'opacity-0'}`}
+            >
+              <span aria-hidden="true">⋯</span>
+            </button>
+            <button
+              type="button"
               aria-label={`Add a page inside ${node.title}`}
               title="Add a page inside"
               onClick={() => onCreate(node.path)}
-              className="mr-1 shrink-0 rounded px-1.5 text-stone-500 opacity-0 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-stone-700"
+              className={`${rowAction} mr-1 opacity-0`}
             >
-              +
+              <span aria-hidden="true">+</span>
             </button>
           </>
         )}
@@ -332,6 +403,8 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
               onOpen={onOpen}
               onCreate={onCreate}
               dragging={dragging}
+              onPageMenu={onPageMenu}
+              menuPath={menuPath}
             />
           </div>
         </div>
@@ -410,6 +483,10 @@ function SkeletonRows() {
     </ul>
   )
 }
+
+// A row's ⋯ and + buttons, shown while the row is hovered or they have focus.
+const rowAction =
+  'flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-500 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 group-hover:opacity-100 dark:text-stone-400 dark:hover:bg-stone-700'
 
 const quietButton =
   'rounded-md border border-stone-200 px-2 py-1 text-sm transition-colors duration-[120ms] hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-stone-800'

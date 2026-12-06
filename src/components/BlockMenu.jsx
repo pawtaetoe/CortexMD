@@ -6,14 +6,24 @@ import { placePopover } from './placePopover.js'
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]'
 
 // Menu of actions on one block (docs/03 §3), opened from its handle or with Ctrl/⌘+/.
-// - `groups`: `{ label, items }`; items are `{ id, label, shortcut?, checked?, disabled? }`,
-//   with `checked` set only on choices (Turn into).
+// - `groups`: `{ label?, items }`, a group without a label showing no heading; items are
+//   `{ id, label, shortcut?, checked?, disabled? }`, with `checked` set only on choices
+//   (Turn into).
 // - `anchor`: viewport `{ left, top, bottom }` of what opened it.
 // - `onRun(id)`: runs an item; the caller closes the menu.
 // - `onClose(returnFocus)`: closes it; `returnFocus` is false after a click elsewhere.
 // - `label`: its name for screen readers.
 // - `opener`: the button that opened it, which closes it itself on a second click.
-export function BlockMenu({ groups, anchor, onRun, onClose, label = 'Block options', opener }) {
+// - `footer`: shown below the items, not focusable.
+export function BlockMenu({
+  groups,
+  anchor,
+  onRun,
+  onClose,
+  label = 'Block options',
+  opener,
+  footer,
+}) {
   const items = groups.flatMap((group) => group.items)
   const [index, setIndex] = useState(() =>
     Math.max(
@@ -24,7 +34,9 @@ export function BlockMenu({ groups, anchor, onRun, onClose, label = 'Block optio
   const menu = useRef(null)
   const pointer = useRef(null)
 
-  useLayoutEffect(() => placePopover(menu.current, anchor), [anchor])
+  // Placed again when a footer arrives and makes it taller.
+  const hasFooter = Boolean(footer)
+  useLayoutEffect(() => placePopover(menu.current, anchor), [anchor, hasFooter])
 
   useEffect(() => {
     menu.current?.querySelectorAll('[data-item]')[index]?.focus()
@@ -99,7 +111,7 @@ export function BlockMenu({ groups, anchor, onRun, onClose, label = 'Block optio
       className="menu-enter fixed z-50 max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-stone-200 bg-white py-1.5 shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
       {groups.map((group, groupIndex) => (
-        <Fragment key={group.label}>
+        <Fragment key={group.label ?? groupIndex}>
           {groupIndex > 0 && (
             <div
               role="separator"
@@ -107,12 +119,14 @@ export function BlockMenu({ groups, anchor, onRun, onClose, label = 'Block optio
             />
           )}
           <div role="group" aria-label={group.label}>
-            <p
-              aria-hidden="true"
-              className="px-4 pt-1 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400"
-            >
-              {group.label}
-            </p>
+            {group.label && (
+              <p
+                aria-hidden="true"
+                className="px-4 pt-1 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400"
+              >
+                {group.label}
+              </p>
+            )}
             {group.items.map((item) => {
               const itemIndex = items.indexOf(item)
               const active = itemIndex === index
@@ -162,6 +176,11 @@ export function BlockMenu({ groups, anchor, onRun, onClose, label = 'Block optio
           </div>
         </Fragment>
       ))}
+      {footer && (
+        <div className="mt-1.5 border-t border-stone-200 px-4 pt-2 pb-1 text-xs text-stone-500 dark:border-stone-700 dark:text-stone-400">
+          {footer}
+        </div>
+      )}
     </div>
   )
 }

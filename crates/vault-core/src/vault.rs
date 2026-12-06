@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use crate::links::{code_free_lines, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::{AgentOp, WritePolicy, authorize};
-use crate::state_db::HistoryEntry;
+use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
 use crate::writer::{Change, VaultWriter, normalize_text};
 
@@ -584,6 +584,199 @@ impl Vault {
         Err(VaultError::AlreadyExists(format!("{folder}/{name}")))
     }
 
+    // Moves a page with its sub-pages to the Bin: their files go in one commit that also
+    // records them as one Bin batch, restorable with `restore_binned` for as long as history
+    // keeps them. Links to them stay as written, so a restore mends them.
+    pub fn bin_page(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
+        if !path.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "only notes can be moved to the Bin",
+            });
+        }
+        let slug = slug_of(path);
+        let titles = self.titles()?;
+        let mut changes = Vec::new();
+        let mut pages = Vec::new();
+        for page in self.moved_pages(slug, slug)? {
+            let (text, rev) = self.read_text(&page.from)?;
+            let top = page.from == *path;
+            if top && &rev != expected {
+                return Err(VaultError::StaleRev {
+                    path: path.as_str().to_owned(),
+                    current: rev,
+                });
+            }
+            check_policy(actor, AgentOp::MoveSubject, &page.from, &text)?;
+            pages.push(Binned {
+                title: titles
+                    .get(page.from.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| file_stem(&page.from).to_owned()),
+                hash: rev.clone(),
+                top,
+                path: page.from.clone(),
+            });
+            changes.push(Change::Delete {
+                path: page.from,
+                expected: rev,
+            });
+        }
+        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?;
+        Ok(())
+    }
+
+    // Pages in the Bin, most recently binned first.
+    pub fn bin_entries(&self) -> Result<Vec<BinEntry>> {
+        self.writer.bin()
+    }
+
+    // Puts a Bin batch back where it was, or beside it with `-2`, `-3`, … if that name has
+    // been taken since, its sub-pages and their links following. Returns the page's path.
+    pub fn restore_binned(&mut self, batch: i64, actor: &Actor) -> Result<VaultPath> {
+        let entry = self
+            .writer
+            .bin()?
+            .into_iter()
+            .find(|entry| entry.batch == batch)
+            .ok_or_else(|| VaultError::NotFound("that page is no longer in the Bin".to_owned()))?;
+        let top = entry
+            .pages
+            .iter()
+            .find(|page| page.top)
+            .unwrap_or(&entry.pages[0]);
+        let from_slug = slug_of(&top.path).to_owned();
+        let (folder, name) = from_slug.rsplit_once('/').unwrap_or(("", &from_slug));
+        // Where each page lands if the batch goes to `to_slug`.
+        let landing = |to_slug: &str| -> Vec<String> {
+            entry
+                .pages
+                .iter()
+                .map(|page| {
+                    renamed_slug(slug_of(&page.path), &from_slug, to_slug)
+                        .unwrap_or_else(|| slug_of(&page.path).to_owned())
+                })
+                .collect()
+        };
+        let mut to = None;
+        for path in numbered_paths(folder, name.to_owned()) {
+            let path = path?;
+            let slug = slug_of(&path);
+            // A folder left at the old place holds this page's own files (a sub-page restored
+            // first, an attachment); a numbered place must be empty.
+            let folder_ok = slug == from_slug || !self.has_folder(slug)?;
+            let mut free = folder_ok;
+            for page_slug in landing(slug) {
+                if !free {
+                    break;
+                }
+                free = self
+                    .writer
+                    .is_free(&VaultPath::parse(&format!("{page_slug}.md"))?)?;
+            }
+            if free {
+                to = Some(path);
+                break;
+            }
+        }
+        let to = to.ok_or_else(|| VaultError::AlreadyExists(top.path.as_str().to_owned()))?;
+        let to_slug = slug_of(&to).to_owned();
+        let rename = |slug: &str| renamed_slug(slug, &from_slug, &to_slug);
+        let mut changes = Vec::new();
+        for (page, page_slug) in entry.pages.iter().zip(landing(&to_slug)) {
+            let bytes = self.writer.history_version(&page.hash)?;
+            let bytes = match (from_slug != to_slug, utf8(&bytes)) {
+                (true, Ok(text)) => rewrite_body(text, rename)
+                    .map(String::into_bytes)
+                    .unwrap_or(bytes),
+                _ => bytes,
+            };
+            changes.push(Change::Write {
+                path: VaultPath::parse(&format!("{page_slug}.md"))?,
+                bytes,
+                expected: None,
+            });
+        }
+        self.commit_with_bin(changes, &BinChange::Remove(batch), actor)?;
+        Ok(to)
+    }
+
+    // Takes a batch out of the Bin for good; its versions stay in history until pruned.
+    pub fn forget_binned(&mut self, batch: i64) -> Result<()> {
+        if self.writer.forget_binned(batch)? {
+            Ok(())
+        } else {
+            Err(VaultError::NotFound(
+                "that page is no longer in the Bin".to_owned(),
+            ))
+        }
+    }
+
+    // Copies a page and its sub-pages beside it, named `<name>-copy` (then `-copy-2`, …) and
+    // titled "<title> (copy)"; links among the copied pages point at the copies. Returns
+    // the copy's path.
+    pub fn duplicate_page(&mut self, path: &VaultPath, actor: &Actor) -> Result<VaultPath> {
+        if !path.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "only notes can be duplicated",
+            });
+        }
+        let from_slug = slug_of(path).to_owned();
+        let (folder, name) = from_slug.rsplit_once('/').unwrap_or(("", &from_slug));
+        let mut to = None;
+        for candidate in numbered_paths(folder, format!("{name}-copy")) {
+            let candidate = candidate?;
+            if self.writer.is_free(&candidate)? && !self.has_folder(slug_of(&candidate))? {
+                to = Some(candidate);
+                break;
+            }
+        }
+        let to = to.ok_or_else(|| VaultError::AlreadyExists(format!("{from_slug}-copy")))?;
+        let to_slug = slug_of(&to).to_owned();
+        let title = self
+            .titles()?
+            .remove(path.as_str())
+            .unwrap_or_else(|| file_stem(path).to_owned());
+        let rename = |slug: &str| renamed_slug(slug, &from_slug, &to_slug);
+        let mut changes = Vec::new();
+        for page in self.moved_pages(&from_slug, &to_slug)? {
+            let (text, _) = self.read_text(&page.from)?;
+            let mut text = rewrite_body(&text, rename).unwrap_or(text);
+            if page.from == *path {
+                text = retitled(&text, &format!("{title} (copy)"))?;
+            }
+            changes.push(Change::Write {
+                path: page.to,
+                bytes: text.into_bytes(),
+                expected: None,
+            });
+        }
+        self.commit(changes, actor)?;
+        Ok(to)
+    }
+
+    // When the note's file last changed, in unix seconds, and how many words its body has.
+    pub fn page_info(&self, path: &VaultPath) -> Result<(i64, usize)> {
+        let (text, _) = self.read_text(path)?;
+        let modified = fs::metadata(path.to_fs_path(&self.root))?
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or_default();
+        let words = Envelope::split(&text)
+            .body
+            .split_whitespace()
+            .filter(|word| word.chars().any(char::is_alphanumeric))
+            .count();
+        Ok((modified, words))
+    }
+
+    // Where a vault file is on disk, for showing it in the system's file manager.
+    pub fn file_path(&self, path: &VaultPath) -> PathBuf {
+        path.to_fs_path(&self.root)
+    }
+
     // What restoring `version` would change: `Removed` lines are only in the note now, `Added`
     // lines only in the version. Both sides are normalized as writes are (no BOM, LF endings),
     // so a version differing only in those matches. A deleted note compares as empty.
@@ -766,8 +959,17 @@ impl Vault {
     }
 
     fn commit(&mut self, changes: Vec<Change>, actor: &Actor) -> Result<Vec<Option<RevHash>>> {
+        self.commit_with_bin(changes, &BinChange::None, actor)
+    }
+
+    fn commit_with_bin(
+        &mut self,
+        changes: Vec<Change>,
+        bin: &BinChange,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
-        let results = self.writer.commit(changes, actor)?;
+        let results = self.writer.commit_with_bin(changes, bin, actor)?;
         // Notes first, so an attachment's title can come from its embed.
         let (notes, mut attachments): (Vec<_>, Vec<_>) =
             paths.into_iter().partition(VaultPath::is_note);
@@ -794,6 +996,15 @@ impl Vault {
     fn read_text(&self, path: &VaultPath) -> Result<(String, RevHash)> {
         let (bytes, rev) = self.writer.read(path)?;
         Ok((utf8(&bytes)?.to_owned(), rev))
+    }
+
+    // Every note's path to its shown title.
+    fn titles(&self) -> Result<HashMap<String, String>> {
+        Ok(self
+            .notes()?
+            .into_iter()
+            .map(|note| (note.path, note.title))
+            .collect())
     }
 
     // The page plus every note in its same-named sub-page folder (docs/01 §1).
@@ -924,6 +1135,28 @@ fn attachment_name(path: &VaultPath) -> &str {
 
 fn slug_of(path: &VaultPath) -> &str {
     path.as_str().strip_suffix(".md").unwrap_or(path.as_str())
+}
+
+// The file name without `.md`.
+fn file_stem(path: &VaultPath) -> &str {
+    let slug = slug_of(path);
+    slug.rsplit('/').next().unwrap_or(slug)
+}
+
+// The note with its frontmatter `title` set; a note whose frontmatter cannot be read keeps
+// its text, so its title follows its heading or file name instead.
+fn retitled(text: &str, title: &str) -> Result<String> {
+    let envelope = Envelope::split(text);
+    if envelope.has_unreadable_frontmatter() {
+        return Ok(text.to_owned());
+    }
+    let block = envelope.frontmatter.unwrap_or_default();
+    let frontmatter = edit_frontmatter(block, &[("title", Some(Value::String(title.to_owned())))])?;
+    Ok(Envelope {
+        frontmatter: Some(&frontmatter),
+        ..envelope
+    }
+    .assemble())
 }
 
 // The folder holding `parent`'s sub-pages: its path without `.md` (docs/01 §1).
@@ -1535,6 +1768,181 @@ mod tests {
             .unwrap();
         assert_eq!(moved[0].to.as_str(), "Plan.md");
         assert!(text(&vault, "notes.md").contains("[[Plan]]"));
+    }
+
+    #[test]
+    fn a_binned_page_and_its_sub_pages_restore_where_they_were() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "Plan.md", "Kid: [[Plan/kid]]\n", "hybrid");
+        put(&mut vault, "Plan/kid.md", "Body\n", "hybrid");
+        put(&mut vault, "notes.md", "See [[Plan]]\n", "hybrid");
+
+        vault.bin_page(&note("Plan.md"), &rev, &human()).unwrap();
+        assert!(vault.read(&note("Plan.md")).is_err());
+        assert!(!dir.path().join("Plan").exists());
+        let listed: Vec<String> = vault.notes().unwrap().into_iter().map(|n| n.path).collect();
+        assert_eq!(listed, vec!["notes.md"]);
+        let bin = vault.bin_entries().unwrap();
+        assert_eq!(bin.len(), 1);
+        let pages: Vec<(&str, bool)> = bin[0]
+            .pages
+            .iter()
+            .map(|page| (page.path.as_str(), page.top))
+            .collect();
+        assert_eq!(pages, vec![("Plan.md", true), ("Plan/kid.md", false)]);
+        assert_eq!(bin[0].pages[0].title, "T");
+        // Links are left as written.
+        assert_eq!(
+            text(&vault, "notes.md").lines().last(),
+            Some("See [[Plan]]")
+        );
+
+        let restored = vault.restore_binned(bin[0].batch, &human()).unwrap();
+        assert_eq!(restored.as_str(), "Plan.md");
+        assert!(text(&vault, "Plan.md").contains("[[Plan/kid]]"));
+        assert_eq!(text(&vault, "Plan/kid.md").lines().last(), Some("Body"));
+        assert!(vault.bin_entries().unwrap().is_empty());
+        assert_eq!(vault.notes().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_restore_beside_a_page_that_took_the_name_renames_its_links() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "Plan.md", "Kid: [[Plan/kid]]\n", "hybrid");
+        put(&mut vault, "Plan/kid.md", "Body\n", "hybrid");
+        vault.bin_page(&note("Plan.md"), &rev, &human()).unwrap();
+        put(&mut vault, "Plan.md", "New\n", "hybrid");
+
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        let restored = vault.restore_binned(batch, &human()).unwrap();
+        assert_eq!(restored.as_str(), "Plan-2.md");
+        assert!(text(&vault, "Plan-2.md").contains("[[Plan-2/kid]]"));
+        assert!(vault.read(&note("Plan-2/kid.md")).is_ok());
+        assert_eq!(text(&vault, "Plan.md").lines().last(), Some("New"));
+    }
+
+    #[test]
+    fn pages_binned_one_after_another_restore_and_leave_on_their_own() {
+        let (_dir, mut vault) = setup();
+        let a = put(&mut vault, "a.md", "A\n", "hybrid");
+        let b = put(&mut vault, "b.md", "B\n", "hybrid");
+        let c = put(&mut vault, "c.md", "C\n", "hybrid");
+        vault.bin_page(&note("a.md"), &a, &human()).unwrap();
+        vault.bin_page(&note("b.md"), &b, &human()).unwrap();
+        vault.bin_page(&note("c.md"), &c, &human()).unwrap();
+        let batch_of = |vault: &Vault, path: &str| {
+            vault
+                .bin_entries()
+                .unwrap()
+                .into_iter()
+                .find(|entry| entry.pages[0].path.as_str() == path)
+                .unwrap()
+                .batch
+        };
+
+        let restored = vault
+            .restore_binned(batch_of(&vault, "a.md"), &human())
+            .unwrap();
+        assert_eq!(restored.as_str(), "a.md");
+        vault.forget_binned(batch_of(&vault, "b.md")).unwrap();
+        let left: Vec<String> = vault
+            .bin_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.pages[0].path.as_str().to_owned())
+            .collect();
+        assert_eq!(left, vec!["c.md"]);
+        assert!(vault.read(&note("b.md")).is_err());
+    }
+
+    #[test]
+    fn a_parent_restored_after_its_sub_page_goes_back_in_its_own_place() {
+        let (dir, mut vault) = setup();
+        let kid = put(&mut vault, "A/B.md", "Kid\n", "hybrid");
+        let parent = put(&mut vault, "A.md", "Parent\n", "hybrid");
+        vault.bin_page(&note("A/B.md"), &kid, &human()).unwrap();
+        vault.bin_page(&note("A.md"), &parent, &human()).unwrap();
+        // A file of the page's own keeps its folder after the bin.
+        std::fs::create_dir_all(dir.path().join("A")).unwrap();
+        std::fs::write(dir.path().join("A/diagram.png"), b"png").unwrap();
+
+        let bin = vault.bin_entries().unwrap();
+        let batch = |path: &str| {
+            bin.iter()
+                .find(|entry| entry.pages[0].path.as_str() == path)
+                .unwrap()
+                .batch
+        };
+        vault.restore_binned(batch("A/B.md"), &human()).unwrap();
+        let restored = vault.restore_binned(batch("A.md"), &human()).unwrap();
+        assert_eq!(restored.as_str(), "A.md");
+        assert!(vault.read(&note("A/B.md")).is_ok());
+        assert!(vault.read(&note("A-2.md")).is_err());
+    }
+
+    #[test]
+    fn binning_checks_the_rev_and_the_agent_policy() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "locked.md", "Body\n", "human_locked");
+        let stale = RevHash::of(b"stale");
+        let result = vault.bin_page(&note("locked.md"), &stale, &human());
+        assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        let result = vault.bin_page(&note("locked.md"), &rev, &agent());
+        assert!(matches!(result, Err(VaultError::PolicyDenied { .. })));
+        assert!(vault.read(&note("locked.md")).is_ok());
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_forgotten_batch_leaves_the_bin_for_good() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "a.md", "Body\n", "hybrid");
+        vault.bin_page(&note("a.md"), &rev, &human()).unwrap();
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        vault.forget_binned(batch).unwrap();
+        assert!(vault.bin_entries().unwrap().is_empty());
+        assert!(matches!(
+            vault.forget_binned(batch),
+            Err(VaultError::NotFound(_))
+        ));
+        assert!(matches!(
+            vault.restore_binned(batch, &human()),
+            Err(VaultError::NotFound(_))
+        ));
+        assert!(vault.read(&note("a.md")).is_err());
+    }
+
+    #[test]
+    fn a_duplicate_copies_sub_pages_and_points_its_links_at_the_copies() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "Plan.md", "Kid: [[Plan/kid]]\n", "hybrid");
+        put(&mut vault, "Plan/kid.md", "Up: [[Plan]]\n", "hybrid");
+
+        let copy = vault.duplicate_page(&note("Plan.md"), &human()).unwrap();
+        assert_eq!(copy.as_str(), "Plan-copy.md");
+        let copied = text(&vault, "Plan-copy.md");
+        assert!(copied.contains("title: T (copy)"), "{copied}");
+        assert!(copied.contains("[[Plan-copy/kid]]"));
+        assert!(text(&vault, "Plan-copy/kid.md").contains("[[Plan-copy]]"));
+        // The original is untouched.
+        assert!(text(&vault, "Plan.md").contains("title: T\n"));
+
+        let again = vault.duplicate_page(&note("Plan.md"), &human()).unwrap();
+        assert_eq!(again.as_str(), "Plan-copy-2.md");
+    }
+
+    #[test]
+    fn page_info_counts_body_words_only() {
+        let (_dir, mut vault) = setup();
+        put(
+            &mut vault,
+            "a.md",
+            "# Two words\n\n- one, and — three\n",
+            "hybrid",
+        );
+        let (modified, words) = vault.page_info(&note("a.md")).unwrap();
+        assert_eq!(words, 5);
+        assert!(modified > 0);
     }
 
     #[test]

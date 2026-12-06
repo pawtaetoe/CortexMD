@@ -48,6 +48,10 @@ const STATUS_TEXT = {
   restored: 'Restored',
 }
 
+// The quiet buttons at the top right of the page.
+const headerButton =
+  'shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100'
+
 const UNSAVED_BEFORE_RESTORE = {
   message:
     'Your latest changes couldn’t be saved, so nothing was restored. Try again once they save.',
@@ -55,12 +59,14 @@ const UNSAVED_BEFORE_RESTORE = {
 
 // Edits one note's properties and body; the review block is kept as loaded.
 // - `onTitleSaved()`: after a save that changed the title or icon, or a restore.
-// - `focus` ('title' | 'body', optional): puts the cursor there when the note opens.
+// - `focus` ('title' | 'rename' | 'body', optional): puts the cursor there when the note
+//   opens; 'rename' selects the title.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page.
 // - `titles`, `icons`: every note's path to its title and to its icon, for page links.
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
 //   saves and send later ones to the page's new path.
+// - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
 export function NoteEditor({
   path,
   title,
@@ -74,6 +80,8 @@ export function NoteEditor({
   titles,
   icons,
   saverRef,
+  onPageMenu,
+  pageMenuOpen,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -82,9 +90,12 @@ export function NoteEditor({
   // Where saves go; a page move points it at the new path before the editor reopens there.
   const savePath = useRef(path)
 
-  // Once per opened note, so a title input that remounts later never steals focus.
+  // Once per opened note, so a title input that remounts later never steals focus. For
+  // 'rename' the title is selected, so typing replaces it.
   useEffect(() => {
-    if (focus === 'title') titleInput.current?.focus()
+    if (focus !== 'title' && focus !== 'rename') return
+    titleInput.current?.focus()
+    if (focus === 'rename') titleInput.current?.select()
   }, [focus])
 
   const editor = useEditor({
@@ -303,12 +314,19 @@ export function NoteEditor({
         </p>
         <div className="flex h-6 items-center justify-end gap-3">
           <SaveStatus status={status} onRetry={() => saver?.flush()} />
+          <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
+            History
+          </button>
           <button
             type="button"
-            onClick={() => onHistoryOpenChange(true)}
-            className="shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+            aria-label="Page options"
+            title="Delete, duplicate and more"
+            aria-haspopup="menu"
+            aria-expanded={pageMenuOpen}
+            onClick={(event) => onPageMenu(event.currentTarget)}
+            className={`${headerButton} -ml-2 px-1.5 ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
           >
-            History
+            <span aria-hidden="true">⋯</span>
           </button>
         </div>
         <PropertyBar

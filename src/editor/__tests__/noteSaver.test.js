@@ -408,6 +408,23 @@ describe('NoteSaver outside edits', () => {
   })
 })
 
+describe('NoteSaver close', () => {
+  it('saves nothing once closed, even edits made inside a write', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, saver } = setup('A\n', [])
+    await saver.exclusive(async (base) => {
+      editor.body = 'AB\n'
+      saver.close()
+      return base
+    })
+    saver.schedule()
+    await vi.advanceTimersByTimeAsync(1000)
+    await saver.flush()
+    expect(calls).toEqual([])
+    expect(saver.hasUnsaved).toBe(false)
+  })
+})
+
 describe('NoteSaver exclusive writes', () => {
   it('saves waiting edits first, then starts the write from what was saved', async () => {
     const { editor, calls, saver } = setup('A\n', [saved('AB\n')])

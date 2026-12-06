@@ -12,7 +12,7 @@ use crate::error::{Result, VaultError};
 use crate::hash::RevHash;
 use crate::journal::Step;
 use crate::path::{VaultPath, fold};
-use crate::state_db::{Archived, HistoryEntry, StateDb};
+use crate::state_db::{Archived, BinChange, BinEntry, HistoryEntry, StateDb};
 
 const CORTEX_DIR: &str = ".cortex";
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
@@ -122,12 +122,31 @@ impl VaultWriter {
 
     // Applies every change or none. Returns the new hash per change (`None` for deletes).
     pub fn commit(&mut self, changes: Vec<Change>, actor: &Actor) -> Result<Vec<Option<RevHash>>> {
+        self.commit_with_bin(changes, &BinChange::None, actor)
+    }
+
+    // `commit`, also changing the Bin at its commit point; a batch it adds gets the op's id.
+    pub fn commit_with_bin(
+        &mut self,
+        changes: Vec<Change>,
+        bin: &BinChange,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
         let _guard = self.lock.write()?;
-        let (results, prepared) = self.store.prepare(changes, actor)?;
+        let (results, prepared) = self.store.prepare(changes, bin, actor)?;
         if let Some(prepared) = prepared {
             self.store.apply(&prepared)?;
         }
         Ok(results)
+    }
+
+    pub fn bin(&self) -> Result<Vec<BinEntry>> {
+        self.store.state.bin()
+    }
+
+    pub fn forget_binned(&mut self, batch: i64) -> Result<bool> {
+        let _guard = self.lock.write()?;
+        self.store.state.forget_binned(batch)
     }
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
@@ -175,13 +194,14 @@ impl Store {
     fn prepare(
         &mut self,
         changes: Vec<Change>,
+        bin: &BinChange,
         actor: &Actor,
     ) -> Result<(Vec<Option<RevHash>>, Option<Prepared>)> {
         let (planned, results) = self.plan(changes)?;
         let mut staged = Staged::default();
         let begun = self
             .stage(planned, &mut staged)
-            .and_then(|()| self.begin(&staged, actor));
+            .and_then(|()| self.begin(&staged, bin, actor));
         match begun {
             Ok(op_id) => {
                 let prepared = op_id.map(|op_id| Prepared {
@@ -274,14 +294,15 @@ impl Store {
         Ok(())
     }
 
-    fn begin(&mut self, staged: &Staged, actor: &Actor) -> Result<Option<i64>> {
+    // Nothing to do on disk is no op, so a Bin change needs file changes to ride on.
+    fn begin(&mut self, staged: &Staged, bin: &BinChange, actor: &Actor) -> Result<Option<i64>> {
         if staged.steps.is_empty() {
             return Ok(None);
         }
         let steps = serde_json::to_string(&staged.steps).map_err(io::Error::other)?;
         let op_id = self
             .state
-            .begin_op(&steps, &staged.archived, now(), actor)?;
+            .begin_op(&steps, &staged.archived, bin, now(), actor)?;
         Ok(Some(op_id))
     }
 
@@ -697,7 +718,10 @@ mod tests {
         let (dir, mut writer) = setup();
         seed_for_move(&mut writer);
         let changes = move_changes(&writer);
-        let (_, prepared) = writer.store.prepare(changes, &human()).unwrap();
+        let (_, prepared) = writer
+            .store
+            .prepare(changes, &BinChange::None, &human())
+            .unwrap();
         assert!(prepared.is_some());
         drop(writer);
 
@@ -713,7 +737,10 @@ mod tests {
         let (dir, mut writer) = setup();
         seed_for_move(&mut writer);
         let changes = move_changes(&writer);
-        let (_, prepared) = writer.store.prepare(changes, &human()).unwrap();
+        let (_, prepared) = writer
+            .store
+            .prepare(changes, &BinChange::None, &human())
+            .unwrap();
         let prepared = prepared.unwrap();
         prepared.steps[0].apply(&writer.store.root).unwrap();
         prepared.steps[1].apply(&writer.store.root).unwrap();

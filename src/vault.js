@@ -50,6 +50,29 @@ export const onVaultChanged = (handler) =>
 // with STALE_REV if the page changed since `base`.
 export const movePage = (path, base, parent) => invoke('move_page', { path, base, parent })
 
+// Moves the page at `path`, read as `base`, with its sub-pages to the Bin; rejects with
+// STALE_REV if it changed since.
+export const binPage = (path, base) => invoke('bin_page', { path, base })
+
+// The Bin, most recent first: `[{ id, path, title, subPages, binnedAt }]`, `binnedAt` in unix
+// seconds.
+export const listBin = () => invoke('list_bin')
+
+// Puts a Bin item back; resolves to its path, numbered if its name was taken meanwhile.
+export const restoreBinned = (id) => invoke('restore_binned', { id })
+
+// Takes an item out of the Bin for good.
+export const forgetBinned = (id) => invoke('forget_binned', { id })
+
+// Copies a page with its sub-pages beside it; resolves to the copy's `{ path, title, icon }`.
+export const duplicatePage = (path) => invoke('duplicate_page', { path })
+
+// `{ modified, words }`: when the page last changed (unix seconds) and its word count.
+export const pageInfo = (path) => invoke('page_info', { path })
+
+// Shows the page's file in the system's file manager.
+export const revealPage = (path) => invoke('reveal_page', { path })
+
 // A note's history: `{ current, entries }`, where `current` is the file's hash now (`null`
 // once deleted) and `entries` its earlier versions, newest first, as
 // `{ hash, replacedAt, actor, restore, replacedBy }`: `replacedAt` in unix seconds, `actor`

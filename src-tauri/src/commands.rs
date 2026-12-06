@@ -541,6 +541,121 @@ pub async fn move_page(
         .collect())
 }
 
+// Moves the page the caller read as `base`, with its sub-pages, to the Bin; STALE_REV if it
+// changed since.
+#[tauri::command]
+pub async fn bin_page(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+) -> CommandResult<()> {
+    let path = note_path(&path)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    state
+        .vault
+        .run(move |vault| vault.bin_page(&path, &expected, &human()))
+        .await??;
+    Ok(())
+}
+
+// A page in the Bin, with how many sub-pages went with it; `binnedAt` in unix seconds.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BinItem {
+    id: i64,
+    path: String,
+    title: String,
+    sub_pages: usize,
+    binned_at: i64,
+}
+
+#[tauri::command]
+pub async fn list_bin(state: State<'_, AppState>) -> CommandResult<Vec<BinItem>> {
+    let entries = state.vault.run(|vault| vault.bin_entries()).await??;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            let top = entry.pages.first()?;
+            Some(BinItem {
+                id: entry.batch,
+                path: top.path.as_str().to_owned(),
+                title: top.title.clone(),
+                sub_pages: entry.pages.len() - 1,
+                binned_at: entry.binned_at,
+            })
+        })
+        .collect())
+}
+
+// Puts a Bin item back; returns the page's path, which has `-2`, … if its name was taken.
+#[tauri::command]
+pub async fn restore_binned(state: State<'_, AppState>, id: i64) -> CommandResult<String> {
+    let path = state
+        .vault
+        .run(move |vault| vault.restore_binned(id, &human()))
+        .await??;
+    Ok(path.as_str().to_owned())
+}
+
+#[tauri::command]
+pub async fn forget_binned(state: State<'_, AppState>, id: i64) -> CommandResult<()> {
+    state
+        .vault
+        .run(move |vault| vault.forget_binned(id))
+        .await??;
+    Ok(())
+}
+
+// Copies a page and its sub-pages beside it; returns the copy as a list entry.
+#[tauri::command]
+pub async fn duplicate_page(state: State<'_, AppState>, path: String) -> CommandResult<NoteEntry> {
+    let path = note_path(&path)?;
+    let copy = state
+        .vault
+        .run(move |vault| vault.duplicate_page(&path, &human()))
+        .await??;
+    let path = copy.as_str().to_owned();
+    let notes = state.vault.run(|vault| vault.notes()).await??;
+    let listed = notes.into_iter().find(|note| note.path == path);
+    Ok(NoteEntry {
+        title: listed
+            .as_ref()
+            .map_or_else(|| path.clone(), |note| note.title.clone()),
+        icon: listed.and_then(|note| note.icon),
+        path,
+    })
+}
+
+// When a page last changed (unix seconds) and its body's word count, for its menu.
+#[derive(Debug, Serialize)]
+pub struct PageInfo {
+    modified: i64,
+    words: usize,
+}
+
+#[tauri::command]
+pub async fn page_info(state: State<'_, AppState>, path: String) -> CommandResult<PageInfo> {
+    let path = note_path(&path)?;
+    let (modified, words) = state
+        .vault
+        .run(move |vault| vault.page_info(&path))
+        .await??;
+    Ok(PageInfo { modified, words })
+}
+
+// Shows the page's file selected in the system's file manager.
+#[tauri::command]
+pub async fn reveal_page(state: State<'_, AppState>, path: String) -> CommandResult<()> {
+    let path = note_path(&path)?;
+    let shown = path.as_str().to_owned();
+    let file = state.vault.run(move |vault| vault.file_path(&path)).await?;
+    fs::metadata(&file).map_err(|error| missing_file(&shown, error))?;
+    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|error| CommandError {
+        code: "IO",
+        message: format!("Couldn’t show {shown}: {error}"),
+    })
+}
+
 // Where an embed's file is on disk, for the webview's asset URL.
 // - `media`: an image's or PDF first page's shape, so its preview holds the space while it
 //   loads; null for other files.

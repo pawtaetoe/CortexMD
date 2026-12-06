@@ -54,6 +54,27 @@ const reachable = () =>
     .filter((element) => !element.closest('[inert]'))
     .map((element) => element.textContent)
 
+describe('Sidebar page menus and Bin', () => {
+  it('opens a page’s ⋯ menu from its row and shows it as open', () => {
+    const onPageMenu = vi.fn()
+    render({ onPageMenu, menuPath: null })
+    const options = button('Options for Reading')
+    act(() => options.click())
+    expect(onPageMenu).toHaveBeenCalledWith('reading.md', options)
+    render({ onPageMenu, menuPath: 'reading.md' })
+    expect(button('Options for Reading').getAttribute('aria-expanded')).toBe('true')
+    expect(button('Options for Cortex').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('opens the Bin from its button', () => {
+    const onBin = vi.fn()
+    render({ onBin })
+    const bin = button('Bin')
+    act(() => bin.click())
+    expect(onBin).toHaveBeenCalledWith(bin)
+  })
+})
+
 describe('Sidebar', () => {
   it('lists top-level pages with no built-in sections', () => {
     render()

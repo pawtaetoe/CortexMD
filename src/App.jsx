@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BinPanel } from './components/BinPanel.jsx'
 import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
+import { PageMenu } from './components/PageMenu.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { noteToReopen, rememberNote } from './lastNote.js'
-import { canMoveTo, movedPath, relocatePage } from './pageMoves.js'
+import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
   MOVE_PAGE_COMMAND,
@@ -13,15 +15,27 @@ import {
   isPaletteShortcut,
 } from './palette.js'
 import {
+  binPage,
   createNote,
   createSubPage,
+  duplicatePage,
   errorMessage,
   listNotes,
   movePage,
   onVaultChanged,
   readNote,
+  revealPage,
 } from './vault.js'
 import { noteSource, showView } from './viewTransition.js'
+
+// Focuses `opener` once a page action's changes show, or the sidebar's first button if it
+// went away.
+function refocusFrom(opener) {
+  requestAnimationFrame(() => {
+    if (opener.isConnected) opener.focus()
+    else document.querySelector('nav button')?.focus()
+  })
+}
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
 export function App() {
@@ -30,11 +44,15 @@ export function App() {
   const [openError, setOpenError] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
 
+  // Resolves to the notes listed, or none if listing failed.
   const loadNotes = useCallback(async () => {
     try {
-      setNotes({ status: 'ready', items: await listNotes() })
+      const items = await listNotes()
+      setNotes({ status: 'ready', items })
+      return items
     } catch (error) {
       setNotes((current) => ({ ...current, status: 'error', error: errorMessage(error) }))
+      return []
     }
   }, [])
 
@@ -43,9 +61,11 @@ export function App() {
   }, [loadNotes])
 
   const openPath = useRef(null)
-  // `focus` ('title' | 'body') puts the cursor in the note once it shows.
+  // `focus` ('title' | 'rename' | 'body') puts the cursor in the note once it shows, 'rename'
+  // selecting the title; `withHistory`
+  // opens its history panel too.
   // Resolves to whether the note is open.
-  const openNote = useCallback(async (entry, focus) => {
+  const openNote = useCallback(async (entry, focus, withHistory = false) => {
     // Reopening the open note would start a second saver over a stale base.
     if (entry.path === openPath.current) return true
     try {
@@ -54,7 +74,7 @@ export function App() {
       showView(() => {
         setOpenError(null)
         setOpen({ path: entry.path, title: entry.title, note, focus })
-        setHistoryOpen(false)
+        setHistoryOpen(withHistory)
       }, noteSource(entry.path))
       return true
     } catch (error) {
@@ -137,8 +157,8 @@ export function App() {
       listening.then((stop) => stop())
     }
   }, [loadNotes])
-  // Read out after a move, as the moved row leaves its place.
-  const [moveNews, setMoveNews] = useState('')
+  // Read out after a page action, as the row it started from changes or leaves.
+  const [news, setNews] = useState('')
   // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.
   const movePageTo = useCallback(
     async (page, parent) => {
@@ -159,7 +179,7 @@ export function App() {
       const stillOpen = () => openPath.current === current || openPath.current === now
       if (now !== current && stillOpen()) openPath.current = now
       const title = (path) => notes.items.find((item) => item.path === path)?.title
-      setMoveNews(
+      setNews(
         `Moved ${title(page) ?? 'the page'} ${parent ? `inside ${title(parent)}` : 'to the top level'}`,
       )
       await loadNotes()
@@ -214,6 +234,121 @@ export function App() {
     [loadNotes, openNote],
   )
 
+  // Moves `page` with its sub-pages to the Bin; the open note closes if it was among them.
+  const discard = async (page) => {
+    const current = openPath.current
+    const handle = saverRef.current
+    const editing = current && handle ? { path: current, ...handle } : null
+    await discardPage(page, editing, { readNote, binPage })
+    if (current && isWithin(current, page) && openPath.current === current) {
+      openPath.current = null
+      showView(() => {
+        setOpen(null)
+        setHistoryOpen(false)
+      })
+    }
+    setNews(`Moved ${titles.get(page) ?? 'the page'} to the Bin`)
+    await loadNotes()
+  }
+
+  // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener }` while open.
+  const [pageMenu, setPageMenu] = useState(null)
+  const openPageMenu = useCallback((path, opener) => {
+    const { left, top, bottom } = opener.getBoundingClientRect()
+    // Its own button closes it again.
+    setPageMenu((current) =>
+      current?.opener === opener ? null : { path, opener, anchor: { left, top, bottom } },
+    )
+  }, [])
+  const closePageMenu = useCallback(
+    (returnFocus) => {
+      if (returnFocus) pageMenu?.opener.focus()
+      setPageMenu(null)
+    },
+    [pageMenu],
+  )
+  // Saves what was typed in the open note if it is `page` or one of its sub-pages, so a
+  // read of the files has it; waits out a save queued behind one running.
+  const saveOpenWithin = async (page) => {
+    const current = openPath.current
+    const saver = saverRef.current?.saver
+    if (!current || !saver || !isWithin(current, page)) return
+    do await saver.flush()
+    while (saver.running)
+  }
+  const runPageAction = async (id) => {
+    const { path, opener, anchor } = pageMenu
+    setPageMenu(null)
+    const entry = { path, title: titles.get(path) ?? 'Untitled' }
+    const isOpen = path === openPath.current
+    try {
+      if (id === 'copy-path') {
+        await navigator.clipboard.writeText(path)
+        setNews('Copied the file path')
+        opener.focus()
+      } else if (id === 'copy-contents') {
+        const body = saveOpenWithin(path).then(async () => (await readNote(path)).body)
+        // WebKit only writes the clipboard during the click, so the write starts now with
+        // the text still to come.
+        if (typeof ClipboardItem === 'function') {
+          const text = body.then((value) => new Blob([value], { type: 'text/plain' }))
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })])
+        } else {
+          await navigator.clipboard.writeText(await body)
+        }
+        setNews('Copied the page')
+        opener.focus()
+      } else if (id === 'duplicate') {
+        await saveOpenWithin(path)
+        const copy = await duplicatePage(path)
+        await loadNotes()
+        setNews(`Duplicated ${entry.title}`)
+        await openNote(copy, 'rename')
+      } else if (id === 'rename') {
+        if (!isOpen) await openNote(entry, 'rename')
+        else {
+          const title = document.querySelector('.note-title')
+          title?.focus()
+          title?.select()
+        }
+      } else if (id === 'sub-page') {
+        await createAndOpen(path)
+      } else if (id === 'move') {
+        setMoving({ page: path, anchor, returnTo: opener })
+      } else if (id === 'history') {
+        // The panel returns focus to whatever was focused when it opened.
+        opener.focus()
+        if (isOpen) setHistoryOpen(true)
+        else await openNote(entry, undefined, true)
+      } else if (id === 'reveal') {
+        await revealPage(path)
+        opener.focus()
+      } else if (id === 'bin') {
+        await discard(path)
+        // The row or page the menu came from may be gone with it.
+        refocusFrom(opener)
+      }
+    } catch (error) {
+      setOpenError({ entry: null, message: errorMessage(error) })
+      refocusFrom(opener)
+    }
+  }
+
+  // The Bin, opened from the sidebar: `{ anchor, opener }` while open.
+  const [binView, setBinView] = useState(null)
+  const closeBin = useCallback(() => {
+    binView?.opener.focus()
+    setBinView(null)
+  }, [binView])
+  const restored = useCallback(
+    async (path) => {
+      const entry = (await loadNotes()).find((item) => item.path === path)
+      setNews(`Restored ${entry?.title ?? 'the page'}`)
+      await openNote(entry ?? { path, title: 'Untitled' }, 'body')
+    },
+    [loadNotes, openNote],
+  )
+
   // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
   const runPaletteAction = async (action, returnTo) => {
     if (action.kind === 'history') {
@@ -249,9 +384,15 @@ export function App() {
         onCreate={createAndOpen}
         onMove={movePageTo}
         onRetry={loadNotes}
+        onPageMenu={openPageMenu}
+        menuPath={pageMenu?.opener.closest('nav') ? pageMenu.path : null}
+        onBin={(opener) => {
+          const { left, top, bottom } = opener.getBoundingClientRect()
+          setBinView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
+        }}
       />
       <p role="status" className="sr-only">
-        {moveNews}
+        {news}
       </p>
       {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
       <main className="min-w-0 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950">
@@ -288,6 +429,10 @@ export function App() {
               titles={titles}
               icons={icons}
               saverRef={saverRef}
+              onPageMenu={(opener) => openPageMenu(open.path, opener)}
+              pageMenuOpen={Boolean(
+                pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+              )}
             />
           </div>
         ) : (
@@ -308,6 +453,23 @@ export function App() {
           commands={commands}
           onRun={runPaletteAction}
           onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {pageMenu && (
+        <PageMenu
+          path={pageMenu.path}
+          anchor={pageMenu.anchor}
+          opener={pageMenu.opener}
+          onRun={runPageAction}
+          onClose={closePageMenu}
+        />
+      )}
+      {binView && (
+        <BinPanel
+          anchor={binView.anchor}
+          opener={binView.opener}
+          onRestored={restored}
+          onClose={closeBin}
         />
       )}
       {moving && (

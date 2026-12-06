@@ -136,6 +136,12 @@ export class NoteSaver {
     return note
   }
 
+  // Stops saving for good, as the note is gone (moved to the Bin); edits waiting are dropped.
+  close() {
+    clearTimeout(this.#timer)
+    this.#closed = true
+  }
+
   // Sets (`value`) or removes (`null`) a frontmatter key on the next save.
   setProperty(key, value) {
     if (this.#closed) return

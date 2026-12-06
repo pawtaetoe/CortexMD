@@ -9,7 +9,9 @@ import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
 import { noteToReopen, rememberNote } from './lastNote.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
+import { fontStyleVars } from './noteFont.js'
 import { loadPins, pinnedNotes, pinsAfterMoves, savePins, togglePin } from './pins.js'
+import { usePageFonts } from './usePageFonts.js'
 import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
@@ -140,6 +142,21 @@ export function App({ vault, initial, onSwitched }) {
   useEffect(() => {
     if (root) savePins(root, pins)
   }, [root, pins])
+  // The notes' font and text size, by default and per page.
+  const fonts = usePageFonts(root)
+  const { afterMoves: fontsAfterMoves, keepOnly: keepFontsOf } = fonts
+  // In-app moves under way: their pins and fonts follow them only once each is done.
+  const movesUnderWay = useRef(0)
+  // Pages deleted or moved by another app take their pins and fonts with them, so none
+  // lands on a later page at the same path.
+  useEffect(() => {
+    if (notes.status !== 'ready' || movesUnderWay.current) return
+    const listed = new Set(notes.items.map((item) => item.path))
+    keepFontsOf(listed)
+    setPins((pinned) =>
+      pinned.every((pin) => listed.has(pin)) ? pinned : pinned.filter((pin) => listed.has(pin)),
+    )
+  }, [notes, keepFontsOf])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -259,11 +276,12 @@ export function App({ vault, initial, onSwitched }) {
       setNews(
         `Moved ${title(page) ?? 'the page'} ${parent ? `inside ${title(parent)}` : 'to the top level'}`,
       )
-      await loadNotes()
-      // With the new list, so a pinned row never drops out for a frame.
-      setPins((pinned) => pinsAfterMoves(pinned, moves))
-      if (current === null || !stillOpen()) return true
+      movesUnderWay.current += 1
       try {
+        await loadNotes()
+        // With the new list, so a pinned row never drops out for a frame.
+        setPins((pinned) => pinsAfterMoves(pinned, moves))
+        if (current === null || !stillOpen()) return true
         if (now !== current) {
           // The open page moved: what was typed during the move is saved at the new path
           // first, so the editor reopens there with it.
@@ -285,10 +303,15 @@ export function App({ vault, initial, onSwitched }) {
         }
       } catch (error) {
         setOpenError({ entry: null, message: errorMessage(error) })
+      } finally {
+        // In the same update as the open note's new path, so its font never falls back to
+        // the default for a moment.
+        fontsAfterMoves(moves)
+        movesUnderWay.current -= 1
       }
       return true
     },
-    [loadNotes, notes.items],
+    [loadNotes, notes.items, fontsAfterMoves],
   )
   // "Move page to…" for the open page: `{ page, anchor, returnTo }` while picking.
   const [moving, setMoving] = useState(null)
@@ -317,8 +340,9 @@ export function App({ vault, initial, onSwitched }) {
   const discard = async (page) => {
     const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
-    // Its pins go too, so none lands on a page later made at the same path.
+    // Its pins and fonts go too, so none lands on a page later made at the same path.
     setPins((pinned) => pinned.filter((pin) => !isWithin(pin, page)))
+    fonts.forget(page)
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
       showView(() => {
@@ -428,9 +452,14 @@ export function App({ vault, initial, onSwitched }) {
   }
   const runPageAction = async (id) => {
     const { path, opener, anchor } = pageMenu
-    // The menu stays, showing the width picked.
+    // The menu stays, showing the width or font picked.
     if (id.startsWith('width-')) {
       chooseWidth(id.slice('width-'.length))
+      return
+    }
+    const font = /^font-(style|size)-(.+)$/.exec(id)
+    if (font) {
+      fonts.choose(path, font[1], font[2])
       return
     }
     setPageMenu(null)
@@ -606,7 +635,10 @@ export function App({ vault, initial, onSwitched }) {
         </p>
         {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
         <main
-          style={{ '--note-width': noteWidthSize(noteWidth) }}
+          style={{
+            '--note-width': noteWidthSize(noteWidth),
+            ...fontStyleVars(fonts.fontOf(openedPath)),
+          }}
           // Focused fields scroll clear of the note's pinned page bar.
           className="min-w-0 scroll-pt-11 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950"
         >
@@ -718,6 +750,7 @@ export function App({ vault, initial, onSwitched }) {
             anchor={pageMenu.anchor}
             opener={pageMenu.opener}
             width={noteWidth}
+            font={fonts.fontOf(pageMenu.path)}
             pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
             onRun={runPageAction}
@@ -730,6 +763,8 @@ export function App({ vault, initial, onSwitched }) {
             opener={settingsView.opener}
             width={noteWidth}
             onWidth={chooseWidth}
+            font={fonts.defaults}
+            onFont={fonts.chooseDefault}
             onClose={closeSettings}
           />
         )}

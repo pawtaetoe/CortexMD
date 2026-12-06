@@ -6,7 +6,7 @@ import { SettingsPanel } from '../SettingsPanel.jsx'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, onWidth, onClose
+let root, container, onWidth, onFont, onClose
 
 function mount(width = 'm') {
   act(() =>
@@ -15,6 +15,8 @@ function mount(width = 'm') {
         anchor={{ left: 10, top: 700, bottom: 724 }}
         width={width}
         onWidth={onWidth}
+        font={{ style: 'sans', size: 'm' }}
+        onFont={onFont}
         onClose={onClose}
       />,
     ),
@@ -25,6 +27,7 @@ beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'))
   root = createRoot(container)
   onWidth = vi.fn()
+  onFont = vi.fn()
   onClose = vi.fn()
 })
 
@@ -33,7 +36,9 @@ afterEach(() => {
   container.remove()
 })
 
-const radios = () => [...container.querySelectorAll('[role="radio"]')]
+const radios = (label = 'Note width') => [
+  ...container.querySelectorAll(`[role="radiogroup"][aria-label="${label}"] [role="radio"]`),
+]
 const key = (element, name) =>
   act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })))
 
@@ -55,6 +60,15 @@ describe('SettingsPanel', () => {
     expect(onWidth).toHaveBeenLastCalledWith('s')
     key(radios()[2], 'ArrowLeft')
     expect(onWidth).toHaveBeenLastCalledWith('m')
+  })
+
+  it('sets every note’s default font and text size', () => {
+    mount()
+    expect(radios('Font').map((radio) => radio.textContent)).toEqual(['Sans', 'Serif', 'Mono'])
+    act(() => radios('Font')[1].click())
+    expect(onFont).toHaveBeenCalledWith('style', 'serif')
+    act(() => radios('Text size')[0].click())
+    expect(onFont).toHaveBeenCalledWith('size', 's')
   })
 
   it('closes on Escape', () => {

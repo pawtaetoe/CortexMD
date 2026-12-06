@@ -830,7 +830,11 @@ fn reject_case_conflict(root: &Path, path: &VaultPath) -> Result<()> {
 fn check_movable(entry: &Path) -> Result<()> {
     check_folder_writable(entry.parent().unwrap_or(entry))?;
     for file in files_in(entry)? {
-        check_free(&entry.join(file))?;
+        // Joining "" adds a trailing separator, which Windows refuses for a file.
+        match file.as_os_str().is_empty() {
+            true => check_free(entry)?,
+            false => check_free(&entry.join(file))?,
+        }
     }
     Ok(())
 }
@@ -869,7 +873,7 @@ fn rename_pairs(steps: &[Step]) -> Vec<(String, String)> {
 }
 
 // Whether an entry beside `target`, other than `source`, has its name in any case or
-// normalization: APFS and NTFS treat those as one name.
+// normalization: the vault reads those as one name, as APFS does (NTFS only for case).
 fn is_taken(target: &Path, source: &Path) -> io::Result<bool> {
     let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
         return Ok(false);
@@ -913,7 +917,8 @@ fn notes_in(entry: &Path) -> Result<Vec<String>> {
     Ok(notes.collect())
 }
 
-// Files at or under `entry`, as paths from it, without following symlinks.
+// Files at or under `entry`, as paths from it ("" for `entry` itself), without following
+// symlinks.
 fn files_in(entry: &Path) -> Result<Vec<PathBuf>> {
     if !fs::symlink_metadata(entry)?.is_dir() {
         return Ok(vec![PathBuf::new()]);

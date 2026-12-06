@@ -2,8 +2,35 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+// Waits between tries while another app holds a file: about 1 s in all.
+const IN_USE_PAUSES: [Duration; 6] = [
+    Duration::from_millis(10),
+    Duration::from_millis(30),
+    Duration::from_millis(60),
+    Duration::from_millis(120),
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+];
+
+// Tries before the commit point: short, as a refused commit changed nothing and the
+// editor tries again on its own, and each wait holds up the vault thread.
+const CHECK_PAUSES: usize = 3;
+
+// Windows error codes for a file another process holds open:
+// - 32 ERROR_SHARING_VIOLATION and 33 ERROR_LOCK_VIOLATION.
+// - 5 ERROR_ACCESS_DENIED, which a rename or delete can also get for a file open elsewhere.
+const SHARING_CODES: [i32; 2] = [32, 33];
+const ACCESS_DENIED: i32 = 5;
+
+// Another app still held the file at this path after the retries.
+#[derive(Debug, thiserror::Error)]
+#[error("{} is open in another app", .0.display())]
+pub struct InUse(pub PathBuf);
 
 // Temp file + fsync + rename + parent fsync: readers see old or new, never partial.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -33,23 +60,87 @@ pub fn stage(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 pub fn publish(temp: &Path, target: &Path) -> io::Result<()> {
     let parent = parent_of(target)?;
     ensure_dir(parent)?;
-    replace(temp, target)?;
+    when_free(target, || replace(temp, target))?;
     sync_dir(parent)
 }
 
 // Renames a file or folder, never over an entry already at `to`, and makes it durable.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    move_new(from, to)?;
+    when_free(from, || move_new(from, to))?;
     sync_dir(parent_of(to)?)
 }
 
 // Idempotent, so journal replay can repeat it.
 pub fn remove_durable(target: &Path) -> io::Result<()> {
-    match fs::remove_file(target) {
+    match when_free(target, || fs::remove_file(target)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,
     }
     sync_dir(parent_of(target)?)
+}
+
+// Waits briefly until no other app holds `target` open against replacing or removing it,
+// so a commit fails before its commit point rather than leaving a step half-applied.
+// A read-only or protected file fails here too, as the access error it is.
+pub fn check_free(target: &Path) -> io::Result<()> {
+    retry_in_use(
+        target,
+        &IN_USE_PAUSES[..CHECK_PAUSES],
+        |error| cfg!(windows) && is_sharing(error),
+        || probe_free(target),
+    )
+}
+
+// Runs `op`, retrying while another app holds `path`; `InUse` once the pauses run out.
+fn when_free<T>(path: &Path, op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_in_use(path, &IN_USE_PAUSES, |error| is_in_use(path, error), op)
+}
+
+fn retry_in_use<T>(
+    path: &Path,
+    pauses: &[Duration],
+    in_use: impl Fn(&io::Error) -> bool,
+    mut op: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut pauses = pauses.iter();
+    loop {
+        match op() {
+            Err(error) if in_use(&error) => match pauses.next() {
+                Some(pause) => thread::sleep(*pause),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ResourceBusy,
+                        InUse(path.to_owned()),
+                    ));
+                }
+            },
+            result => return result,
+        }
+    }
+}
+
+// Only Windows refuses to replace or remove a file another process has open.
+fn is_in_use(path: &Path, error: &io::Error) -> bool {
+    cfg!(windows)
+        && error
+            .raw_os_error()
+            .is_some_and(|code| means_in_use(code, || is_read_only_file(path)))
+}
+
+// Access denied means in use unless the file is read-only, which no wait fixes.
+fn means_in_use(code: i32, read_only: impl FnOnce() -> bool) -> bool {
+    SHARING_CODES.contains(&code) || (code == ACCESS_DENIED && !read_only())
+}
+
+fn is_sharing(error: &io::Error) -> bool {
+    error
+        .raw_os_error()
+        .is_some_and(|code| SHARING_CODES.contains(&code))
+}
+
+// Folders are left out: Windows ignores their read-only flag.
+fn is_read_only_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().readonly())
 }
 
 // Removes `dir` and its ancestors below `root` while empty; stops at the first that is not.
@@ -166,6 +257,42 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
+// An open file never stops a rename or unlink here.
+#[cfg(unix)]
+fn probe_free(_target: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+// Asks for delete access while sharing everything: refused only if another process
+// opened the file without sharing delete, which would also refuse the rename. A read-only
+// file allows that open but not a replace or delete, so it is refused here first.
+#[cfg(windows)]
+fn probe_free(target: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    if is_read_only_file(target) {
+        let name = target.file_name().unwrap_or(target.as_os_str());
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "“{}” is read-only. Turn off Read-only in its Properties, then try again.",
+                name.to_string_lossy(),
+            ),
+        ));
+    }
+    let opened = OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(target);
+    match opened {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        opened => opened.map(drop),
+    }
+}
+
 // Windows cannot fsync a directory; write-through rename gives the same durability.
 #[cfg(windows)]
 fn replace(from: &Path, to: &Path) -> io::Result<()> {
@@ -210,6 +337,9 @@ fn sync_dir(_dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
 
     #[test]
@@ -262,6 +392,155 @@ mod tests {
         rename_new(&from, &dir.path().join("c.md")).unwrap();
         assert_eq!(fs::read(dir.path().join("c.md")).unwrap(), b"A");
         assert!(!from.exists());
+    }
+
+    #[test]
+    fn only_sharing_lock_and_access_errors_mean_in_use() {
+        let cases = [
+            (32, true),
+            (33, true),
+            (5, true),
+            (2, false),
+            (4, false),
+            (6, false),
+            (31, false),
+            (34, false),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(means_in_use(code, || false), expected, "code {code}");
+        }
+    }
+
+    #[test]
+    fn access_denied_on_a_read_only_file_is_not_in_use() {
+        assert!(!means_in_use(5, || true));
+        assert!(means_in_use(32, || true));
+    }
+
+    #[test]
+    fn only_a_read_only_file_counts_as_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.md");
+        assert!(!is_read_only_file(&target));
+        fs::write(&target, "text").unwrap();
+        assert!(!is_read_only_file(&target));
+        let mut permissions = fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&target, permissions.clone()).unwrap();
+        assert!(is_read_only_file(&target));
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&target, permissions).unwrap();
+    }
+
+    #[test]
+    fn in_use_errors_retry_only_on_windows() {
+        let path = Path::new("a.md");
+        let sharing = io::Error::from_raw_os_error(32);
+        assert_eq!(is_in_use(path, &sharing), cfg!(windows));
+        assert!(!is_in_use(
+            path,
+            &io::Error::from(io::ErrorKind::ResourceBusy)
+        ));
+    }
+
+    // `op` fails as in use `failures` times, then succeeds.
+    fn flaky(failures: usize) -> (impl FnMut() -> io::Result<&'static str>, Rc<Cell<usize>>) {
+        let calls = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&calls);
+        let op = move || {
+            counted.set(counted.get() + 1);
+            match counted.get() <= failures {
+                true => Err(io::Error::from_raw_os_error(32)),
+                false => Ok("done"),
+            }
+        };
+        (op, calls)
+    }
+
+    const PAUSES: [Duration; 3] = [Duration::ZERO; 3];
+    const IN_USE: fn(&io::Error) -> bool = |error| error.raw_os_error() == Some(32);
+
+    #[test]
+    fn retries_until_the_file_is_free() {
+        for failures in [0, 1, 3] {
+            let (op, calls) = flaky(failures);
+            let result = retry_in_use(Path::new("a.md"), &PAUSES, IN_USE, op);
+            assert_eq!(result.unwrap(), "done");
+            assert_eq!(calls.get(), failures + 1);
+        }
+    }
+
+    #[test]
+    fn gives_up_as_in_use_after_the_last_pause() {
+        let (op, calls) = flaky(4);
+        let error = retry_in_use(Path::new("dir/a.md"), &PAUSES, IN_USE, op).unwrap_err();
+        assert_eq!(calls.get(), 4);
+        assert_eq!(error.kind(), io::ErrorKind::ResourceBusy);
+        let in_use = error.get_ref().unwrap().downcast_ref::<InUse>().unwrap();
+        assert_eq!(in_use.0, Path::new("dir/a.md"));
+    }
+
+    #[test]
+    fn other_errors_are_not_retried() {
+        let mut calls = 0;
+        let error = retry_in_use(Path::new("a.md"), &PAUSES, IN_USE, || {
+            calls += 1;
+            Err::<(), _>(io::Error::from(io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_missing_or_closed_file_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.md");
+        check_free(&target).unwrap();
+        fs::write(&target, "text").unwrap();
+        check_free(&target).unwrap();
+    }
+
+    // Windows refuses to replace a file opened without delete sharing, as Word does.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_by_another_app_is_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.md");
+        fs::write(&target, "old").unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&target)
+            .unwrap();
+        let error = check_free(&target).unwrap_err();
+        assert!(error.get_ref().unwrap().is::<InUse>());
+        let temp = stage(dir.path(), b"new").unwrap();
+        assert!(publish(&temp, &target).is_err());
+        drop(held);
+        check_free(&target).unwrap();
+        publish(&temp, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+    }
+
+    // A read-only file is refused at once as what it is, not as in use.
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_file_is_not_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.md");
+        fs::write(&target, "old").unwrap();
+        let mut permissions = fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&target, permissions).unwrap();
+        let error = check_free(&target).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("“note.md” is read-only"));
+        let temp = stage(dir.path(), b"new").unwrap();
+        let error = publish(&temp, &target).unwrap_err();
+        assert!(!error.get_ref().is_some_and(|inner| inner.is::<InUse>()));
     }
 
     #[test]

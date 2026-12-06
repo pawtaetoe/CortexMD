@@ -8,7 +8,7 @@ use fd_lock::RwLock;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::actor::{Actor, ActorKind};
-use crate::atomic_fs::{clear_dir, stage, write_atomic};
+use crate::atomic_fs::{check_free, clear_dir, stage, write_atomic};
 use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::extract::NoteFacts;
@@ -344,6 +344,8 @@ impl Store {
     fn stage(&self, planned: Vec<Planned>, staged: &mut Staged) -> Result<()> {
         for change in planned {
             if let Some(replaced) = &change.replaced {
+                // Past the commit point a held file would leave the op half-applied.
+                check_free(&change.path.to_fs_path(&self.root))?;
                 let replaced_by = change.new_bytes.as_deref().map(RevHash::of);
                 let archived = self.archive(&change.path, replaced, replaced_by, staged)?;
                 staged.archived.push(archived);
@@ -1302,6 +1304,48 @@ mod tests {
         let writer = VaultWriter::open(dir.path()).unwrap();
         assert_moved(&writer);
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    // A note another app holds open fails the save before the commit point, so nothing is
+    // left to replay over a later save.
+    #[cfg(windows)]
+    #[test]
+    fn held_note_fails_before_the_commit_point() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, mut writer) = setup();
+        let path = note("a.md");
+        let rev = writer.write(&path, b"old\n", None, &human()).unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(path.to_fs_path(dir.path()))
+            .unwrap();
+        let result = writer.write(&path, b"new\n", Some(&rev), &human());
+        assert!(matches!(result, Err(VaultError::FileInUse(name)) if name == "a.md"));
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert!(staging_is_empty(dir.path()));
+        drop(held);
+        writer.write(&path, b"new\n", Some(&rev), &human()).unwrap();
+        assert_eq!(writer.read(&path).unwrap().0, b"new\n");
+    }
+
+    // A read-only note fails as a storage error, not in use, also before the commit point.
+    #[cfg(windows)]
+    #[test]
+    fn read_only_note_fails_before_the_commit_point() {
+        let (dir, mut writer) = setup();
+        let path = note("a.md");
+        let rev = writer.write(&path, b"old\n", None, &human()).unwrap();
+        let file = path.to_fs_path(dir.path());
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).unwrap();
+        let result = writer.write(&path, b"new\n", Some(&rev), &human());
+        assert!(
+            matches!(result, Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert!(staging_is_empty(dir.path()));
     }
 
     // Crash before the journal commit: the op never happened and temps are cleaned.

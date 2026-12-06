@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NoteSaver } from '../noteSaver.js'
+import { IN_USE_RETRY_MS, NoteSaver } from '../noteSaver.js'
 
 const FRONTMATTER = '---\ntitle: T\n---\n'
 const parts = (body, frontmatter = FRONTMATTER) => ({
@@ -153,6 +153,92 @@ describe('NoteSaver body edits', () => {
     await saver.flush()
     expect(reports).toEqual(['saving', 'error', 'saving', 'saved'])
     expect(calls).toHaveLength(2)
+  })
+
+  it('does not retry other failures on its own', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, saver } = setup('A\n', [new Error('disk full'), saved('B\n')])
+    editor.body = 'B\n'
+    await saver.flush()
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS * 3)
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('NoteSaver with the file open in another app', () => {
+  const inUse = () =>
+    Object.assign(new Error('“a.md” is open in another app.'), { code: 'FILE_IN_USE' })
+
+  it('saves again on its own, quietly, until the file is free', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, reports, saver } = setup('A\n', [inUse(), inUse(), saved('AB\n')])
+    editor.body = 'AB\n'
+    await saver.flush()
+    expect(reports).toEqual(['saving', 'error'])
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS - 1)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS)
+    // The error stays up through each retry, with no Saving… between.
+    expect(reports).toEqual(['saving', 'error', 'error', 'saved'])
+    expect(calls.map(({ base, body }) => [base, body])).toEqual([
+      ['A\n', 'AB\n'],
+      ['A\n', 'AB\n'],
+      ['A\n', 'AB\n'],
+    ])
+    expect(saver.hasUnsaved).toBe(false)
+  })
+
+  it('keeps typing done while it waits, and saves it with the retry', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, reports, saver } = setup('A\n', [inUse(), saved('ABC\n')])
+    editor.body = 'AB\n'
+    await saver.flush()
+    editor.body = 'ABC\n'
+    saver.schedule()
+    // Typing does not bring the try forward, nor show Saving… again.
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS - 1)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toMatchObject({ base: 'A\n', body: 'ABC\n' })
+    expect(reports).toEqual(['saving', 'error', 'saved'])
+    expect(editor.body).toBe('ABC\n')
+    expect(saver.hasUnsaved).toBe(false)
+  })
+
+  it('saves at once when asked to, while it waits', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, reports, saver } = setup('A\n', [inUse(), saved('AB\n')])
+    editor.body = 'AB\n'
+    await saver.flush()
+    await saver.flush()
+    expect(calls).toHaveLength(2)
+    expect(reports).toEqual(['saving', 'error', 'saving', 'saved'])
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS * 2)
+    expect(calls).toHaveLength(2)
+  })
+
+  it('tries once more when the editor leaves, then stops', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, saver } = setup('A\n', [inUse(), inUse()])
+    editor.body = 'AB\n'
+    await saver.flush()
+    await saver.leave()
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS * 2)
+    expect(calls).toHaveLength(2)
+  })
+
+  it('stops retrying once the note is closed', async () => {
+    vi.useFakeTimers()
+    const { editor, calls, saver } = setup('A\n', [inUse()])
+    editor.body = 'AB\n'
+    await saver.flush()
+    saver.close()
+    await vi.advanceTimersByTimeAsync(IN_USE_RETRY_MS * 2)
+    expect(calls).toHaveLength(1)
   })
 })
 

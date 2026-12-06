@@ -2,6 +2,7 @@ use std::io;
 
 use thiserror::Error;
 
+use crate::atomic_fs::InUse;
 use crate::hash::RevHash;
 use crate::policy::WritePolicy;
 
@@ -42,8 +43,11 @@ pub enum VaultError {
         "CortexMD can't read this vault's format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again."
     )]
     FormatUnreadable,
+    // Retryable: another app (Word, a sync client) held the file through the retries.
+    #[error("“{0}” is open in another app. Close it there, then try again.")]
+    FileInUse(String),
     #[error("storage error: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
     #[error("state database error: {0}")]
     Db(#[from] rusqlite::Error),
 }
@@ -64,9 +68,57 @@ impl VaultError {
             Self::HoldsVault(_) => "HOLDS_VAULT",
             Self::ReadOnly => "READ_ONLY",
             Self::FormatUnreadable => "FORMAT_UNREADABLE",
+            Self::FileInUse(_) => "FILE_IN_USE",
             Self::Io(_) | Self::Db(_) => "INTERNAL",
         }
     }
 }
 
+// A file still held after `atomic_fs` retried becomes `FileInUse`, named for the user.
+impl From<io::Error> for VaultError {
+    fn from(error: io::Error) -> Self {
+        let held = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<InUse>());
+        match held {
+            Some(InUse(path)) => Self::FileInUse(
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            None => Self::Io(error),
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, VaultError>;
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn a_held_file_becomes_file_in_use_named_by_its_file_name() {
+        let held = io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            InUse(PathBuf::from("vault/notes/Plan.md")),
+        );
+        let error = VaultError::from(held);
+        assert!(matches!(&error, VaultError::FileInUse(name) if name == "Plan.md"));
+        assert_eq!(error.code(), "FILE_IN_USE");
+        assert_eq!(
+            error.to_string(),
+            "“Plan.md” is open in another app. Close it there, then try again."
+        );
+    }
+
+    #[test]
+    fn other_io_errors_stay_storage_errors() {
+        let busy = VaultError::from(io::Error::from(io::ErrorKind::ResourceBusy));
+        assert!(matches!(busy, VaultError::Io(_)));
+        assert_eq!(busy.code(), "INTERNAL");
+    }
+}

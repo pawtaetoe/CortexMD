@@ -7,6 +7,11 @@
 // - A clean merge is shown only if nothing changed meanwhile; otherwise the old base is
 //   kept, so the next save merges against disk again instead of dropping the other change.
 // - A conflict or deletion keeps the edits in a copy, and the editor shows the file as it is.
+// - A note another app holds open (FILE_IN_USE) is saved again every few seconds while the
+//   editor shows it, with the error kept on show meanwhile; typing waits for that try.
+
+// Pause before saving again a note another app held open.
+export const IN_USE_RETRY_MS = 5000
 
 // Why `exclusive` did not run: the note's edits are not saved.
 export const UNSAVED_EDITS = {
@@ -32,6 +37,10 @@ export class NoteSaver {
   #inFlight = null
   #queued = false
   #closed = false
+  // A save found the note held open, and `#timer` tries again.
+  #retrying = false
+  // The editor is gone: a held note is not saved again on its own.
+  #left = false
   // The body as the editor showed `#base`: a file another app wrote may differ from it only
   // in Markdown spelling, which is not an edit.
   #shownBody
@@ -77,6 +86,7 @@ export class NoteSaver {
   replaceWith(note) {
     clearTimeout(this.#timer)
     this.#closed = false
+    this.#retrying = false
     this.#base = note
     this.#frontmatter = note.frontmatter
     this.#properties = note.properties
@@ -149,14 +159,27 @@ export class NoteSaver {
     this.schedule()
   }
 
+  // Saves after a pause in edits; while a held note waits to try again, that try saves them.
   schedule() {
-    if (this.#closed) return
+    if (this.#closed || this.#retrying) return
     clearTimeout(this.#timer)
     this.#timer = setTimeout(() => this.flush(), this.#delayMs)
   }
 
   // Saves now, or right after the save in flight.
-  async flush() {
+  flush() {
+    return this.#flush(true)
+  }
+
+  // Saves what is left once, as the editor closes, without trying again on its own after.
+  leave() {
+    this.#left = true
+    return this.flush()
+  }
+
+  // `announce`: report Saving…; a retry on its own keeps the error showing, so it isn't
+  // read out again each time.
+  async #flush(announce) {
     clearTimeout(this.#timer)
     if (this.#closed) return
     if (this.#inFlight) {
@@ -164,7 +187,7 @@ export class NoteSaver {
       return this.#inFlight
     }
     if (!this.#dirty()) return
-    this.#report({ kind: 'saving' })
+    if (announce) this.#report({ kind: 'saving' })
     this.#inFlight = this.#run()
     try {
       await this.#inFlight
@@ -195,10 +218,16 @@ export class NoteSaver {
     const body = this.#currentBody()
     const keys = [...this.#unsavedKeys]
     let result
+    this.#retrying = false
     try {
       result = await this.#save(this.#base, frontmatter, body)
     } catch (error) {
       this.#report({ kind: 'error', error })
+      if (error?.code === 'FILE_IN_USE' && !this.#left && !this.#closed) {
+        this.#retrying = true
+        clearTimeout(this.#timer)
+        this.#timer = setTimeout(() => this.#flush(false), IN_USE_RETRY_MS)
+      }
       return
     }
     if (result.status === 'saved') {

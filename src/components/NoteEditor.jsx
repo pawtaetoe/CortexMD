@@ -263,8 +263,9 @@ export function NoteEditor({
       editor.off('update', onUpdate)
       setFileImporter(editor, null)
       if (saverRef?.current === handle) saverRef.current = null
-      // Leaving the note saves what was typed in the last pause.
-      noteSaver.flush()
+      // Leaving the note saves what was typed in the last pause, once: a retry later could
+      // land in another vault or race the note's next editor.
+      noteSaver.leave()
     }
   }, [editor, path, initialNote, onTitleSaved, saverRef])
 

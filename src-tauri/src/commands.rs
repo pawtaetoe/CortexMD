@@ -3,11 +3,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
     Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, ErrorCode, MediaSize, NoteDraft,
-    RevHash, Vault, VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
+    RevHash, Vault, VaultError, VaultPath, YamlMapping, YamlValue, edit_frontmatter, is_date,
+    media_size,
 };
 
 use crate::vault_service::VaultGone;
@@ -261,22 +262,48 @@ pub fn set_properties(
     frontmatter: String,
     edits: Vec<(String, JsonValue)>,
 ) -> CommandResult<EditedFrontmatter> {
-    let mut yaml_edits = Vec::with_capacity(edits.len());
-    for (key, value) in &edits {
-        let value = match value {
-            JsonValue::Null => None,
-            value => Some(
-                serde_json::from_value::<YamlValue>(value.clone())
-                    .map_err(|_| VaultError::FrontmatterInvalid)?,
-            ),
-        };
-        yaml_edits.push((key.as_str(), value));
-    }
-    let frontmatter = edit_frontmatter(&frontmatter, &yaml_edits)?;
+    let frontmatter = edit_frontmatter(&frontmatter, &yaml_edits(&edits)?)?;
     Ok(EditedFrontmatter {
         properties: properties(&frontmatter),
         frontmatter,
     })
+}
+
+// Sets or removes (`null`) frontmatter keys of the page at `path` as it is now, in one write
+// that never leaves a conflict copy, and returns its new rev (docs/03 §4, Calendar).
+#[tauri::command]
+pub async fn edit_properties(
+    state: State<'_, AppState>,
+    path: String,
+    edits: Vec<(String, JsonValue)>,
+) -> CommandResult<String> {
+    let path = note_path(&path)?;
+    let rev = state
+        .vault
+        .run(move |vault| {
+            let edits = yaml_edits(&edits)?;
+            vault.edit_properties(&path, &edits, &human())
+        })
+        .await??;
+    Ok(rev.as_str().to_owned())
+}
+
+// The UI's `[key, value]` property edits as YAML; `null` removes a key.
+fn yaml_edits(edits: &[(String, JsonValue)]) -> vault_core::Result<Vec<(&str, Option<YamlValue>)>> {
+    edits
+        .iter()
+        .map(|(key, value)| {
+            let value = match value {
+                JsonValue::Null => None,
+                value => Some(yaml_value(value)?),
+            };
+            Ok((key.as_str(), value))
+        })
+        .collect()
+}
+
+fn yaml_value(value: &JsonValue) -> vault_core::Result<YamlValue> {
+    serde_json::from_value(value.clone()).map_err(|_| VaultError::FrontmatterInvalid)
 }
 
 // The loaded text's own hash is the rev the editor read.
@@ -352,6 +379,103 @@ pub async fn linked_from(
             snippet: link.snippet,
         })
         .collect())
+}
+
+// An event page in the calendar (docs/01 §7); `end` is `date` for a one-day event, and `time`
+// is null for an all-day one.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventEntry {
+    path: String,
+    title: String,
+    icon: Option<String>,
+    date: String,
+    end: String,
+    time: Option<String>,
+    end_time: Option<String>,
+}
+
+// A dated task: `title` is its page's, `rev` the page's hash to tick it with, `line` 1-based.
+#[derive(Debug, Serialize)]
+pub struct TaskEntry {
+    path: String,
+    title: String,
+    rev: String,
+    line: usize,
+    text: String,
+    date: String,
+    done: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CalendarRange {
+    events: Vec<EventEntry>,
+    tasks: Vec<TaskEntry>,
+}
+
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
+// index; no file is read.
+#[tauri::command]
+pub async fn calendar(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> CommandResult<CalendarRange> {
+    if !is_date(&from) || !is_date(&to) || from > to {
+        return Err(CommandError::new(
+            ErrorCode::PathInvalid,
+            "The calendar asked for days that aren’t a valid range.",
+        ));
+    }
+    let (events, tasks) = state
+        .vault
+        .run(move |vault| vault.calendar(&from, &to))
+        .await??;
+    Ok(CalendarRange {
+        events: events
+            .into_iter()
+            .map(|event| EventEntry {
+                path: event.path,
+                title: event.title,
+                icon: event.icon,
+                date: event.dates.date,
+                end: event.dates.end,
+                time: event.dates.time,
+                end_time: event.dates.end_time,
+            })
+            .collect(),
+        tasks: tasks
+            .into_iter()
+            .map(|task| TaskEntry {
+                path: task.path,
+                title: task.title,
+                rev: task.rev_hash.as_str().to_owned(),
+                line: task.task.line,
+                text: task.task.text,
+                date: task.task.date,
+                done: task.task.done,
+            })
+            .collect(),
+    })
+}
+
+// Ticks or unticks the task on `line` of the page at `path`, still at `rev`, and returns the
+// page's new rev; STALE_REV if the page changed since, NOT_FOUND if the line is no task.
+#[tauri::command]
+pub async fn set_task_done(
+    state: State<'_, AppState>,
+    path: String,
+    rev: String,
+    line: usize,
+    done: bool,
+) -> CommandResult<String> {
+    let path = note_path(&path)?;
+    let expected = version_hash(&rev)?;
+    let rev = state
+        .vault
+        .run(move |vault| vault.set_task_done(&path, line, &expected, done, &human()))
+        .await??;
+    Ok(rev.as_str().to_owned())
 }
 
 // One earlier version of a note: `replaced_at` (unix seconds) is when `actor` replaced it;
@@ -548,22 +672,23 @@ pub async fn restore_version(
     NoteParts::from_bytes(&path, bytes)
 }
 
-// Creates an untitled note at the top of the vault and returns it.
+// Creates a note at the top of the vault titled `title` ("Untitled" when blank or absent),
+// with any more frontmatter `properties` in the same write, and returns it.
 #[tauri::command]
-pub async fn create_note(state: State<'_, AppState>) -> CommandResult<NoteEntry> {
-    let draft = NoteDraft {
-        title: NEW_PAGE_TITLE.to_owned(),
-        note_type: None,
-        body: String::new(),
-        tags: Vec::new(),
-    };
+pub async fn create_note(
+    state: State<'_, AppState>,
+    title: Option<String>,
+    properties: Option<JsonMap<String, JsonValue>>,
+) -> CommandResult<NoteEntry> {
+    let draft = page_draft(title.as_deref().unwrap_or_default(), properties)?;
+    let title = draft.title.clone();
     let (path, _) = state
         .vault
         .run(move |vault| vault.create_titled_note("", &draft, &human()))
         .await??;
     Ok(NoteEntry {
         path: path.as_str().to_owned(),
-        title: NEW_PAGE_TITLE.to_owned(),
+        title,
         icon: None,
     })
 }
@@ -576,22 +701,41 @@ fn page_title(title: &str) -> String {
     }
 }
 
-// Creates a sub-page of `parent` titled `title` ("Untitled" when blank) and returns it.
+// A new page titled as `page_title` says, with `properties` after the usual keys.
+fn page_draft(
+    title: &str,
+    properties: Option<JsonMap<String, JsonValue>>,
+) -> CommandResult<NoteDraft> {
+    let title = page_title(title);
+    let mut mapping = YamlMapping::new();
+    for (key, value) in properties.unwrap_or_default() {
+        mapping.insert(YamlValue::String(key), yaml_value(&value)?);
+    }
+    Ok(NoteDraft {
+        title,
+        note_type: None,
+        body: String::new(),
+        tags: Vec::new(),
+        properties: mapping,
+    })
+}
+
+// Creates a sub-page of `parent` titled `title` ("Untitled" when blank), with any more
+// frontmatter `properties` in the same write, and returns it.
 #[tauri::command]
 pub async fn create_sub_page(
     state: State<'_, AppState>,
     parent: String,
     title: String,
+    properties: Option<JsonMap<String, JsonValue>>,
 ) -> CommandResult<NoteEntry> {
     let parent = note_path(&parent)?;
-    let title = page_title(&title);
-    let (path, _) = {
-        let title = title.clone();
-        state
-            .vault
-            .run(move |vault| vault.create_sub_page(&parent, &title, &human()))
-            .await??
-    };
+    let draft = page_draft(&title, properties)?;
+    let title = draft.title.clone();
+    let (path, _) = state
+        .vault
+        .run(move |vault| vault.create_sub_page(&parent, &draft, &human()))
+        .await??;
     Ok(NoteEntry {
         path: path.as_str().to_owned(),
         title,

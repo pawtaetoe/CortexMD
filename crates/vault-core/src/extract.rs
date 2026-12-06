@@ -1,5 +1,6 @@
 use serde_norway::{Mapping, Value};
 
+use crate::calendar::{DatedTask, EventDates, dated_tasks};
 use crate::envelope::{Envelope, frontmatter_str};
 use crate::links::{code_free_lines, note_links};
 use crate::path::VaultPath;
@@ -26,6 +27,9 @@ pub struct NoteFacts {
     pub links: Vec<String>,
     pub embeds: Vec<Embed>,
     pub observations: Vec<Observation>,
+    // Set when the frontmatter has a `date` (docs/01 §7).
+    pub event: Option<EventDates>,
+    pub tasks: Vec<DatedTask>,
 }
 
 // An embedded attachment and the display name the note gives it.
@@ -52,6 +56,10 @@ impl NoteFacts {
                 .map(str::to_owned)
         };
         let lines = code_free_lines(envelope.body);
+        let body_line = envelope
+            .frontmatter
+            .map_or(0, |block| block.matches('\n').count())
+            + 1;
 
         Self {
             title: field("title")
@@ -74,6 +82,8 @@ impl NoteFacts {
                 .iter()
                 .filter_map(|(_, line)| observation(line))
                 .collect(),
+            event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
+            tasks: dated_tasks(envelope.body, body_line),
         }
     }
 }
@@ -230,6 +240,18 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         assert_eq!(icon("\"  \""), None);
         assert_eq!(icon("a much longer sentence than any emoji"), None);
         assert_eq!(NoteFacts::extract(&path, "Body\n").icon, None);
+    }
+
+    #[test]
+    fn events_and_dated_tasks_count_lines_from_the_top_of_the_file() {
+        let path = VaultPath::parse("trip.md").unwrap();
+        let text = "---\ntitle: Trip\ndate: 2026-12-10\n---\n\n- [ ] Pack 📅 2026-12-09\n";
+        let facts = NoteFacts::extract(&path, text);
+        assert_eq!(facts.event.unwrap().date, "2026-12-10");
+        assert_eq!(facts.tasks[0].line, 6);
+        let plain = NoteFacts::extract(&path, "- [x] Pack 📅 2026-12-09\n");
+        assert_eq!(plain.event, None);
+        assert_eq!((plain.tasks[0].line, plain.tasks[0].done), (1, true));
     }
 
     #[test]

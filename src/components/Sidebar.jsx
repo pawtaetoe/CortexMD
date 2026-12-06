@@ -19,8 +19,11 @@ const PAGE_DRAG = 'application/x-cortex-page'
 //   its panel, which shows while `vaultOpen`.
 // - `pinned`: listed notes pinned to the top, in pin order.
 // - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
+// - `onCalendar()`: shows the calendar in the main area, marked current while `calendarOpen`.
 export function Sidebar({
   vault,
+  calendarOpen = false,
+  onCalendar,
   vaultOpen,
   onVault,
   pinned = [],
@@ -80,6 +83,15 @@ export function Sidebar({
         aria-label="Search notes"
         className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm outline-none transition-colors duration-[120ms] placeholder:text-stone-400 focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:border-stone-700 dark:bg-stone-900 dark:focus-visible:ring-indigo-900"
       />
+      <button
+        type="button"
+        aria-current={calendarOpen ? 'page' : undefined}
+        onClick={onCalendar}
+        className={`${footerButton} -my-1 ${calendarOpen ? 'bg-stone-200/80 font-medium dark:bg-stone-800' : ''}`}
+      >
+        <CalendarIcon />
+        Calendar
+      </button>
       <FlipGroup
         watch={[notes.items, pinned]}
         moves={moves}
@@ -211,6 +223,20 @@ function SettingsIcon() {
     >
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+    </svg>
+  )
+}
+
+// A calendar page, drawn in the text colour.
+function CalendarIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
     </svg>
   )
 }
@@ -632,7 +658,7 @@ function SkeletonRows() {
 const rowAction =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-500 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 group-hover:opacity-100 dark:text-stone-400 dark:hover:bg-stone-700'
 
-// Bin and Settings at the foot of the sidebar.
+// Calendar, and Bin and Settings at the foot of the sidebar.
 const footerButton =
   'flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800'
 

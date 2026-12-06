@@ -9,13 +9,14 @@ use unicode_normalization::UnicodeNormalization;
 use crate::actor::{Actor, ActorKind};
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
 use crate::attachment_index::AttachmentIndexer;
+use crate::calendar::set_task_done;
 use crate::diff::{DiffLine, line_diff};
 use crate::envelope::{Envelope, edit_frontmatter};
 use crate::error::{Result, VaultError};
 use crate::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::format::is_newer;
 use crate::hash::RevHash;
-use crate::index_db::{NoteListing, SearchHit};
+use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchHit};
 use crate::indexer::{Indexer, note_files};
 use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
@@ -43,6 +44,8 @@ pub struct NoteDraft {
     pub note_type: Option<String>,
     pub body: String,
     pub tags: Vec<String>,
+    // More frontmatter keys, after the usual ones (a Calendar event's `date`, docs/01 §7).
+    pub properties: Mapping,
 }
 
 // The caller's local date (`YYYY-MM-DD`) and time (`HH:MM`).
@@ -366,6 +369,62 @@ impl Vault {
         self.indexer.notes()
     }
 
+    // Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), read
+    // from the index alone (docs/01 §7).
+    pub fn calendar(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<(Vec<CalendarEvent>, Vec<CalendarTask>)> {
+        Ok((
+            self.indexer.events_between(from, to)?,
+            self.indexer.tasks_between(from, to)?,
+        ))
+    }
+
+    // Ticks or unticks the task on 1-based `line` of the note read as `expected`; STALE_REV if
+    // the note changed since, NOT_FOUND if that line is no task.
+    pub fn set_task_done(
+        &mut self,
+        path: &VaultPath,
+        line: usize,
+        expected: &RevHash,
+        done: bool,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let (text, rev) = self.read_text(path)?;
+        if rev != *expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        let ticked = set_task_done(&text, line, done).ok_or_else(|| {
+            VaultError::NotFound(format!("a task on line {line} of {}", path.as_str()))
+        })?;
+        self.save(path, ticked.as_bytes(), Some(expected), actor)
+    }
+
+    // Sets (`Some`) or removes (`None`) frontmatter keys of the note as it is now, retrying if
+    // another write lands meanwhile; unlike an editor save, it never leaves a conflict copy.
+    pub fn edit_properties(
+        &mut self,
+        path: &VaultPath,
+        edits: &[(&str, Option<Value>)],
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let mut last_error = None;
+        for _ in 0..MAX_WRITE_ATTEMPTS {
+            let (text, rev) = self.read_text(path)?;
+            let edited = with_properties(&text, edits)?;
+            match self.save(path, edited.as_bytes(), Some(&rev), actor) {
+                Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
+                result => return result,
+            }
+        }
+        Err(last_error.unwrap_or_else(|| VaultError::NotFound(path.as_str().to_owned())))
+    }
+
     // The note, by path, that embeds `attachment`, as `(path, title)`; search hits on an
     // attachment's text open it.
     pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
@@ -527,22 +586,16 @@ impl Vault {
         Err(taken(folder, &draft.title))
     }
 
-    // New child of `parent` titled `title`, in the sibling folder named after the parent's
+    // New child of `parent` from `draft`, in the sibling folder named after the parent's
     // slug (docs/01 §1, Sub-Pages).
     pub fn create_sub_page(
         &mut self,
         parent: &VaultPath,
-        title: &str,
+        draft: &NoteDraft,
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
         let folder = sub_page_folder(parent)?;
-        let draft = NoteDraft {
-            title: title.to_owned(),
-            note_type: None,
-            body: String::new(),
-            tags: Vec::new(),
-        };
-        self.create_titled_note(folder, &draft, actor)
+        self.create_titled_note(folder, draft, actor)
     }
 
     // The first free path for a child of `parent` titled `title`, as `create_sub_page`
@@ -601,6 +654,7 @@ impl Vault {
                     note_type: None,
                     body: blocks.to_owned(),
                     tags: Vec::new(),
+                    properties: Mapping::new(),
                 };
                 Change::Write {
                     path: path.clone(),
@@ -665,6 +719,7 @@ impl Vault {
                         note_type: Some("inbox".to_owned()),
                         body: line.clone(),
                         tags: Vec::new(),
+                        properties: Mapping::new(),
                     };
                     (note_markdown(&draft, actor)?.into_bytes(), None)
                 }
@@ -1128,19 +1183,9 @@ impl Vault {
                 name.unwrap_or("This file").to_owned(),
             ));
         }
-        let envelope = Envelope::split(&text);
-        if envelope.has_unreadable_frontmatter() {
-            return Err(VaultError::FrontmatterInvalid);
-        }
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let cover = Value::String(attachment_name(&path).to_owned());
-        let block = envelope.frontmatter.unwrap_or_default();
-        let frontmatter = edit_frontmatter(block, &[("cover", Some(cover))])?;
-        let edited = Envelope {
-            frontmatter: Some(&frontmatter),
-            ..envelope
-        }
-        .assemble();
+        let edited = with_properties(&text, &[("cover", Some(cover))])?;
         let note_rev =
             self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
         Ok((path, note_rev))
@@ -1487,6 +1532,21 @@ fn retitled(text: &str, title: &str) -> Result<String> {
     .assemble())
 }
 
+// The note with frontmatter keys set (`Some`) or removed (`None`); FRONTMATTER_INVALID when
+// its frontmatter can't be changed safely.
+fn with_properties(text: &str, edits: &[(&str, Option<Value>)]) -> Result<String> {
+    let envelope = Envelope::split(text);
+    if envelope.has_unreadable_frontmatter() {
+        return Err(VaultError::FrontmatterInvalid);
+    }
+    let frontmatter = edit_frontmatter(envelope.frontmatter.unwrap_or_default(), edits)?;
+    Ok(Envelope {
+        frontmatter: Some(&frontmatter),
+        ..envelope
+    }
+    .assemble())
+}
+
 // The folder holding `parent`'s sub-pages: its path without `.md` (docs/01 §1).
 fn sub_page_folder(parent: &VaultPath) -> Result<&str> {
     if !parent.is_note() {
@@ -1660,6 +1720,9 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
             .collect();
         frontmatter.insert(Value::from("tags"), Value::Sequence(tags));
     }
+    for (key, value) in &draft.properties {
+        frontmatter.insert(key.clone(), value.clone());
+    }
     let yaml = serde_norway::to_string(&frontmatter).map_err(io::Error::other)?;
     let body = draft.body.trim_end_matches('\n');
     Ok(match body {
@@ -1713,6 +1776,7 @@ mod tests {
             note_type: None,
             body: body.to_owned(),
             tags: Vec::new(),
+            properties: Mapping::new(),
         }
     }
 
@@ -2067,7 +2131,9 @@ mod tests {
         let created = vault.create_note("new", &draft("New", ""), &human());
         assert!(read_only(created.map(drop)));
         assert!(read_only(
-            vault.create_sub_page(&plan, "Child", &human()).map(drop)
+            vault
+                .create_sub_page(&plan, &draft("Child", ""), &human())
+                .map(drop)
         ));
         let moved = vault.move_page(&plan, Some(&note("other.md")), &rev, &human());
         assert!(read_only(moved.map(drop)));
@@ -2170,18 +2236,17 @@ mod tests {
         let (parent, _) = vault
             .create_note("cortex-md", &draft("CortexMD", ""), &human())
             .unwrap();
-        let (child, _) = vault
-            .create_sub_page(&parent, "Sync Design", &human())
-            .unwrap();
+        let sync = draft("Sync Design", "");
+        let (child, _) = vault.create_sub_page(&parent, &sync, &human()).unwrap();
         assert_eq!(child.as_str(), "cortex-md/sync-design.md");
         assert!(!text(&vault, child.as_str()).contains("type:"));
 
-        let (grandchild, _) = vault.create_sub_page(&child, "Merge", &human()).unwrap();
+        let (grandchild, _) = vault
+            .create_sub_page(&child, &draft("Merge", ""), &human())
+            .unwrap();
         assert_eq!(grandchild.as_str(), "cortex-md/sync-design/merge.md");
 
-        let (again, _) = vault
-            .create_sub_page(&parent, "Sync Design", &human())
-            .unwrap();
+        let (again, _) = vault.create_sub_page(&parent, &sync, &human()).unwrap();
         assert_eq!(again.as_str(), "cortex-md/sync-design-2.md");
     }
 
@@ -2189,7 +2254,7 @@ mod tests {
     fn only_notes_hold_sub_pages() {
         let (_dir, mut vault) = setup();
         let attachment = note(".attachments/0123456789ab.png");
-        let result = vault.create_sub_page(&attachment, "Child", &human());
+        let result = vault.create_sub_page(&attachment, &draft("Child", ""), &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
         let result = vault.sub_page_path(&attachment, "Child");
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
@@ -2207,7 +2272,7 @@ mod tests {
         assert!(!dir.path().join("plan").exists());
 
         vault
-            .create_sub_page(&parent, "Next Steps", &human())
+            .create_sub_page(&parent, &draft("Next Steps", ""), &human())
             .unwrap();
         let second = vault.sub_page_path(&parent, "Next Steps").unwrap();
         assert_eq!(second.as_str(), "plan/next-steps-2.md");
@@ -3723,5 +3788,86 @@ mod tests {
         // An indexed row carries its stamp, so the file is not retried until it changes.
         let vault = open(dir.path());
         assert_eq!(title_of(&vault, "0123456789ab"), "0123456789ab.pdf");
+    }
+
+    #[test]
+    fn ticks_a_dated_task_from_the_calendar_through_the_writer() {
+        let (_dir, mut vault) = setup();
+        put(
+            &mut vault,
+            "todo.md",
+            "- [ ] Pay 📅 2026-12-10\n",
+            "human_locked",
+        );
+        let (_, tasks) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
+        let task = &tasks[0];
+        assert_eq!((task.task.line, task.task.done), (5, false));
+
+        let rev = vault
+            .set_task_done(&note("todo.md"), 5, &task.rev_hash, true, &human())
+            .unwrap();
+        assert!(text(&vault, "todo.md").ends_with("- [x] Pay 📅 2026-12-10\n"));
+        let (_, tasks) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
+        assert!(tasks[0].task.done);
+        assert_eq!(tasks[0].rev_hash, rev);
+        assert_eq!(vault.history(&note("todo.md")).unwrap().len(), 1);
+
+        // A stale rev or a line that is no task writes nothing.
+        let stale = vault.set_task_done(&note("todo.md"), 5, &task.rev_hash, false, &human());
+        assert!(matches!(stale, Err(VaultError::StaleRev { .. })));
+        let not_task = vault.set_task_done(&note("todo.md"), 2, &rev, false, &human());
+        assert!(matches!(not_task, Err(VaultError::NotFound(_))));
+        assert!(text(&vault, "todo.md").ends_with("- [x] Pay 📅 2026-12-10\n"));
+    }
+
+    #[test]
+    fn an_event_page_is_made_with_its_date_in_one_write() {
+        let (_dir, mut vault) = setup();
+        let mut event = draft("Standup", "");
+        event
+            .properties
+            .insert(Value::from("date"), Value::from("2026-12-10"));
+        let (path, _) = vault.create_titled_note("", &event, &human()).unwrap();
+        assert!(text(&vault, path.as_str()).contains("write_policy: hybrid\ndate: 2026-12-10\n"));
+        let (events, _) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
+        assert_eq!(events[0].path, "standup.md");
+    }
+
+    #[test]
+    fn edits_properties_as_the_note_is_now_without_a_conflict_copy() {
+        let (dir, mut vault) = setup();
+        put(&mut vault, "trip.md", "Body\n", "hybrid");
+        let path = note("trip.md");
+        let set = |value: &str| Some(Value::from(value));
+        vault
+            .edit_properties(
+                &path,
+                &[("date", set("2026-12-10")), ("end", set("2026-12-10"))],
+                &human(),
+            )
+            .unwrap();
+        // Another app's write since is kept; `None` removes a key.
+        let edited = text(&vault, "trip.md").replace("Body", "Body, edited elsewhere");
+        fs::write(dir.path().join("trip.md"), &edited).unwrap();
+        vault
+            .edit_properties(
+                &path,
+                &[("date", set("2026-12-08")), ("end", None)],
+                &human(),
+            )
+            .unwrap();
+        let now = text(&vault, "trip.md");
+        assert!(now.contains("date: 2026-12-08\n"));
+        assert!(!now.contains("end:"));
+        assert!(now.ends_with("Body, edited elsewhere\n"));
+        let (events, _) = vault.calendar("2026-12-08", "2026-12-10").unwrap();
+        assert_eq!(events[0].dates.end, "2026-12-08");
+        let names = fs::read_dir(dir.path()).unwrap();
+        let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+        assert!(
+            !names
+                .iter()
+                .any(|name| name.to_string_lossy().contains("conflict"))
+        );
     }
 }

@@ -82,6 +82,16 @@ describe('Sidebar page menus and Bin', () => {
     act(() => settings.click())
     expect(onSettings).toHaveBeenCalledWith(settings)
   })
+
+  it('shows the calendar from its entry, marked current while it shows', () => {
+    const onCalendar = vi.fn()
+    render({ onCalendar })
+    act(() => button('Calendar').click())
+    expect(onCalendar).toHaveBeenCalledOnce()
+    expect(button('Calendar').hasAttribute('aria-current')).toBe(false)
+    render({ onCalendar, calendarOpen: true })
+    expect(button('Calendar').getAttribute('aria-current')).toBe('page')
+  })
 })
 
 describe('Sidebar', () => {

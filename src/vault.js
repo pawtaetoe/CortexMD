@@ -27,11 +27,30 @@ export const searchNotes = (query) => invoke('search_notes', { query })
 // the trimmed line holding the link.
 export const linkedFrom = (path) => invoke('linked_from', { path })
 
-// An untitled page at the top of the vault; resolves to `{ path, title }`.
-export const createNote = () => invoke('create_note')
+// A page at the top of the vault titled `title` (Untitled when blank or left out), with any
+// more frontmatter `properties` (`{ key: value }`) in the same write; resolves to
+// `{ path, title }`.
+export const createNote = (title, properties) => invoke('create_note', { title, properties })
 
-// New child of the note at `parent` (docs/01 §1); resolves to `{ path, title }`.
-export const createSubPage = (parent, title) => invoke('create_sub_page', { parent, title })
+// Applies `[key, value]` edits (`null` removes a key) to the page at `path` as it is now, in
+// one write that never leaves a conflict copy; resolves to its new rev.
+export const editProperties = (path, edits) => invoke('edit_properties', { path, edits })
+
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
+// index (docs/01 §7): `{ events, tasks }`, events as `{ path, title, icon, date, end, time,
+// endTime }` (`end` is `date` for one day, `time` null all day), tasks as `{ path, title, rev,
+// line, text, date, done }` (`title` the page's, `line` 1-based in the file).
+export const calendarRange = (from, to) => invoke('calendar', { from, to })
+
+// Ticks (`done`) or unticks the task on `line` of the page at `path`, still at `rev`; resolves
+// to the page's new rev, rejects with STALE_REV if the page changed since.
+export const setTaskDone = (path, rev, line, done) =>
+  invoke('set_task_done', { path, rev, line, done })
+
+// New child of the note at `parent` (docs/01 §1), with `properties` as `createNote` takes
+// them; resolves to `{ path, title }`.
+export const createSubPage = (parent, title, properties) =>
+  invoke('create_sub_page', { parent, title, properties })
 
 // The path a new sub-page of `parent` titled `title` would get; nothing is written.
 export const subPagePath = (parent, title) => invoke('sub_page_path', { parent, title })

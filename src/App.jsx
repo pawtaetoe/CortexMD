@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BinPanel } from './components/BinPanel.jsx'
+import { CalendarView } from './components/CalendarView.jsx'
 import { CommandPalette } from './components/CommandPalette.jsx'
 import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
@@ -94,6 +95,8 @@ export function App({ vault, initial, onSwitched }) {
   )
   const [openError, setOpenError] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  // The calendar shows in place of a note, opened from the sidebar.
+  const [calendarOpen, setCalendarOpen] = useState(false)
 
   // Resolves to the notes listed, or none if listing failed.
   const loadNotes = useCallback(async () => {
@@ -141,6 +144,7 @@ export function App({ vault, initial, onSwitched }) {
         setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
         showView(() => {
           setOpenError(null)
+          setCalendarOpen(false)
           setOpen({ path: entry.path, title: entry.title, note, focus })
           setHistoryOpen(withHistory)
         }, noteSource(entry.path))
@@ -383,6 +387,28 @@ export function App({ vault, initial, onSwitched }) {
     },
     [loadNotes, openNote],
   )
+
+  // Shows the calendar in place of the open note, once what was typed there is saved.
+  const showCalendar = async () => {
+    const saver = saverRef.current?.saver
+    if (saver) {
+      await saveAll(saver)
+      if (saver.hasUnsaved) {
+        setOpenError({
+          entry: null,
+          message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
+        })
+        return
+      }
+    }
+    openPath.current = null
+    showView(() => {
+      setOpenError(null)
+      setOpen(null)
+      setHistoryOpen(false)
+      setCalendarOpen(true)
+    })
+  }
 
   // Moves `page` with its sub-pages to the Bin; the open note closes if it was among them.
   const discard = async (page) => {
@@ -671,6 +697,8 @@ export function App({ vault, initial, onSwitched }) {
       >
         <Sidebar
           vault={vault}
+          calendarOpen={calendarOpen}
+          onCalendar={showCalendar}
           vaultOpen={Boolean(vaultView)}
           onVault={(opener) => showVaultPanel(opener)}
           pinned={pinnedItems}
@@ -808,7 +836,15 @@ export function App({ vault, initial, onSwitched }) {
                 )}
               </div>
             )}
-            {open ? (
+            {calendarOpen ? (
+              <CalendarView
+                version={notes.items}
+                readOnly={Boolean(vault?.readOnly)}
+                onOpen={openNote}
+                onChanged={loadNotes}
+                onNews={setNews}
+              />
+            ) : open ? (
               // At least the pane's height, so the note's blank space below its text fills it.
               <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
                 <NoteEditor

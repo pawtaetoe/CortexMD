@@ -164,6 +164,8 @@ impl Worker {
             links: Vec::new(),
             embeds: Vec::new(),
             observations: Vec::new(),
+            event: None,
+            tasks: Vec::new(),
         };
         self.db.upsert(path, &facts, &stamp)
     }

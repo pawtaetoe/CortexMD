@@ -2,7 +2,8 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
-// Failures reject with `{ code, message }`, where `message` is safe to show.
+// Failures reject with `{ code, message }`; `message` is safe to show and may be absent, so
+// show failures through `errorMessage`.
 
 export const listNotes = () => invoke('list_notes')
 
@@ -148,7 +149,8 @@ let launchInfo = null
 export const vaultInfo = () => (launchInfo ??= invoke('vault_info'))
 
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
-// `{ status, ... }`: 'refused' with `message`, 'current' or 'ready' with `name`, or
+// `{ status, ... }`: 'refused' with an error's `code` and `message` (show it through
+// `errorMessage`), 'current' or 'ready' with `name`, or
 // 'confirm' with `name`, `notes` (Markdown files found) and `more` (there are more).
 export const chooseVaultFolder = () => invoke('choose_vault_folder')
 
@@ -162,7 +164,38 @@ export const reopenVault = () => invoke('reopen_vault')
 // Shows the folder that couldn't open at launch in the system's file manager.
 export const showUnavailableFolder = () => invoke('show_unavailable_folder')
 
-// Message for a rejected command, falling back for unexpected failures.
+// Words for each error code (errorCodes.json, from vault-core's ErrorCode), shown when the
+// backend sends a code without a message of its own.
+export const ERROR_MESSAGES = {
+  NOT_FOUND: 'That page or file isn’t there anymore. It may have been moved or deleted.',
+  PATH_INVALID: 'That name or place can’t be used. Try a different name.',
+  ALREADY_EXISTS: 'A page or file with that name is already there. Choose a different name.',
+  POLICY_DENIED: 'This page’s write policy doesn’t allow that change. Change its policy first.',
+  STALE_REV: 'This page changed in another app meanwhile. Try again on the version now shown.',
+  TOO_LARGE: 'That file is over the 100 MB limit. Choose a smaller file.',
+  NOT_AN_IMAGE: 'That file isn’t a PNG, JPEG, GIF, WebP or SVG image. Choose an image instead.',
+  FRONTMATTER_INVALID:
+    'This page’s properties are written in a way CortexMD can’t change safely. Edit them in the Markdown file.',
+  IN_APP_FOLDER: 'That’s CortexMD’s own data folder. Choose the vault folder that holds it.',
+  IN_VAULT: 'That folder is inside another vault. Choose that vault’s folder to open it.',
+  HOLDS_VAULT: 'That folder holds another vault. Choose that vault’s folder, or one beside it.',
+  READ_ONLY:
+    'This vault was made by a newer version of CortexMD, so it’s open read-only. Update CortexMD to make changes.',
+  FORMAT_UNREADABLE:
+    'CortexMD can’t read this vault’s format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again.',
+  FILE_IN_USE: 'The file is open in another app. Close it there, then try again.',
+  INTERNAL:
+    'CortexMD couldn’t read or write a file it needed. Try again, and restart CortexMD if it keeps happening.',
+  NO_VAULT: 'No vault is open. Choose a vault folder, or restart CortexMD.',
+  NOT_TEXT: 'That file isn’t plain text, so it can’t be edited here.',
+  TOO_BROAD: 'Choose a folder inside your home folder, not the whole drive or home folder.',
+  BUSY: 'A vault is already opening. Wait for it, then try again.',
+  NOT_READABLE: 'CortexMD can’t read some files in that folder. Check their permissions.',
+  NOT_WRITABLE: 'CortexMD can’t write to that folder. Choose a folder you can write to.',
+}
+
+// Message for a rejected command: the backend's own, else the words for its code, else a
+// fallback for unexpected failures.
 export function errorMessage(error) {
-  return error?.message ?? 'Something went wrong. Try again.'
+  return error?.message ?? ERROR_MESSAGES[error?.code] ?? 'Something went wrong. Try again.'
 }

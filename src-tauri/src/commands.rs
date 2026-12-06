@@ -6,57 +6,88 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, MediaSize, NoteDraft, RevHash,
-    Vault, VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
+    Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, ErrorCode, MediaSize, NoteDraft,
+    RevHash, Vault, VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
 };
 
 use crate::vault_service::VaultGone;
-use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER};
+use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
 
-// Errors as the webview sees them: a stable code plus a readable message.
+// Errors as the webview sees them: a vault-core code, plus a message written for the user
+// when there is one. Without it, the webview shows its own words for the code (src/vault.js).
 #[derive(Debug, Serialize)]
 pub struct CommandError {
-    code: &'static str,
-    message: String,
+    code: ErrorCode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 impl From<VaultError> for CommandError {
     fn from(error: VaultError) -> Self {
-        Self {
-            code: error.code(),
-            message: error.to_string(),
+        match error {
+            // Worded for agents (docs/02 §1) or raw system text, so not shown as is.
+            VaultError::NotFound(_)
+            | VaultError::PathInvalid { .. }
+            | VaultError::AlreadyExists(_)
+            | VaultError::PolicyDenied { .. }
+            | VaultError::StaleRev { .. }
+            | VaultError::TooLarge { .. }
+            | VaultError::FrontmatterInvalid => Self::coded(error.code()),
+            VaultError::Io(io) => match io.kind() {
+                io::ErrorKind::StorageFull => Self::new(ErrorCode::Internal, DISK_FULL),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                    Self::new(ErrorCode::NotWritable, vault_place::DENIED)
+                }
+                _ => Self::internal(io),
+            },
+            VaultError::Db(_) => Self::internal(error),
+            _ => Self::new(error.code(), error.to_string()),
         }
     }
 }
 
+const DISK_FULL: &str = "The disk is full. Free some space, then try again.";
+
 impl From<VaultGone> for CommandError {
     fn from(_: VaultGone) -> Self {
-        Self {
-            code: "NO_VAULT",
-            message: "No vault is open. Choose a vault folder, or restart CortexMD.".to_owned(),
-        }
+        Self::coded(ErrorCode::NoVault)
     }
 }
 
 pub(crate) type CommandResult<T> = Result<T, CommandError>;
 
 impl CommandError {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
-            message: message.into(),
+            message: Some(message.into()),
         }
     }
 
-    pub(crate) fn message(&self) -> &str {
-        &self.message
+    // Shown with the webview's words for `code`.
+    pub(crate) fn coded(code: ErrorCode) -> Self {
+        Self {
+            code,
+            message: None,
+        }
+    }
+
+    // An unexpected failure: logged, and shown with the webview's words for INTERNAL.
+    pub(crate) fn internal(error: impl std::fmt::Display) -> Self {
+        eprintln!("A command failed: {error}");
+        Self::coded(ErrorCode::Internal)
     }
 
     #[cfg(test)]
-    pub(crate) fn code(&self) -> &'static str {
+    pub(crate) fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> ErrorCode {
         self.code
     }
 }
@@ -85,12 +116,14 @@ pub struct NoteParts {
 impl NoteParts {
     fn from_bytes(path: &VaultPath, bytes: Vec<u8>) -> CommandResult<Self> {
         let rev = RevHash::of(&bytes).as_str().to_owned();
-        let text = String::from_utf8(bytes).map_err(|_| CommandError {
-            code: "NOT_TEXT",
-            message: format!(
-                "{} is not UTF-8 text and cannot be edited here.",
-                path.as_str()
-            ),
+        let text = String::from_utf8(bytes).map_err(|_| {
+            CommandError::new(
+                ErrorCode::NotText,
+                format!(
+                    "{} isn’t plain text, so it can’t be edited here.",
+                    path.as_str()
+                ),
+            )
         })?;
         let envelope = Envelope::split(&text);
         let frontmatter = envelope.frontmatter.unwrap_or_default();
@@ -340,10 +373,8 @@ pub struct DiffLineView {
 }
 
 fn version_hash(version: &str) -> CommandResult<RevHash> {
-    RevHash::parse(version).ok_or_else(|| CommandError {
-        code: "PATH_INVALID",
-        message: "That version id is not valid.".to_owned(),
-    })
+    RevHash::parse(version)
+        .ok_or_else(|| CommandError::new(ErrorCode::PathInvalid, "That version id is not valid."))
 }
 
 // A note's history: `current` is the hash of the file now (`None` once deleted), and
@@ -773,9 +804,12 @@ pub async fn reveal_page(state: State<'_, AppState>, path: String) -> CommandRes
     let shown = path.as_str().to_owned();
     let file = state.vault.run(move |vault| vault.file_path(&path)).await?;
     fs::metadata(&file).map_err(|error| missing_file(&shown, error))?;
-    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|error| CommandError {
-        code: "IO",
-        message: format!("Couldn’t show {shown}: {error}"),
+    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|error| {
+        eprintln!("Couldn't show {shown} in the file manager: {error}");
+        CommandError::new(
+            ErrorCode::Internal,
+            format!("Couldn’t open the file manager to show {shown}."),
+        )
     })
 }
 
@@ -815,10 +849,7 @@ fn attachment_file(attachments: &Path, src: &str) -> CommandResult<PathBuf> {
 fn missing_file(src: &str, error: io::Error) -> CommandError {
     match error.kind() {
         io::ErrorKind::NotFound => VaultError::NotFound(src.to_owned()).into(),
-        _ => CommandError {
-            code: "IO",
-            message: format!("Couldn’t read {src}: {error}"),
-        },
+        _ => VaultError::from(error).into(),
     }
 }
 
@@ -865,10 +896,7 @@ pub struct ImportedFile {
 }
 
 fn bad_import(message: &str) -> CommandError {
-    CommandError {
-        code: "PATH_INVALID",
-        message: message.to_owned(),
-    }
+    CommandError::new(ErrorCode::PathInvalid, message)
 }
 
 fn import_target(headers: &tauri::http::HeaderMap) -> CommandResult<ImportTarget> {
@@ -959,9 +987,12 @@ fn stored_name(stored: &VaultPath) -> String {
 pub async fn open_attachment(state: State<'_, AppState>, src: String) -> CommandResult<()> {
     let file = open_vault_attachment(&state, &src).await?;
     fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
-    tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|error| CommandError {
-        code: "IO",
-        message: format!("Couldn’t open {src}: {error}"),
+    tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|error| {
+        eprintln!("Couldn't open {src} in its app: {error}");
+        CommandError::new(
+            ErrorCode::Internal,
+            format!("Couldn’t open {src}. Check that an app for this kind of file is installed."),
+        )
     })
 }
 
@@ -974,6 +1005,74 @@ mod tests {
     fn parts(text: &str) -> NoteParts {
         let path = VaultPath::parse("projects/a.md").unwrap();
         NoteParts::from_bytes(&path, text.as_bytes().to_vec()).unwrap()
+    }
+
+    // The webview keys its messages on this list; src/__tests__/vault.test.js checks each has one.
+    #[test]
+    fn the_webview_lists_every_error_code() {
+        let listed: Vec<String> =
+            serde_json::from_str(include_str!("../../src/errorCodes.json")).unwrap();
+        let codes: Vec<&str> = ErrorCode::ALL.iter().map(|code| code.as_str()).collect();
+        assert_eq!(
+            listed, codes,
+            "update src/errorCodes.json to match ErrorCode"
+        );
+    }
+
+    #[test]
+    fn errors_worded_for_people_keep_their_message() {
+        let held = json!(CommandError::from(VaultError::FileInUse("Plan.md".into())));
+        assert_eq!(
+            held,
+            json!({
+                "code": "FILE_IN_USE",
+                "message": "“Plan.md” is open in another app. Close it there, then try again.",
+            }),
+        );
+    }
+
+    #[test]
+    fn agent_and_system_errors_leave_the_wording_to_the_webview() {
+        let gone = CommandError::from(VaultError::NotFound("a.md".into()));
+        assert_eq!(json!(gone), json!({ "code": "NOT_FOUND" }));
+        let unsafe_edit = CommandError::from(VaultError::FrontmatterInvalid);
+        assert_eq!(json!(unsafe_edit), json!({ "code": "FRONTMATTER_INVALID" }));
+        let storage = CommandError::from(VaultError::Io(io::Error::other("disk on fire")));
+        assert_eq!(json!(storage), json!({ "code": "INTERNAL" }));
+        assert_eq!(
+            json!(CommandError::from(VaultGone)),
+            json!({ "code": "NO_VAULT" })
+        );
+    }
+
+    #[test]
+    fn storage_failures_a_person_can_fix_say_how() {
+        let io_error = |kind| CommandError::from(VaultError::Io(io::Error::from(kind)));
+        let full = io_error(io::ErrorKind::StorageFull);
+        assert_eq!(
+            json!(full),
+            json!({
+                "code": "INTERNAL",
+                "message": "The disk is full. Free some space, then try again.",
+            }),
+        );
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::ReadOnlyFilesystem,
+        ] {
+            let denied = io_error(kind);
+            assert_eq!(denied.code(), ErrorCode::NotWritable);
+            assert!(denied.message().unwrap().contains("permissions"));
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_not_text() {
+        let path = VaultPath::parse("projects/a.md").unwrap();
+        let error = NoteParts::from_bytes(&path, vec![0xff, 0xfe])
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), ErrorCode::NotText);
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub fn forget_root(data_dir: &Path) -> io::Result<()> {
 const MISSING: &str =
     "The folder is missing. If it's on a drive that isn't connected, connect it and try again.";
 const NOT_A_FOLDER: &str = "That's a file, not a folder. Choose a folder instead.";
-const DENIED: &str = "CortexMD isn't allowed to read or write there. Check the folder's permissions, then try again.";
+pub const DENIED: &str = "CortexMD isn't allowed to read or write there. Check the folder's permissions, then try again.";
 
 // Why a saved folder can't open at launch, or None if it can. It must already be a vault:
 // an empty mount point left by an unplugged drive is never made into one. Metadata errors

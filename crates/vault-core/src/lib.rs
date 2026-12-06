@@ -30,7 +30,7 @@ pub use attachment::{FileKind, MAX_ATTACHMENT_BYTES};
 pub use attachment_text::attachment_text;
 pub use diff::{DiffKind, DiffLine, line_diff};
 pub use envelope::{Envelope, edit_frontmatter};
-pub use error::{Result, VaultError};
+pub use error::{ErrorCode, Result, VaultError};
 pub use extract::{Embed, NoteFacts, Observation};
 pub use folder::{FolderKind, folder_name, inspect_folder, is_vault, remove_vault_data};
 pub use hash::RevHash;

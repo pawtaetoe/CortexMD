@@ -53,7 +53,9 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
     if (!live.current) return
     // Cancelled: with no vault open, the idle panel would only repeat this, so it closes.
     if (!choice) return vault ? setStep({ kind: 'idle' }) : onClose()
-    if (choice.status === 'refused') return setStep({ kind: 'refused', message: choice.message })
+    if (choice.status === 'refused') {
+      return setStep({ kind: 'refused', message: errorMessage(choice) })
+    }
     if (choice.status === 'current') {
       onCurrent?.()
       return setStep({ kind: 'idle', note: `“${choice.name}” is already open.` })

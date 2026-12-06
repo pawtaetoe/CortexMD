@@ -52,24 +52,81 @@ pub enum VaultError {
     Db(#[from] rusqlite::Error),
 }
 
+// Declares `ErrorCode` with its wire strings and `ALL`, from one list.
+macro_rules! error_codes {
+    ($($variant:ident => $code:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum ErrorCode {
+            $($variant,)*
+        }
+
+        impl ErrorCode {
+            pub const ALL: &[Self] = &[$(Self::$variant,)*];
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $code,)*
+                }
+            }
+        }
+    };
+}
+
+// Every code a transport sends (docs/02 §1); clients key their messages on these.
+// The desktop-only codes come last: they have no `VaultError`, as only src-tauri meets them.
+error_codes! {
+    NotFound => "NOT_FOUND",
+    PathInvalid => "PATH_INVALID",
+    AlreadyExists => "ALREADY_EXISTS",
+    PolicyDenied => "POLICY_DENIED",
+    StaleRev => "STALE_REV",
+    TooLarge => "TOO_LARGE",
+    NotAnImage => "NOT_AN_IMAGE",
+    FrontmatterInvalid => "FRONTMATTER_INVALID",
+    InAppFolder => "IN_APP_FOLDER",
+    InVault => "IN_VAULT",
+    HoldsVault => "HOLDS_VAULT",
+    ReadOnly => "READ_ONLY",
+    FormatUnreadable => "FORMAT_UNREADABLE",
+    FileInUse => "FILE_IN_USE",
+    Internal => "INTERNAL",
+    NoVault => "NO_VAULT",
+    NotText => "NOT_TEXT",
+    TooBroad => "TOO_BROAD",
+    Busy => "BUSY",
+    NotReadable => "NOT_READABLE",
+    NotWritable => "NOT_WRITABLE",
+}
+
+impl serde::Serialize for ErrorCode {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 impl VaultError {
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> ErrorCode {
         match self {
-            Self::NotFound(_) => "NOT_FOUND",
-            Self::PathInvalid { .. } => "PATH_INVALID",
-            Self::AlreadyExists(_) => "ALREADY_EXISTS",
-            Self::PolicyDenied { .. } => "POLICY_DENIED",
-            Self::StaleRev { .. } => "STALE_REV",
-            Self::TooLarge { .. } => "TOO_LARGE",
-            Self::NotAnImage(_) => "NOT_AN_IMAGE",
-            Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => "FRONTMATTER_INVALID",
-            Self::InAppFolder => "IN_APP_FOLDER",
-            Self::InsideVault(_) => "IN_VAULT",
-            Self::HoldsVault(_) => "HOLDS_VAULT",
-            Self::ReadOnly => "READ_ONLY",
-            Self::FormatUnreadable => "FORMAT_UNREADABLE",
-            Self::FileInUse(_) => "FILE_IN_USE",
-            Self::Io(_) | Self::Db(_) => "INTERNAL",
+            Self::NotFound(_) => ErrorCode::NotFound,
+            Self::PathInvalid { .. } => ErrorCode::PathInvalid,
+            Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
+            Self::PolicyDenied { .. } => ErrorCode::PolicyDenied,
+            Self::StaleRev { .. } => ErrorCode::StaleRev,
+            Self::TooLarge { .. } => ErrorCode::TooLarge,
+            Self::NotAnImage(_) => ErrorCode::NotAnImage,
+            Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => {
+                ErrorCode::FrontmatterInvalid
+            }
+            Self::InAppFolder => ErrorCode::InAppFolder,
+            Self::InsideVault(_) => ErrorCode::InVault,
+            Self::HoldsVault(_) => ErrorCode::HoldsVault,
+            Self::ReadOnly => ErrorCode::ReadOnly,
+            Self::FormatUnreadable => ErrorCode::FormatUnreadable,
+            Self::FileInUse(_) => ErrorCode::FileInUse,
+            Self::Io(_) | Self::Db(_) => ErrorCode::Internal,
         }
     }
 }
@@ -108,7 +165,7 @@ mod tests {
         );
         let error = VaultError::from(held);
         assert!(matches!(&error, VaultError::FileInUse(name) if name == "Plan.md"));
-        assert_eq!(error.code(), "FILE_IN_USE");
+        assert_eq!(error.code(), ErrorCode::FileInUse);
         assert_eq!(
             error.to_string(),
             "“Plan.md” is open in another app. Close it there, then try again."
@@ -119,6 +176,12 @@ mod tests {
     fn other_io_errors_stay_storage_errors() {
         let busy = VaultError::from(io::Error::from(io::ErrorKind::ResourceBusy));
         assert!(matches!(busy, VaultError::Io(_)));
-        assert_eq!(busy.code(), "INTERNAL");
+        assert_eq!(busy.code(), ErrorCode::Internal);
+    }
+
+    #[test]
+    fn codes_serialize_as_their_wire_strings() {
+        let json = serde_json::to_string(&[ErrorCode::InVault, ErrorCode::StaleRev]).unwrap();
+        assert_eq!(json, r#"["IN_VAULT","STALE_REV"]"#);
     }
 }

@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 use vault_core::{
-    FolderKind, Renamed, Vault, VaultError, folder_name, inspect_folder, is_vault,
+    ErrorCode, FolderKind, Renamed, Vault, VaultError, folder_name, inspect_folder, is_vault,
     remove_vault_data,
 };
 
@@ -50,12 +50,13 @@ pub enum VaultState {
 }
 
 // What the picked folder would be; `notes` counts its Markdown files, `more` if there are
-// more than were counted.
+// more than were counted. `Refused` carries the error's `code` and `message`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FolderChoice {
     Refused {
-        message: String,
+        #[serde(flatten)]
+        error: CommandError,
     },
     Current {
         name: String,
@@ -120,10 +121,7 @@ async fn open_root(state: &AppState) -> CommandResult<Option<PathBuf>> {
 }
 
 fn home(app: &AppHandle) -> CommandResult<PathBuf> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|error| CommandError::new("INTERNAL", error.to_string()))?;
+    let home = app.path().home_dir().map_err(CommandError::internal)?;
     Ok(fs::canonicalize(&home).unwrap_or(home))
 }
 
@@ -131,12 +129,15 @@ fn home(app: &AppHandle) -> CommandResult<PathBuf> {
 // not inside or around another vault. Reads the folder, so it runs off the async workers.
 fn check_folder(picked: &Path, home: &Path, current: Option<&Path>) -> CommandResult<Checked> {
     let root = fs::canonicalize(picked).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => VaultError::NotFound(picked.display().to_string()).into(),
-        _ => CommandError::from(VaultError::from(error)),
+        io::ErrorKind::NotFound => CommandError::new(
+            ErrorCode::NotFound,
+            "That folder isn’t there anymore. Choose another one.",
+        ),
+        _ => unreadable(picked, error.into()),
     })?;
     if root.to_str().is_none() {
         return Err(CommandError::new(
-            "PATH_INVALID",
+            ErrorCode::PathInvalid,
             "Folder names must be plain text. Choose or rename another folder.",
         ));
     }
@@ -144,13 +145,26 @@ fn check_folder(picked: &Path, home: &Path, current: Option<&Path>) -> CommandRe
         return Ok(Checked::Current);
     }
     if vault_place::too_broad(&root, home) {
-        return Err(CommandError::new(
-            "TOO_BROAD",
-            "Choose a folder inside your home folder, not the whole drive or home folder.",
-        ));
+        return Err(CommandError::coded(ErrorCode::TooBroad));
     }
-    let kind = inspect_folder(&root)?;
+    let kind = inspect_folder(&root).map_err(|error| unreadable(&root, error))?;
     Ok(Checked::Fits(root, kind))
+}
+
+// A picked folder that couldn't be read, in words for the user if it was for permissions.
+fn unreadable(root: &Path, error: VaultError) -> CommandError {
+    match &error {
+        VaultError::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => not_readable(root),
+        _ => error.into(),
+    }
+}
+
+fn not_readable(root: &Path) -> CommandError {
+    let name = folder_name(root);
+    CommandError::new(
+        ErrorCode::NotReadable,
+        format!("CortexMD can't read some files in “{name}”. Check their permissions."),
+    )
 }
 
 // Asks for a folder, starting beside `near`; None if the user cancels.
@@ -178,7 +192,7 @@ async fn blocking<T: Send + 'static>(
 ) -> CommandResult<T> {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|error| CommandError::new("INTERNAL", error.to_string()))?
+        .map_err(CommandError::internal)?
 }
 
 #[tauri::command]
@@ -226,11 +240,7 @@ pub async fn choose_vault_folder(
             return Ok(Some(FolderChoice::Current { name }));
         }
         Ok(Checked::Fits(root, kind)) => (root, kind),
-        Err(error) => {
-            return Ok(Some(FolderChoice::Refused {
-                message: error.message().to_owned(),
-            }));
-        }
+        Err(error) => return Ok(Some(FolderChoice::Refused { error })),
     };
     let name = folder_name(&root);
     *lock(&state.chosen) = Some(root);
@@ -251,7 +261,8 @@ pub async fn open_chosen_vault(
     state: State<'_, AppState>,
 ) -> CommandResult<VaultInfo> {
     let chosen = lock(&state.chosen).take();
-    let root = chosen.ok_or_else(|| CommandError::new("NOT_FOUND", "Choose a folder first."))?;
+    let root =
+        chosen.ok_or_else(|| CommandError::new(ErrorCode::NotFound, "Choose a folder first."))?;
     switch_to(&app, &state, root).await
 }
 
@@ -260,7 +271,7 @@ pub async fn open_chosen_vault(
 pub async fn reopen_vault(app: AppHandle, state: State<'_, AppState>) -> CommandResult<VaultInfo> {
     let unavailable = lock(&state.unavailable).clone();
     let Unavailable { root, default, .. } = unavailable
-        .ok_or_else(|| CommandError::new("NOT_FOUND", "There's no folder to try again."))?;
+        .ok_or_else(|| CommandError::new(ErrorCode::NotFound, "There's no folder to try again."))?;
     let checked = root.clone();
     blocking(move || ready_to_retry(&checked, default)).await?;
     switch_to(&app, &state, root).await
@@ -283,7 +294,7 @@ fn ready_to_retry(root: &Path, default: bool) -> CommandResult<()> {
     };
     let name = folder_name(root);
     Err(CommandError::new(
-        "NOT_FOUND",
+        ErrorCode::NotFound,
         format!("Still couldn’t open “{name}”. {reason}"),
     ))
 }
@@ -292,14 +303,15 @@ fn ready_to_retry(root: &Path, default: bool) -> CommandResult<()> {
 #[tauri::command]
 pub async fn show_unavailable_folder(state: State<'_, AppState>) -> CommandResult<()> {
     let root = lock(&state.unavailable).clone().map(|failed| failed.root);
-    let root = root.ok_or_else(|| CommandError::new("NOT_FOUND", "There's no folder to show."))?;
+    let root =
+        root.ok_or_else(|| CommandError::new(ErrorCode::NotFound, "There's no folder to show."))?;
     tauri_plugin_opener::reveal_item_in_dir(&root).map_err(|error| {
         eprintln!(
             "Couldn't show {} in the file manager: {error}",
             root.display()
         );
         CommandError::new(
-            "IO",
+            ErrorCode::Internal,
             format!(
                 "Couldn’t open the file manager. The folder is at {}.",
                 shown(&root),
@@ -309,9 +321,7 @@ pub async fn show_unavailable_folder(state: State<'_, AppState>) -> CommandResul
 }
 
 fn data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
-    app.path()
-        .app_data_dir()
-        .map_err(|error| CommandError::new("INTERNAL", error.to_string()))
+    app.path().app_data_dir().map_err(CommandError::internal)
 }
 
 // Opens the vault at `root`, which was `kind` when checked. A vault this made but couldn't
@@ -336,13 +346,10 @@ fn cannot_open(root: &Path, error: VaultError, wrote: bool) -> CommandError {
         _ => None,
     };
     match kind {
-        Some(io::ErrorKind::PermissionDenied) if wrote => CommandError::new(
-            "NOT_READABLE",
-            format!("CortexMD can't read some files in “{name}”. Check their permissions."),
-        ),
+        Some(io::ErrorKind::PermissionDenied) if wrote => not_readable(root),
         Some(io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => {
             CommandError::new(
-                "NOT_WRITABLE",
+                ErrorCode::NotWritable,
                 format!("CortexMD can't write to “{name}”. Choose a folder you can write to."),
             )
         }
@@ -359,7 +366,7 @@ fn cannot_open(root: &Path, error: VaultError, wrote: bool) -> CommandError {
 // as the vault thread runs work in order. The webview saves its edits first (docs/03 §2).
 async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandResult<VaultInfo> {
     let Ok(_switching) = state.switching.try_lock() else {
-        return Err(CommandError::new("BUSY", "Already opening a vault."));
+        return Err(CommandError::coded(ErrorCode::Busy));
     };
     let current = open_root(state).await?;
     let home = home(app)?;
@@ -396,7 +403,7 @@ async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandR
 // the home folder. Failing only costs the choice at the next launch.
 fn remember(app: &AppHandle, root: &Path) {
     let remembered = data_dir(app)
-        .map_err(|error| error.message().to_owned())
+        .map_err(|_| "no app data folder".to_owned())
         .and_then(|dir| {
             let default = app
                 .path()
@@ -437,11 +444,17 @@ mod tests {
             Ok(Checked::Fits(_, FolderKind::Vault))
         ));
         let broad = check_folder(&home, &home, open).err().unwrap();
-        assert_eq!(broad.code(), "TOO_BROAD");
+        assert_eq!(broad.code(), ErrorCode::TooBroad);
         let inside = check_folder(&current.join(".cortex"), &home, open)
             .err()
             .unwrap();
-        assert_eq!(inside.code(), "IN_APP_FOLDER");
+        assert_eq!(inside.code(), ErrorCode::InAppFolder);
+        let gone = check_folder(&home.join("Gone"), &home, open).err().unwrap();
+        assert_eq!(gone.code(), ErrorCode::NotFound);
+        assert_eq!(
+            gone.message(),
+            Some("That folder isn’t there anymore. Choose another one."),
+        );
 
         let notes = home.join("Notes");
         fs::create_dir(&notes).unwrap();
@@ -459,6 +472,30 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_folder_with_a_subfolder_it_cant_read_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(dir.path()).unwrap();
+        let notes = home.join("Notes");
+        let locked = notes.join("lost+found");
+        fs::create_dir_all(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads anything, so there is nothing to refuse.
+        let enforced = fs::read_dir(&locked).is_err();
+        let checked = check_folder(&notes, &home, None);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        if enforced {
+            let refused = checked.err().unwrap();
+            assert_eq!(refused.code(), ErrorCode::NotReadable);
+            assert_eq!(
+                refused.message(),
+                Some("CortexMD can't read some files in “Notes”. Check their permissions."),
+            );
+        }
+    }
+
     #[test]
     fn a_retry_says_why_in_plain_words() {
         let dir = tempfile::tempdir().unwrap();
@@ -468,12 +505,14 @@ mod tests {
         let refused = ready_to_retry(&taken, true).err().unwrap();
         assert_eq!(
             refused.message(),
-            "Still couldn’t open “CortexMD”. That's a file, not a folder. Choose a folder instead.",
+            Some(
+                "Still couldn’t open “CortexMD”. That's a file, not a folder. Choose a folder instead."
+            ),
         );
         let gone = ready_to_retry(&dir.path().join("Gone"), false)
             .err()
             .unwrap();
-        assert!(gone.message().contains("The folder is missing."));
+        assert!(gone.message().unwrap().contains("The folder is missing."));
         // The default folder is made again.
         let made = dir.path().join("Made");
         ready_to_retry(&made, true).unwrap();

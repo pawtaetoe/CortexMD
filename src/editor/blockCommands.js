@@ -1,5 +1,6 @@
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
+import { measure, play } from '../flip.js'
 import { BlockSelection } from './blockSelection.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).
@@ -65,23 +66,76 @@ export function moveBlocks(editor, range, step) {
   const target = moveTarget(doc, range, step)
   if (!target) return false
   const blocks = doc.slice(range.from, range.to).content
-  return run(editor, (tr) => {
-    // Each move its own undo step, however quick the presses.
-    closeHistory(tr)
-    const { unwrap } = target
-    if (unwrap) {
-      tr.replaceWith(unwrap.pos, unwrap.pos + unwrap.node.nodeSize, blocks)
-      keepSelectionIn(tr, editor.state.selection, range, unwrap.pos)
-      return
-    }
-    // A callout or toggle they leave keeps an empty line, as it must hold a block.
-    if (target.emptied)
-      tr.replaceWith(range.from, range.to, doc.type.schema.nodes.paragraph.create())
-    else tr.delete(range.from, range.to)
-    const newPos = tr.mapping.map(target.at)
-    tr.replaceWith(newPos, tr.mapping.map(target.to ?? target.at), blocks)
-    keepSelectionIn(tr, editor.state.selection, range, newPos)
+  const { unwrap } = target
+  const ends = [
+    range.from,
+    range.to,
+    target.at,
+    target.to,
+    unwrap?.pos,
+    unwrap && unwrap.pos + unwrap.node.nodeSize,
+  ].filter(Number.isInteger)
+  const span = { from: Math.min(...ends), to: Math.max(...ends) }
+  const moved = new Set()
+  blocks.forEach((node) => moved.add(node))
+  return withMotion(editor.view, span, moved, () => {
+    let mapping = null
+    run(editor, (tr) => {
+      mapping = tr.mapping
+      // Each move its own undo step, however quick the presses.
+      closeHistory(tr)
+      if (unwrap) {
+        tr.replaceWith(unwrap.pos, unwrap.pos + unwrap.node.nodeSize, blocks)
+        keepSelectionIn(tr, editor.state.selection, range, unwrap.pos)
+        return
+      }
+      // A callout or toggle they leave keeps an empty line, as it must hold a block.
+      if (target.emptied)
+        tr.replaceWith(range.from, range.to, doc.type.schema.nodes.paragraph.create())
+      else tr.delete(range.from, range.to)
+      const newPos = tr.mapping.map(target.at)
+      tr.replaceWith(newPos, tr.mapping.map(target.to ?? target.at), blocks)
+      keepSelectionIn(tr, editor.state.selection, range, newPos)
+    })
+    return mapping
   })
+}
+
+// Runs `move`, which changes the blocks in `span` and returns its mapping, then slides
+// the blocks there that moved (docs/03 §4); with reduced motion only `moved` fade in.
+// Blocks are known by node, as a moved node is the same object after; ProseMirror has
+// drawn the change by the time `move` returns.
+function withMotion(view, span, moved, move) {
+  const shown = blockElements(view, span, () => true)
+  const before = measure(shown, view.dom)
+  const mapping = move()
+  const now = { from: mapping.map(span.from, -1), to: mapping.map(span.to, 1) }
+  // Only the outermost block that persists moves; its inner blocks go with it.
+  play(
+    before,
+    blockElements(view, now, (node) => !shown.has(node)),
+    view.dom,
+    moved,
+  )
+  return true
+}
+
+// The blocks in `span` of the shown note as a Map of node to element, looking inside a
+// block when `descend(node)`. A node found twice is left out, as it can't be told apart.
+function blockElements(view, span, descend) {
+  const found = new Map()
+  const twice = new Set()
+  view.state.doc.nodesBetween(span.from, span.to, (node, pos, parent) => {
+    if (!isBlock(node, parent)) return true
+    const element = view.nodeDOM(pos)
+    if (element instanceof HTMLElement) {
+      if (found.has(node)) twice.add(node)
+      found.set(node, element)
+    }
+    return descend(node)
+  })
+  for (const node of twice) found.delete(node)
+  return found
 }
 
 // Where the blocks in `range` go one `step`, as `{ at }` before the move, or `{ at, to }`

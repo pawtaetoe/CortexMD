@@ -288,6 +288,8 @@ export function App({ vault, initial, onSwitched }) {
   const catchUp = useRef(null)
   // Read out after a page action, as the row it started from changes or leaves.
   const [news, setNews] = useState('')
+  // The last moves made, so the sidebar slides moved rows from their old places.
+  const [lastMoves, setLastMoves] = useState([])
   // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.
   const movePageTo = useCallback(
     async (page, parent) => {
@@ -342,6 +344,7 @@ export function App({ vault, initial, onSwitched }) {
         foldsRef.current?.()
         afterMoves(moves)
         linkedFromAfterMoves(moves)
+        setLastMoves(moves)
         if (reopened && openPath.current === now) {
           const active = document.activeElement
           const focus = active?.classList.contains('note-title')
@@ -672,6 +675,7 @@ export function App({ vault, initial, onSwitched }) {
           onOpen={openNote}
           onCreate={createAndOpen}
           onMove={movePageTo}
+          moves={lastMoves}
           onRetry={loadNotes}
           onPageMenu={openPageMenu}
           // Only the row whose ⋯ opened the menu shows it open.

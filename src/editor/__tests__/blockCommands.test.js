@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   blockAt,
   blockRange,
@@ -120,6 +120,64 @@ describe('moveBlocks', () => {
     moveBlocks(editor, rangeAt('B'), -1)
     editor.commands.undo()
     expect(markdown()).toBe('A\n\nB\n')
+  })
+})
+
+describe('moveBlocks motion', () => {
+  const proto = HTMLElement.prototype
+  const { animate, getBoundingClientRect, getClientRects } = proto
+  let reduced
+
+  // Each element shows 10 px tall below the one before it in the page, so order is place,
+  // in a box showing all of them.
+  beforeEach(() => {
+    reduced = false
+    window.matchMedia = vi.fn(() => ({ matches: reduced }))
+    proto.animate = vi.fn(() => ({ cancel() {} }))
+    proto.getBoundingClientRect = function () {
+      const top = [...document.querySelectorAll('*')].indexOf(this) * 10
+      return { top, left: 0, height: 10 }
+    }
+    proto.getClientRects = function () {
+      return [this.getBoundingClientRect()]
+    }
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 10000 })
+  })
+
+  afterEach(() => {
+    proto.animate = animate
+    proto.getBoundingClientRect = getBoundingClientRect
+    proto.getClientRects = getClientRects
+    delete proto.clientHeight
+  })
+
+  const slid = () => proto.animate.mock.contexts.map((element) => element.textContent).sort()
+
+  function mount(markdown) {
+    editor = new Editor({
+      element: document.body.appendChild(document.createElement('div')),
+      extensions: createExtensions(),
+      content: codec.parse(markdown),
+    })
+  }
+
+  it('slides the moved block and the one it passed, not the rest', () => {
+    mount('A\n\nB\n\nC\n')
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(slid()).toEqual(['A', 'B'])
+  })
+
+  it('slides a moved list item whole, not the items inside it', () => {
+    mount('- one\n- two\n  - inner\n')
+    moveBlocks(editor, rangeAt('two'), -1)
+    expect(slid()).toEqual(['one', 'twoinner'])
+  })
+
+  it('with reduced motion fades in only the moved block', () => {
+    reduced = true
+    mount('A\n\nB\n\nC\n')
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(slid()).toEqual(['B'])
   })
 })
 

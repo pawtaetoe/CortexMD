@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ancestorKeys, buildNoteTree } from '../noteTree.js'
 import { canMoveTo } from '../pageMoves.js'
 import { searchDetail, useNoteSearch } from '../search.js'
+import { FlipGroup } from './FlipGroup.jsx'
 
 // The drag data type of a sidebar page, so other drags (files, text) are ignored.
 const PAGE_DRAG = 'application/x-cortex-page'
@@ -9,6 +10,8 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?)`: a new page at the top, or inside `parentPath`.
 // - `onMove(page, parent)`: a page dragged inside `parent`, or to the top level (null).
+// - `moves`: the last moves made (`[{ from, to }]`), so moved rows slide from their old
+//   places; rows that shift as the list or pins change slide too.
 // - `onPageMenu(path, button)`: opens a page's ⋯ menu; `menuPath` is the page whose is open
 //   from the tree, `pinnedMenuPath` from Pinned.
 // - `onBin(button)`: opens the Bin.
@@ -28,6 +31,7 @@ export function Sidebar({
   onOpen,
   onCreate,
   onMove,
+  moves,
   onRetry,
   onPageMenu,
   menuPath,
@@ -76,7 +80,12 @@ export function Sidebar({
         aria-label="Search notes"
         className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm outline-none transition-colors duration-[120ms] placeholder:text-stone-400 focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:border-stone-700 dark:bg-stone-900 dark:focus-visible:ring-indigo-900"
       />
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+      <FlipGroup
+        watch={[notes.items, pinned]}
+        moves={moves}
+        // No scroll anchoring, so rows slide where they show (WebView2 anchors by default).
+        className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 [overflow-anchor:none]"
+      >
         {searching ? (
           <SearchResults search={search} activePath={activePath} onOpen={onOpen} />
         ) : (
@@ -113,7 +122,7 @@ export function Sidebar({
             />
           </>
         )}
-      </div>
+      </FlipGroup>
       <div className="flex flex-col">
         <button
           type="button"
@@ -143,6 +152,7 @@ export function Sidebar({
 function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
   return (
     <li
+      data-flip={`pinned:${item.path}`}
       className={`group flex items-center rounded-md transition-colors duration-[120ms] ${
         active
           ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
@@ -449,6 +459,8 @@ function TreeNode({
   return (
     <li>
       <div
+        // A page row by its path, which moves follow; a folder row by its key.
+        data-flip={node.path ?? node.key}
         {...dragProps}
         {...dropProps}
         className={`group flex items-center rounded-md transition-[background-color,opacity] duration-[120ms] ${rowTone} ${

@@ -5,6 +5,12 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BlockSelection } from '../../editor/blockSelection.js'
 import { BlockKeys } from '../../editor/extensions/blockKeys.js'
+import {
+  HeadingFolds,
+  foldedSelection,
+  isFolded,
+  toggleFold,
+} from '../../editor/extensions/headingFolds.js'
 import { createExtensions } from '../../editor/extensions/index.js'
 import { MarkdownCodec } from '../../editor/markdownCodec.js'
 import { BlockHandle } from '../BlockHandle.jsx'
@@ -28,7 +34,7 @@ let root, container, editor
 
 function Harness({ markdown, transfer, onError }) {
   const instance = useEditor({
-    extensions: [...createExtensions(), BlockKeys],
+    extensions: [...createExtensions(), BlockKeys, HeadingFolds],
     content: codec.parse(markdown),
   })
   useEffect(() => {
@@ -147,6 +153,37 @@ describe('BlockHandle', () => {
     openMenuAt('Alpha')
     act(() => item('Delete').click())
     expect(markdown()).toBe('Beta\n\nBeta\n')
+  })
+
+  it('collapses and expands a heading’s section', async () => {
+    await mount('## Plan\n\nStep\n')
+    openMenuAt('Plan')
+    act(() => item('Collapse section').click())
+    expect(isFolded(editor.state, 0)).toBe(true)
+    expect(markdown()).toBe('## Plan\n\nStep\n')
+    openMenuAt('Plan')
+    expect(item('Collapse section')).toBeUndefined()
+    act(() => item('Expand section').click())
+    expect(isFolded(editor.state, 0)).toBe(false)
+  })
+
+  it('selects a folded heading alone after a drag that drops nowhere', async () => {
+    await mount('## Plan\n\nStep\n\nMore\n')
+    act(() => toggleFold(editor.view, 0))
+    act(() => editor.view.dispatch(editor.state.tr.setSelection(foldedSelection(editor.state, 0))))
+    act(() => handle().dispatchEvent(new Event('dragend', { bubbles: true })))
+    const { selection } = editor.state
+    expect(selection.blocks().map(({ node }) => node.textContent)).toEqual(['Plan'])
+    expect(isFolded(editor.state, 0)).toBe(true)
+  })
+
+  it('offers no section item for text or H4', async () => {
+    await mount('Alpha\n\n#### Deep\n')
+    openMenuAt('Alpha')
+    expect(item('Collapse section')).toBeUndefined()
+    press(document.activeElement, 'Escape')
+    openMenuAt('Deep')
+    expect(item('Collapse section')).toBeUndefined()
   })
 
   it('offers no Turn into for a list item', async () => {

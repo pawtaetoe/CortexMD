@@ -1,3 +1,6 @@
+// Transaction meta marking a document replaced this way.
+export const REPLACED_DOCUMENT = 'replacedDocument'
+
 // Shows `content` (editor JSON) in place of the document by replacing only the span that
 // differs, so the cursor and the user's undo steps map across it. The change itself stays
 // out of undo: it is not the user's, so Undo steps back through their own edits.
@@ -16,5 +19,6 @@ export function replaceDocument(editor, content) {
   tr.replace(start, end, next.slice(start, nextEnd))
   tr.setMeta('addToHistory', false)
   tr.setMeta('preventUpdate', true)
+  tr.setMeta(REPLACED_DOCUMENT, true)
   editor.view.dispatch(tr)
 }

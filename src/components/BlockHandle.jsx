@@ -18,6 +18,12 @@ import {
 import { BlockSelection } from '../editor/blockSelection.js'
 import { BlockIcon } from '../editor/BlockIcon.jsx'
 import { OPEN_BLOCK_MENU } from '../editor/extensions/blockKeys.js'
+import {
+  foldable,
+  foldedSelection,
+  isFolded,
+  toggleFold,
+} from '../editor/extensions/headingFolds.js'
 import { caretLines, lineItems, runLineItem } from '../editor/tableMenu.js'
 import { BlockMenu } from './BlockMenu.jsx'
 import { NotePicker } from './NotePicker.jsx'
@@ -25,6 +31,8 @@ import { NotePicker } from './NotePicker.jsx'
 const HANDLE_PX = 24
 // Between the handle and the block's left edge.
 const HANDLE_GAP_PX = 4
+// A foldable heading's caret sits between them (`.fold-caret` in styles.css).
+const FOLD_CARET_PX = 20
 // How long "Copied" stays up.
 const NOTICE_MS = 2000
 
@@ -173,6 +181,7 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
       delete: () => deleteBlock(editor, block),
       up: () => moveBlock(editor, block, -1),
       down: () => moveBlock(editor, block, 1),
+      fold: () => toggleFold(editor.view, block.pos),
     }
     const turnInto = turnIntoItems(editor, block).find((item) => `turn:${item.id}` === id)
     if (turnInto) turnBlockInto(editor, block, turnInto)
@@ -203,6 +212,9 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
   const onDragStart = (event) => {
     const block = spot?.block
     if (!block || editor.state.doc.nodeAt(block.pos) !== block.node) return event.preventDefault()
+    // A folded heading takes its hidden section along.
+    const section = foldedSelection(editor.state, block.pos)
+    if (section) editor.view.dispatch(editor.state.tr.setSelection(section))
     startBlockDrag(editor.view, block, event.dataTransfer)
     const dom = editor.view.nodeDOM(block.pos)
     if (dom instanceof Element) event.dataTransfer.setDragImage(dom, 0, 0)
@@ -215,6 +227,16 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
       if (editor.view.dragging === dragging) editor.view.dragging = null
     }, 50)
     setSpot(null)
+    // A folded heading not dropped in the note is selected alone again, so the next key
+    // never replaces its hidden section.
+    const { selection, doc } = editor.state
+    if (
+      selection instanceof BlockSelection &&
+      foldedSelection(editor.state, selection.anchorBlock)?.eq(selection)
+    ) {
+      const heading = BlockSelection.create(doc, selection.anchorBlock)
+      editor.view.dispatch(editor.state.tr.setSelection(heading))
+    }
   }
 
   return (
@@ -308,7 +330,12 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
     checked: isBlockType(block, item),
   }))
   const empty = !blocksMarkdown(codec, doc, menuRange(editor.state, block)).trim()
+  const fold = foldable(editor.state, block.pos) && {
+    id: 'fold',
+    label: isFolded(editor.state, block.pos) ? 'Expand section' : 'Collapse section',
+  }
   const actions = [
+    ...(fold ? [fold] : []),
     { id: 'duplicate', label: 'Duplicate', shortcut: SHORTCUTS.duplicate },
     { id: 'copy', label: 'Copy as Markdown' },
     { id: 'up', label: 'Move up', shortcut: SHORTCUTS.up, disabled: !canMoveBlock(doc, block, -1) },
@@ -345,8 +372,9 @@ function handlePlace(view, block) {
   if (!(dom instanceof Element)) return null
   const edge = (isListItem(block.node) ? dom.parentElement : dom).getBoundingClientRect().left
   const line = firstLine(view, block, dom)
+  const caret = foldable(view.state, block.pos) ? FOLD_CARET_PX : 0
   return {
-    left: edge - HANDLE_GAP_PX - HANDLE_PX,
+    left: edge - HANDLE_GAP_PX - caret - HANDLE_PX,
     top: (line.top + line.bottom) / 2 - HANDLE_PX / 2,
   }
 }

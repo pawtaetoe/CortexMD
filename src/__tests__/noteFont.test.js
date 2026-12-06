@@ -6,9 +6,6 @@ import {
   fontStyleVars,
   loadFontDefaults,
   loadPageFonts,
-  pageFontsAfterMoves,
-  pageFontsListed,
-  pageFontsWithout,
   saveFontDefaults,
   savePageFonts,
 } from '../noteFont.js'
@@ -52,21 +49,6 @@ describe('note fonts', () => {
     expect(choosePageFont(pages, 'p.md', 'style', 'comic', defaults)).toBe(pages)
   })
 
-  it('follow moved pages and forget binned ones with their sub-pages', () => {
-    const pages = { 'a.md': { style: 'mono' }, 'a/b.md': { size: 'l' }, 'c.md': { size: 's' } }
-    // A page's moves list each sub-page too.
-    const moves = [
-      { from: 'a.md', to: 'x/a.md' },
-      { from: 'a/b.md', to: 'x/a/b.md' },
-    ]
-    expect(pageFontsAfterMoves(pages, moves)).toEqual({
-      'x/a.md': { style: 'mono' },
-      'x/a/b.md': { size: 'l' },
-      'c.md': { size: 's' },
-    })
-    expect(pageFontsWithout(pages, 'a.md')).toEqual({ 'c.md': { size: 's' } })
-  })
-
   it('show as CSS variables, code taking the Mono face at full size', () => {
     const vars = fontStyleVars({ style: 'serif', size: 'l' })
     expect(vars['--note-font']).toContain('serif')
@@ -77,9 +59,11 @@ describe('note fonts', () => {
     expect(mono['--note-code-size']).toBe('1em')
   })
 
-  it('keep only listed pages, unchanged when all are', () => {
-    const pages = { 'a.md': { style: 'mono' }, 'gone.md': { size: 'l' } }
-    expect(pageFontsListed(pages, new Set(['a.md']))).toEqual({ 'a.md': { style: 'mono' } })
-    expect(pageFontsListed(pages, new Set(['a.md', 'gone.md']))).toBe(pages)
+  it('drop stored per-page choices that hold nothing known', () => {
+    const storage = memoryStorage({
+      'cortexmd.pageFonts:/a': '{"p.md":{"style":"comic"},"q.md":{"size":"s"}}',
+    })
+    expect(loadPageFonts('/a', storage)).toEqual({ 'q.md': { size: 's' } })
+    expect(loadPageFonts('/b', memoryStorage({ 'cortexmd.pageFonts:/b': '[1]' }))).toEqual({})
   })
 })

@@ -5,6 +5,7 @@ import { BlockKeys } from '../editor/extensions/blockKeys.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
 import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
+import { FOLDS_CHANGED, HeadingFolds } from '../editor/extensions/headingFolds.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -49,6 +50,7 @@ import {
 
 // Pause after the last keystroke before saving.
 const SAVE_DELAY_MS = 800
+const FOLDS_DELAY_MS = 500
 const codec = new MarkdownCodec()
 
 const STATUS_TEXT = {
@@ -81,6 +83,8 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
 // - `pageRef`: receives `{ missing(), add(key) }`: the optional properties the page doesn't
 //   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
+// - `folds`: keys of the headings folded when the note opens; `onFoldsChange(keys)` after
+//   they change.
 export function NoteEditor({
   path,
   title,
@@ -98,6 +102,8 @@ export function NoteEditor({
   pageMenuOpen,
   outsideChanges,
   pageRef,
+  folds = [],
+  onFoldsChange,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -119,6 +125,7 @@ export function NoteEditor({
       ...createExtensions(),
       SlashMenu,
       BlockKeys,
+      HeadingFolds.configure({ folded: folds }),
       MathEditing,
       PagePicker.configure({
         currentPath: path,
@@ -156,6 +163,29 @@ export function NoteEditor({
       scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },
     },
   })
+
+  // Passed on after a pause, as typing in a folded heading changes its key at each keystroke;
+  // leaving the note passes on what is pending.
+  useEffect(() => {
+    if (!editor || !onFoldsChange) return undefined
+    let pending = null
+    let timer
+    const flush = () => {
+      clearTimeout(timer)
+      if (pending) onFoldsChange(pending)
+      pending = null
+    }
+    const changed = (keys) => {
+      pending = keys
+      clearTimeout(timer)
+      timer = setTimeout(flush, FOLDS_DELAY_MS)
+    }
+    editor.on(FOLDS_CHANGED, changed)
+    return () => {
+      editor.off(FOLDS_CHANGED, changed)
+      flush()
+    }
+  }, [editor, onFoldsChange])
 
   // Renamed, created or deleted pages, and new icons, update the links that show them.
   useEffect(() => {
@@ -370,7 +400,8 @@ export function NoteEditor({
         />
       )}
       <article
-        className={`mx-auto max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
+        // At least 1.5rem left of it, so a heading's handle and fold caret stay in the pane.
+        className={`mr-auto ml-[max(1.5rem,(100%_-_var(--note-width))/2)] max-w-(--note-width) px-6 pb-24 ${cover != null ? 'pt-8' : 'pt-5'}`}
       >
         <p role="status" className="sr-only">
           {coverNews}

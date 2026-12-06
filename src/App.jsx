@@ -8,6 +8,7 @@ import { PageMenu } from './components/PageMenu.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
+import { foldsWith, loadFolds, saveFolds } from './folds.js'
 import { noteToReopen, rememberNote } from './lastNote.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { fontStyleVars } from './noteFont.js'
@@ -22,7 +23,17 @@ import {
   saveRecents,
 } from './recents.js'
 import { usePageFonts } from './usePageFonts.js'
-import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
+import { useVaultState } from './useVaultState.js'
+import {
+  canMoveTo,
+  discardPage,
+  isWithin,
+  keyedAfterMoves,
+  keyedListed,
+  keyedWithout,
+  movedPath,
+  relocatePage,
+} from './pageMoves.js'
 import {
   HISTORY_COMMAND,
   MOVE_PAGE_COMMAND,
@@ -175,18 +186,26 @@ export function App({ vault, initial, onSwitched }) {
   // The notes' font and text size, by default and per page.
   const fonts = usePageFonts(root)
   const { afterMoves: fontsAfterMoves, keepOnly: keepFontsOf } = fonts
-  // In-app moves under way: their pins, fonts and recents follow them only once each is done.
+  // Each page's folded headings, this vault's.
+  const [folds, setFolds] = useVaultState(root, loadFolds, saveFolds, NO_FOLDS)
+  const foldsChanged = useCallback(
+    (keys) => setFolds((current) => foldsWith(current, openedPath, keys)),
+    [openedPath, setFolds],
+  )
+  // In-app moves under way: their pins, fonts, folds and recents follow them only once each
+  // is done.
   const movesUnderWay = useRef(0)
-  // Pages deleted or moved by another app take their pins, fonts and recents with them, so
-  // none lands on a later page at the same path.
+  // Pages deleted or moved by another app take their pins, fonts, folds and recents with
+  // them, so none lands on a later page at the same path.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
     keepFontsOf(listed)
+    setFolds((current) => keyedListed(current, listed))
     setRecents((recent) => recentsListed(recent, listed))
     setPins((pinned) =>
       pinned.every((pin) => listed.has(pin)) ? pinned : pinned.filter((pin) => listed.has(pin)),
     )
-  }, [notes, listed, keepFontsOf])
+  }, [notes, listed, keepFontsOf, setFolds])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -342,13 +361,14 @@ export function App({ vault, initial, onSwitched }) {
         setOpenError({ entry: null, message: errorMessage(error) })
       } finally {
         // In the same update as the open note's new path, so its font never falls back to
-        // the default for a moment.
+        // the default for a moment, and it reopens with its folds.
         fontsAfterMoves(moves)
+        setFolds((current) => keyedAfterMoves(current, moves))
         movesUnderWay.current -= 1
       }
       return true
     },
-    [loadNotes, notes.items, fontsAfterMoves],
+    [loadNotes, notes.items, fontsAfterMoves, setFolds],
   )
   // "Move page to…" for the open page: `{ page, anchor, returnTo }` while picking.
   const [moving, setMoving] = useState(null)
@@ -377,10 +397,12 @@ export function App({ vault, initial, onSwitched }) {
   const discard = async (page) => {
     const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
-    // Its pins, fonts and recents go too, so none lands on a page later made at the same path.
+    // Its pins, fonts, folds and recents go too, so none lands on a page later made at the
+    // same path.
     setPins((pinned) => pinned.filter((pin) => !isWithin(pin, page)))
     setRecents((recent) => recentsWithout(recent, page))
     fonts.forget(page)
+    setFolds((current) => keyedWithout(current, page))
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
       showView(() => {
@@ -756,6 +778,8 @@ export function App({ vault, initial, onSwitched }) {
                 saverRef={saverRef}
                 pageRef={pageRef}
                 outsideChanges={outsideChanges}
+                folds={folds[open.path]}
+                onFoldsChange={foldsChanged}
                 onPageMenu={(opener) => openPageMenu(open.path, opener)}
                 pageMenuOpen={Boolean(
                   pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
@@ -847,6 +871,8 @@ export function App({ vault, initial, onSwitched }) {
     </>
   )
 }
+
+const NO_FOLDS = {}
 
 const noticeButton =
   'rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-500 dark:hover:bg-amber-900'

@@ -3,10 +3,39 @@ import {
   canMoveTo,
   discardPage,
   isWithin,
+  keyedAfterMoves,
+  keyedListed,
+  keyedWithout,
   movedPath,
   parentOf,
   relocatePage,
 } from '../pageMoves.js'
+
+describe('per-page device state', () => {
+  const pages = { 'a.md': 'mono', 'a/b.md': 'large', 'c.md': 'small' }
+
+  it('follows moved pages, sub-pages included', () => {
+    // A page's moves list each sub-page too.
+    const moves = [
+      { from: 'a.md', to: 'x/a.md' },
+      { from: 'a/b.md', to: 'x/a/b.md' },
+    ]
+    expect(keyedAfterMoves(pages, moves)).toEqual({
+      'x/a.md': 'mono',
+      'x/a/b.md': 'large',
+      'c.md': 'small',
+    })
+  })
+
+  it('forgets a binned page with its sub-pages', () => {
+    expect(keyedWithout(pages, 'a.md')).toEqual({ 'c.md': 'small' })
+  })
+
+  it('keeps only listed pages, unchanged when all are', () => {
+    expect(keyedListed(pages, new Set(['c.md']))).toEqual({ 'c.md': 'small' })
+    expect(keyedListed(pages, new Set(['a.md', 'a/b.md', 'c.md']))).toBe(pages)
+  })
+})
 
 describe('page move rules', () => {
   it('knows a page’s sub-pages and parent', () => {

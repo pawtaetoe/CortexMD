@@ -597,6 +597,70 @@ body {
   font-weight: 500;
 }
 
+/* Collapsible H1–H3 sections: a caret in the gutter, between the block handle and the
+   heading, shown on hover, with the text caret in the heading, when focused or folded.
+   Folding is instant; only the caret turns. */
+.note-content :is(h1, h2, h3) {
+  position: relative;
+}
+
+.note-content .fold-caret-slot {
+  position: absolute;
+  top: 0;
+  left: -1.5rem;
+  display: flex;
+  align-items: center;
+  height: 1lh;
+}
+
+.note-content .fold-caret {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.5rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--color-stone-500);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.note-content :is(h1, h2, h3):hover .fold-caret,
+.note-content .has-text-caret .fold-caret,
+.note-content [data-folded] .fold-caret,
+.note-content .fold-caret:focus-visible {
+  opacity: 1;
+}
+
+.note-content .fold-caret:hover {
+  background: var(--color-stone-100);
+}
+
+.note-content .fold-caret:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+}
+
+.note-content .fold-caret::before {
+  content: '▸';
+  transform: rotate(90deg);
+  transition: transform 160ms ease-out;
+}
+
+.note-content [data-folded] .fold-caret::before {
+  transform: none;
+}
+
+/* Over any block's own display, e.g. a toggle's flex. */
+.note-content .is-folded-away {
+  display: none !important;
+}
+
 /* An empty text block holds only ProseMirror's placeholder line break. */
 .note-content summary:has(> .ProseMirror-trailingBreak:only-child)::before {
   content: 'Toggle';
@@ -1037,13 +1101,22 @@ body {
     background: var(--color-stone-800);
   }
 
+  .note-content .fold-caret {
+    color: var(--color-stone-400);
+  }
+
+  .note-content .fold-caret:hover {
+    background: var(--color-stone-800);
+  }
+
   .note-content summary:has(> .ProseMirror-trailingBreak:only-child)::before {
     color: var(--color-stone-500);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .note-content div[data-type='details'] > button::before {
+  .note-content div[data-type='details'] > button::before,
+  .note-content .fold-caret::before {
     transition: none;
   }
 }

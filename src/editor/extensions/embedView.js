@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import { embedKind, embedName, formatSize } from '../embeds.js'
+import { openImageViewer } from '../imageViewer.js'
 import { renderFirstPage } from '../pdfPreview.js'
 
 // Widest preview, in CSS pixels: the note column.
@@ -64,7 +65,12 @@ class EmbedNodeView {
     // Fades in once decoded; a file that is not a readable image becomes a card.
     image.addEventListener('load', () => image.classList.add('is-loaded'), { once: true })
     image.addEventListener('error', () => this.show(this.card(info, 'Couldn’t show this image.')))
-    this.show(image)
+    // A click shows it full screen.
+    const name = embedName(this.node.attrs)
+    const view = element('button', { type: 'button', class: 'embed-image' }, [image])
+    view.setAttribute('aria-label', `View ${name} full screen`)
+    view.addEventListener('click', () => openImageViewer(info.url, name))
+    this.show(view)
   }
 
   showPdf(info) {

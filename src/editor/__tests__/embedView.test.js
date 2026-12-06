@@ -60,6 +60,34 @@ describe('EmbedView', () => {
     expect(image.getAttribute('alt')).toBe('Diagram.png')
   })
 
+  it('shows an image full screen on click, and closes on the next click', async () => {
+    // jsdom has dialogs but no modal ones.
+    HTMLDialogElement.prototype.showModal ??= function () {
+      this.open = true
+    }
+    HTMLDialogElement.prototype.close ??= function () {
+      this.open = false
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] })
+    open('![[0123456789ab.png|Diagram.png]]\n')
+    await vi.waitFor(() => expect(embed().querySelector('.embed-image')).not.toBeNull())
+    const button = embed().querySelector('.embed-image')
+    expect(button.getAttribute('aria-label')).toBe('View Diagram.png full screen')
+
+    button.click()
+    const viewer = document.querySelector('dialog.image-viewer')
+    expect(viewer.open).toBe(true)
+    expect(viewer.querySelector('img').getAttribute('src')).toBe(INFO.url)
+    vi.advanceTimersToNextFrame()
+    expect(viewer.classList.contains('is-shown')).toBe(true)
+
+    viewer.click()
+    expect(viewer.classList.contains('is-shown')).toBe(false)
+    vi.advanceTimersByTime(200)
+    expect(document.querySelector('dialog.image-viewer')).toBeNull()
+    vi.useRealTimers()
+  })
+
   it('turns an image that fails to load into a card', async () => {
     open('![[0123456789ab.png]]\n')
     await vi.waitFor(() => expect(embed().querySelector('img')).not.toBeNull())

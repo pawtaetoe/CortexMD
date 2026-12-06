@@ -387,12 +387,7 @@ function TreeNode({
       </div>
       {hasChildren && (
         // Grows and shrinks to its content; `inert` keeps hidden rows out of the tab order.
-        <div
-          inert={!open}
-          className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${
-            open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
-          }`}
-        >
+        <div inert={!open} className={`grid ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
           <div className="min-h-0 overflow-hidden">
             <TreeLevel
               nodes={node.children}

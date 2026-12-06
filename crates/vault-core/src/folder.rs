@@ -44,13 +44,11 @@ pub fn inspect_folder(path: &Path) -> Result<FolderKind> {
     let mut seen = 0;
     let mut count = 0;
     let mut pending = vec![root.clone()];
+    // Past the cap counting stops, but every folder is still checked for a vault.
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             seen += 1;
-            if seen > MAX_ENTRIES {
-                return Ok(FolderKind::Notes { count, more: true });
-            }
             let path = entry.path();
             let file_type = entry.file_type()?;
             // Hidden folders and links are not notes, as in the indexer.
@@ -62,7 +60,7 @@ pub fn inspect_folder(path: &Path) -> Result<FolderKind> {
                     return Err(VaultError::HoldsVault(folder_name(&path)));
                 }
                 pending.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "md") {
+            } else if seen <= MAX_ENTRIES && path.extension().is_some_and(|ext| ext == "md") {
                 count += 1;
             }
         }
@@ -70,13 +68,21 @@ pub fn inspect_folder(path: &Path) -> Result<FolderKind> {
     Ok(if seen == 0 {
         FolderKind::Empty
     } else {
-        FolderKind::Notes { count, more: false }
+        FolderKind::Notes {
+            count,
+            more: seen > MAX_ENTRIES,
+        }
     })
 }
 
 // Whether `dir` is a vault root.
 pub fn is_vault(dir: &Path) -> bool {
     dir.join(CORTEX_DIR).is_dir()
+}
+
+// Removes the data folder of a vault that never finished opening.
+pub fn remove_vault_data(dir: &Path) -> io::Result<()> {
+    fs::remove_dir_all(dir.join(CORTEX_DIR))
 }
 
 // The folder's own name, or its whole path for a drive root.
@@ -127,6 +133,18 @@ mod tests {
         }
         let kind = inspect_folder(dir.path()).unwrap();
         assert!(matches!(kind, FolderKind::Notes { more: true, count } if count == MAX_ENTRIES));
+    }
+
+    #[test]
+    fn a_vault_past_the_count_is_still_found() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("code")).unwrap();
+        for index in 0..=MAX_ENTRIES {
+            fs::write(dir.path().join(format!("code/{index}.js")), "").unwrap();
+        }
+        vault_in(&dir.path().join("deep/Notes"));
+        let error = inspect_folder(dir.path()).unwrap_err();
+        assert!(matches!(error, VaultError::HoldsVault(name) if name == "Notes"));
     }
 
     #[test]

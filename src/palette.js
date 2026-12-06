@@ -46,6 +46,15 @@ export const MOVE_PAGE_COMMAND = {
   action: { kind: 'move' },
 }
 
+// Opens another folder as the vault.
+export const OPEN_VAULT_COMMAND = {
+  id: 'vault',
+  title: 'Open vault folder…',
+  hint: 'Switch to another folder of notes',
+  keywords: ['vault', 'folder', 'switch', 'open', 'workspace', 'directory'],
+  action: { kind: 'vault' },
+}
+
 // Commands matching every word of `query` by title or keyword prefix.
 export function filterCommands(query, commands) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

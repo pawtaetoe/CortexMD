@@ -117,6 +117,23 @@ function importHeaders(target) {
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
+// The open vault: `{ root, name, unavailable }`, `root` its folder as shown, and
+// `unavailable` `{ name, reason }` when the chosen folder couldn't open at launch and the
+// default opened instead.
+export const vaultInfo = () => invoke('vault_info')
+
+// Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
+// `{ status, ... }`: 'refused' with `message`, 'current' or 'ready' with `name`, or
+// 'confirm' with `name`, `notes` (Markdown files found) and `more` (there are more).
+export const chooseVaultFolder = () => invoke('choose_vault_folder')
+
+// Opens the folder `chooseVaultFolder` kept, in place of the open vault; resolves to the
+// new vault as `vaultInfo` gives it.
+export const openChosenVault = () => invoke('open_chosen_vault')
+
+// Tries again to open the chosen folder that couldn't open at launch.
+export const reopenSavedVault = () => invoke('reopen_saved_vault')
+
 // Message for a rejected command, falling back for unexpected failures.
 export function errorMessage(error) {
   return error?.message ?? 'Something went wrong. Try again.'

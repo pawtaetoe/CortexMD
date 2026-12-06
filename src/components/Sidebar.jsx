@@ -11,7 +11,12 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `onMove(page, parent)`: a page dragged inside `parent`, or to the top level (null).
 // - `onPageMenu(path, button)`: opens a page's ⋯ menu; `menuPath` is the page whose is open.
 // - `onBin(button)`: opens the Bin.
+// - `vault`: `{ name, root }` of the open vault, null until known; `onVault(button)` opens
+//   its panel, which shows while `vaultOpen`.
 export function Sidebar({
+  vault,
+  vaultOpen,
+  onVault,
   notes,
   activePath,
   onOpen,
@@ -33,7 +38,21 @@ export function Sidebar({
       className="flex min-h-0 flex-col gap-3 border-r border-stone-200/80 px-3 py-4 dark:border-stone-800"
     >
       <div className="flex items-center justify-between gap-2 pl-2">
-        <p className="text-sm font-semibold tracking-tight">CortexMD</p>
+        <button
+          type="button"
+          data-vault-button
+          aria-haspopup="dialog"
+          aria-expanded={Boolean(vaultOpen)}
+          aria-label={vault ? `Vault ${vault.name}. Open another folder` : 'Vault folder'}
+          title={vault?.root}
+          onClick={(event) => onVault(event.currentTarget)}
+          className="-ml-2 flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold tracking-tight transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
+        >
+          <span className="truncate">{vault?.name ?? 'CortexMD'}</span>
+          <span aria-hidden="true" className="text-[0.6rem] text-stone-400">
+            ▾
+          </span>
+        </button>
         <button
           type="button"
           onClick={() => onCreate()}

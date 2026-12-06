@@ -9,7 +9,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
-use vault_core::{FolderKind, Vault, VaultError, folder_name, inspect_folder};
+use vault_core::{
+    FolderKind, Vault, VaultError, folder_name, inspect_folder, is_vault, remove_vault_data,
+};
 
 use crate::commands::{CommandError, CommandResult};
 use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, vault_place};
@@ -160,7 +162,12 @@ pub async fn choose_vault_folder(
     let checked = blocking(move || check_folder(&picked, &home, &current)).await;
     let (root, kind) = match checked {
         Ok(Checked::Current) => {
-            let name = folder_name(&open_root(&state).await?);
+            let root = open_root(&state).await?;
+            // Picked after a launch fallback, the open folder becomes the choice.
+            if lock(&state.unavailable).take().is_some() {
+                remember(&app, &root);
+            }
+            let name = folder_name(&root);
             return Ok(Some(FolderChoice::Current { name }));
         }
         Ok(Checked::Fits(root, kind)) => (root, kind),
@@ -220,23 +227,36 @@ fn data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
         .map_err(|error| CommandError::new("INTERNAL", error.to_string()))
 }
 
-// A vault that wouldn't open, in words for the user.
-fn cannot_open(root: &Path, error: VaultError) -> CommandError {
-    let read_only = matches!(
-        &error,
-        VaultError::Io(io) if matches!(
-            io.kind(),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-        )
-    );
-    if read_only {
-        let name = folder_name(root);
-        CommandError::new(
+// Opens the vault at `root`, which was `kind` when checked. A vault this made but couldn't
+// finish is removed again, so the folder is as it was.
+fn open_checked(root: &Path, kind: &FolderKind) -> CommandResult<Vault> {
+    let fresh = *kind != FolderKind::Vault;
+    Vault::open(root).map_err(|error| {
+        // Its data folder was made, so the failure was reading the notes, not writing.
+        let made = fresh && is_vault(root);
+        if made && let Err(left) = remove_vault_data(root) {
+            eprintln!("Couldn't remove the unfinished vault data: {left}");
+        }
+        cannot_open(root, error, made)
+    })
+}
+
+// A vault that wouldn't open, in words for the user; `wrote` if writing in it worked.
+fn cannot_open(root: &Path, error: VaultError, wrote: bool) -> CommandError {
+    let name = folder_name(root);
+    let VaultError::Io(io) = &error else {
+        return error.into();
+    };
+    match io.kind() {
+        io::ErrorKind::PermissionDenied if wrote => CommandError::new(
+            "NOT_READABLE",
+            format!("CortexMD can't read some files in “{name}”. Check their permissions."),
+        ),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => CommandError::new(
             "NOT_WRITABLE",
             format!("CortexMD can't write to “{name}”. Choose a folder you can write to."),
-        )
-    } else {
-        error.into()
+        ),
+        _ => error.into(),
     }
 }
 
@@ -251,9 +271,7 @@ async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandR
     let home = home(app)?;
     let opened = blocking(move || match check_folder(&root, &home, &current)? {
         Checked::Current => Ok(None),
-        Checked::Fits(root, _) => Vault::open(&root)
-            .map(Some)
-            .map_err(|error| cannot_open(&root, error)),
+        Checked::Fits(root, kind) => open_checked(&root, &kind).map(Some),
     })
     .await?;
     let Some(vault) = opened else {

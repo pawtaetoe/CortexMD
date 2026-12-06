@@ -5,12 +5,14 @@ import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
+import { VaultPanel } from './components/VaultPanel.jsx'
 import { noteToReopen, rememberNote } from './lastNote.js'
 import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
   MOVE_PAGE_COMMAND,
   NEW_PAGE_COMMAND,
+  OPEN_VAULT_COMMAND,
   PALETTE_SHORTCUT,
   isPaletteShortcut,
 } from './palette.js'
@@ -24,9 +26,17 @@ import {
   movePage,
   onVaultChanged,
   readNote,
+  reopenSavedVault,
   revealPage,
 } from './vault.js'
+import { switchVault } from './vaultSwitch.js'
 import { noteSource, showView } from './viewTransition.js'
+
+// Saves what the note's saver holds, waiting out a save queued behind one running.
+async function saveAll(saver) {
+  do await saver.flush()
+  while (saver.running)
+}
 
 // Focuses `opener` once a page action's changes show, or the sidebar's first button if it
 // went away.
@@ -38,9 +48,19 @@ function refocusFrom(opener) {
 }
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
-export function App() {
-  const [notes, setNotes] = useState({ status: 'loading', items: [] })
-  const [open, setOpen] = useState(null)
+// - `vault`: the open vault as vault.js `vaultInfo` gives it; null until it is known.
+// - `initial`: after a switch, `{ items, last }` the new vault shows at once (see
+//   `switchVault`); null at launch.
+// - `onSwitched(result)`: another vault is open, with `switchVault`'s result.
+export function App({ vault, initial, onSwitched }) {
+  const [notes, setNotes] = useState(() =>
+    initial?.items ? { status: 'ready', items: initial.items } : { status: 'loading', items: [] },
+  )
+  const [open, setOpen] = useState(() =>
+    initial?.last
+      ? { path: initial.last.entry.path, title: initial.last.entry.title, note: initial.last.note }
+      : null,
+  )
   const [openError, setOpenError] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
 
@@ -56,11 +76,12 @@ export function App() {
     }
   }, [])
 
+  // A switched-in vault usually arrives with its list.
   useEffect(() => {
-    loadNotes()
-  }, [loadNotes])
+    if (!initial?.items) loadNotes()
+  }, [initial, loadNotes])
 
-  const openPath = useRef(null)
+  const openPath = useRef(initial?.last?.entry.path ?? null)
   // `focus` ('title' | 'rename' | 'body') puts the cursor in the note once it shows, 'rename'
   // selecting the title; `withHistory`
   // opens its history panel too.
@@ -83,26 +104,32 @@ export function App() {
     }
   }, [])
 
-  // The next launch reopens the note open now; nothing is open yet before the launch reopen.
-  const launched = useRef(false)
+  // The vault reopens the note open now when it next opens; nothing is open yet before the
+  // launch reopen.
+  const launched = useRef(Boolean(initial))
   const openedPath = open?.path ?? null
+  const root = vault?.root
   useEffect(() => {
-    if (openedPath || launched.current) rememberNote(openedPath)
-  }, [openedPath])
+    if (root && (openedPath || launched.current)) rememberNote(openedPath, root)
+  }, [openedPath, root])
 
-  // On launch, once the list is in, the last note opens; a note opened first wins.
+  // On launch, once the list and the vault are known, the last note opens; a note opened
+  // first wins.
   useEffect(() => {
-    if (launched.current || notes.status !== 'ready') return
+    if (launched.current || notes.status !== 'ready' || !root) return
     launched.current = true
-    const last = noteToReopen(notes.items)
+    const last = noteToReopen(notes.items, root)
     if (last && openPath.current === null) openNote(last)
-  }, [notes, openNote])
+  }, [notes, openNote, root])
 
   // Ctrl/⌘+K opens the palette from anywhere; inside it, the same keys close it.
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // While another vault opens, this one takes no new work.
+  const [switching, setSwitching] = useState(false)
+  const switchingNow = useRef(false)
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (isPaletteShortcut(event)) {
+      if (isPaletteShortcut(event) && !switchingNow.current) {
         event.preventDefault()
         setPaletteOpen(true)
       }
@@ -120,7 +147,11 @@ export function App() {
     [notes.items],
   )
   const commands = useMemo(
-    () => [...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []), NEW_PAGE_COMMAND],
+    () => [
+      ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
+      NEW_PAGE_COMMAND,
+      OPEN_VAULT_COMMAND,
+    ],
     [noteIsOpen],
   )
 
@@ -145,6 +176,11 @@ export function App() {
       return openPath.current === path && handle?.path() === path ? handle.saver : null
     }
     const changed = async (paths) => {
+      // The paths may be the next vault's; if this vault stays, they are caught up after.
+      if (switchingNow.current) {
+        missedChanges.current.push(...paths)
+        return
+      }
       loadNotes()
       const current = openPath.current
       if (!current || !paths.includes(current)) return
@@ -163,10 +199,14 @@ export function App() {
       }
     }
     const listening = onVaultChanged(changed)
+    catchUp.current = changed
     return () => {
       listening.then((stop) => stop())
     }
   }, [loadNotes])
+  // Changes heard while another vault was opening, and the handler to catch up on them.
+  const missedChanges = useRef([])
+  const catchUp = useRef(null)
   // Read out after a page action, as the row it started from changes or leaves.
   const [news, setNews] = useState('')
   // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.
@@ -279,8 +319,55 @@ export function App() {
     const current = openPath.current
     const saver = saverRef.current?.saver
     if (!current || !saver || !isWithin(current, page)) return
-    do await saver.flush()
-    while (saver.running)
+    await saveAll(saver)
+  }
+
+  // The vault panel, from the vault button or the palette: `{ anchor, opener, picks }`,
+  // `picks` counting requests to open the picker straight away (0: none).
+  const [vaultView, setVaultView] = useState(null)
+  const showVaultPanel = useCallback((opener, picking = false) => {
+    const { left, top, bottom } = opener.getBoundingClientRect()
+    setVaultView((current) => {
+      if (current && !picking) return null
+      const picks = picking ? (current?.picks ?? 0) + 1 : 0
+      return { opener, picks, anchor: { left, top, bottom } }
+    })
+  }, [])
+  const closeVaultPanel = useCallback(() => {
+    vaultView?.opener.focus()
+    setVaultView(null)
+  }, [vaultView])
+  // Switches to the vault `openNext` opens (vault.js `openChosenVault` or
+  // `reopenSavedVault`), once the open note's edits are saved; rejects, staying here, if
+  // they or the vault can't.
+  const openVault = async (openNext) => {
+    switchingNow.current = true
+    setSwitching(true)
+    setPaletteOpen(false)
+    setPageMenu(null)
+    setBinView(null)
+    setMoving(null)
+    const flushOpen = async () => {
+      const saver = saverRef.current?.saver
+      if (!saver) return
+      await saveAll(saver)
+      if (saver.hasUnsaved) {
+        throw new Error(
+          `Couldn’t save “${open?.title ?? 'the open page'}”, so this vault stays open. Your edits are still here.`,
+        )
+      }
+    }
+    try {
+      const steps = { flushOpen, open: openNext, listNotes, readNote, noteToReopen }
+      onSwitched(await switchVault(steps))
+    } catch (error) {
+      switchingNow.current = false
+      setSwitching(false)
+      const missed = missedChanges.current
+      missedChanges.current = []
+      if (missed.length) catchUp.current?.(missed)
+      throw error
+    }
   }
   const runPageAction = async (id) => {
     const { path, opener, anchor } = pageMenu
@@ -355,8 +442,27 @@ export function App() {
     [loadNotes, openNote],
   )
 
+  // A switched-in vault shows with one fade of the whole window; notes opened after fade
+  // as usual. Focus starts on the vault button, where the switch began.
+  const [entering, setEntering] = useState(Boolean(initial))
+  useEffect(() => {
+    if (initial) document.querySelector('[data-vault-button]')?.focus()
+  }, [initial])
+  // The chosen vault couldn't open at launch: `{ message }` once Try again failed too.
+  const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
+  const [noticeFor, setNoticeFor] = useState(vault)
+  if (vault !== noticeFor) {
+    setNoticeFor(vault)
+    setNotice(vault?.unavailable ? {} : null)
+  }
+
   // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
   const runPaletteAction = async (action, returnTo) => {
+    if (action.kind === 'vault') {
+      const button = document.querySelector('[data-vault-button]')
+      if (button) showVaultPanel(button, true)
+      return
+    }
     if (action.kind === 'history') {
       // The panel returns focus to whatever was focused when it opened.
       returnTo?.focus?.()
@@ -382,116 +488,187 @@ export function App() {
   }
 
   return (
-    <div className="grid h-full grid-cols-[16rem_minmax(0,1fr)] bg-stone-50 text-stone-800 dark:bg-stone-900 dark:text-stone-200">
-      <Sidebar
-        notes={notes}
-        activePath={open?.path ?? null}
-        onOpen={openNote}
-        onCreate={createAndOpen}
-        onMove={movePageTo}
-        onRetry={loadNotes}
-        onPageMenu={openPageMenu}
-        menuPath={pageMenu?.opener.closest('nav') ? pageMenu.path : null}
-        onBin={(opener) => {
-          const { left, top, bottom } = opener.getBoundingClientRect()
-          setBinView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
-        }}
-      />
-      <p role="status" className="sr-only">
-        {news}
-      </p>
-      {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
-      <main className="min-w-0 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950">
-        {openError && (
-          <div
-            role="alert"
-            className="mx-auto mt-6 flex max-w-[45rem] items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
-          >
-            <span aria-hidden="true">⚠</span>
-            <span className="min-w-0 flex-1">{openError.message}</span>
-            {openError.entry && (
-              <button
-                type="button"
-                className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
-                onClick={() => openNote(openError.entry)}
-              >
-                Retry
-              </button>
-            )}
-          </div>
-        )}
-        {open ? (
-          <div key={open.path} className="view-enter note-view">
-            <NoteEditor
-              path={open.path}
-              title={open.title}
-              initialNote={open.note}
-              focus={open.focus}
-              historyOpen={historyOpen}
-              onHistoryOpenChange={setHistoryOpen}
-              onOpen={openNote}
-              onTitleSaved={loadNotes}
-              onNoteCreated={loadNotes}
-              titles={titles}
-              icons={icons}
-              saverRef={saverRef}
-              outsideChanges={outsideChanges}
-              onPageMenu={(opener) => openPageMenu(open.path, opener)}
-              pageMenuOpen={Boolean(
-                pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
-              )}
-            />
-          </div>
-        ) : (
-          <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-            <p className="text-lg font-medium">Pick a note to start writing</p>
-            <p className="text-sm text-stone-500 dark:text-stone-400">
-              Choose one from the sidebar, use New page to start one, or press{' '}
-              <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
-                {PALETTE_SHORTCUT}
-              </kbd>{' '}
-              to search.
-            </p>
-          </div>
-        )}
-      </main>
-      {paletteOpen && (
-        <CommandPalette
-          commands={commands}
-          onRun={runPaletteAction}
-          onClose={() => setPaletteOpen(false)}
-        />
-      )}
-      {pageMenu && (
-        <PageMenu
-          path={pageMenu.path}
-          anchor={pageMenu.anchor}
-          opener={pageMenu.opener}
-          onRun={runPageAction}
-          onClose={closePageMenu}
-        />
-      )}
-      {binView && (
-        <BinPanel
-          anchor={binView.anchor}
-          opener={binView.opener}
-          onRestored={restored}
-          onClose={closeBin}
-        />
-      )}
-      {moving && (
-        <NotePicker
-          anchor={moving.anchor}
-          exclude={moving.page}
-          allows={(path) => canMoveTo(moving.page, path)}
-          topLevel={canMoveTo(moving.page, null)}
-          onPick={(target) => {
-            closeMoving()
-            movePageTo(moving.page, target.path)
+    <>
+      <div
+        // Dims a moment while another vault opens, and takes no clicks or keys meanwhile.
+        inert={switching}
+        aria-busy={switching}
+        onAnimationEnd={(event) => event.target === event.currentTarget && setEntering(false)}
+        className={`grid h-full grid-cols-[16rem_minmax(0,1fr)] bg-stone-50 text-stone-800 transition-opacity duration-[120ms] dark:bg-stone-900 dark:text-stone-200 ${
+          switching ? 'opacity-70' : ''
+        } ${entering ? 'vault-enter' : ''}`}
+      >
+        <Sidebar
+          vault={vault}
+          vaultOpen={Boolean(vaultView)}
+          onVault={(opener) => showVaultPanel(opener)}
+          notes={notes}
+          activePath={open?.path ?? null}
+          onOpen={openNote}
+          onCreate={createAndOpen}
+          onMove={movePageTo}
+          onRetry={loadNotes}
+          onPageMenu={openPageMenu}
+          menuPath={pageMenu?.opener.closest('nav') ? pageMenu.path : null}
+          onBin={(opener) => {
+            const { left, top, bottom } = opener.getBoundingClientRect()
+            setBinView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
           }}
-          onClose={closeMoving}
+        />
+        <p role="status" className="sr-only">
+          {news}
+        </p>
+        {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
+        <main className="min-w-0 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950">
+          {notice && vault?.unavailable && (
+            <div
+              role="status"
+              className="mx-auto mt-6 flex max-w-[45rem] flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+            >
+              <span className="min-w-0 flex-1 basis-64">
+                Couldn’t open “{vault.unavailable.name}” ({vault.unavailable.reason}), so CortexMD
+                opened “{vault.name}”. Your notes there are untouched.
+                {notice.message && <span className="mt-1 block">{notice.message}</span>}
+              </span>
+              <span className="flex gap-1">
+                <button
+                  type="button"
+                  className={noticeButton}
+                  onClick={(event) => {
+                    const button = event.currentTarget
+                    openVault(reopenSavedVault).catch((error) => {
+                      setNotice({ message: errorMessage(error) })
+                      // The window took no focus while opening; it comes back once it does.
+                      requestAnimationFrame(() => button.isConnected && button.focus())
+                    })
+                  }}
+                >
+                  Try again
+                </button>
+                <button
+                  type="button"
+                  className={noticeButton}
+                  onClick={() => {
+                    const button = document.querySelector('[data-vault-button]')
+                    if (button) showVaultPanel(button, true)
+                  }}
+                >
+                  Choose folder…
+                </button>
+                <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
+                  Dismiss
+                </button>
+              </span>
+            </div>
+          )}
+          {openError && (
+            <div
+              role="alert"
+              className="mx-auto mt-6 flex max-w-[45rem] items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
+            >
+              <span aria-hidden="true">⚠</span>
+              <span className="min-w-0 flex-1">{openError.message}</span>
+              {openError.entry && (
+                <button
+                  type="button"
+                  className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
+                  onClick={() => openNote(openError.entry)}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {open ? (
+            <div key={open.path} className="view-enter note-view">
+              <NoteEditor
+                path={open.path}
+                title={open.title}
+                initialNote={open.note}
+                focus={open.focus}
+                historyOpen={historyOpen}
+                onHistoryOpenChange={setHistoryOpen}
+                onOpen={openNote}
+                onTitleSaved={loadNotes}
+                onNoteCreated={loadNotes}
+                titles={titles}
+                icons={icons}
+                saverRef={saverRef}
+                outsideChanges={outsideChanges}
+                onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                pageMenuOpen={Boolean(
+                  pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+                )}
+              />
+            </div>
+          ) : (
+            <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+              <p className="text-lg font-medium">Pick a note to start writing</p>
+              <p className="text-sm text-stone-500 dark:text-stone-400">
+                Choose one from the sidebar, use New page to start one, or press{' '}
+                <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
+                  {PALETTE_SHORTCUT}
+                </kbd>{' '}
+                to search.
+              </p>
+            </div>
+          )}
+        </main>
+        {paletteOpen && (
+          <CommandPalette
+            commands={commands}
+            onRun={runPaletteAction}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
+        {pageMenu && (
+          <PageMenu
+            path={pageMenu.path}
+            anchor={pageMenu.anchor}
+            opener={pageMenu.opener}
+            onRun={runPageAction}
+            onClose={closePageMenu}
+          />
+        )}
+        {binView && (
+          <BinPanel
+            anchor={binView.anchor}
+            opener={binView.opener}
+            onRestored={restored}
+            onClose={closeBin}
+          />
+        )}
+        {moving && (
+          <NotePicker
+            anchor={moving.anchor}
+            exclude={moving.page}
+            allows={(path) => canMoveTo(moving.page, path)}
+            topLevel={canMoveTo(moving.page, null)}
+            onPick={(target) => {
+              closeMoving()
+              movePageTo(moving.page, target.path)
+            }}
+            onClose={closeMoving}
+          />
+        )}
+      </div>
+      {/* Outside the window part that goes inert, so it can say a vault is opening. */}
+      {vaultView && (
+        <VaultPanel
+          // Each request to pick starts over with the picker.
+          key={vaultView.picks}
+          vault={vault}
+          anchor={vaultView.anchor}
+          opener={vaultView.opener}
+          picking={vaultView.picks > 0}
+          onOpen={openVault}
+          onCurrent={() => setNotice(null)}
+          onClose={closeVaultPanel}
         />
       )}
-    </div>
+    </>
   )
 }
+
+const noticeButton =
+  'rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-500 dark:hover:bg-amber-900'

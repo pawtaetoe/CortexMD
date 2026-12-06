@@ -1,20 +1,29 @@
-const KEY = 'cortexmd.lastNote'
+// Before vaults could be switched, one key held the last note.
+const OLD_KEY = 'cortexmd.lastNote'
+const keyFor = (root) => `${OLD_KEY}:${root}`
 
-// Remembers the open note (null when none) for the next launch.
-export function rememberNote(path, storage = window.localStorage) {
+// Remembers the open note (null when none) for the next time the vault at `root` opens.
+export function rememberNote(path, root, storage = window.localStorage) {
   try {
-    if (path) storage.setItem(KEY, path)
-    else storage.removeItem(KEY)
+    if (path) storage.setItem(keyFor(root), path)
+    else storage.removeItem(keyFor(root))
+    storage.removeItem(OLD_KEY)
   } catch {
-    // Storage full or blocked: the next launch just starts without a note.
+    // Storage full or blocked: the vault just opens without a note.
   }
 }
 
-// The note open when the app last closed, if it is still in `items`.
-export function noteToReopen(items, storage = window.localStorage) {
+// The note open when the vault at `root` was last left, if it is still in `items`. The
+// first vault to ask takes the old key's note: before switching there was only one.
+export function noteToReopen(items, root, storage = window.localStorage) {
   let path
   try {
-    path = storage.getItem(KEY)
+    path = storage.getItem(keyFor(root))
+    const legacy = storage.getItem(OLD_KEY)
+    if (legacy !== null) {
+      storage.removeItem(OLD_KEY)
+      path ??= legacy
+    }
   } catch {
     return null
   }

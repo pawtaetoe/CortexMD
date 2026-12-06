@@ -35,6 +35,15 @@ body {
   animation: view-enter 160ms ease-out;
 }
 
+/* Another vault shows with one fade of the whole window, not one per part of it. */
+.vault-enter {
+  animation: view-enter 160ms ease-out;
+}
+
+.vault-enter .view-enter {
+  animation: none;
+}
+
 /* Menus grow from where they were opened; the positioned layer sets --menu-origin. */
 @keyframes menu-enter {
   from {

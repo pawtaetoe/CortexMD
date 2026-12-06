@@ -212,6 +212,28 @@ describe('CalendarView month', () => {
     expect(dialog.isConnected).toBe(true)
   })
 
+  it('makes the new-event dialog modal: Tab stays inside, Escape closes to the day', async () => {
+    await render()
+    click(cell('2026-12-10'))
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    const inside = dialog.querySelector('[aria-haspopup="dialog"]')
+    const names = inside
+      .getAttribute('aria-labelledby')
+      .split(' ')
+      .map((id) => document.getElementById(id).textContent)
+    expect(names).toEqual(['Inside', 'Top level'])
+    const titleInput = dialog.querySelector('input')
+    expect(document.activeElement).toBe(titleInput)
+    key(titleInput, 'Tab', { shiftKey: true })
+    expect(document.activeElement).toBe(button('Create'))
+    key(button('Create'), 'Tab')
+    expect(document.activeElement).toBe(titleInput)
+    key(titleInput, 'Escape')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(cell('2026-12-10'))
+  })
+
   it('moves a dragged event to the day it is dropped on', async () => {
     await render()
     drag('dragstart', chip('review.md').parentElement)

@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { formatDay } from '../calendarDates.js'
 import { errorMessage } from '../vault.js'
 import { NotePicker } from './NotePicker.jsx'
+import { trapTab } from './trapTab.js'
 import { usePopover } from './usePopover.js'
 
-// Makes an event page on `date` (docs/03 §4, Calendar): its title, an optional start and end
-// time (`time` fills the start, from a clicked hour), and where it goes, the top level unless
-// a page is picked.
-// - `anchor`, `opener`: as for other panels; `onClose()` closes it without a page.
+// Makes an event page on `date` (docs/03 §4, Calendar), as a modal dialog: its title, an
+// optional start and end time (`time` fills the start, from a clicked hour), and where it
+// goes, the top level unless a page is picked. Tab stays inside it.
+// - `anchor`, `opener`: as for other panels; `onClose()` closes it without a page, and the
+//   caller returns focus to `opener`.
 // - `onCreate({ title, time, endTime, parent })`: resolves once the page is made; a
 //   rejection keeps the dialog open with the reason.
 export function NewEventDialog({ anchor, opener, date, time = '', locale, onCreate, onClose }) {
   const panel = useRef(null)
   const insideButton = useRef(null)
+  const insideId = useId()
+  const placeId = useId()
   const [title, setTitle] = useState('')
   const [start, setStart] = useState(time)
   const [end, setEnd] = useState('')
@@ -52,11 +56,15 @@ export function NewEventDialog({ anchor, opener, date, time = '', locale, onCrea
     <form
       ref={panel}
       role="dialog"
+      aria-modal="true"
       aria-label={`New event on ${day}`}
       tabIndex={-1}
       onSubmit={submit}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.defaultPrevented || pending) return
+        // The page picker inside handles its own keys first.
+        if (event.defaultPrevented) return
+        if (event.key === 'Tab') trapTab(event, panel.current)
+        if (event.key !== 'Escape' || pending) return
         event.preventDefault()
         onClose()
       }}
@@ -104,13 +112,13 @@ export function NewEventDialog({ anchor, opener, date, time = '', locale, onCrea
         </label>
       </fieldset>
       <div className="flex items-center justify-between gap-2">
-        <span id="new-event-inside" className="text-stone-600 dark:text-stone-300">
+        <span id={insideId} className="text-stone-600 dark:text-stone-300">
           Inside
         </span>
         <button
           ref={insideButton}
           type="button"
-          aria-labelledby="new-event-inside new-event-place"
+          aria-labelledby={`${insideId} ${placeId}`}
           aria-haspopup="dialog"
           aria-expanded={Boolean(picking)}
           onClick={(event) => {
@@ -119,7 +127,7 @@ export function NewEventDialog({ anchor, opener, date, time = '', locale, onCrea
           }}
           className="min-w-0 truncate rounded-md border border-stone-200 px-2 py-1 transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:border-stone-700 dark:hover:bg-stone-800"
         >
-          <span id="new-event-place">{parent?.title ?? 'Top level'}</span>
+          <span id={placeId}>{parent?.title ?? 'Top level'}</span>
         </button>
       </div>
       {error && (

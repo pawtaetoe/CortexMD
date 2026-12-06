@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { movedPath } from '../pageMoves.js'
 import { refocus } from '../refocus.js'
 import { linkedFrom } from '../vault.js'
@@ -55,7 +56,8 @@ export function LinkedFrom({ path, titles, onOpen, onLeave }) {
           })
         }
         lastLoaded = { path, links }
-        setLoaded(lastLoaded)
+        // Drawn now, so the hand-on frame never runs before the list changes.
+        flushSync(() => setLoaded(lastLoaded))
       },
       // A quiet extra: a failed load keeps the last list, and the next vault change retries.
       () => {},

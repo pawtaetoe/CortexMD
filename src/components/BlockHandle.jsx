@@ -16,6 +16,7 @@ import {
   turnIntoItems,
 } from '../editor/blockCommands.js'
 import { BlockSelection } from '../editor/blockSelection.js'
+import { BlockIcon } from '../editor/BlockIcon.jsx'
 import { OPEN_BLOCK_MENU } from '../editor/extensions/blockKeys.js'
 import { BlockMenu } from './BlockMenu.jsx'
 import { NotePicker } from './NotePicker.jsx'
@@ -300,6 +301,7 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
   const turnInto = turnIntoItems(editor, block).map((item) => ({
     id: `turn:${item.id}`,
     label: item.title,
+    icon: <BlockIcon id={item.id} />,
     checked: isBlockType(block, item),
   }))
   const empty = !blocksMarkdown(codec, doc, menuRange(editor.state, block)).trim()

@@ -8,8 +8,8 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [conten
 
 // Menu of actions on one block (docs/03 §3), opened from its handle or with Ctrl/⌘+/.
 // - `groups`: `{ label?, segmented?, items }`, a group without a label showing no heading;
-//   items are `{ id, label, short?, shortcut?, checked?, disabled? }`, with `checked` set
-//   only on choices (Turn into). A `segmented` group of choices shows as one strip of
+//   items are `{ id, label, short?, icon?, shortcut?, checked?, disabled? }`, with
+//   `checked` set only on choices (Turn into) and `icon` a small picture before the label. A `segmented` group of choices shows as one strip of
 //   their `short` names, which ←/→ also move along.
 // - `anchor`: viewport `{ left, top, bottom }` of what opened it.
 // - `onRun(id)`: runs an item; the caller closes the menu.
@@ -207,6 +207,11 @@ export function BlockMenu({
                     >
                       {item.checked ? '✓' : ''}
                     </span>
+                    {item.icon && (
+                      <span className="flex shrink-0 text-stone-500 dark:text-stone-400">
+                        {item.icon}
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                     {item.shortcut && (
                       <kbd className="shrink-0 font-sans text-xs text-stone-500 dark:text-stone-400">

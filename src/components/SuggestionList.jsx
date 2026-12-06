@@ -7,8 +7,9 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 // - `listboxId`: id the editor's `aria-controls` points at.
 // - `label`: the list's accessible name; `emptyText` is announced when nothing matches.
 // - `onActiveChange(optionId)`: the highlighted option's id, or null when there is none.
+// - `icon(item)`: optional picture shown in a tile before each item.
 export const SuggestionList = forwardRef(function SuggestionList(
-  { items, onPick, listboxId, label, emptyText, onActiveChange },
+  { items, onPick, listboxId, label, emptyText, onActiveChange, icon },
   ref,
 ) {
   const [active, setActive] = useState({ items, index: 0 })
@@ -85,16 +86,25 @@ export const SuggestionList = forwardRef(function SuggestionList(
               pointer.current = point
               if (itemIndex !== index) setActive({ items, index: itemIndex })
             }}
-            className={`mx-1.5 flex cursor-pointer flex-col rounded-lg border-l-2 px-2.5 py-1.5 transition-colors duration-[120ms] ${
+            className={`mx-1.5 flex cursor-pointer items-center gap-2.5 rounded-lg border-l-2 px-2.5 py-1.5 transition-colors duration-[120ms] ${
               itemIndex === index
                 ? 'border-indigo-500 bg-stone-200/70 dark:border-indigo-400 dark:bg-stone-700/70'
                 : 'border-transparent'
             }`}
           >
-            <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
-              {item.title}
+            {icon && (
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-stone-200 bg-white text-stone-600 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300">
+                {icon(item)}
+              </span>
+            )}
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
+                {item.title}
+              </span>
+              <span className="truncate text-xs text-stone-500 dark:text-stone-400">
+                {item.hint}
+              </span>
             </span>
-            <span className="truncate text-xs text-stone-500 dark:text-stone-400">{item.hint}</span>
           </li>
         ))}
       </ul>

@@ -126,6 +126,13 @@ export function App() {
 
   // The open note's saver, so a move can hold its saves.
   const saverRef = useRef(null)
+  // The note being edited as page moves take it (`{ path, saver, retarget }`), or null.
+  const editingNote = () => {
+    const current = openPath.current
+    const handle = saverRef.current
+    // `path` last: the handle has its own `path()`.
+    return current && handle ? { ...handle, path: current } : null
+  }
   // Counts other apps' changes to the open note, so its history panel reloads.
   const [outsideChanges, setOutsideChanges] = useState(0)
 
@@ -166,12 +173,10 @@ export function App() {
   const movePageTo = useCallback(
     async (page, parent) => {
       const current = openPath.current
-      const handle = saverRef.current
-      const saver = handle?.saver
+      const saver = saverRef.current?.saver
       let moves
       try {
-        const open = current && handle ? { path: current, ...handle } : null
-        moves = await relocatePage(page, parent, open, { readNote, movePage })
+        moves = await relocatePage(page, parent, editingNote(), { readNote, movePage })
       } catch (error) {
         setOpenError({ entry: null, message: errorMessage(error) })
         return false
@@ -240,9 +245,7 @@ export function App() {
   // Moves `page` with its sub-pages to the Bin; the open note closes if it was among them.
   const discard = async (page) => {
     const current = openPath.current
-    const handle = saverRef.current
-    const editing = current && handle ? { path: current, ...handle } : null
-    await discardPage(page, editing, { readNote, binPage })
+    await discardPage(page, editingNote(), { readNote, binPage })
     if (current && isWithin(current, page) && openPath.current === current) {
       openPath.current = null
       showView(() => {

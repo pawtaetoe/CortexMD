@@ -181,6 +181,25 @@ describe('Sidebar page drags', () => {
     }
   })
 
+  it('unfolds a folder with no page of its own under a drag too', () => {
+    vi.useFakeTimers()
+    try {
+      const items = [...ITEMS, { path: 'archive/old.md', title: 'Old' }]
+      render({ onMove, notes: { status: 'ready', items } })
+      drag('dragstart', button('Reading'))
+      const folder = button('archive').parentElement
+      // A folder is no place to drop, but holding over it still opens it.
+      expect(drag('dragover', folder).defaultPrevented).toBe(false)
+      act(() => vi.advanceTimersByTime(600))
+      expect(reachable()).toContain('Old')
+      drag('dragover', row('Old'))
+      drag('drop', row('Old'))
+      expect(onMove).toHaveBeenCalledWith('reading.md', 'archive/old.md')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('leaves a page folded when the drag moves on before the delay', () => {
     vi.useFakeTimers()
     try {

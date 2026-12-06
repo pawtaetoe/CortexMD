@@ -101,20 +101,40 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }
     )
   }
   // Drop targets: a page row, or the empty space below the tree for the top level.
+  // - `over`: where the page would land (undefined for nowhere).
+  // - `hovered`: the row key under the drag, target or not, so a folded row can unfold.
+  // Updates keep the same state when nothing changed, so dragover does not re-render.
+  const point = (over, hovered) =>
+    setDrag((current) =>
+      !current || (current.over === over && current.hovered === hovered)
+        ? current
+        : { ...current, over, hovered },
+    )
   const dragging = {
     page: drag?.page ?? null,
     over: drag?.over,
-    start: (page) => setDrag({ page, over: undefined }),
+    hovered: drag?.hovered ?? null,
+    start: (page) => setDrag({ page, over: undefined, hovered: null }),
     end: () => setDrag(null),
-    // Whether the dragged page may land at `target`; marks it as where it would land.
-    enter: (target) => {
+    // Whether the dragged page may land at `target`, the row `key` (null for the top level);
+    // marks it as where it would land.
+    enter: (target, key) => {
       if (!drag || !canMoveTo(drag.page, target)) return false
-      if (drag.over !== target) setDrag({ ...drag, over: target })
+      point(target, key)
       return true
     },
-    leave: (target) => drag?.over === target && setDrag({ ...drag, over: undefined }),
+    leave: (target, key) =>
+      setDrag((current) =>
+        current && (current.over === target || current.hovered === key)
+          ? {
+              ...current,
+              over: current.over === target ? undefined : current.over,
+              hovered: current.hovered === key ? null : current.hovered,
+            }
+          : current,
+      ),
     // Over a row that refuses the page, nothing shows as where it would land.
-    refuse: () => drag && drag.over !== undefined && setDrag({ ...drag, over: undefined }),
+    refuse: (key) => point(undefined, key),
     drop: (target) => {
       if (!drag || !canMoveTo(drag.page, target)) return
       setDrag(null)
@@ -127,15 +147,15 @@ function PageTree({ tree, notes, activePath, onOpen, onCreate, onMove, onRetry }
   return (
     <div
       onDragOver={(event) => {
-        if (dragging.enter(null)) {
+        if (dragging.enter(null, null)) {
           event.preventDefault()
           event.dataTransfer.dropEffect = 'move'
         } else {
-          dragging.refuse()
+          dragging.refuse(null)
         }
       }}
       onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) dragging.leave(null)
+        if (!event.currentTarget.contains(event.relatedTarget)) dragging.leave(null, null)
       }}
       onDrop={(event) => {
         event.preventDefault()
@@ -185,8 +205,9 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
       ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
       : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
   const lifted = dragging.page !== null && dragging.page === node.path
-  // Held over a folded page, a drag unfolds it, so the page can go deeper.
-  const unfoldOnHover = target && hasChildren && !open
+  // Held over a folded row, a page or a folder, a drag unfolds it so the page can go deeper.
+  const unfoldOnHover =
+    dragging.page !== null && dragging.hovered === node.key && hasChildren && !open
   useEffect(() => {
     if (!unfoldOnHover) return undefined
     const timer = setTimeout(() => onToggle(node.key), UNFOLD_DELAY_MS)
@@ -209,15 +230,18 @@ function TreeNode({ node, depth, expanded, onToggle, activePath, onOpen, onCreat
   const dropProps = {
     onDragOver: (event) => {
       event.stopPropagation()
-      if (node.path !== null && dragging.enter(node.path)) {
+      if (node.path !== null && dragging.enter(node.path, node.key)) {
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
       } else {
-        dragging.refuse()
+        dragging.refuse(node.key)
       }
     },
     onDragLeave: (event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) dragging.leave(node.path)
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        // A folder is never a target, so its leave clears only the hover.
+        dragging.leave(node.path ?? undefined, node.key)
+      }
     },
     onDrop: (event) => {
       event.stopPropagation()

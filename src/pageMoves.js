@@ -49,6 +49,19 @@ export function keyedListed(pages, paths) {
   return kept.length === Object.keys(pages).length ? pages : Object.fromEntries(kept)
 }
 
+// Per-page device path lists (pins, recents) kept with their pages, as for `keyed*` above.
+export function pathsAfterMoves(paths, moves) {
+  return paths.map((path) => movedPath(path, moves))
+}
+
+export function pathsWithout(paths, page) {
+  return paths.filter((path) => !isWithin(path, page))
+}
+
+export function pathsListed(paths, listed) {
+  return paths.every((path) => listed.has(path)) ? paths : paths.filter((path) => listed.has(path))
+}
+
 // Moves `page` with its sub-pages to the Bin.
 // - `open`: as for `relocatePage`. If the note being edited is in it, its edits are saved
 //   first and it saves nothing after, as its file is gone; the caller closes it.

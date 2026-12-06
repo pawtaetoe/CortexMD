@@ -86,6 +86,7 @@ const UNSAVED_BEFORE_RESTORE = {
 //   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
 // - `folds`: keys of the headings folded when the note opens; `onFoldsChange(keys)` after
 //   they change.
+// - `root`: the open vault's folder, for the Linked from list.
 export function NoteEditor({
   path,
   title,
@@ -105,6 +106,7 @@ export function NoteEditor({
   pageRef,
   folds = [],
   onFoldsChange,
+  root,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -442,7 +444,13 @@ export function NoteEditor({
               <EditorContent editor={editor} />
             </TableControls>
           </BlockHandle>
-          <LinkedFrom path={path} titles={titles} onOpen={onOpen} onLeave={focusTextEnd} />
+          <LinkedFrom
+            root={root}
+            path={path}
+            titles={titles}
+            onOpen={onOpen}
+            onLeave={focusTextEnd}
+          />
           <FormattingToolbar editor={editor} />
           <MathEditor editor={editor} />
           {historyOpen && saver && (

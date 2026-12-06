@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  loadRecents,
-  recentNotes,
-  recentsAfterMoves,
-  recentsAfterVisit,
-  recentsListed,
-  recentsWithout,
-  saveRecents,
-} from '../recents.js'
+import { loadRecents, recentNotes, recentsAfterVisit, saveRecents } from '../recents.js'
 
 function memory() {
   const values = new Map()
@@ -79,28 +71,6 @@ describe('recents', () => {
       '3.md',
       '2.md',
     ])
-  })
-
-  it('follows a page and its sub-pages when they move', () => {
-    const moves = [
-      { from: 'a.md', to: 'x/a.md' },
-      { from: 'a/b.md', to: 'x/a/b.md' },
-    ]
-    expect(recentsAfterMoves(['a/b.md', 'c.md', 'a.md'], moves)).toEqual([
-      'x/a/b.md',
-      'c.md',
-      'x/a.md',
-    ])
-  })
-
-  it('drops a binned page with its sub-pages', () => {
-    expect(recentsWithout(['a/b.md', 'c.md', 'a.md', 'ab.md'], 'a.md')).toEqual(['c.md', 'ab.md'])
-  })
-
-  it('keeps only listed pages, and the same list when all are', () => {
-    const recent = ['a.md', 'gone.md', 'b.md']
-    expect(recentsListed(recent, new Set(['a.md', 'b.md']))).toEqual(['a.md', 'b.md'])
-    expect(recentsListed(recent, new Set(recent))).toBe(recent)
   })
 
   it('shows listed pages in order, leaving out the page open now', () => {

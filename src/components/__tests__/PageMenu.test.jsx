@@ -38,8 +38,10 @@ afterEach(() => {
   container.remove()
 })
 
-const items = () => [...container.querySelectorAll('[data-item]')]
-const strip = () => items().filter((item) => item.getAttribute('role') === 'menuitemradio')
+// The radio items of the strip named `label`: width first, then font and text size.
+const strip = (label = 'Page width') => [
+  ...container.querySelectorAll(`[role="group"][aria-label="${label}"] [role="menuitemradio"]`),
+]
 const key = (name) =>
   act(() =>
     document.activeElement.dispatchEvent(
@@ -48,6 +50,15 @@ const key = (name) =>
   )
 
 describe('PageMenu', () => {
+  it('shows the page’s font and text size on strips, picking either for this page', () => {
+    mount({ font: { style: 'serif', size: 'm' } })
+    expect(strip('Font').map((item) => item.textContent)).toEqual(['Sans', 'Serif', 'Mono'])
+    expect(strip('Font')[1].getAttribute('aria-checked')).toBe('true')
+    expect(strip('Text size').map((item) => item.textContent)).toEqual(['S', 'M', 'L'])
+    act(() => strip('Text size')[2].click())
+    expect(onRun).toHaveBeenCalledWith('font-size-l')
+  })
+
   it('shows the note width on a strip of S, M and L, with the width in use checked', () => {
     mount()
     expect(strip().map((item) => item.textContent)).toEqual(['S', 'M', 'L'])

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DEFAULT_FONT, FONT_SIZES, FONT_STYLES } from '../noteFont.js'
 import { NOTE_WIDTHS } from '../noteWidth.js'
 import { pageInfo } from '../vault.js'
 import { BlockMenu } from './BlockMenu.jsx'
@@ -29,6 +30,8 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 // was last edited and its length.
 // - `anchor`, `opener`, `onClose(returnFocus)`: as for BlockMenu.
 // - `width`: the notes' width id (noteWidth.js), chosen on a strip as `width-<id>`.
+// - `font`: the page's `{ style, size }` (noteFont.js), chosen as `font-style-<id>` and
+//   `font-size-<id>`.
 // - `missing`: `{ key, label }` of properties the open page could show, added as
 //   `property-<key>`; empty for other pages.
 // - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
@@ -39,6 +42,7 @@ export function PageMenu({
   anchor,
   opener,
   width,
+  font = DEFAULT_FONT,
   missing = [],
   pinned = false,
   onRun,
@@ -79,12 +83,31 @@ export function PageMenu({
       checked: id === width,
     })),
   }
+  const fontStrip = (kind, label, options) => ({
+    label,
+    segmented: true,
+    items: options.map((option) => ({
+      id: `font-${kind}-${option.id}`,
+      label: option.label,
+      short: option.short,
+      checked: option.id === font[kind],
+    })),
+  })
   const properties = {
     label: 'Add property',
     items: missing.map(({ key, label }) => ({ id: `property-${key}`, label })),
   }
   // Actions first, as the first item takes focus; Move to Bin stays last.
-  const groups = [copy, edit, ...(missing.length ? [properties] : []), find, strip, bin]
+  const groups = [
+    copy,
+    edit,
+    ...(missing.length ? [properties] : []),
+    find,
+    strip,
+    fontStrip('style', 'Font', FONT_STYLES),
+    fontStrip('size', 'Text size', FONT_SIZES),
+    bin,
+  ]
   return (
     <BlockMenu
       label="Page options"

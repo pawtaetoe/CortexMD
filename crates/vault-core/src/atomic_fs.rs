@@ -32,6 +32,13 @@ const ACCESS_DENIED: i32 = 5;
 #[error("{} is open in another app", .0.display())]
 pub struct InUse(pub PathBuf);
 
+// The file at this path has the read-only attribute, so no replace or delete can pass.
+// Only Windows refuses for it.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, thiserror::Error)]
+#[error("{} is read-only", .0.display())]
+pub struct ReadOnlyFile(pub PathBuf);
+
 // Temp file + fsync + rename + parent fsync: readers see old or new, never partial.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = stage(parent_of(target)?, bytes)?;
@@ -274,13 +281,9 @@ fn probe_free(target: &Path) -> io::Result<()> {
     };
 
     if is_read_only_file(target) {
-        let name = target.file_name().unwrap_or(target.as_os_str());
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!(
-                "“{}” is read-only. Turn off Read-only in its Properties, then try again.",
-                name.to_string_lossy(),
-            ),
+            ReadOnlyFile(target.to_owned()),
         ));
     }
     let opened = OpenOptions::new()
@@ -537,7 +540,8 @@ mod tests {
         fs::set_permissions(&target, permissions).unwrap();
         let error = check_free(&target).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(error.to_string().contains("“note.md” is read-only"));
+        let read_only = error.get_ref().unwrap().downcast_ref::<ReadOnlyFile>();
+        assert_eq!(read_only.unwrap().0, target);
         let temp = stage(dir.path(), b"new").unwrap();
         let error = publish(&temp, &target).unwrap_err();
         assert!(!error.get_ref().is_some_and(|inner| inner.is::<InUse>()));

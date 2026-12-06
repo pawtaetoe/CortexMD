@@ -215,6 +215,8 @@ export const ERROR_MESSAGES = {
   FORMAT_UNREADABLE:
     'CortexMD can’t read this vault’s format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again.',
   FILE_IN_USE: 'The file is open in another app. Close it there, then try again.',
+  NOT_WRITABLE:
+    'CortexMD can’t write to that file or folder. Check its permissions or Read-only setting, then try again.',
   INTERNAL:
     'CortexMD couldn’t read or write a file it needed. Try again, and restart CortexMD if it keeps happening.',
   NO_VAULT: 'No vault is open. Choose a vault folder, or restart CortexMD.',
@@ -222,7 +224,6 @@ export const ERROR_MESSAGES = {
   TOO_BROAD: 'Choose a folder inside your home folder, not the whole drive or home folder.',
   BUSY: 'A vault is already opening. Wait for it, then try again.',
   NOT_READABLE: 'CortexMD can’t read some files in that folder. Check their permissions.',
-  NOT_WRITABLE: 'CortexMD can’t write to that folder. Choose a folder you can write to.',
 }
 
 // Message for a rejected command: the backend's own, else the words for its code, else a

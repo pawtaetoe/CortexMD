@@ -1,8 +1,9 @@
 use std::io;
+use std::path::Path;
 
 use thiserror::Error;
 
-use crate::atomic_fs::InUse;
+use crate::atomic_fs::{InUse, ReadOnlyFile};
 use crate::hash::RevHash;
 use crate::policy::WritePolicy;
 
@@ -46,6 +47,9 @@ pub enum VaultError {
     // Retryable: another app (Word, a sync client) held the file through the retries.
     #[error("“{0}” is open in another app. Close it there, then try again.")]
     FileInUse(String),
+    // A Windows read-only file, which no retry can replace or delete.
+    #[error("“{0}” is read-only. Turn off Read-only in its Properties, then try again.")]
+    ReadOnlyFile(String),
     #[error("storage error: {0}")]
     Io(io::Error),
     #[error("state database error: {0}")]
@@ -89,13 +93,13 @@ error_codes! {
     ReadOnly => "READ_ONLY",
     FormatUnreadable => "FORMAT_UNREADABLE",
     FileInUse => "FILE_IN_USE",
+    NotWritable => "NOT_WRITABLE",
     Internal => "INTERNAL",
     NoVault => "NO_VAULT",
     NotText => "NOT_TEXT",
     TooBroad => "TOO_BROAD",
     Busy => "BUSY",
     NotReadable => "NOT_READABLE",
-    NotWritable => "NOT_WRITABLE",
 }
 
 impl serde::Serialize for ErrorCode {
@@ -126,27 +130,32 @@ impl VaultError {
             Self::ReadOnly => ErrorCode::ReadOnly,
             Self::FormatUnreadable => ErrorCode::FormatUnreadable,
             Self::FileInUse(_) => ErrorCode::FileInUse,
+            Self::ReadOnlyFile(_) => ErrorCode::NotWritable,
             Self::Io(_) | Self::Db(_) => ErrorCode::Internal,
         }
     }
 }
 
-// A file still held after `atomic_fs` retried becomes `FileInUse`, named for the user.
+// A file still held after `atomic_fs` retried becomes `FileInUse`, and a read-only one
+// `ReadOnlyFile`, each named for the user.
 impl From<io::Error> for VaultError {
     fn from(error: io::Error) -> Self {
-        let held = error
-            .get_ref()
-            .and_then(|inner| inner.downcast_ref::<InUse>());
-        match held {
-            Some(InUse(path)) => Self::FileInUse(
-                path.file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-            None => Self::Io(error),
+        let Some(inner) = error.get_ref() else {
+            return Self::Io(error);
+        };
+        if let Some(InUse(path)) = inner.downcast_ref() {
+            return Self::FileInUse(file_name(path));
         }
+        if let Some(ReadOnlyFile(path)) = inner.downcast_ref() {
+            return Self::ReadOnlyFile(file_name(path));
+        }
+        Self::Io(error)
     }
+}
+
+fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 pub type Result<T> = std::result::Result<T, VaultError>;
@@ -170,6 +179,23 @@ mod tests {
             error.to_string(),
             "“Plan.md” is open in another app. Close it there, then try again."
         );
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_writable_named_by_its_file_name() {
+        let read_only = io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            ReadOnlyFile(PathBuf::from("vault/notes/Plan.md")),
+        );
+        let error = VaultError::from(read_only);
+        assert!(matches!(&error, VaultError::ReadOnlyFile(name) if name == "Plan.md"));
+        assert_eq!(error.code(), ErrorCode::NotWritable);
+        assert_eq!(
+            error.to_string(),
+            "“Plan.md” is read-only. Turn off Read-only in its Properties, then try again."
+        );
+        let denied = VaultError::from(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(matches!(denied, VaultError::Io(_)));
     }
 
     #[test]

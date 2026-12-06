@@ -1173,6 +1173,16 @@ mod tests {
                 "message": "“Plan.md” is open in another app. Close it there, then try again.",
             }),
         );
+        let read_only = json!(CommandError::from(VaultError::ReadOnlyFile(
+            "Plan.md".into()
+        )));
+        assert_eq!(
+            read_only,
+            json!({
+                "code": "NOT_WRITABLE",
+                "message": "“Plan.md” is read-only. Turn off Read-only in its Properties, then try again.",
+            }),
+        );
     }
 
     #[test]

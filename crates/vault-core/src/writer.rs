@@ -1329,7 +1329,7 @@ mod tests {
         assert_eq!(writer.read(&path).unwrap().0, b"new\n");
     }
 
-    // A read-only note fails as a storage error, not in use, also before the commit point.
+    // A read-only note fails as what it is, not in use, also before the commit point.
     #[cfg(windows)]
     #[test]
     fn read_only_note_fails_before_the_commit_point() {
@@ -1341,9 +1341,7 @@ mod tests {
         permissions.set_readonly(true);
         fs::set_permissions(&file, permissions).unwrap();
         let result = writer.write(&path, b"new\n", Some(&rev), &human());
-        assert!(
-            matches!(result, Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied)
-        );
+        assert!(matches!(result, Err(VaultError::ReadOnlyFile(name)) if name == "a.md"));
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
         assert!(staging_is_empty(dir.path()));
     }

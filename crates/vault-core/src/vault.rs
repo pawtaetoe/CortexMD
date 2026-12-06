@@ -20,7 +20,7 @@ use crate::indexer::{Indexer, note_files};
 use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
-use crate::policy::{AgentOp, WritePolicy, authorize};
+use crate::policy::AgentOp;
 use crate::portable::{self, Renamed, SlugRename};
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
@@ -239,6 +239,7 @@ impl Vault {
             path,
             bytes: text.into_bytes(),
             expected: Some(rev),
+            op: Some(AgentOp::MoveReferrer),
         };
         self.commit(vec![change], actor).map(drop)
     }
@@ -399,27 +400,17 @@ impl Vault {
         expected: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<RevHash> {
-        self.check_rewrite(path, actor)?;
         let change = Change::Write {
             path: path.clone(),
             bytes: bytes.to_vec(),
             expected: expected.cloned(),
+            op: Some(AgentOp::PatchReplace),
         };
         self.commit(vec![change], actor)?
             .into_iter()
             .flatten()
             .next()
             .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
-    }
-
-    // An agent may only rewrite notes whose policy allows it.
-    fn check_rewrite(&self, path: &VaultPath, actor: &Actor) -> Result<()> {
-        if actor.kind == ActorKind::Agent
-            && let Ok((current, _)) = self.read_text(path)
-        {
-            check_policy(actor, AgentOp::PatchReplace, path, &current)?;
-        }
-        Ok(())
     }
 
     // Saves editor text over its loaded `base`, merging newer disk writes.
@@ -592,14 +583,13 @@ impl Vault {
         if blocks.trim().is_empty() {
             return Err(invalid(note, "there are no blocks to move"));
         }
-        let (current, rev) = self.read_text(note)?;
+        let rev = self.read(note)?.1;
         if &rev != expected {
             return Err(VaultError::StaleRev {
                 path: note.as_str().to_owned(),
                 current: rev,
             });
         }
-        check_policy(actor, AgentOp::PatchReplace, note, &current)?;
         let moved = match target {
             BlockTarget::NewPage { path, title } => {
                 let parent = slug_of(path).rsplit_once('/').map(|(parent, _)| parent);
@@ -616,6 +606,7 @@ impl Vault {
                     path: path.clone(),
                     bytes: note_markdown(&draft, actor)?.into_bytes(),
                     expected: None,
+                    op: Some(AgentOp::PatchReplace),
                 }
             }
             BlockTarget::Note(path) => {
@@ -623,11 +614,11 @@ impl Vault {
                     return Err(invalid(path, "blocks can only move to another note"));
                 }
                 let (target_text, target_rev) = self.read_text(path)?;
-                check_policy(actor, AgentOp::PatchReplace, path, &target_text)?;
                 Change::Write {
                     path: path.clone(),
                     bytes: insert_block(&target_text, None, blocks).into_bytes(),
                     expected: Some(target_rev),
+                    op: Some(AgentOp::PatchReplace),
                 }
             }
         };
@@ -635,6 +626,7 @@ impl Vault {
             path: note.clone(),
             bytes: text.as_bytes().to_vec(),
             expected: Some(rev),
+            op: Some(AgentOp::PatchReplace),
         };
         self.commit(vec![moved, kept], actor)?
             .pop()
@@ -678,10 +670,12 @@ impl Vault {
                 }
                 Err(error) => return Err(error),
             };
+            // Capture is the fallback on POLICY_DENIED, so no policy gates it.
             let change = Change::Write {
                 path: path.clone(),
                 bytes,
                 expected,
+                op: None,
             };
             match self.commit(vec![change], actor) {
                 Err(error @ (VaultError::StaleRev { .. } | VaultError::AlreadyExists(_))) => {
@@ -724,16 +718,17 @@ impl Vault {
                     current: rev,
                 });
             }
-            check_policy(actor, AgentOp::MoveSubject, &page.from, &text)?;
             let text = rewrite_body(&text, rename).unwrap_or(text);
             changes.push(Change::Write {
                 path: page.to.clone(),
                 bytes: text.into_bytes(),
                 expected: None,
+                op: Some(AgentOp::MoveSubject),
             });
             changes.push(Change::Delete {
                 path: page.from.clone(),
                 expected: rev,
+                op: Some(AgentOp::MoveSubject),
             });
         }
         for referrer in self.referrers(&moved)? {
@@ -741,11 +736,11 @@ impl Vault {
             let Some(rewritten) = rewrite_body(&text, rename) else {
                 continue;
             };
-            check_policy(actor, AgentOp::MoveReferrer, &referrer, &text)?;
             changes.push(Change::Write {
                 path: referrer,
                 bytes: rewritten.into_bytes(),
                 expected: Some(rev),
+                op: Some(AgentOp::MoveReferrer),
             });
         }
         self.commit(changes, actor)?;
@@ -792,7 +787,7 @@ impl Vault {
     // records them as one Bin batch, restorable with `restore_binned` for as long as history
     // keeps them. Links to them stay as written, so a restore mends them.
     pub fn bin_page(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
-        let (changes, pages) = self.bin_changes(path, expected, actor)?;
+        let (changes, pages) = self.bin_changes(path, expected)?;
         self.commit_with_bin(changes, &BinChange::Add(pages), actor)?;
         Ok(())
     }
@@ -807,7 +802,6 @@ impl Vault {
         copy_expected: &RevHash,
         actor: &Actor,
     ) -> Result<RevHash> {
-        self.check_rewrite(path, actor)?;
         let (bytes, rev) = self.read(copy)?;
         if &rev != copy_expected {
             return Err(VaultError::StaleRev {
@@ -815,7 +809,7 @@ impl Vault {
                 current: rev,
             });
         }
-        let (deletes, pages) = self.bin_changes(copy, copy_expected, actor)?;
+        let (deletes, pages) = self.bin_changes(copy, copy_expected)?;
         if pages.iter().any(|page| page.path == *path) {
             return Err(VaultError::PathInvalid {
                 path: path.as_str().to_owned(),
@@ -826,6 +820,7 @@ impl Vault {
             path: path.clone(),
             bytes,
             expected: Some(expected.clone()),
+            op: Some(AgentOp::PatchReplace),
         };
         let changes = std::iter::once(write).chain(deletes).collect();
         self.commit_with_bin(changes, &BinChange::Add(pages), actor)?
@@ -860,8 +855,7 @@ impl Vault {
         &self,
         path: &VaultPath,
         expected: &RevHash,
-        actor: &Actor,
-    ) -> Result<(Vec<Change>, Vec<Binned>)> {
+    ) -> Result<(Vec<Change<'static>>, Vec<Binned>)> {
         if !path.is_note() {
             return Err(VaultError::PathInvalid {
                 path: path.as_str().to_owned(),
@@ -873,7 +867,7 @@ impl Vault {
         let mut changes = Vec::new();
         let mut pages = Vec::new();
         for page in self.moved_pages(slug, slug)? {
-            let (text, rev) = self.read_text(&page.from)?;
+            let rev = self.read(&page.from)?.1;
             let top = page.from == *path;
             if top && &rev != expected {
                 return Err(VaultError::StaleRev {
@@ -881,7 +875,6 @@ impl Vault {
                     current: rev,
                 });
             }
-            check_policy(actor, AgentOp::MoveSubject, &page.from, &text)?;
             pages.push(Binned {
                 title: titles
                     .get(page.from.as_str())
@@ -894,6 +887,7 @@ impl Vault {
             changes.push(Change::Delete {
                 path: page.from,
                 expected: rev,
+                op: Some(AgentOp::MoveSubject),
             });
         }
         Ok((changes, pages))
@@ -966,6 +960,7 @@ impl Vault {
                 path: VaultPath::parse(&format!("{page_slug}.md"))?,
                 bytes,
                 expected: None,
+                op: None,
             });
         }
         self.commit_with_bin(changes, &BinChange::Remove(batch), actor)?;
@@ -1021,6 +1016,7 @@ impl Vault {
                 path: page.to,
                 bytes: text.into_bytes(),
                 expected: None,
+                op: None,
             });
         }
         self.commit(changes, actor)?;
@@ -1103,7 +1099,7 @@ impl Vault {
         at: Option<usize>,
         actor: &Actor,
     ) -> Result<Imported> {
-        let text = self.attachment_note_text(note, expected, bytes, actor)?;
+        let text = self.attachment_note_text(note, expected, bytes)?;
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let embed = embed_line(attachment_name(&path), name);
         let edited = insert_block(&text, at, &embed);
@@ -1126,7 +1122,7 @@ impl Vault {
         (bytes, name): (&[u8], Option<&str>),
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
-        let text = self.attachment_note_text(note, expected, bytes, actor)?;
+        let text = self.attachment_note_text(note, expected, bytes)?;
         if !FileKind::sniff(bytes).is_image() {
             return Err(VaultError::NotAnImage(
                 name.unwrap_or("This file").to_owned(),
@@ -1157,7 +1153,6 @@ impl Vault {
         note: &VaultPath,
         expected: &RevHash,
         bytes: &[u8],
-        actor: &Actor,
     ) -> Result<String> {
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(VaultError::TooLarge {
@@ -1179,7 +1174,6 @@ impl Vault {
                 current,
             });
         }
-        check_policy(actor, AgentOp::PatchReplace, note, &text)?;
         Ok(text)
     }
 
@@ -1199,12 +1193,14 @@ impl Vault {
                 path: path.clone(),
                 bytes: bytes.to_vec(),
                 expected: None,
+                op: None,
             });
         }
         changes.push(Change::Write {
             path: note.clone(),
             bytes: edited.into_bytes(),
             expected: Some(expected.clone()),
+            op: Some(AgentOp::PatchReplace),
         });
         self.commit(changes, actor)?
             .pop()
@@ -1414,10 +1410,6 @@ fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<VaultPath> {
 fn utf8(bytes: &[u8]) -> Result<&str> {
     std::str::from_utf8(bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error).into())
-}
-
-fn check_policy(actor: &Actor, op: AgentOp, path: &VaultPath, text: &str) -> Result<()> {
-    authorize(actor, op, path, WritePolicy::of_note(path, text))
 }
 
 fn rewrite_body(text: &str, rename: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -2408,6 +2400,23 @@ mod tests {
         assert!(inbox.ends_with(
             "---\n- 09:15 Read the FLP paper ([source](<https://example.com/flp>))\n- 12:00 Lunch idea\n",
         ));
+    }
+
+    #[test]
+    fn agents_capture_into_an_inbox_day_that_starts_with_a_rule() {
+        let (_dir, mut vault) = setup();
+        let path = note("inbox/2026-12-06.md");
+        let ruled = b"---\n- 08:00 by hand\n";
+        vault.save(&path, ruled, None, &human()).unwrap();
+        let day = LocalTime {
+            date: "2026-12-06",
+            time: "09:00",
+        };
+        vault.capture("Agent note", None, day, &agent()).unwrap();
+        assert_eq!(
+            text(&vault, "inbox/2026-12-06.md"),
+            "---\n- 08:00 by hand\n- 09:00 Agent note\n",
+        );
     }
 
     #[test]

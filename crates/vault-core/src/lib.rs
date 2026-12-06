@@ -19,6 +19,7 @@ mod merge;
 mod path;
 mod policy;
 mod portable;
+mod schema;
 mod state_db;
 mod text_extractor;
 mod vault;

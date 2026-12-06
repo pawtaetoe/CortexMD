@@ -26,6 +26,8 @@ pub enum VaultError {
         "this property can't be changed here because of how the frontmatter is written; edit it in the Markdown file"
     )]
     FrontmatterInvalid,
+    #[error("{path} wasn't saved because its frontmatter {problem}. Fix it and try again.")]
+    FrontmatterRejected { path: String, problem: String },
     #[error("That's CortexMD's own data folder. Choose the vault folder that holds it.")]
     InAppFolder,
     #[error("That folder is inside the vault “{0}”. Choose “{0}” to open it.")]
@@ -56,7 +58,7 @@ impl VaultError {
             Self::StaleRev { .. } => "STALE_REV",
             Self::TooLarge { .. } => "TOO_LARGE",
             Self::NotAnImage(_) => "NOT_AN_IMAGE",
-            Self::FrontmatterInvalid => "FRONTMATTER_INVALID",
+            Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => "FRONTMATTER_INVALID",
             Self::InAppFolder => "IN_APP_FOLDER",
             Self::InsideVault(_) => "IN_VAULT",
             Self::HoldsVault(_) => "HOLDS_VAULT",

@@ -19,25 +19,29 @@ pub enum WritePolicy {
 }
 
 impl WritePolicy {
+    const ALL: [Self; 5] = [
+        Self::HumanLocked,
+        Self::ReviewOnly,
+        Self::AppendOnly,
+        Self::Hybrid,
+        Self::AgentManaged,
+    ];
+    // The `write_policy` values, in `ALL` order.
+    pub(crate) const NAMES: &'static [&'static str] = &[
+        "human_locked",
+        "review_only",
+        "append_only",
+        "hybrid",
+        "agent_managed",
+    ];
+
     fn parse(value: &str) -> Option<Self> {
-        match value {
-            "human_locked" => Some(Self::HumanLocked),
-            "review_only" => Some(Self::ReviewOnly),
-            "append_only" => Some(Self::AppendOnly),
-            "hybrid" => Some(Self::Hybrid),
-            "agent_managed" => Some(Self::AgentManaged),
-            _ => None,
-        }
+        let index = Self::NAMES.iter().position(|name| *name == value)?;
+        Some(Self::ALL[index])
     }
 
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::HumanLocked => "human_locked",
-            Self::ReviewOnly => "review_only",
-            Self::AppendOnly => "append_only",
-            Self::Hybrid => "hybrid",
-            Self::AgentManaged => "agent_managed",
-        }
+        Self::NAMES[self as usize]
     }
 
     pub fn of_note(path: &VaultPath, text: &str) -> Self {
@@ -46,8 +50,7 @@ impl WritePolicy {
 
     // Missing or invalid frontmatter, AGENTS.md, and templates are locked (docs/01 §2).
     pub(crate) fn from_frontmatter(path: &VaultPath, frontmatter: Option<&Mapping>) -> Self {
-        let always_locked = path.as_str() == "AGENTS.md" || path.as_str().starts_with("templates/");
-        if always_locked {
+        if always_locked(path) {
             return Self::HumanLocked;
         }
         frontmatter
@@ -83,6 +86,38 @@ pub fn authorize(actor: &Actor, op: AgentOp, path: &VaultPath, policy: WritePoli
         path: path.as_str().to_owned(),
         policy,
     })
+}
+
+// Checks one change against `current`, the file as the write lock finds it:
+// - `op: None` marks a change outside the matrix (a capture, a copy, a Bin restore).
+// - A create has no policy yet, but agents never create an always-locked note.
+pub(crate) fn authorize_change(
+    actor: &Actor,
+    op: Option<AgentOp>,
+    path: &VaultPath,
+    current: Option<&[u8]>,
+) -> Result<()> {
+    if actor.kind != ActorKind::Agent || !path.is_note() {
+        return Ok(());
+    }
+    match (current, op) {
+        (Some(bytes), Some(op)) => {
+            let policy = WritePolicy::of_note(path, &String::from_utf8_lossy(bytes));
+            authorize(actor, op, path, policy)
+        }
+        (None, _) if always_locked(path) => Err(VaultError::PolicyDenied {
+            path: path.as_str().to_owned(),
+            policy: WritePolicy::HumanLocked,
+        }),
+        _ => Ok(()),
+    }
+}
+
+// Notes an agent may never change, so it can never plant persistent instructions.
+// Folded, so a case variant can't reach them on a case-insensitive filesystem.
+fn always_locked(path: &VaultPath) -> bool {
+    let key = path.fold_key();
+    key == "agents.md" || key.starts_with("templates/")
 }
 
 fn agent_allowed(op: AgentOp, policy: WritePolicy) -> bool {
@@ -150,10 +185,13 @@ mod tests {
             WritePolicy::of_note(&note("AGENTS.md"), &text),
             WritePolicy::HumanLocked
         );
-        assert_eq!(
-            WritePolicy::of_note(&note("templates/daily.md"), &text),
-            WritePolicy::HumanLocked
-        );
+        for path in ["templates/daily.md", "agents.md", "Templates/daily.md"] {
+            assert_eq!(
+                WritePolicy::of_note(&note(path), &text),
+                WritePolicy::HumanLocked,
+                "{path}"
+            );
+        }
     }
 
     #[test]

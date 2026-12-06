@@ -9,11 +9,14 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::actor::{Actor, ActorKind};
 use crate::atomic_fs::{clear_dir, stage, write_atomic};
+use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
 use crate::journal::Step;
 use crate::path::{VaultPath, fold};
+use crate::policy::{AgentOp, authorize_change};
+use crate::schema::check_frontmatter;
 use crate::state_db::{Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, StateDb};
 
 use crate::folder::CORTEX_DIR;
@@ -21,25 +24,35 @@ use crate::format::{is_newer, record_format};
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
-// One file mutation inside an all-or-nothing commit.
+// One file mutation inside an all-or-nothing commit:
+// - `expected: None` creates; `Some(rev)` replaces only if the file still hashes to `rev`.
+// - `op` is what the change is to an agent, checked under the write lock against the policy
+//   on disk then (docs/01 §2); `None` for changes outside the matrix.
 #[derive(Clone, Debug)]
-pub enum Change {
-    // `expected: None` creates; `Some(rev)` replaces only if the file still hashes to `rev`.
+pub enum Change<'a> {
     Write {
         path: VaultPath,
         bytes: Vec<u8>,
         expected: Option<RevHash>,
+        op: Option<AgentOp<'a>>,
     },
     Delete {
         path: VaultPath,
         expected: RevHash,
+        op: Option<AgentOp<'a>>,
     },
 }
 
-impl Change {
+impl<'a> Change<'a> {
     pub(crate) fn path(&self) -> &VaultPath {
         match self {
             Self::Write { path, .. } | Self::Delete { path, .. } => path,
+        }
+    }
+
+    fn op(&self) -> Option<AgentOp<'a>> {
+        match self {
+            Self::Write { op, .. } | Self::Delete { op, .. } => *op,
         }
     }
 }
@@ -92,6 +105,7 @@ impl VaultWriter {
         is_free(&self.store.root, path)
     }
 
+    // A whole-note rewrite to an agent.
     pub fn write(
         &mut self,
         path: &VaultPath,
@@ -103,6 +117,7 @@ impl VaultWriter {
             path: path.clone(),
             bytes: bytes.to_vec(),
             expected: expected.cloned(),
+            op: Some(AgentOp::PatchReplace),
         };
         self.commit(vec![change], actor)?
             .into_iter()
@@ -111,10 +126,12 @@ impl VaultWriter {
             .ok_or_else(|| not_found(path))
     }
 
+    // Removing a note is moving it, to an agent.
     pub fn delete(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
         let change = Change::Delete {
             path: path.clone(),
             expected: expected.clone(),
+            op: Some(AgentOp::MoveSubject),
         };
         self.commit(vec![change], actor).map(drop)
     }
@@ -220,7 +237,7 @@ impl Store {
         bin: &BinChange,
         actor: &Actor,
     ) -> Result<(Vec<Option<RevHash>>, Option<Prepared>)> {
-        let (planned, results) = self.plan(changes)?;
+        let (planned, results) = self.plan(changes, actor)?;
         let mut staged = Staged::default();
         let begun = self
             .stage(planned, &mut staged)
@@ -240,22 +257,39 @@ impl Store {
         }
     }
 
-    // Validation only: reads disk, never writes it.
-    fn plan(&self, changes: Vec<Change>) -> Result<(Vec<Planned>, Vec<Option<RevHash>>)> {
-        let mut planned = Vec::new();
-        let mut results = Vec::new();
+    // Validation only: reads disk, never writes it. Policy and frontmatter are checked
+    // against the files as they are now, under the lock (docs/01 §2).
+    fn plan(
+        &self,
+        changes: Vec<Change>,
+        actor: &Actor,
+    ) -> Result<(Vec<Planned>, Vec<Option<RevHash>>)> {
+        let mut currents = Vec::new();
         let mut seen = HashSet::new();
-        for change in changes {
-            let path = change.path().clone();
+        for change in &changes {
+            let path = change.path();
             if !seen.insert(path.fold_key()) {
                 return Err(VaultError::PathInvalid {
                     path: path.as_str().to_owned(),
                     reason: "the same path appears twice in one change",
                 });
             }
-            let target = resolve(&self.root, &path)?;
-            let current = read_existing(&target)?;
-
+            let current = read_existing(&resolve(&self.root, path)?)?;
+            // Every denial comes ahead of any STALE_REV, so the agent doesn't retry.
+            authorize_change(actor, change.op(), path, current.as_deref())?;
+            currents.push(current);
+        }
+        // Frontmatter a file this commit replaces or deletes already has is carried, as in a move.
+        let carried: HashSet<String> = changes
+            .iter()
+            .zip(&currents)
+            .filter(|(change, _)| actor.kind == ActorKind::Agent && change.path().is_note())
+            .filter_map(|(_, current)| frontmatter_block(current.as_deref()?))
+            .collect();
+        let mut planned = Vec::new();
+        let mut results = Vec::new();
+        for (change, current) in changes.into_iter().zip(currents) {
+            let path = change.path().clone();
             match change {
                 Change::Write {
                     bytes, expected, ..
@@ -272,6 +306,15 @@ impl Store {
                         (None, None) => reject_case_conflict(&self.root, &path)?,
                         (Some(_), None) => return Err(not_found(&path)),
                         (Some(expected), Some(current)) => check_rev(&path, expected, current)?,
+                    }
+                    if actor.kind == ActorKind::Agent && path.is_note() {
+                        // `bytes` is already normalized here.
+                        let text = String::from_utf8_lossy(&bytes);
+                        let block = Envelope::split(&text).frontmatter;
+                        if block.is_none_or(|block| !carried.contains(block)) {
+                            let replaced = current.as_deref().map(String::from_utf8_lossy);
+                            check_frontmatter(&path, &text, replaced.as_deref())?;
+                        }
                     }
                     results.push(Some(RevHash::of(&bytes)));
                     if current.as_deref() != Some(bytes.as_slice()) {
@@ -645,6 +688,12 @@ fn check_rev(path: &VaultPath, expected: &RevHash, current: &[u8]) -> Result<()>
     })
 }
 
+// A note's frontmatter block as it is stored, fences included.
+fn frontmatter_block(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(&normalize_text(bytes)).into_owned();
+    Envelope::split(&text).frontmatter.map(str::to_owned)
+}
+
 fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -704,16 +753,17 @@ mod tests {
         Actor::new("me", ActorKind::Human)
     }
 
-    fn create(path: &str, bytes: &[u8]) -> Change {
+    fn create(path: &str, bytes: &[u8]) -> Change<'static> {
         Change::Write {
             path: note(path),
             bytes: bytes.to_vec(),
             expected: None,
+            op: None,
         }
     }
 
     // A move with a backlink rewrite: create the new path, rewrite a referrer, delete the old.
-    fn move_changes(writer: &VaultWriter) -> Vec<Change> {
+    fn move_changes(writer: &VaultWriter) -> Vec<Change<'static>> {
         let (_, old_rev) = writer.read(&note("a.md")).unwrap();
         let (_, ref_rev) = writer.read(&note("ref.md")).unwrap();
         vec![
@@ -722,10 +772,12 @@ mod tests {
                 path: note("ref.md"),
                 bytes: b"[[moved/a]]\n".to_vec(),
                 expected: Some(ref_rev),
+                op: Some(AgentOp::MoveReferrer),
             },
             Change::Delete {
                 path: note("a.md"),
                 expected: old_rev,
+                op: Some(AgentOp::MoveSubject),
             },
         ]
     }
@@ -815,16 +867,277 @@ mod tests {
         let (_dir, mut writer) = setup();
         let path = note("projects/x.md");
         let agent = Actor::new("me", ActorKind::Agent);
-        let v1 = writer.write(&path, b"v1\n", None, &human()).unwrap();
-        let v2 = writer.write(&path, b"v2\n", Some(&v1), &agent).unwrap();
+        let (one, two) = (with_policy("hybrid", "v1"), with_policy("hybrid", "v2"));
+        let v1 = writer.write(&path, &one, None, &human()).unwrap();
+        let v2 = writer.write(&path, &two, Some(&v1), &agent).unwrap();
         writer.delete(&path, &v2, &human()).unwrap();
 
         let history = writer.history(&path).unwrap();
         let hashes: Vec<_> = history.iter().map(|entry| &entry.hash).collect();
         assert_eq!(hashes, vec![&v2, &v1]);
         assert_eq!(history[1].actor, ActorKind::Agent);
-        assert_eq!(writer.history_version(&v1).unwrap(), b"v1\n");
+        assert_eq!(writer.history_version(&v1).unwrap(), one);
         assert!(writer.read(&path).is_err());
+    }
+
+    fn agent() -> Actor {
+        Actor::new("me", ActorKind::Agent)
+    }
+
+    fn with_policy(policy: &str, body: &str) -> Vec<u8> {
+        format!("---\ntitle: T\nwrite_policy: {policy}\n---\n{body}\n").into_bytes()
+    }
+
+    fn denied(result: Result<impl std::fmt::Debug>) -> bool {
+        matches!(result, Err(VaultError::PolicyDenied { .. }))
+    }
+
+    #[test]
+    fn agent_rewrites_and_deletes_follow_the_policy_on_disk() {
+        let (_dir, mut writer) = setup();
+        let cases = [
+            ("human_locked", false),
+            ("review_only", false),
+            ("append_only", false),
+            ("hybrid", true),
+            ("agent_managed", true),
+            ("wide_open", false),
+        ];
+        for (policy, allowed) in cases {
+            let path = note(&format!("{policy}.md"));
+            let rev = writer
+                .write(&path, &with_policy(policy, "Mine"), None, &human())
+                .unwrap();
+            let edited = with_policy(policy, "Agent");
+            let write = writer.write(&path, &edited, Some(&rev), &agent());
+            assert_eq!(write.is_ok(), allowed, "write {policy}");
+            let rev = writer.read(&path).unwrap().1;
+            let delete = writer.delete(&path, &rev, &agent());
+            assert_eq!(delete.is_ok(), allowed, "delete {policy}");
+            if !allowed {
+                assert!(denied(write) && denied(delete), "{policy}");
+                assert_eq!(writer.read(&path).unwrap().0, with_policy(policy, "Mine"));
+            }
+        }
+    }
+
+    #[test]
+    fn humans_change_locked_notes() {
+        let (_dir, mut writer) = setup();
+        let path = note("AGENTS.md");
+        let rev = writer
+            .write(&path, &with_policy("human_locked", "A"), None, &human())
+            .unwrap();
+        let rev = writer
+            .write(&path, b"No frontmatter.\n", Some(&rev), &human())
+            .unwrap();
+        writer.delete(&path, &rev, &human()).unwrap();
+    }
+
+    #[test]
+    fn agents_never_create_always_locked_notes() {
+        let (_dir, mut writer) = setup();
+        let text = with_policy("agent_managed", "Plant");
+        for path in ["AGENTS.md", "templates/daily.md"] {
+            let result = writer.write(&note(path), &text, None, &agent());
+            assert!(denied(result), "{path}");
+            assert!(writer.read(&note(path)).is_err(), "{path}");
+        }
+        assert!(
+            writer
+                .write(&note("plan.md"), &text, None, &agent())
+                .is_ok()
+        );
+    }
+
+    // On a case-insensitive filesystem these names reach the real files.
+    #[test]
+    fn agents_never_change_always_locked_notes_through_a_case_variant() {
+        let (_dir, mut writer) = setup();
+        let text = with_policy("hybrid", "Mine");
+        for (real, variant) in [
+            ("templates/x.md", "Templates/x.md"),
+            ("AGENTS.md", "agents.md"),
+        ] {
+            let rev = writer.write(&note(real), &text, None, &human()).unwrap();
+            let edit = with_policy("hybrid", "Plant");
+            let write = writer.write(&note(variant), &edit, Some(&rev), &agent());
+            let delete = writer.delete(&note(variant), &rev, &agent());
+            assert!(denied(write) && denied(delete), "{variant}");
+            assert_eq!(writer.read(&note(real)).unwrap().0, text, "{real}");
+        }
+    }
+
+    #[test]
+    fn a_denial_anywhere_in_a_commit_comes_ahead_of_stale_rev() {
+        let (_dir, mut writer) = setup();
+        let open = note("open.md");
+        let locked = note("locked.md");
+        let read = writer
+            .write(&open, &with_policy("hybrid", "A"), None, &human())
+            .unwrap();
+        writer
+            .write(&open, &with_policy("hybrid", "B"), Some(&read), &human())
+            .unwrap();
+        let locked_rev = writer
+            .write(&locked, &with_policy("human_locked", "L"), None, &human())
+            .unwrap();
+        let changes = vec![
+            Change::Write {
+                path: open,
+                bytes: with_policy("hybrid", "[[x]]"),
+                expected: Some(read),
+                op: Some(AgentOp::MoveReferrer),
+            },
+            Change::Write {
+                path: locked,
+                bytes: with_policy("human_locked", "[[x]]"),
+                expected: Some(locked_rev),
+                op: Some(AgentOp::MoveReferrer),
+            },
+        ];
+        assert!(denied(writer.commit(changes, &agent())));
+    }
+
+    #[test]
+    fn a_change_outside_the_matrix_is_not_gated_by_policy() {
+        let (_dir, mut writer) = setup();
+        let path = note("inbox/2026-01-02.md");
+        let rev = writer
+            .write(
+                &path,
+                &with_policy("human_locked", "- 09:00 a"),
+                None,
+                &human(),
+            )
+            .unwrap();
+        let capture = Change::Write {
+            path: path.clone(),
+            bytes: with_policy("human_locked", "- 09:00 a\n- 10:00 b"),
+            expected: Some(rev),
+            op: None,
+        };
+        writer.commit(vec![capture], &agent()).unwrap();
+    }
+
+    // Another process (a second writer) locks the note after the agent read it.
+    #[test]
+    fn policy_changed_after_the_agent_read_is_enforced() {
+        let (dir, mut writer) = setup();
+        let path = note("plan.md");
+        let read = writer
+            .write(&path, &with_policy("hybrid", "Draft"), None, &human())
+            .unwrap();
+
+        let mut other = VaultWriter::open(dir.path()).unwrap();
+        let locked = other
+            .write(
+                &path,
+                &with_policy("human_locked", "Draft"),
+                Some(&read),
+                &human(),
+            )
+            .unwrap();
+        drop(other);
+
+        let edit = with_policy("hybrid", "Agent");
+        assert!(denied(writer.write(&path, &edit, Some(&read), &agent())));
+        assert!(denied(writer.write(&path, &edit, Some(&locked), &agent())));
+        assert_eq!(
+            writer.read(&path).unwrap().0,
+            with_policy("human_locked", "Draft")
+        );
+    }
+
+    #[test]
+    fn policy_lifted_after_the_agent_read_allows_a_fresh_write() {
+        let (dir, mut writer) = setup();
+        let path = note("plan.md");
+        let read = writer
+            .write(&path, &with_policy("human_locked", "Draft"), None, &human())
+            .unwrap();
+        let mut other = VaultWriter::open(dir.path()).unwrap();
+        let open = other
+            .write(
+                &path,
+                &with_policy("hybrid", "Draft"),
+                Some(&read),
+                &human(),
+            )
+            .unwrap();
+        drop(other);
+
+        let edit = with_policy("hybrid", "Agent");
+        let stale = writer.write(&path, &edit, Some(&read), &agent());
+        assert!(matches!(stale, Err(VaultError::StaleRev { .. })));
+        writer.write(&path, &edit, Some(&open), &agent()).unwrap();
+    }
+
+    fn rejected(result: Result<impl std::fmt::Debug>) -> bool {
+        matches!(result, Err(VaultError::FrontmatterRejected { .. }))
+    }
+
+    #[test]
+    fn agent_frontmatter_must_parse_and_fit_the_spec() {
+        let (_dir, mut writer) = setup();
+        let path = note("plan.md");
+        for text in [
+            "---\ntitle: [unclosed\n---\nBody\n",
+            "---\ntitle: never closed\nBody\n",
+            "---\nwrite_policy: hybrid\nstatus: draft\n---\nBody\n",
+        ] {
+            let result = writer.write(&path, text.as_bytes(), None, &agent());
+            assert!(rejected(result), "{text:?}");
+            assert!(writer.read(&path).is_err(), "{text:?}");
+        }
+        let rev = writer
+            .write(&path, &with_policy("hybrid", "Body"), None, &agent())
+            .unwrap();
+        let bad = b"---\ntitle: T\nwrite_policy: hybrid\ntags: solo\n---\nBody\n";
+        assert!(rejected(writer.write(&path, bad, Some(&rev), &agent())));
+        assert_eq!(writer.read(&path).unwrap().0, with_policy("hybrid", "Body"));
+    }
+
+    #[test]
+    fn agents_keep_frontmatter_the_note_already_has() {
+        let (_dir, mut writer) = setup();
+        let legacy = "---\nwrite_policy: hybrid\nstatus: draft\n---\n";
+        let path = note("plan.md");
+        let rev = writer
+            .write(&path, format!("{legacy}Old\n").as_bytes(), None, &human())
+            .unwrap();
+        let rev = writer
+            .write(
+                &path,
+                format!("{legacy}New\n").as_bytes(),
+                Some(&rev),
+                &agent(),
+            )
+            .unwrap();
+        // A move carries the block to a new path.
+        let moved = vec![
+            Change::Write {
+                path: note("moved.md"),
+                bytes: format!("{legacy}New\n").into_bytes(),
+                expected: None,
+                op: Some(AgentOp::MoveSubject),
+            },
+            Change::Delete {
+                path,
+                expected: rev,
+                op: Some(AgentOp::MoveSubject),
+            },
+        ];
+        writer.commit(moved, &agent()).unwrap();
+    }
+
+    #[test]
+    fn humans_write_any_frontmatter() {
+        let (_dir, mut writer) = setup();
+        let text = b"---\ntitle: [unclosed\n---\nBody\n";
+        writer
+            .write(&note("plan.md"), text, None, &human())
+            .unwrap();
     }
 
     #[test]
@@ -888,6 +1201,7 @@ mod tests {
         changes[2] = Change::Delete {
             path: note("a.md"),
             expected: RevHash::of(b"stale"),
+            op: Some(AgentOp::MoveSubject),
         };
         let result = writer.commit(changes, &human());
         assert!(matches!(result, Err(VaultError::StaleRev { .. })));

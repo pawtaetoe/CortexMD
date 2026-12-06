@@ -356,6 +356,58 @@ describe('NoteSaver restores', () => {
   })
 })
 
+describe('NoteSaver outside edits', () => {
+  const onDisk = (body, rev) => ({ ...parts(body), rev })
+
+  it('shows a note another app changed when nothing waits to save', () => {
+    const { editor, saver } = setup('A\n', [], { base: onDisk('A\n', 'r1') })
+    expect(saver.adoptExternal(onDisk('A\n', 'r1'))).toBe(false)
+    expect(saver.adoptExternal(onDisk('From vim\n', 'r2'))).toBe(true)
+    expect(editor.body).toBe('From vim\n')
+    expect(saver.base.rev).toBe('r2')
+  })
+
+  it('leaves the change to the next save’s merge while edits wait', async () => {
+    const { editor, saver } = setup('A\n', [saved('AB\n')], { base: onDisk('A\n', 'r1') })
+    editor.body = 'AB\n'
+    expect(saver.adoptExternal(onDisk('From vim\n', 'r2'))).toBe(false)
+    expect(editor.body).toBe('AB\n')
+
+    // A save in flight counts too: its answer may already hold the change.
+    const flushing = saver.flush()
+    expect(saver.adoptExternal(onDisk('From vim\n', 'r2'))).toBe(false)
+    await flushing
+  })
+
+  it('counts Markdown the editor spells differently as no edit', () => {
+    // Another app wrote `*` bullets; the editor shows them as `-`.
+    const { editor, saver } = setup('- a\n', [], { base: onDisk('* a\n', 'r1') })
+    expect(saver.hasUnsaved).toBe(false)
+    expect(saver.adoptExternal(onDisk('* a\n* b\n', 'r2'))).toBe(true)
+    editor.body = '- a\n- b\n- c\n'
+    expect(saver.hasUnsaved).toBe(true)
+  })
+
+  it('names the save running, until it settles', async () => {
+    const { editor, saver } = setup('A\n', [saved('AB\n')])
+    expect(saver.running).toBe(null)
+    editor.body = 'AB\n'
+    const flushing = saver.flush()
+    expect(saver.running).toBeInstanceOf(Promise)
+    await flushing
+    expect(saver.running).toBe(null)
+  })
+
+  it('never shows a change once the note was deleted under it', async () => {
+    const { editor, saver } = setup('A\n', [{ status: 'deleted', copy: 'a.conflict-d.md' }], {
+      base: onDisk('A\n', 'r1'),
+    })
+    editor.body = 'AB\n'
+    await saver.flush()
+    expect(saver.adoptExternal(onDisk('Back\n', 'r3'))).toBe(false)
+  })
+})
+
 describe('NoteSaver exclusive writes', () => {
   it('saves waiting edits first, then starts the write from what was saved', async () => {
     const { editor, calls, saver } = setup('A\n', [saved('AB\n')])

@@ -32,6 +32,9 @@ export class NoteSaver {
   #inFlight = null
   #queued = false
   #closed = false
+  // The body as the editor showed `#base`: a file another app wrote may differ from it only
+  // in Markdown spelling, which is not an edit.
+  #shownBody
 
   // - `base`: the loaded `{ frontmatter, body, review, properties }`.
   // - `save(base, frontmatter, body)`: resolves to a save result (see `saveNote` in vault.js).
@@ -50,6 +53,13 @@ export class NoteSaver {
     this.#applyNote = applyNote
     this.#report = report
     this.#delayMs = delayMs
+    // The editor already shows `base`.
+    this.#shownBody = currentBody()
+  }
+
+  // The save or exclusive write running now, which never rejects; null when none is.
+  get running() {
+    return this.#inFlight
   }
 
   // The note as last loaded or saved.
@@ -73,6 +83,16 @@ export class NoteSaver {
     this.#edits.clear()
     this.#unsavedKeys.clear()
     this.#applyNote(note)
+    this.#shownBody = this.#currentBody()
+  }
+
+  // Shows `note`, changed on disk by another app, unless something here is still to be
+  // saved; then the next save merges it instead (docs/03 §2). Returns whether it showed it.
+  adoptExternal(note) {
+    const busy = this.#closed || this.#inFlight || this.#dirty()
+    if (busy || note.rev === this.#base.rev) return false
+    this.replaceWith(note)
+    return true
   }
 
   // Runs `write(base)`, a write of its own to the note, with saves held meanwhile:
@@ -108,6 +128,8 @@ export class NoteSaver {
     if (this.#closed || this.#dirty()) throw UNSAVED_EDITS
     const note = await write(this.#base)
     this.#base = note
+    // The write put its own result in the editor, so typing meanwhile still counts as an edit.
+    this.#shownBody = note.body
     this.#frontmatter = note.frontmatter
     this.#properties = note.properties
     this.#report({ kind: 'saved', merged: false, keys: [] })
@@ -153,7 +175,7 @@ export class NoteSaver {
     return (
       this.#edits.size > 0 ||
       this.#frontmatter !== this.#base.frontmatter ||
-      this.#currentBody() !== this.#base.body
+      this.#currentBody() !== this.#shownBody
     )
   }
 
@@ -213,6 +235,7 @@ export class NoteSaver {
       this.#edits.size === 0 && this.#frontmatter === frontmatter && this.#currentBody() === body
     if (!result.merged || unchanged) {
       this.#base = result.note
+      this.#shownBody = body
       // The saved text is normalized (line endings, BOM), so adopt it when nothing moved on.
       if (this.#frontmatter === frontmatter) {
         this.#frontmatter = result.note.frontmatter
@@ -221,7 +244,10 @@ export class NoteSaver {
     } else {
       this.#queued = true
     }
-    if (result.merged && unchanged) this.#applyNote(result.note)
+    if (result.merged && unchanged) {
+      this.#applyNote(result.note)
+      this.#shownBody = this.#currentBody()
+    }
     this.#report({ kind: 'saved', merged: result.merged, keys })
   }
 
@@ -232,6 +258,7 @@ export class NoteSaver {
     this.#properties = result.note.properties
     this.#unsavedKeys.clear()
     this.#applyNote({ ...result.note, properties: this.#withPending(result.note.properties) })
+    this.#shownBody = this.#currentBody()
     if (this.#edits.size > 0) this.#queued = true
     this.#report({ kind: 'conflict', copy: result.copy })
   }

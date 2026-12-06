@@ -11,6 +11,7 @@ import { PagePicker } from '../editor/extensions/pagePicker.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
 import { NoteSaver } from '../editor/noteSaver.js'
+import { replaceDocument } from '../editor/replaceDocument.js'
 import {
   compareVersion,
   createSubPage,
@@ -139,12 +140,7 @@ export function NoteEditor({
       editFrontmatter: setProperties,
       currentBody: () => codec.serialize(editor.getJSON()),
       applyNote: (note) => {
-        if (note.body !== undefined) {
-          // Keep the cursor at the same position, clamped to the new text.
-          const { from } = editor.state.selection
-          editor.commands.setContent(codec.parse(note.body), { emitUpdate: false })
-          editor.commands.setTextSelection(Math.min(from, editor.state.doc.content.size))
-        }
+        if (note.body !== undefined) replaceDocument(editor, codec.parse(note.body))
         setLocalProperties(note.properties)
       },
       report: (next) => {
@@ -160,6 +156,7 @@ export function NoteEditor({
     setSaver(noteSaver)
     const handle = {
       saver: noteSaver,
+      path: () => savePath.current,
       retarget: (moved) => {
         savePath.current = moved
       },

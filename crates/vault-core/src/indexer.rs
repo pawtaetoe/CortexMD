@@ -14,10 +14,14 @@ const CORTEX_DIR: &str = ".cortex";
 const ATTACHMENTS_DIR: &str = ".attachments";
 const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
+// Notes a scan found changed, by path.
+// - `embeds`: attachments those notes embedded before the scan, whose titles may follow
+//   an embed that is now gone.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
-    pub indexed: usize,
-    pub removed: usize,
+    pub indexed: Vec<String>,
+    pub removed: Vec<String>,
+    pub embeds: Vec<String>,
 }
 
 // Keeps `index.db` in step with the notes on disk for one vault root.
@@ -41,23 +45,34 @@ impl Indexer {
         let mut seen = HashSet::new();
         let mut report = ScanReport::default();
         for (path, file) in note_files(&self.root, &self.root)? {
-            let meta = fs::metadata(&file)?;
+            // A file deleted since the listing counts as vanished, like any other.
+            let Some(meta) = existing(fs::metadata(&file))? else {
+                continue;
+            };
             let (mtime, size) = (mtime_nanos(&meta)?, meta.len() as i64);
             let unchanged = stamps
                 .get(path.as_str())
                 .is_some_and(|stamp| stamp.mtime == mtime && stamp.size == size);
-            if !unchanged && self.index(&path, &file)? {
-                report.indexed += 1;
+            if unchanged {
+                seen.insert(path.as_str().to_owned());
+                continue;
             }
-            seen.insert(path.as_str().to_owned());
+            let embedded = self.db.embeds_of(path.as_str())?;
+            if self.index(&path, &file)? {
+                report.embeds.extend(embedded);
+                report.indexed.push(path.as_str().to_owned());
+                seen.insert(path.as_str().to_owned());
+            }
         }
         let vanished = stamps
             .keys()
             .filter(|path| !path.starts_with(ATTACHMENTS_PREFIX) && !seen.contains(*path));
         for path in vanished {
+            report.embeds.extend(self.db.embeds_of(path)?);
             self.db.remove(path)?;
-            report.removed += 1;
+            report.removed.push(path.clone());
         }
+        report.removed.sort();
         Ok(report)
     }
 
@@ -116,21 +131,32 @@ impl Indexer {
 
     // Returns false when the file no longer exists.
     fn index(&mut self, path: &VaultPath, file: &Path) -> Result<bool> {
-        let bytes = match fs::read(file) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
+        // Stat before reading: a write in between leaves a stamp that no longer matches,
+        // so the next scan reads the file again instead of trusting stale text.
+        let Some(meta) = existing(fs::metadata(file))? else {
+            return Ok(false);
         };
-        let meta = fs::metadata(file)?;
+        let Some(bytes) = existing(fs::read(file))? else {
+            return Ok(false);
+        };
         let stamp = FileStamp {
             rev_hash: RevHash::of(&bytes),
             mtime: mtime_nanos(&meta)?,
-            size: bytes.len() as i64,
+            size: meta.len() as i64,
         };
         let text = String::from_utf8_lossy(&bytes);
         self.db
             .upsert(path, &NoteFacts::extract(path, &text), &stamp)?;
         Ok(true)
+    }
+}
+
+// The value, or None for a file that is gone.
+fn existing<T>(result: io::Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -220,22 +246,19 @@ mod tests {
         write(root, "notes/readme.txt", "Not a note\n");
         let mut indexer = Indexer::open(root).unwrap();
 
-        let first = indexer.scan().unwrap();
-        assert_eq!(
-            first,
-            ScanReport {
-                indexed: 2,
-                removed: 0
-            }
-        );
+        let mut first = indexer.scan().unwrap();
+        first.indexed.sort();
+        assert_eq!(first.indexed, vec!["projects/a.md", "projects/b.md"]);
+        assert!(first.removed.is_empty());
         assert_eq!(indexer.scan().unwrap(), ScanReport::default());
 
         fs::remove_file(root.join("projects/a.md")).unwrap();
         assert_eq!(
             indexer.scan().unwrap(),
             ScanReport {
-                indexed: 0,
-                removed: 1
+                indexed: Vec::new(),
+                removed: vec!["projects/a.md".to_owned()],
+                embeds: Vec::new(),
             }
         );
         assert!(indexer.search("alpha", 5).unwrap().is_empty());

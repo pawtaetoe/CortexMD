@@ -11,7 +11,15 @@ import {
   PALETTE_SHORTCUT,
   isPaletteShortcut,
 } from './palette.js'
-import { createNote, createSubPage, errorMessage, listNotes, movePage, readNote } from './vault.js'
+import {
+  createNote,
+  createSubPage,
+  errorMessage,
+  listNotes,
+  movePage,
+  onVaultChanged,
+  readNote,
+} from './vault.js'
 import { noteSource, showView } from './viewTransition.js'
 
 // Sidebar plus the open note; the previous note stays until the next one has loaded.
@@ -82,6 +90,37 @@ export function App() {
 
   // The open note's saver, so a move can hold its saves.
   const saverRef = useRef(null)
+
+  // Notes another app changed: the sidebar catches up, and the open note shows the new text
+  // unless edits here are waiting, which then merge on their save (docs/03 §2).
+  useEffect(() => {
+    // The open note's saver, if it is still `path`'s: a note opening meanwhile has its own.
+    const saverOf = (path) => {
+      const handle = saverRef.current
+      return openPath.current === path && handle?.path() === path ? handle.saver : null
+    }
+    const changed = async (paths) => {
+      loadNotes()
+      const current = openPath.current
+      if (!current || !paths.includes(current)) return
+      try {
+        const saver = saverOf(current)
+        if (!saver) return
+        // A save or write running now may fail and leave the change unseen: look again after.
+        const running = saver.running
+        saverOf(current)?.adoptExternal(await readNote(current))
+        if (!running) return
+        await running
+        if (saverOf(current) === saver) saver.adoptExternal(await readNote(current))
+      } catch {
+        // Deleted or unreadable: the next save says so, with the edits kept in a copy.
+      }
+    }
+    const listening = onVaultChanged(changed)
+    return () => {
+      listening.then((stop) => stop())
+    }
+  }, [loadNotes])
   // Read out after a move, as the moved row leaves its place.
   const [moveNews, setMoveNews] = useState('')
   // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.

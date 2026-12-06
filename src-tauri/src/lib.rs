@@ -1,5 +1,6 @@
 mod commands;
 mod vault_service;
+mod watcher;
 
 use std::error::Error;
 use std::fs;
@@ -10,6 +11,7 @@ use tauri::Manager;
 use vault_core::Vault;
 
 use crate::vault_service::VaultService;
+use crate::watcher::VaultWatcher;
 
 const VAULT_FOLDER: &str = "CortexMD";
 const ATTACHMENTS_FOLDER: &str = ".attachments";
@@ -65,6 +67,13 @@ pub fn run() {
                 device_id,
                 attachments,
             });
+            // Without a watcher the app still works; outside edits show on the next launch.
+            match VaultWatcher::start(app.handle().clone(), &fs::canonicalize(&root)?) {
+                Ok(watcher) => {
+                    app.manage(watcher);
+                }
+                Err(error) => eprintln!("Not watching the vault for outside edits: {error}"),
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

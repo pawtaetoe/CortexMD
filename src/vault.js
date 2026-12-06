@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
 // Failures reject with `{ code, message }`, where `message` is safe to show.
@@ -37,6 +38,11 @@ export const subPagePath = (parent, title) => invoke('sub_page_path', { parent, 
 // note changed meanwhile.
 export const moveBlocks = (path, base, body, blocks, to) =>
   invoke('move_blocks', { path, base, body, blocks, to })
+
+// Calls `handler(paths)` with the notes another app changed, added or deleted (docs/03 §2,
+// External Editors). Resolves to a function that stops listening.
+export const onVaultChanged = (handler) =>
+  listen('vault-changed', (event) => handler(event.payload))
 
 // Moves the page at `path`, read as `base`, with its sub-pages inside the page at `parent`,
 // or to the top level when `parent` is null; links to them are rewritten (docs/01 §1).

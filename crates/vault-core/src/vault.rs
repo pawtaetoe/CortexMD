@@ -126,6 +126,34 @@ impl Vault {
         self.writer.read(path)
     }
 
+    // Takes in edits made outside the app (docs/02 §2): reindexes the notes whose files
+    // changed since the index last saw them and drops vanished ones. Returns their paths,
+    // sorted. The app's own writes are indexed by their commit, so they never show here.
+    pub fn rescan(&mut self) -> Result<Vec<String>> {
+        let report = self.indexer.scan()?;
+        // An attachment's title follows the note that embeds it: embeds before the scan
+        // cover dropped and deleted ones, embeds after it the added and renamed ones.
+        let mut attachments: Vec<VaultPath> = report
+            .embeds
+            .iter()
+            .filter_map(|path| VaultPath::parse(path).ok())
+            .collect();
+        for path in &report.indexed {
+            if let Ok(path) = VaultPath::parse(path) {
+                attachments.extend(self.indexer.embedded_attachments(&path)?);
+            }
+        }
+        let mut queued = HashSet::new();
+        for attachment in attachments {
+            if queued.insert(attachment.clone()) {
+                self.attachments.enqueue(attachment);
+            }
+        }
+        let mut changed = [report.indexed, report.removed].concat();
+        changed.sort();
+        Ok(changed)
+    }
+
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         self.indexer.search(query, limit)
     }
@@ -1464,6 +1492,27 @@ mod tests {
     }
 
     #[test]
+    fn rescan_reports_outside_edits_but_not_the_apps_own_writes() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "a.md", "Mine\n", "hybrid");
+        put(&mut vault, "b.md", "Kept\n", "hybrid");
+        assert!(vault.rescan().unwrap().is_empty());
+
+        vault
+            .save(&note("a.md"), b"Saved by the app\n", Some(&rev), &human())
+            .unwrap();
+        assert!(vault.rescan().unwrap().is_empty());
+
+        fs::write(dir.path().join("a.md"), "Edited in vim, unmistakably\n").unwrap();
+        fs::write(dir.path().join("new.md"), "Written by an agent\n").unwrap();
+        fs::remove_file(dir.path().join("b.md")).unwrap();
+        assert_eq!(vault.rescan().unwrap(), vec!["a.md", "b.md", "new.md"]);
+        assert_eq!(vault.search("unmistakably", 5).unwrap()[0].path, "a.md");
+        assert!(vault.search("kept", 5).unwrap().is_empty());
+        assert!(vault.rescan().unwrap().is_empty());
+    }
+
+    #[test]
     fn move_page_goes_inside_a_page_with_its_sub_pages_and_back_out() {
         let (_dir, mut vault) = setup();
         let rev = put(&mut vault, "Plan.md", "Kid: [[Plan/kid]]\n", "human_locked");
@@ -2280,6 +2329,28 @@ mod tests {
         assert_eq!(title_of(&vault, "budget"), "Final.pdf");
 
         vault.save(&path, b"Text\n", Some(&rev), &human()).unwrap();
+        assert_eq!(title_of(&vault, "budget"), "0123456789ab.pdf");
+    }
+
+    #[test]
+    fn rescan_retitles_after_outside_edits_drop_or_delete_an_embed() {
+        let (dir, mut vault) = setup();
+        let folder = dir.path().join(".attachments");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("0123456789ab.pdf"), pdf_with_pages(&["Budget"])).unwrap();
+        let embed = |alias: &str| format!("Text\n\n![[0123456789ab.pdf|{alias}]]\n");
+        put(&mut vault, "notes/a.md", &embed("Plan.pdf"), "hybrid");
+        put(&mut vault, "notes/b.md", &embed("Other.pdf"), "hybrid");
+        assert_eq!(title_of(&vault, "budget"), "Plan.pdf");
+
+        // The embed is edited out in another app: the title falls to the other note.
+        fs::write(dir.path().join("notes/a.md"), "Text, no embed now\n").unwrap();
+        vault.rescan().unwrap();
+        assert_eq!(title_of(&vault, "budget"), "Other.pdf");
+
+        // The last embedding note is deleted: the file name comes back.
+        fs::remove_file(dir.path().join("notes/b.md")).unwrap();
+        vault.rescan().unwrap();
         assert_eq!(title_of(&vault, "budget"), "0123456789ab.pdf");
     }
 

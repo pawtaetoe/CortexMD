@@ -42,6 +42,23 @@ describe('showView', () => {
     expect(root.classList.contains('view-transition')).toBe(false)
   })
 
+  it('just updates on WebKitGTK, whose transitions stutter', () => {
+    const agent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue(
+        'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15',
+      )
+    try {
+      fakeTransitions()
+      const update = vi.fn()
+      showView(update, source)
+      expect(update).toHaveBeenCalledOnce()
+      expect(document.startViewTransition).not.toHaveBeenCalled()
+    } finally {
+      agent.mockRestore()
+    }
+  })
+
   it('morphs the clicked row into the new title, never naming both at once', async () => {
     const seen = fakeTransitions()
     const update = vi.fn()

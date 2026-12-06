@@ -1,12 +1,17 @@
 import { flushSync } from 'react-dom'
 
+// WebKitGTK (Linux) supports the API but redraws the captured views on every frame, so its
+// transitions stutter; there the plain `view-enter` animation runs instead.
+const isWebKitGtk = () =>
+  /Linux.*AppleWebKit.*Safari\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent)
+
 // Shows a view change with motion (docs/03 §4, Look & Motion): the old view crossfades into
 // the new one with a slight slide, and `from`, the element that was clicked, if any, morphs
 // into the opened note's title (`.note-title`). `update` changes React state.
-// Without the View Transitions API it simply runs `update`; the new view's `view-enter`
-// animation is the fallback. Reduced motion keeps the crossfade and skips the morph.
+// Without the View Transitions API, or on WebKitGTK, it simply runs `update`; the new view's
+// `view-enter` animation is the fallback. Reduced motion keeps the crossfade and skips the morph.
 export function showView(update, from = null) {
-  if (typeof document.startViewTransition !== 'function') {
+  if (typeof document.startViewTransition !== 'function' || isWebKitGtk()) {
     update()
     return
   }

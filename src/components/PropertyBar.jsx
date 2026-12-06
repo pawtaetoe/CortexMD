@@ -2,16 +2,47 @@ import { useCallback, useRef, useState } from 'react'
 import { isComposing } from '../keys.js'
 import { pickCoverImage } from './coverImage.js'
 import { IconPicker } from './IconPicker.jsx'
+import { PropertyMenu } from './PropertyMenu.jsx'
 
-const STATUSES = ['active', 'review', 'backlog', 'done', 'archived']
+const STATUSES = [
+  { value: 'active', label: 'Active' },
+  { value: 'review', label: 'Review' },
+  { value: 'backlog', label: 'Backlog' },
+  { value: 'done', label: 'Done' },
+  { value: 'archived', label: 'Archived' },
+]
 
-// Write policies in plain words (docs/01 §2).
+const STATUS_TONES = {
+  active: 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-200',
+  review: 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200',
+  backlog: 'bg-stone-200/70 text-stone-700 dark:bg-stone-700/60 dark:text-stone-200',
+  done: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200',
+  archived: 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400',
+}
+
+// Write policies in plain words, with what each lets agents do (docs/01 §2).
 const AGENT_ACCESS = [
-  ['human_locked', 'Read only'],
-  ['review_only', 'Comment only'],
-  ['append_only', 'Append to logs'],
-  ['hybrid', 'Can edit'],
-  ['agent_managed', 'Agent-managed'],
+  {
+    value: 'human_locked',
+    label: 'Read only',
+    hint: 'Agents can read this note but never change it.',
+  },
+  {
+    value: 'review_only',
+    label: 'Comment only',
+    hint: 'Agents leave comments and suggestions in the margin.',
+  },
+  {
+    value: 'append_only',
+    label: 'Append to logs',
+    hint: 'Agents add entries under Session Log or Decisions.',
+  },
+  { value: 'hybrid', label: 'Can edit', hint: 'Agents can edit sections and move the note.' },
+  {
+    value: 'agent_managed',
+    label: 'Agent-managed',
+    hint: 'Agents keep this note up to date themselves.',
+  },
 ]
 
 // A missing or non-list `tags` value reads as no tags.
@@ -97,32 +128,38 @@ export function PropertyBar({
         aria-label="Title"
         className="note-title w-full rounded-md bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-stone-300 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:placeholder:text-stone-600 dark:focus-visible:ring-indigo-900"
       />
-      <dl className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-sm">
+      <dl className="grid grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-1 gap-y-0.5 text-sm">
         {noteType && (
-          <Row label="Type">
-            <span className="px-2 text-stone-600 dark:text-stone-300">{noteType}</span>
+          <Row icon="type" label="Type">
+            <span className="flex min-h-7 items-center px-2 text-stone-700 dark:text-stone-300">
+              {noteType}
+            </span>
           </Row>
         )}
-        <Row label="Status" htmlFor="property-status">
-          <Select
-            id="property-status"
+        <Row icon="status" label="Status" id="property-status">
+          <PropertyMenu
+            labelledBy="property-status"
             value={scalarText(properties.status)}
-            options={STATUSES.map((status) => [status, status])}
+            options={STATUSES}
+            renderValue={(option) => <StatusChip option={option} />}
             onChange={(value) => onChange('status', value || null)}
           />
         </Row>
-        <Row label="Tags" htmlFor="property-tags">
+        <Row icon="tags" label="Tags" id="property-tags" htmlFor="property-tags-input">
           <TagEditor
-            id="property-tags"
+            id="property-tags-input"
             tags={tagsOf(properties)}
             onChange={(tags) => onChange('tags', tags.length ? tags : null)}
           />
         </Row>
-        <Row label="Agent access" htmlFor="property-agent-access">
-          <Select
-            id="property-agent-access"
+        <Row icon="agent" label="Agent access" id="property-agent-access">
+          <PropertyMenu
+            labelledBy="property-agent-access"
             value={scalarText(properties.write_policy)}
             options={AGENT_ACCESS}
+            renderValue={(option) => (
+              <span className="text-stone-800 dark:text-stone-200">{option.label}</span>
+            )}
             onChange={(value) => onChange('write_policy', value || null)}
           />
         </Row>
@@ -172,35 +209,67 @@ function PageIcon({ icon, onChange }) {
 const quietHeaderButton =
   'block rounded-md px-2 py-0.5 text-sm text-stone-500 opacity-0 transition-[opacity,background-color] duration-[120ms] group-hover/header:opacity-100 hover:bg-stone-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 aria-busy:opacity-100 aria-expanded:opacity-100 dark:text-stone-400 dark:hover:bg-stone-800'
 
-function Row({ label, htmlFor, children }) {
+// A property's icon and name, then its value. `id` names the label for the value's control;
+// `htmlFor` ties the label to a text field instead.
+function Row({ icon, label, id, htmlFor, children }) {
+  const Label = htmlFor ? 'label' : 'span'
   return (
     <>
-      <dt className="text-stone-500 dark:text-stone-400">
-        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : label}
+      <dt className="flex min-h-7 items-center gap-2 px-1 text-stone-500 dark:text-stone-400">
+        <PropertyIcon name={icon} />
+        <Label id={id} htmlFor={htmlFor}>
+          {label}
+        </Label>
       </dt>
       <dd className="min-w-0">{children}</dd>
     </>
   )
 }
 
-// Keeps an unknown current value selectable, so opening a note never changes it.
-function Select({ id, value, options, onChange }) {
-  const known = options.some(([option]) => option === value)
+// Status as a tinted chip; the word is always there, so the tint never carries it alone.
+function StatusChip({ option }) {
+  const tone = STATUS_TONES[option.value] ?? STATUS_TONES.backlog
   return (
-    <select
-      id={id}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className={fieldClass}
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-px text-[0.8125rem] ${tone}`}
     >
-      <option value="">—</option>
-      {!known && value !== '' && <option value={value}>{value}</option>}
-      {options.map(([option, label]) => (
-        <option key={option} value={option}>
-          {label}
-        </option>
-      ))}
-    </select>
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current opacity-80" />
+      {option.label}
+    </span>
+  )
+}
+
+// Line icons for the property names, drawn in the label's colour.
+function PropertyIcon({ name }) {
+  const paths = {
+    type: <path d="M3 5.5 8 3l5 2.5L8 8 3 5.5ZM3 8.5 8 11l5-2.5M3 11.5 8 14l5-2.5" />,
+    status: <circle cx="8" cy="8" r="5.25" strokeDasharray="2.6 2" />,
+    tags: (
+      <>
+        <path d="M2.75 8.6V3.5a.75.75 0 0 1 .75-.75h5.1l4.65 4.65a1 1 0 0 1 0 1.4l-3.7 3.7a1 1 0 0 1-1.4 0L2.75 8.6Z" />
+        <circle cx="5.75" cy="5.75" r=".9" />
+      </>
+    ),
+    agent: (
+      <>
+        <rect x="3" y="5" width="10" height="7.5" rx="2" />
+        <path d="M8 5V2.75M6 8.5h.01M10 8.5h.01M6.5 10.75h3" />
+      </>
+    ),
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-4 shrink-0"
+    >
+      {paths[name]}
+    </svg>
   )
 }
 
@@ -219,18 +288,22 @@ function TagEditor({ id, tags, onChange }) {
     input.current.focus()
   }
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    // The whole row is the field: clicking its empty part goes to the text box.
+    <div
+      onClick={(event) => event.target === event.currentTarget && input.current.focus()}
+      className="flex min-h-7 cursor-text flex-wrap items-center gap-1 rounded-md px-2 py-1 transition-colors duration-[120ms] focus-within:bg-stone-100 hover:bg-stone-100 dark:focus-within:bg-stone-800 dark:hover:bg-stone-800"
+    >
       {tags.map((tag, index) => (
         <span
           key={`${index}:${tag}`}
-          className="inline-flex items-center gap-1 rounded-md bg-stone-100 py-0.5 pr-1 pl-2 text-stone-700 dark:bg-stone-800 dark:text-stone-200"
+          className="inline-flex items-center rounded-md bg-stone-200/70 py-px pr-0.5 pl-1.5 text-[0.8125rem] text-stone-700 dark:bg-stone-700/60 dark:text-stone-200"
         >
           {tag}
           <button
             type="button"
             aria-label={`Remove tag ${tag}`}
             onClick={() => remove(index)}
-            className="rounded px-1 text-stone-500 transition-colors duration-[120ms] hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-700 dark:hover:text-stone-100"
+            className="ml-0.5 rounded px-1 text-stone-500 transition-colors duration-[120ms] hover:bg-stone-300/70 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-600 dark:hover:text-stone-100"
           >
             ×
           </button>
@@ -251,12 +324,9 @@ function TagEditor({ id, tags, onChange }) {
           }
         }}
         onBlur={add}
-        placeholder={tags.length ? 'Add tag' : 'Add tags'}
-        className={`${fieldClass} min-w-24 flex-1`}
+        placeholder={tags.length ? 'Add tag' : 'Empty'}
+        className="min-w-20 flex-1 bg-transparent outline-none placeholder:text-stone-400 dark:placeholder:text-stone-500"
       />
     </div>
   )
 }
-
-const fieldClass =
-  'rounded-md border border-transparent bg-transparent px-2 py-1 outline-none transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:border-indigo-300 focus-visible:bg-white dark:hover:bg-stone-800 dark:focus-visible:border-indigo-700 dark:focus-visible:bg-stone-900'

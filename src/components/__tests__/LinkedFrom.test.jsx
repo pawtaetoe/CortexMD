@@ -18,10 +18,18 @@ const listing = (...paths) => new Map(paths.map((path) => [path, path]))
 
 let root, container, onOpen, onLeave
 
-async function mount(path = 'plan.md', titles = listing('plan.md')) {
+async function mount(path = 'plan.md', titles = listing('plan.md'), vault = '/notes') {
   await act(async () =>
-    root.render(<LinkedFrom path={path} titles={titles} onOpen={onOpen} onLeave={onLeave} />),
+    root.render(
+      <LinkedFrom root={vault} path={path} titles={titles} onOpen={onOpen} onLeave={onLeave} />,
+    ),
   )
+}
+
+// The view remounted, as when a note opens.
+function remount() {
+  act(() => root.unmount())
+  root = createRoot(container)
 }
 
 // Runs the focus hand-on, which waits for the next frame.
@@ -117,8 +125,7 @@ describe('LinkedFrom', () => {
     ]
     linkedFromAfterMoves(moves)
     // The view remounts at the new path, its answer still on the way.
-    act(() => root.unmount())
-    root = createRoot(container)
+    remount()
     let resolve
     linkedFrom.mockReturnValue(new Promise((done) => (resolve = done)))
     await mount('new/plan.md', listing('new/plan.md'))
@@ -127,6 +134,18 @@ describe('LinkedFrom', () => {
     expect(onOpen).toHaveBeenCalledWith({ path: 'new/zeta.md', title: 'Zeta' }, 'body')
     await act(async () => resolve(LINKS.slice(0, 1)))
     expect(entries()).toHaveLength(1)
+  })
+
+  it('never shows another vault’s list for a page at the same path', async () => {
+    await mount('plan.md', listing('plan.md'), '/notes')
+    expect(entries()).toHaveLength(2)
+    remount()
+    let resolve
+    linkedFrom.mockReturnValue(new Promise((done) => (resolve = done)))
+    await mount('plan.md', listing('plan.md'), '/work')
+    expect(container.innerHTML).toBe('')
+    await act(async () => resolve(LINKS.slice(1)))
+    expect(texts()).toEqual(['ZetaSee [[plan|the plan]]'])
   })
 
   it('shows the first entries of a long list, and the rest on request', async () => {
@@ -155,6 +174,34 @@ describe('LinkedFrom', () => {
     linkedFrom.mockResolvedValue(LINKS.slice(1))
     await mount('plan.md', listing('plan.md'))
     await nextFrame()
+    expect(document.activeElement).toBe(entries()[0])
+    expect(entries()[0].textContent).toBe('ZetaSee [[plan|the plan]]')
+  })
+
+  it('hands focus on when a frame comes before React would draw the new list', async () => {
+    await mount()
+    entries()[0].focus()
+    // Frames run only when the test says, as under load.
+    const frames = []
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => {
+      frames.push(run)
+      return frames.length
+    })
+    let resolve
+    linkedFrom.mockReturnValue(new Promise((done) => (resolve = done)))
+    await mount('plan.md', listing('plan.md'))
+    // The answer lands outside act, so nothing but the component draws it; a frame follows.
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      resolve(LINKS.slice(1))
+      await Promise.resolve()
+      await Promise.resolve()
+      for (const run of frames.splice(0)) run()
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+      raf.mockRestore()
+    }
+    expect(entries()).toHaveLength(1)
     expect(document.activeElement).toBe(entries()[0])
     expect(entries()[0].textContent).toBe('ZetaSee [[plan|the plan]]')
   })

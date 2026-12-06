@@ -7,12 +7,14 @@ import { linkedFrom } from '../vault.js'
 // Entries shown before "Show more", so a page many link to stays quick to draw.
 export const SHOWN_LINKS = 50
 
-// The list last loaded, so the page reopening at its new path after a move keeps it.
-let lastLoaded = { path: null, links: [] }
+// The list last loaded, with its vault, so the page reopening at its new path after a move
+// keeps it, and another vault's page at the same path never shows it.
+let lastLoaded = { root: null, path: null, links: [] }
 
 // The last list follows page `moves` (`[{ from, to }]`), the page's and its entries' paths.
 export function linkedFromAfterMoves(moves) {
   lastLoaded = {
+    ...lastLoaded,
     path: movedPath(lastLoaded.path, moves),
     links: lastLoaded.links.map((link) => ({ ...link, path: movedPath(link.path, moves) })),
   }
@@ -20,15 +22,16 @@ export function linkedFromAfterMoves(moves) {
 
 // The pages linking to the open note, at its foot, each opening its page. Shows nothing when
 // none do. Not part of the note's text: it is never saved.
+// - `root`: the open vault's folder.
 // - `path`: the open note.
 // - `titles`: every note's path to its title; each new one loads the links again, the old
 //   ones staying until the new ones come.
 // - `onOpen(entry, focus)`: opens a linking page, the cursor in its text.
 // - `onLeave()`: focuses the note's text, when the whole list goes from under the keyboard.
-export function LinkedFrom({ path, titles, onOpen, onLeave }) {
+export function LinkedFrom({ root, path, titles, onOpen, onLeave }) {
   // The links last loaded, with the note they are for.
   const [loaded, setLoaded] = useState(() =>
-    lastLoaded.path === path ? lastLoaded : { path, links: [] },
+    lastLoaded.root === root && lastLoaded.path === path ? lastLoaded : { path, links: [] },
   )
   const [expanded, setExpanded] = useState(true)
   const [showAll, setShowAll] = useState(false)
@@ -55,7 +58,7 @@ export function LinkedFrom({ path, titles, onOpen, onLeave }) {
             else onLeave()
           })
         }
-        lastLoaded = { path, links }
+        lastLoaded = { root, path, links }
         // Drawn now, so the hand-on frame never runs before the list changes.
         flushSync(() => setLoaded(lastLoaded))
       },
@@ -65,7 +68,7 @@ export function LinkedFrom({ path, titles, onOpen, onLeave }) {
     return () => {
       current = false
     }
-  }, [path, titles, onLeave])
+  }, [root, path, titles, onLeave])
 
   const links = loaded.path === path ? loaded.links : []
   if (!links.length) return null

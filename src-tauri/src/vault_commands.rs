@@ -71,6 +71,16 @@ pub enum FolderChoice {
     },
 }
 
+// A vault folder opened on this device: `open` if it is the open one, `unavailable` why
+// it can't open now, in words for the user, if it can't.
+#[derive(Debug, Serialize)]
+pub struct KnownVault {
+    root: String,
+    name: String,
+    open: bool,
+    unavailable: Option<String>,
+}
+
 // What a picked folder turned out to be once checked.
 enum Checked {
     Current,
@@ -263,7 +273,7 @@ pub async fn open_chosen_vault(
     let chosen = lock(&state.chosen).take();
     let root =
         chosen.ok_or_else(|| CommandError::new(ErrorCode::NotFound, "Choose a folder first."))?;
-    switch_to(&app, &state, root).await
+    switch_to(&app, &state, root, false).await
 }
 
 // Tries again to open the folder that couldn't open at launch.
@@ -274,7 +284,7 @@ pub async fn reopen_vault(app: AppHandle, state: State<'_, AppState>) -> Command
         .ok_or_else(|| CommandError::new(ErrorCode::NotFound, "There's no folder to try again."))?;
     let checked = root.clone();
     blocking(move || ready_to_retry(&checked, default)).await?;
-    switch_to(&app, &state, root).await
+    switch_to(&app, &state, root, false).await
 }
 
 // Whether the folder that couldn't open at launch is worth trying again, in words for the
@@ -292,11 +302,88 @@ fn ready_to_retry(root: &Path, default: bool) -> CommandResult<()> {
         };
         reason.to_owned()
     };
+    Err(wont_open("Still couldn’t open", root, &reason))
+}
+
+// Whether a listed vault can open, in words for the user if not. A folder that is no
+// longer a vault is never made into one without asking.
+fn still_a_vault(root: &Path) -> CommandResult<()> {
+    vault_place::unusable_listed(root).map_or(Ok(()), |reason| {
+        Err(wont_open("Couldn’t open", root, reason))
+    })
+}
+
+fn wont_open(lead: &str, root: &Path, reason: &str) -> CommandError {
     let name = folder_name(root);
-    Err(CommandError::new(
-        ErrorCode::NotFound,
-        format!("Still couldn’t open “{name}”. {reason}"),
-    ))
+    CommandError::new(ErrorCode::NotFound, format!("{lead} “{name}”. {reason}"))
+}
+
+// The vault folders opened on this device, most recent first.
+#[tauri::command]
+pub async fn list_vaults(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<KnownVault>> {
+    let dir = data_dir(&app)?;
+    let current = open_root(&state).await?;
+    blocking(move || {
+        let roots = vault_place::known_vaults(&dir).map_err(CommandError::internal)?;
+        Ok(roots
+            .iter()
+            .map(|root| known_vault(root, current.as_deref()))
+            .collect())
+    })
+    .await
+}
+
+// Checks the folder, so it runs off the async workers.
+fn known_vault(root: &Path, current: Option<&Path>) -> KnownVault {
+    let open = Some(root) == current;
+    KnownVault {
+        root: shown(root),
+        name: folder_name(root),
+        open,
+        unavailable: (!open)
+            .then(|| vault_place::unusable_listed(root))
+            .flatten()
+            .map(str::to_owned),
+    }
+}
+
+// The listed vault shown as `root`: the webview opens only folders the user picked before.
+fn listed(app: &AppHandle, root: &str) -> CommandResult<Option<PathBuf>> {
+    let roots = vault_place::known_vaults(&data_dir(app)?).map_err(CommandError::internal)?;
+    Ok(roots.into_iter().find(|known| shown(known) == root))
+}
+
+// Opens the listed vault shown as `root` in place of the open one.
+#[tauri::command]
+pub async fn open_known_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+) -> CommandResult<VaultInfo> {
+    let root = listed(&app, &root)?.ok_or_else(|| {
+        CommandError::new(
+            ErrorCode::NotFound,
+            "That vault isn’t in the list anymore. Open its folder instead.",
+        )
+    })?;
+    switch_to(&app, &state, root, true).await
+}
+
+// Takes the vault shown as `root` off the list; its folder and notes are left as they are.
+#[tauri::command]
+pub async fn forget_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+) -> CommandResult<()> {
+    let _listing = lock(&state.listing);
+    let Some(root) = listed(&app, &root)? else {
+        return Ok(());
+    };
+    vault_place::forget_known_vault(&data_dir(&app)?, &root).map_err(CommandError::internal)
 }
 
 // Shows the folder that couldn't open at launch in the system's file manager.
@@ -364,19 +451,28 @@ fn cannot_open(root: &Path, error: VaultError, wrote: bool) -> CommandError {
 // Opens the vault at `root` in place of the open one; on any failure the open vault stays.
 // Commands queued before the swap finish on the old vault and later ones reach the new one,
 // as the vault thread runs work in order. The webview saves its edits first (docs/03 §2).
-async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandResult<VaultInfo> {
+// A `listed` vault must still be one, checked in the same step as the open.
+async fn switch_to(
+    app: &AppHandle,
+    state: &AppState,
+    root: PathBuf,
+    listed: bool,
+) -> CommandResult<VaultInfo> {
     let Ok(_switching) = state.switching.try_lock() else {
         return Err(CommandError::coded(ErrorCode::Busy));
     };
     let current = open_root(state).await?;
     let home = home(app)?;
     let index_cache = state.index_cache.clone();
-    let opened = blocking(
-        move || match check_folder(&root, &home, current.as_deref())? {
+    let opened = blocking(move || {
+        if listed {
+            still_a_vault(&root)?;
+        }
+        match check_folder(&root, &home, current.as_deref())? {
             Checked::Current => Ok(None),
             Checked::Fits(root, kind) => open_checked(&root, &kind, &index_cache).map(Some),
-        },
-    )
+        }
+    })
     .await?;
     let Some(mut vault) = opened else {
         let open = open_vault(state).await?.ok_or(VaultGone)?;
@@ -399,8 +495,9 @@ async fn switch_to(app: &AppHandle, state: &AppState, root: PathBuf) -> CommandR
     Ok(info(state, &open, renamed))
 }
 
-// Remembers `root` for the next launch; the default is kept as no choice, so it follows
-// the home folder. Failing only costs the choice at the next launch.
+// Remembers `root` for the next launch, and first in the list of opened vaults; the default
+// is kept as no choice, so it follows the home folder. Failing only costs the choice at the
+// next launch, or its place in the list.
 fn remember(app: &AppHandle, root: &Path) {
     let remembered = data_dir(app)
         .map_err(|_| "no app data folder".to_owned())
@@ -410,12 +507,15 @@ fn remember(app: &AppHandle, root: &Path) {
                 .home_dir()
                 .ok()
                 .and_then(|home| fs::canonicalize(home.join(VAULT_FOLDER)).ok());
+            let state = app.state::<AppState>();
+            let _listing = lock(&state.listing);
             let saved = if default.as_deref() == Some(root) {
                 vault_place::forget_root(&dir)
             } else {
                 vault_place::save_root(&dir, root)
             };
-            saved.map_err(|error| error.to_string())
+            let listed = vault_place::add_known_vault(&dir, root);
+            saved.and(listed).map_err(|error| error.to_string())
         });
     if let Err(error) = remembered {
         eprintln!("Couldn't remember the vault folder for next time: {error}");
@@ -494,6 +594,41 @@ mod tests {
                 Some("CortexMD can't read some files in “Notes”. Check their permissions."),
             );
         }
+    }
+
+    #[test]
+    fn listed_vaults_say_why_they_cant_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = dir.path().join("Open");
+        let work = dir.path().join("Work");
+        fs::create_dir_all(open.join(".cortex")).unwrap();
+        fs::create_dir_all(work.join(".cortex")).unwrap();
+        let gone = dir.path().join("Unplugged");
+
+        let shown = known_vault(&open, Some(&open));
+        assert!(shown.open);
+        assert_eq!(shown.name, "Open");
+        assert_eq!(shown.unavailable, None);
+        let other = known_vault(&work, Some(&open));
+        assert!(!other.open);
+        assert_eq!(other.unavailable, None);
+        let missing = known_vault(&gone, Some(&open)).unavailable.unwrap();
+        assert!(missing.starts_with("The folder is missing."));
+        // The list has no Try again; opening it again checks again.
+        assert!(missing.ends_with("then open this list again."));
+
+        still_a_vault(&work).unwrap();
+        let refused = still_a_vault(&gone).err().unwrap();
+        assert!(
+            refused
+                .message()
+                .unwrap()
+                .starts_with("Couldn’t open “Unplugged”. The folder is missing.")
+        );
+        // A folder that lost its .cortex is never made into a vault again unasked.
+        fs::create_dir(&gone).unwrap();
+        assert!(still_a_vault(&gone).is_err());
+        assert!(!gone.join(".cortex").exists());
     }
 
     #[test]

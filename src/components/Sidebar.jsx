@@ -54,7 +54,7 @@ export function Sidebar({
           data-vault-button
           aria-haspopup="dialog"
           aria-expanded={Boolean(vaultOpen)}
-          aria-label={vault ? `Vault ${vault.name}. Open another folder` : 'Vault folder'}
+          aria-label={vault ? `Vault ${vault.name}. Switch vaults` : 'Vaults'}
           title={vault?.root}
           onClick={(event) => onVault(event.currentTarget)}
           className="-ml-2 flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold tracking-tight transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"

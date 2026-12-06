@@ -164,6 +164,16 @@ export const reopenVault = () => invoke('reopen_vault')
 // Shows the folder that couldn't open at launch in the system's file manager.
 export const showUnavailableFolder = () => invoke('show_unavailable_folder')
 
+// The vault folders opened on this device, most recent first: `[{ root, name, open,
+// unavailable }]`, `open` for the open vault, `unavailable` why one can't open now, or null.
+export const listVaults = () => invoke('list_vaults')
+
+// Opens the listed vault at `root` in place of the open one; resolves as `openChosenVault`.
+export const openKnownVault = (root) => invoke('open_known_vault', { root })
+
+// Takes the vault at `root` off the list; its folder and notes stay as they are.
+export const forgetVault = (root) => invoke('forget_vault', { root })
+
 // Words for each error code (errorCodes.json, from vault-core's ErrorCode), shown when the
 // backend sends a code without a message of its own.
 export const ERROR_MESSAGES = {

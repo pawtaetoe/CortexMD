@@ -38,6 +38,8 @@ pub struct AppState {
     unavailable: Mutex<Option<Unavailable>>,
     // Held while a switch runs, so two never overlap.
     switching: tokio::sync::Mutex<()>,
+    // Held while the list of opened vaults or the launch choice changes, so none is lost.
+    listing: Mutex<()>,
     // Where a read-only vault keeps its index, in the app's cache folder.
     index_cache: PathBuf,
 }
@@ -222,6 +224,12 @@ pub fn run() {
             let index_cache = paths.app_cache_dir()?.join("read-only-indexes");
             let (vault, unavailable) = open_at_launch(saved, &default, &index_cache);
             let root = vault.as_ref().map(|vault| vault.root().to_path_buf());
+            // Lists a vault opened before there was a list, too.
+            if let Some(root) = &root
+                && let Err(error) = vault_place::add_known_vault(&data_dir, root)
+            {
+                eprintln!("Couldn't list the vault folder for switching: {error}");
+            }
             app.manage(AppState {
                 vault: VaultService::start(vault)?,
                 device_id: device_id(&data_dir)?,
@@ -229,6 +237,7 @@ pub fn run() {
                 chosen: Mutex::new(None),
                 unavailable: Mutex::new(unavailable),
                 switching: tokio::sync::Mutex::new(()),
+                listing: Mutex::new(()),
                 index_cache,
             });
             if let Some(root) = root {
@@ -270,6 +279,9 @@ pub fn run() {
             vault_commands::open_chosen_vault,
             vault_commands::reopen_vault,
             vault_commands::show_unavailable_folder,
+            vault_commands::list_vaults,
+            vault_commands::open_known_vault,
+            vault_commands::forget_vault,
         ])
         .run(tauri::generate_context!())
         .expect("CortexMD failed to start");

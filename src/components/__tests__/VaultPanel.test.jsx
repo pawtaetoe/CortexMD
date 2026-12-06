@@ -2,18 +2,35 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chooseVaultFolder, openChosenVault } from '../../vault.js'
+import {
+  chooseVaultFolder,
+  forgetVault,
+  listVaults,
+  openChosenVault,
+  openKnownVault,
+} from '../../vault.js'
 import { VaultPanel } from '../VaultPanel.jsx'
 
 vi.mock('../../vault.js', () => ({
   chooseVaultFolder: vi.fn(),
   openChosenVault: vi.fn(),
+  listVaults: vi.fn(),
+  openKnownVault: vi.fn(),
+  forgetVault: vi.fn(),
   errorMessage: (error) => error.message,
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const VAULT = { name: 'CortexMD', root: '/home/me/CortexMD' }
+const OPEN = { ...VAULT, open: true, unavailable: null }
+const WORK = { name: 'Work', root: '/home/me/Work', open: false, unavailable: null }
+const GONE = {
+  name: 'Stick',
+  root: '/media/me/Stick',
+  open: false,
+  unavailable: 'The folder is missing.',
+}
 let root, container, onOpen, onClose
 
 async function mount(props = {}) {
@@ -33,6 +50,7 @@ async function mount(props = {}) {
 }
 
 beforeEach(() => {
+  listVaults.mockResolvedValue([OPEN])
   container = document.body.appendChild(document.createElement('div'))
   root = createRoot(container)
 })
@@ -46,6 +64,8 @@ afterEach(() => {
 const button = (name) =>
   [...container.querySelectorAll('button')].find((element) => element.textContent.trim() === name)
 const click = (name) => act(async () => button(name).click())
+// The alert with something to say; empty ones wait to be read out.
+const shownAlert = () => container.querySelector('[role="alert"]:not(.sr-only)')
 
 describe('VaultPanel', () => {
   it('shows the open vault and opens a folder that is ready at once', async () => {
@@ -76,7 +96,7 @@ describe('VaultPanel', () => {
     })
     await mount()
     await click('Open another folder…')
-    expect(container.querySelector('[role="alert"]').textContent).toBe('That folder holds a vault.')
+    expect(shownAlert().textContent).toBe('That folder holds a vault.')
     expect(button('Choose another folder…')).toBeTruthy()
   })
 
@@ -85,7 +105,7 @@ describe('VaultPanel', () => {
     await mount()
     onOpen.mockRejectedValue(new Error('CortexMD can’t write to “Work”.'))
     await click('Open another folder…')
-    expect(container.querySelector('[role="alert"]').textContent).toContain('can’t write')
+    expect(shownAlert().textContent).toContain('can’t write')
   })
 
   it('opens the picker straight away when asked, and does nothing on cancel', async () => {
@@ -114,6 +134,104 @@ describe('VaultPanel', () => {
     act(() => root.render(null))
     await act(async () => pick({ status: 'ready', name: 'Work' }))
     expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('lists the vaults opened, marking the open one', async () => {
+    listVaults.mockResolvedValue([OPEN, WORK, GONE])
+    await mount()
+    const rows = [...container.querySelectorAll('li')]
+    expect(rows.map((row) => row.querySelector('.truncate').textContent)).toEqual([
+      'CortexMD',
+      'Work',
+      'Stick',
+    ])
+    expect(rows[0].querySelector('[aria-current="true"]').textContent).toContain('Open')
+    // The open vault can't be removed; the rest can.
+    expect(rows[0].querySelector('[data-forget]')).toBeNull()
+    expect(rows[1].querySelector('[data-forget]').getAttribute('aria-label')).toBe(
+      'Remove Work from the list',
+    )
+    // A missing folder says why and offers only Remove.
+    expect(rows[2].textContent).toContain('Unavailable')
+    expect(rows[2].textContent).toContain('The folder is missing.')
+    expect(rows[2].querySelectorAll('button')).toHaveLength(1)
+    expect(button('Remove')).toBe(rows[2].querySelector('[data-forget]'))
+  })
+
+  it('switches to a listed vault in one click', async () => {
+    listVaults.mockResolvedValue([OPEN, WORK])
+    await mount()
+    const row = container.querySelectorAll('li')[1].querySelector('button')
+    await act(async () => row.click())
+    expect(container.textContent).toContain('Opening “Work”…')
+    // The list stays, out of reach, so the panel keeps its size.
+    expect(container.querySelector('ul').hasAttribute('inert')).toBe(true)
+    const [openNext] = onOpen.mock.calls[0]
+    openNext()
+    expect(openKnownVault).toHaveBeenCalledWith('/home/me/Work')
+  })
+
+  it('says why a listed vault would not open, back on the list with Remove', async () => {
+    listVaults.mockResolvedValue([OPEN, WORK])
+    await mount()
+    onOpen.mockRejectedValue(new Error('Couldn’t open “Work”. The folder is missing.'))
+    listVaults.mockResolvedValue([OPEN, { ...WORK, unavailable: 'The folder is missing.' }])
+    await act(async () => container.querySelectorAll('li')[1].querySelector('button').click())
+    expect(shownAlert().textContent).toContain('The folder is missing.')
+    expect(container.querySelector('ul').hasAttribute('inert')).toBe(false)
+    const rows = container.querySelectorAll('li')
+    expect(rows[1].textContent).toContain('Unavailable')
+    expect(rows[1].querySelectorAll('button')).toHaveLength(1)
+    expect(button('Open another folder…')).toBeTruthy()
+  })
+
+  it('opens at the size of the list last loaded', async () => {
+    listVaults.mockResolvedValue([OPEN, WORK, GONE])
+    await mount()
+    act(() => root.render(null))
+    listVaults.mockReturnValue(new Promise(() => {}))
+    await mount()
+    expect(container.querySelectorAll('li')).toHaveLength(3)
+  })
+
+  it('reads why a vault is unavailable with its Remove', async () => {
+    listVaults.mockResolvedValue([OPEN, GONE])
+    await mount()
+    const remove = button('Remove')
+    const reason = document.getElementById(remove.getAttribute('aria-describedby'))
+    expect(reason.textContent).toBe('The folder is missing.')
+  })
+
+  it('removes a vault from the list, moving focus to the next Remove, then the add button', async () => {
+    listVaults.mockResolvedValue([OPEN, WORK, GONE])
+    forgetVault.mockResolvedValue()
+    await mount()
+    await act(async () =>
+      container.querySelector('[aria-label="Remove Work from the list"]').click(),
+    )
+    expect(forgetVault).toHaveBeenCalledWith('/home/me/Work')
+    expect(container.textContent).not.toContain('/home/me/Work')
+    expect(document.activeElement).toBe(button('Remove'))
+    // The last one leaves focus on adding a folder.
+    await click('Remove')
+    expect(document.activeElement).toBe(button('Open another folder…'))
+    expect(container.querySelectorAll('li')).toHaveLength(1)
+  })
+
+  it('puts a vault back and says why when removing fails', async () => {
+    listVaults.mockResolvedValue([OPEN, WORK])
+    forgetVault.mockRejectedValue(new Error('CortexMD couldn’t write a file it needed.'))
+    await mount()
+    await act(async () => container.querySelector('[data-forget]').click())
+    expect(shownAlert().textContent).toBe('CortexMD couldn’t write a file it needed.')
+    expect(container.textContent).toContain('/home/me/Work')
+  })
+
+  it('shows the open vault when the list cannot load', async () => {
+    listVaults.mockRejectedValue(new Error('CortexMD couldn’t read a file it needed.'))
+    await mount()
+    expect(container.querySelectorAll('li')).toHaveLength(1)
+    expect(shownAlert().textContent).toContain('couldn’t read')
   })
 
   it('closes on Escape', async () => {

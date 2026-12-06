@@ -1,5 +1,5 @@
 // Which folder the desktop vault lives in (docs/03 §5): the user's choice, kept in the app's
-// data folder, or `<home>/CortexMD`.
+// data folder, or `<home>/CortexMD`; and the vault folders opened on this device.
 
 use std::fs;
 use std::io;
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use vault_core::VaultError;
 
 const VAULT_ROOT_FILE: &str = "vault-root";
+const KNOWN_VAULTS_FILE: &str = "vaults";
 
 // The folder chosen last, if one was; None for the default.
 pub fn saved_root(data_dir: &Path) -> io::Result<Option<PathBuf>> {
@@ -19,15 +20,68 @@ pub fn saved_root(data_dir: &Path) -> io::Result<Option<PathBuf>> {
     }
 }
 
-// Remembers `root` for the next launch; a half-written file never replaces the last one.
+// Remembers `root` for the next launch.
 pub fn save_root(data_dir: &Path, root: &Path) -> io::Result<()> {
-    let text = root.to_str().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "folder name isn't plain text")
-    })?;
+    write_data(data_dir, VAULT_ROOT_FILE, &format!("{}\n", plain(root)?))
+}
+
+// The vault folders opened on this device, most recent first, one per line.
+pub fn known_vaults(data_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match fs::read_to_string(data_dir.join(KNOWN_VAULTS_FILE)) {
+        Ok(text) => Ok(text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(PathBuf::from)
+            .collect()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+// Puts `root` first in the list of opened vaults, once.
+pub fn add_known_vault(data_dir: &Path, root: &Path) -> io::Result<()> {
+    if plain(root)?.contains('\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "folder name holds a line break",
+        ));
+    }
+    let mut roots = known_vaults(data_dir)?;
+    roots.retain(|known| known != root);
+    roots.insert(0, root.to_path_buf());
+    save_known_vaults(data_dir, &roots)
+}
+
+// Takes `root` off the list of opened vaults, and off the next launch if it was the choice,
+// so launch never retries a removed vault; its folder is left as it is.
+pub fn forget_known_vault(data_dir: &Path, root: &Path) -> io::Result<()> {
+    if saved_root(data_dir)?.as_deref() == Some(root) {
+        forget_root(data_dir)?;
+    }
+    let mut roots = known_vaults(data_dir)?;
+    roots.retain(|known| known != root);
+    save_known_vaults(data_dir, &roots)
+}
+
+fn save_known_vaults(data_dir: &Path, roots: &[PathBuf]) -> io::Result<()> {
+    let text = roots
+        .iter()
+        .map(|root| plain(root).map(|text| format!("{text}\n")))
+        .collect::<io::Result<String>>()?;
+    write_data(data_dir, KNOWN_VAULTS_FILE, &text)
+}
+
+fn plain(root: &Path) -> io::Result<&str> {
+    root.to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "folder name isn't plain text"))
+}
+
+// Writes `name` in the app's data folder; a half-written file never replaces the last one.
+fn write_data(data_dir: &Path, name: &str, text: &str) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
-    let temporary = data_dir.join(format!("{VAULT_ROOT_FILE}.tmp"));
-    fs::write(&temporary, format!("{text}\n"))?;
-    fs::rename(&temporary, data_dir.join(VAULT_ROOT_FILE))
+    let temporary = data_dir.join(format!("{name}.tmp"));
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, data_dir.join(name))
 }
 
 // Goes back to the default, which then follows the home folder.
@@ -60,6 +114,19 @@ pub fn unusable(root: &Path) -> Option<&'static str> {
             ),
         },
     }
+}
+
+// `unusable` for the list of vaults, which has no Try again but checks each time it opens.
+pub fn unusable_listed(root: &Path) -> Option<&'static str> {
+    unusable(root).map(|reason| match reason {
+        MISSING => {
+            "The folder is missing. If it's on a drive that isn't connected, connect it, then open this list again."
+        }
+        DENIED => {
+            "CortexMD isn't allowed to read or write there. Check the folder's permissions, then open this list again."
+        }
+        other => other,
+    })
 }
 
 // Why a vault wouldn't open, in words for the user, with what to do about it.
@@ -102,6 +169,50 @@ mod tests {
         forget_root(data.path()).unwrap();
         assert_eq!(saved_root(data.path()).unwrap(), None);
         forget_root(data.path()).unwrap();
+    }
+
+    #[test]
+    fn opened_vaults_are_listed_most_recent_first_until_forgotten() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(known_vaults(data.path()).unwrap().is_empty());
+        let (home, work) = (Path::new("/home/me/CortexMD"), Path::new("/home/me/Work"));
+        add_known_vault(data.path(), home).unwrap();
+        add_known_vault(data.path(), work).unwrap();
+        assert_eq!(known_vaults(data.path()).unwrap(), [work, home]);
+        // Opening one again moves it up, never listing it twice.
+        add_known_vault(data.path(), home).unwrap();
+        assert_eq!(known_vaults(data.path()).unwrap(), [home, work]);
+        forget_known_vault(data.path(), home).unwrap();
+        assert_eq!(known_vaults(data.path()).unwrap(), [work]);
+        // One not listed changes nothing.
+        forget_known_vault(data.path(), home).unwrap();
+        assert_eq!(known_vaults(data.path()).unwrap(), [work]);
+    }
+
+    #[test]
+    fn forgetting_the_launch_choice_goes_back_to_the_default() {
+        let data = tempfile::tempdir().unwrap();
+        let (stick, work) = (Path::new("/media/me/Stick"), Path::new("/home/me/Work"));
+        add_known_vault(data.path(), stick).unwrap();
+        add_known_vault(data.path(), work).unwrap();
+        save_root(data.path(), stick).unwrap();
+        // Another vault leaves the choice alone.
+        forget_known_vault(data.path(), work).unwrap();
+        assert_eq!(saved_root(data.path()).unwrap().as_deref(), Some(stick));
+        forget_known_vault(data.path(), stick).unwrap();
+        assert_eq!(saved_root(data.path()).unwrap(), None);
+        assert!(known_vaults(data.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_folder_name_with_a_line_break_is_not_listed() {
+        let data = tempfile::tempdir().unwrap();
+        add_known_vault(data.path(), Path::new("/home/me/Work")).unwrap();
+        assert!(add_known_vault(data.path(), Path::new("/home/me/a\nb")).is_err());
+        assert_eq!(
+            known_vaults(data.path()).unwrap(),
+            [Path::new("/home/me/Work")],
+        );
     }
 
     #[test]

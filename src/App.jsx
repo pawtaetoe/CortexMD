@@ -3,6 +3,7 @@ import { CommandPalette } from './components/CommandPalette.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
+import { noteToReopen, rememberNote } from './lastNote.js'
 import { canMoveTo, movedPath, relocatePage } from './pageMoves.js'
 import {
   HISTORY_COMMAND,
@@ -61,6 +62,21 @@ export function App() {
       return false
     }
   }, [])
+
+  // The next launch reopens the note open now; nothing is open yet before the launch reopen.
+  const launched = useRef(false)
+  const openedPath = open?.path ?? null
+  useEffect(() => {
+    if (openedPath || launched.current) rememberNote(openedPath)
+  }, [openedPath])
+
+  // On launch, once the list is in, the last note opens; a note opened first wins.
+  useEffect(() => {
+    if (launched.current || notes.status !== 'ready') return
+    launched.current = true
+    const last = noteToReopen(notes.items)
+    if (last && openPath.current === null) openNote(last)
+  }, [notes, openNote])
 
   // Ctrl/⌘+K opens the palette from anywhere; inside it, the same keys close it.
   const [paletteOpen, setPaletteOpen] = useState(false)

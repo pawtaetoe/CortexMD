@@ -61,7 +61,7 @@ export const SuggestionList = forwardRef(function SuggestionList(
     <div
       // Clicks and scrollbar drags must not take focus from the editor.
       onMouseDown={(event) => event.preventDefault()}
-      className="menu-enter w-72 overflow-hidden rounded-xl border border-stone-200 bg-white py-1.5 shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
+      className="fade-enter w-72 overflow-hidden rounded-xl border border-stone-200 bg-white py-1.5 shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
       <ul
         ref={list}

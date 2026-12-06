@@ -56,19 +56,19 @@ body {
 }
 
 .fade-enter {
-  animation: fade-enter 140ms ease-out;
+  animation: fade-enter 120ms ease-out;
 }
 
-/* Side panels slide in from the right edge. */
+/* Side panels slide in a little from the right edge. */
 @keyframes sheet-enter {
   from {
     opacity: 0;
-    transform: translateX(24px);
+    transform: translateX(12px);
   }
 }
 
 .sheet-enter {
-  animation: sheet-enter 200ms ease-out;
+  animation: sheet-enter 160ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -89,8 +89,8 @@ body {
   }
 }
 
-/* With the View Transitions API, opening a note crossfades the old view into the new one with
-   a slight upward slide, and the clicked row morphs into the title (src/viewTransition.js). */
+/* With the View Transitions API, opening a note crossfades the old view into the new one,
+   and the clicked row morphs into the title (src/viewTransition.js). */
 .note-view {
   view-transition-name: note-view;
 }
@@ -109,16 +109,15 @@ body {
 @keyframes view-leave {
   to {
     opacity: 0;
-    transform: translateY(-8px);
   }
 }
 
 ::view-transition-old(note-view) {
-  animation: view-leave 180ms ease-out both;
+  animation: view-leave 140ms ease-out both;
 }
 
 ::view-transition-new(note-view) {
-  animation: view-enter 200ms ease-out both;
+  animation: view-enter 160ms ease-out both;
 }
 
 ::view-transition-group(note-title) {
@@ -131,37 +130,26 @@ body {
   animation: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  @keyframes view-leave {
-    to {
-      opacity: 0;
-    }
-  }
-}
-
-/* A cover added to an open note grows in; a removed one folds away (src/components/PageCover.jsx). */
+/* A cover added to an open note fades in; a removed one fades out, then the page closes
+   up at once (src/components/PageCover.jsx). Animating its height reflowed the whole note. */
 @keyframes cover-enter {
   from {
-    min-height: 0;
-    height: 0;
     opacity: 0;
   }
 }
 
 @keyframes cover-leave {
   to {
-    min-height: 0;
-    height: 0;
     opacity: 0;
   }
 }
 
 .cover-enter {
-  animation: cover-enter 220ms ease-out;
+  animation: cover-enter 150ms ease-out;
 }
 
 .cover-leave {
-  animation: cover-leave 200ms ease-in forwards;
+  animation: cover-leave 150ms ease-in forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -585,7 +573,6 @@ body {
 /* Embedded files (docs/03 §4). */
 .note-content .file-embed {
   border-radius: 8px;
-  transition: box-shadow 120ms;
 }
 
 .note-content .file-embed.ProseMirror-selectednode {
@@ -605,7 +592,7 @@ body {
   height: auto;
   border-radius: 8px;
   opacity: 0;
-  transition: opacity 200ms ease-out;
+  transition: opacity 150ms ease-out;
 }
 
 .note-content .file-embed img.is-loaded {
@@ -666,7 +653,7 @@ body {
 .pdf-viewer::backdrop {
   background: rgb(28 25 23 / 0.85);
   opacity: 0;
-  transition: opacity 200ms ease-out;
+  transition: opacity 150ms ease-out;
 }
 
 .image-viewer.is-shown::backdrop,
@@ -678,7 +665,7 @@ body {
   padding: 0;
   flex-direction: column;
   opacity: 0;
-  transition: opacity 200ms ease-out;
+  transition: opacity 150ms ease-out;
 }
 
 .pdf-viewer[open] {
@@ -761,15 +748,11 @@ body {
   border-radius: 6px;
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
   opacity: 0;
-  transform: scale(0.96);
-  transition:
-    opacity 200ms ease-out,
-    transform 200ms ease-out;
+  transition: opacity 150ms ease-out;
 }
 
 .image-viewer.is-shown img {
   opacity: 1;
-  transform: none;
 }
 
 .note-content .embed-pdf {
@@ -861,11 +844,6 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .note-content .embed-loading,
-  .note-content .embed-pdf canvas:not(.is-loaded) {
-    animation: none;
-  }
-
   .note-content .file-embed img,
   .image-viewer img,
   .image-viewer::backdrop,
@@ -873,18 +851,14 @@ body {
   .pdf-viewer::backdrop {
     transition: none;
   }
-
-  .image-viewer img {
-    transform: none;
-  }
 }
 
-/* Blocks selected with Esc and Shift+↑/↓; the text caret is hidden meanwhile. */
+/* Blocks selected with Esc and Shift+↑/↓; the text caret is hidden meanwhile. Selection
+   shows at once. */
 .note-content .is-block-selected {
   border-radius: 4px;
   background: color-mix(in oklab, var(--color-indigo-500) 14%, transparent);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-indigo-500) 14%, transparent);
-  transition: background-color 120ms;
 }
 
 /* Where a dragged block will land. */

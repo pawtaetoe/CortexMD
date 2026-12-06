@@ -72,7 +72,7 @@ export function FormattingToolbar({ editor }) {
       editor={editor}
       shouldShow={shouldShow}
       options={{ placement: 'top-start', offset: 8, onHide: () => setLinkDraft(null) }}
-      className="menu-enter z-40 flex items-center gap-0.5 rounded-xl border border-stone-200 bg-white p-1 shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
+      className="fade-enter z-40 flex items-center gap-0.5 rounded-xl border border-stone-200 bg-white p-1 shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
       {linkDraft === null ? (
         <div role="toolbar" aria-label="Format text" className="flex items-center gap-0.5">

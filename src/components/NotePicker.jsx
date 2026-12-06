@@ -133,10 +133,7 @@ export function NotePicker({ anchor, exclude, allows, topLevel = false, onPick, 
         role="listbox"
         aria-label="Notes"
         aria-busy={pending}
-        // Notes from the previous query fade while the new search runs.
-        className={`max-h-72 overflow-y-auto py-1.5 transition-opacity duration-[120ms] empty:hidden ${
-          pending ? 'opacity-50' : ''
-        }`}
+        className="max-h-72 overflow-y-auto py-1.5 empty:hidden"
       >
         {options.map((option, optionIndex) => {
           const selected = optionIndex === index

@@ -292,10 +292,7 @@ function VersionList({ list, selected, listboxRef, onSelect, onKeyDown, onRetry 
         className="space-y-2 border-r border-stone-200 p-4 dark:border-stone-700"
       >
         {[0, 1, 2].map((row) => (
-          <div
-            key={row}
-            className="h-10 animate-pulse rounded-lg bg-stone-100 motion-reduce:animate-none dark:bg-stone-800"
-          />
+          <div key={row} className="h-10 rounded-lg bg-stone-100 dark:bg-stone-800" />
         ))}
       </div>
     )
@@ -387,7 +384,7 @@ function DiffView({ diff, onRetry }) {
           <div
             key={width}
             style={{ width: `${width}%` }}
-            className="h-4 animate-pulse rounded bg-stone-100 motion-reduce:animate-none dark:bg-stone-800"
+            className="h-4 rounded bg-stone-100 dark:bg-stone-800"
           />
         ))}
       </div>

@@ -306,11 +306,7 @@ export function NoteEditor({
           onGone={coverGone}
         />
       )}
-      <article
-        className={`mx-auto max-w-[45rem] px-6 pb-24 transition-[padding-top] duration-200 ease-out motion-reduce:transition-none ${
-          cover != null ? 'pt-4' : 'pt-10'
-        }`}
-      >
+      <article className={`mx-auto max-w-[45rem] px-6 pb-24 ${cover != null ? 'pt-4' : 'pt-10'}`}>
         <p role="status" className="sr-only">
           {coverNews}
         </p>

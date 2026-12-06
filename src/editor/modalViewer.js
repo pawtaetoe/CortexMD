@@ -1,5 +1,5 @@
 // Longest close fade, in ms; matches the viewers' transitions in styles.css.
-const FADE_MS = 200
+const FADE_MS = 150
 
 // Shows `children` full screen in a modal dialog with class `className` over a dimmed page.
 // Esc closes it, and focus returns to what opened it. Returns `{ viewer, close }`.

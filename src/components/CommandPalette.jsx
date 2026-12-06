@@ -130,15 +130,7 @@ export function CommandPalette({ commands, onRun, onClose }) {
           className="max-h-[50vh] overflow-y-auto py-2"
         >
           {groups.map(([group, members]) => (
-            <div
-              key={group}
-              role="group"
-              aria-label={group}
-              // Notes from the previous query fade while the new search runs.
-              className={`transition-opacity duration-[120ms] ${
-                pending && group === 'Notes' ? 'opacity-50' : ''
-              }`}
-            >
+            <div key={group} role="group" aria-label={group}>
               <p
                 aria-hidden="true"
                 className="px-4 pt-2 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400"

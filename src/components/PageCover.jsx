@@ -90,7 +90,8 @@ function CoverImage({ cover }) {
       {!loaded && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-stone-200/60 motion-safe:animate-pulse dark:bg-stone-700/50"
+          data-cover-placeholder
+          className="absolute inset-0 bg-stone-200/60 dark:bg-stone-700/50"
         />
       )}
       {image.url && (
@@ -101,7 +102,7 @@ function CoverImage({ cover }) {
           draggable={false}
           onLoad={() => setImage((current) => ({ ...current, status: 'loaded' }))}
           onError={() => setImage({ status: 'missing', url: null })}
-          className={`h-full w-full object-cover transition-opacity duration-200 ease-out motion-reduce:transition-none ${
+          className={`h-full w-full object-cover transition-opacity duration-150 ease-out motion-reduce:transition-none ${
             loaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -111,4 +112,4 @@ function CoverImage({ cover }) {
 }
 
 const coverButton =
-  'rounded-md bg-white/85 px-2.5 py-1 text-xs font-medium text-stone-700 shadow-sm backdrop-blur transition-colors duration-[120ms] hover:bg-white focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:cursor-default disabled:opacity-70 dark:bg-stone-900/85 dark:text-stone-200 dark:hover:bg-stone-900'
+  'rounded-md bg-white/90 px-2.5 py-1 text-xs font-medium text-stone-700 shadow-sm transition-colors duration-[120ms] hover:bg-white focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:cursor-default disabled:opacity-70 dark:bg-stone-900/90 dark:text-stone-200 dark:hover:bg-stone-900'

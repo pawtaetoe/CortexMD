@@ -105,17 +105,31 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
     return () => clearTimeout(timer)
   }, [notice])
 
+  // The handle follows the pointer once per frame at most: finding the block reads layout.
+  const pointer = useRef({ frame: 0, x: 0, y: 0 })
+  useEffect(() => () => cancelAnimationFrame(pointer.current.frame), [])
   const onMouseMove = (event) => {
     if (!editor || menu || event.target.closest('[data-block-handle]')) return
-    const view = editor.view
-    const bounds = view.dom.getBoundingClientRect()
-    // The gutter counts as the line beside it.
-    const left = Math.min(Math.max(event.clientX, bounds.left + 1), bounds.right - 1)
-    const found = view.posAtCoords({ left, top: event.clientY })
-    const block = found && blockAt(view.state.doc, found.inside >= 0 ? found.inside : found.pos)
-    if (block?.node === spot?.block.node && block?.pos === spot?.block.pos) return
-    setSpot(block ? spotFor(block) : null)
+    pointer.current.x = event.clientX
+    pointer.current.y = event.clientY
+    if (pointer.current.frame) return
+    pointer.current.frame = requestAnimationFrame(() => {
+      pointer.current.frame = 0
+      const view = editor.view
+      const bounds = view.dom.getBoundingClientRect()
+      // The gutter counts as the line beside it.
+      const left = Math.min(Math.max(pointer.current.x, bounds.left + 1), bounds.right - 1)
+      const found = view.posAtCoords({ left, top: pointer.current.y })
+      const block = found && blockAt(view.state.doc, found.inside >= 0 ? found.inside : found.pos)
+      setSpot((current) => {
+        if (block?.node === current?.block.node && block?.pos === current?.block.pos) return current
+        return block ? spotFor(block) : null
+      })
+    })
   }
+  // Where the handle last stood, so it fades out there instead of flying off.
+  const [shownAt, setShownAt] = useState(null)
+  if (spot && spot !== shownAt) setShownAt(spot)
 
   const closeMenu = useCallback(
     (returnFocus) => {
@@ -221,8 +235,11 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
         onClick={() => (menu ? closeMenu(true) : spot && openMenu(spot.block))}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
-        style={spot ? { transform: `translate(${spot.left}px, ${spot.top}px)` } : undefined}
-        className={`absolute top-0 left-0 flex h-6 w-6 cursor-grab items-center justify-center rounded-md text-stone-400 transition-[opacity,transform,background-color] duration-[120ms] ease-out select-none hover:bg-stone-100 hover:text-stone-600 active:cursor-grabbing motion-reduce:transition-opacity dark:text-stone-500 dark:hover:bg-stone-800 dark:hover:text-stone-300 ${
+        // It jumps to the next block rather than sliding, so a press lands on it at once.
+        style={
+          shownAt ? { transform: `translate(${shownAt.left}px, ${shownAt.top}px)` } : undefined
+        }
+        className={`absolute top-0 left-0 flex h-6 w-6 cursor-grab items-center justify-center rounded-md text-stone-400 transition-[opacity,background-color] duration-[120ms] ease-out select-none hover:bg-stone-100 hover:text-stone-600 active:cursor-grabbing dark:text-stone-500 dark:hover:bg-stone-800 dark:hover:text-stone-300 ${
           spot ? 'opacity-100' : 'pointer-events-none opacity-0'
         } ${menu ? 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300' : ''}`}
       >

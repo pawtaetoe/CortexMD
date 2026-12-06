@@ -72,11 +72,11 @@ describe('PageCover', () => {
     const img = container.querySelector('img')
     expect(img.getAttribute('alt')).toBe('')
     expect(img.className).toContain('opacity-0')
-    expect(container.querySelector('.animate-pulse, [class*="animate-pulse"]')).not.toBeNull()
+    expect(container.querySelector('[data-cover-placeholder]')).not.toBeNull()
 
     act(() => img.dispatchEvent(new Event('load')))
     expect(img.className).toContain('opacity-100')
-    expect(container.querySelector('[class*="animate-pulse"]')).toBeNull()
+    expect(container.querySelector('[data-cover-placeholder]')).toBeNull()
   })
 
   it('says when the image is gone, a value is not an image, or it cannot be shown', async () => {

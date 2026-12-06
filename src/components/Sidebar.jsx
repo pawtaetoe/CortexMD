@@ -329,7 +329,7 @@ function TreeNode({
           >
             <span
               aria-hidden="true"
-              className={`text-[0.6rem] transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+              className={`text-[0.6rem] transition-transform duration-[120ms] motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
             >
               ▶
             </span>
@@ -471,7 +471,7 @@ function SkeletonRows() {
       {[70, 55, 80, 45].map((width) => (
         <li
           key={width}
-          className="h-4 animate-pulse rounded bg-stone-200 motion-reduce:animate-none dark:bg-stone-800"
+          className="h-4 rounded bg-stone-200 dark:bg-stone-800"
           style={{ width: `${width}%` }}
         />
       ))}

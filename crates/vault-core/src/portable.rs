@@ -9,14 +9,11 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::atomic_fs::rename_new;
-use crate::error::VaultError;
+use crate::error::{Result, VaultError};
 use crate::path::{VaultPath, fold, is_portable_segment, portable_stem};
 use crate::vault::numbered_paths;
 
 const NOTE_EXTENSION: &str = "md";
-// Prefix of the stop-over name when only Unicode normalization changes.
-const STOPOVER_PREFIX: &str = "renaming-";
 
 // A page, or a folder without its own page, renamed to a portable name; paths from the
 // vault root, a page's with `.md`. `links_updated` once every link to it was pointed at
@@ -56,14 +53,17 @@ struct Pair {
     folder: Option<OsString>,
 }
 
+// Moves a page and its sub-page folder in one go, as `(from, to)` paths from the root.
+pub(crate) type Rename<'a> = dyn FnMut(&[(String, String)]) -> Result<()> + 'a;
+
 // Renames every page and folder under `root` whose name isn't portable, or that takes an
-// earlier one's name in another case. Folders go top-down, so a sub-page folder moves with
-// its page and what is inside it is checked under its new name.
-pub(crate) fn rename_non_portable(root: &Path) -> Pass {
+// earlier one's name in another case, through `rename`. Folders go top-down, so a sub-page
+// folder moves with its page and what is inside it is checked under its new name.
+pub(crate) fn rename_non_portable(root: &Path, rename: &mut Rename) -> Pass {
     let mut pass = Pass::default();
     let mut pending = vec![String::new()];
     while let Some(slug) = pending.pop() {
-        match rename_in(&root.join(&slug), &slug, &mut pass) {
+        match rename_in(&root.join(&slug), &slug, &mut pass, rename) {
             Ok(folders) => pending.extend(folders.iter().map(|name| joined(&slug, name))),
             Err(error) => pass.skipped.push((slug, error.into())),
         }
@@ -73,7 +73,12 @@ pub(crate) fn rename_non_portable(root: &Path) -> Pass {
 
 // Renames what needs it directly inside `dir`, at `slug` ("" for the root); returns the
 // portable folders to look in next.
-fn rename_in(dir: &Path, slug: &str, pass: &mut Pass) -> io::Result<Vec<String>> {
+fn rename_in(
+    dir: &Path,
+    slug: &str,
+    pass: &mut Pass,
+    rename: &mut Rename,
+) -> io::Result<Vec<String>> {
     let mut names = HashSet::new();
     let mut pairs: BTreeMap<OsString, Pair> = BTreeMap::new();
     for entry in fs::read_dir(dir)? {
@@ -136,8 +141,8 @@ fn rename_in(dir: &Path, slug: &str, pass: &mut Pass) -> io::Result<Vec<String>>
                 .push((shown, VaultError::PathInvalid { path, reason }));
             continue;
         };
-        if let Err(error) = rename_pair(dir, &pair, &new) {
-            pass.skipped.push((shown, error.into()));
+        if let Err(error) = pair_renames(slug, &pair, &new).and_then(|moves| rename(&moves)) {
+            pass.skipped.push((shown, error));
             continue;
         }
         let exact = kept.contains(&fold(&old));
@@ -163,36 +168,24 @@ fn rename_in(dir: &Path, slug: &str, pass: &mut Pass) -> io::Result<Vec<String>>
     Ok(folders)
 }
 
-// Renames the page, then its folder; if the folder can't move, the page goes back, so the
-// two never part.
-fn rename_pair(dir: &Path, pair: &Pair, new: &str) -> io::Result<()> {
-    let note = dir.join(format!("{new}.{NOTE_EXTENSION}"));
-    if let Some(old) = &pair.note {
-        move_entry(&dir.join(old), &note)?;
-    }
-    let Some(folder) = &pair.folder else {
-        return Ok(());
-    };
-    move_entry(&dir.join(folder), &dir.join(new)).inspect_err(|_| {
-        if let Some(old) = &pair.note {
-            // Failing too leaves both files in place under some name; nothing is lost.
-            let _ = move_entry(&note, &dir.join(old));
-        }
-    })
-}
-
-// A name differing only in normalization is the same name on APFS, so it moves by way of a
-// free stop-over name, a visible one so a crash in between leaves nothing hidden.
-fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
-    if fold(&from.to_string_lossy()) != fold(&to.to_string_lossy()) {
-        return rename_new(from, to);
-    }
-    let name = to.file_name().unwrap_or_default().to_string_lossy();
-    let stopover = to.with_file_name(format!("{STOPOVER_PREFIX}{name}"));
-    rename_new(from, &stopover)?;
-    rename_new(&stopover, to).inspect_err(|_| {
-        let _ = rename_new(&stopover, from);
-    })
+// The page's and its folder's moves to `new`, at `slug`; the journal names them as text, so
+// a name that isn't UTF-8 can't move.
+fn pair_renames(slug: &str, pair: &Pair, new: &str) -> Result<Vec<(String, String)>> {
+    let note = pair
+        .note
+        .as_ref()
+        .map(|old| (old, format!("{new}.{NOTE_EXTENSION}")));
+    let folder = pair.folder.as_ref().map(|old| (old, new.to_owned()));
+    note.into_iter()
+        .chain(folder)
+        .map(|(old, new)| match old.to_str() {
+            Some(old) => Ok((joined(slug, old), joined(slug, &new))),
+            None => Err(VaultError::PathInvalid {
+                path: joined(slug, &old.to_string_lossy()),
+                reason: "its name isn't valid UTF-8",
+            }),
+        })
+        .collect()
 }
 
 // Whether `stem` names a portable page at `slug`, and a portable folder if it has one.
@@ -239,27 +232,5 @@ fn joined(slug: &str, name: &str) -> String {
     match slug {
         "" => name.to_owned(),
         slug => format!("{slug}/{name}"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stopover_rename_lands_on_the_new_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let (from, to) = (
-            dir.path().join("cafe\u{301}.md"),
-            dir.path().join("caf\u{e9}.md"),
-        );
-        fs::write(&from, "Text\n").unwrap();
-        move_entry(&from, &to).unwrap();
-        let names: Vec<_> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        assert_eq!(names.len(), 1);
-        assert_eq!(fs::read_to_string(&to).unwrap(), "Text\n");
     }
 }

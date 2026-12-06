@@ -7,6 +7,7 @@ use serde_norway::{Mapping, Value};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::actor::{Actor, ActorKind};
+use crate::atomic_fs::check_folder_writable;
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
 use crate::attachment_index::AttachmentIndexer;
 use crate::calendar::set_task_done;
@@ -26,7 +27,7 @@ use crate::portable::{self, Renamed, SlugRename};
 use crate::schema::check_frontmatter;
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
-use crate::writer::{Change, VaultWriter, is_free, normalize_text, read_file};
+use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_file};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -171,81 +172,41 @@ impl Vault {
         if self.is_read_only() || !std::mem::take(&mut self.non_portable) {
             return Ok(Vec::new());
         }
-        let mut pass = portable::rename_non_portable(&self.root);
-        if pass.slugs.is_empty() {
-            return Ok(pass.skipped);
-        }
-        // Recorded first, so a failure below still shows the renames, links not updated.
-        let first = self.renamed.len();
-        self.renamed.extend(pass.renamed);
-        let updated = self.point_links(&pass.slugs, actor, &mut pass.skipped)?;
-        for (renamed, updated) in self.renamed[first..].iter_mut().zip(updated) {
-            renamed.links_updated = updated;
-        }
-        Ok(pass.skipped)
-    }
-
-    // Points links at the renamed pages' new names, each note in its own commit, so one
-    // that can't be written holds back no other. Returns, per rename, whether every note
-    // linking to it was updated; the rest go in `skipped`.
-    fn point_links(
-        &mut self,
-        slugs: &[SlugRename],
-        actor: &Actor,
-        skipped: &mut Vec<(String, VaultError)>,
-    ) -> Result<Vec<bool>> {
-        self.rescan()?;
-        // Each rename in turn, so a link into a renamed page's renamed sub-page gets both.
-        let rename = |slug: &str| {
-            slugs.iter().fold(None, |renamed: Option<String>, moved| {
-                let slug = renamed.as_deref().unwrap_or(slug);
-                let found = match moved.exact {
-                    true => renamed_exactly(slug, &moved.from, &moved.to),
-                    false => renamed_slug(slug, &moved.from, &moved.to),
-                };
-                found.or(renamed)
-            })
-        };
-        // Each linking note, with the renames it may link to.
-        let mut referrers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, moved) in slugs.iter().enumerate() {
-            for path in self.indexer.backlinks_under(&moved.from)? {
-                referrers.entry(path).or_default().push(index);
+        let Self {
+            root,
+            writer,
+            indexer,
+            attachments,
+            renamed,
+            ..
+        } = self;
+        let root: &Path = root;
+        let writer = writer.as_mut().ok_or(VaultError::ReadOnly)?;
+        // One lock for the whole pass, so no other process writes between renames and links.
+        writer.locked(|locked| {
+            let rename = &mut |moves: &[(String, String)]| locked.rename(moves, actor);
+            let mut pass = portable::rename_non_portable(root, rename);
+            if pass.slugs.is_empty() {
+                return Ok(pass.skipped);
             }
-        }
-        let mut updated = vec![true; slugs.len()];
-        for (path, renames) in referrers {
-            if let Err(error) = self.point_links_in(&path, rename, actor) {
-                for index in renames {
-                    updated[index] = false;
-                }
-                skipped.push((path, error));
+            // Recorded first, so a failure below still shows the renames, links not updated.
+            let first = renamed.len();
+            renamed.extend(pass.renamed);
+            let mut links = LinkPass {
+                root,
+                index: IndexParts {
+                    indexer,
+                    attachments,
+                },
+                locked,
+                actor,
+            };
+            let updated = links.point_links(&pass.slugs, &mut pass.skipped)?;
+            for (renamed, updated) in renamed[first..].iter_mut().zip(updated) {
+                renamed.links_updated = updated;
             }
-        }
-        Ok(updated)
-    }
-
-    fn point_links_in(
-        &mut self,
-        path: &str,
-        rename: impl Fn(&str) -> Option<String>,
-        actor: &Actor,
-    ) -> Result<()> {
-        let path = VaultPath::parse(path)?;
-        let (text, rev) = self.read_text(&path)?;
-        let Some(text) = rewrite_body(&text, rename) else {
-            return Ok(());
-        };
-        // A write failing after its journal entry fails again at every open, keeping the
-        // vault shut; this pass was not asked for, so a note that looks unwritable is left.
-        check_writable(&path.to_fs_path(&self.root))?;
-        let change = Change::Write {
-            path,
-            bytes: text.into_bytes(),
-            expected: Some(rev),
-            op: Some(AgentOp::MoveReferrer),
-        };
-        self.commit(vec![change], actor).map(drop)
+            Ok(pass.skipped)
+        })
     }
 
     // Pages renamed since the last call, once each, for the window to list.
@@ -271,28 +232,7 @@ impl Vault {
     // changed since the index last saw them and drops vanished ones. Returns their paths,
     // sorted. The app's own writes are indexed by their commit, so they never show here.
     pub fn rescan(&mut self) -> Result<Vec<String>> {
-        let report = self.indexer.scan()?;
-        // An attachment's title follows the note that embeds it: embeds before the scan
-        // cover dropped and deleted ones, embeds after it the added and renamed ones.
-        let mut attachments: Vec<VaultPath> = report
-            .embeds
-            .iter()
-            .filter_map(|path| VaultPath::parse(path).ok())
-            .collect();
-        for path in &report.indexed {
-            if let Ok(path) = VaultPath::parse(path) {
-                attachments.extend(self.indexer.embedded_attachments(&path)?);
-            }
-        }
-        let mut queued = HashSet::new();
-        for attachment in attachments {
-            if queued.insert(attachment.clone()) {
-                self.attachments.enqueue(attachment);
-            }
-        }
-        let mut changed = [report.indexed, report.removed].concat();
-        changed.sort();
-        Ok(changed)
+        self.index().rescan()
     }
 
     // Takes changes other apps made to the notes at `paths` into history (docs/02 §2);
@@ -1306,22 +1246,15 @@ impl Vault {
     ) -> Result<Vec<Option<RevHash>>> {
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
         let results = self.writer_mut()?.commit_with_bin(changes, bin, actor)?;
-        // Notes first, so an attachment's title can come from its embed.
-        let (notes, mut attachments): (Vec<_>, Vec<_>) =
-            paths.into_iter().partition(VaultPath::is_note);
-        for path in &notes {
-            // Embeds before and after, so added, renamed and dropped aliases all retitle.
-            attachments.extend(self.indexer.embedded_attachments(path)?);
-            self.indexer.refresh(path)?;
-            attachments.extend(self.indexer.embedded_attachments(path)?);
-        }
-        let mut queued = HashSet::new();
-        for path in attachments {
-            if queued.insert(path.clone()) {
-                self.attachments.enqueue(path);
-            }
-        }
+        self.index().refresh(paths)?;
         Ok(results)
+    }
+
+    fn index(&mut self) -> IndexParts<'_> {
+        IndexParts {
+            indexer: &mut self.indexer,
+            attachments: &self.attachments,
+        }
     }
 
     #[cfg(test)]
@@ -1330,8 +1263,7 @@ impl Vault {
     }
 
     fn read_text(&self, path: &VaultPath) -> Result<(String, RevHash)> {
-        let (bytes, rev) = read_file(&self.root, path)?;
-        Ok((utf8(&bytes)?.to_owned(), rev))
+        read_text(&self.root, path)
     }
 
     // Every note's path to its shown title.
@@ -1395,6 +1327,137 @@ impl Vault {
         }
         Ok(referrers)
     }
+}
+
+// The index and the attachment queue, borrowed apart from the writer.
+struct IndexParts<'a> {
+    indexer: &'a mut Indexer,
+    attachments: &'a AttachmentIndexer,
+}
+
+impl IndexParts<'_> {
+    // See `Vault::rescan`.
+    fn rescan(&mut self) -> Result<Vec<String>> {
+        let report = self.indexer.scan()?;
+        // An attachment's title follows the note that embeds it: embeds before the scan
+        // cover dropped and deleted ones, embeds after it the added and renamed ones.
+        let mut attachments: Vec<VaultPath> = report
+            .embeds
+            .iter()
+            .filter_map(|path| VaultPath::parse(path).ok())
+            .collect();
+        for path in &report.indexed {
+            if let Ok(path) = VaultPath::parse(path) {
+                attachments.extend(self.indexer.embedded_attachments(&path)?);
+            }
+        }
+        self.enqueue(attachments);
+        let mut changed = [report.indexed, report.removed].concat();
+        changed.sort();
+        Ok(changed)
+    }
+
+    // Brings the files a commit touched up to date.
+    fn refresh(&mut self, paths: Vec<VaultPath>) -> Result<()> {
+        // Notes first, so an attachment's title can come from its embed.
+        let (notes, mut attachments): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(VaultPath::is_note);
+        for path in &notes {
+            // Embeds before and after, so added, renamed and dropped aliases all retitle.
+            attachments.extend(self.indexer.embedded_attachments(path)?);
+            self.indexer.refresh(path)?;
+            attachments.extend(self.indexer.embedded_attachments(path)?);
+        }
+        self.enqueue(attachments);
+        Ok(())
+    }
+
+    // Queues each attachment once for the worker to retitle.
+    fn enqueue(&self, attachments: Vec<VaultPath>) {
+        let mut queued = HashSet::new();
+        for path in attachments {
+            if queued.insert(path.clone()) {
+                self.attachments.enqueue(path);
+            }
+        }
+    }
+}
+
+// Points links at pages the startup pass renamed, under the writer lock it holds.
+struct LinkPass<'a, 'b> {
+    root: &'a Path,
+    index: IndexParts<'a>,
+    locked: &'a mut Locked<'b>,
+    actor: &'a Actor,
+}
+
+impl LinkPass<'_, '_> {
+    // Each linking note in its own commit, so one that can't be written holds back no
+    // other. Returns, per rename, whether every note linking to it was updated; the rest go
+    // in `skipped`.
+    fn point_links(
+        &mut self,
+        slugs: &[SlugRename],
+        skipped: &mut Vec<(String, VaultError)>,
+    ) -> Result<Vec<bool>> {
+        self.index.rescan()?;
+        // Each rename in turn, so a link into a renamed page's renamed sub-page gets both.
+        let rename = |slug: &str| {
+            slugs.iter().fold(None, |renamed: Option<String>, moved| {
+                let slug = renamed.as_deref().unwrap_or(slug);
+                let found = match moved.exact {
+                    true => renamed_exactly(slug, &moved.from, &moved.to),
+                    false => renamed_slug(slug, &moved.from, &moved.to),
+                };
+                found.or(renamed)
+            })
+        };
+        // Each linking note, with the renames it may link to.
+        let mut referrers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, moved) in slugs.iter().enumerate() {
+            for path in self.index.indexer.backlinks_under(&moved.from)? {
+                referrers.entry(path).or_default().push(index);
+            }
+        }
+        let mut updated = vec![true; slugs.len()];
+        for (path, renames) in referrers {
+            if let Err(error) = self.point_links_in(&path, rename) {
+                for index in renames {
+                    updated[index] = false;
+                }
+                skipped.push((path, error));
+            }
+        }
+        Ok(updated)
+    }
+
+    fn point_links_in(
+        &mut self,
+        path: &str,
+        rename: impl Fn(&str) -> Option<String>,
+    ) -> Result<()> {
+        let path = VaultPath::parse(path)?;
+        let (text, rev) = read_text(self.root, &path)?;
+        let Some(text) = rewrite_body(&text, rename) else {
+            return Ok(());
+        };
+        // A write failing after its journal entry fails again at every open, keeping the
+        // vault shut; this pass was not asked for, so a note that looks unwritable is left.
+        check_writable(&path.to_fs_path(self.root))?;
+        let change = Change::Write {
+            path: path.clone(),
+            bytes: text.into_bytes(),
+            expected: Some(rev),
+            op: Some(AgentOp::MoveReferrer),
+        };
+        self.locked.commit(vec![change], self.actor)?;
+        self.index.refresh(vec![path])
+    }
+}
+
+fn read_text(root: &Path, path: &VaultPath) -> Result<(String, RevHash)> {
+    let (bytes, rev) = read_file(root, path)?;
+    Ok((utf8(&bytes)?.to_owned(), rev))
 }
 
 // A read-only vault's index file: in its own folder of `index_cache`, named by a hash of its
@@ -1497,11 +1560,7 @@ fn renamed_exactly(slug: &str, from: &str, to: &str) -> Option<String> {
 // Whether `file` and its folder look writable, an error saying why not; only writing knows.
 fn check_writable(file: &Path) -> Result<()> {
     fs::OpenOptions::new().write(true).open(file)?;
-    let folder = file.parent().unwrap_or(file);
-    if fs::metadata(folder)?.permissions().readonly() {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-    }
-    Ok(())
+    Ok(check_folder_writable(file.parent().unwrap_or(file))?)
 }
 
 // `<id>.<ext>`: how an embed or a `cover` names a file in `.attachments`.
@@ -2020,6 +2079,44 @@ mod tests {
             vault.take_renamed(),
             vec![renamed("idea.md", "idea-2.md"), renamed("notes", "notes-2"),],
         );
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn startup_renames_are_recorded_as_the_humans_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A case-insensitive filesystem can't hold both.
+        if !case_sensitive(root) {
+            return;
+        }
+        outside(root, "Idea.md", "Upper\n");
+        outside(root, "idea.md", "Lower\n");
+        outside(root, "idea/child.md", "Child\n");
+        outside(root, "a:b.md", "Colon\n");
+        let mut vault = open(root);
+        // The launch history pass has already taken in every note it can name.
+        let unadopted = vault.unadopted().unwrap();
+        vault.adopt_external(&unadopted, "me").unwrap();
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        let moves = |path: &str| -> Vec<(ActorKind, Option<RevHash>)> {
+            let history = vault.history(&note(path)).unwrap();
+            history
+                .into_iter()
+                .map(|e| (e.actor, e.replaced_by))
+                .collect()
+        };
+        assert_eq!(moves("idea.md"), vec![(ActorKind::Human, None)]);
+        assert_eq!(moves("idea/child.md"), vec![(ActorKind::Human, None)]);
+        for new in ["idea-2.md", "idea-2/child.md", "a-b.md", "Idea.md"] {
+            assert!(moves(new).is_empty(), "{new}");
+        }
+        // Nothing is left for the history pass to take in as another app's doing.
+        vault.rescan().unwrap();
+        assert!(vault.unadopted().unwrap().is_empty());
+        assert!(vault.bin_entries().unwrap().is_empty());
     }
 
     #[cfg(unix)]

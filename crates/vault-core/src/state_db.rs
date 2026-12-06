@@ -256,6 +256,15 @@ impl StateDb {
         Ok(())
     }
 
+    // Ends an op that was undone on disk, setting the heads it changed back.
+    pub fn undo_op(&mut self, op_id: i64, heads: &[Head]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
+        record_heads(&tx, heads)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn pending_ops(&self) -> Result<Vec<(i64, String)>> {
         let mut statement = self
             .conn
@@ -402,6 +411,10 @@ fn record(
             ],
         )?;
     }
+    record_heads(tx, heads)
+}
+
+fn record_heads(tx: &Transaction, heads: &[Head]) -> Result<()> {
     for (path, hash) in heads {
         match hash {
             Some(hash) => tx.execute(

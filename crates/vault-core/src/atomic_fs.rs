@@ -98,6 +98,15 @@ pub fn check_free(target: &Path) -> io::Result<()> {
     )
 }
 
+// Refuses a folder whose permissions forbid adding or removing entries. Only on Unix:
+// Windows ignores a folder's read-only flag.
+pub fn check_folder_writable(folder: &Path) -> io::Result<()> {
+    if cfg!(unix) && fs::metadata(folder)?.permissions().readonly() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
 // Runs `op`, retrying while another app holds `path`; `InUse` once the pauses run out.
 fn when_free<T>(path: &Path, op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     retry_in_use(path, &IN_USE_PAUSES, |error| is_in_use(path, error), op)

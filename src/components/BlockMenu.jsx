@@ -11,7 +11,9 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [conten
 // - `anchor`: viewport `{ left, top, bottom }` of what opened it.
 // - `onRun(id)`: runs an item; the caller closes the menu.
 // - `onClose(returnFocus)`: closes it; `returnFocus` is false after a click elsewhere.
-export function BlockMenu({ groups, anchor, onRun, onClose }) {
+// - `label`: its name for screen readers.
+// - `opener`: the button that opened it, which closes it itself on a second click.
+export function BlockMenu({ groups, anchor, onRun, onClose, label = 'Block options', opener }) {
   const items = groups.flatMap((group) => group.items)
   const [index, setIndex] = useState(() =>
     Math.max(
@@ -35,6 +37,7 @@ export function BlockMenu({ groups, anchor, onRun, onClose }) {
     const outside = (event) => {
       if (event.target instanceof Node && menu.current?.contains(event.target)) return
       if (event.target.closest?.('[data-block-handle]')) return
+      if (event.target instanceof Node && opener?.contains(event.target)) return
       onClose(hasFocus() && !event.target.closest?.(FOCUSABLE))
     }
     const away = () => onClose(hasFocus())
@@ -46,7 +49,7 @@ export function BlockMenu({ groups, anchor, onRun, onClose }) {
       window.removeEventListener('scroll', outside, true)
       window.removeEventListener('resize', away)
     }
-  }, [onClose])
+  }, [onClose, opener])
 
   // Focus moved elsewhere without a click, e.g. Ctrl/⌘+K opening the palette.
   const onBlur = (event) => {
@@ -88,7 +91,7 @@ export function BlockMenu({ groups, anchor, onRun, onClose }) {
     <div
       ref={menu}
       role="menu"
-      aria-label="Block options"
+      aria-label={label}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
       // Clicks never move focus off the highlighted item.

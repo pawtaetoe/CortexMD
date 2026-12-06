@@ -330,10 +330,89 @@ body {
 }
 
 .note-content aside[data-callout] {
-  border-left-color: var(--color-indigo-300);
+  --callout-accent: var(--color-indigo-500);
+  border-left-color: color-mix(in oklab, var(--callout-accent) 45%, transparent);
   border-radius: 0 8px 8px 0;
   background: var(--color-stone-50);
-  padding: 0.75rem 1rem;
+  padding: 0.6rem 1rem 0.75rem;
+}
+
+.note-content aside[data-callout='TIP'] {
+  --callout-accent: var(--color-emerald-600);
+}
+
+.note-content aside[data-callout='WARNING'] {
+  --callout-accent: var(--color-amber-600);
+}
+
+.note-content aside[data-callout='ERROR'] {
+  --callout-accent: var(--color-rose-600);
+}
+
+/* Kind icon and title above the body (src/editor/extensions/callout.js). */
+.note-content .callout-header {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.25rem -0.3rem;
+}
+
+.note-content .callout-kind {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  width: 1.6rem;
+  height: 1.6rem;
+  color: var(--callout-accent);
+  transition: background-color 120ms;
+}
+
+.note-content .callout-kind svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.note-content .callout-kind:hover,
+.note-content .callout-kind[aria-expanded='true'] {
+  background: color-mix(in oklab, var(--callout-accent) 14%, transparent);
+}
+
+.note-content .callout-kind:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+  outline-offset: 1px;
+}
+
+.note-content .callout-title {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  padding: 0.1rem 0;
+  color: var(--color-stone-800);
+  font: inherit;
+  font-weight: 600;
+  outline: none;
+}
+
+/* The kind's name stands in for a missing title, in the kind's colour. */
+.note-content .callout-title::placeholder {
+  color: var(--callout-accent);
+  opacity: 0.8;
+}
+
+.note-content .callout-body > :first-child {
+  margin-top: 0;
+}
+
+.note-content .callout-body > :last-child {
+  margin-bottom: 0;
 }
 
 .note-content hr {
@@ -876,9 +955,25 @@ body {
   }
 
   .note-content aside[data-callout] {
-    border-left-color: var(--color-indigo-700);
+    --callout-accent: var(--color-indigo-400);
     background: var(--color-stone-900);
     color: var(--color-stone-300);
+  }
+
+  .note-content aside[data-callout='TIP'] {
+    --callout-accent: var(--color-emerald-400);
+  }
+
+  .note-content aside[data-callout='WARNING'] {
+    --callout-accent: var(--color-amber-400);
+  }
+
+  .note-content aside[data-callout='ERROR'] {
+    --callout-accent: var(--color-rose-400);
+  }
+
+  .note-content .callout-title {
+    color: var(--color-stone-100);
   }
 
   .note-content hr,

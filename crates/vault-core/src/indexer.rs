@@ -402,6 +402,29 @@ mod tests {
     }
 
     #[test]
+    fn a_task_keeps_its_date_when_a_later_mark_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "todo.md",
+            "- [ ] Pay rent 📅 2026-12-10 (see 📅 notes)\n",
+        );
+        let mut indexer = Indexer::open(root).unwrap();
+        indexer.scan().unwrap();
+
+        let tasks = indexer.tasks_between("2026-12-10", "2026-12-10").unwrap();
+        let found: Vec<_> = tasks
+            .iter()
+            .map(|t| (t.path.as_str(), t.task.text.as_str(), t.task.date.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("todo.md", "Pay rent (see 📅 notes)", "2026-12-10")]
+        );
+    }
+
+    #[test]
     fn refresh_follows_writes_and_deletes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

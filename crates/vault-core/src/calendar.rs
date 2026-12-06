@@ -111,19 +111,21 @@ fn task_item(line: &str) -> Option<(bool, &str)> {
     Some((done, content))
 }
 
-// The last `📅 YYYY-MM-DD` in a task's text: (the text without it, the date).
+// The last `📅` followed by a valid date, then a space or the end: (the text without it,
+// the date). A later `📅` without one is kept as text.
 fn due_date(content: &str) -> Option<(String, &str)> {
-    let at = content.rfind(TASK_DATE_MARK)?;
-    let after = &content[at + TASK_DATE_MARK.len()..];
-    let date_at = after.len() - after.trim_start().len();
-    let date = after.get(date_at..date_at + DATE_LEN)?;
-    let rest = &after[date_at + DATE_LEN..];
-    let ends = rest.is_empty() || rest.starts_with(char::is_whitespace);
-    if !is_date(date) || !ends {
-        return None;
-    }
-    let text = format!("{} {}", content[..at].trim_end(), rest.trim_start());
-    Some((text.trim().to_owned(), date))
+    content.rmatch_indices(TASK_DATE_MARK).find_map(|(at, _)| {
+        let after = &content[at + TASK_DATE_MARK.len()..];
+        let date_at = after.len() - after.trim_start().len();
+        let date = after.get(date_at..date_at + DATE_LEN)?;
+        let rest = &after[date_at + DATE_LEN..];
+        let ends = rest.is_empty() || rest.starts_with(char::is_whitespace);
+        if !is_date(date) || !ends {
+            return None;
+        }
+        let text = format!("{} {}", content[..at].trim_end(), rest.trim_start());
+        Some((text.trim().to_owned(), date))
+    })
 }
 
 // `YYYY-MM-DD` naming a real day.
@@ -273,7 +275,9 @@ mod tests {
             ```\n\
             + [ ] Bad date 📅 2026-12-40\n\
             - [ ] Glued 📅 2026-12-05x\n\
-            - [ ] Two dates 📅 2026-12-06 then 📅 2026-12-07\n";
+            - [ ] Two dates 📅 2026-12-06 then 📅 2026-12-07\n\
+            - [ ] Pay rent 📅 2026-12-10 (see 📅 notes)\n\
+            - [ ] Late mark 📅 2026-12-11 then 📅 2026-12-1x\n";
         let tasks = dated_tasks(body, 5);
         let found: Vec<_> = tasks
             .iter()
@@ -286,6 +290,8 @@ mod tests {
                 (7, "Book flights #travel", "2026-12-01", true),
                 (8, "Nested", "2026-12-02", true),
                 (16, "Two dates 📅 2026-12-06 then", "2026-12-07", false),
+                (17, "Pay rent (see 📅 notes)", "2026-12-10", false),
+                (18, "Late mark then 📅 2026-12-1x", "2026-12-11", false),
             ]
         );
     }

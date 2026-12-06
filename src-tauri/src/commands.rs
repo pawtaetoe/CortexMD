@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, BlockTarget, EditorSave, Envelope, NoteDraft, RevHash, Vault, VaultError,
-    VaultPath, YamlValue, edit_frontmatter,
+    Actor, ActorKind, BlockTarget, EditorSave, Envelope, MediaSize, NoteDraft, RevHash, Vault,
+    VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
 };
 
 use crate::AppState;
@@ -542,10 +542,13 @@ pub async fn move_page(
 }
 
 // Where an embed's file is on disk, for the webview's asset URL.
+// - `media`: an image's or PDF first page's shape, so its preview holds the space while it
+//   loads; null for other files.
 #[derive(Debug, Serialize)]
 pub struct AttachmentInfo {
     path: String,
     size: u64,
+    media: Option<MediaSize>,
 }
 
 // `<vault>/.attachments/<src>`; `src` must be one plain file name from an embed line.
@@ -579,9 +582,16 @@ pub async fn attachment_info(
 ) -> CommandResult<AttachmentInfo> {
     let file = attachment_file(&state.attachments, &src)?;
     let metadata = fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
+    // A PDF is parsed to find its first page, so it stays off the async workers.
+    let probed = file.clone();
+    let media = tauri::async_runtime::spawn_blocking(move || media_size(&probed))
+        .await
+        .ok()
+        .flatten();
     Ok(AttachmentInfo {
         path: file.to_string_lossy().into_owned(),
         size: metadata.len(),
+        media,
     })
 }
 

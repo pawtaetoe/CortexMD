@@ -1,6 +1,7 @@
 // Draws page 1 of the PDF at `url` into `canvas`, `width` CSS pixels wide (docs/03 §4).
+// `onSized()` runs once the canvas has the page's shape, before the slower drawing.
 // pdf.js loads on first use; eval and the PDF's own scripts stay off.
-export async function renderFirstPage(url, canvas, width) {
+export async function renderFirstPage(url, canvas, width, onSized = () => {}) {
   const [pdfjs, worker] = await Promise.all([
     import('pdfjs-dist'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
@@ -16,6 +17,7 @@ export async function renderFirstPage(url, canvas, width) {
     canvas.width = Math.floor(viewport.width)
     canvas.height = Math.floor(viewport.height)
     canvas.style.width = `${width}px`
+    onSized()
     await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise
   } finally {
     // Frees the worker's copy of the file; only page 1 is kept, as pixels.

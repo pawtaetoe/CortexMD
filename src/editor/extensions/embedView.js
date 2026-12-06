@@ -61,6 +61,11 @@ class EmbedNodeView {
       loading: 'lazy',
       decoding: 'async',
       draggable: 'false',
+      // Its shape, so the space is held before it loads.
+      ...(info.media && {
+        width: Math.round(info.media.width),
+        height: Math.round(info.media.height),
+      }),
     })
     // Fades in once decoded; a file that is not a readable image becomes a card.
     image.addEventListener('load', () => image.classList.add('is-loaded'), { once: true })
@@ -79,8 +84,21 @@ class EmbedNodeView {
     })
     const frame = element('div', { class: 'embed-pdf' }, [canvas, this.caption(info)])
     const width = Math.min(this.dom.clientWidth || MAX_PREVIEW_PX, MAX_PREVIEW_PX)
-    renderFirstPage(info.url, canvas, width).then(
-      () => !this.destroyed && this.show(frame),
+    // The frame shows as soon as the page's shape is known, from the vault or else from
+    // pdf.js, and the page draws into it.
+    if (info.media) {
+      canvas.style.width = `${width}px`
+      canvas.style.aspectRatio = `${info.media.width} / ${info.media.height}`
+      this.show(frame)
+    }
+    const sized = () => {
+      if (this.destroyed) return
+      // The canvas now has pdf.js's own shape, which wins over the vault's guess.
+      canvas.style.aspectRatio = ''
+      if (!info.media) this.show(frame)
+    }
+    renderFirstPage(info.url, canvas, width, sized).then(
+      () => !this.destroyed && canvas.classList.add('is-loaded'),
       () => !this.destroyed && this.show(this.card(info, 'Couldn’t show this PDF.')),
     )
   }

@@ -536,6 +536,7 @@ body {
 .note-content .file-embed img {
   display: block;
   max-width: 100%;
+  height: auto;
   border-radius: 8px;
   opacity: 0;
   transition: opacity 200ms ease-out;
@@ -553,6 +554,11 @@ body {
   border-radius: 8px;
   background: none;
   cursor: zoom-in;
+}
+
+/* The held space shows softly until the image fades in over it. */
+.note-content .embed-image:has(img:not(.is-loaded)) {
+  background: var(--color-stone-100);
 }
 
 .note-content .embed-image:focus-visible {
@@ -615,6 +621,12 @@ body {
   display: block;
   max-width: 100%;
   height: auto;
+  background: var(--color-stone-100);
+}
+
+/* The page's held space pulses until it is drawn. */
+.note-content .embed-pdf canvas:not(.is-loaded) {
+  animation: embed-pulse 1.6s ease-in-out infinite;
 }
 
 .note-content .embed-card,
@@ -693,7 +705,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .note-content .embed-loading {
+  .note-content .embed-loading,
+  .note-content .embed-pdf canvas:not(.is-loaded) {
     animation: none;
   }
 
@@ -734,6 +747,8 @@ body {
   }
 
   .note-content .embed-loading,
+  .note-content .embed-image:has(img:not(.is-loaded)),
+  .note-content .embed-pdf canvas,
   .note-content .embed-open:hover {
     background: var(--color-stone-800);
   }

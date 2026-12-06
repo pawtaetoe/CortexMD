@@ -66,11 +66,12 @@ export const compareVersion = (path, version) => invoke('compare_version', { pat
 export const restoreVersion = (path, base, version) =>
   invoke('restore_version', { path, base, version })
 
-// An embedded file as `{ url, size }`: an asset URL the webview may load, and its bytes.
+// An embedded file as `{ url, size, media }`: an asset URL the webview may load, its bytes,
+// and for an image or PDF its shown `{ width, height }` (null when unknown).
 // Rejects with code NOT_FOUND when the file is gone.
 export async function describeAttachment(src) {
-  const { path, size } = await invoke('attachment_info', { src })
-  return { url: convertFileSrc(path), size }
+  const { path, size, media } = await invoke('attachment_info', { src })
+  return { url: convertFileSrc(path), size, media }
 }
 
 // Stores `bytes` and embeds the file in the note at `path`, still at `rev`, before body line

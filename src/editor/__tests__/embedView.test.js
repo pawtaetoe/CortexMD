@@ -6,7 +6,9 @@ import { EmbedView } from '../extensions/embedView.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 
-const renderFirstPage = vi.fn(async () => {})
+// Sizes the canvas at once, as pdf.js does before drawing.
+const drawAtOnce = async (url, canvas, width, onSized) => onSized()
+const renderFirstPage = vi.fn(drawAtOnce)
 vi.mock('../pdfPreview.js', () => ({
   renderFirstPage: (...args) => renderFirstPage(...args),
 }))
@@ -16,7 +18,7 @@ let editor
 
 afterEach(() => {
   editor?.destroy()
-  renderFirstPage.mockReset().mockResolvedValue()
+  renderFirstPage.mockReset().mockImplementation(drawAtOnce)
 })
 
 const INFO = { url: 'asset://localhost/vault/.attachments/file', size: 2_516_582 }
@@ -106,8 +108,56 @@ describe('EmbedView', () => {
   it('draws a PDF’s first page with a caption', async () => {
     open('![[0123456789ab.pdf|Board.pdf]]\n')
     await vi.waitFor(() => expect(embed().querySelector('.embed-pdf')).not.toBeNull())
-    expect(renderFirstPage).toHaveBeenCalledWith(INFO.url, expect.any(HTMLCanvasElement), 720)
+    expect(renderFirstPage).toHaveBeenCalledWith(
+      INFO.url,
+      expect.any(HTMLCanvasElement),
+      720,
+      expect.any(Function),
+    )
     expect(embed().textContent).toContain('Board.pdf')
+  })
+
+  it('holds an image’s shape before it loads', async () => {
+    const describe = async () => ({ ...INFO, media: { width: 1200.4, height: 700 } })
+    open('![[0123456789ab.png|Diagram.png]]\n', { describe })
+    await vi.waitFor(() => expect(embed().querySelector('img')).not.toBeNull())
+    const image = embed().querySelector('img')
+    expect([image.getAttribute('width'), image.getAttribute('height')]).toEqual(['1200', '700'])
+  })
+
+  it('shows a PDF’s frame at the page’s shape while the page draws', async () => {
+    let sized, drawn
+    renderFirstPage.mockImplementation((url, canvas, width, onSized) => {
+      sized = onSized
+      return new Promise((resolve) => (drawn = resolve))
+    })
+    const describe = async () => ({ ...INFO, media: { width: 595, height: 842 } })
+    open('![[0123456789ab.pdf|Board.pdf]]\n', { describe })
+    await vi.waitFor(() => expect(embed().querySelector('.embed-pdf')).not.toBeNull())
+    const canvas = embed().querySelector('canvas')
+    expect(canvas.style.aspectRatio).toBe('595 / 842')
+    expect(canvas.style.width).toBe('720px')
+    expect(canvas.classList.contains('is-loaded')).toBe(false)
+
+    // Once pdf.js has sized the canvas, its shape wins over the vault's guess.
+    sized()
+    expect(canvas.style.aspectRatio).toBe('')
+    drawn()
+    await vi.waitFor(() => expect(canvas.classList.contains('is-loaded')).toBe(true))
+    expect(embed().querySelector('canvas')).toBe(canvas)
+  })
+
+  it('shows a PDF’s frame once pdf.js knows the page’s shape, before it draws', async () => {
+    let sized
+    renderFirstPage.mockImplementation((url, canvas, width, onSized) => {
+      sized = onSized
+      return new Promise(() => {})
+    })
+    open('![[0123456789ab.pdf|Big.pdf]]\n')
+    await vi.waitFor(() => expect(sized).toBeDefined())
+    expect(embed().querySelector('.embed-pdf')).toBeNull()
+    sized()
+    expect(embed().querySelector('.embed-pdf')).not.toBeNull()
   })
 
   it('falls back to a card when a PDF cannot be drawn', async () => {

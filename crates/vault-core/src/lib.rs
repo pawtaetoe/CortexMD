@@ -45,6 +45,7 @@ pub use network_drive::on_network_drive;
 pub use path::VaultPath;
 pub use policy::{AgentOp, WritePolicy, authorize};
 pub use portable::Renamed;
+pub use schema::check_frontmatter;
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
 pub use state_db::{BinEntry, Binned, HistoryEntry};
 pub use text_extractor::TextExtractor;

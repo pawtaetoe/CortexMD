@@ -31,11 +31,7 @@ const KNOWN_KEYS: &[(&str, Shape)] = &[
 // - It must parse as YAML `key: value` lines between closed `---` fences.
 // - Known keys it sets or changes must hold what docs/01 §2 gives; keys it keeps as
 //   `replaced` has them are left alone, so older notes stay editable.
-pub(crate) fn check_frontmatter(
-    path: &VaultPath,
-    text: &str,
-    replaced: Option<&str>,
-) -> Result<()> {
+pub fn check_frontmatter(path: &VaultPath, text: &str, replaced: Option<&str>) -> Result<()> {
     let rejected = |problem: String| VaultError::FrontmatterRejected {
         path: path.as_str().to_owned(),
         problem,

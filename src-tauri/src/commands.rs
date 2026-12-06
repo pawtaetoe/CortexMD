@@ -7,8 +7,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
     Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, ErrorCode, MediaSize, NoteDraft,
-    RevHash, Vault, VaultError, VaultPath, YamlMapping, YamlValue, edit_frontmatter, is_date,
-    media_size,
+    RevHash, Vault, VaultError, VaultPath, YamlMapping, YamlValue, check_frontmatter,
+    edit_frontmatter, is_date, media_size,
 };
 
 use crate::vault_service::VaultGone;
@@ -256,16 +256,21 @@ pub async fn save_note(
     })
 }
 
-// Applies property edits to a frontmatter block; `null` removes a key. Touches no file.
+// Applies property edits to the frontmatter block of the note at `path`; `null` removes a
+// key. An edit giving a known key the wrong shape is refused (docs/01 §2). Touches no file.
 #[tauri::command]
 pub fn set_properties(
+    path: String,
     frontmatter: String,
     edits: Vec<(String, JsonValue)>,
 ) -> CommandResult<EditedFrontmatter> {
-    let frontmatter = edit_frontmatter(&frontmatter, &yaml_edits(&edits)?)?;
+    let path = note_path(&path)?;
+    let edited = edit_frontmatter(&frontmatter, &yaml_edits(&edits)?)?;
+    // A lone block reads as a note with no body.
+    check_frontmatter(&path, &edited, Some(&frontmatter))?;
     Ok(EditedFrontmatter {
-        properties: properties(&frontmatter),
-        frontmatter,
+        properties: properties(&edited),
+        frontmatter: edited,
     })
 }
 
@@ -1218,6 +1223,20 @@ mod tests {
             assert_eq!(denied.code(), ErrorCode::NotWritable);
             assert!(denied.message().unwrap().contains("permissions"));
         }
+    }
+
+    #[test]
+    fn property_edits_must_give_known_keys_their_shape() {
+        let edit = |key: &str, value| {
+            let block = "---\nstatus: draft\n---\n".to_owned();
+            set_properties("a.md".into(), block, vec![(key.to_owned(), value)])
+        };
+        let refused = edit("status", json!(3)).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::FrontmatterInvalid);
+        assert!(refused.message().unwrap().contains("`status`"));
+        // A key the block already had stays as it is while others change.
+        let edited = edit("title", json!("T")).unwrap();
+        assert_eq!(edited.frontmatter, "---\nstatus: draft\ntitle: T\n---\n");
     }
 
     #[test]

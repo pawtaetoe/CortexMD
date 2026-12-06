@@ -16,10 +16,11 @@ export const readNote = (path) => invoke('read_note', { path })
 export const saveNote = (path, base, frontmatter, body) =>
   invoke('save_note', { path, base, frontmatter, body })
 
-// Applies `[key, value]` edits to a frontmatter block (`null` removes a key) without
-// touching any file. Resolves to `{ frontmatter, properties }`.
-export const setProperties = (frontmatter, edits) =>
-  invoke('set_properties', { frontmatter, edits })
+// Applies `[key, value]` edits to the frontmatter block of the note at `path` (`null` removes
+// a key) without touching any file. Resolves to `{ frontmatter, properties }`; rejects with
+// FRONTMATTER_INVALID when an edit gives a known key the wrong shape.
+export const setProperties = (path, frontmatter, edits) =>
+  invoke('set_properties', { path, frontmatter, edits })
 
 export const searchNotes = (query) => invoke('search_notes', { query })
 

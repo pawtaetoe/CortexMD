@@ -220,7 +220,7 @@ export function NoteEditor({
     const noteSaver = new NoteSaver({
       base: initialNote,
       save: (base, frontmatter, body) => saveNote(savePath.current, base, frontmatter, body),
-      editFrontmatter: setProperties,
+      editFrontmatter: (frontmatter, edits) => setProperties(savePath.current, frontmatter, edits),
       currentBody: () => codec.serialize(editor.getJSON()),
       applyNote: (note) => {
         if (note.body !== undefined) replaceDocument(editor, codec.parse(note.body))

@@ -23,6 +23,7 @@ use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::AgentOp;
 use crate::portable::{self, Renamed, SlugRename};
+use crate::schema::check_frontmatter;
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
 use crate::writer::{Change, VaultWriter, is_free, normalize_text, read_file};
@@ -416,7 +417,7 @@ impl Vault {
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
             let (text, rev) = self.read_text(path)?;
-            let edited = with_properties(&text, edits)?;
+            let edited = with_properties(path, &text, edits)?;
             match self.save(path, edited.as_bytes(), Some(&rev), actor) {
                 Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
                 result => return result,
@@ -1185,7 +1186,7 @@ impl Vault {
         }
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let cover = Value::String(attachment_name(&path).to_owned());
-        let edited = with_properties(&text, &[("cover", Some(cover))])?;
+        let edited = with_properties(note, &text, &[("cover", Some(cover))])?;
         let note_rev =
             self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
         Ok((path, note_rev))
@@ -1278,6 +1279,8 @@ impl Vault {
 
     fn create(&mut self, path: &VaultPath, draft: &NoteDraft, actor: &Actor) -> Result<RevHash> {
         let markdown = note_markdown(draft, actor)?;
+        // The draft's own properties may set a known key, so the result is checked too.
+        check_frontmatter(path, &markdown, None)?;
         self.save(path, markdown.as_bytes(), None, actor)
     }
 
@@ -1532,19 +1535,26 @@ fn retitled(text: &str, title: &str) -> Result<String> {
     .assemble())
 }
 
-// The note with frontmatter keys set (`Some`) or removed (`None`); FRONTMATTER_INVALID when
-// its frontmatter can't be changed safely.
-fn with_properties(text: &str, edits: &[(&str, Option<Value>)]) -> Result<String> {
+// The note at `path` with frontmatter keys set (`Some`) or removed (`None`):
+// FRONTMATTER_INVALID when its frontmatter can't be changed safely, and rejected when an
+// edit gives a known key the wrong shape (docs/01 §2).
+fn with_properties(
+    path: &VaultPath,
+    text: &str,
+    edits: &[(&str, Option<Value>)],
+) -> Result<String> {
     let envelope = Envelope::split(text);
     if envelope.has_unreadable_frontmatter() {
         return Err(VaultError::FrontmatterInvalid);
     }
     let frontmatter = edit_frontmatter(envelope.frontmatter.unwrap_or_default(), edits)?;
-    Ok(Envelope {
+    let edited = Envelope {
         frontmatter: Some(&frontmatter),
         ..envelope
     }
-    .assemble())
+    .assemble();
+    check_frontmatter(path, &edited, Some(text))?;
+    Ok(edited)
 }
 
 // The folder holding `parent`'s sub-pages: its path without `.md` (docs/01 §1).
@@ -3869,5 +3879,32 @@ mod tests {
                 .iter()
                 .any(|name| name.to_string_lossy().contains("conflict"))
         );
+    }
+
+    fn rejected<T: std::fmt::Debug>(result: Result<T>) -> bool {
+        matches!(result, Err(VaultError::FrontmatterRejected { .. }))
+    }
+
+    // Humans may write any frontmatter; what the app builds for them must fit docs/01 §2.
+    #[test]
+    fn frontmatter_the_app_builds_must_fit_the_spec() {
+        let (dir, mut vault) = setup();
+        let mut odd = draft("Odd", "");
+        odd.properties
+            .insert(Value::from("status"), Value::from("draft"));
+        assert!(rejected(vault.create_titled_note("", &odd, &human())));
+        assert!(!dir.path().join("odd.md").exists());
+
+        outside(dir.path(), "kept.md", "---\nstatus: draft\n---\nBody\n");
+        vault.rescan().unwrap();
+        let path = note("kept.md");
+        let mut set =
+            |key, value: Value| vault.edit_properties(&path, &[(key, Some(value))], &human());
+        assert!(rejected(set("status", Value::from(3))));
+        assert!(rejected(set("tags", Value::from("solo"))));
+        // A key the note already had stays as it is while others change.
+        set("date", Value::from("2026-12-10")).unwrap();
+        let kept = text(&vault, "kept.md");
+        assert!(kept.starts_with("---\nstatus: draft\ndate: 2026-12-10\n---\n"));
     }
 }

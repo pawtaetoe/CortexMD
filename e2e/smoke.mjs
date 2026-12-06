@@ -76,14 +76,34 @@ async function notesWith(vault, text) {
   return found
 }
 
-// Stops `driver`, forcing it after 5 s.
+// Sends `signal` to every process in `group`; false once none is left.
+function signalGroup(group, signal) {
+  try {
+    process.kill(-group, signal)
+    return true
+  } catch (error) {
+    if (error.code === 'ESRCH') return false
+    throw error
+  }
+}
+
+// Stops `driver` and what it started (WebKitWebDriver, the app and its WebKit processes,
+// all in its process group), forcing them after 5 s, and waits up to 10 s for all to exit.
 async function stopDriver(driver) {
-  if (!driver?.pid || driver.exitCode !== null || driver.signalCode !== null) return
-  const exited = new Promise((resolve) => driver.once('exit', () => resolve(true)))
-  driver.kill()
-  if (!(await Promise.race([exited, sleep(5_000, false)]))) {
-    driver.kill('SIGKILL')
-    await exited
+  if (!driver?.pid || !signalGroup(driver.pid, 'SIGTERM')) return
+  const forceAt = Date.now() + 5_000
+  const giveUpAt = forceAt + 5_000
+  let forced = false
+  while (signalGroup(driver.pid, 0)) {
+    if (Date.now() > giveUpAt) {
+      console.warn('The app or its driver was still running after SIGKILL.')
+      return
+    }
+    if (!forced && Date.now() > forceAt) {
+      forced = true
+      signalGroup(driver.pid, 'SIGKILL')
+    }
+    await sleep(100)
   }
 }
 
@@ -135,9 +155,11 @@ describe('desktop app', () => {
     // Free ports for tauri-driver and WebKitWebDriver, never a driver someone else started.
     const port = await freePort()
     const nativePort = await freePort()
+    // Its own process group, so teardown can stop and wait for the app it starts too.
     driver = spawn('tauri-driver', ['--port', String(port), '--native-port', String(nativePort)], {
       env,
       stdio: ['ignore', 'inherit', 'inherit'],
+      detached: true,
     })
     const polling = new AbortController()
     try {
@@ -169,10 +191,11 @@ describe('desktop app', () => {
     try {
       await stopDriver(driver)
     } finally {
-      // WebKit's network process may still flush storage into it as it winds down.
-      for (let tries = 0; home && tries < 10 && existsSync(home); tries += 1) {
-        await rm(home, { recursive: true, force: true })
-        await sleep(500)
+      // A leftover temp folder is no failure of the app, so it only warns.
+      try {
+        if (home) await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      } catch (error) {
+        console.warn(`Could not delete the temp folder ${home}: ${error.message}`)
       }
     }
   })

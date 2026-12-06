@@ -3,6 +3,8 @@ import { isComposing } from '../keys.js'
 import { placePopover } from './placePopover.js'
 import { segmentClass, segmentedTrack } from './segmented.js'
 
+const LIST_ID = 'block-menu-options'
+
 // What a click can focus by itself, so the menu leaves focus to it.
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]'
 
@@ -17,32 +19,49 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [conten
 // - `label`: its name for screen readers.
 // - `opener`: the button that opened it, which closes it itself on a second click.
 // - `footer`: shown below the items, not focusable.
+// - `searchable`: a box at the top filters the items by label; focus stays in it.
 export function BlockMenu({
-  groups,
+  groups: allGroups,
   anchor,
   onRun,
   onClose,
   label = 'Block options',
   opener,
   footer,
+  searchable = false,
 }) {
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const groups = needle
+    ? allGroups
+        .map((group) => ({
+          ...group,
+          items: group.items.filter((item) => item.label.toLowerCase().includes(needle)),
+        }))
+        .filter((group) => group.items.length)
+    : allGroups
   const items = groups.flatMap((group) => group.items)
-  const [index, setIndex] = useState(() =>
-    Math.max(
-      0,
-      items.findIndex((item) => !item.disabled),
-    ),
+  const firstEnabled = Math.max(
+    0,
+    items.findIndex((item) => !item.disabled),
   )
+  const [highlight, setHighlight] = useState({ needle, index: firstEnabled })
+  // A new search starts again at its first match.
+  const index = highlight.needle === needle ? highlight.index : firstEnabled
+  const setIndex = (next) => setHighlight({ needle, index: next })
   const menu = useRef(null)
+  const search = useRef(null)
   const pointer = useRef(null)
+  const itemId = (item) => `block-menu-${item.id}`
 
   // Placed again when a footer arrives and makes it taller.
   const hasFooter = Boolean(footer)
   useLayoutEffect(() => placePopover(menu.current, anchor), [anchor, hasFooter])
 
   useEffect(() => {
-    menu.current?.querySelectorAll('[data-item]')[index]?.focus()
-  }, [index])
+    if (searchable) search.current?.focus()
+    else menu.current?.querySelectorAll('[data-item]')[index]?.focus()
+  }, [index, searchable])
 
   // A click elsewhere, a scroll or a resize closes it; its handle toggles it itself. Focus
   // goes back to the text unless the click put it somewhere that takes focus.
@@ -79,7 +98,7 @@ export function BlockMenu({
   }
 
   const activate = (item) => {
-    if (!item.disabled) onRun(item.id)
+    if (item && !item.disabled) onRun(item.id)
   }
 
   // What every item does, whatever it looks like.
@@ -88,8 +107,11 @@ export function BlockMenu({
     const choice = item.checked !== undefined
     return {
       'data-item': true,
-      role: choice ? 'menuitemradio' : 'menuitem',
-      'aria-checked': choice ? item.checked : undefined,
+      id: itemId(item),
+      // With a search box, the box is a combobox over a list of options.
+      role: searchable ? 'option' : choice ? 'menuitemradio' : 'menuitem',
+      'aria-checked': choice && !searchable ? item.checked : undefined,
+      'aria-selected': searchable ? itemIndex === index : undefined,
       'aria-disabled': item.disabled || undefined,
       tabIndex: -1,
       onClick: () => activate(item),
@@ -106,12 +128,14 @@ export function BlockMenu({
   const onKeyDown = (event) => {
     if (isComposing(event)) return
     const last = items.length - 1
+    // In the search box, Home, End and Space edit the text.
+    const typing = event.target === search.current
     const moves = {
-      ArrowDown: index === last ? 0 : index + 1,
-      ArrowUp: index === 0 ? last : index - 1,
-      Home: 0,
-      End: last,
+      ArrowDown: index >= last ? 0 : index + 1,
+      ArrowUp: index <= 0 ? last : index - 1,
+      ...(typing ? {} : { Home: 0, End: last }),
     }
+    if (typing && event.key === ' ') return
     // Along a strip, the arrows beside it stay in it.
     const strip = groups.find((group) => group.segmented && group.items.includes(items[index]))
     if (strip) {
@@ -130,7 +154,13 @@ export function BlockMenu({
     } else if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault()
       onClose(true)
-    } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    } else if (
+      !typing &&
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
       // Type-ahead: the next item starting with the typed letter.
       const letter = event.key.toLowerCase()
       const order = [...items.slice(index + 1), ...items.slice(0, index + 1)]
@@ -142,88 +172,117 @@ export function BlockMenu({
   return (
     <div
       ref={menu}
-      role="menu"
-      aria-label={label}
+      role={searchable ? undefined : 'menu'}
+      aria-label={searchable ? undefined : label}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
-      // Clicks never move focus off the highlighted item.
-      onMouseDown={(event) => event.preventDefault()}
+      // Clicks never move focus off the highlighted item, or out of the search box.
+      onMouseDown={(event) => event.target !== search.current && event.preventDefault()}
       className="menu-enter fixed z-50 max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-stone-200 bg-white py-1.5 shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
-      {groups.map((group, groupIndex) => (
-        <Fragment key={group.label ?? groupIndex}>
-          {groupIndex > 0 && (
-            <div
-              role="separator"
-              className="my-1.5 border-t border-stone-200 dark:border-stone-700"
-            />
+      {searchable && (
+        <div className="px-2.5 pt-1 pb-1.5">
+          <input
+            ref={search}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search actions"
+            aria-label={`Search ${label.toLowerCase()}`}
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={LIST_ID}
+            aria-activedescendant={items[index] ? itemId(items[index]) : undefined}
+            className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-sm outline-none transition-colors duration-[120ms] placeholder:text-stone-400 focus:border-indigo-400 dark:border-stone-700 dark:bg-stone-900"
+          />
+          {!items.length && (
+            <p role="status" className="px-1 pt-2 text-sm text-stone-500 dark:text-stone-400">
+              No matching actions
+            </p>
           )}
-          <div role="group" aria-label={group.label}>
-            {group.label && (
-              <p
-                aria-hidden="true"
-                className="px-4 pt-1 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400"
-              >
-                {group.label}
-              </p>
+        </div>
+      )}
+      <div
+        id={searchable ? LIST_ID : undefined}
+        role={searchable ? 'listbox' : undefined}
+        aria-label={searchable ? label : undefined}
+      >
+        {groups.map((group, groupIndex) => (
+          <Fragment key={group.label ?? groupIndex}>
+            {groupIndex > 0 && (
+              <div
+                role={searchable ? 'presentation' : 'separator'}
+                className="my-1.5 border-t border-stone-200 dark:border-stone-700"
+              />
             )}
-            {group.segmented && (
-              <div className={`mx-2.5 my-1 ${segmentedTrack}`}>
-                {group.items.map((item) => (
-                  <div
-                    key={item.id}
-                    {...itemProps(item)}
-                    aria-label={item.label}
-                    title={item.label}
-                    className={segmentClass(item.checked, items.indexOf(item) === index)}
-                  >
-                    {item.short ?? item.label}
-                  </div>
-                ))}
-              </div>
-            )}
-            {!group.segmented &&
-              group.items.map((item) => {
-                const itemIndex = items.indexOf(item)
-                const active = itemIndex === index
-                return (
-                  <div
-                    key={item.id}
-                    {...itemProps(item)}
-                    aria-keyshortcuts={item.shortcut?.aria}
-                    className={`mx-1.5 flex items-center gap-2 rounded-lg border-l-2 px-2.5 py-1.5 text-sm outline-none transition-colors duration-[120ms] ${
-                      active
-                        ? 'border-indigo-500 bg-stone-200/70 dark:border-indigo-400 dark:bg-stone-700/70'
-                        : 'border-transparent'
-                    } ${
-                      item.disabled
-                        ? 'cursor-default text-stone-400 dark:text-stone-500'
-                        : 'cursor-pointer text-stone-800 dark:text-stone-100'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="w-4 shrink-0 text-indigo-600 dark:text-indigo-300"
+            <div role="group" aria-label={group.label}>
+              {group.label && (
+                <p
+                  aria-hidden="true"
+                  className="px-4 pt-1 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400"
+                >
+                  {group.label}
+                </p>
+              )}
+              {group.segmented && (
+                <div className={`mx-2.5 my-1 ${segmentedTrack}`}>
+                  {group.items.map((item) => (
+                    <div
+                      key={item.id}
+                      {...itemProps(item)}
+                      aria-label={item.label}
+                      title={item.label}
+                      className={segmentClass(item.checked, items.indexOf(item) === index)}
                     >
-                      {item.checked ? '✓' : ''}
-                    </span>
-                    {item.icon && (
-                      <span className="flex shrink-0 text-stone-500 dark:text-stone-400">
-                        {item.icon}
+                      {item.short ?? item.label}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!group.segmented &&
+                group.items.map((item) => {
+                  const itemIndex = items.indexOf(item)
+                  const active = itemIndex === index
+                  return (
+                    <div
+                      key={item.id}
+                      {...itemProps(item)}
+                      aria-keyshortcuts={item.shortcut?.aria}
+                      className={`mx-1.5 flex items-center gap-2 rounded-lg border-l-2 px-2.5 py-1.5 text-sm outline-none transition-colors duration-[120ms] ${
+                        active
+                          ? 'border-indigo-500 bg-stone-200/70 dark:border-indigo-400 dark:bg-stone-700/70'
+                          : 'border-transparent'
+                      } ${
+                        item.disabled
+                          ? 'cursor-default text-stone-400 dark:text-stone-500'
+                          : 'cursor-pointer text-stone-800 dark:text-stone-100'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-4 shrink-0 text-indigo-600 dark:text-indigo-300"
+                      >
+                        {item.checked ? '✓' : ''}
                       </span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {item.shortcut && (
-                      <kbd className="shrink-0 font-sans text-xs text-stone-500 dark:text-stone-400">
-                        {item.shortcut.label}
-                      </kbd>
-                    )}
-                  </div>
-                )
-              })}
-          </div>
-        </Fragment>
-      ))}
+                      {item.icon && (
+                        <span className="flex shrink-0 text-stone-500 dark:text-stone-400">
+                          {item.icon}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {item.shortcut && (
+                        <kbd className="shrink-0 font-sans text-xs text-stone-500 dark:text-stone-400">
+                          {item.shortcut.label}
+                        </kbd>
+                      )}
+                    </div>
+                  )
+                })}
+            </div>
+          </Fragment>
+        ))}
+      </div>
       {footer && (
         <div className="mt-1.5 border-t border-stone-200 px-4 pt-2 pb-1 text-xs text-stone-500 dark:border-stone-700 dark:text-stone-400">
           {footer}

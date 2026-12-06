@@ -137,10 +137,11 @@ function importHeaders(target) {
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
-// What launch opened: `{ status: 'open', root, name, unavailable, readOnly, renamed }` for a
-// vault, `root` its folder as shown, `unavailable` the chosen folder that couldn't open (the
-// default opened instead), `readOnly` true for a vault made by a newer CortexMD and `renamed`
-// the `{ from, to, linksUpdated }` pages opening it renamed to portable names, given once.
+// What launch opened: `{ status: 'open', root, name, unavailable, readOnly, network,
+// renamed }` for a vault, `root` its folder as shown, `unavailable` the chosen folder that
+// couldn't open (the default opened instead), `readOnly` true for a vault made by a newer
+// CortexMD, `network` true if it is on a network drive, and `renamed` the
+// `{ from, to, linksUpdated }` pages opening it renamed to portable names, given once.
 // With no vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that
 // couldn't open: `reason` says why and what to do, `missing` if the folder isn't there.
 // `unavailable` has the same fields. Asked once per window load, as the backend hands
@@ -151,7 +152,8 @@ export const vaultInfo = () => (launchInfo ??= invoke('vault_info'))
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
 // `{ status, ... }`: 'refused' with an error's `code` and `message` (show it through
 // `errorMessage`), 'current' or 'ready' with `name`, or
-// 'confirm' with `name`, `notes` (Markdown files found) and `more` (there are more).
+// 'confirm' with `name`, `notes` (Markdown files found), `more` (there are more) and
+// `network` (it is on a network drive).
 export const chooseVaultFolder = () => invoke('choose_vault_folder')
 
 // Opens the folder `chooseVaultFolder` kept, in place of the open vault; resolves to the

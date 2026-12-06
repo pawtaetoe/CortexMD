@@ -2022,7 +2022,10 @@ mod tests {
     fn opening_records_the_format_once() {
         let (dir, vault) = setup();
         let marker = dir.path().join(".cortex/vault.json");
-        assert_eq!(fs::read_to_string(&marker).unwrap(), "{ \"format\": 1 }\n");
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            "{ \"format\": 1, \"storage\": \"local\" }\n",
+        );
         assert!(!vault.is_read_only());
         drop(vault);
         fs::write(&marker, "{\"format\":1}").unwrap();

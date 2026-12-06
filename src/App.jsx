@@ -11,6 +11,7 @@ import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
 import { foldsWith } from './folds.js'
 import { noteToReopen, rememberNote, rememberedAfterMoves } from './lastNote.js'
+import { dismissNetworkNotice, networkSummary, showsNetworkNotice } from './networkNotice.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { fontStyleVars } from './noteFont.js'
 import { pinnedNotes, togglePin } from './pins.js'
@@ -604,16 +605,26 @@ export function App({ vault, initial, onSwitched }) {
   const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
   // Pages renamed on opening the vault, listed until dismissed.
   const [renamed, setRenamed] = useState(vault?.renamed ?? [])
+  // The vault is on a network drive, until dismissed for it on this device.
+  const [networkNotice, setNetworkNotice] = useState(() => showsNetworkNotice(vault))
   const [noticeFor, setNoticeFor] = useState(vault)
   if (vault !== noticeFor) {
     setNoticeFor(vault)
     setNotice(vault?.unavailable ? {} : null)
     setRenamed(vault?.renamed ?? [])
+    setNetworkNotice(showsNetworkNotice(vault))
   }
   // Read out through the status region already in place, so screen readers hear it.
   useEffect(() => {
-    if (vault?.renamed?.length) setNews(renamedSummary(vault.renamed))
+    const said = [
+      showsNetworkNotice(vault) && networkSummary(vault.name),
+      vault?.renamed?.length && renamedSummary(vault.renamed),
+    ].filter(Boolean)
+    if (said.length) setNews(said.join(' '))
   }, [vault])
+  // Focus goes on to the note, else the sidebar, not lost with a notice's button.
+  const focusPastNotice = () =>
+    (document.querySelector('.note-content') ?? document.querySelector('nav button'))?.focus()
 
   // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
   const runPaletteAction = async (action, returnTo) => {
@@ -751,14 +762,30 @@ export function App({ vault, initial, onSwitched }) {
                 </span>
               </div>
             )}
+            {networkNotice && (
+              <section
+                aria-label="Network drive"
+                className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <p className="min-w-0 flex-1 basis-64">{networkSummary(vault.name)}</p>
+                <button
+                  type="button"
+                  className={noticeButton}
+                  onClick={() => {
+                    focusPastNotice()
+                    dismissNetworkNotice(vault.root)
+                    setNetworkNotice(false)
+                  }}
+                >
+                  Dismiss
+                </button>
+              </section>
+            )}
             {renamed.length > 0 && (
               <RenamedNotice
                 renamed={renamed}
                 onDismiss={() => {
-                  // Focus goes on to the note, else the sidebar, not lost with the button.
-                  const next =
-                    document.querySelector('.note-content') ?? document.querySelector('nav button')
-                  next?.focus()
+                  focusPastNotice()
                   setRenamed([])
                 }}
               />

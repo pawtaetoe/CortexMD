@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { networkSummary } from '../networkNotice.js'
 import {
   chooseVaultFolder,
   errorMessage,
@@ -39,6 +40,7 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
   const panel = useRef(null)
   const addButton = useRef(null)
   const question = useId()
+  const warning = useId()
   const reasons = useId()
   // A picker or open that ends after the panel closed changes nothing here.
   const live = useRef(false)
@@ -231,12 +233,17 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
               {step.more ? '+' : ''} Markdown {step.notes === 1 && !step.more ? 'file' : 'files'} as
               pages and keep their history in a hidden .cortex folder inside it.
             </p>
+            {step.network && (
+              <p id={warning} className="text-amber-800 dark:text-amber-300">
+                {networkSummary(step.name)}
+              </p>
+            )}
             <div className="flex gap-2">
               {/* The answer the user came for has focus. */}
               <button
                 type="button"
                 autoFocus
-                aria-describedby={question}
+                aria-describedby={step.network ? `${question} ${warning}` : question}
                 className={primaryButton}
                 onClick={() => open(step.name)}
               >

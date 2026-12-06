@@ -38,9 +38,10 @@ pub(crate) fn is_newer(root: &Path) -> Result<bool> {
 }
 
 // Records this build's format in a vault that has none yet; a recorded one is never changed.
+// Every vault is local for now (docs/01 §1); no `storage` also means local.
 pub(crate) fn record_format(root: &Path) -> Result<()> {
     if recorded_format(root)?.is_none() {
-        let marker = format!("{{ \"format\": {VAULT_FORMAT} }}\n");
+        let marker = format!("{{ \"format\": {VAULT_FORMAT}, \"storage\": \"local\" }}\n");
         write_atomic(&root.join(CORTEX_DIR).join(FORMAT_FILE), marker.as_bytes())?;
     }
     Ok(())
@@ -63,7 +64,7 @@ mod tests {
         record_format(dir.path()).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join(".cortex/vault.json")).unwrap(),
-            "{ \"format\": 1 }\n",
+            "{ \"format\": 1, \"storage\": \"local\" }\n",
         );
         assert_eq!(recorded_format(dir.path()).unwrap(), Some(1));
     }

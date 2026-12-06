@@ -89,6 +89,41 @@ describe('VaultPanel', () => {
     expect(onOpen).toHaveBeenCalled()
   })
 
+  it('warns that a folder of notes is on a network drive, but still opens it', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Notes',
+      notes: 3,
+      more: false,
+      network: true,
+    })
+    await mount()
+    await click('Open another folder…')
+    expect(container.textContent).toContain('“Notes” is on a network drive.')
+    const use = button('Use this folder')
+    const described = use
+      .getAttribute('aria-describedby')
+      .split(' ')
+      .map((id) => document.getElementById(id).textContent)
+    expect(described[1]).toContain('edits can be lost')
+    await click('Use this folder')
+    expect(onOpen).toHaveBeenCalled()
+  })
+
+  it('says nothing about network drives for a local folder', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Notes',
+      notes: 3,
+      more: false,
+      network: false,
+    })
+    await mount()
+    await click('Open another folder…')
+    expect(container.textContent).not.toContain('network drive')
+    expect(button('Use this folder').getAttribute('aria-describedby')).not.toContain(' ')
+  })
+
   it('says why a folder was refused and offers another pick', async () => {
     chooseVaultFolder.mockResolvedValue({
       status: 'refused',

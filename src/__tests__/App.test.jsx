@@ -191,6 +191,38 @@ describe('App, pages renamed on opening the vault', () => {
   })
 })
 
+describe('App, a vault on a network drive', () => {
+  const render = (vault) =>
+    act(async () => root.render(<App vault={vault} initial={{ items: BEFORE, last: null }} />))
+  const notice = () => container.querySelector('section[aria-label="Network drive"]') ?? undefined
+  const news = () => container.querySelector('p[role="status"]').textContent
+  const NAS = { root: VAULT, name: 'Notes', network: true, renamed: [] }
+
+  it('warns and is read out, until dismissed for that vault for good', async () => {
+    await render(NAS)
+    expect(notice().textContent).toContain('“Notes” is on a network drive.')
+    expect(notice().textContent).toContain('move the folder to a drive in this computer')
+    expect(news()).toContain('“Notes” is on a network drive.')
+    const dismiss = notice().querySelector('button')
+    dismiss.focus()
+    act(() => dismiss.click())
+    expect(notice()).toBeUndefined()
+    expect(document.activeElement).toBe(container.querySelector('nav button'))
+    // Opening it again, even after a switch, keeps it dismissed.
+    await render({ ...NAS })
+    expect(notice()).toBeUndefined()
+  })
+
+  it('still warns for another vault on a network drive, and never for a local one', async () => {
+    await render(NAS)
+    act(() => notice().querySelector('button').click())
+    await render({ ...NAS, root: '/mnt/nas/Work', name: 'Work' })
+    expect(notice().textContent).toContain('“Work” is on a network drive.')
+    await render({ root: '/home/me/Local', name: 'Local', network: false, renamed: [] })
+    expect(notice()).toBeUndefined()
+  })
+})
+
 describe('App, a vault made by a newer CortexMD', () => {
   async function openIn(vault, body = 'Text\n', properties = { title: 'A' }) {
     const note = { body, properties, rev: 'r1' }

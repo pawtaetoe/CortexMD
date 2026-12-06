@@ -11,7 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 use vault_core::{
     ErrorCode, FolderKind, Renamed, Vault, VaultError, folder_name, inspect_folder, is_vault,
-    remove_vault_data,
+    on_network_drive, remove_vault_data,
 };
 
 use crate::commands::{CommandError, CommandResult};
@@ -20,7 +20,8 @@ use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, va
 
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen
 // folder that couldn't open at launch, if any, whether it is in a newer format, so
-// read-only (docs/05 §3), and the pages renamed on opening it, told once (docs/03 §2).
+// read-only (docs/05 §3), whether it is on a network drive, which isn't supported
+// (docs/03 §5), and the pages renamed on opening it, told once (docs/03 §2).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
@@ -28,6 +29,7 @@ pub struct VaultInfo {
     name: String,
     unavailable: Option<UnavailableInfo>,
     read_only: bool,
+    network: bool,
     renamed: Vec<Renamed>,
 }
 
@@ -50,7 +52,8 @@ pub enum VaultState {
 }
 
 // What the picked folder would be; `notes` counts its Markdown files, `more` if there are
-// more than were counted. `Refused` carries the error's `code` and `message`.
+// more than were counted, `network` if it is on a network drive. `Refused` carries the
+// error's `code` and `message`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FolderChoice {
@@ -68,6 +71,7 @@ pub enum FolderChoice {
         name: String,
         notes: usize,
         more: bool,
+        network: bool,
     },
 }
 
@@ -109,6 +113,7 @@ fn info(state: &AppState, (root, read_only): &OpenVault, renamed: Vec<Renamed>) 
         name: folder_name(root),
         unavailable: lock(&state.unavailable).as_ref().map(unavailable_info),
         read_only: *read_only,
+        network: on_network_drive(root),
         renamed,
     }
 }
@@ -253,11 +258,13 @@ pub async fn choose_vault_folder(
         Err(error) => return Ok(Some(FolderChoice::Refused { error })),
     };
     let name = folder_name(&root);
+    let network = on_network_drive(&root);
     *lock(&state.chosen) = Some(root);
     Ok(Some(match kind {
         FolderKind::Vault | FolderKind::Empty => FolderChoice::Ready { name },
         FolderKind::Notes { count, more } => FolderChoice::Confirm {
             name,
+            network,
             notes: count,
             more,
         },

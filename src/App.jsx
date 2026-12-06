@@ -126,6 +126,8 @@ export function App() {
 
   // The open note's saver, so a move can hold its saves.
   const saverRef = useRef(null)
+  // Counts other apps' changes to the open note, so its history panel reloads.
+  const [outsideChanges, setOutsideChanges] = useState(0)
 
   // Notes another app changed: the sidebar catches up, and the open note shows the new text
   // unless edits here are waiting, which then merge on their save (docs/03 §2).
@@ -139,6 +141,7 @@ export function App() {
       loadNotes()
       const current = openPath.current
       if (!current || !paths.includes(current)) return
+      setOutsideChanges((count) => count + 1)
       try {
         const saver = saverOf(current)
         if (!saver) return
@@ -429,6 +432,7 @@ export function App() {
               titles={titles}
               icons={icons}
               saverRef={saverRef}
+              outsideChanges={outsideChanges}
               onPageMenu={(opener) => openPageMenu(open.path, opener)}
               pageMenuOpen={Boolean(
                 pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),

@@ -3,6 +3,8 @@ pub enum ActorKind {
     Human,
     Agent,
     Sync,
+    // Another app changed the file; only history rows carry it, never a write.
+    Outside,
 }
 
 impl ActorKind {
@@ -11,6 +13,7 @@ impl ActorKind {
             Self::Human => "human",
             Self::Agent => "agent",
             Self::Sync => "sync",
+            Self::Outside => "outside",
         }
     }
 
@@ -19,6 +22,7 @@ impl ActorKind {
             "human" => Some(Self::Human),
             "agent" => Some(Self::Agent),
             "sync" => Some(Self::Sync),
+            "outside" => Some(Self::Outside),
             _ => None,
         }
     }

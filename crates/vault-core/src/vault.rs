@@ -154,6 +154,43 @@ impl Vault {
         Ok(changed)
     }
 
+    // Takes changes other apps made to the notes at `paths` into history (docs/02 §2);
+    // see `VaultWriter::adopt_external`. `user` is whose vault it is. Returns the paths that
+    // could not be read.
+    pub fn adopt_external(
+        &mut self,
+        paths: &[String],
+        user: &str,
+    ) -> Result<Vec<(VaultPath, VaultError)>> {
+        let paths: Vec<VaultPath> = paths
+            .iter()
+            .filter_map(|path| VaultPath::parse(path).ok())
+            .collect();
+        self.writer.adopt_external(&paths, user)
+    }
+
+    // Notes whose indexed version is not the one history knows, without reading a file:
+    // changed or deleted while the app was closed, or never seen (first launch). Deleted
+    // ones come last, so a page moved meanwhile is found at its new path first.
+    pub fn unadopted(&self) -> Result<Vec<String>> {
+        let revs = self.indexer.note_revs()?;
+        let heads = self.writer.heads()?;
+        let mut present: Vec<String> = revs
+            .iter()
+            .filter(|(path, rev)| heads.get(*path) != Some(*rev))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let mut gone: Vec<String> = heads
+            .keys()
+            .filter(|path| !revs.contains_key(*path))
+            .cloned()
+            .collect();
+        present.sort();
+        gone.sort();
+        present.extend(gone);
+        Ok(present)
+    }
+
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         self.indexer.search(query, limit)
     }
@@ -1306,7 +1343,7 @@ fn link_destination(url: &str) -> String {
 fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
     let author = match actor.kind {
         ActorKind::Agent => "agent",
-        ActorKind::Human | ActorKind::Sync => "human",
+        ActorKind::Human | ActorKind::Sync | ActorKind::Outside => "human",
     };
     let mut frontmatter = Mapping::new();
     let fields = [
@@ -1387,6 +1424,40 @@ mod tests {
         vault
             .save(&note(path), markdown.as_bytes(), None, &human())
             .unwrap()
+    }
+
+    #[test]
+    fn notes_history_has_not_seen_are_found_without_reading_them_and_taken_in() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written before the app ever opened the vault.
+        fs::write(dir.path().join("old.md"), "# Old\n").unwrap();
+        let mut vault = open(dir.path());
+        assert_eq!(vault.unadopted().unwrap(), vec!["old.md"]);
+        vault
+            .adopt_external(&vault.unadopted().unwrap(), "me")
+            .unwrap();
+        assert!(vault.unadopted().unwrap().is_empty());
+
+        // Edited and deleted by other apps, here while the app was closed.
+        let kept = put(&mut vault, "kept.md", "Mine\n", "hybrid");
+        put(&mut vault, "gone.md", "Gone\n", "hybrid");
+        drop(vault);
+        fs::write(dir.path().join("kept.md"), "Theirs\n").unwrap();
+        fs::remove_file(dir.path().join("gone.md")).unwrap();
+        let mut vault = open(dir.path());
+        let pending = vault.unadopted().unwrap();
+        assert_eq!(pending, vec!["kept.md", "gone.md"]);
+        assert!(vault.adopt_external(&pending, "me").unwrap().is_empty());
+        assert!(vault.unadopted().unwrap().is_empty());
+
+        let history = vault.history(&note("kept.md")).unwrap();
+        assert_eq!(history[0].actor, ActorKind::Outside);
+        let before = vault.note_version(&note("kept.md"), &kept).unwrap();
+        assert!(String::from_utf8(before).unwrap().ends_with("Mine\n"));
+        // The deleted page restores from the Bin.
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        vault.restore_binned(batch, &human()).unwrap();
+        assert!(text(&vault, "gone.md").ends_with("Gone\n"));
     }
 
     #[test]

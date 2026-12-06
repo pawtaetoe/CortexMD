@@ -5,12 +5,19 @@
 // A version replaced this soon by its own author was mid-typing, and stays hidden.
 export const SESSION_GAP_SECONDS = 5 * 60
 
-export const ACTOR_LABELS = { human: 'You', agent: 'Agent', sync: 'Another device' }
+export const ACTOR_LABELS = {
+  human: 'You',
+  agent: 'Agent',
+  sync: 'Another device',
+  outside: 'Another app',
+}
 
 // `history`: `{ current, entries }` as `noteHistory` returns it; `entries` are
 // `{ hash, replacedAt, actor, restore, replacedBy }`, newest first, and `current` the file's
 // hash now, `null` once deleted.
-// Returns `{ deleted, current, versions }`:
+// `actor` is `human`, `agent`, `sync` or `outside` (another app).
+// Returns `{ deleted, deletedBy, current, versions }`:
+// - `deletedBy`: who deleted the note, if that is the newest entry; else `null`.
 // - `current`: who saved the note as it is now, and when; `null` when unknown (no history,
 //   deleted, or recreated since the newest entry).
 // - `versions`: `{ hash, savedAt, author, replacedAt }`, newest first; the oldest has a
@@ -41,8 +48,10 @@ export function noteVersions({ current: currentHash, entries }) {
     entries.length && !deleted && entries[0].replacedBy === currentHash
       ? { savedAt: entries[0].replacedAt, author: entries[0].actor }
       : null
+  const deletedBy = deleted && entries[0]?.replacedBy === null ? entries[0].actor : null
   return {
     deleted,
+    deletedBy,
     current,
     versions: kept.map(({ hash, savedAt, author, replacedAt }) => ({
       hash,

@@ -67,6 +67,7 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
 //   saves and send later ones to the page's new path.
 // - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
+// - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
 export function NoteEditor({
   path,
   title,
@@ -82,6 +83,7 @@ export function NoteEditor({
   saverRef,
   onPageMenu,
   pageMenuOpen,
+  outsideChanges,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -363,6 +365,7 @@ export function NoteEditor({
             loadHistory={loadHistory}
             compare={compare}
             restore={restore}
+            changes={outsideChanges}
             onClose={() => onHistoryOpenChange(false)}
           />
         )}

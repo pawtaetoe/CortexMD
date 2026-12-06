@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -90,6 +90,17 @@ impl Indexer {
             self.db.remove(&path)?;
         }
         Ok(paths)
+    }
+
+    // Each indexed note's hash, by path; attachments excluded.
+    pub(crate) fn note_revs(&self) -> Result<HashMap<String, RevHash>> {
+        Ok(self
+            .db
+            .stamps()?
+            .into_iter()
+            .filter(|(path, _)| !path.starts_with(ATTACHMENTS_PREFIX))
+            .map(|(path, stamp)| (path, stamp.rev_hash))
+            .collect())
     }
 
     // Attachments the indexed note embeds.

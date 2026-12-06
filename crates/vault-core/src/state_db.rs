@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::actor::{Actor, ActorKind};
 use crate::error::Result;
@@ -38,6 +39,10 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX bin_by_batch ON bin (batch);",
     // Bin batch ids, never reused even after a batch leaves.
     "CREATE TABLE bin_batches (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+    // The newest version of each note the writer knows, its blob kept in history, so an
+    // edit made by another app can still be undone. Exact paths; notes only.
+    "CREATE TABLE note_heads (path TEXT PRIMARY KEY, hash TEXT NOT NULL) WITHOUT ROWID;
+    CREATE INDEX note_heads_by_hash ON note_heads (hash);",
 ];
 
 // A page in a Bin batch.
@@ -75,7 +80,12 @@ pub struct Archived {
     pub hash: RevHash,
     // What replaced it; `None` for a delete.
     pub replaced_by: Option<RevHash>,
+    // `Some(at)`: another app replaced it, at `at`, rather than the op's actor.
+    pub outside: Option<i64>,
 }
+
+// A note's head after an op: its new hash, or `None` once it is gone.
+pub type Head = (VaultPath, Option<RevHash>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
@@ -117,12 +127,13 @@ impl StateDb {
         Ok(())
     }
 
-    // Commit point of a multi-file op: journal steps, history rows and the Bin change in one
-    // transaction. A batch added to the Bin gets a new id.
+    // Commit point of a multi-file op: journal steps, history rows, note heads and the Bin
+    // change in one transaction. A batch added to the Bin gets a new id.
     pub fn begin_op(
         &mut self,
         steps_json: &str,
         archived: &[Archived],
+        heads: &[Head],
         bin: &BinChange,
         replaced_at: i64,
         actor: &Actor,
@@ -132,45 +143,111 @@ impl StateDb {
         let op_id = tx.last_insert_rowid();
         match bin {
             BinChange::None => {}
-            BinChange::Add(pages) => {
-                tx.execute("INSERT INTO bin_batches DEFAULT VALUES", [])?;
-                let batch = tx.last_insert_rowid();
-                for page in pages {
-                    tx.execute(
-                        "INSERT INTO bin (batch, path, hash, title, top, binned_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![
-                            batch,
-                            page.path.as_str(),
-                            page.hash.as_str(),
-                            page.title,
-                            page.top,
-                            replaced_at,
-                        ],
-                    )?;
-                }
-            }
+            BinChange::Add(pages) => add_bin_batch(&tx, pages, replaced_at)?,
             BinChange::Remove(batch) => {
                 tx.execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
             }
         }
-        for entry in archived {
-            tx.execute(
-                "INSERT INTO history (path, hash, replaced_at, user, actor, restore, replaced_by)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    entry.path.as_str(),
-                    entry.hash.as_str(),
-                    replaced_at,
-                    actor.user,
-                    actor.kind.as_str(),
-                    actor.restore,
-                    entry.replaced_by.as_ref().map(RevHash::as_str),
-                ],
-            )?;
-        }
+        record(&tx, archived, heads, replaced_at, actor)?;
         tx.commit()?;
         Ok(op_id)
+    }
+
+    // Takes in changes another app made, which touch no file: their history rows and heads,
+    // each outside delete as a one-page Bin batch, and Bin batches whose page came back.
+    pub fn adopt(
+        &mut self,
+        archived: &[Archived],
+        heads: &[Head],
+        binned: &[Binned],
+        forget: &[i64],
+        now: i64,
+        user: &str,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let actor = Actor::new(user, ActorKind::Outside);
+        record(&tx, archived, heads, now, &actor)?;
+        for page in binned {
+            add_bin_batch(&tx, std::slice::from_ref(page), now)?;
+        }
+        for batch in forget {
+            tx.execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // The newest version of `path` the writer knows, if any.
+    pub fn head(&self, path: &VaultPath) -> Result<Option<RevHash>> {
+        let hash = self
+            .conn
+            .query_row(
+                "SELECT hash FROM note_heads WHERE path = ?1",
+                [path.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(hash.map(RevHash::from_stored))
+    }
+
+    // Every note head, by path.
+    pub fn heads(&self) -> Result<HashMap<String, RevHash>> {
+        let mut statement = self.conn.prepare("SELECT path, hash FROM note_heads")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (path, hash) = row?;
+            Ok((path, RevHash::from_stored(hash)))
+        })
+        .collect()
+    }
+
+    // When `path`'s history last changed, or `None` if it has none.
+    pub fn last_replaced_at(&self, path: &VaultPath) -> Result<Option<i64>> {
+        let at = self.conn.query_row(
+            "SELECT MAX(replaced_at) FROM history WHERE path = ?1",
+            [path.as_str()],
+            |row| row.get::<_, Option<i64>>(0),
+        )?;
+        Ok(at)
+    }
+
+    // The newest one-page Bin batch holding exactly this text, at any path, if any.
+    pub fn lone_bin_batch_with(&self, hash: &RevHash) -> Result<Option<i64>> {
+        let batch = self
+            .conn
+            .query_row(
+                "SELECT batch FROM bin b WHERE hash = ?1
+                 AND (SELECT COUNT(*) FROM bin c WHERE c.batch = b.batch) = 1
+                 ORDER BY binned_at DESC, batch DESC LIMIT 1",
+                [hash.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(batch)
+    }
+
+    // Whether a note other than `path` has this text as its head.
+    pub fn has_head_elsewhere(&self, hash: &RevHash, path: &VaultPath) -> Result<bool> {
+        let found = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_heads WHERE hash = ?1 AND path <> ?2)",
+            [hash.as_str(), path.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(found)
+    }
+
+    // Whether history, the Bin or a note head still needs the blob of `hash`.
+    pub fn blob_referenced(&self, hash: &RevHash) -> Result<bool> {
+        let found = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM history WHERE hash = ?1)
+             OR EXISTS (SELECT 1 FROM bin WHERE hash = ?1)
+             OR EXISTS (SELECT 1 FROM note_heads WHERE hash = ?1)",
+            [hash.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(found)
     }
 
     pub fn finish_op(&self, op_id: i64) -> Result<()> {
@@ -265,7 +342,8 @@ impl StateDb {
             let mut statement = tx.prepare(
                 "SELECT DISTINCT hash FROM history h WHERE replaced_at < ?1
                  AND NOT EXISTS (SELECT 1 FROM history k WHERE k.hash = h.hash AND k.replaced_at >= ?1)
-                 AND NOT EXISTS (SELECT 1 FROM bin b WHERE b.hash = h.hash)",
+                 AND NOT EXISTS (SELECT 1 FROM bin b WHERE b.hash = h.hash)
+                 AND NOT EXISTS (SELECT 1 FROM note_heads c WHERE c.hash = h.hash)",
             )?;
             let rows = statement.query_map([cutoff], |row| row.get::<_, String>(0))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -274,6 +352,67 @@ impl StateDb {
         tx.commit()?;
         Ok(orphaned.into_iter().map(RevHash::from_stored).collect())
     }
+}
+
+// A new Bin batch of `pages`.
+fn add_bin_batch(tx: &Transaction, pages: &[Binned], binned_at: i64) -> Result<()> {
+    tx.execute("INSERT INTO bin_batches DEFAULT VALUES", [])?;
+    let batch = tx.last_insert_rowid();
+    for page in pages {
+        tx.execute(
+            "INSERT INTO bin (batch, path, hash, title, top, binned_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                batch,
+                page.path.as_str(),
+                page.hash.as_str(),
+                page.title,
+                page.top,
+                binned_at,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+// History rows, in order, so a row recorded first sorts as older; then the heads.
+fn record(
+    tx: &Transaction,
+    archived: &[Archived],
+    heads: &[Head],
+    replaced_at: i64,
+    actor: &Actor,
+) -> Result<()> {
+    for entry in archived {
+        let (at, kind, restore) = match entry.outside {
+            Some(at) => (at, ActorKind::Outside, false),
+            None => (replaced_at, actor.kind, actor.restore),
+        };
+        tx.execute(
+            "INSERT INTO history (path, hash, replaced_at, user, actor, restore, replaced_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                entry.path.as_str(),
+                entry.hash.as_str(),
+                at,
+                actor.user,
+                kind.as_str(),
+                restore,
+                entry.replaced_by.as_ref().map(RevHash::as_str),
+            ],
+        )?;
+    }
+    for (path, hash) in heads {
+        match hash {
+            Some(hash) => tx.execute(
+                "INSERT INTO note_heads (path, hash) VALUES (?1, ?2)
+                 ON CONFLICT (path) DO UPDATE SET hash = excluded.hash",
+                [path.as_str(), hash.as_str()],
+            )?,
+            None => tx.execute("DELETE FROM note_heads WHERE path = ?1", [path.as_str()])?,
+        };
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -289,8 +428,9 @@ mod tests {
             path: note(),
             hash: hash.clone(),
             replaced_by: None,
+            outside: None,
         }];
-        db.begin_op("[]", &archived, &BinChange::None, at, actor)
+        db.begin_op("[]", &archived, &[], &BinChange::None, at, actor)
             .unwrap()
     }
 
@@ -343,14 +483,96 @@ mod tests {
             }])
         };
         let (old, kept) = (RevHash::of(b"old"), RevHash::of(b"kept"));
-        db.begin_op("[]", &[], &binned(&old), 10, &actor).unwrap();
+        db.begin_op("[]", &[], &[], &binned(&old), 10, &actor)
+            .unwrap();
         // History of `kept` is old, but its Bin batch is not.
         archive(&mut db, &kept, 10, &actor);
-        db.begin_op("[]", &[], &binned(&kept), 100, &actor).unwrap();
+        db.begin_op("[]", &[], &[], &binned(&kept), 100, &actor)
+            .unwrap();
 
         assert_eq!(db.prune_history(50).unwrap(), Vec::<RevHash>::new());
         let bin = db.bin().unwrap();
         assert_eq!(bin.len(), 1);
         assert_eq!(bin[0].pages[0].hash, kept);
+    }
+
+    #[test]
+    fn prune_keeps_an_old_version_that_is_a_note_head_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let actor = Actor::new("me", ActorKind::Human);
+        let restored = RevHash::of(b"restored");
+        archive(&mut db, &restored, 10, &actor);
+        db.begin_op(
+            "[]",
+            &[],
+            &[(note(), Some(restored.clone()))],
+            &BinChange::None,
+            100,
+            &actor,
+        )
+        .unwrap();
+
+        assert_eq!(db.prune_history(50).unwrap(), Vec::<RevHash>::new());
+        assert_eq!(db.head(&note()).unwrap(), Some(restored));
+    }
+
+    #[test]
+    fn an_outside_row_is_dated_by_it_and_sorts_before_the_ops_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let (old, theirs) = (RevHash::of(b"old"), RevHash::of(b"theirs"));
+        let archived = [
+            Archived {
+                path: note(),
+                hash: old.clone(),
+                replaced_by: Some(theirs.clone()),
+                outside: Some(100),
+            },
+            Archived {
+                path: note(),
+                hash: theirs.clone(),
+                replaced_by: Some(RevHash::of(b"mine")),
+                outside: None,
+            },
+        ];
+        let actor = Actor::new("me", ActorKind::Human);
+        db.begin_op("[]", &archived, &[], &BinChange::None, 100, &actor)
+            .unwrap();
+
+        let history = db.history(&note()).unwrap();
+        let kinds: Vec<_> = history.iter().map(|entry| entry.actor).collect();
+        assert_eq!(kinds, vec![ActorKind::Human, ActorKind::Outside]);
+        assert_eq!(history[1].hash, old);
+        assert!(!history[1].restore);
+    }
+
+    #[test]
+    fn adopting_bins_outside_deletes_and_forgets_pages_that_came_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let hash = RevHash::of(b"x");
+        let page = Binned {
+            path: note(),
+            hash: hash.clone(),
+            title: "X".to_owned(),
+            top: true,
+        };
+        let deleted = Archived {
+            path: note(),
+            hash: hash.clone(),
+            replaced_by: None,
+            outside: Some(5),
+        };
+        db.adopt(&[deleted], &[(note(), None)], &[page], &[], 7, "me")
+            .unwrap();
+        let batch = db.lone_bin_batch_with(&hash).unwrap().unwrap();
+        assert_eq!(db.bin().unwrap()[0].binned_at, 7);
+        assert_eq!(db.history(&note()).unwrap()[0].replaced_at, 5);
+
+        db.adopt(&[], &[(note(), Some(hash.clone()))], &[], &[batch], 8, "me")
+            .unwrap();
+        assert!(db.bin().unwrap().is_empty());
+        assert_eq!(db.head(&note()).unwrap(), Some(hash));
     }
 }

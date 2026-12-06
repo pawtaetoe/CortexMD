@@ -10,8 +10,8 @@ use vault_core::{
     VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
 };
 
-use crate::AppState;
 use crate::vault_service::VaultGone;
+use crate::{AppState, LOCAL_USER};
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
@@ -131,7 +131,7 @@ pub struct SearchResult {
 }
 
 fn human() -> Actor {
-    Actor::new("local", ActorKind::Human)
+    Actor::new(LOCAL_USER, ActorKind::Human)
 }
 
 fn note_path(path: &str) -> CommandResult<VaultPath> {

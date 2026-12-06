@@ -16,6 +16,11 @@ use crate::watcher::VaultWatcher;
 const VAULT_FOLDER: &str = "CortexMD";
 const ATTACHMENTS_FOLDER: &str = ".attachments";
 const DEVICE_ID_FILE: &str = "device-id";
+// Whose vault this is, in history; one person per desktop vault for now.
+pub(crate) const LOCAL_USER: &str = "local";
+// Notes the launch pass takes into history per turn on the vault thread, so commands and
+// the watcher wait at most a moment in between.
+const ADOPT_CHUNK: usize = 25;
 
 pub struct AppState {
     vault: VaultService,
@@ -50,6 +55,32 @@ fn write_device_id(data_dir: &Path, file: &Path) -> io::Result<String> {
     Ok(id)
 }
 
+// Takes into history what other apps changed while CortexMD was closed, and on first
+// launch keeps a copy of every note, a chunk at a time after the window is up.
+async fn adopt_since_last_launch(app: tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let pending = match state.vault.run(|vault| vault.unadopted()).await {
+        Ok(Ok(paths)) => paths,
+        Ok(Err(error)) => {
+            eprintln!("Couldn't check for outside changes: {error}");
+            return;
+        }
+        Err(_) => return,
+    };
+    for chunk in pending.chunks(ADOPT_CHUNK) {
+        let chunk = chunk.to_vec();
+        match state
+            .vault
+            .run(move |vault| vault.adopt_external(&chunk, LOCAL_USER))
+            .await
+        {
+            Ok(Ok(failed)) => watcher::report_unadopted(&failed),
+            Ok(Err(error)) => eprintln!("Couldn't keep outside changes in history: {error}"),
+            Err(_) => return,
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -74,6 +105,7 @@ pub fn run() {
                 }
                 Err(error) => eprintln!("Not watching the vault for outside edits: {error}"),
             }
+            tauri::async_runtime::spawn(adopt_since_last_launch(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

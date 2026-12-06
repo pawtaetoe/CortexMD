@@ -19,7 +19,23 @@ const history = (entries, current = 'now') =>
 
 describe('noteVersions', () => {
   it('has nothing to list without history', () => {
-    expect(history([])).toEqual({ deleted: false, current: null, versions: [] })
+    expect(history([])).toEqual({
+      deleted: false,
+      deletedBy: null,
+      current: null,
+      versions: [],
+    })
+  })
+
+  it('names another app as the author of a version it saved, and of a delete', () => {
+    const edited = history([entry('v1', 2000, 'outside'), entry('v0', 1000)])
+    expect(edited.current).toEqual({ savedAt: 2000, author: 'outside' })
+    const deleted = history([entry('v1', 3000, 'outside'), entry('v0', 1000)], null)
+    expect(deleted.deletedBy).toBe('outside')
+    const binned = history([entry('v1', 3000, 'human'), entry('v0', 1000)], null)
+    expect(binned.deletedBy).toBe('human')
+    const recreated = history([{ ...entry('v1', 2000, 'outside'), replacedBy: null }], 'v0')
+    expect(recreated.deletedBy).toBeNull()
   })
 
   it('has no current version once the note is deleted', () => {

@@ -4,8 +4,9 @@ use std::time::Duration;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use tauri::{AppHandle, Emitter, Manager};
+use vault_core::{VaultError, VaultPath};
 
-use crate::AppState;
+use crate::{AppState, LOCAL_USER};
 
 // One rescan per burst of file events, such as an editor's save or a `git checkout`.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -52,10 +53,18 @@ fn hidden(root: &Path, path: &Path) -> bool {
     })
 }
 
-// Runs on the debouncer's thread, so it waits for the vault thread in place.
+// Runs on the debouncer's thread, so it waits for the vault thread in place. The changed
+// notes also go into their history; failing that, the webview still hears of them.
 fn rescan(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let changed = tauri::async_runtime::block_on(state.vault.run(|vault| vault.rescan()));
+    let changed = tauri::async_runtime::block_on(state.vault.run(|vault| {
+        let paths = vault.rescan()?;
+        match vault.adopt_external(&paths, LOCAL_USER) {
+            Ok(failed) => report_unadopted(&failed),
+            Err(error) => eprintln!("Couldn't keep outside changes in history: {error}"),
+        }
+        Ok::<_, vault_core::VaultError>(paths)
+    }));
     match changed {
         Ok(Ok(paths)) if !paths.is_empty() => {
             let _ = app.emit(VAULT_CHANGED, paths);
@@ -63,6 +72,13 @@ fn rescan(app: &AppHandle) {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => eprintln!("Couldn't take in outside changes: {error}"),
         Err(_) => {}
+    }
+}
+
+// Notes whose outside change could not be read; the next change or launch tries again.
+pub fn report_unadopted(failed: &[(VaultPath, VaultError)]) {
+    for (path, error) in failed {
+        eprintln!("Couldn't keep {} in history: {error}", path.as_str());
     }
 }
 

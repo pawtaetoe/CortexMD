@@ -76,7 +76,7 @@ export const revealPage = (path) => invoke('reveal_page', { path })
 // A note's history: `{ current, entries }`, where `current` is the file's hash now (`null`
 // once deleted) and `entries` its earlier versions, newest first, as
 // `{ hash, replacedAt, actor, restore, replacedBy }`: `replacedAt` in unix seconds, `actor`
-// 'human', 'agent' or 'sync', `restore` true when that write restored a past version, and
+// 'human', 'agent', 'sync' or 'outside' (another app), `restore` true when that write restored a past version, and
 // `replacedBy` the hash it produced (`null` for a delete).
 export const noteHistory = (path) => invoke('note_history', { path })
 

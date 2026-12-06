@@ -88,6 +88,55 @@ describe('HistoryPanel', () => {
     expect(document.activeElement).toBe(listbox())
   })
 
+  it('names another app as the author of its changes, and of a delete', async () => {
+    const outside = {
+      current: null,
+      entries: [
+        { hash: 'v2', replacedAt: now - HOUR, actor: 'outside', replacedBy: null },
+        { hash: 'v1', replacedAt: now - 3 * HOUR, actor: 'outside', replacedBy: 'v2' },
+      ],
+    }
+    await mount({ loadHistory: vi.fn(async () => outside) })
+    expect(container.textContent).toContain('Another app deleted this note.')
+    expect(options()[0].textContent).toMatch(/Another app$/)
+  })
+
+  it('loads the history again when another app changes the note', async () => {
+    await mount()
+    const newer = {
+      current: 'v4',
+      entries: [
+        { hash: 'v3', replacedAt: now - 60, actor: 'outside', replacedBy: 'v4' },
+        ...HISTORY.entries,
+      ],
+    }
+    props.loadHistory.mockImplementation(async () => newer)
+    props.compare.mockImplementation(async (hash) => HUNKS[hash] ?? [])
+    act(() =>
+      root.render(
+        createElement(StrictMode, null, createElement(HistoryPanel, { ...props, changes: 1 })),
+      ),
+    )
+    await settle()
+    expect(container.textContent).toMatch(/Current version.*· Another app/)
+    expect(options()).toHaveLength(3)
+    expect(props.compare).toHaveBeenLastCalledWith('v3')
+  })
+
+  it('keeps focus in the panel when another app changes the note under a focused button', async () => {
+    await mount()
+    restoreButton().focus()
+    props.compare.mockImplementation(() => new Promise(() => {}))
+    act(() =>
+      root.render(
+        createElement(StrictMode, null, createElement(HistoryPanel, { ...props, changes: 1 })),
+      ),
+    )
+    await settle()
+    expect(restoreButton().disabled).toBe(true)
+    expect(document.activeElement).toBe(listbox())
+  })
+
   it('shows what restoring the selected version would change', async () => {
     await mount()
     expect(props.compare).toHaveBeenCalledWith('v2')

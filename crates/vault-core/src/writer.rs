@@ -1,18 +1,20 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fd_lock::RwLock;
+use unicode_normalization::UnicodeNormalization;
 
-use crate::actor::Actor;
+use crate::actor::{Actor, ActorKind};
 use crate::atomic_fs::{clear_dir, stage, write_atomic};
 use crate::error::{Result, VaultError};
+use crate::extract::NoteFacts;
 use crate::hash::RevHash;
 use crate::journal::Step;
 use crate::path::{VaultPath, fold};
-use crate::state_db::{Archived, BinChange, BinEntry, HistoryEntry, StateDb};
+use crate::state_db::{Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, StateDb};
 
 const CORTEX_DIR: &str = ".cortex";
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
@@ -125,19 +127,42 @@ impl VaultWriter {
         self.commit_with_bin(changes, &BinChange::None, actor)
     }
 
-    // `commit`, also changing the Bin at its commit point; a batch it adds gets the op's id.
+    // `commit`, also changing the Bin at its commit point.
     pub fn commit_with_bin(
         &mut self,
         changes: Vec<Change>,
         bin: &BinChange,
         actor: &Actor,
     ) -> Result<Vec<Option<RevHash>>> {
+        debug_assert!(actor.kind != ActorKind::Outside);
         let _guard = self.lock.write()?;
+        // What another app did to these notes first is history of its own, not the actor's.
+        let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
+        if let Some((_, error)) = self.store.adopt(&paths, &actor.user)?.into_iter().next() {
+            return Err(error);
+        }
         let (results, prepared) = self.store.prepare(changes, bin, actor)?;
         if let Some(prepared) = prepared {
             self.store.apply(&prepared)?;
         }
         Ok(results)
+    }
+
+    // Records what other apps did to the notes at `paths` (docs/02 §2): an edit becomes a
+    // version in history, a delete a version plus a Bin entry. Returns the paths that could
+    // not be read; the rest are taken in.
+    pub fn adopt_external(
+        &mut self,
+        paths: &[VaultPath],
+        user: &str,
+    ) -> Result<Vec<(VaultPath, VaultError)>> {
+        let _guard = self.lock.write()?;
+        self.store.adopt(paths, user)
+    }
+
+    // Every note's newest known version, by path.
+    pub fn heads(&self) -> Result<HashMap<String, RevHash>> {
+        self.store.state.heads()
     }
 
     pub fn bin(&self) -> Result<Vec<BinEntry>> {
@@ -180,6 +205,7 @@ struct Planned {
 struct Staged {
     steps: Vec<Step>,
     archived: Vec<Archived>,
+    heads: Vec<Head>,
     created_blobs: Vec<PathBuf>,
 }
 
@@ -282,6 +308,14 @@ impl Store {
                 let archived = self.archive(&change.path, replaced, replaced_by, staged)?;
                 staged.archived.push(archived);
             }
+            // A note's new version is kept too, so another app's edit to it can be undone.
+            if change.path.is_note() {
+                let head = match &change.new_bytes {
+                    Some(bytes) => Some(self.keep_blob(bytes, &mut staged.created_blobs)?),
+                    None => None,
+                };
+                staged.heads.push((change.path.clone(), head));
+            }
             let target = change.path.as_str().to_owned();
             staged.steps.push(match change.new_bytes {
                 Some(bytes) => Step::Publish {
@@ -300,9 +334,9 @@ impl Store {
             return Ok(None);
         }
         let steps = serde_json::to_string(&staged.steps).map_err(io::Error::other)?;
-        let op_id = self
-            .state
-            .begin_op(&steps, &staged.archived, bin, now(), actor)?;
+        let op_id =
+            self.state
+                .begin_op(&steps, &staged.archived, &staged.heads, bin, now(), actor)?;
         Ok(Some(op_id))
     }
 
@@ -343,17 +377,157 @@ impl Store {
         replaced_by: Option<RevHash>,
         staged: &mut Staged,
     ) -> Result<Archived> {
+        Ok(Archived {
+            path: path.clone(),
+            hash: self.keep_blob(bytes, &mut staged.created_blobs)?,
+            replaced_by,
+            outside: None,
+        })
+    }
+
+    // Stores `bytes` in history unless an identical blob is there; returns their hash.
+    fn keep_blob(&self, bytes: &[u8], created: &mut Vec<PathBuf>) -> Result<RevHash> {
         let hash = RevHash::of(bytes);
         let blob = self.history_dir.join(hash.as_str());
         if !blob.exists() {
             write_atomic(&blob, bytes)?;
-            staged.created_blobs.push(blob);
+            created.push(blob);
         }
-        Ok(Archived {
-            path: path.clone(),
-            hash,
-            replaced_by,
-        })
+        Ok(hash)
+    }
+
+    // Compares each note at `paths` with its head and records what changed since as
+    // another app's doing; see `VaultWriter::adopt_external`.
+    // - A note seen for the first time only gets a head; a lone Bin page with that text
+    //   leaves the Bin, as it came back (`git checkout`) or arrived after a move.
+    // - A change of line endings or BOM only moves the head.
+    // - A delete goes to the Bin, unless another note has the same text (a move).
+    fn adopt(&mut self, paths: &[VaultPath], user: &str) -> Result<Vec<(VaultPath, VaultError)>> {
+        let now = now();
+        let mut failed = Vec::new();
+        let mut created = Vec::new();
+        let (mut archived, mut heads, mut forget) = (Vec::new(), Vec::new(), Vec::new());
+        let mut gone = Vec::new();
+        let mut appeared = HashSet::new();
+        // Old heads only a line-ending change replaced, whose blobs may now be unused.
+        let mut dropped = Vec::new();
+        let mut seen = HashSet::new();
+        let mut listings = Listings::default();
+        let mut note_change = |path: &VaultPath| -> Result<()> {
+            let head = self.state.head(path)?;
+            let Some((bytes, file)) = self.read_exact(path, &mut listings)? else {
+                if let Some(head) = head {
+                    gone.push((path.clone(), head));
+                }
+                return Ok(());
+            };
+            let hash = RevHash::of(&bytes);
+            if head.as_ref() == Some(&hash) {
+                return Ok(());
+            }
+            self.keep_blob(&bytes, &mut created)?;
+            appeared.insert(hash.clone());
+            match head {
+                None => forget.extend(self.state.lone_bin_batch_with(&hash)?),
+                Some(head) if RevHash::of(&normalize_text(&bytes)) == head => dropped.push(head),
+                Some(head) => {
+                    let floor = self.state.last_replaced_at(path)?.unwrap_or(0);
+                    let at = modified_secs(&file).unwrap_or(now);
+                    archived.push(Archived {
+                        path: path.clone(),
+                        hash: head,
+                        replaced_by: Some(hash.clone()),
+                        outside: Some(at.clamp(floor.min(now), now)),
+                    });
+                }
+            }
+            heads.push((path.clone(), Some(hash)));
+            Ok(())
+        };
+        for path in paths {
+            if !path.is_note() || !seen.insert(path.as_str().to_owned()) {
+                continue;
+            }
+            if let Err(error) = note_change(path) {
+                failed.push((path.clone(), error));
+            }
+        }
+        let mut binned = Vec::new();
+        for (path, head) in gone {
+            archived.push(Archived {
+                path: path.clone(),
+                hash: head.clone(),
+                replaced_by: None,
+                outside: Some(now),
+            });
+            heads.push((path.clone(), None));
+            let moved = appeared.contains(&head) || self.state.has_head_elsewhere(&head, &path)?;
+            if !moved {
+                binned.push(Binned {
+                    title: self.title_of(&path, &head),
+                    path,
+                    hash: head,
+                    top: true,
+                });
+            }
+        }
+        let empty = archived.is_empty() && heads.is_empty() && forget.is_empty();
+        if !empty
+            && let Err(error) = self
+                .state
+                .adopt(&archived, &heads, &binned, &forget, now, user)
+        {
+            for blob in &created {
+                let _ = fs::remove_file(blob);
+            }
+            return Err(error);
+        }
+        for hash in dropped {
+            if !self.state.blob_referenced(&hash)? {
+                let _ = fs::remove_file(self.history_dir.join(hash.as_str()));
+            }
+        }
+        Ok(failed)
+    }
+
+    // The note's bytes and file, if a file by exactly that name is there: on a
+    // case-insensitive filesystem a lookup of `Plan.md` would also find `plan.md`. Names
+    // compare in NFC, as macOS may keep them decomposed. `listings` keeps each folder's
+    // listing for the rest of one adopt.
+    fn read_exact(
+        &self,
+        path: &VaultPath,
+        listings: &mut Listings,
+    ) -> Result<Option<(Vec<u8>, PathBuf)>> {
+        let mut dir = self.root.clone();
+        for segment in path.segments() {
+            if !listings.contains_key(&dir) {
+                let listed = list_nfc(&dir)?;
+                listings.insert(dir.clone(), listed);
+            }
+            let Some((name, is_link)) =
+                listings[&dir].as_ref().and_then(|names| names.get(segment))
+            else {
+                return Ok(None);
+            };
+            if *is_link {
+                return Err(VaultError::PathInvalid {
+                    path: path.as_str().to_owned(),
+                    reason: "path goes through a symlink",
+                });
+            }
+            dir.push(name);
+        }
+        Ok(read_existing(&dir)?.map(|bytes| (bytes, dir)))
+    }
+
+    // A binned note's title as its text gives it, or its file name.
+    fn title_of(&self, path: &VaultPath, hash: &RevHash) -> String {
+        let blob = read_existing(&self.history_dir.join(hash.as_str()));
+        match blob {
+            Ok(Some(bytes)) => NoteFacts::extract(path, &String::from_utf8_lossy(&bytes)).title,
+            _ => path.as_str().to_owned(),
+        }
     }
 
     // Undoes a failed op's staged files and the history blobs it created.
@@ -392,6 +566,26 @@ fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf> {
         }
     }
     Ok(path.to_fs_path(root))
+}
+
+// Folder listings by folder: each name in NFC to its name on disk and whether it is a
+// symlink; `None` for a folder that is not there.
+type Listings = HashMap<PathBuf, Option<HashMap<String, (std::ffi::OsString, bool)>>>;
+
+fn list_nfc(dir: &Path) -> Result<Option<HashMap<String, (std::ffi::OsString, bool)>>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut names = HashMap::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let is_link = entry.file_type()?.is_symlink();
+        names.insert(name.to_string_lossy().nfc().collect(), (name, is_link));
+    }
+    Ok(Some(names))
 }
 
 // A create must not differ only in case from an existing entry on any segment.
@@ -461,6 +655,13 @@ pub(crate) fn normalize_text(bytes: &[u8]) -> Vec<u8> {
 
 fn not_found(path: &VaultPath) -> VaultError {
     VaultError::NotFound(path.as_str().to_owned())
+}
+
+// When the file at `path` last changed, in unix seconds.
+fn modified_secs(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let secs = modified.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    i64::try_from(secs).ok()
 }
 
 fn now() -> i64 {
@@ -679,7 +880,7 @@ mod tests {
         assert!(writer.read(&note("moved/a.md")).is_err());
         assert_eq!(writer.read(&note("ref.md")).unwrap().0, b"[[a]]\n");
         assert!(staging_is_empty(dir.path()));
-        assert!(history_is_empty(dir.path()));
+        assert!(history_is_empty(dir.path(), &writer));
     }
 
     // Staging fails after the replaced version was archived: the blob is removed too.
@@ -693,15 +894,23 @@ mod tests {
 
         assert!(writer.write(&path, b"v2\n", Some(&rev), &human()).is_err());
         assert_eq!(writer.read(&path).unwrap().0, b"v1\n");
-        assert!(history_is_empty(dir.path()));
+        assert!(history_is_empty(dir.path(), &writer));
         assert!(writer.history(&path).unwrap().is_empty());
     }
 
-    fn history_is_empty(dir: &Path) -> bool {
-        fs::read_dir(dir.join(".cortex/history"))
+    // History holds only the notes' current versions: nothing a failed op left behind.
+    fn history_is_empty(dir: &Path, writer: &VaultWriter) -> bool {
+        let heads: HashSet<String> = writer
+            .heads()
             .unwrap()
-            .next()
-            .is_none()
+            .into_values()
+            .map(|hash| hash.as_str().to_owned())
+            .collect();
+        let blobs: HashSet<String> = fs::read_dir(dir.join(".cortex/history"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        blobs == heads
     }
 
     #[test]
@@ -761,5 +970,211 @@ mod tests {
         let writer = VaultWriter::open(dir.path()).unwrap();
         assert!(staging_is_empty(dir.path()));
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    fn kinds(writer: &VaultWriter, path: &VaultPath) -> Vec<ActorKind> {
+        writer
+            .history(path)
+            .unwrap()
+            .iter()
+            .map(|entry| entry.actor)
+            .collect()
+    }
+
+    #[test]
+    fn writes_keep_each_notes_current_version_but_not_an_attachments() {
+        let (_dir, mut writer) = setup();
+        let rev = writer
+            .write(&note("a.md"), b"v1\n", None, &human())
+            .unwrap();
+        assert_eq!(writer.heads().unwrap().get("a.md"), Some(&rev));
+        assert_eq!(writer.history_version(&rev).unwrap(), b"v1\n");
+        let picture = note(".attachments/p.png");
+        writer.write(&picture, b"png", None, &human()).unwrap();
+        assert!(!writer.heads().unwrap().contains_key(picture.as_str()));
+        writer.delete(&note("a.md"), &rev, &human()).unwrap();
+        assert!(writer.heads().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_outside_edit_becomes_a_version_of_its_own() {
+        let (dir, mut writer) = setup();
+        let path = note("a.md");
+        let v1 = writer.write(&path, b"v1\n", None, &human()).unwrap();
+        fs::write(dir.path().join("a.md"), b"theirs\n").unwrap();
+
+        assert!(
+            writer
+                .adopt_external(std::slice::from_ref(&path), "me")
+                .unwrap()
+                .is_empty()
+        );
+        let history = writer.history(&path).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].actor, ActorKind::Outside);
+        assert_eq!(history[0].hash, v1);
+        assert_eq!(history[0].replaced_by, Some(RevHash::of(b"theirs\n")));
+        assert_eq!(writer.history_version(&v1).unwrap(), b"v1\n");
+        // Taking it in again, or a rewrite to CRLF only, adds nothing.
+        writer
+            .adopt_external(std::slice::from_ref(&path), "me")
+            .unwrap();
+        fs::write(dir.path().join("a.md"), b"theirs\r\n").unwrap();
+        writer
+            .adopt_external(std::slice::from_ref(&path), "me")
+            .unwrap();
+        assert_eq!(writer.history(&path).unwrap().len(), 1);
+        assert_eq!(
+            writer.heads().unwrap().get("a.md"),
+            Some(&RevHash::of(b"theirs\r\n"))
+        );
+    }
+
+    #[test]
+    fn a_save_right_after_an_outside_edit_credits_each_change_to_its_maker() {
+        let (dir, mut writer) = setup();
+        let path = note("a.md");
+        let v1 = writer.write(&path, b"v1\n", None, &human()).unwrap();
+        fs::write(dir.path().join("a.md"), b"theirs\n").unwrap();
+        let theirs = RevHash::of(b"theirs\n");
+
+        writer
+            .write(&path, b"mine\n", Some(&theirs), &human())
+            .unwrap();
+        assert_eq!(
+            kinds(&writer, &path),
+            vec![ActorKind::Human, ActorKind::Outside]
+        );
+        let history = writer.history(&path).unwrap();
+        assert_eq!((&history[1].hash, &history[0].hash), (&v1, &theirs));
+        // A stale save is refused, but what the other app did is still taken in.
+        fs::write(dir.path().join("a.md"), b"again\n").unwrap();
+        let stale = writer.write(&path, b"late\n", Some(&v1), &human());
+        assert!(matches!(stale, Err(VaultError::StaleRev { .. })));
+        assert_eq!(writer.history(&path).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn an_unknown_note_is_only_noted() {
+        let (dir, mut writer) = setup();
+        fs::write(dir.path().join("new.md"), b"# New\n").unwrap();
+        writer.adopt_external(&[note("new.md")], "me").unwrap();
+        assert!(writer.history(&note("new.md")).unwrap().is_empty());
+        assert_eq!(
+            writer.heads().unwrap().get("new.md"),
+            Some(&RevHash::of(b"# New\n"))
+        );
+    }
+
+    #[test]
+    fn an_outside_delete_goes_to_the_bin_and_leaves_it_if_the_page_comes_back() {
+        let (dir, mut writer) = setup();
+        let path = note("plan.md");
+        let rev = writer
+            .write(&path, b"---\ntitle: The plan\n---\nBody\n", None, &human())
+            .unwrap();
+        fs::remove_file(dir.path().join("plan.md")).unwrap();
+
+        writer
+            .adopt_external(std::slice::from_ref(&path), "me")
+            .unwrap();
+        assert_eq!(kinds(&writer, &path), vec![ActorKind::Outside]);
+        assert_eq!(writer.history(&path).unwrap()[0].replaced_by, None);
+        let bin = writer.bin().unwrap();
+        assert_eq!(bin[0].pages[0].title, "The plan");
+        assert_eq!(bin[0].pages[0].hash, rev);
+        assert!(writer.heads().unwrap().is_empty());
+
+        // `git checkout` brings it back as it was.
+        fs::write(
+            dir.path().join("plan.md"),
+            b"---\ntitle: The plan\n---\nBody\n",
+        )
+        .unwrap();
+        writer.adopt_external(&[path], "me").unwrap();
+        assert!(writer.bin().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_outside_move_is_a_delete_without_a_bin_entry() {
+        let (dir, mut writer) = setup();
+        writer
+            .write(&note("a.md"), b"text\n", None, &human())
+            .unwrap();
+        fs::rename(dir.path().join("a.md"), dir.path().join("b.md")).unwrap();
+
+        writer
+            .adopt_external(&[note("a.md"), note("b.md")], "me")
+            .unwrap();
+        assert!(writer.bin().unwrap().is_empty());
+        assert_eq!(kinds(&writer, &note("a.md")), vec![ActorKind::Outside]);
+        assert!(writer.heads().unwrap().contains_key("b.md"));
+    }
+
+    #[test]
+    fn a_move_taken_in_over_two_passes_leaves_nothing_in_the_bin() {
+        for new_first in [true, false] {
+            let (dir, mut writer) = setup();
+            writer
+                .write(&note("a.md"), b"text\n", None, &human())
+                .unwrap();
+            fs::create_dir(dir.path().join("archive")).unwrap();
+            fs::rename(dir.path().join("a.md"), dir.path().join("archive/a.md")).unwrap();
+            let (first, second) = if new_first {
+                (note("archive/a.md"), note("a.md"))
+            } else {
+                (note("a.md"), note("archive/a.md"))
+            };
+            writer.adopt_external(&[first], "me").unwrap();
+            writer.adopt_external(&[second], "me").unwrap();
+            assert!(writer.bin().unwrap().is_empty(), "new first: {new_first}");
+        }
+    }
+
+    #[test]
+    fn a_line_ending_change_leaves_no_unused_copy_behind() {
+        let (dir, mut writer) = setup();
+        let lf = writer
+            .write(&note("a.md"), b"text\n", None, &human())
+            .unwrap();
+        fs::write(dir.path().join("a.md"), b"text\r\n").unwrap();
+        writer.adopt_external(&[note("a.md")], "me").unwrap();
+        assert!(writer.history_version(&lf).is_err());
+        assert!(history_is_empty(dir.path(), &writer));
+    }
+
+    #[test]
+    fn a_name_kept_decomposed_on_disk_is_the_same_note() {
+        let (dir, mut writer) = setup();
+        // "Réunions" as macOS Finder may store it: e + combining acute accent.
+        let folder = dir.path().join("Re\u{301}unions");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("weekly.md"), b"v1\n").unwrap();
+        let path = note("R\u{e9}unions/weekly.md");
+        let paths = std::slice::from_ref(&path);
+        writer.adopt_external(paths, "me").unwrap();
+        let v1 = RevHash::of(b"v1\n");
+        assert_eq!(writer.heads().unwrap().get(path.as_str()), Some(&v1));
+
+        fs::write(folder.join("weekly.md"), b"v2\n").unwrap();
+        writer.adopt_external(paths, "me").unwrap();
+        assert!(writer.bin().unwrap().is_empty());
+        assert_eq!(kinds(&writer, &path), vec![ActorKind::Outside]);
+    }
+
+    #[test]
+    fn an_unreadable_note_is_reported_and_the_rest_taken_in() {
+        let (dir, mut writer) = setup();
+        writer.write(&note("a.md"), b"a\n", None, &human()).unwrap();
+        fs::write(dir.path().join("a.md"), b"changed\n").unwrap();
+        // A folder where a note was expected cannot be read as one.
+        fs::create_dir(dir.path().join("b.md")).unwrap();
+
+        let failed = writer
+            .adopt_external(&[note("b.md"), note("a.md")], "me")
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0.as_str(), "b.md");
+        assert_eq!(kinds(&writer, &note("a.md")), vec![ActorKind::Outside]);
     }
 }

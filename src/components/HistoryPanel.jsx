@@ -29,7 +29,8 @@ function versionDetail(version) {
 // - `compare(hash)`: resolves to `compareVersion` hunks.
 // - `restore(version)`: restores it; rejects with a vault error. The parent closes the panel.
 // - `onClose()`: closes without restoring; focus returns where it was.
-export function HistoryPanel({ title, loadHistory, compare, restore, onClose }) {
+// - `changes`: counts changes another app made to the note; each loads the history again.
+export function HistoryPanel({ title, loadHistory, compare, restore, onClose, changes = 0 }) {
   const [list, setList] = useState({ status: 'loading' })
   const [selected, setSelected] = useState(0)
   const [diffs, setDiffs] = useState({})
@@ -57,11 +58,24 @@ export function HistoryPanel({ title, loadHistory, compare, restore, onClose }) 
     }
   }, [])
 
+  // The `changes` the list shows; after another app's change, the old list stays up until
+  // the new one is in, and diffs against the old text are dropped then.
+  const shownChanges = useRef(changes)
   useEffect(() => {
     let current = true
     loadHistory().then(
       (history) => {
-        if (current) setList({ status: 'ready', ...noteVersions(history) })
+        if (!current) return
+        // A focused Retry or Restore button may go; as in `reload`, focus waits on the dialog.
+        const active = document.activeElement
+        if (active !== listbox.current && dialog.current?.contains(active)) dialog.current.focus()
+        if (shownChanges.current !== changes) {
+          shownChanges.current = changes
+          requested.current = new Set()
+          setDiffs({})
+          setSelected(0)
+        }
+        setList({ status: 'ready', ...noteVersions(history) })
       },
       (error) => {
         if (current) setList({ status: 'error', error: errorMessage(error) })
@@ -70,14 +84,14 @@ export function HistoryPanel({ title, loadHistory, compare, restore, onClose }) 
     return () => {
       current = false
     }
-  }, [loadHistory, reloads])
+  }, [loadHistory, reloads, changes])
 
   // Once versions show, the keyboard lands on the list unless it moved on already.
   useEffect(() => {
     if (list.status === 'ready' && document.activeElement === dialog.current) {
       listbox.current?.focus()
     }
-  }, [list.status])
+  }, [list])
 
   // A diff with no entry yet is loading.
   useEffect(() => {
@@ -93,7 +107,7 @@ export function HistoryPanel({ title, loadHistory, compare, restore, onClose }) 
       (hunks) => settle({ status: 'ready', hunks }),
       (error) => settle({ status: 'error', error: errorMessage(error) }),
     )
-  }, [hash, compare, reloads])
+  }, [hash, compare, reloads, list])
 
   useEffect(() => {
     listbox.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -247,7 +261,7 @@ export function HistoryPanel({ title, loadHistory, compare, restore, onClose }) 
               : !version
                 ? ''
                 : list.deleted
-                  ? 'This note was deleted. Restoring a version brings it back.'
+                  ? `${deletedText(list)} Restoring a version brings it back.`
                   : 'Restoring keeps the current text as a version too.'}
           </p>
           <button
@@ -265,6 +279,9 @@ export function HistoryPanel({ title, loadHistory, compare, restore, onClose }) 
     </div>
   )
 }
+
+const deletedText = (list) =>
+  list.deletedBy === 'outside' ? 'Another app deleted this note.' : 'This note was deleted.'
 
 function VersionList({ list, selected, listboxRef, onSelect, onKeyDown, onRetry }) {
   if (list.status === 'loading') {
@@ -309,7 +326,7 @@ function VersionList({ list, selected, listboxRef, onSelect, onKeyDown, onRetry 
       )}
       {list.deleted && (
         <p className="border-b border-stone-200 px-4 py-3 text-xs font-medium text-amber-800 dark:border-stone-700 dark:text-amber-200">
-          This note was deleted.
+          {deletedText(list)}
         </p>
       )}
       {list.versions.length === 0 ? (

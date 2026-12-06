@@ -14,6 +14,7 @@ import {
   removeBlocks,
   startBlockDrag,
 } from '../blockCommands.js'
+import { BlockSelection } from '../blockSelection.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 
@@ -119,6 +120,134 @@ describe('moveBlocks', () => {
     moveBlocks(editor, rangeAt('B'), -1)
     editor.commands.undo()
     expect(markdown()).toBe('A\n\nB\n')
+  })
+})
+
+describe('moveBlocks across quotes, callouts and toggles', () => {
+  const TOGGLE = '<details>\n<summary>T</summary>\n\nin\n\n</details>\n'
+
+  // Opens the toggle titled `title`, as a click on its button does.
+  function openToggle(title) {
+    const { pos } = blockOf(title)
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { open: true }))
+  }
+
+  it('steps up into a callout as its last block, then out above it', () => {
+    open('> [!TIP]\n> one\n\nB\n')
+    expect(moveBlocks(editor, rangeAt('B'), -1)).toBe(true)
+    expect(markdown()).toBe('> [!TIP]\n> one\n>\n> B\n')
+    expect(caretText()).toBe('B')
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(markdown()).toBe('> [!TIP]\n> B\n>\n> one\n')
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(markdown()).toBe('B\n\n> [!TIP]\n> one\n')
+  })
+
+  it('steps down into a quote as its first block, then out below it', () => {
+    open('A\n\n> one\n')
+    moveBlocks(editor, rangeAt('A'), 1)
+    expect(markdown()).toBe('> A\n>\n> one\n')
+    moveBlocks(editor, rangeAt('A'), 1)
+    moveBlocks(editor, rangeAt('A'), 1)
+    expect(markdown()).toBe('> one\n\nA\n')
+    expect(caretText()).toBe('A')
+  })
+
+  it('enters an open toggle’s body and moves past a closed one whole', () => {
+    open(`A\n\n${TOGGLE}`)
+    moveBlocks(editor, rangeAt('A'), 1)
+    expect(markdown()).toBe(`${TOGGLE}\nA\n`)
+    openToggle('T')
+    moveBlocks(editor, rangeAt('A'), -1)
+    expect(markdown()).toBe('<details>\n<summary>T</summary>\n\nin\n\nA\n\n</details>\n')
+    moveBlocks(editor, rangeAt('A'), -1)
+    moveBlocks(editor, rangeAt('A'), -1)
+    expect(markdown()).toBe(`A\n\n${TOGGLE}`)
+  })
+
+  it('steps one level at a time into nested containers', () => {
+    open('> quoted\n>\n> > [!TIP]\n> > tip\n\nB\n')
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(markdown()).toBe('> quoted\n>\n> > [!TIP]\n> > tip\n>\n> B\n')
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(markdown()).toBe('> quoted\n>\n> > [!TIP]\n> > tip\n> >\n> > B\n')
+  })
+
+  it('removes a quote its last block leaves', () => {
+    open('A\n\n> only\n')
+    moveBlocks(editor, rangeAt('only'), -1)
+    expect(markdown()).toBe('A\n\nonly\n')
+    expect(caretText()).toBe('only')
+  })
+
+  it('keeps a callout or toggle its last block leaves, with an empty line', () => {
+    open('> [!TIP] Title\n> only\n')
+    moveBlocks(editor, rangeAt('only'), 1)
+    expect(markdown()).toBe('> [!TIP] Title\n\nonly\n')
+    editor.destroy()
+    open(TOGGLE)
+    moveBlocks(editor, rangeAt('in'), -1)
+    expect(markdown()).toBe('in\n\n<details>\n<summary>T</summary>\n\n</details>\n')
+  })
+
+  it('fills the empty line of a callout or toggle a block steps back into', () => {
+    open('> [!TIP] Title\n> only\n')
+    moveBlocks(editor, rangeAt('only'), 1)
+    moveBlocks(editor, rangeAt('only'), -1)
+    expect(markdown()).toBe('> [!TIP] Title\n> only\n')
+    expect(caretText()).toBe('only')
+    editor.destroy()
+    open(TOGGLE)
+    moveBlocks(editor, rangeAt('in'), -1)
+    openToggle('T')
+    moveBlocks(editor, rangeAt('in'), 1)
+    expect(markdown()).toBe(TOGGLE)
+  })
+
+  it('never steps out of a quote into the list item holding it', () => {
+    open('- item\n\n  > q1\n  >\n  > q2\n- next\n')
+    expect(canMoveBlocks(editor.state.doc, rangeAt('q1'), -1)).toBe(false)
+    const selection = BlockSelection.create(editor.state.doc, blockOf('q1').pos, blockOf('q1').pos)
+    editor.view.dispatch(editor.state.tr.setSelection(selection))
+    expect(moveBlocks(editor, { from: selection.from, to: selection.to }, -1)).toBe(false)
+    editor.destroy()
+    open('- item\n\n  > only\n- next\n')
+    expect(canMoveBlocks(editor.state.doc, rangeAt('only'), -1)).toBe(false)
+    expect(canMoveBlocks(editor.state.doc, rangeAt('only'), 1)).toBe(false)
+  })
+
+  it('keeps list items in their list', () => {
+    open('> [!TIP]\n> - one\n> - two\n')
+    expect(canMoveBlocks(editor.state.doc, rangeAt('one'), -1)).toBe(false)
+    expect(canMoveBlocks(editor.state.doc, rangeAt('two'), 1)).toBe(false)
+  })
+
+  it('moves selected blocks together, keeping them selected', () => {
+    open('> one\n\nA\n\nB\n')
+    const selection = BlockSelection.create(editor.state.doc, blockOf('A').pos, blockOf('B').pos)
+    editor.view.dispatch(editor.state.tr.setSelection(selection))
+    moveBlocks(editor, { from: selection.from, to: selection.to }, -1)
+    expect(markdown()).toBe('> one\n>\n> A\n>\n> B\n')
+    expect(editor.state.selection.blocks().map(({ node }) => node.textContent)).toEqual(['A', 'B'])
+  })
+
+  it('undoes a step out in one step', () => {
+    open('> [!TIP]\n> one\n')
+    moveBlocks(editor, rangeAt('one'), 1)
+    editor.commands.undo()
+    expect(markdown()).toBe('> [!TIP]\n> one\n')
+  })
+
+  it('undoes back-to-back moves one at a time', () => {
+    open('> one\n>\n> two\n\nB\n')
+    moveBlocks(editor, rangeAt('B'), -1)
+    moveBlocks(editor, rangeAt('B'), -1)
+    moveBlocks(editor, rangeAt('B'), -1)
+    expect(markdown()).toBe('> B\n>\n> one\n>\n> two\n')
+    editor.commands.undo()
+    expect(markdown()).toBe('> one\n>\n> B\n>\n> two\n')
+    editor.commands.undo()
+    expect(markdown()).toBe('> one\n>\n> two\n>\n> B\n')
   })
 })
 

@@ -1,3 +1,4 @@
+import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { BlockSelection } from './blockSelection.js'
 
@@ -54,29 +55,88 @@ export function selectedRange(state) {
   return block ? blockRange(block) : null
 }
 
-// Whether `range` has a neighbour to swap with: `step` -1 is up, 1 is down.
-export function canMoveBlocks(doc, range, step) {
-  if (step < 0) return doc.resolve(range.from).index() > 0
-  const $end = doc.resolve(range.to)
-  return $end.index() < $end.parent.childCount
-}
+// Whether the blocks in `range` can move a step: `step` -1 is up, 1 is down.
+export const canMoveBlocks = (doc, range, step) => moveTarget(doc, range, step) !== null
 
-// Swaps the blocks in `range` with their neighbour inside the same list, note, quote or
-// callout.
+// Moves the blocks in `range` one step (docs/03 §3): past their neighbour, into a quote,
+// callout or open toggle next to them, or out of the one holding them at either end.
 export function moveBlocks(editor, range, step) {
   const { doc } = editor.state
-  if (!canMoveBlocks(doc, range, step)) return false
+  const target = moveTarget(doc, range, step)
+  if (!target) return false
   const blocks = doc.slice(range.from, range.to).content
-  const neighbour = step < 0 ? doc.resolve(range.from).nodeBefore : doc.resolve(range.to).nodeAfter
-  const from = step < 0 ? range.from - neighbour.nodeSize : range.from
-  const to = step < 0 ? range.to : range.to + neighbour.nodeSize
-  const order = step < 0 ? blocks.addToEnd(neighbour) : blocks.addToStart(neighbour)
-  const newPos = step < 0 ? from : from + neighbour.nodeSize
   return run(editor, (tr) => {
-    tr.replaceWith(from, to, order)
+    // Each move its own undo step, however quick the presses.
+    closeHistory(tr)
+    const { unwrap } = target
+    if (unwrap) {
+      tr.replaceWith(unwrap.pos, unwrap.pos + unwrap.node.nodeSize, blocks)
+      keepSelectionIn(tr, editor.state.selection, range, unwrap.pos)
+      return
+    }
+    // A callout or toggle they leave keeps an empty line, as it must hold a block.
+    if (target.emptied)
+      tr.replaceWith(range.from, range.to, doc.type.schema.nodes.paragraph.create())
+    else tr.delete(range.from, range.to)
+    const newPos = tr.mapping.map(target.at)
+    tr.replaceWith(newPos, tr.mapping.map(target.to ?? target.at), blocks)
     keepSelectionIn(tr, editor.state.selection, range, newPos)
   })
 }
+
+// Where the blocks in `range` go one `step`, as `{ at }` before the move, or `{ at, to }`
+// for the empty line of a body they fill; `emptied` when they leave their callout or toggle
+// empty, and `unwrap`, the quote they replace, when they leave it empty. Null when they
+// can't move: at the end of a list or of the note, or out into a list item.
+function moveTarget(doc, range, step) {
+  const $from = doc.resolve(range.from)
+  const blocks = doc.slice(range.from, range.to).content
+  const neighbour = step < 0 ? $from.nodeBefore : doc.resolve(range.to).nodeAfter
+  if (neighbour) {
+    const neighbourPos = step < 0 ? range.from - neighbour.nodeSize : range.to
+    const body = bodyOf(neighbour, neighbourPos)
+    if (body && isEmptyBody(body.node) && body.node.canReplace(0, 1, blocks)) {
+      return { at: body.pos + 1, to: body.pos + body.node.nodeSize - 1 }
+    }
+    const index = step < 0 ? body?.node.childCount : 0
+    if (body?.node.canReplace(index, index, blocks)) {
+      return { at: step < 0 ? body.pos + body.node.nodeSize - 1 : body.pos + 1 }
+    }
+    return { at: step < 0 ? neighbourPos : range.to + neighbour.nodeSize }
+  }
+  const { parent } = $from
+  if (parent.type.name === 'doc' || !isContainer(parent)) return null
+  const depth = parent.type.name === 'detailsContent' ? $from.depth - 1 : $from.depth
+  const container = { node: $from.node(depth), pos: $from.before(depth) }
+  const holder = $from.node(depth - 1)
+  // Never out into a list item, where they would lose their handle.
+  if (!isContainer(holder)) return null
+  const index = $from.index(depth - 1)
+  const emptied = range.to - range.from === parent.content.size
+  if (emptied && container.node.type.name === 'blockquote') {
+    return holder.canReplace(index, index + 1, blocks) ? { unwrap: container } : null
+  }
+  const at = step < 0 ? index : index + 1
+  if (!holder.canReplace(at, at, blocks)) return null
+  return { at: step < 0 ? container.pos : container.pos + container.node.nodeSize, emptied }
+}
+
+// `{ node, pos }` of the node holding the blocks of a quote, callout or open toggle; null
+// for any other block, and for a closed toggle, which is moved past whole.
+function bodyOf(node, pos) {
+  if (node.type.name === 'details') {
+    return node.attrs.open
+      ? { node: node.lastChild, pos: pos + 1 + node.firstChild.nodeSize }
+      : null
+  }
+  return isContainer(node) ? { node, pos } : null
+}
+
+// Whether a body holds only an empty line, as one a block left does.
+const isEmptyBody = (body) =>
+  body.childCount === 1 &&
+  body.firstChild.type.name === 'paragraph' &&
+  body.firstChild.content.size === 0
 
 // Inserts a copy of the blocks in `range` after them, with the selection in the copy.
 export function duplicateBlocks(editor, range) {

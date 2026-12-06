@@ -399,11 +399,7 @@ impl Vault {
         expected: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<RevHash> {
-        if actor.kind == ActorKind::Agent
-            && let Ok((current, _)) = self.read_text(path)
-        {
-            check_policy(actor, AgentOp::PatchReplace, path, &current)?;
-        }
+        self.check_rewrite(path, actor)?;
         let change = Change::Write {
             path: path.clone(),
             bytes: bytes.to_vec(),
@@ -414,6 +410,16 @@ impl Vault {
             .flatten()
             .next()
             .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // An agent may only rewrite notes whose policy allows it.
+    fn check_rewrite(&self, path: &VaultPath, actor: &Actor) -> Result<()> {
+        if actor.kind == ActorKind::Agent
+            && let Ok((current, _)) = self.read_text(path)
+        {
+            check_policy(actor, AgentOp::PatchReplace, path, &current)?;
+        }
+        Ok(())
     }
 
     // Saves editor text over its loaded `base`, merging newer disk writes.
@@ -786,6 +792,76 @@ impl Vault {
     // records them as one Bin batch, restorable with `restore_binned` for as long as history
     // keeps them. Links to them stay as written, so a restore mends them.
     pub fn bin_page(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
+        let (changes, pages) = self.bin_changes(path, expected, actor)?;
+        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?;
+        Ok(())
+    }
+
+    // Keeps a conflict copy's text as the note, in one commit that moves the copy to the Bin
+    // as `bin_page` does. `expected` and `copy_expected` are the revs the caller compared.
+    pub fn keep_copy(
+        &mut self,
+        path: &VaultPath,
+        expected: &RevHash,
+        copy: &VaultPath,
+        copy_expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        self.check_rewrite(path, actor)?;
+        let (bytes, rev) = self.read(copy)?;
+        if &rev != copy_expected {
+            return Err(VaultError::StaleRev {
+                path: copy.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        let (deletes, pages) = self.bin_changes(copy, copy_expected, actor)?;
+        if pages.iter().any(|page| page.path == *path) {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "a note cannot be replaced by itself or a page it is in",
+            });
+        }
+        let write = Change::Write {
+            path: path.clone(),
+            bytes,
+            expected: Some(expected.clone()),
+        };
+        let changes = std::iter::once(write).chain(deletes).collect();
+        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?
+            .into_iter()
+            .next()
+            .flatten()
+            .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // Keeps the note as it is, moving the conflict copy to the Bin as `bin_page` does, only
+    // while the note and copy are at the revs the caller compared.
+    pub fn keep_theirs(
+        &mut self,
+        path: &VaultPath,
+        expected: &RevHash,
+        copy: &VaultPath,
+        copy_expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<()> {
+        let rev = self.read(path)?.1;
+        if &rev != expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        self.bin_page(copy, copy_expected, actor)
+    }
+
+    // The deletes and Bin records that move `path` with its sub-pages to the Bin.
+    fn bin_changes(
+        &self,
+        path: &VaultPath,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<(Vec<Change>, Vec<Binned>)> {
         if !path.is_note() {
             return Err(VaultError::PathInvalid {
                 path: path.as_str().to_owned(),
@@ -820,8 +896,7 @@ impl Vault {
                 expected: rev,
             });
         }
-        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?;
-        Ok(())
+        Ok((changes, pages))
     }
 
     // Pages in the Bin, most recently binned first.
@@ -990,6 +1065,17 @@ impl Vault {
         Ok(line_diff(
             &String::from_utf8_lossy(&current),
             &String::from_utf8_lossy(&old),
+        ))
+    }
+
+    // What keeping `other`'s text as `path` would change, as `compare_version` shows a version:
+    // `Removed` lines are only in `path`, `Added` lines only in `other`.
+    pub fn compare_notes(&self, path: &VaultPath, other: &VaultPath) -> Result<Vec<Vec<DiffLine>>> {
+        let current = normalize_text(&self.read(path)?.0);
+        let other = normalize_text(&self.read(other)?.0);
+        Ok(line_diff(
+            &String::from_utf8_lossy(&current),
+            &String::from_utf8_lossy(&other),
         ))
     }
 
@@ -2894,6 +2980,120 @@ mod tests {
             assert_eq!(text(&vault, "notes/a.conflict-me-laptop.md"), typed);
         }
         assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
+    }
+
+    // A note changed by sync while `typed` went to this device's conflict copy.
+    fn conflicted(vault: &mut Vault, typed: &str) -> (VaultPath, RevHash, VaultPath, RevHash) {
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\n", None, &human()).unwrap();
+        let theirs = vault.save(&path, b"a\nX\n", Some(&base), &sync()).unwrap();
+        let saved = vault
+            .save_editor(&path, (b"a\nb\n", &base), typed.as_bytes(), "me", &human())
+            .unwrap();
+        let EditorSave::Conflict { copy, .. } = saved else {
+            panic!("expected a conflict");
+        };
+        let copy_rev = vault.read(&copy).unwrap().1;
+        (path, theirs, copy, copy_rev)
+    }
+
+    #[test]
+    fn compare_notes_shows_the_note_as_removed_and_the_copy_as_added() {
+        let (_dir, mut vault) = setup();
+        let (path, _, copy, _) = conflicted(&mut vault, "a\nY\n");
+        let lines: Vec<(DiffKind, String)> = vault
+            .compare_notes(&path, &copy)
+            .unwrap()
+            .concat()
+            .into_iter()
+            .map(|line| (line.kind, line.text))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (DiffKind::Same, "a".to_owned()),
+                (DiffKind::Removed, "X".to_owned()),
+                (DiffKind::Added, "Y".to_owned()),
+            ],
+        );
+        assert!(vault.compare_notes(&path, &path).unwrap().is_empty());
+        assert!(matches!(
+            vault.compare_notes(&path, &note("notes/gone.md")),
+            Err(VaultError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn keep_copy_writes_its_text_and_bins_it_in_one_restorable_commit() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+
+        let rev = vault
+            .keep_copy(&path, &theirs, &copy, &copy_rev, &human())
+            .unwrap();
+        assert_eq!(vault.read(&path).unwrap(), (b"a\nY\n".to_vec(), rev));
+        assert!(vault.read(&copy).is_err());
+        // Their text stays in the note's history.
+        assert_eq!(vault.history(&path).unwrap()[0].hash, theirs);
+        let bin = vault.bin_entries().unwrap();
+        assert_eq!(bin.len(), 1);
+        assert_eq!(bin[0].pages[0].path, copy);
+        vault.restore_binned(bin[0].batch, &human()).unwrap();
+        assert_eq!(text(&vault, copy.as_str()), "a\nY\n");
+    }
+
+    #[test]
+    fn keep_copy_changes_nothing_when_either_side_moved_on() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+        let stale = RevHash::of(b"stale");
+
+        for (expected, copy_expected) in [(&stale, &copy_rev), (&theirs, &stale)] {
+            let result = vault.keep_copy(&path, expected, &copy, copy_expected, &human());
+            assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        }
+        assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
+        assert_eq!(text(&vault, copy.as_str()), "a\nY\n");
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn keep_theirs_bins_only_the_copy() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+
+        vault
+            .keep_theirs(&path, &theirs, &copy, &copy_rev, &human())
+            .unwrap();
+        assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
+        assert!(vault.read(&copy).is_err());
+        assert_eq!(vault.bin_entries().unwrap()[0].pages[0].path, copy);
+    }
+
+    #[test]
+    fn keep_theirs_changes_nothing_when_either_side_moved_on() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+        let stale = RevHash::of(b"stale");
+
+        for (expected, copy_expected) in [(&stale, &copy_rev), (&theirs, &stale)] {
+            let result = vault.keep_theirs(&path, expected, &copy, copy_expected, &human());
+            assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        }
+        assert_eq!(text(&vault, copy.as_str()), "a\nY\n");
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn keep_copy_refuses_a_note_inside_the_copy() {
+        let (_dir, mut vault) = setup();
+        let copy = put(&mut vault, "Plan.md", "Copy\n", "hybrid");
+        let kid = put(&mut vault, "Plan/kid.md", "Kid\n", "hybrid");
+        for (path, expected) in [("Plan.md", &copy), ("Plan/kid.md", &kid)] {
+            let result = vault.keep_copy(&note(path), expected, &note("Plan.md"), &copy, &human());
+            assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        }
+        assert!(vault.bin_entries().unwrap().is_empty());
     }
 
     #[test]

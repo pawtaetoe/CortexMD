@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, BlockTarget, EditorSave, Envelope, MediaSize, NoteDraft, RevHash, Vault,
-    VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
+    Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, MediaSize, NoteDraft, RevHash,
+    Vault, VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
 };
 
 use crate::vault_service::VaultGone;
@@ -397,7 +397,11 @@ pub async fn compare_version(
         .vault
         .run(move |vault| vault.compare_version(&path, &version))
         .await??;
-    Ok(hunks
+    Ok(hunk_views(hunks))
+}
+
+fn hunk_views(hunks: Vec<Vec<DiffLine>>) -> Vec<Vec<DiffLineView>> {
+    hunks
         .into_iter()
         .map(|hunk| {
             hunk.into_iter()
@@ -407,7 +411,80 @@ pub async fn compare_version(
                 })
                 .collect()
         })
-        .collect())
+        .collect()
+}
+
+// The changes keeping `other`'s text as the note at `path` would make: `removed` lines are only
+// in the note, `added` lines only in `other`. Empty when they match.
+#[tauri::command]
+pub async fn compare_notes(
+    state: State<'_, AppState>,
+    path: String,
+    other: String,
+) -> CommandResult<Vec<Vec<DiffLineView>>> {
+    let path = note_path(&path)?;
+    let other = note_path(&other)?;
+    let hunks = state
+        .vault
+        .run(move |vault| vault.compare_notes(&path, &other))
+        .await??;
+    Ok(hunk_views(hunks))
+}
+
+// Writes the conflict copy read as `copy_base` over the note the editor loaded as `base`, and
+// moves the copy to the Bin, in one commit. `STALE_REV` if either changed since.
+#[tauri::command]
+pub async fn keep_copy(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    copy: String,
+    copy_base: NoteParts,
+) -> CommandResult<NoteParts> {
+    let path = note_path(&path)?;
+    let copy = note_path(&copy)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let copy_expected = RevHash::of(
+        copy_base
+            .assemble(&copy_base.frontmatter, &copy_base.body)
+            .as_bytes(),
+    );
+    let bytes = {
+        let path = path.clone();
+        state
+            .vault
+            .run(move |vault| -> vault_core::Result<Vec<u8>> {
+                vault.keep_copy(&path, &expected, &copy, &copy_expected, &human())?;
+                Ok(vault.read(&path)?.0)
+            })
+            .await??
+    };
+    NoteParts::from_bytes(&path, bytes)
+}
+
+// Moves the conflict copy read as `copy_base` to the Bin, keeping the note the editor loaded
+// as `base`. `STALE_REV` if either changed since.
+#[tauri::command]
+pub async fn keep_theirs(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    copy: String,
+    copy_base: NoteParts,
+) -> CommandResult<()> {
+    let path = note_path(&path)?;
+    let copy = note_path(&copy)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let copy_expected = RevHash::of(
+        copy_base
+            .assemble(&copy_base.frontmatter, &copy_base.body)
+            .as_bytes(),
+    );
+    state
+        .vault
+        .run(move |vault| vault.keep_theirs(&path, &expected, &copy, &copy_expected, &human()))
+        .await??;
+    Ok(())
 }
 
 // Writes `version` back over the note the editor loaded as `base`, as a new version, so the

@@ -1,17 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ACTOR_LABELS, formatWhen, noteVersions } from '../history.js'
 import { errorMessage } from '../vault.js'
+import { DiffHunks, DiffSkeleton } from './DiffHunks.jsx'
+import { trapTab } from './trapTab.js'
 
 const LISTBOX_ID = 'history-versions'
-const DIFF_MARKS = { removed: '−', added: '+', same: ' ' }
-const DIFF_LABELS = { removed: 'Removed: ', added: 'Added: ', same: '' }
-const DIFF_STYLES = {
-  removed: 'bg-red-50 text-red-900 dark:bg-red-950/60 dark:text-red-100',
-  added: 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100',
-  same: 'text-stone-500 dark:text-stone-400',
-}
-
-const FOCUSABLE = 'button:not([disabled]), [tabindex="0"]'
 
 function versionTitle(version) {
   return version.savedAt === null
@@ -157,19 +150,7 @@ export function HistoryPanel({ title, loadHistory, compare, restore, onClose, ch
       // A restore under way finishes first; the panel then closes by itself.
       if (!busy) close()
     } else if (event.key === 'Tab') {
-      // Keeps the keyboard inside the panel.
-      const stops = [...dialog.current.querySelectorAll(FOCUSABLE)]
-      if (!stops.length) return
-      const at = stops.indexOf(document.activeElement)
-      const next = event.shiftKey
-        ? at <= 0
-          ? stops.length - 1
-          : at - 1
-        : at === stops.length - 1
-          ? 0
-          : at + 1
-      event.preventDefault()
-      stops[next].focus()
+      trapTab(event, dialog.current)
     }
   }
 
@@ -377,19 +358,7 @@ function VersionList({ list, selected, listboxRef, onSelect, onKeyDown, onRetry 
 }
 
 function DiffView({ diff, onRetry }) {
-  if (!diff || diff.status === 'loading') {
-    return (
-      <div className="space-y-2" aria-hidden="true">
-        {[70, 90, 55, 80].map((width) => (
-          <div
-            key={width}
-            style={{ width: `${width}%` }}
-            className="h-4 rounded bg-stone-100 dark:bg-stone-800"
-          />
-        ))}
-      </div>
-    )
-  }
+  if (!diff || diff.status === 'loading') return <DiffSkeleton />
   if (diff.status === 'error') {
     return (
       <div role="alert" className="text-sm">
@@ -416,26 +385,7 @@ function DiffView({ diff, onRetry }) {
       <p className="mb-3 text-sm text-stone-500 dark:text-stone-400">
         Restoring brings back the green lines and removes the red ones.
       </p>
-      <div className="space-y-3 font-mono text-[0.8125rem] leading-6">
-        {diff.hunks.map((hunk, hunkIndex) => (
-          <div
-            key={hunkIndex}
-            className="overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700"
-          >
-            {hunk.map((line, lineIndex) => (
-              <div key={lineIndex} className={`flex gap-2 px-3 ${DIFF_STYLES[line.kind]}`}>
-                <span aria-hidden="true" className="w-3 shrink-0 select-none">
-                  {DIFF_MARKS[line.kind]}
-                </span>
-                <span className="min-w-0 whitespace-pre-wrap break-words">
-                  <span className="sr-only">{DIFF_LABELS[line.kind]}</span>
-                  {line.text || ' '}
-                </span>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
+      <DiffHunks hunks={diff.hunks} />
     </div>
   )
 }

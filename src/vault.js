@@ -93,6 +93,21 @@ export const compareVersion = (path, version) => invoke('compare_version', { pat
 export const restoreVersion = (path, base, version) =>
   invoke('restore_version', { path, base, version })
 
+// What keeping the note at `other` as the one at `path` would change, as `compareVersion`
+// hunks: 'removed' lines are only in `path`, 'added' lines only in `other`.
+export const compareNotes = (path, other) => invoke('compare_notes', { path, other })
+
+// Writes the conflict copy at `copy`, read as `copyBase`, over the note loaded as `base`, and
+// moves the copy to the Bin, in one commit. Resolves to the note as saved; rejects with
+// STALE_REV if either changed since.
+export const keepCopy = (path, base, copy, copyBase) =>
+  invoke('keep_copy', { path, base, copy, copyBase })
+
+// Moves the conflict copy at `copy`, read as `copyBase`, to the Bin, keeping the note loaded
+// as `base`. Rejects with STALE_REV if either changed since.
+export const keepTheirs = (path, base, copy, copyBase) =>
+  invoke('keep_theirs', { path, base, copy, copyBase })
+
 // An embedded file as `{ url, size, media }`: an asset URL the webview may load, its bytes,
 // and for an image or PDF its shown `{ width, height }` (null when unknown).
 // Rejects with code NOT_FOUND when the file is gone.

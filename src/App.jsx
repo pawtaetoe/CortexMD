@@ -790,6 +790,10 @@ export function App({ vault, initial, onSwitched }) {
                   onOpen={openNote}
                   onTitleSaved={loadNotes}
                   onNoteCreated={loadNotes}
+                  onCopyBinned={(copy) => {
+                    forget(copy)
+                    loadNotes()
+                  }}
                   titles={titles}
                   icons={icons}
                   saverRef={saverRef}

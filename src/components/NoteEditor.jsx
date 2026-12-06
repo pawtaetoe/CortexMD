@@ -13,15 +13,18 @@ import { PagePicker } from '../editor/extensions/pagePicker.js'
 import { ReadOnlyDocument } from '../editor/extensions/readOnlyDocument.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
 import { MarkdownCodec } from '../editor/markdownCodec.js'
-import { NoteSaver } from '../editor/noteSaver.js'
+import { NoteSaver, UNSAVED_EDITS } from '../editor/noteSaver.js'
 import { replaceDocument } from '../editor/replaceDocument.js'
 import { refocus } from '../refocus.js'
 import {
+  compareNotes,
   compareVersion,
   createSubPage,
   describeAttachment,
   errorMessage,
   importAttachment,
+  keepCopy,
+  keepTheirs,
   listNotes,
   moveBlocks,
   noteHistory,
@@ -37,6 +40,7 @@ import {
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { Breadcrumbs } from './Breadcrumbs.jsx'
+import { ConflictCompare } from './ConflictCompare.jsx'
 import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
 import { HistoryPanel } from './HistoryPanel.jsx'
@@ -65,6 +69,10 @@ const STATUS_TEXT = {
 const headerButton =
   'shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100'
 
+// The buttons on the copy notice.
+const noticeButton =
+  'shrink-0 rounded-md px-2 py-0.5 font-medium transition-colors duration-[120ms] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-600 dark:hover:bg-amber-900'
+
 const UNSAVED_BEFORE_RESTORE = {
   message:
     'Your latest changes couldn’t be saved, so nothing was restored. Try again once they save.',
@@ -77,6 +85,8 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page, or blocks moved out to a
 //   page.
+// - `onCopyBinned(copy)`: after Compare kept one version and moved the conflict copy to the Bin;
+//   the note's title or icon may have changed too.
 // - `titles`, `icons`: every note's path to its title and to its icon, for page links; a new
 //   `titles` also reloads the Linked from list.
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
@@ -100,6 +110,7 @@ export function NoteEditor({
   onOpen,
   onTitleSaved,
   onNoteCreated,
+  onCopyBinned,
   titles,
   icons,
   saverRef,
@@ -282,6 +293,13 @@ export function NoteEditor({
   // Where the keyboard goes when the Linked from list leaves from under it.
   const focusTextEnd = useCallback(() => editor?.commands.focus('end'), [editor])
 
+  // Someone else wrote the file since it loaded: show their text, so a retry can work.
+  const showLatestIfStale = async (error) => {
+    if (error?.code !== 'STALE_REV' || saver.hasUnsaved) return
+    const fresh = await readNote(path).catch(() => null)
+    if (fresh && fresh.rev !== saver.base.rev) saver.replaceWith(fresh)
+  }
+
   const restore = async (version) => {
     await saver.flush()
     if (saver.hasUnsaved) throw UNSAVED_BEFORE_RESTORE
@@ -289,11 +307,7 @@ export function NoteEditor({
     try {
       note = await restoreVersion(path, saver.base, version.hash)
     } catch (error) {
-      // Someone else wrote the file since it loaded: show their text, so a retry can work.
-      if (error?.code === 'STALE_REV' && !saver.hasUnsaved) {
-        const fresh = await readNote(path).catch(() => null)
-        if (fresh) saver.replaceWith(fresh)
-      }
+      await showLatestIfStale(error)
       throw error
     }
     saver.replaceWith(note)
@@ -301,6 +315,35 @@ export function NoteEditor({
     setStatus((current) => (current.copy ? current : { kind: 'restored' }))
     onHistoryOpenChange(false)
     onTitleSaved()
+    editor.commands.focus('start')
+  }
+
+  // The conflict copy Compare shows beside the note, and both as compared, so keeping one
+  // changes nothing if either moved on since.
+  const [comparing, setComparing] = useState(null)
+  const compared = useRef(null)
+  const compareCopy = useCallback(async () => {
+    // Compares with the file, so pending edits are saved first.
+    await saver.flush()
+    compared.current = { note: saver.base, copy: await readNote(comparing) }
+    return compareNotes(path, comparing)
+  }, [saver, path, comparing])
+
+  const keepVersion = async (side) => {
+    const copy = comparing
+    await saver.flush()
+    if (saver.hasUnsaved) throw UNSAVED_EDITS
+    const { note, copy: copyBase } = compared.current
+    try {
+      if (side === 'theirs') await keepTheirs(path, note, copy, copyBase)
+      else saver.replaceWith(await keepCopy(path, note, copy, copyBase))
+    } catch (error) {
+      await showLatestIfStale(error)
+      throw error
+    }
+    setStatus((current) => (current.copy === copy ? { kind: 'saved' } : current))
+    setComparing(null)
+    onCopyBinned(copy)
     editor.commands.focus('start')
   }
 
@@ -443,7 +486,11 @@ export function NoteEditor({
             readOnly={readOnly}
           />
           {(status.kind === 'conflict' || status.kind === 'deleted') && (
-            <CopyNotice status={status} onOpen={onOpen} />
+            <CopyNotice
+              status={status}
+              onOpen={onOpen}
+              onCompare={saver && !readOnly ? () => setComparing(status.copy) : null}
+            />
           )}
           {/* Read-only, the block handle and table controls, which edit, stay away. */}
           {readOnly ? (
@@ -478,6 +525,15 @@ export function NoteEditor({
               restore={restore}
               changes={outsideChanges}
               onClose={() => onHistoryOpenChange(false)}
+            />
+          )}
+          {comparing && saver && (
+            <ConflictCompare
+              title={shownTitle}
+              compare={compareCopy}
+              keep={keepVersion}
+              onClose={() => setComparing(null)}
+              focusFallback={() => editor.commands.focus('start')}
             />
           )}
         </article>
@@ -525,12 +581,13 @@ function SaveStatus({ status, onRetry }) {
   )
 }
 
-// A conflict or deletion kept the edits in a copy; this offers to open it.
-function CopyNotice({ status, onOpen }) {
-  const message =
-    status.kind === 'conflict'
-      ? 'This note changed elsewhere while you were typing, and the changes overlapped. Your version was kept as a copy, and this shows the note as it is now.'
-      : 'This note was deleted elsewhere. What you typed was kept as a copy.'
+// A conflict or deletion kept the edits in a copy; this offers to open it, and for a conflict
+// to compare it with the note (`onCompare`, null when the note can't be written).
+function CopyNotice({ status, onOpen, onCompare }) {
+  const conflict = status.kind === 'conflict'
+  const message = conflict
+    ? 'This note changed elsewhere while you were typing, and the changes overlapped. Your version was kept as a copy, and this shows the note as it is now.'
+    : 'This note was deleted elsewhere. What you typed was kept as a copy.'
   return (
     <div
       role="status"
@@ -538,10 +595,15 @@ function CopyNotice({ status, onOpen }) {
     >
       <span aria-hidden="true">⚠</span>
       <p className="min-w-0 flex-1">{message}</p>
+      {conflict && onCompare && (
+        <button type="button" onClick={onCompare} className={noticeButton}>
+          Compare
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onOpen({ path: status.copy, title: status.copy.split('/').pop() })}
-        className="shrink-0 rounded-md px-2 py-0.5 font-medium transition-colors duration-[120ms] hover:bg-amber-100 dark:hover:bg-amber-900"
+        className={noticeButton}
       >
         Open copy
       </button>

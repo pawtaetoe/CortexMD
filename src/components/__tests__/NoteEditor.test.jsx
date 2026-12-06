@@ -3,16 +3,24 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toggleFold } from '../../editor/extensions/headingFolds.js'
-import { linkedFrom } from '../../vault.js'
+import { compareNotes, keepCopy, keepTheirs, linkedFrom, readNote, saveNote } from '../../vault.js'
 import { NoteEditor } from '../NoteEditor.jsx'
 
 vi.mock('../../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
   linkedFrom: vi.fn(async () => []),
   saveNote: vi.fn(),
+  readNote: vi.fn(),
+  compareNotes: vi.fn(),
+  keepCopy: vi.fn(),
+  keepTheirs: vi.fn(async () => {}),
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+// jsdom has no layout; focusing the text scrolls the caret into view.
+const LINE = { left: 0, top: 0, right: 0, bottom: 16, width: 0, height: 16, x: 0, y: 0 }
+Range.prototype.getClientRects = () => [LINE]
+Range.prototype.getBoundingClientRect = () => LINE
 
 let root, container
 
@@ -119,6 +127,113 @@ describe('NoteEditor, a press below the text with Linked from entries', () => {
     press(section().querySelector('li button'))
     expect(body().childElementCount).toBe(1)
     expect(body().textContent).toBe('Intro')
+  })
+})
+
+describe('NoteEditor, a conflict copy', () => {
+  const COPY = 'plan.conflict-me.md'
+  const parts = (body, rev) => ({ frontmatter: '', body, review: '', properties: {}, rev })
+  const THEIRS = parts('Theirs\n', 'r2')
+  const MINE = parts('Mine\n', 'c1')
+  let saverRef, onCopyBinned, onTitleSaved
+
+  const button = (label) =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === label)
+  const dialog = () => container.querySelector('[role="dialog"]')
+  const settle = () => act(async () => {})
+
+  // Typing saves into a conflict: sync changed the note to `THEIRS` meanwhile.
+  async function conflict(result = { status: 'conflict', note: THEIRS, copy: COPY }) {
+    saverRef = { current: null }
+    onCopyBinned = vi.fn()
+    onTitleSaved = vi.fn()
+    saveNote.mockResolvedValue(result)
+    readNote.mockImplementation(async (path) => (path === COPY ? MINE : THEIRS))
+    compareNotes.mockResolvedValue([
+      [
+        { kind: 'removed', text: 'Theirs' },
+        { kind: 'added', text: 'Mine' },
+      ],
+    ])
+    await mount({ body: 'Base\n', saverRef, onCopyBinned, onTitleSaved })
+    act(() => body().editor.commands.insertContent('typed '))
+    await act(() => saverRef.current.saver.flush())
+  }
+
+  async function openCompare() {
+    await conflict()
+    act(() => button('Compare').click())
+    await settle()
+  }
+
+  it('compares the note with the copy, as each is on disk', async () => {
+    await openCompare()
+    expect(compareNotes).toHaveBeenCalledExactlyOnceWith('plan.md', COPY)
+    expect(dialog().textContent).toContain('Theirs: Theirs')
+    expect(dialog().textContent).toContain('Yours: Mine')
+  })
+
+  it('Keep mine writes the copy over the note and shows it, reloading the list once', async () => {
+    keepCopy.mockResolvedValue(parts('Mine\n', 'r3'))
+    await openCompare()
+    act(() => button('Keep mine').click())
+    await settle()
+    expect(keepCopy).toHaveBeenCalledExactlyOnceWith('plan.md', THEIRS, COPY, MINE)
+    expect(keepTheirs).not.toHaveBeenCalled()
+    expect(body().textContent).toBe('Mine')
+    expect(onCopyBinned).toHaveBeenCalledExactlyOnceWith(COPY)
+    expect(onTitleSaved).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(button('Compare')).toBeUndefined()
+  })
+
+  it('Keep theirs moves only the copy to the Bin, against both as compared', async () => {
+    await openCompare()
+    act(() => button('Keep theirs').click())
+    await settle()
+    expect(keepTheirs).toHaveBeenCalledExactlyOnceWith('plan.md', THEIRS, COPY, MINE)
+    expect(keepCopy).not.toHaveBeenCalled()
+    expect(body().textContent).toBe('Theirs')
+    expect(onCopyBinned).toHaveBeenCalledExactlyOnceWith(COPY)
+    expect(dialog()).toBeNull()
+    expect(button('Compare')).toBeUndefined()
+  })
+
+  it.each([
+    ['Keep mine', keepCopy],
+    ['Keep theirs', keepTheirs],
+  ])('shows the newer note and compares again when it changed before %s', async (label, keep) => {
+    keep.mockRejectedValue({ code: 'STALE_REV', message: 'stale' })
+    await openCompare()
+    const NEWER = parts('Newer\n', 'r4')
+    readNote.mockImplementation(async (path) => (path === COPY ? MINE : NEWER))
+    const compares = compareNotes.mock.calls.length
+    act(() => button(label).click())
+    await settle()
+    expect(body().textContent).toBe('Newer')
+    expect(onCopyBinned).not.toHaveBeenCalled()
+    expect(dialog().querySelector('[role="alert"]').textContent).toMatch(/nothing was changed/)
+    expect(compareNotes.mock.calls.length).toBe(compares + 1)
+    // The next keep checks against the note as now shown.
+    keep.mockClear()
+    act(() => button(label).click())
+    await settle()
+    expect(keep.mock.calls[0][1]).toEqual(NEWER)
+  })
+
+  it('closes keeping both', async () => {
+    await openCompare()
+    act(() => container.querySelector('[aria-label="Close compare"]').click())
+    expect(dialog()).toBeNull()
+    expect(keepTheirs).not.toHaveBeenCalled()
+    expect(keepCopy).not.toHaveBeenCalled()
+    expect(button('Compare')).toBeDefined()
+  })
+
+  it('offers no Compare after a delete, as there is no note to compare with', async () => {
+    await conflict({ status: 'deleted', copy: COPY })
+    expect(button('Open copy')).toBeDefined()
+    expect(button('Compare')).toBeUndefined()
   })
 })
 

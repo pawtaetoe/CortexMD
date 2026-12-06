@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { READ_ONLY_HINT } from './readOnlyHint.js'
 
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
 // Failures reject with `{ code, message }`; `message` is safe to show and may be absent, so
@@ -211,8 +212,7 @@ export const ERROR_MESSAGES = {
   IN_APP_FOLDER: 'That’s CortexMD’s own data folder. Choose the vault folder that holds it.',
   IN_VAULT: 'That folder is inside another vault. Choose that vault’s folder to open it.',
   HOLDS_VAULT: 'That folder holds another vault. Choose that vault’s folder, or one beside it.',
-  READ_ONLY:
-    'This vault was made by a newer version of CortexMD, so it’s open read-only. Update CortexMD to make changes.',
+  READ_ONLY: READ_ONLY_HINT,
   FORMAT_UNREADABLE:
     'CortexMD can’t read this vault’s format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again.',
   FILE_IN_USE: 'The file is open in another app. Close it there, then try again.',

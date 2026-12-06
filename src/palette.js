@@ -57,6 +57,17 @@ export const OPEN_VAULT_COMMAND = {
   action: { kind: 'vault' },
 }
 
+// The commands to offer: History and Move only with a page open, and nothing that changes
+// a read-only vault or needs its history.
+export function paletteCommands({ noteIsOpen, readOnly }) {
+  if (readOnly) return [OPEN_VAULT_COMMAND]
+  return [
+    ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
+    NEW_PAGE_COMMAND,
+    OPEN_VAULT_COMMAND,
+  ]
+}
+
 // Commands matching every word of `query` by title or keyword prefix.
 export function filterCommands(query, commands) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

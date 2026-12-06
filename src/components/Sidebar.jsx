@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ancestorKeys, buildNoteTree } from '../noteTree.js'
 import { canMoveTo } from '../pageMoves.js'
+import { READ_ONLY_HINT } from '../readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../search.js'
 import { FlipGroup } from './FlipGroup.jsx'
 
@@ -20,8 +21,11 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `pinned`: listed notes pinned to the top, in pin order.
 // - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
 // - `onCalendar()`: shows the calendar in the main area, marked current while `calendarOpen`.
+// - `readOnly`: the vault can't be changed, so New page and the Bin are off, saying why, and
+//   pages have no + and don't drag.
 export function Sidebar({
   vault,
+  readOnly = false,
   calendarOpen = false,
   onCalendar,
   vaultOpen,
@@ -69,8 +73,9 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          onClick={() => onCreate()}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800"
+          {...offWhen(readOnly)}
+          onClick={() => !readOnly && onCreate()}
+          className={`flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800 ${offClasses}`}
         >
           <span aria-hidden="true">+</span> New page
         </button>
@@ -124,6 +129,7 @@ export function Sidebar({
             <PageTree
               tree={tree}
               notes={notes}
+              readOnly={readOnly}
               activePath={activePath}
               onOpen={onOpen}
               onCreate={onCreate}
@@ -138,9 +144,10 @@ export function Sidebar({
       <div className="flex flex-col">
         <button
           type="button"
-          aria-haspopup="dialog"
-          onClick={(event) => onBin(event.currentTarget)}
-          className={footerButton}
+          aria-haspopup={readOnly ? undefined : 'dialog'}
+          {...offWhen(readOnly)}
+          onClick={(event) => !readOnly && onBin(event.currentTarget)}
+          className={`${footerButton} ${offClasses}`}
         >
           <BinIcon />
           Bin
@@ -188,7 +195,7 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
       <button
         type="button"
         aria-label={`Options for ${item.title}`}
-        title="Unpin, delete, duplicate and more"
+        title="Unpin, copy and more"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         onClick={(event) => onPageMenu(item.path, event.currentTarget)}
@@ -257,6 +264,7 @@ function BinIcon() {
 function PageTree({
   tree,
   notes,
+  readOnly,
   activePath,
   onOpen,
   onCreate,
@@ -303,7 +311,7 @@ function PageTree({
   if (tree.length === 0) {
     return (
       <p className="px-2 text-sm text-stone-500 dark:text-stone-400">
-        No pages yet. Use New page to start one.
+        {readOnly ? 'No pages yet.' : 'No pages yet. Use New page to start one.'}
       </p>
     )
   }
@@ -395,6 +403,7 @@ function PageTree({
         dragging={dragging}
         onPageMenu={onPageMenu}
         menuPath={menuPath}
+        readOnly={readOnly}
       />
     </div>
   )
@@ -426,6 +435,7 @@ function TreeNode({
   dragging,
   onPageMenu,
   menuPath,
+  readOnly,
 }) {
   const menuOpen = node.path !== null && node.path === menuPath
   const open = expanded.has(node.key)
@@ -449,7 +459,7 @@ function TreeNode({
   // Rows handle drags over them, so the top-level space behind never does.
   // A page row is what lifts; WebKit does not reliably drag a button.
   const dragProps =
-    node.path === null
+    node.path === null || readOnly
       ? {}
       : {
           draggable: true,
@@ -540,7 +550,7 @@ function TreeNode({
             <button
               type="button"
               aria-label={`Options for ${node.title}`}
-              title="Delete, duplicate and more"
+              title="Copy, pin and more"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={(event) => onPageMenu(node.path, event.currentTarget)}
@@ -548,15 +558,17 @@ function TreeNode({
             >
               <span aria-hidden="true">⋯</span>
             </button>
-            <button
-              type="button"
-              aria-label={`Add a page inside ${node.title}`}
-              title="Add a page inside"
-              onClick={() => onCreate(node.path)}
-              className={`${rowAction} mr-1 opacity-0`}
-            >
-              <span aria-hidden="true">+</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                aria-label={`Add a page inside ${node.title}`}
+                title="Add a page inside"
+                onClick={() => onCreate(node.path)}
+                className={`${rowAction} mr-1 opacity-0`}
+              >
+                <span aria-hidden="true">+</span>
+              </button>
+            )}
           </>
         )}
       </div>
@@ -575,6 +587,7 @@ function TreeNode({
               dragging={dragging}
               onPageMenu={onPageMenu}
               menuPath={menuPath}
+              readOnly={readOnly}
             />
           </div>
         </div>
@@ -653,6 +666,15 @@ function SkeletonRows() {
     </ul>
   )
 }
+
+// A button a read-only vault turns off: still focusable, so its tooltip and screen readers
+// say why.
+function offWhen(off) {
+  return off ? { 'aria-disabled': true, title: READ_ONLY_HINT } : {}
+}
+
+const offClasses =
+  'aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent'
 
 // A row's ⋯ and + buttons, shown while the row is hovered or they have focus.
 const rowAction =

@@ -278,6 +278,19 @@ describe('App, a vault made by a newer CortexMD', () => {
     expect(saveNote).not.toHaveBeenCalled()
   })
 
+  it('offers no page action that would fail as read-only', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true })
+    expect(buttonNamed('History')).toBeUndefined()
+    expect(buttonNamed('+ New page').getAttribute('aria-disabled')).toBe('true')
+    expect(buttonNamed('Bin').getAttribute('aria-disabled')).toBe('true')
+    act(() => buttonNamed('Page options').click())
+    const items = [...document.querySelectorAll('[data-item]')].map((item) => item.textContent)
+    expect(items).toContain('Copy file path')
+    for (const label of ['Duplicate', 'Rename', 'Move to…', 'Version history', 'Move to Bin']) {
+      expect(items).not.toContain(label)
+    }
+  })
+
   it('leaves a current vault editable, without the banner', async () => {
     await openIn({ root: VAULT, name: 'Notes', readOnly: false })
     expect(container.textContent).not.toContain('Read-only.')

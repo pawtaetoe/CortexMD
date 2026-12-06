@@ -164,6 +164,27 @@ describe('Sidebar', () => {
     render({ notes: { status: 'ready', items: [] } })
     expect(container.textContent).toContain('No pages yet')
   })
+
+  it('turns off every change in a read-only vault, saying why', () => {
+    const onBin = vi.fn()
+    const onMove = vi.fn()
+    render({ readOnly: true, onBin, onMove })
+    for (const name of ['+ New page', 'Bin']) {
+      const off = button(name)
+      expect(off.getAttribute('aria-disabled')).toBe('true')
+      expect(off.title).toContain('open read-only')
+      act(() => off.click())
+    }
+    expect(onCreate).not.toHaveBeenCalled()
+    expect(onBin).not.toHaveBeenCalled()
+    expect(button('Add a page inside Reading')).toBeUndefined()
+    expect(button('Options for Reading')).toBeDefined()
+    expect(row('Reading').getAttribute('draggable')).toBeNull()
+    drag('dragstart', row('Reading'))
+    expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
+    drag('drop', row('Cortex'))
+    expect(onMove).not.toHaveBeenCalled()
+  })
 })
 
 // jsdom has no DragEvent, so drags are plain events carrying a fake dataTransfer.

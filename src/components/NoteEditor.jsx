@@ -430,13 +430,16 @@ export function NoteEditor({
       <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
         <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
         <SaveStatus status={status} onRetry={() => saver?.flush()} />
-        <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
-          History
-        </button>
+        {/* A read-only vault keeps no history to show. */}
+        {!readOnly && (
+          <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
+            History
+          </button>
+        )}
         <button
           type="button"
           aria-label="Page options"
-          title="Delete, duplicate and more"
+          title="Copy, pin and more"
           aria-haspopup="menu"
           aria-expanded={pageMenuOpen}
           onClick={(event) => onPageMenu(event.currentTarget)}

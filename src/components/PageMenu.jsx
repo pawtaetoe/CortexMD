@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_FONT, FONT_SIZES, FONT_STYLES } from '../noteFont.js'
 import { NOTE_WIDTHS } from '../noteWidth.js'
+import { READ_ONLY_HINT } from '../readOnlyHint.js'
 import { pageInfo } from '../vault.js'
 import { BlockMenu } from './BlockMenu.jsx'
 
 // What a page's ⋯ menu offers, in groups (Notion's page menu, for a Markdown vault).
+// `writes`: needs a vault that can be written; history is kept by its writer, so it does too.
 export const PAGE_ACTIONS = [
   [
     { id: 'copy-path', label: 'Copy file path' },
@@ -12,16 +14,16 @@ export const PAGE_ACTIONS = [
   ],
   [
     { id: 'pin', label: 'Pin to sidebar' },
-    { id: 'duplicate', label: 'Duplicate' },
-    { id: 'rename', label: 'Rename' },
-    { id: 'sub-page', label: 'Add sub-page' },
-    { id: 'move', label: 'Move to…' },
+    { id: 'duplicate', label: 'Duplicate', writes: true },
+    { id: 'rename', label: 'Rename', writes: true },
+    { id: 'sub-page', label: 'Add sub-page', writes: true },
+    { id: 'move', label: 'Move to…', writes: true },
   ],
   [
-    { id: 'history', label: 'Version history' },
+    { id: 'history', label: 'Version history', writes: true },
     { id: 'reveal', label: 'Show in file manager' },
   ],
-  [{ id: 'bin', label: 'Move to Bin' }],
+  [{ id: 'bin', label: 'Move to Bin', writes: true }],
 ]
 
 const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -35,6 +37,8 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 // - `missing`: `{ key, label }` of properties the open page could show, added as
 //   `property-<key>`; empty for other pages.
 // - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
+// - `readOnly`: the vault can't be changed, so only what leaves it as it is shows, and the
+//   footer says why.
 // - `onRun(id)`: runs one of PAGE_ACTIONS, the caller closing the menu, or one of the
 //   above.
 export function PageMenu({
@@ -45,6 +49,7 @@ export function PageMenu({
   font = DEFAULT_FONT,
   missing = [],
   pinned = false,
+  readOnly = false,
   onRun,
   onClose,
 }) {
@@ -60,18 +65,25 @@ export function PageMenu({
       current = false
     }
   }, [path])
-  const footer = info && (
+  const footer = (info || readOnly) && (
     <>
-      <p>Last edited {EDITED.format(new Date(info.modified * 1000))}</p>
-      <p>
-        {info.words} {info.words === 1 ? 'word' : 'words'}
-      </p>
+      {readOnly && <p>{READ_ONLY_HINT}</p>}
+      {info && (
+        <>
+          <p>Last edited {EDITED.format(new Date(info.modified * 1000))}</p>
+          <p>
+            {info.words} {info.words === 1 ? 'word' : 'words'}
+          </p>
+        </>
+      )}
     </>
   )
   const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({
-    items: items.map((item) =>
-      item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,
-    ),
+    items: items
+      .filter((item) => !(readOnly && item.writes))
+      .map((item) =>
+        item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,
+      ),
   }))
   const strip = {
     label: 'Page width',
@@ -101,13 +113,13 @@ export function PageMenu({
   const groups = [
     copy,
     edit,
-    ...(missing.length ? [properties] : []),
+    ...(missing.length && !readOnly ? [properties] : []),
     find,
     strip,
     fontStrip('style', 'Font', FONT_STYLES),
     fontStrip('size', 'Text size', FONT_SIZES),
     bin,
-  ]
+  ].filter((group) => group.items.length)
   return (
     <BlockMenu
       label="Page options"

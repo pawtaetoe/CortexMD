@@ -4,6 +4,7 @@ import {
   NEW_PAGE_COMMAND,
   filterCommands,
   isPaletteShortcut,
+  paletteCommands,
   paletteOptions,
 } from '../palette.js'
 
@@ -40,6 +41,19 @@ describe('isPaletteShortcut', () => {
 describe('NEW_PAGE_COMMAND', () => {
   it('creates a page with no type or folder', () => {
     expect(NEW_PAGE_COMMAND.action).toEqual({ kind: 'create' })
+  })
+})
+
+describe('paletteCommands', () => {
+  const ids = (options) => paletteCommands(options).map((command) => command.id)
+
+  it('offers History and Move only with a page open', () => {
+    expect(ids({ noteIsOpen: true, readOnly: false })).toEqual(['history', 'move', 'new', 'vault'])
+    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual(['new', 'vault'])
+  })
+
+  it('offers nothing that changes a read-only vault', () => {
+    expect(ids({ noteIsOpen: true, readOnly: true })).toEqual(['vault'])
   })
 })
 

@@ -26,14 +26,7 @@ import {
   movesFromRenames,
   relocatePage,
 } from './pageMoves.js'
-import {
-  HISTORY_COMMAND,
-  MOVE_PAGE_COMMAND,
-  NEW_PAGE_COMMAND,
-  OPEN_VAULT_COMMAND,
-  PALETTE_SHORTCUT,
-  isPaletteShortcut,
-} from './palette.js'
+import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
 import {
   binPage,
   createNote,
@@ -230,14 +223,8 @@ export function App({ vault, initial, onSwitched }) {
     () => recentNotes(recents, notes.items, openedPath),
     [recents, notes.items, openedPath],
   )
-  const commands = useMemo(
-    () => [
-      ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
-      NEW_PAGE_COMMAND,
-      OPEN_VAULT_COMMAND,
-    ],
-    [noteIsOpen],
-  )
+  const readOnly = Boolean(vault?.readOnly)
+  const commands = useMemo(() => paletteCommands({ noteIsOpen, readOnly }), [noteIsOpen, readOnly])
 
   // The open note's saver, so a move can hold its saves.
   const saverRef = useRef(null)
@@ -697,6 +684,7 @@ export function App({ vault, initial, onSwitched }) {
       >
         <Sidebar
           vault={vault}
+          readOnly={readOnly}
           calendarOpen={calendarOpen}
           onCalendar={showCalendar}
           vaultOpen={Boolean(vaultView)}
@@ -729,7 +717,7 @@ export function App({ vault, initial, onSwitched }) {
           {news}
         </p>
         <div className="flex min-h-0 min-w-0 flex-col bg-white dark:bg-stone-950">
-          {vault?.readOnly && (
+          {readOnly && (
             // Above the scroller, so it stays in view and full-height views keep their size.
             <div
               role="status"
@@ -839,7 +827,7 @@ export function App({ vault, initial, onSwitched }) {
             {calendarOpen ? (
               <CalendarView
                 version={notes.items}
-                readOnly={Boolean(vault?.readOnly)}
+                readOnly={readOnly}
                 onOpen={openNote}
                 onChanged={loadNotes}
                 onNews={setNews}
@@ -870,7 +858,7 @@ export function App({ vault, initial, onSwitched }) {
                   onFoldsChange={foldsChanged}
                   foldsRef={foldsRef}
                   root={root}
-                  readOnly={Boolean(vault?.readOnly)}
+                  readOnly={readOnly}
                   onPageMenu={(opener) => openPageMenu(open.path, opener)}
                   pageMenuOpen={Boolean(
                     pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
@@ -881,7 +869,8 @@ export function App({ vault, initial, onSwitched }) {
               <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
                 <p className="text-lg font-medium">Pick a note to start writing</p>
                 <p className="text-sm text-stone-500 dark:text-stone-400">
-                  Choose one from the sidebar, use New page to start one, or press{' '}
+                  Choose one from the sidebar, {readOnly ? '' : 'use New page to start one, '}or
+                  press{' '}
                   <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
                     {PALETTE_SHORTCUT}
                   </kbd>{' '}
@@ -909,6 +898,7 @@ export function App({ vault, initial, onSwitched }) {
             font={fonts.fontOf(pageMenu.path)}
             pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
+            readOnly={readOnly}
             onRun={runPageAction}
             onClose={closePageMenu}
           />

@@ -1,30 +1,15 @@
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { BlockSelection } from './blockSelection.js'
-import { SLASH_ITEMS } from './slashCommands.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).
 const CONTAINERS = new Set(['doc', 'blockquote', 'callout', 'detailsContent'])
 const LIST_ITEMS = new Set(['listItem', 'taskItem'])
 
-// Block types a text block can be turned into, in menu order.
-const TURN_INTO_IDS = [
-  'text',
-  'heading1',
-  'heading2',
-  'heading3',
-  'bulletList',
-  'orderedList',
-  'taskList',
-  'toggle',
-  'quote',
-  'callout',
-  'codeBlock',
-]
-export const TURN_INTO_ITEMS = TURN_INTO_IDS.map((id) => SLASH_ITEMS.find((item) => item.id === id))
-
 export const isListItem = (node) => LIST_ITEMS.has(node.type.name)
 
-const isBlock = (node, parent) => isListItem(node) || CONTAINERS.has(parent.type.name)
+export const isContainer = (node) => CONTAINERS.has(node.type.name)
+
+const isBlock = (node, parent) => isListItem(node) || isContainer(parent)
 
 // The block `{ node, pos }` holding `pos`: the innermost list item, or child of the note
 // or of a quote or callout. Between blocks, the one after. `null` past the last block.
@@ -50,6 +35,10 @@ export function currentBlock(state) {
   }
   return blockAt(state.doc, selection.from)
 }
+
+// `block` if `doc` still has it in place, else null: the note changed under a menu.
+export const liveBlock = (doc, block) =>
+  block.pos <= doc.content.size && doc.nodeAt(block.pos) === block.node ? block : null
 
 const blockEnd = (block) => block.pos + block.node.nodeSize
 
@@ -116,32 +105,6 @@ export const deleteBlocks = (editor, range) => run(editor, (tr) => removeBlocks(
 
 export const deleteBlock = (editor, block) => deleteBlocks(editor, blockRange(block))
 
-// Turn-into items that apply to `block`; only text blocks outside lists change type.
-export function turnIntoItems(editor, block) {
-  const parent = editor.state.doc.resolve(block.pos).parent
-  if (!block.node.isTextblock || !CONTAINERS.has(parent.type.name)) return []
-  return TURN_INTO_ITEMS.filter((item) =>
-    item.run(caretIn(editor.can().chain(), editor, block)).run(),
-  )
-}
-
-// Whether `block` already is the item's type, for the menu's check mark.
-export function isBlockType(block, item) {
-  const { node } = block
-  if (item.id === 'text') return node.type.name === 'paragraph'
-  if (item.id.startsWith('heading')) {
-    return node.type.name === 'heading' && `heading${node.attrs.level}` === item.id
-  }
-  return node.type.name === item.id
-}
-
-export function turnBlockInto(editor, block, item) {
-  return item
-    .run(caretIn(editor.chain(), editor, block))
-    .scrollIntoView()
-    .run()
-}
-
 // The blocks in `range` alone as Markdown; list items keep their list's marker and numbers.
 export function blocksMarkdown(codec, doc, range) {
   const nodes = doc.slice(range.from, range.to).content.toJSON()
@@ -176,13 +139,6 @@ export function startBlockDrag(view, block, dataTransfer) {
   dataTransfer.effectAllowed = 'copyMove'
   // Without `node`, the drop deletes the current selection: the selected blocks.
   view.dragging = withSelected ? { slice, move: true } : { slice, move: true, node: selection }
-}
-
-// Leaves a selection inside the block as it was, else puts the caret at its start.
-const caretIn = (chain, editor, block) => {
-  const { from, to } = editor.state.selection
-  if (from > block.pos && to < blockEnd(block)) return chain
-  return chain.setTextSelection(block.pos + 1)
 }
 
 function run(editor, change) {

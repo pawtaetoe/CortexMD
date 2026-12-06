@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createExtensions } from '../../editor/extensions/index.js'
 import { MarkdownCodec } from '../../editor/markdownCodec.js'
+import { replaceDocument } from '../../editor/replaceDocument.js'
 import { FormattingToolbar } from '../FormattingToolbar.jsx'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -112,9 +113,30 @@ describe('FormattingToolbar', () => {
     expect(markdown()).toBe('# Some plain words\n')
   })
 
-  it('offers no Turn into inside a list item', async () => {
+  it('turns a list item into a quote, keeping the selection', async () => {
     await mount('- an item here\n')
     await selectText('item')
-    expect(button('Turn into ▾')).toBeUndefined()
+    click(button('Turn into ▾'))
+    const quote = [...document.querySelectorAll('[role="menu"] [data-item]')].find((element) =>
+      element.textContent.includes('Quote'),
+    )
+    click(quote)
+    expect(markdown()).toBe('> an item here\n')
+    const { from, to } = editor.state.selection
+    expect(editor.state.doc.textBetween(from, to)).toBe('item')
+  })
+
+  it('turns nothing when the note changed while the menu was open', async () => {
+    await mount('- aa\n- bb\n- cc\n')
+    await selectText('bb')
+    click(button('Turn into ▾'))
+    const text = [...document.querySelectorAll('[role="menu"] [data-item]')].find((element) =>
+      element.textContent.includes('Text'),
+    )
+    const changed = 'Intro paragraph\n\n- aa\n- bb\n- cc\n'
+    await act(async () => replaceDocument(editor, codec.parse(changed)))
+    click(text)
+    expect(markdown()).toBe(changed)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
   })
 })

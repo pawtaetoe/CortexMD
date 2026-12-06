@@ -3,7 +3,6 @@ import { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  TURN_INTO_ITEMS,
   blockAt,
   blockMarkdown,
   blockRange,
@@ -12,12 +11,9 @@ import {
   currentBlock,
   deleteBlock,
   duplicateBlock,
-  isBlockType,
   moveBlock,
   removeBlocks,
   startBlockDrag,
-  turnBlockInto,
-  turnIntoItems,
 } from '../blockCommands.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
@@ -51,7 +47,6 @@ function blockOf(text) {
 }
 
 const caretText = () => editor.state.selection.$from.parent.textContent
-const ids = (items) => items.map((item) => item.id)
 
 describe('blockAt', () => {
   it('finds a top-level block from inside its text', () => {
@@ -159,61 +154,6 @@ describe('deleteBlock', () => {
     open('Only\n')
     deleteBlock(editor, blockOf('Only'))
     expect(markdown()).toBe('')
-  })
-})
-
-describe('turn into', () => {
-  it('offers every type for a paragraph, and checks its own', () => {
-    open('Plain\n')
-    const block = blockOf('Plain')
-    const offered = turnIntoItems(editor, block)
-    expect(ids(offered)).toEqual(ids(TURN_INTO_ITEMS))
-    expect(ids(offered.filter((item) => isBlockType(block, item)))).toEqual(['text'])
-  })
-
-  it('offers nothing for list items or blocks that are not text', () => {
-    open('- item\n\n---\n')
-    expect(turnIntoItems(editor, blockOf('item'))).toEqual([])
-    const rule = blockAt(editor.state.doc, editor.state.doc.firstChild.nodeSize)
-    expect(rule.node.type.name).toBe('horizontalRule')
-    expect(turnIntoItems(editor, rule)).toEqual([])
-  })
-
-  it('keeps each line when code becomes text', () => {
-    open('```\nfirst\nsecond\n```\n')
-    const text = TURN_INTO_ITEMS.find((item) => item.id === 'text')
-    turnBlockInto(editor, blockOf('first'), text)
-    const paragraph = editor.state.doc.firstChild
-    expect(paragraph.type.name).toBe('paragraph')
-    expect(paragraph.content.content.map((node) => node.type.name)).toEqual([
-      'text',
-      'hardBreak',
-      'text',
-    ])
-  })
-
-  it('changes the whole block, wherever the caret was', () => {
-    open('First\n\nSecond\n')
-    const block = blockOf('Second')
-    editor.commands.setTextSelection(1)
-    const heading = TURN_INTO_ITEMS.find((item) => item.id === 'heading2')
-    turnBlockInto(editor, block, heading)
-    expect(markdown()).toBe('First\n\n## Second\n')
-  })
-
-  it('makes a heading’s text the title of a new toggle', () => {
-    open('## Some **bold** plan\n')
-    const toggle = TURN_INTO_ITEMS.find((item) => item.id === 'toggle')
-    turnBlockInto(editor, blockOf('Some'), toggle)
-    expect(markdown()).toBe('<details>\n<summary>Some **bold** plan</summary>\n\n</details>\n')
-    expect(editor.state.doc.firstChild.attrs.open).toBe(true)
-  })
-
-  it('wraps a paragraph inside a callout in a list', () => {
-    open('> [!INFO]\n> Point\n')
-    const bullets = TURN_INTO_ITEMS.find((item) => item.id === 'bulletList')
-    turnBlockInto(editor, blockOf('Point'), bullets)
-    expect(markdown()).toBe('> [!INFO]\n> - Point\n')
   })
 })
 

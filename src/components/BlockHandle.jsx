@@ -8,12 +8,10 @@ import {
   canMoveBlock,
   deleteBlock,
   duplicateBlock,
-  isBlockType,
   isListItem,
+  liveBlock,
   moveBlock,
   startBlockDrag,
-  turnBlockInto,
-  turnIntoItems,
 } from '../editor/blockCommands.js'
 import { BlockSelection } from '../editor/blockSelection.js'
 import { BlockIcon } from '../editor/BlockIcon.jsx'
@@ -25,6 +23,7 @@ import {
   toggleFold,
 } from '../editor/extensions/headingFolds.js'
 import { caretLines, lineItems, runLineItem } from '../editor/tableMenu.js'
+import { isBlockType, turnBlockInto, turnIntoItems } from '../editor/turnInto.js'
 import { BlockMenu } from './BlockMenu.jsx'
 import { NotePicker } from './NotePicker.jsx'
 
@@ -149,14 +148,8 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
     [editor],
   )
 
-  // The menu's block, if the note has not changed under it.
-  const menuBlock = () => {
-    const { block } = menu
-    return editor.state.doc.nodeAt(block.pos) === block.node ? block : null
-  }
-
   const runItem = (id) => {
-    const block = menuBlock()
+    const block = liveBlock(editor.state.doc, menu.block)
     setMenu(null)
     setSpot(null)
     if (!block) return editor.commands.focus()
@@ -210,8 +203,8 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
   }
 
   const onDragStart = (event) => {
-    const block = spot?.block
-    if (!block || editor.state.doc.nodeAt(block.pos) !== block.node) return event.preventDefault()
+    const block = spot && liveBlock(editor.state.doc, spot.block)
+    if (!block) return event.preventDefault()
     // A folded heading takes its hidden section along.
     const section = foldedSelection(editor.state, block.pos)
     if (section) editor.view.dispatch(editor.state.tr.setSelection(section))
@@ -282,7 +275,7 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
           </span>
         </button>
       </div>
-      {menu && (
+      {menu && liveBlock(editor.state.doc, menu.block) && (
         <BlockMenuFor
           editor={editor}
           codec={codec}
@@ -336,7 +329,7 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
     id: `turn:${item.id}`,
     label: item.title,
     icon: <BlockIcon id={item.id} />,
-    checked: isBlockType(block, item),
+    checked: isBlockType(doc, block, item),
   }))
   const empty = !blocksMarkdown(codec, doc, menuRange(editor.state, block)).trim()
   const fold = foldable(editor.state, block.pos) && {

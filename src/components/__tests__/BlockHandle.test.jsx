@@ -186,11 +186,12 @@ describe('BlockHandle', () => {
     expect(item('Collapse section')).toBeUndefined()
   })
 
-  it('offers no Turn into for a list item', async () => {
+  it('turns a list item into another list type', async () => {
     await mount('- one\n- two\n')
     openMenuAt('two')
-    expect(document.querySelector('[role="group"][aria-label="Turn into"]')).toBeNull()
-    expect(items()[0].textContent).toContain('Duplicate')
+    expect(item('Bulleted list').getAttribute('aria-checked')).toBe('true')
+    act(() => item('Numbered list').click())
+    expect(markdown()).toBe('- one\n\n1. two\n')
   })
 
   it('copies the block as Markdown and says so', async () => {

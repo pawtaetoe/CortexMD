@@ -29,6 +29,19 @@ function bodyUntilClose(src) {
   return null
 }
 
+// A toggle title from text block `block`: its plain text runs only. `offset` into the block
+// becomes `caret` in the title, skipping what is left out before it.
+export function toggleTitle(block, offset) {
+  const title = []
+  let caret = 0
+  block.content.forEach((child, at) => {
+    if (!child.isText) return
+    title.push(child)
+    caret += Math.min(Math.max(offset - at, 0), child.nodeSize)
+  })
+  return { title: Fragment.from(title), caret }
+}
+
 // Toggle stored as `<details>`, `<summary>Title</summary>`, blank line, body, blank line,
 // `</details>` (docs/03 §3). Open or closed is view state only and never saved.
 export const Toggle = Details.extend({
@@ -97,16 +110,9 @@ export const Toggle = Details.extend({
           const { details, detailsSummary, detailsContent, paragraph } = state.schema.nodes
           const index = $from.index($from.depth - 1)
           if (!$from.node($from.depth - 1).canReplaceWith(index, index + 1, details)) return false
-          // A summary holds plain text runs only; the caret skips what is left out before it.
-          const title = []
-          let caret = 0
-          block.content.forEach((child, offset) => {
-            if (!child.isText) return
-            title.push(child)
-            caret += Math.min(Math.max($from.parentOffset - offset, 0), child.nodeSize)
-          })
+          const { title, caret } = toggleTitle(block, $from.parentOffset)
           const toggle = details.create({ open: true }, [
-            detailsSummary.create(null, Fragment.from(title)),
+            detailsSummary.create(null, title),
             detailsContent.create(null, paragraph.create()),
           ])
           if (dispatch) {

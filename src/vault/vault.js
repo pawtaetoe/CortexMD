@@ -141,6 +141,14 @@ export const keepCopy = (path, base, copy, copyBase) =>
 export const keepTheirs = (path, base, copy, copyBase) =>
   invoke('keep_theirs', { path, base, copy, copyBase })
 
+// Review comment `id` on the note at `path`, still at `rev`: Accept Change puts its suggested
+// text in place, Dismiss keeps the passage as it is, and a reply goes under it for the agent.
+// Each resolves to the note as written; rejects with STALE_REV if it changed since.
+export const acceptReview = (path, rev, id) => invoke('accept_review', { path, rev, id })
+export const dismissReview = (path, rev, id) => invoke('dismiss_review', { path, rev, id })
+export const replyReview = (path, rev, id, reply) =>
+  invoke('reply_review', { path, rev, id, reply })
+
 // An embedded file as `{ url, size, media }`, `src` named as `attachmentOf` gives it: an asset URL the webview may load, its bytes,
 // and for an image or PDF its shown `{ width, height }` (null when unknown).
 // Rejects with code NOT_FOUND when the file is gone.

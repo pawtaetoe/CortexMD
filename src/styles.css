@@ -479,6 +479,26 @@ body {
 .note-content mark[data-c] {
   border-radius: 3px;
   background: var(--color-amber-100);
+  cursor: pointer;
+}
+
+/* A passage with a suggested change tints blue; its icon says so too (`reviewMarks.js`). */
+.note-content .review-suggestion {
+  background: var(--color-sky-100);
+}
+
+.note-content .review-comment.is-active,
+.note-content .review-suggestion.is-active {
+  border-radius: 3px;
+  outline: 2px solid var(--color-indigo-400);
+  outline-offset: 1px;
+}
+
+.note-content .review-icon {
+  margin-left: 0.15em;
+  font-size: 0.75em;
+  cursor: pointer;
+  user-select: none;
 }
 
 /* Code colours: one accent family, muted comments. */
@@ -1108,6 +1128,10 @@ body {
 
   .note-content mark[data-c] {
     background: var(--color-amber-900);
+  }
+
+  .note-content .review-suggestion {
+    background: var(--color-sky-900);
   }
 
   .drop-cursor {

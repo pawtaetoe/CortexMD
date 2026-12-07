@@ -12,18 +12,23 @@ import { LinkFlash, isLinkJump, showLink } from '../extensions/linkJump.js'
 import { MathEditing } from '../extensions/math.js'
 import { PageLinks, setPageTitles } from '../extensions/pageLinkView.js'
 import { PagePicker } from '../extensions/pagePicker.js'
+import { ReviewMarks, reviewOrder, setReviewKinds, showReview } from '../extensions/reviewMarks.js'
 import { ReadOnlyDocument } from '../extensions/readOnlyDocument.js'
 import { SlashMenu } from '../extensions/slashMenu.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 import { NoteSaver, UNSAVED_EDITS } from '../noteSaver.js'
 import { replaceDocument } from '../replaceDocument.js'
+import { orderCards } from '../../review/cards.js'
+import { ReviewDrawer } from '../../review/ReviewDrawer.jsx'
 import { refocus } from '../../ui/refocus.js'
 import { attachmentOf } from '../../vault/sides.js'
 import {
+  acceptReview,
   compareNotes,
   compareVersion,
   createSubPage,
   describeAttachment,
+  dismissReview,
   errorMessage,
   importAttachment,
   keepCopy,
@@ -33,6 +38,7 @@ import {
   noteHistory,
   openAttachment,
   readNote,
+  replyReview,
   restoreVersion,
   saveNote,
   searchNotes,
@@ -83,7 +89,8 @@ const UNSAVED_BEFORE_RESTORE = {
     'Your latest changes couldn’t be saved, so nothing was restored. Try again once they save.',
 }
 
-// Edits one note's properties and body; the review block is kept as loaded.
+// Edits one note's properties and body; the review block is kept as loaded, its comments
+// shown as cards in the review drawer.
 // - `onTitleSaved()`: after a save that changed the title or icon, or a restore.
 // - `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`, optional): puts the cursor
 //   there when the note opens; 'rename' selects the title. `{ link, snippet }` lands on the
@@ -144,6 +151,9 @@ export function NoteEditor({
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
   const [properties, setLocalProperties] = useState(initialNote.properties)
+  // The review block's open comments, and the one whose card shows (null: drawer closed).
+  const [reviews, setReviews] = useState(initialNote.reviews ?? [])
+  const [reviewShown, setReviewShown] = useState(null)
   const titleInput = useRef(null)
   // Where saves go; a page move points it at the new path before the editor reopens there.
   const savePath = useRef(path)
@@ -194,6 +204,8 @@ export function NoteEditor({
         from: path,
         onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
       }),
+      // A state setter, so the options read once stay current.
+      ReviewMarks.configure({ onOpen: setReviewShown }),
       ...(readOnly ? [ReadOnlyDocument] : []),
     ],
     content: codec.parse(initialNote.body),
@@ -252,8 +264,11 @@ export function NoteEditor({
       applyNote: (note) => {
         if (note.body !== undefined) replaceDocument(editor, codec.parse(note.body))
         setLocalProperties(note.properties)
+        setReviews(note.reviews ?? [])
       },
       report: (next) => {
+        // A save takes in the review block as written, an agent's comments included.
+        setReviews(noteSaver.base.reviews ?? [])
         const listed = next.keys?.some((key) => key === 'title' || key === 'icon')
         if (next.kind === 'saved' && listed) onTitleSaved()
         setStatus(next)
@@ -379,6 +394,44 @@ export function NoteEditor({
     setComparing(null)
     onCopyBinned(copy)
     editor.commands.focus('start')
+  }
+
+  // Each passage's tint and icon follow its card; the shown one is outlined and selected.
+  useEffect(() => {
+    if (editor) setReviewKinds(editor, reviews)
+  }, [editor, reviews])
+  useEffect(() => {
+    if (editor) showReview(editor, reviewShown)
+  }, [editor, reviewShown])
+
+  // In page order, read when the drawer renders.
+  const reviewCards = editor ? orderCards(reviews, reviewOrder(editor.state.doc)) : reviews
+  const shownReview = reviewCards.find((card) => card.id === reviewShown)
+
+  const closeReview = () => {
+    setReviewShown(null)
+    editor.commands.focus()
+  }
+
+  // Accept, dismiss or reply on comment `id` as one write from the saved note; a resolved
+  // comment's card gives way to the next, or the drawer closes after the last.
+  const answerReview = async (id, write, resolves) => {
+    await saver.flush()
+    if (saver.hasUnsaved) throw UNSAVED_EDITS
+    let note
+    try {
+      note = await write(path, saver.base.rev, id)
+    } catch (error) {
+      await showLatestIfStale(error)
+      throw error
+    }
+    const at = reviewCards.findIndex((card) => card.id === id)
+    const rest = reviewCards.filter((card) => card.id !== id)
+    saver.replaceWith(note)
+    if (!resolves) return
+    const next = rest[Math.min(at, rest.length - 1)]
+    if (next) setReviewShown(next.id)
+    else closeReview()
   }
 
   // Optional properties showing: those the note has had while open, and those added; one
@@ -571,6 +624,20 @@ export function NoteEditor({
               restore={restore}
               changes={outsideChanges}
               onClose={() => onHistoryOpenChange(false)}
+            />
+          )}
+          {shownReview && saver && (
+            <ReviewDrawer
+              cards={reviewCards}
+              active={shownReview.id}
+              onShow={setReviewShown}
+              onAccept={(id) => answerReview(id, acceptReview, true)}
+              onDismiss={(id) => answerReview(id, dismissReview, true)}
+              onReply={(id, text) =>
+                answerReview(id, (at, rev) => replyReview(at, rev, id, text), false)
+              }
+              onClose={closeReview}
+              readOnly={readOnly}
             />
           )}
           {comparing && saver && (

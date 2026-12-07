@@ -78,10 +78,12 @@ export const onVaultChanged = (handler) =>
 
 // Moves the page at `path`, read as `base`, with its sub-pages inside the page at `parent`,
 // or to the top level of `side` (the page's own when left out) when `parent` is null; links
-// to them are rewritten (docs/01 §1). Resolves to `[{ from, to }]` for every moved page,
-// empty if it was already there; rejects with STALE_REV if the page changed since `base`.
-// A move to the other side copies the pages and their files there and bins the originals;
-// it rejects with SERVER_OFFLINE, moving nothing, while the server doesn't answer.
+// to them are rewritten (docs/01 §1). Resolves to `{ moves, notice }`: `moves` is
+// `[{ from, to }]` for every moved page, empty if it was already there; rejects with
+// STALE_REV if the page changed since `base`. A move to the other side copies the pages
+// and their files there and bins the originals; it rejects with SERVER_OFFLINE, moving
+// nothing, while the server doesn't answer, then syncs. `notice` is null once the server
+// has the result, else says why it hasn't (the move stands, undone from the Bin).
 export const movePage = (path, base, parent, side) =>
   invoke('move_page', { path, base, parent, side })
 
@@ -179,13 +181,18 @@ export const setServer = (enabled, url) => invoke('set_server', { enabled, url }
 // Pairs this device with the code `cortex-server pair` printed; resolves as `serverInfo`.
 export const pairServer = (code, deviceName) => invoke('pair_server', { code, deviceName })
 
-// `{ reach, lastSynced }`: `reach` 'online', 'offline', 'refused' (pair again), or null while
-// the server is off or unpaired; `lastSynced` unix seconds, null until sync has run.
+// `{ reach, state, lastSynced }`: `reach` 'online', 'offline', 'refused' (pair again), or
+// null while the server is off or unpaired; `state` 'idle', 'syncing', 'updateRequired'
+// (the server needs a newer CortexMD) or 'failed' (this device's copy failed); `lastSynced`
+// unix seconds, null until a sync finishes this session. Asks the server first.
 export const serverStatus = () => invoke('server_status')
 
-// Syncs the Server side now, then resolves as `serverStatus`. Until the sync engine lands
-// it only reports.
+// Syncs the Server side now, joining a sync under way, then resolves as `serverStatus`.
 export const syncNow = () => invoke('sync_now')
+
+// Calls `handler(status)`, as `serverStatus` gives it, whenever sync's status changes.
+// Resolves to a function that stops listening.
+export const onSyncStatus = (handler) => listen('sync-status', (event) => handler(event.payload))
 
 // What launch opened: `{ status: 'open', root, name, unavailable, readOnly, network,
 // renamed, tooLong, kept }` for a vault, `root` its folder as shown, `unavailable` the
@@ -256,7 +263,8 @@ export const ERROR_MESSAGES = {
   STALE_REV: 'This page changed in another app meanwhile. Try again on the version now shown.',
   CONFLICT:
     'This page changed on another device too. Your version was kept as a conflict copy beside it.',
-  RESYNC_REQUIRED: 'This device was away from the server too long. CortexMD is syncing everything again.',
+  RESYNC_REQUIRED:
+    'This device was away from the server too long. CortexMD is syncing everything again.',
   TOO_LARGE: 'That file is over the 100 MB limit. Choose a smaller file.',
   NOT_AN_IMAGE: 'That file isn’t a PNG, JPEG, GIF, WebP or SVG image. Choose an image instead.',
   FRONTMATTER_INVALID:

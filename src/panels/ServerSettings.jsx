@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   errorMessage,
+  onSyncStatus,
   pairServer,
   serverInfo,
   serverStatus,
   setServer,
   syncNow,
 } from '../vault/vault.js'
+import { lastSyncedText, syncView } from '../vault/syncStatus.js'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 import { SWITCH, field, smallButton } from './settingsControls.js'
-
-const SYNCED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 // Settings → Server (docs/03 §4): the switch, the server's address, pairing this device with
 // a code from `cortex-server pair`, whether the server answers, and Sync now.
@@ -32,8 +32,13 @@ export function ServerSettings({ onChange }) {
   useEffect(() => {
     let current = true
     fetchServer().then((found) => current && setLoaded(found))
+    // Sync's own news (syncing, offline, refused) shows as it happens.
+    const stop = onSyncStatus(
+      (status) => current && setLoaded((shown) => (shown?.info ? { ...shown, status } : shown)),
+    )
     return () => {
       current = false
+      stop.then((unlisten) => unlisten())
     }
   }, [])
 
@@ -168,7 +173,7 @@ export function ServerSettings({ onChange }) {
           <p role="status" className="flex items-center gap-1.5 text-xs">
             <span
               aria-hidden="true"
-              className={`size-1.5 shrink-0 rounded-full ${DOT[status?.reach] ?? DOT.offline}`}
+              className={`size-1.5 shrink-0 rounded-full ${dotTone(status)}`}
             />
             <span className="text-stone-600 dark:text-stone-300">{statusText(info, status)}</span>
           </p>
@@ -176,7 +181,9 @@ export function ServerSettings({ onChange }) {
             <button type="button" disabled={busy} onClick={sync} className={smallButton}>
               Sync now
             </button>
-            <span className="text-xs text-stone-500 dark:text-stone-400">{syncText(status)}</span>
+            <span className="text-xs text-stone-500 dark:text-stone-400">
+              {status?.state === 'syncing' ? 'Syncing…' : lastSyncedText(status)}
+            </span>
           </div>
         </>
       )}
@@ -222,6 +229,10 @@ const fetchServer = () =>
   )
 
 function statusText(info, status) {
+  // Something to do first: update CortexMD, or try again after a failure.
+  if (status?.state === 'updateRequired' || status?.state === 'failed') {
+    return syncView(status).label
+  }
   switch (status?.reach) {
     case 'online':
       return `Connected as ${info.user}`
@@ -232,10 +243,10 @@ function statusText(info, status) {
   }
 }
 
-// "Last synced …", or that it hasn't yet.
-function syncText(status) {
-  if (status?.lastSynced) return `Last synced ${SYNCED.format(new Date(status.lastSynced * 1000))}`
-  return 'Not synced yet'
+// The status dot: green while syncing works, amber when the user must act.
+function dotTone(status) {
+  if (status?.state === 'updateRequired' || status?.state === 'failed') return DOT.refused
+  return DOT[status?.reach] ?? DOT.offline
 }
 
 const DOT = {

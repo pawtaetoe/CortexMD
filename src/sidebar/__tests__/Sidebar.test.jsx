@@ -376,6 +376,15 @@ describe('Sidebar with a Server side', () => {
     expect(reachable()).toEqual(['Plan', 'Cortex', 'Reading'])
   })
 
+  it('marks the Server heading alone with what sync is doing, apart from its button', () => {
+    both({ syncStatus: { reach: 'online', state: 'syncing', lastSynced: null } })
+    const mark = section('server').querySelector('h2 [role="img"]')
+    expect(mark.getAttribute('aria-label')).toBe('Syncing…')
+    // The heading's button keeps its plain name.
+    expect(heading('server').textContent.replace('▶', '')).toBe('Server')
+    expect(section('local').querySelector('[role="img"]')).toBeNull()
+  })
+
   it('shows one plain tree with no server', () => {
     render({ notes: { status: 'ready', items: ITEMS } })
     expect(container.querySelector('section[data-side]')).toBeNull()

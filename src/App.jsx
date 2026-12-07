@@ -46,6 +46,7 @@ import {
 } from './vault/vault.js'
 import { SIDE_LABELS, plainPath, sideOf } from './vault/sides.js'
 import { switchVault } from './vault/vaultSwitch.js'
+import { useSyncStatus } from './vault/syncStatus.js'
 import { noteSource, showView } from './ui/viewTransition.js'
 
 // Saves what the note's saver holds, waiting out a save queued behind one running.
@@ -98,6 +99,7 @@ export function App({ vault, initial, onSwitched }) {
   // The Server side is open beside Local (docs/02 §4), so both show and lists say which
   // side each page is on.
   const [serverActive, setServerActive] = useState(false)
+  const syncStatus = useSyncStatus(serverActive)
   useEffect(() => {
     serverInfo().then(
       (info) => setServerActive(Boolean(info?.active)),
@@ -334,13 +336,21 @@ export function App({ vault, initial, onSwitched }) {
     async (page, parent, side) => {
       const current = openPath.current
       const saver = saverRef.current?.saver
-      let moves
+      let moves, notice
       try {
-        moves = await relocatePage(page, parent, editingNote(), { readNote, movePage }, side)
+        ;({ moves, notice } = await relocatePage(
+          page,
+          parent,
+          editingNote(),
+          { readNote, movePage },
+          side,
+        ))
       } catch (error) {
         setOpenError({ entry: null, message: errorMessage(error) })
         return false
       }
+      // Moved across, but not yet on the server: said plainly, the move standing.
+      if (notice) setOpenError({ entry: null, message: notice })
       if (!moves.length) return true
       const now = current && movedPath(current, moves)
       // Opening another note meanwhile wins; its view is left alone.
@@ -785,6 +795,7 @@ export function App({ vault, initial, onSwitched }) {
             )
           }}
           serverActive={serverActive}
+          syncStatus={syncStatus}
         />
         <p role="status" className="sr-only">
           {news}

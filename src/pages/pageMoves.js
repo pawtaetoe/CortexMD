@@ -123,20 +123,21 @@ export async function discardPage(page, open, api) {
 //   wait meanwhile; if it moved, later saves go to its new path, so none lands on the old
 //   one. If it is `page`, the move starts from its base.
 // - `api`: `{ readNote, movePage }` from vault.js.
-// Resolves to the moves made; rejects as `movePage` does, or with UNSAVED_EDITS.
+// Resolves as `movePage` does, to `{ moves, notice }`; rejects as it does, or with
+// UNSAVED_EDITS.
 export async function relocatePage(page, parent, open, api, side) {
   const move = async (editing) => {
     const base = editing && open.path === page ? editing : await api.readNote(page)
     return api.movePage(page, base, parent, side)
   }
   if (!open?.saver) return move(null)
-  let moves = []
+  let moved = { moves: [], notice: null }
   await open.saver.exclusive(async (base) => {
-    moves = await move(base)
-    const now = movedPath(open.path, moves)
+    moved = await move(base)
+    const now = movedPath(open.path, moved.moves)
     if (now !== open.path) open.retarget(now)
     // The note keeps the base it had: a save merges with any links the move rewrote.
     return base
   })
-  return moves
+  return moved
 }

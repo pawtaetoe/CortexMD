@@ -92,7 +92,7 @@ beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'))
   root = createRoot(container)
   listNotes.mockResolvedValue(BEFORE)
-  movePage.mockResolvedValue([{ from: 'a.md', to: 'x/a.md' }])
+  movePage.mockResolvedValue({ moves: [{ from: 'a.md', to: 'x/a.md' }], notice: null })
 })
 
 afterEach(() => {
@@ -545,5 +545,17 @@ describe('App, a vault made by a newer CortexMD', () => {
     expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('true')
     expect(container.querySelector('.note-title').readOnly).toBe(false)
     expect(container.querySelector('[data-block-handle]')).not.toBeNull()
+  })
+})
+
+describe('App, a move that hasn’t reached the server', () => {
+  it('says so plainly, keeping the move', async () => {
+    const notice = 'Moved, but it hasn’t reached the server yet: the server stopped answering.'
+    movePage.mockResolvedValue({ moves: [{ from: 'a.md', to: 'x/a.md' }], notice })
+    await openWithPendingFold()
+    listNotes.mockResolvedValue(AFTER)
+    await moveInsideX()
+    expect(container.querySelector('[role="alert"]').textContent).toContain(notice)
+    expect(stored('folds')).toEqual({ 'x/a.md': [FOLD] })
   })
 })

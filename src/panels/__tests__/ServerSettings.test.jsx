@@ -2,10 +2,18 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { pairServer, serverInfo, serverStatus, setServer, syncNow } from '../../vault/vault.js'
+import {
+  onSyncStatus,
+  pairServer,
+  serverInfo,
+  serverStatus,
+  setServer,
+  syncNow,
+} from '../../vault/vault.js'
 import { ServerSettings } from '../ServerSettings.jsx'
 
 vi.mock('../../vault/vault.js', () => ({
+  onSyncStatus: vi.fn(async () => () => {}),
   pairServer: vi.fn(),
   serverInfo: vi.fn(),
   serverStatus: vi.fn(),
@@ -143,6 +151,21 @@ describe('ServerSettings', () => {
     await click(button('Sync now'))
     expect(syncNow).toHaveBeenCalledOnce()
     expect(container.textContent).toContain('Last synced')
+  })
+
+  it('follows sync as it runs, and says when CortexMD needs updating', async () => {
+    let tell
+    onSyncStatus.mockImplementation(async (handler) => {
+      tell = handler
+      return () => {}
+    })
+    await mount(PAIRED, { reach: 'online', state: 'idle', lastSynced: null })
+    await act(async () => tell({ reach: 'online', state: 'syncing', lastSynced: null }))
+    expect(container.textContent).toContain('Syncing…')
+    await act(async () => tell({ reach: 'online', state: 'updateRequired', lastSynced: null }))
+    const status = container.querySelector('[role="status"]').textContent
+    expect(status).toBe('Update CortexMD to keep syncing')
+    expect(container.textContent).toContain('Not synced yet')
   })
 
   it('warns when pairing lasts only this session', async () => {

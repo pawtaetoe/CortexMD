@@ -5,6 +5,7 @@ import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../panels/search.js'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
 import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { SyncIndicator } from './SyncIndicator.jsx'
 
 // The drag data type of a sidebar page, so other drags (files, text) are ignored.
 const PAGE_DRAG = 'application/x-cortex-page'
@@ -20,7 +21,8 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `onBin(button, side?)`: opens the Bin, or `side`'s while both sides show.
 // - `serverActive`: the Server side is open, so Server and Local show as two sections,
 //   Server first, each with its pages, New page and Bin (docs/03 §4), and search results
-//   say which side each is on.
+//   say which side each is on. `syncStatus` (vault.js `serverStatus`) marks the Server
+//   heading with what sync is doing.
 // - `vault`: `{ name, root }` of the open vault, null until known; `onVault(button)` opens
 //   its panel, which shows while `vaultOpen`.
 // - `pinned`: listed notes pinned to the top, in pin order.
@@ -50,6 +52,7 @@ export function Sidebar({
   pinnedMenuPath,
   onBin,
   serverActive = false,
+  syncStatus = null,
 }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
@@ -164,6 +167,7 @@ export function Sidebar({
                 drag={drag}
                 setDrag={setDrag}
                 onBin={onBin}
+                syncStatus={side === 'server' ? syncStatus : undefined}
               />
             ))}
           </>
@@ -336,6 +340,7 @@ function BinIcon() {
 // - `drag`, `setDrag`: the page being dragged and where it would land (a page path, or
 //   `top:<side>` for a top level), shared by both sides so a page can cross between them.
 // - `onBin(button, side)`: opens the side's Bin.
+// - `syncStatus`: the Server side's, shown beside its heading.
 function PageTree({
   tree,
   notes,
@@ -351,6 +356,7 @@ function PageTree({
   drag,
   setDrag,
   onBin,
+  syncStatus,
 }) {
   const [expanded, setExpanded] = useState(() => new Set())
   const [sideOpen, setOpen] = useState(() => !side || sideShown(side))
@@ -515,7 +521,7 @@ function PageTree({
       className={`mb-2 rounded-lg pb-2 outline-2 -outline-offset-2 transition-[outline-color] duration-[120ms] ${targetTone}`}
     >
       <div className="group/pages flex items-center pr-1">
-        <h2 className="min-w-0 flex-1">
+        <h2 className="flex min-w-0 flex-1 items-center gap-1">
           <button
             type="button"
             id={headingId}
@@ -531,6 +537,7 @@ function PageTree({
             </span>
             {name}
           </button>
+          {side === 'server' && <SyncIndicator status={syncStatus} />}
         </h2>
         {collapseAll}
         <button

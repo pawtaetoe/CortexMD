@@ -154,7 +154,7 @@ describe('page move rules', () => {
 })
 
 describe('relocatePage', () => {
-  const moves = [{ from: 'a.md', to: 'c/a.md' }]
+  const moves = { moves: [{ from: 'a.md', to: 'c/a.md' }], notice: null }
   const api = () => ({
     readNote: vi.fn(async (path) => ({ path, rev: 'disk' })),
     movePage: vi.fn(async () => moves),

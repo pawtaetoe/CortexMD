@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -83,6 +83,8 @@ pub struct VaultWriter {
     lock: RwLock<File>,
     store: Store,
     listener: Option<CommitListener>,
+    // Paths committed while `tracking` runs; None otherwise, so nothing builds up.
+    tracked: Option<BTreeSet<String>>,
 }
 
 impl VaultWriter {
@@ -110,6 +112,7 @@ impl VaultWriter {
                 committed: Vec::new(),
             },
             listener: None,
+            tracked: None,
         };
         {
             let _guard = writer.lock.write()?;
@@ -196,9 +199,30 @@ impl VaultWriter {
         self.listener = Some(listener);
     }
 
-    // Tells the listener of the commits since the last call.
+    // Starts collecting committed paths for `take_tracked`; see `Vault::tracking_commits`.
+    pub(crate) fn track(&mut self) {
+        self.tracked = Some(BTreeSet::new());
+    }
+
+    // The paths committed since `track`, sorted, and stops collecting.
+    pub(crate) fn take_tracked(&mut self) -> Vec<String> {
+        self.tracked
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    }
+
+    // Tells the listener and any `tracking` run of the commits since the last call.
     fn announce(&mut self) {
         let committed = std::mem::take(&mut self.store.committed);
+        if let Some(tracked) = &mut self.tracked {
+            tracked.extend(
+                committed
+                    .iter()
+                    .flat_map(|commit| commit.paths.iter().cloned()),
+            );
+        }
         if let Some(listener) = &self.listener {
             for commit in &committed {
                 listener(commit);

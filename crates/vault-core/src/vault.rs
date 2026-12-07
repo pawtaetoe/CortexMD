@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -129,8 +129,6 @@ pub struct Vault {
     non_portable: bool,
     // What `rename_non_portable` renamed or found too long, until `take_renamed` hands it over.
     renamed: Renames,
-    // Paths committed while `tracking_commits` runs; None otherwise, so nothing builds up.
-    committed: Option<BTreeSet<String>>,
 }
 
 impl Vault {
@@ -170,17 +168,19 @@ impl Vault {
             attachments,
             non_portable: scanned.non_portable,
             renamed: Renames::default(),
-            committed: None,
         })
     }
 
     // Runs `work`, returning with its result the paths its commits wrote, moved or deleted,
     // sorted, so a caller acting for someone else can tell the window what changed.
+    // A read-only vault commits nothing, so reports nothing.
     pub fn tracking_commits<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> (T, Vec<String>) {
-        self.committed = Some(BTreeSet::new());
+        if let Some(writer) = &mut self.writer {
+            writer.track();
+        }
         let result = work(self);
-        let committed = self.committed.take().unwrap_or_default();
-        (result, committed.into_iter().collect())
+        let committed = self.writer.as_mut().map(VaultWriter::take_tracked);
+        (result, committed.unwrap_or_default())
     }
 
     // Gives pages and folders whose names break the portable rules (made by other apps)
@@ -1307,9 +1307,6 @@ impl Vault {
     ) -> Result<Vec<Option<RevHash>>> {
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
         let results = self.writer_mut()?.commit_with_bin(changes, bin, actor)?;
-        if let Some(committed) = &mut self.committed {
-            committed.extend(paths.iter().map(|path| path.as_str().to_owned()));
-        }
         self.index().refresh(paths)?;
         Ok(results)
     }

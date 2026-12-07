@@ -106,6 +106,7 @@ const UNSAVED_BEFORE_RESTORE = {
 //   page move or Bin takes it along.
 // - `root`: the open vault's folder, for the Linked from list.
 // - `readOnly`: the vault is in a newer format, so the note can be read but not edited.
+// - `labelSides`: Linked from entries say whether their page is on Server or Local.
 // - `compareRequest` (`{ copy }`, optional): opens Compare with the conflict copy at `copy`;
 //   each new request opens it again.
 // - `copyOf` (`{ original }`, optional): the note is a conflict copy of the note at `original`
@@ -133,6 +134,7 @@ export function NoteEditor({
   foldsRef,
   root,
   readOnly = false,
+  labelSides = false,
   compareRequest,
   copyOf,
   onCompareCopy,
@@ -552,6 +554,7 @@ export function NoteEditor({
             root={root}
             path={path}
             titles={titles}
+            labelSides={labelSides}
             onOpen={onOpen}
             onLeave={focusTextEnd}
           />

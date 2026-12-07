@@ -933,6 +933,7 @@ export function App({ vault, initial, onSwitched }) {
                   foldsRef={foldsRef}
                   root={root}
                   readOnly={readOnly}
+                  labelSides={serverActive}
                   compareRequest={open.compare}
                   copyOf={conflicts.get(open.path)}
                   onCompareCopy={() =>

@@ -78,6 +78,26 @@ describe('LinkedFrom', () => {
     )
   })
 
+  it('labels each linking page Server or Local while the Server side is open', async () => {
+    linkedFrom.mockResolvedValue([
+      { path: 'server:team/alpha.md', title: 'Alpha', snippet: 'See [[plan]]' },
+      { path: 'zeta.md', title: 'Zeta', snippet: 'See [[plan]]' },
+    ])
+    await act(async () =>
+      root.render(
+        <LinkedFrom
+          root="/notes"
+          path="plan.md"
+          titles={listing('plan.md')}
+          labelSides
+          onOpen={onOpen}
+          onLeave={onLeave}
+        />,
+      ),
+    )
+    expect(texts()).toEqual(['Alpha, on ServerSee [[plan]]', 'Zeta, on LocalSee [[plan]]'])
+  })
+
   it('collapses and expands from its caret', async () => {
     await mount()
     const list = document.getElementById(toggle().getAttribute('aria-controls'))

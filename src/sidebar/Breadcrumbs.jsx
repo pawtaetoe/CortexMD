@@ -58,7 +58,7 @@ export function Breadcrumbs({ path, title, titles, onOpen }) {
 
   return (
     <>
-      <nav aria-label="Breadcrumb" title={full} className="min-w-0 flex-1">
+      <nav aria-label="Breadcrumb" title={full} className="min-w-0">
         <ol className="flex min-w-0 items-center text-sm text-stone-500 dark:text-stone-400">
           {shown.map((crumb, index) => (
             <li key={crumb.key ?? FOLDED} className="flex min-w-0 items-center">

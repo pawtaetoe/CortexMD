@@ -528,7 +528,7 @@ export function NoteEditor({
         watch={[badge > 0]}
         moves={NO_MOVES}
         settled
-        className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950"
+        className="sticky top-0 z-10 flex h-11 items-center gap-3 bg-white px-3 dark:bg-stone-950"
       >
         <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
         {viewSwitch && (
@@ -536,7 +536,8 @@ export function NoteEditor({
             {viewSwitch}
           </span>
         )}
-        <span data-flip="status" className="flex shrink-0">
+        {/* The view switch stays by the breadcrumbs, the actions keep to the right. */}
+        <span data-flip="status" className="ml-auto flex shrink-0">
           <SaveStatus status={status} onRetry={() => saver?.flush()} />
         </span>
         {/* Only while the page has open comments; it opens the drawer on the first. */}
@@ -547,7 +548,8 @@ export function NoteEditor({
             inert={badgeLeaving}
             aria-hidden={badgeLeaving || undefined}
             aria-label={`${badge} open ${badge === 1 ? 'comment' : 'comments'}`}
-            title="Show review comments"
+            // No tooltip once the drawer it opens covers it.
+            title={shownReview ? undefined : 'Show review comments'}
             onClick={() => setReviewShown(reviewCards[0].id)}
             onAnimationEnd={() => badgeLeaving && setBadge(0)}
             className={`${headerButton} tabular-nums ${badgeLeaving ? 'fade-leave' : ''}`}

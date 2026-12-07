@@ -388,9 +388,13 @@ describe('NoteEditor, agent review', () => {
   it('shows a passage’s card when it is clicked, and closes back to the text', async () => {
     await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
     expect(drawer()).toBeNull()
+    const comments = () => container.querySelector('[aria-label="2 open comments"]')
+    expect(comments().title).toBe('Show review comments')
     clickPassage('c2')
     expect(document.activeElement).toBe(card('c2'))
     expect(card('c1').textContent).toContain('Sharper.')
+    // The drawer covers the button, so its tooltip goes.
+    expect(comments().hasAttribute('title')).toBe(false)
     act(() => container.querySelector('[aria-label="Close review"]').click())
     expect(drawer()).toBeNull()
     // The editor focuses on the next frame.

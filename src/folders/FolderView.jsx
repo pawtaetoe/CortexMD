@@ -88,7 +88,7 @@ export function FolderView({
   const empty = listing.status === 'ready' && notes.length === 0
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
+      <div className="sticky top-0 z-10 flex h-11 shrink-0 items-center gap-3 bg-white px-3 dark:bg-stone-950">
         <Breadcrumbs path={path} title={title} titles={titles} onOpen={onOpen} />
         <ViewSwitch view={view} onChange={onView} />
         <button
@@ -98,7 +98,7 @@ export function FolderView({
           aria-haspopup="menu"
           aria-expanded={pageMenuOpen}
           onClick={(event) => onPageMenu(event.currentTarget)}
-          className={`${headerButton} ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
+          className={`${headerButton} ml-auto ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
         >
           <span aria-hidden="true">⋯</span>
         </button>

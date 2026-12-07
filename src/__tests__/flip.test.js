@@ -134,6 +134,38 @@ describe('play', () => {
     expect(moved(MAX_MOVED, 10)).toBe(MAX_MOVED)
   })
 
+  it('fades in added elements that show, whatever the motion setting', () => {
+    for (const setting of [false, true]) {
+      reduced = setting
+      const shown = box(100)
+      const hidden = box(100)
+      hidden.at = null
+      const below = box(1200)
+      const added = new Map([
+        ['shown', shown],
+        ['hidden', hidden],
+        ['below', below],
+      ])
+      play(new Map(), new Map(), origin, new Set(), added)
+      expect(slide(shown)).toEqual([[{ opacity: 0 }, { opacity: 1 }], expect.anything()])
+      expect(hidden.animate).not.toHaveBeenCalled()
+      expect(below.animate).not.toHaveBeenCalled()
+    }
+  })
+
+  it('counts added elements in sight toward the batch limit', () => {
+    const added = (count) => {
+      const elements = Array.from({ length: count }, (_, index) => [index, box(100 + index)])
+      const moved = box(100)
+      const before = measure(new Map([['moved', moved]]), origin)
+      moved.at = { top: 140, left: 0, height: 10 }
+      play(before, new Map([['moved', moved]]), origin, new Set(), new Map(elements))
+      return moved.animate.mock.calls.length
+    }
+    expect(added(MAX_MOVED - 1)).toBe(1)
+    expect(added(MAX_MOVED)).toBe(0)
+  })
+
   it('cancels a running slide and starts from where it shows', () => {
     const a = box(100)
     const first = { cancel: vi.fn() }

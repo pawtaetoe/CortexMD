@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { transferBlocks } from '../editor/blockTransfer.js'
 import { clickBelow } from '../editor/clickBelow.js'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
+import { BlockMotion } from '../editor/extensions/blockMotion.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
 import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
@@ -156,6 +157,7 @@ export function NoteEditor({
       SlashMenu,
       BlockKeys,
       HeadingFolds.configure({ folded: folds }),
+      BlockMotion,
       MathEditing,
       LinkFlash,
       PagePicker.configure({

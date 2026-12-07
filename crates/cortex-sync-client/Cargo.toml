@@ -1,0 +1,11 @@
+[package]
+name = "cortex-sync-client"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+url = "2.5.9"
+vault-core = { path = "../vault-core" }

@@ -1,0 +1,254 @@
+// `SyncTransport` over the server's `/api/v1/vaults/{vault_id}/sync` routes (docs/02 §4).
+// Its own crate, so `vault-core` and the server never build an HTTP client.
+
+use std::net::IpAddr;
+use std::time::Duration;
+
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::{StatusCode, Url};
+use serde::Deserialize;
+use vault_core::{
+    BASE_HASH_HEADER, CONTENT_SHA256_HEADER, ErrorCode, Manifest, MoveRequest, PushReply, Pushed,
+    RemoteError, RemoteFile, RevHash, SEQ_HEADER, SyncTransport, VaultPath,
+};
+
+// Long enough for a 110 MB upload on a slow link.
+const TIMEOUT: Duration = Duration::from_secs(600);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub struct HttpTransport {
+    client: Client,
+    // `<server>/api/v1/vaults/<vault_id>/sync/`.
+    base: Url,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    code: ErrorCode,
+    message: Option<String>,
+    current_hash: Option<String>,
+}
+
+impl HttpTransport {
+    // Plain HTTP only to this machine or a private network; anything else needs HTTPS.
+    pub fn new(server: &str, vault_id: &str, token: &str) -> Result<Self, RemoteError> {
+        let server = Url::parse(server).map_err(unreachable)?;
+        if server.scheme() != "https" && !(server.scheme() == "http" && is_private(&server)) {
+            return Err(RemoteError::Unreachable(
+                "the server address must use https".to_owned(),
+            ));
+        }
+        let mut base = server;
+        base.path_segments_mut()
+            .map_err(|()| {
+                RemoteError::Unreachable("the server address can't hold a path".to_owned())
+            })?
+            .pop_if_empty()
+            .extend(["api", "v1", "vaults", vault_id, "sync", ""]);
+        let client = Client::builder()
+            .timeout(TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .map_err(unreachable)?;
+        Ok(Self {
+            client,
+            base,
+            token: token.to_owned(),
+        })
+    }
+
+    fn url(&self, route: &str) -> Result<Url, RemoteError> {
+        self.base.join(route).map_err(unreachable)
+    }
+
+    fn file_url(&self, path: &VaultPath) -> Result<Url, RemoteError> {
+        let mut url = self.url("file")?;
+        url.query_pairs_mut().append_pair("path", path.as_str());
+        Ok(url)
+    }
+
+    // Sends with the device token; an error status becomes the server's code.
+    fn send(&self, request: RequestBuilder) -> Result<Response, RemoteError> {
+        let response = request
+            .bearer_auth(&self.token)
+            .send()
+            .map_err(unreachable)?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        Err(refusal(response))
+    }
+
+    // A push answer as the engine takes it, fetching a merged file's bytes.
+    fn pushed(&self, path: &VaultPath, response: Response) -> Result<Pushed, RemoteError> {
+        let reply: PushReply = response.json().map_err(unreachable)?;
+        let hash = reply.hash.as_deref().map(parse_hash).transpose()?;
+        match (reply.merged, hash) {
+            (true, Some(hash)) => {
+                let file = self.get_file(path)?;
+                if file.hash != hash {
+                    // Changed again since: the next round compares it afresh.
+                    return Err(RemoteError::Refused {
+                        code: ErrorCode::StaleRev,
+                        message: "the server's version changed again".to_owned(),
+                        current: Some(file.hash),
+                    });
+                }
+                Ok(Pushed::Merged {
+                    bytes: file.bytes,
+                    hash,
+                    seq: file.seq,
+                })
+            }
+            (_, hash) => Ok(Pushed::Accepted {
+                hash,
+                seq: reply.seq,
+            }),
+        }
+    }
+}
+
+impl SyncTransport for HttpTransport {
+    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+        let mut url = self.url("manifest")?;
+        url.query_pairs_mut()
+            .append_pair("since", &since.to_string());
+        if let Some(epoch) = epoch {
+            url.query_pairs_mut().append_pair("epoch", epoch);
+        }
+        self.send(self.client.get(url))?.json().map_err(unreachable)
+    }
+
+    fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
+        let response = self.send(self.client.get(self.file_url(path)?))?;
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+                .ok_or_else(|| RemoteError::Unreachable(format!("{name} is missing")))
+        };
+        let hash = parse_hash(&header(CONTENT_SHA256_HEADER)?)?;
+        let seq = header(SEQ_HEADER)?.parse().map_err(unreachable)?;
+        let bytes = response.bytes().map_err(unreachable)?.to_vec();
+        Ok(RemoteFile { bytes, hash, seq })
+    }
+
+    fn put_file(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+    ) -> Result<Pushed, RemoteError> {
+        let mut request = self
+            .client
+            .put(self.file_url(path)?)
+            .header(CONTENT_SHA256_HEADER, RevHash::of(bytes).as_str())
+            .body(bytes.to_vec());
+        if let Some(base) = base {
+            request = request.header(BASE_HASH_HEADER, base.as_str());
+        }
+        let response = self.send(request)?;
+        self.pushed(path, response)
+    }
+
+    fn delete_file(&self, path: &VaultPath, base: &RevHash) -> Result<Pushed, RemoteError> {
+        let request = self
+            .client
+            .delete(self.file_url(path)?)
+            .header(BASE_HASH_HEADER, base.as_str());
+        let response = self.send(request)?;
+        self.pushed(path, response)
+    }
+
+    fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError> {
+        let body = MoveRequest {
+            from: from.as_str().to_owned(),
+            to: to.as_str().to_owned(),
+        };
+        let response = self.send(self.client.post(self.url("move")?).json(&body))?;
+        self.pushed(to, response)
+    }
+}
+
+// An error answer: the server's code where it sent one.
+fn refusal(response: Response) -> RemoteError {
+    let status = response.status();
+    match response.json::<ErrorBody>() {
+        Ok(body) => RemoteError::Refused {
+            code: body.code,
+            message: body.message.unwrap_or_default(),
+            current: body.current_hash.as_deref().and_then(RevHash::parse),
+        },
+        Err(_) if status == StatusCode::UNAUTHORIZED => RemoteError::Refused {
+            code: ErrorCode::NotFound,
+            message: "this device is no longer paired".to_owned(),
+            current: None,
+        },
+        Err(_) => RemoteError::Unreachable(format!("the server answered {status}")),
+    }
+}
+
+fn parse_hash(text: &str) -> Result<RevHash, RemoteError> {
+    RevHash::parse(text).ok_or_else(|| RemoteError::Unreachable(format!("{text} isn't a SHA-256")))
+}
+
+fn unreachable(error: impl std::fmt::Display) -> RemoteError {
+    RemoteError::Unreachable(error.to_string())
+}
+
+// Loopback, private or link-local addresses, and `localhost`.
+fn is_private(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain == "localhost",
+        Some(url::Host::Ipv4(ip)) => is_private_ip(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => is_private_ip(IpAddr::V6(ip)),
+        None => false,
+    }
+}
+
+fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_http_is_only_for_this_machine_or_a_private_network() {
+        for allowed in [
+            "http://127.0.0.1:8080",
+            "http://localhost:8080/",
+            "http://192.168.1.4",
+            "http://[::1]:9000",
+            "https://notes.example.com",
+        ] {
+            assert!(HttpTransport::new(allowed, "v", "t").is_ok(), "{allowed}");
+        }
+        for refused in [
+            "http://notes.example.com",
+            "http://8.8.8.8",
+            "ftp://127.0.0.1",
+        ] {
+            assert!(HttpTransport::new(refused, "v", "t").is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn routes_sit_under_the_vault() {
+        let transport = HttpTransport::new("https://host/base/", "abc", "t").unwrap();
+        let url = transport
+            .file_url(&VaultPath::parse("a b.md").unwrap())
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://host/base/api/v1/vaults/abc/sync/file?path=a+b.md",
+        );
+    }
+}

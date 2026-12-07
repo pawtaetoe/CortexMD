@@ -1,6 +1,6 @@
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
-import { measure, play } from '../flip.js'
+import { MAX_MOVED, measure, play } from '../flip.js'
 import { BlockSelection } from './blockSelection.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).
@@ -102,40 +102,76 @@ export function moveBlocks(editor, range, step) {
 }
 
 // Runs `move`, which changes the blocks in `span` and returns its mapping, then slides
-// the blocks there that moved (docs/03 §4); with reduced motion only `moved` fade in.
-// Blocks are known by node, as a moved node is the same object after; ProseMirror has
-// drawn the change by the time `move` returns.
+// the blocks that moved (docs/03 §4); with reduced motion only `moved` fade in.
 function withMotion(view, span, moved, move) {
-  const shown = blockElements(view, span, () => true)
-  const before = measure(shown, view.dom)
+  const before = measureBlocks(view, span)
   const mapping = move()
   const now = { from: mapping.map(span.from, -1), to: mapping.map(span.to, 1) }
-  // Only the outermost block that persists moves; its inner blocks go with it.
-  play(
-    before,
-    blockElements(view, now, (node) => !shown.has(node)),
-    view.dom,
-    moved,
-  )
+  playBlocks(view, before, now, moved, true)
   return true
 }
 
-// The blocks in `span` of the shown note as a Map of node to element, looking inside a
-// block when `descend(node)`. A node found twice is left out, as it can't be told apart.
+// Where the shown blocks in `span` (inner ones too) and the first ones after it sit, before
+// a change there, for `playBlocks`.
+export function measureBlocks(view, span) {
+  const origin = scroller(view)
+  const at = measure(blockElements(view, span, () => true).found, origin)
+  return { at, origin, scroll: origin.scrollTop }
+}
+
+// Slides the blocks that moved since `before` (from `measureBlocks`), now about `span`, and
+// fades in the new ones of `placed`, the blocks the change put in place; with reduced
+// motion only `placed` fade in. Call once ProseMirror has drawn the change. Blocks are known
+// by node, as a moved node is the same object after. Unless the change `scrolled` to the
+// selection, ProseMirror kept the top of the view in place, so blocks slide from where
+// they showed on screen. A placed block shown twice (a copy-drop reuses the node) can't
+// be told from its copy, so then everything jumps.
+export function playBlocks(view, before, span, placed, scrolled) {
+  const { origin } = before
+  const shift = scrolled ? 0 : origin.scrollTop - before.scroll
+  const from = new Map([...before.at].map(([node, at]) => [node, { ...at, y: at.y + shift }]))
+  // Only the outermost block that persists or is new moves; its inner blocks go with it.
+  const { found: now, twice } = blockElements(
+    view,
+    span,
+    (node) => !from.has(node) && !placed.has(node),
+  )
+  if ([...placed].some((node) => twice.has(node))) return
+  const added = new Map([...now].filter(([node]) => placed.has(node) && !from.has(node)))
+  play(from, now, origin, placed, added)
+}
+
+// The blocks of the shown note as `found`, a Map of node to element: those in `span`, looking
+// inside one when `descend(node)`, then the first `MAX_MOVED` + 1 after it, which the change
+// may shift (more in sight jump anyway). A node found twice goes in `twice` instead, as it
+// can't be told apart.
 function blockElements(view, span, descend) {
   const found = new Map()
   const twice = new Set()
-  view.state.doc.nodesBetween(span.from, span.to, (node, pos, parent) => {
+  const { doc } = view.state
+  let after = 0
+  doc.nodesBetween(span.from, doc.content.size, (node, pos, parent) => {
+    if (after > MAX_MOVED) return false
     if (!isBlock(node, parent)) return true
+    const outside = pos >= span.to
+    if (outside) after += 1
     const element = view.nodeDOM(pos)
     if (element instanceof HTMLElement) {
       if (found.has(node)) twice.add(node)
       found.set(node, element)
     }
-    return descend(node)
+    return !outside && descend(node)
   })
   for (const node of twice) found.delete(node)
-  return found
+  return { found, twice }
+}
+
+// The element the note scrolls in, so only blocks in sight move; else the note itself.
+function scroller(view) {
+  for (let at = view.dom.parentElement; at; at = at.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at
+  }
+  return view.dom
 }
 
 // Where the blocks in `range` go one `step`, as `{ at }` before the move, or `{ at, to }`

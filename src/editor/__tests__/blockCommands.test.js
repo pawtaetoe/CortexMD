@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   blockAt,
   blockRange,
@@ -17,6 +17,7 @@ import {
 import { BlockSelection } from '../blockSelection.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
+import { fakeLayout } from './fakeLayout.js'
 
 const codec = new MarkdownCodec()
 let editor
@@ -124,34 +125,8 @@ describe('moveBlocks', () => {
 })
 
 describe('moveBlocks motion', () => {
-  const proto = HTMLElement.prototype
-  const { animate, getBoundingClientRect, getClientRects } = proto
-  let reduced
-
-  // Each element shows 10 px tall below the one before it in the page, so order is place,
-  // in a box showing all of them.
-  beforeEach(() => {
-    reduced = false
-    window.matchMedia = vi.fn(() => ({ matches: reduced }))
-    proto.animate = vi.fn(() => ({ cancel() {} }))
-    proto.getBoundingClientRect = function () {
-      const top = [...document.querySelectorAll('*')].indexOf(this) * 10
-      return { top, left: 0, height: 10 }
-    }
-    proto.getClientRects = function () {
-      return [this.getBoundingClientRect()]
-    }
-    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 10000 })
-  })
-
-  afterEach(() => {
-    proto.animate = animate
-    proto.getBoundingClientRect = getBoundingClientRect
-    proto.getClientRects = getClientRects
-    delete proto.clientHeight
-  })
-
-  const slid = () => proto.animate.mock.contexts.map((element) => element.textContent).sort()
+  const layout = fakeLayout()
+  const slid = () => layout.animated()
 
   function mount(markdown) {
     editor = new Editor({
@@ -174,7 +149,7 @@ describe('moveBlocks motion', () => {
   })
 
   it('with reduced motion fades in only the moved block', () => {
-    reduced = true
+    layout.reduced = true
     mount('A\n\nB\n\nC\n')
     moveBlocks(editor, rangeAt('B'), -1)
     expect(slid()).toEqual(['B'])

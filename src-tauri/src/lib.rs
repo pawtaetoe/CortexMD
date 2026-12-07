@@ -20,6 +20,9 @@ mod github_admin_commands;
 mod github_admin_gate;
 mod github_commands;
 mod github_settings;
+// Desktop only: Import from Notion (docs/03 §6).
+#[cfg(desktop)]
+mod notion_import;
 mod secret_store;
 mod server_commands;
 mod server_link;
@@ -114,6 +117,9 @@ pub struct AppState {
     // Held while shared text is captured, so a resume never captures a share twice.
     #[cfg(mobile)]
     sharing: tokio::sync::Mutex<()>,
+    // Held while a Notion import runs, so two never overlap.
+    #[cfg(desktop)]
+    importing: tokio::sync::Mutex<()>,
     // The GitHub Work tier's mirror of the open vault (docs/04 §3).
     github: Arc<GitHubWork>,
     // The GitHub Admin tier's token and unlock gate (docs/04 §5).
@@ -505,6 +511,8 @@ pub fn run() {
                 agents: Arc::clone(&agents),
                 #[cfg(mobile)]
                 sharing: tokio::sync::Mutex::new(()),
+                #[cfg(desktop)]
+                importing: tokio::sync::Mutex::new(()),
                 github: Arc::clone(&github),
                 github_admin: Arc::clone(&github_admin),
             });
@@ -578,6 +586,8 @@ pub fn run() {
             commands::folder_view,
             templates::new_from_template,
             templates::open_today,
+            #[cfg(desktop)]
+            notion_import::import_notion,
             #[cfg(mobile)]
             share_inbox::mobile::capture_shared,
             vault_commands::vault_info,

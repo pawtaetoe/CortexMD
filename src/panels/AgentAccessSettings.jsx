@@ -10,6 +10,7 @@ import {
 } from '../vault/vault.js'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 import { SWITCH, field, smallButton } from './settingsControls.js'
+import { SettingsSection } from './SettingsSection.jsx'
 
 const MIN_PORT = 1024
 const MAX_PORT = 65535
@@ -151,18 +152,13 @@ export function AgentAccessSettings() {
 
 function Section({ children }) {
   return (
-    <section
-      aria-labelledby="agent-access-heading"
-      className="mt-4 space-y-2 border-t border-stone-200 pt-3 dark:border-stone-700"
+    <SettingsSection
+      id="agent-access-heading"
+      title="Agent access"
+      description="Lets agents on this device, such as Claude Code, read and edit your notes."
     >
-      <h2 id="agent-access-heading" className="text-sm text-stone-600 dark:text-stone-300">
-        Agent access
-      </h2>
-      <p className="text-xs text-stone-500 dark:text-stone-400">
-        Lets agents on this device, such as Claude Code, read and edit your notes.
-      </p>
       {children}
-    </section>
+    </SettingsSection>
   )
 }
 

@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SettingsPanel } from '../SettingsPanel.jsx'
+import { SettingsView } from '../SettingsView.jsx'
 
 vi.mock('../AgentAccessSettings.jsx', () => ({ AgentAccessSettings: () => null }))
 vi.mock('../ServerSettings.jsx', () => ({ ServerSettings: () => null }))
@@ -10,18 +10,16 @@ vi.mock('../../github/GitHubSettings.jsx', () => ({ GitHubSettings: () => null }
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, onWidth, onFont, onClose
+let root, container, onWidth, onFont
 
 function mount(width = 'm') {
   act(() =>
     root.render(
-      <SettingsPanel
-        anchor={{ left: 10, top: 700, bottom: 724 }}
+      <SettingsView
         width={width}
         onWidth={onWidth}
         font={{ style: 'sans', size: 'm' }}
         onFont={onFont}
-        onClose={onClose}
       />,
     ),
   )
@@ -32,7 +30,6 @@ beforeEach(() => {
   root = createRoot(container)
   onWidth = vi.fn()
   onFont = vi.fn()
-  onClose = vi.fn()
 })
 
 afterEach(() => {
@@ -46,12 +43,17 @@ const radios = (label = 'Note width') => [
 const key = (element, name) =>
   act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })))
 
-describe('SettingsPanel', () => {
+describe('SettingsView', () => {
+  it('is a page titled Settings with the appearance choices in a named section', () => {
+    mount()
+    expect(container.querySelector('h1').textContent).toBe('Settings')
+    const section = container.querySelector('section[aria-labelledby="appearance-heading"]')
+    expect(section.querySelector('h2').textContent).toBe('Appearance')
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+  })
+
   it('shows the note width as S, M and L, with only the checked one in the tab order', () => {
     mount('m')
-    expect(container.querySelector('[role="radiogroup"]').getAttribute('aria-label')).toBe(
-      'Note width',
-    )
     expect(radios().map((radio) => radio.textContent)).toEqual(['S', 'M', 'L'])
     expect(radios().map((radio) => radio.tabIndex)).toEqual([-1, 0, -1])
     act(() => radios()[2].click())
@@ -73,11 +75,5 @@ describe('SettingsPanel', () => {
     expect(onFont).toHaveBeenCalledWith('style', 'serif')
     act(() => radios('Text size')[0].click())
     expect(onFont).toHaveBeenCalledWith('size', 's')
-  })
-
-  it('closes on Escape', () => {
-    mount()
-    key(container.querySelector('[role="dialog"]'), 'Escape')
-    expect(onClose).toHaveBeenCalled()
   })
 })

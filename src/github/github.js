@@ -20,6 +20,29 @@ export const removeGitHubToken = () => invoke('github_remove_token')
 // resolves as `githubInfo`, rejects naming one that isn't a repository.
 export const setGitHubRepos = (repos, agents) => invoke('github_set_repos', { repos, agents })
 
+// The repositories the token reaches, read from GitHub now: `{ repos: [{ name, private,
+// description }], more, problem }`, newest pushed first; `more` when there were more than were
+// read; `problem` as a status's when none could be listed.
+export const githubAvailableRepos = () => invoke('github_available_repos')
+
+// The words the repository picker shows for its `problem`; typing owner/name still works.
+export function pickerProblemText(problem) {
+  switch (problem?.kind) {
+    case undefined:
+      return null
+    case 'noToken':
+      return 'Save a token above to pick from your repositories, or type owner/name.'
+    case 'badToken':
+      return 'GitHub refused this token, so your repositories can’t be listed. Replace it above.'
+    case 'offline':
+      return 'GitHub can’t be reached, so your repositories can’t be listed. Type owner/name instead.'
+    case 'rateLimited':
+      return 'GitHub asked CortexMD to slow down. Try again in a minute, or type owner/name.'
+    default:
+      return `Couldn’t list your repositories. ${problem.message ?? ''}`.trim()
+  }
+}
+
 // `{ refreshing, lastRefreshed, problem, statusMoves }`: `lastRefreshed` unix seconds, null
 // until a refresh finishes this session; `problem` null, or `{ kind }` with kind 'noToken',
 // 'badToken', 'missingScope' (with `repo`), 'offline', 'rateLimited' or 'failed' (with

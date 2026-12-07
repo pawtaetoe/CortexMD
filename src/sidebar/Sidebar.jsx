@@ -27,7 +27,7 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `vault`: `{ name, root }` of the open vault, null until known; `onVault(button)` opens
 //   its panel, which shows while `vaultOpen`.
 // - `pinned`: listed notes pinned to the top, in pin order.
-// - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
+// - `onSettings()`: shows Settings in its tab, marked current while `settingsOpen`.
 // - `onCalendar()`: shows the calendar in the main area, marked current while `calendarOpen`.
 // - `onIssues()` (optional): shows GitHub issues likewise, current while `issuesOpen`.
 // - `readOnly`: the vault can't be changed, so New page and the Bin are off, saying why, and
@@ -204,11 +204,9 @@ export function Sidebar({
         )}
         <button
           type="button"
-          data-settings-button
-          aria-haspopup="dialog"
-          aria-expanded={Boolean(settingsOpen)}
-          onClick={(event) => onSettings(event.currentTarget)}
-          className={footerButton}
+          aria-current={settingsOpen ? 'page' : undefined}
+          onClick={onSettings}
+          className={`${footerButton} ${settingsOpen ? 'bg-stone-200/80 font-medium dark:bg-stone-800' : ''}`}
         >
           <SettingsIcon />
           Settings
@@ -310,7 +308,7 @@ function CollapseIcon() {
 }
 
 // A gear, drawn in the text colour.
-function SettingsIcon() {
+export function SettingsIcon() {
   return (
     <svg
       aria-hidden="true"

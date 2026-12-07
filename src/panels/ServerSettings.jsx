@@ -10,6 +10,7 @@ import {
 } from '../vault/vault.js'
 import { lastSyncedText, syncView } from '../vault/syncStatus.js'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
+import { SettingsSection } from './SettingsSection.jsx'
 import { SWITCH, field, smallButton } from './settingsControls.js'
 
 // Settings → Server (docs/03 §4): the switch, the server's address, pairing this device with
@@ -206,18 +207,13 @@ export function ServerSettings({ onChange }) {
 
 function Section({ children }) {
   return (
-    <section
-      aria-labelledby="server-heading"
-      className="mt-4 space-y-2 border-t border-stone-200 pt-3 dark:border-stone-700"
+    <SettingsSection
+      id="server-heading"
+      title="Server"
+      description="Keeps a Server side beside your Local pages, shared through your own CortexMD server."
     >
-      <h2 id="server-heading" className="text-sm text-stone-600 dark:text-stone-300">
-        Server
-      </h2>
-      <p className="text-xs text-stone-500 dark:text-stone-400">
-        Keeps a Server side beside your Local pages, shared through your own CortexMD server.
-      </p>
       {children}
-    </section>
+    </SettingsSection>
   )
 }
 

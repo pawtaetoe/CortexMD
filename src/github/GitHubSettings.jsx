@@ -2,7 +2,10 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import { errorMessage } from '../vault/vault.js'
 import { field, smallButton } from '../panels/settingsControls.js'
 import { isMobile } from '../ui/compact.js'
+import { SettingsSection } from '../panels/SettingsSection.jsx'
+import { RepoPicker } from './RepoPicker.jsx'
 import {
+  githubAvailableRepos,
   githubInfo,
   problemText,
   refreshGitHub,
@@ -25,8 +28,16 @@ export function GitHubSettings() {
   const [busy, setBusy] = useState(false)
   // `{ kind: 'done' | 'error', text }` after an action.
   const [note, setNote] = useState(null)
+  // The repositories the pickers offer, read from GitHub when one is first focused.
+  const [choices, setChoices] = useState(NO_CHOICES)
 
   const load = useCallback(async () => setLoaded(await fetchInfo()), [])
+  // Asks GitHub again only when nothing was read yet, or reading failed.
+  const loadChoices = () => {
+    if (choices.status === 'pending' || (choices.status === 'ready' && !choices.problem)) return
+    setChoices({ ...NO_CHOICES, status: 'pending' })
+    fetchChoices().then(setChoices)
+  }
   useEffect(() => {
     let current = true
     fetchInfo().then((found) => current && setLoaded(found))
@@ -82,9 +93,16 @@ export function GitHubSettings() {
     const saved = await run(() => setGitHubToken(token), 'Saved the token. Refreshing…')
     // The typed token leaves the page either way once it was sent.
     setToken('')
-    if (saved) setReplacing(false)
+    if (saved) {
+      setReplacing(false)
+      setChoices(NO_CHOICES)
+    }
   }
-  const removeToken = () => run(removeGitHubToken, 'Removed the token from this device.')
+  const removeToken = async () => {
+    if (await run(removeGitHubToken, 'Removed the token from this device.')) {
+      setChoices(NO_CHOICES)
+    }
+  }
   const saveRepos = (repos, agents) => run(() => setGitHubRepos(repos, agents))
   const refresh = () =>
     run(async () => {
@@ -155,7 +173,9 @@ export function GitHubSettings() {
       <RepoList
         label="Repositories to bring in"
         repos={info.repos}
+        choices={choices}
         busy={busy}
+        onLoad={loadChoices}
         onChange={(repos) => saveRepos(repos, false)}
       />
       {/* Phones have no agent endpoint (docs/02 §6). */}
@@ -163,7 +183,9 @@ export function GitHubSettings() {
         <RepoList
           label="Agents may change issues in"
           repos={info.agentRepos}
+          choices={choices}
           busy={busy}
+          onLoad={loadChoices}
           onChange={(repos) => saveRepos(repos, true)}
         />
       )}
@@ -196,16 +218,9 @@ export function GitHubSettings() {
   )
 }
 
-// Repositories as removable pills, with a field to add one as `owner/name`.
-function RepoList({ label, repos, busy, onChange }) {
-  const [typed, setTyped] = useState('')
+// Repositories as removable pills, with a picker to add one (RepoPicker).
+function RepoList({ label, repos, choices, busy, onLoad, onChange }) {
   const id = useId()
-  const add = async (event) => {
-    event.preventDefault()
-    const repo = typed.trim()
-    if (!repo) return
-    if (await onChange([...repos, repo])) setTyped('')
-  }
   return (
     <div className="space-y-1">
       <p id={id} className="text-xs text-stone-600 dark:text-stone-300">
@@ -232,41 +247,42 @@ function RepoList({ label, repos, busy, onChange }) {
           ))}
         </ul>
       )}
-      <form onSubmit={add} className="flex items-end gap-2">
-        <input
-          type="text"
-          aria-labelledby={id}
-          spellCheck={false}
-          autoCapitalize="off"
-          value={typed}
-          placeholder="owner/name"
-          onChange={(event) => setTyped(event.target.value)}
-          className={field}
-        />
-        <button type="submit" disabled={busy || !typed.trim()} className={smallButton}>
-          Add
-        </button>
-      </form>
+      <RepoPicker
+        label={`Add to ${label.toLowerCase()}`}
+        chosen={repos}
+        choices={choices}
+        busy={busy}
+        onLoad={onLoad}
+        onAdd={(repo) => onChange([...repos, repo])}
+      />
     </div>
   )
 }
 
 function Section({ children }) {
   return (
-    <section
-      aria-labelledby="github-heading"
-      className="mt-4 space-y-2 border-t border-stone-200 pt-3 dark:border-stone-700"
+    <SettingsSection
+      id="github-heading"
+      title="GitHub"
+      description="Brings issues into CortexMD and keeps a copy on this device, so they work offline."
     >
-      <h2 id="github-heading" className="text-sm text-stone-600 dark:text-stone-300">
-        GitHub
-      </h2>
-      <p className="text-xs text-stone-500 dark:text-stone-400">
-        Brings issues into CortexMD and keeps a copy on this device, so they work offline.
-      </p>
       {children}
-    </section>
+    </SettingsSection>
   )
 }
+
+const NO_CHOICES = { status: 'idle', repos: [], more: false, problem: null }
+
+// The pickers' repositories as state; never rejects.
+const fetchChoices = () =>
+  githubAvailableRepos().then(
+    (found) => ({ status: 'ready', ...found }),
+    (error) => ({
+      ...NO_CHOICES,
+      status: 'ready',
+      problem: { kind: 'failed', message: errorMessage(error) },
+    }),
+  )
 
 // The settings as section state; never rejects.
 const fetchInfo = () =>

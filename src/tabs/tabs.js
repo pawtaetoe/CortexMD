@@ -2,14 +2,15 @@ import { movedPath } from '../pages/pageMoves.js'
 import { readStored, writeStored } from '../vault/deviceStore.js'
 
 // Browser-style tabs on desktop (docs/03 §4 item 10). Each tab holds a note (`kind` 'note'
-// with its `path`), the Calendar ('calendar'), GitHub issues ('issues') or nothing yet
-// ('new'). The state is
+// with its `path`), the Calendar ('calendar'), GitHub issues ('issues'), Settings
+// ('settings') or nothing yet ('new'). The state is
 // `{ tabs: [{ id, kind, path, opener }], active: id, closed: [{ kind, path, index }] }`,
 // `closed` newest first; each function returns a new state, leaving the one given as is.
 
 export const NEW_TAB = { kind: 'new', path: null }
 export const CALENDAR_TAB = { kind: 'calendar', path: null }
 export const ISSUES_TAB = { kind: 'issues', path: null }
+export const SETTINGS_TAB = { kind: 'settings', path: null }
 export const noteTab = (path) => ({ kind: 'note', path })
 
 // Closed tabs kept for reopening, in memory only.
@@ -52,6 +53,12 @@ export function openTab(state, target, activate) {
   }
   const tabs = [...state.tabs.slice(0, at), tab, ...state.tabs.slice(at)]
   return { ...state, tabs, active: activate ? tab.id : state.active }
+}
+
+// The first tab of `target`'s kind made active, or `target` in a new active tab when none is.
+export function focusOrOpen(state, target) {
+  const held = state.tabs.find((tab) => tab.kind === target.kind)
+  return held ? activateTab(state, held.id) : openTab(state, target, true)
 }
 
 export function activateTab(state, id) {
@@ -134,7 +141,7 @@ export function closeTabsOf(state, gone) {
 // Kept per vault on the device, like pins: the tabs and which is active, never the closed.
 const keyFor = (root) => `cortexmd.tabs:${root}`
 
-const KINDS = new Set(['note', 'calendar', 'issues', 'new'])
+const KINDS = new Set(['note', 'calendar', 'issues', 'settings', 'new'])
 const valid = (tab) =>
   tab && KINDS.has(tab.kind) && (tab.kind === 'note' ? typeof tab.path === 'string' : true)
 

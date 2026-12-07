@@ -75,13 +75,16 @@ describe('Sidebar page menus and Bin', () => {
     expect(onBin).toHaveBeenCalledWith(bin)
   })
 
-  it('opens Settings from its button below the Bin', () => {
+  it('shows Settings from its button below the Bin, marked current while it shows', () => {
     const onSettings = vi.fn()
     render({ onSettings })
     const settings = button('Settings')
     expect(button('Bin').compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     act(() => settings.click())
-    expect(onSettings).toHaveBeenCalledWith(settings)
+    expect(onSettings).toHaveBeenCalledOnce()
+    expect(settings.hasAttribute('aria-current')).toBe(false)
+    render({ onSettings, settingsOpen: true })
+    expect(button('Settings').getAttribute('aria-current')).toBe('page')
   })
 
   it('shows the calendar from its entry, marked current while it shows', () => {

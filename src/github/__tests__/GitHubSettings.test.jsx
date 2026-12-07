@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  githubAvailableRepos,
   githubInfo,
   githubStatus,
   refreshGitHub,
@@ -14,6 +15,7 @@ import { GitHubSettings } from '../GitHubSettings.jsx'
 
 vi.mock('../github.js', async (actual) => ({
   ...(await actual()),
+  githubAvailableRepos: vi.fn(),
   githubInfo: vi.fn(),
   githubStatus: vi.fn(),
   refreshGitHub: vi.fn(),
@@ -25,6 +27,8 @@ vi.mock('../github.js', async (actual) => ({
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+// jsdom doesn't lay out, so there's nothing to scroll.
+Element.prototype.scrollIntoView = () => {}
 
 const TOKEN = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
 const NONE = { token: 'none', repos: [], agentRepos: [] }
@@ -64,6 +68,25 @@ const click = (element) =>
     element.click()
   })
 const note = () => container.querySelector('[aria-live]').textContent
+// The first picker: repositories to bring in.
+const picker = () => container.querySelector('[role="combobox"]')
+const options = () => [...container.querySelectorAll('[role="option"]')]
+const optionTexts = () => options().map((option) => option.textContent)
+const listNotice = () => container.querySelector('[role="listbox"] + [role="status"]').textContent
+const focus = (element) =>
+  act(async () => {
+    element.focus()
+  })
+const key = (element, name) =>
+  act(async () => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }))
+  })
+// What the token reaches; `o/r` is already brought in.
+const REACHED = [
+  { name: 'o/r', private: false, description: null },
+  { name: 'o/app', private: true, description: 'The desktop app' },
+  { name: 'team/site', private: false, description: null },
+]
 
 describe('GitHubSettings', () => {
   it('saves a typed token masked, then never shows it again', async () => {
@@ -104,17 +127,77 @@ describe('GitHubSettings', () => {
     expect(tokenField()).not.toBeNull()
   })
 
-  it('adds and removes repositories to bring in', async () => {
+  it('lists the token’s repositories on focus, leaving out those added, and adds one clicked', async () => {
+    githubAvailableRepos.mockResolvedValue({ repos: REACHED, more: false, problem: null })
     await mount(SAVED)
-    const [repoField] = container.querySelectorAll('input[placeholder="owner/name"]')
-    type(repoField, ' o/other ')
-    setGitHubRepos.mockResolvedValue({ ...SAVED, repos: ['o/r', 'o/other'] })
-    await click(container.querySelectorAll('button[type="submit"]')[0])
-    expect(setGitHubRepos).toHaveBeenCalledWith(['o/r', 'o/other'], false)
-    expect(repoField.value).toBe('')
+    await focus(picker())
+    expect(githubAvailableRepos).toHaveBeenCalledOnce()
+    expect(picker().getAttribute('aria-expanded')).toBe('true')
+    expect(optionTexts()).toEqual(['o/appPrivateThe desktop app', 'team/site'])
+    setGitHubRepos.mockResolvedValue({ ...SAVED, repos: ['o/r', 'team/site'] })
+    await click(options()[1])
+    expect(setGitHubRepos).toHaveBeenCalledWith(['o/r', 'team/site'], false)
+    // Focusing again reads nothing new from GitHub.
+    await focus(picker())
+    expect(githubAvailableRepos).toHaveBeenCalledOnce()
+  })
+
+  it('narrows by name or description as typed, and picks with the arrows and Enter', async () => {
+    githubAvailableRepos.mockResolvedValue({ repos: REACHED, more: false, problem: null })
+    await mount(SAVED)
+    await focus(picker())
+    type(picker(), 'desktop')
+    expect(optionTexts()).toEqual(['o/appPrivateThe desktop app'])
+    type(picker(), 'S')
+    expect(optionTexts()).toEqual(['o/appPrivateThe desktop app', 'team/site'])
+    await key(picker(), 'ArrowDown')
+    expect(picker().getAttribute('aria-activedescendant')).toBe(options()[1].id)
     setGitHubRepos.mockResolvedValue(SAVED)
-    await click(container.querySelector('[aria-label="Remove o/other"]'))
-    expect(setGitHubRepos).toHaveBeenLastCalledWith(['o/r'], false)
+    await key(picker(), 'Enter')
+    expect(setGitHubRepos).toHaveBeenCalledWith(['o/r', 'team/site'], false)
+    expect(picker().value).toBe('')
+  })
+
+  it('offers a typed owner/name it doesn’t list, and none when nothing matches', async () => {
+    githubAvailableRepos.mockResolvedValue({ repos: REACHED, more: false, problem: null })
+    await mount(SAVED)
+    await focus(picker())
+    type(picker(), 'zzz')
+    expect(options()).toEqual([])
+    expect(listNotice()).toBe('No repositories match. Type owner/name to add one.')
+    type(picker(), 'other/lib')
+    expect(optionTexts()).toEqual(['Add other/libNot in your list; GitHub checks it on refresh'])
+    setGitHubRepos.mockResolvedValue(SAVED)
+    await key(picker(), 'Enter')
+    expect(setGitHubRepos).toHaveBeenCalledWith(['o/r', 'other/lib'], false)
+  })
+
+  it('says why none are listed without a token, and asks again once one is saved', async () => {
+    githubAvailableRepos.mockResolvedValue({ repos: [], more: false, problem: { kind: 'noToken' } })
+    await mount(NONE)
+    await focus(picker())
+    expect(listNotice()).toBe(
+      'Save a token above to pick from your repositories, or type owner/name.',
+    )
+    act(() => picker().blur())
+    type(tokenField(), TOKEN)
+    setGitHubToken.mockResolvedValue({ ...NONE, token: 'saved' })
+    await click(button('Save'))
+    githubAvailableRepos.mockResolvedValue({ repos: REACHED, more: true, problem: null })
+    await focus(picker())
+    expect(githubAvailableRepos).toHaveBeenCalledTimes(2)
+    expect(listNotice()).toBe('Showing the 500 you pushed to last. Type owner/name for others.')
+  })
+
+  it('closes the list on Escape and removes a repository from its pill', async () => {
+    githubAvailableRepos.mockResolvedValue({ repos: REACHED, more: false, problem: null })
+    await mount(SAVED)
+    await focus(picker())
+    await key(picker(), 'Escape')
+    expect(picker().getAttribute('aria-expanded')).toBe('false')
+    setGitHubRepos.mockResolvedValue({ ...SAVED, repos: [] })
+    await click(container.querySelector('[aria-label="Remove o/r"]'))
+    expect(setGitHubRepos).toHaveBeenLastCalledWith([], false)
   })
 
   it('refreshes now and words a missing scope plainly', async () => {

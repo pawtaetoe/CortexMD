@@ -3,10 +3,12 @@ import {
   CALENDAR_TAB,
   CLOSED_KEPT,
   NEW_TAB,
+  SETTINGS_TAB,
   activateTab,
   activeTab,
   closeTab,
   closeTabsOf,
+  focusOrOpen,
   loadTabs,
   moveTab,
   noteTab,
@@ -78,6 +80,17 @@ describe('opening', () => {
   it('puts a New tab last', () => {
     const state = openTab(tabsOf(['a.md', 'b.md'], 0), NEW_TAB, true)
     expect(shape(state)).toEqual(['a.md', 'b.md', '*new'])
+  })
+
+  it('opens Settings in a new tab after the active one when none holds it', () => {
+    const state = focusOrOpen(tabsOf(['a.md', 'b.md'], 0), SETTINGS_TAB)
+    expect(shape(state)).toEqual(['a.md', '*settings', 'b.md'])
+  })
+
+  it('switches to the tab already holding Settings, opening no other', () => {
+    let state = focusOrOpen(tabsOf(['a.md', 'b.md'], 0), SETTINGS_TAB)
+    state = activateTab(state, state.tabs[2].id)
+    expect(shape(focusOrOpen(state, SETTINGS_TAB))).toEqual(['a.md', '*settings', 'b.md'])
   })
 })
 
@@ -211,9 +224,10 @@ describe('kept on the device', () => {
     const storage = new MemoryStorage()
     let state = tabsOf(['a.md', 'calendar', 'new', 'server:b.md'], 3)
     state = closeTab(state, state.tabs[0].id)
+    state = openTab(state, SETTINGS_TAB, false)
     saveTabs(ROOT, state, storage)
     const restored = loadTabs(ROOT, storage)
-    expect(shape(restored)).toEqual(['calendar', 'new', '*server:b.md'])
+    expect(shape(restored)).toEqual(['calendar', 'new', '*server:b.md', 'settings'])
     expect(restored.closed).toEqual([])
     expect(shape(loadTabs('/other', storage))).toEqual(['*new'])
   })

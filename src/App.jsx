@@ -10,7 +10,7 @@ import { NoteEditor } from './editor/components/NoteEditor.jsx'
 import { NotePicker } from './editor/components/NotePicker.jsx'
 import { PageMenu } from './sidebar/PageMenu.jsx'
 import { RenamedNotice, hasRenames, renamedSummary, renamesOf } from './panels/RenamedNotice.jsx'
-import { SettingsPanel } from './panels/SettingsPanel.jsx'
+import { SettingsView } from './panels/SettingsView.jsx'
 import { Sidebar } from './sidebar/Sidebar.jsx'
 import { VaultPanel } from './vault/VaultPanel.jsx'
 import { isLinkJump } from './editor/extensions/linkJump.js'
@@ -45,10 +45,12 @@ import {
   CALENDAR_TAB,
   ISSUES_TAB,
   NEW_TAB,
+  SETTINGS_TAB,
   activateTab,
   activeTab,
   closeTab,
   closeTabsOf,
+  focusOrOpen,
   moveTab,
   noteTab,
   numberedTab,
@@ -203,6 +205,8 @@ export function App({ vault, initial, onSwitched }) {
   const calendarOpen = shownTab.kind === 'calendar'
   // GitHub issues likewise, and the one whose detail shows over any view (`owner/repo#12`).
   const issuesOpen = shownTab.kind === 'issues'
+  // Settings likewise, in a tab of its own.
+  const settingsOpen = shownTab.kind === 'settings'
   const [shownIssue, setShownIssue] = useState(null)
   const githubVersion = useMirrorVersion()
   const [githubStatus, setGithubStatus] = useGitHubStatus()
@@ -665,6 +669,12 @@ export function App({ vault, initial, onSwitched }) {
   const showCalendar = () => showTabs((state) => showInActive(state, CALENDAR_TAB))
   // Shows GitHub issues the same way.
   const showIssues = () => showTabs((state) => showInActive(state, ISSUES_TAB))
+  // Settings beside the open page: its tab if one is open, else a new one; a phone's one tab
+  // shows it in place.
+  const showSettings = () =>
+    showTabs((state) =>
+      tabsOn ? focusOrOpen(state, SETTINGS_TAB) : showInActive(state, SETTINGS_TAB),
+    )
 
   // Opens the inbox page a capture went to, so what was saved shows; no cursor, so a
   // phone's keyboard stays down.
@@ -758,12 +768,6 @@ export function App({ vault, initial, onSwitched }) {
     setNoteWidth(width)
     saveNoteWidth(width)
   }, [])
-  // Settings, opened from the sidebar: `{ anchor, opener }` while open.
-  const [settingsView, setSettingsView] = useState(null)
-  const closeSettings = useCallback(() => {
-    settingsView?.opener.focus()
-    setSettingsView(null)
-  }, [settingsView])
   // The open page's optional properties, for its ⋯ menu (see NoteEditor `pageRef`).
   const pageRef = useRef(null)
   // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener, missing, page }`
@@ -842,7 +846,6 @@ export function App({ vault, initial, onSwitched }) {
     setPaletteOpen(false)
     setPageMenu(null)
     setBinView(null)
-    setSettingsView(null)
     setMoving(null)
     const flushOpen = async () => {
       const saver = saverRef.current?.saver
@@ -1134,7 +1137,8 @@ export function App({ vault, initial, onSwitched }) {
   // Views fade in as they mount, unless a tab switch showed them at once.
   const enter = instantView ? '' : 'view-enter'
   // On a phone, the page list shows in place of the main area.
-  const pagesOnly = compact && (pagesShown || (!open && !calendarOpen && !issuesOpen))
+  const pagesOnly =
+    compact && (pagesShown || (!open && !calendarOpen && !issuesOpen && !settingsOpen))
   const sidebar = (
     <Sidebar
       vault={vault}
@@ -1146,11 +1150,8 @@ export function App({ vault, initial, onSwitched }) {
       vaultOpen={Boolean(vaultView)}
       onVault={(opener) => showVaultPanel(opener)}
       pinned={pinnedItems}
-      settingsOpen={Boolean(settingsView)}
-      onSettings={(opener) => {
-        const { left, top, bottom } = opener.getBoundingClientRect()
-        setSettingsView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
-      }}
+      settingsOpen={settingsOpen}
+      onSettings={showSettings}
       notes={notes}
       activePath={open?.path ?? null}
       onOpen={openNote}
@@ -1351,13 +1352,23 @@ export function App({ vault, initial, onSwitched }) {
                     status={githubStatus}
                     onStatus={setGithubStatus}
                     onOpenIssue={setShownIssue}
-                    onSettings={() => {
-                      const button = document.querySelector('[data-settings-button]')
-                      if (!button) return
-                      const { left, top, bottom } = button.getBoundingClientRect()
-                      setSettingsView({ opener: button, anchor: { left, top, bottom } })
-                    }}
+                    onSettings={showSettings}
                     onNews={setNews}
+                  />
+                </div>
+              ) : settingsOpen ? (
+                <div key={shownTab.id} className={enter}>
+                  <SettingsView
+                    width={noteWidth}
+                    onWidth={chooseWidth}
+                    font={fonts.defaults}
+                    onFont={fonts.chooseDefault}
+                    onServerChange={(info) => {
+                      setServerActive(Boolean(info.active))
+                      // The Server side's pages close with it, their tabs too.
+                      if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
+                      loadNotes()
+                    }}
                   />
                 </div>
               ) : open && folderShown ? (
@@ -1523,23 +1534,6 @@ export function App({ vault, initial, onSwitched }) {
             reviewable={pageMenu.path === openedPath && !folderShown}
             onRun={runPageAction}
             onClose={closePageMenu}
-          />
-        )}
-        {settingsView && (
-          <SettingsPanel
-            anchor={settingsView.anchor}
-            opener={settingsView.opener}
-            width={noteWidth}
-            onWidth={chooseWidth}
-            font={fonts.defaults}
-            onFont={fonts.chooseDefault}
-            onServerChange={(info) => {
-              setServerActive(Boolean(info.active))
-              // The Server side's pages close with it, their tabs too.
-              if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
-              loadNotes()
-            }}
-            onClose={closeSettings}
           />
         )}
         {binView && (

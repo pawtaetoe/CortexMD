@@ -6,29 +6,35 @@ use std::path::{Path, PathBuf};
 use serde_norway::{Mapping, Value};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::actor::{Actor, ActorKind};
-use crate::atomic_fs::check_folder_writable;
-use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
-use crate::attachment_index::AttachmentIndexer;
-use crate::calendar::set_task_done;
-use crate::diff::{DiffLine, line_diff};
-use crate::envelope::{Envelope, edit_frontmatter};
+use crate::attachments::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
+use crate::attachments::text_extractor::TextExtractor;
 use crate::error::{Result, VaultError};
-use crate::folder::{CORTEX_DIR, INDEX_FILE};
-use crate::format::is_newer;
-use crate::hash::RevHash;
-use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchHit};
-use crate::indexer::{Indexer, note_files};
-use crate::journal::Move;
-use crate::links::{code_free_lines, link_snippet, rewrite_links};
-use crate::merge::{Merge, merge};
-use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
-use crate::policy::AgentOp;
-use crate::portable::{self, Pass, Renames, SlugRename};
-use crate::schema::check_frontmatter;
-use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
-use crate::text_extractor::TextExtractor;
-use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_file};
+use crate::index::attachment_index::AttachmentIndexer;
+use crate::index::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
+use crate::index::indexer::{Indexer, note_files};
+use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
+use crate::notes::actor::{Actor, ActorKind};
+use crate::notes::calendar::set_task_done;
+use crate::notes::diff::{DiffLine, line_diff};
+use crate::notes::envelope::{Envelope, edit_frontmatter};
+use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
+use crate::notes::format::is_newer;
+use crate::notes::merge::{Merge, merge};
+use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
+use crate::notes::policy::{AgentOp, WritePolicy, authorize};
+use crate::notes::portable::{self, Pass, Renames, SlugRename};
+use crate::notes::schema::check_frontmatter;
+use crate::store::atomic_fs::check_folder_writable;
+use crate::store::hash::RevHash;
+use crate::store::journal::Move;
+use crate::store::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
+use crate::store::writer::{
+    Change, CommitListener, Locked, VaultWriter, is_free, normalize_text, read_file,
+};
+
+mod agent;
+
+pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -165,6 +171,18 @@ impl Vault {
         })
     }
 
+    // Runs `work`, returning with its result the paths its commits wrote, moved or deleted,
+    // sorted, so a caller acting for someone else can tell the window what changed.
+    // A read-only vault commits nothing, so reports nothing.
+    pub fn tracking_commits<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> (T, Vec<String>) {
+        if let Some(writer) = &mut self.writer {
+            writer.track();
+        }
+        let result = work(self);
+        let committed = self.writer.as_mut().map(VaultWriter::take_tracked);
+        (result, committed.unwrap_or_default())
+    }
+
     // Gives pages and folders whose names break the portable rules (made by other apps)
     // portable ones, sub-pages moving along, and points links at the new names
     // (docs/03 §2). Run once after opening: it renames only if the opening scan saw such a
@@ -243,6 +261,20 @@ impl Vault {
         self.writer.is_none()
     }
 
+    // `listener` hears every later commit (see `CommitListener`); a read-only vault has none.
+    pub fn set_commit_listener(&mut self, listener: CommitListener) {
+        if let Some(writer) = &mut self.writer {
+            writer.set_commit_listener(listener);
+        }
+    }
+
+    // Runs `work` on the vault folder holding the write lock; see `VaultWriter::hold_lock`.
+    pub fn with_write_lock<T>(&mut self, work: impl FnOnce(&Path) -> T) -> Result<T> {
+        let Self { root, writer, .. } = self;
+        let writer = writer.as_mut().ok_or(VaultError::ReadOnly)?;
+        writer.hold_lock(|| work(root))
+    }
+
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
         read_file(&self.root, path)
     }
@@ -297,6 +329,16 @@ impl Vault {
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         self.indexer.search(query, limit)
+    }
+
+    // As `search`, keeping only hits whose frontmatter matches `filter`.
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.indexer.search_filtered(query, filter, limit)
     }
 
     pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
@@ -358,13 +400,7 @@ impl Vault {
         done: bool,
         actor: &Actor,
     ) -> Result<RevHash> {
-        let (text, rev) = self.read_text(path)?;
-        if rev != *expected {
-            return Err(VaultError::StaleRev {
-                path: path.as_str().to_owned(),
-                current: rev,
-            });
-        }
+        let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
         let ticked = set_task_done(&text, line, done).ok_or_else(|| {
             VaultError::NotFound(format!("a task on line {line} of {}", path.as_str()))
         })?;
@@ -1291,6 +1327,27 @@ impl Vault {
         read_text(&self.root, path)
     }
 
+    // The note's text once `actor` may make `op` to it and it is still as read at
+    // `expected`, checked in the writer's order: POLICY_DENIED before STALE_REV (docs/01 §2).
+    // The writer checks both again under its lock.
+    fn read_for_edit(
+        &self,
+        path: &VaultPath,
+        op: AgentOp,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<String> {
+        let (text, rev) = self.read_text(path)?;
+        authorize(actor, op, path, WritePolicy::of_note(path, &text))?;
+        if rev != *expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        Ok(text)
+    }
+
     // Every note's path to its shown title.
     fn titles(&self) -> Result<HashMap<String, String>> {
         Ok(self
@@ -1905,7 +1962,7 @@ fn slugify(title: &str) -> String {
     }
 }
 
-fn single_line(text: &str) -> String {
+pub(crate) fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1956,20 +2013,25 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
     for (key, value) in &draft.properties {
         frontmatter.insert(key.clone(), value.clone());
     }
-    let yaml = serde_norway::to_string(&frontmatter).map_err(io::Error::other)?;
+    // Written as a property edit would write them, so times are quoted (docs/01 §7).
+    let edits: Vec<(&str, Option<Value>)> = frontmatter
+        .iter()
+        .filter_map(|(key, value)| Some((key.as_str()?, Some(value.clone()))))
+        .collect();
+    let block = edit_frontmatter("", &edits)?;
     let body = draft.body.trim_end_matches('\n');
     Ok(match body {
-        "" => format!("---\n{yaml}---\n"),
-        body => format!("---\n{yaml}---\n{body}\n"),
+        "" => block,
+        body => format!("{block}{body}\n"),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachment_text::tests::pdf_with_pages;
-    use crate::diff::DiffKind;
-    use crate::portable::{Kept, KeptReason, Renamed};
+    use crate::attachments::attachment_text::tests::pdf_with_pages;
+    use crate::notes::diff::DiffKind;
+    use crate::notes::portable::{Kept, KeptReason, Renamed};
 
     fn open(root: &Path) -> Vault {
         Vault::open_with(root, TextExtractor::InProcess, &index_cache(root)).unwrap()
@@ -2057,6 +2119,21 @@ mod tests {
         let batch = vault.bin_entries().unwrap()[0].batch;
         vault.restore_binned(batch, &human()).unwrap();
         assert!(text(&vault, "gone.md").ends_with("Gone\n"));
+    }
+
+    #[test]
+    fn tracking_commits_lists_only_the_paths_its_work_wrote() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "a.md", "A\n", "hybrid");
+        let (moved, committed) = vault.tracking_commits(|vault| {
+            put(vault, "c.md", "C\n", "hybrid");
+            vault.move_note(&note("a.md"), &note("b.md"), &rev, &agent())
+        });
+        assert_eq!(moved.unwrap().len(), 1);
+        assert_eq!(committed, ["a.md", "b.md", "c.md"]);
+        put(&mut vault, "d.md", "D\n", "hybrid");
+        let ((), committed) = vault.tracking_commits(|_| ());
+        assert!(committed.is_empty());
     }
 
     // Every file under `dir`, with its bytes, by path.

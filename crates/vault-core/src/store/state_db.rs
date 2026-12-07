@@ -1,0 +1,784 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use crate::error::Result;
+use crate::notes::actor::{Actor, ActorKind};
+use crate::notes::path::VaultPath;
+use crate::notes::portable::SlugRename;
+use crate::store::hash::RevHash;
+
+// Forward-only; index = target user_version - 1. Never edit a shipped entry.
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE history (
+        id INTEGER PRIMARY KEY,
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        replaced_at INTEGER NOT NULL,
+        user TEXT NOT NULL,
+        actor TEXT NOT NULL
+    );
+    CREATE INDEX history_by_path ON history (path, replaced_at DESC);
+    CREATE INDEX history_by_hash ON history (hash);",
+    "CREATE TABLE journal (op_id INTEGER PRIMARY KEY, steps TEXT NOT NULL);",
+    // `restore`: 1 when the replacing write restored a past version.
+    // `replaced_by`: hash the replacing write produced; NULL for deletes and older rows.
+    "ALTER TABLE history ADD COLUMN restore INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE history ADD COLUMN replaced_by TEXT;",
+    // Pages moved to the Bin: one batch per page with its sub-pages, `top` marking the page
+    // itself. Their bytes are the history blobs of `hash`.
+    "CREATE TABLE bin (
+        id INTEGER PRIMARY KEY,
+        batch INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        title TEXT NOT NULL,
+        top INTEGER NOT NULL,
+        binned_at INTEGER NOT NULL
+    );
+    CREATE INDEX bin_by_batch ON bin (batch);",
+    // Bin batch ids, never reused even after a batch leaves.
+    "CREATE TABLE bin_batches (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+    // The newest version of each note the writer knows, its blob kept in history, so an
+    // edit made by another app can still be undone. Exact paths; notes only.
+    "CREATE TABLE note_heads (path TEXT PRIMARY KEY, hash TEXT NOT NULL) WITHOUT ROWID;
+    CREATE INDEX note_heads_by_hash ON note_heads (hash);",
+    // Startup renames whose links may still use the old name (docs/03 §2), recorded at the
+    // rename's commit point. `op`: its journal op until that finishes. `listed`: once the
+    // notes linking to it are in `link_referrers`, each with the version then read.
+    "CREATE TABLE link_renames (
+        id INTEGER PRIMARY KEY,
+        from_slug TEXT NOT NULL,
+        to_slug TEXT NOT NULL,
+        exact INTEGER NOT NULL CHECK (exact IN (0, 1)),
+        op INTEGER,
+        listed INTEGER NOT NULL DEFAULT 0 CHECK (listed IN (0, 1))
+    );
+    CREATE TABLE link_referrers (
+        rename INTEGER NOT NULL REFERENCES link_renames (id),
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        PRIMARY KEY (rename, path)
+    ) WITHOUT ROWID;
+    CREATE INDEX link_referrers_by_path ON link_referrers (path);",
+];
+
+// A page in a Bin batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binned {
+    pub path: VaultPath,
+    pub hash: RevHash,
+    pub title: String,
+    // The page that was binned, rather than one of its sub-pages.
+    pub top: bool,
+}
+
+// What a commit does to the Bin, in its own transaction.
+#[derive(Clone, Debug, Default)]
+pub enum BinChange {
+    #[default]
+    None,
+    // A new batch of the pages being deleted.
+    Add(Vec<Binned>),
+    // A batch restored or removed.
+    Remove(i64),
+}
+
+// One Bin batch, by its top page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinEntry {
+    pub batch: i64,
+    pub pages: Vec<Binned>,
+    pub binned_at: i64,
+}
+
+// A replaced version to record in history.
+pub struct Archived {
+    pub path: VaultPath,
+    pub hash: RevHash,
+    // What replaced it; `None` for a delete.
+    pub replaced_by: Option<RevHash>,
+    // `Some(at)`: another app replaced it, at `at`, rather than the op's actor.
+    pub outside: Option<i64>,
+}
+
+// A note's head after an op: its new hash, or `None` once it is gone.
+pub type Head = (VaultPath, Option<RevHash>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub hash: RevHash,
+    pub replaced_at: i64,
+    pub user: String,
+    pub actor: ActorKind,
+    // The write that replaced this version restored a past one.
+    pub restore: bool,
+    // What that write produced; `None` for a delete or a row from before this was kept.
+    pub replaced_by: Option<RevHash>,
+}
+
+// What an op's commit point records beside its journal steps.
+pub struct OpRecord<'a> {
+    pub archived: &'a [Archived],
+    pub heads: &'a [Head],
+    pub bin: &'a BinChange,
+    // A startup rename, whose links are pending from then on.
+    pub link: Option<&'a SlugRename>,
+    pub replaced_at: i64,
+}
+
+// A startup rename whose links are still to be pointed at its new name.
+#[derive(Debug)]
+pub struct LinkRename {
+    pub id: i64,
+    pub slug: SlugRename,
+    // Whether its linking notes are listed yet.
+    pub listed: bool,
+}
+
+// A note still to point its links at rename `rename`, and its version when listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkReferrer {
+    pub rename: i64,
+    pub path: String,
+    pub hash: RevHash,
+}
+
+// Durable per-vault state in `.cortex/state.db` (WAL, synchronous=FULL).
+pub struct StateDb {
+    conn: Connection,
+}
+
+impl StateDb {
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let mut db = Self { conn };
+        db.migrate()?;
+        Ok(db)
+    }
+
+    fn migrate(&mut self) -> Result<()> {
+        let current: i64 = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let tx = self.conn.transaction()?;
+        for (version, sql) in (1_i64..).zip(MIGRATIONS).skip(current as usize) {
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", version)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Commit point of a multi-file op: journal steps, history rows, note heads, the Bin
+    // change and a startup rename's pending links in one transaction. A batch added to the
+    // Bin gets a new id.
+    pub fn begin_op(&mut self, steps_json: &str, op: &OpRecord, actor: &Actor) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        tx.execute("INSERT INTO journal (steps) VALUES (?1)", [steps_json])?;
+        let op_id = tx.last_insert_rowid();
+        if let Some(link) = op.link {
+            tx.execute(
+                "INSERT INTO link_renames (from_slug, to_slug, exact, op) VALUES (?1, ?2, ?3, ?4)",
+                params![link.from, link.to, link.exact, op_id],
+            )?;
+        }
+        match op.bin {
+            BinChange::None => {}
+            BinChange::Add(pages) => add_bin_batch(&tx, pages, op.replaced_at)?,
+            BinChange::Remove(batch) => {
+                tx.execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
+            }
+        }
+        record(&tx, op.archived, op.heads, op.replaced_at, actor)?;
+        tx.commit()?;
+        Ok(op_id)
+    }
+
+    // Takes in changes another app made, which touch no file: their history rows and heads,
+    // each outside delete as a one-page Bin batch, and Bin batches whose page came back.
+    pub fn adopt(
+        &mut self,
+        archived: &[Archived],
+        heads: &[Head],
+        binned: &[Binned],
+        forget: &[i64],
+        now: i64,
+        user: &str,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let actor = Actor::new(user, ActorKind::Outside);
+        record(&tx, archived, heads, now, &actor)?;
+        for page in binned {
+            add_bin_batch(&tx, std::slice::from_ref(page), now)?;
+        }
+        for batch in forget {
+            tx.execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // The newest version of `path` the writer knows, if any.
+    pub fn head(&self, path: &VaultPath) -> Result<Option<RevHash>> {
+        let hash = self
+            .conn
+            .query_row(
+                "SELECT hash FROM note_heads WHERE path = ?1",
+                [path.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(hash.map(RevHash::from_stored))
+    }
+
+    // Every note head, by path.
+    pub fn heads(&self) -> Result<HashMap<String, RevHash>> {
+        let mut statement = self.conn.prepare("SELECT path, hash FROM note_heads")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (path, hash) = row?;
+            Ok((path, RevHash::from_stored(hash)))
+        })
+        .collect()
+    }
+
+    // When `path`'s history last changed, or `None` if it has none.
+    pub fn last_replaced_at(&self, path: &VaultPath) -> Result<Option<i64>> {
+        let at = self.conn.query_row(
+            "SELECT MAX(replaced_at) FROM history WHERE path = ?1",
+            [path.as_str()],
+            |row| row.get::<_, Option<i64>>(0),
+        )?;
+        Ok(at)
+    }
+
+    // The newest one-page Bin batch holding exactly this text, at any path, if any.
+    pub fn lone_bin_batch_with(&self, hash: &RevHash) -> Result<Option<i64>> {
+        let batch = self
+            .conn
+            .query_row(
+                "SELECT batch FROM bin b WHERE hash = ?1
+                 AND (SELECT COUNT(*) FROM bin c WHERE c.batch = b.batch) = 1
+                 ORDER BY binned_at DESC, batch DESC LIMIT 1",
+                [hash.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(batch)
+    }
+
+    // Whether a note other than `path` has this text as its head.
+    pub fn has_head_elsewhere(&self, hash: &RevHash, path: &VaultPath) -> Result<bool> {
+        let found = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_heads WHERE hash = ?1 AND path <> ?2)",
+            [hash.as_str(), path.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(found)
+    }
+
+    // Whether history, the Bin or a note head still needs the blob of `hash`.
+    pub fn blob_referenced(&self, hash: &RevHash) -> Result<bool> {
+        let found = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM history WHERE hash = ?1)
+             OR EXISTS (SELECT 1 FROM bin WHERE hash = ?1)
+             OR EXISTS (SELECT 1 FROM note_heads WHERE hash = ?1)",
+            [hash.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(found)
+    }
+
+    // Op ids are reused once their row goes, so a finished rename lets go of its op.
+    pub fn finish_op(&mut self, op_id: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
+        tx.execute("UPDATE link_renames SET op = NULL WHERE op = ?1", [op_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Ends an op that was undone on disk, setting the heads it changed back; a rename it
+    // made has no links to point.
+    pub fn undo_op(&mut self, op_id: i64, heads: &[Head]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
+        tx.execute("DELETE FROM link_renames WHERE op = ?1", [op_id])?;
+        record_heads(&tx, heads)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Finished startup renames whose links are pending, in the order made.
+    pub fn link_renames(&self) -> Result<Vec<LinkRename>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, from_slug, to_slug, exact, listed FROM link_renames
+             WHERE op IS NULL ORDER BY id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(LinkRename {
+                id: row.get(0)?,
+                slug: SlugRename {
+                    from: row.get(1)?,
+                    to: row.get(2)?,
+                    exact: row.get(3)?,
+                },
+                listed: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Records the notes linking to each rename, as `(rename, [(path, hash)])`, and marks the
+    // renames listed, all at once.
+    pub fn list_referrers(&mut self, listed: &[(i64, Vec<(String, RevHash)>)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (rename, referrers) in listed {
+            for (path, hash) in referrers {
+                tx.execute(
+                    "INSERT OR IGNORE INTO link_referrers (rename, path, hash) VALUES (?1, ?2, ?3)",
+                    params![rename, path, hash.as_str()],
+                )?;
+            }
+            tx.execute("UPDATE link_renames SET listed = 1 WHERE id = ?1", [rename])?;
+        }
+        drop_unreferred(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Notes still to point their links at a rename, by path.
+    pub fn link_referrers(&self) -> Result<Vec<LinkReferrer>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT rename, path, hash FROM link_referrers ORDER BY path, rename")?;
+        let rows = statement.query_map([], |row| {
+            Ok(LinkReferrer {
+                rename: row.get(0)?,
+                path: row.get(1)?,
+                hash: RevHash::from_stored(row.get(2)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // A note done with, its links pointed or left; renames no note waits on go with it.
+    pub fn drop_referrer(&mut self, path: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM link_referrers WHERE path = ?1", [path])?;
+        drop_unreferred(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn pending_ops(&self) -> Result<Vec<(i64, String)>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT op_id, steps FROM journal ORDER BY op_id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
+        let mut statement = self.conn.prepare(
+            "SELECT hash, replaced_at, user, actor, restore, replaced_by FROM history
+             WHERE path = ?1 ORDER BY replaced_at DESC, id DESC",
+        )?;
+        let rows = statement.query_map([path.as_str()], |row| {
+            let actor: String = row.get(3)?;
+            Ok(HistoryEntry {
+                hash: RevHash::from_stored(row.get(0)?),
+                replaced_at: row.get(1)?,
+                user: row.get(2)?,
+                actor: ActorKind::parse(&actor).unwrap_or(ActorKind::Human),
+                restore: row.get(4)?,
+                replaced_by: row.get::<_, Option<String>>(5)?.map(RevHash::from_stored),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Every Bin batch, most recently binned first, each with its top page first.
+    pub fn bin(&self) -> Result<Vec<BinEntry>> {
+        let mut statement = self.conn.prepare(
+            "SELECT batch, path, hash, title, top, binned_at FROM bin
+             ORDER BY binned_at DESC, batch DESC, top DESC, path",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let path: String = row.get(1)?;
+            Ok((
+                row.get::<_, i64>(0)?,
+                path,
+                RevHash::from_stored(row.get(2)?),
+                row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut entries: Vec<BinEntry> = Vec::new();
+        for row in rows {
+            let (batch, path, hash, title, top, binned_at) = row?;
+            // A row whose path no longer parses is skipped rather than failing the list.
+            let Ok(path) = VaultPath::parse(&path) else {
+                continue;
+            };
+            let page = Binned {
+                path,
+                hash,
+                title,
+                top,
+            };
+            match entries.last_mut() {
+                Some(entry) if entry.batch == batch => entry.pages.push(page),
+                _ => entries.push(BinEntry {
+                    batch,
+                    pages: vec![page],
+                    binned_at,
+                }),
+            }
+        }
+        Ok(entries)
+    }
+
+    // Removes a batch without touching any file; false if there was none.
+    pub fn forget_binned(&self, batch: i64) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
+        Ok(removed > 0)
+    }
+
+    // Drops history entries and Bin batches older than `cutoff`; returns blob hashes no
+    // longer referenced by either.
+    pub fn prune_history(&mut self, cutoff: i64) -> Result<Vec<RevHash>> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM bin WHERE binned_at < ?1", [cutoff])?;
+        let orphaned = {
+            let mut statement = tx.prepare(
+                "SELECT DISTINCT hash FROM history h WHERE replaced_at < ?1
+                 AND NOT EXISTS (SELECT 1 FROM history k WHERE k.hash = h.hash AND k.replaced_at >= ?1)
+                 AND NOT EXISTS (SELECT 1 FROM bin b WHERE b.hash = h.hash)
+                 AND NOT EXISTS (SELECT 1 FROM note_heads c WHERE c.hash = h.hash)",
+            )?;
+            let rows = statement.query_map([cutoff], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        tx.execute("DELETE FROM history WHERE replaced_at < ?1", [cutoff])?;
+        tx.commit()?;
+        Ok(orphaned.into_iter().map(RevHash::from_stored).collect())
+    }
+}
+
+// A new Bin batch of `pages`.
+fn add_bin_batch(tx: &Transaction, pages: &[Binned], binned_at: i64) -> Result<()> {
+    tx.execute("INSERT INTO bin_batches DEFAULT VALUES", [])?;
+    let batch = tx.last_insert_rowid();
+    for page in pages {
+        tx.execute(
+            "INSERT INTO bin (batch, path, hash, title, top, binned_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                batch,
+                page.path.as_str(),
+                page.hash.as_str(),
+                page.title,
+                page.top,
+                binned_at,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+// Listed renames with no note left to point at them.
+fn drop_unreferred(tx: &Transaction) -> Result<()> {
+    tx.execute(
+        "DELETE FROM link_renames WHERE listed = 1
+         AND NOT EXISTS (SELECT 1 FROM link_referrers r WHERE r.rename = link_renames.id)",
+        [],
+    )?;
+    Ok(())
+}
+
+// History rows, in order, so a row recorded first sorts as older; then the heads.
+fn record(
+    tx: &Transaction,
+    archived: &[Archived],
+    heads: &[Head],
+    replaced_at: i64,
+    actor: &Actor,
+) -> Result<()> {
+    for entry in archived {
+        let (at, kind, restore) = match entry.outside {
+            Some(at) => (at, ActorKind::Outside, false),
+            None => (replaced_at, actor.kind, actor.restore),
+        };
+        tx.execute(
+            "INSERT INTO history (path, hash, replaced_at, user, actor, restore, replaced_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                entry.path.as_str(),
+                entry.hash.as_str(),
+                at,
+                actor.user,
+                kind.as_str(),
+                restore,
+                entry.replaced_by.as_ref().map(RevHash::as_str),
+            ],
+        )?;
+    }
+    record_heads(tx, heads)
+}
+
+fn record_heads(tx: &Transaction, heads: &[Head]) -> Result<()> {
+    for (path, hash) in heads {
+        match hash {
+            Some(hash) => tx.execute(
+                "INSERT INTO note_heads (path, hash) VALUES (?1, ?2)
+                 ON CONFLICT (path) DO UPDATE SET hash = excluded.hash",
+                [path.as_str(), hash.as_str()],
+            )?,
+            None => tx.execute("DELETE FROM note_heads WHERE path = ?1", [path.as_str()])?,
+        };
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note() -> VaultPath {
+        VaultPath::parse("projects/x.md").unwrap()
+    }
+
+    fn begin(
+        db: &mut StateDb,
+        archived: &[Archived],
+        heads: &[Head],
+        bin: &BinChange,
+        replaced_at: i64,
+        actor: &Actor,
+    ) -> i64 {
+        let op = OpRecord {
+            archived,
+            heads,
+            bin,
+            link: None,
+            replaced_at,
+        };
+        db.begin_op("[]", &op, actor).unwrap()
+    }
+
+    fn archive(db: &mut StateDb, hash: &RevHash, at: i64, actor: &Actor) -> i64 {
+        let archived = [Archived {
+            path: note(),
+            hash: hash.clone(),
+            replaced_by: None,
+            outside: None,
+        }];
+        begin(db, &archived, &[], &BinChange::None, at, actor)
+    }
+
+    #[test]
+    fn reopening_keeps_data_and_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.db");
+        let actor = Actor::new("me", ActorKind::Agent);
+        let op_id = archive(
+            &mut StateDb::open(&file).unwrap(),
+            &RevHash::of(b"v1"),
+            10,
+            &actor,
+        );
+
+        let mut db = StateDb::open(&file).unwrap();
+        let history = db.history(&note()).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].actor, ActorKind::Agent);
+        assert_eq!(db.pending_ops().unwrap(), vec![(op_id, "[]".to_owned())]);
+        db.finish_op(op_id).unwrap();
+        assert!(db.pending_ops().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_renames_links_stay_pending_until_no_note_waits_on_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let actor = Actor::new("me", ActorKind::Human);
+        let link = SlugRename {
+            from: "a:b".to_owned(),
+            to: "a-b".to_owned(),
+            exact: false,
+        };
+        let renaming = |db: &mut StateDb| {
+            let op = OpRecord {
+                archived: &[],
+                heads: &[],
+                bin: &BinChange::None,
+                link: Some(&link),
+                replaced_at: 1,
+            };
+            db.begin_op("[]", &op, &actor).unwrap()
+        };
+        // An undone rename moved nothing, so it has no links to point.
+        let undone = renaming(&mut db);
+        db.undo_op(undone, &[]).unwrap();
+        assert!(db.link_renames().unwrap().is_empty());
+
+        // Pending once its op finishes, not before.
+        let op_id = renaming(&mut db);
+        assert!(db.link_renames().unwrap().is_empty());
+        db.finish_op(op_id).unwrap();
+        let pending = db.link_renames().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!((&pending[0].slug, pending[0].listed), (&link, false));
+        // A later op given the same id and undone leaves it be.
+        let reused = begin(&mut db, &[], &[], &BinChange::None, 2, &actor);
+        assert_eq!(reused, op_id);
+        db.undo_op(reused, &[]).unwrap();
+        assert_eq!(db.link_renames().unwrap().len(), 1);
+
+        let id = pending[0].id;
+        let hash = RevHash::of(b"[[a:b]]\n");
+        let notes = vec![("x.md".to_owned(), hash.clone()), ("y.md".to_owned(), hash)];
+        db.list_referrers(&[(id, notes)]).unwrap();
+        assert!(db.link_renames().unwrap()[0].listed);
+        let paths: Vec<_> = db
+            .link_referrers()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.path)
+            .collect();
+        assert_eq!(paths, ["x.md", "y.md"]);
+        db.drop_referrer("x.md").unwrap();
+        assert_eq!(db.link_renames().unwrap().len(), 1);
+        db.drop_referrer("y.md").unwrap();
+        assert!(db.link_renames().unwrap().is_empty());
+
+        // A rename no note links to is done once listed.
+        let op_id = renaming(&mut db);
+        db.finish_op(op_id).unwrap();
+        let id = db.link_renames().unwrap()[0].id;
+        db.list_referrers(&[(id, Vec::new())]).unwrap();
+        assert!(db.link_renames().unwrap().is_empty());
+    }
+
+    #[test]
+    fn prune_returns_only_unreferenced_blobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let actor = Actor::new("me", ActorKind::Human);
+        let (old, shared) = (RevHash::of(b"old"), RevHash::of(b"shared"));
+        archive(&mut db, &old, 10, &actor);
+        archive(&mut db, &shared, 10, &actor);
+        archive(&mut db, &shared, 100, &actor);
+
+        assert_eq!(db.prune_history(50).unwrap(), vec![old]);
+        assert_eq!(db.history(&note()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn prune_drops_old_bin_batches_and_keeps_the_blobs_of_newer_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let actor = Actor::new("me", ActorKind::Human);
+        let binned = |hash: &RevHash| {
+            BinChange::Add(vec![Binned {
+                path: note(),
+                hash: hash.clone(),
+                title: "X".to_owned(),
+                top: true,
+            }])
+        };
+        let (old, kept) = (RevHash::of(b"old"), RevHash::of(b"kept"));
+        begin(&mut db, &[], &[], &binned(&old), 10, &actor);
+        // History of `kept` is old, but its Bin batch is not.
+        archive(&mut db, &kept, 10, &actor);
+        begin(&mut db, &[], &[], &binned(&kept), 100, &actor);
+
+        assert_eq!(db.prune_history(50).unwrap(), Vec::<RevHash>::new());
+        let bin = db.bin().unwrap();
+        assert_eq!(bin.len(), 1);
+        assert_eq!(bin[0].pages[0].hash, kept);
+    }
+
+    #[test]
+    fn prune_keeps_an_old_version_that_is_a_note_head_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let actor = Actor::new("me", ActorKind::Human);
+        let restored = RevHash::of(b"restored");
+        archive(&mut db, &restored, 10, &actor);
+        let heads = [(note(), Some(restored.clone()))];
+        begin(&mut db, &[], &heads, &BinChange::None, 100, &actor);
+
+        assert_eq!(db.prune_history(50).unwrap(), Vec::<RevHash>::new());
+        assert_eq!(db.head(&note()).unwrap(), Some(restored));
+    }
+
+    #[test]
+    fn an_outside_row_is_dated_by_it_and_sorts_before_the_ops_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let (old, theirs) = (RevHash::of(b"old"), RevHash::of(b"theirs"));
+        let archived = [
+            Archived {
+                path: note(),
+                hash: old.clone(),
+                replaced_by: Some(theirs.clone()),
+                outside: Some(100),
+            },
+            Archived {
+                path: note(),
+                hash: theirs.clone(),
+                replaced_by: Some(RevHash::of(b"mine")),
+                outside: None,
+            },
+        ];
+        let actor = Actor::new("me", ActorKind::Human);
+        begin(&mut db, &archived, &[], &BinChange::None, 100, &actor);
+
+        let history = db.history(&note()).unwrap();
+        let kinds: Vec<_> = history.iter().map(|entry| entry.actor).collect();
+        assert_eq!(kinds, vec![ActorKind::Human, ActorKind::Outside]);
+        assert_eq!(history[1].hash, old);
+        assert!(!history[1].restore);
+    }
+
+    #[test]
+    fn adopting_bins_outside_deletes_and_forgets_pages_that_came_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let hash = RevHash::of(b"x");
+        let page = Binned {
+            path: note(),
+            hash: hash.clone(),
+            title: "X".to_owned(),
+            top: true,
+        };
+        let deleted = Archived {
+            path: note(),
+            hash: hash.clone(),
+            replaced_by: None,
+            outside: Some(5),
+        };
+        db.adopt(&[deleted], &[(note(), None)], &[page], &[], 7, "me")
+            .unwrap();
+        let batch = db.lone_bin_batch_with(&hash).unwrap().unwrap();
+        assert_eq!(db.bin().unwrap()[0].binned_at, 7);
+        assert_eq!(db.history(&note()).unwrap()[0].replaced_at, 5);
+
+        db.adopt(&[], &[(note(), Some(hash.clone()))], &[], &[batch], 8, "me")
+            .unwrap();
+        assert!(db.bin().unwrap().is_empty());
+        assert_eq!(db.head(&note()).unwrap(), Some(hash));
+    }
+}

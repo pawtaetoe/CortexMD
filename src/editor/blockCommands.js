@@ -1,6 +1,6 @@
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
-import { MAX_MOVED, measure, play } from '../flip.js'
+import { MAX_MOVED, measure, play } from '../ui/flip.js'
 import { BlockSelection } from './blockSelection.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).

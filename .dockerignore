@@ -1,0 +1,8 @@
+# The server image needs only the Rust workspace (deploy/Dockerfile).
+target
+node_modules
+dist
+src-tauri/binaries
+src-tauri/gen
+.git
+.claude

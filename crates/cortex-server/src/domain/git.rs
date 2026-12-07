@@ -1,0 +1,420 @@
+// The `git` command line, run on each vault's own repository (docs/02 §5). The server
+// shells out rather than linking libgit2: the image has git and OpenSSH, which push with a
+// mounted deploy key and known_hosts as any admin would, with no SSH or TLS stack in this
+// binary to build and patch.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use thiserror::Error;
+
+// Commits a history page lists (docs/02 §1).
+pub const HISTORY_PAGE: usize = 50;
+// The branch every vault repository commits to and pushes.
+const BRANCH: &str = "main";
+// Who records each commit; the author is the user or their agent.
+const COMMITTER_NAME: &str = "CortexMD";
+const COMMITTER_EMAIL: &str = "server@cortexmd.invalid";
+
+#[derive(Debug, Error)]
+pub enum GitError {
+    #[error("git {command} failed: {stderr}")]
+    Failed { command: String, stderr: String },
+    #[error("git {0} timed out")]
+    TimedOut(String),
+    #[error("git output was not understood: {0}")]
+    Unparsed(String),
+    #[error("couldn't run git: {0}")]
+    Io(#[from] io::Error),
+}
+
+pub type GitResult<T> = Result<T, GitError>;
+
+// A changed entry in the working tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusEntry {
+    pub path: String,
+    pub deleted: bool,
+}
+
+// One commit touching a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogEntry {
+    pub commit: String,
+    pub time: i64,
+    pub author: String,
+}
+
+pub struct Git {
+    // `GIT_SSH_COMMAND` for pushes: the deploy key if one is mounted, never a prompt.
+    ssh_command: String,
+}
+
+impl Git {
+    // `ssh_key`: the backup deploy key; `known_hosts`: where hosts seen first are kept.
+    pub fn new(ssh_key: Option<&Path>, known_hosts: &Path) -> Self {
+        let mut ssh_command = format!(
+            "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={}",
+            shell_quote(known_hosts),
+        );
+        if let Some(key) = ssh_key {
+            ssh_command.push_str(&format!(" -o IdentitiesOnly=yes -i {}", shell_quote(key)));
+        }
+        Self { ssh_command }
+    }
+
+    // A `git` command on `repo`, reading no system or user config, so hooks, signing or
+    // aliases set elsewhere never apply.
+    fn command(&self, repo: &Path) -> Command {
+        let mut command = Command::new("git");
+        command
+            .arg("-C")
+            .arg(repo)
+            .arg("--literal-pathspecs")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", null_device())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null());
+        command
+    }
+
+    // Makes `repo` a repository on `main` if it isn't one, never tracking `.cortex/`.
+    pub fn init(&self, repo: &Path) -> GitResult<()> {
+        if repo.join(".git").exists() {
+            return Ok(());
+        }
+        run(
+            self.command(repo).args(["init", "-q", "-b", BRANCH]),
+            "init",
+        )?;
+        let exclude = repo.join(".git").join("info");
+        std::fs::create_dir_all(&exclude)?;
+        std::fs::write(exclude.join("exclude"), ".cortex/\n")?;
+        Ok(())
+    }
+
+    // Every changed or untracked file, renames as a delete and an add.
+    pub fn status(&self, repo: &Path) -> GitResult<Vec<StatusEntry>> {
+        let output = run(
+            self.command(repo).args([
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                "--no-renames",
+            ]),
+            "status",
+        )?;
+        parse_status(&output.stdout)
+    }
+
+    // Stages `paths` as they are now, deletions included.
+    pub fn add(&self, repo: &Path, paths: &[String]) -> GitResult<()> {
+        let mut list = Vec::new();
+        for path in paths {
+            list.extend_from_slice(path.as_bytes());
+            list.push(0);
+        }
+        let mut command = self.command(repo);
+        command.args(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+        run_with_input(&mut command, &list, "add")?;
+        Ok(())
+    }
+
+    // Commits what is staged as `author` (`Name <email>`); false if nothing was staged.
+    pub fn commit(&self, repo: &Path, author: &str, message: &str) -> GitResult<bool> {
+        let staged = self
+            .command(repo)
+            .args(["diff", "--cached", "--quiet"])
+            .status()?;
+        if staged.success() {
+            return Ok(false);
+        }
+        run(
+            self.command(repo)
+                .args(["-c", &format!("user.name={COMMITTER_NAME}")])
+                .args(["-c", &format!("user.email={COMMITTER_EMAIL}")])
+                .args([
+                    "commit",
+                    "-q",
+                    "--no-verify",
+                    "--author",
+                    author,
+                    "-m",
+                    message,
+                ]),
+            "commit",
+        )?;
+        Ok(true)
+    }
+
+    // Up to a page of commits touching `path`, newest first, older than `before` if given,
+    // and whether more follow. `before` must be a full or abbreviated commit id.
+    pub fn log(
+        &self,
+        repo: &Path,
+        path: &str,
+        before: Option<&str>,
+    ) -> GitResult<(Vec<LogEntry>, bool)> {
+        if !self.has_commits(repo)? {
+            return Ok((Vec::new(), false));
+        }
+        let start = before.unwrap_or("HEAD");
+        let output = run(
+            self.command(repo)
+                .args(["log", "-z", "--format=%H%x1f%at%x1f%an"])
+                .arg(format!("--max-count={}", HISTORY_PAGE + 2))
+                .arg(start)
+                .args(["--", path]),
+            "log",
+        )?;
+        let mut entries = parse_log(&output.stdout)?;
+        if let Some(before) = before
+            && entries
+                .first()
+                .is_some_and(|entry| entry.commit.starts_with(before))
+        {
+            entries.remove(0);
+        }
+        let more = entries.len() > HISTORY_PAGE;
+        entries.truncate(HISTORY_PAGE);
+        Ok((entries, more))
+    }
+
+    // The bytes of `path` at each `commit`, `None` where it doesn't exist.
+    pub fn blobs(
+        &self,
+        repo: &Path,
+        path: &str,
+        commits: &[&str],
+    ) -> GitResult<Vec<Option<Vec<u8>>>> {
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut input = Vec::new();
+        for commit in commits {
+            input.extend_from_slice(format!("{commit}:{path}\n").as_bytes());
+        }
+        let mut command = self.command(repo);
+        command.args(["cat-file", "--batch"]);
+        let output = run_with_input(&mut command, &input, "cat-file")?;
+        parse_batch(&output.stdout, commits.len())
+    }
+
+    // Pushes `main` to `url`, giving up after `timeout`.
+    pub async fn push(&self, repo: &Path, url: &str, timeout: Duration) -> GitResult<()> {
+        let mut command = tokio::process::Command::from(self.command(repo));
+        command
+            .env("GIT_SSH_COMMAND", &self.ssh_command)
+            .args(["push", "-q", "--end-of-options", url])
+            .arg(format!("{BRANCH}:refs/heads/{BRANCH}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(timeout, command.output())
+            .await
+            .map_err(|_| GitError::TimedOut("push".to_owned()))??;
+        check(output, "push").map(drop)
+    }
+
+    fn has_commits(&self, repo: &Path) -> GitResult<bool> {
+        if !repo.join(".git").exists() {
+            return Ok(false);
+        }
+        let status = self
+            .command(repo)
+            .args(["rev-parse", "--verify", "-q", "HEAD"])
+            .stdout(Stdio::null())
+            .status()?;
+        Ok(status.success())
+    }
+}
+
+fn run(command: &mut Command, name: &str) -> GitResult<Output> {
+    check(command.stderr(Stdio::piped()).output()?, name)
+}
+
+fn run_with_input(command: &mut Command, input: &[u8], name: &str) -> GitResult<Output> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // Written on its own thread, so a full stdout pipe can't deadlock against stdin.
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let input = input.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let output = child.wait_with_output()?;
+    writer
+        .join()
+        .map_err(|_| io::Error::other("stdin writer panicked"))??;
+    check(output, name)
+}
+
+fn check(output: Output, name: &str) -> GitResult<Output> {
+    if output.status.success() {
+        Ok(output)
+    } else {
+        Err(GitError::Failed {
+            command: name.to_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
+    }
+}
+
+// `XY path\0` records; with `--no-renames` none carries a second path.
+fn parse_status(stdout: &[u8]) -> GitResult<Vec<StatusEntry>> {
+    stdout
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let text = String::from_utf8_lossy(record);
+            if record.len() < 4 || record[2] != b' ' {
+                return Err(GitError::Unparsed(text.into_owned()));
+            }
+            Ok(StatusEntry {
+                path: String::from_utf8_lossy(&record[3..]).into_owned(),
+                deleted: record[0] == b'D' || record[1] == b'D',
+            })
+        })
+        .collect()
+}
+
+// `%H\x1f%at\x1f%an` records, NUL-separated.
+fn parse_log(stdout: &[u8]) -> GitResult<Vec<LogEntry>> {
+    String::from_utf8_lossy(stdout)
+        .split('\0')
+        .map(|record| record.trim_start_matches('\n'))
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let mut fields = record.split('\x1f');
+            let (Some(commit), Some(time), Some(author), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err(GitError::Unparsed(record.to_owned()));
+            };
+            Ok(LogEntry {
+                commit: commit.to_owned(),
+                time: time
+                    .parse()
+                    .map_err(|_| GitError::Unparsed(record.to_owned()))?,
+                author: author.to_owned(),
+            })
+        })
+        .collect()
+}
+
+// `cat-file --batch` answers: `<oid> <type> <size>\n<bytes>\n`, or `<name> missing\n`.
+fn parse_batch(mut stdout: &[u8], expected: usize) -> GitResult<Vec<Option<Vec<u8>>>> {
+    let unparsed = || GitError::Unparsed("cat-file --batch".to_owned());
+    let mut blobs = Vec::with_capacity(expected);
+    for _ in 0..expected {
+        let end = stdout
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or_else(unparsed)?;
+        let header = String::from_utf8_lossy(&stdout[..end]).into_owned();
+        stdout = &stdout[end + 1..];
+        // The name echoed back may hold spaces, so these are matched first.
+        if header.ends_with(" missing") || header.ends_with(" ambiguous") {
+            blobs.push(None);
+            continue;
+        }
+        let fields: Vec<&str> = header.split(' ').collect();
+        let [_, kind, size] = fields.as_slice() else {
+            return Err(unparsed());
+        };
+        let size: usize = size.parse().map_err(|_| unparsed())?;
+        let bytes = stdout.get(..size).ok_or_else(unparsed)?;
+        // A tree or other object at that path is not a note version.
+        blobs.push((*kind == "blob").then(|| bytes.to_vec()));
+        stdout = stdout.get(size + 1..).ok_or_else(unparsed)?;
+    }
+    Ok(blobs)
+}
+
+// Whether `value` can be a commit id: 4 to 64 lowercase hex digits, never an option.
+pub fn is_commit_id(value: &str) -> bool {
+    (4..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
+fn null_device() -> PathBuf {
+    PathBuf::from(if cfg!(windows) { "NUL" } else { "/dev/null" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_records_parse_with_deletions() {
+        let parsed = parse_status(b"?? notes/a.md\0 D old.md\0M  b c.md\0").unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                StatusEntry {
+                    path: "notes/a.md".to_owned(),
+                    deleted: false,
+                },
+                StatusEntry {
+                    path: "old.md".to_owned(),
+                    deleted: true,
+                },
+                StatusEntry {
+                    path: "b c.md".to_owned(),
+                    deleted: false,
+                },
+            ],
+        );
+        assert!(parse_status(b"garbage\0").is_err());
+    }
+
+    #[test]
+    fn batch_answers_parse_blobs_and_missing_paths() {
+        let out = b"abc blob 3\nhi\n\n123:a b.md missing\nfff tree 4\nxxxx\n";
+        assert_eq!(
+            parse_batch(out, 3).unwrap(),
+            vec![Some(b"hi\n".to_vec()), None, None],
+        );
+        assert!(parse_batch(b"abc blob 10\nshort\n", 1).is_err());
+    }
+
+    #[test]
+    fn commit_ids_are_short_lowercase_hex_only() {
+        assert!(is_commit_id("abcd"));
+        assert!(is_commit_id(&"a".repeat(40)));
+        for bad in [
+            "",
+            "abc",
+            "ABCD",
+            "--all",
+            "HEAD",
+            "abcd~1",
+            &"a".repeat(65),
+        ] {
+            assert!(!is_commit_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ssh_command_quotes_paths() {
+        let git = Git::new(
+            Some(Path::new("/keys/it's")),
+            Path::new("/data/ssh/known_hosts"),
+        );
+        assert!(git.ssh_command.contains(r"-i '/keys/it'\''s'"));
+        assert!(
+            git.ssh_command
+                .contains("UserKnownHostsFile='/data/ssh/known_hosts'")
+        );
+    }
+}

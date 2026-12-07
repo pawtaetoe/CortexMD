@@ -6,3 +6,6 @@ target/
 # Built by `yarn sidecar` and `tauri build`.
 src-tauri/binaries/
 src-tauri/gen/
+# Tunnel tokens, auth keys and deploy keys for the compose files.
+deploy/*/secrets/
+deploy/*/.env

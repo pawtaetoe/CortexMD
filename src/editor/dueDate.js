@@ -1,5 +1,5 @@
 import { TextSelection } from '@tiptap/pm/state'
-import { isDay } from '../calendarDates.js'
+import { isDay } from '../calendar/calendarDates.js'
 
 // Obsidian Tasks' due-date marker, which makes a to-do a dated task (docs/01 §7).
 const MARK = '📅 '

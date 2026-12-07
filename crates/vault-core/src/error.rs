@@ -3,9 +3,9 @@ use std::path::Path;
 
 use thiserror::Error;
 
-use crate::atomic_fs::{InUse, ReadOnlyFile};
-use crate::hash::RevHash;
-use crate::policy::WritePolicy;
+use crate::notes::policy::WritePolicy;
+use crate::store::atomic_fs::{InUse, ReadOnlyFile};
+use crate::store::hash::RevHash;
 
 // One error type for every transport (MCP, sync, Tauri); see docs/02 §1.
 #[derive(Debug, Error)]

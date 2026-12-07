@@ -10,12 +10,11 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 use vault_core::{
-    ErrorCode, FolderKind, Renames, Vault, VaultError, folder_name, inspect_folder, is_vault,
-    on_network_drive, remove_vault_data,
+    ErrorCode, FolderKind, Renames, Vault, VaultError, VaultGone, folder_name, inspect_folder,
+    is_vault, on_network_drive, remove_vault_data,
 };
 
 use crate::commands::{CommandError, CommandResult};
-use crate::vault_service::VaultGone;
 use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, vault_place};
 
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen

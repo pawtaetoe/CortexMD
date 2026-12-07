@@ -1,56 +1,40 @@
-mod actor;
-mod atomic_fs;
-mod attachment;
-mod attachment_index;
-mod attachment_text;
-mod calendar;
-mod diff;
-mod envelope;
+mod agent;
+mod attachments;
 mod error;
-mod extract;
-mod folder;
-mod format;
-mod hash;
-mod index_db;
-mod indexer;
-mod journal;
-mod links;
-mod media_size;
-mod merge;
-mod network_drive;
-mod path;
-mod policy;
-mod portable;
-mod schema;
-mod state_db;
-mod text_extractor;
+mod index;
+mod notes;
+mod store;
 mod vault;
-mod writer;
 
-pub use actor::{Actor, ActorKind};
-pub use attachment::{FileKind, MAX_ATTACHMENT_BYTES};
-pub use attachment_text::attachment_text;
-pub use calendar::{DatedTask, EventDates, is_date};
-pub use diff::{DiffKind, DiffLine, line_diff};
-pub use envelope::{Envelope, edit_frontmatter};
+pub use agent::session::SessionLog;
+pub use attachments::attachment::{FileKind, MAX_ATTACHMENT_BYTES};
+pub use attachments::attachment_text::attachment_text;
+pub use attachments::media_size::{MediaSize, media_size};
+pub use attachments::text_extractor::TextExtractor;
 pub use error::{ErrorCode, Result, VaultError};
-pub use extract::{Embed, NoteFacts, Observation};
-pub use folder::{FolderKind, folder_name, inspect_folder, is_vault, remove_vault_data};
-pub use hash::RevHash;
-pub use index_db::{CalendarEvent, CalendarTask, NoteListing, SearchHit};
-pub use indexer::{Indexer, ScanReport};
-pub use media_size::{MediaSize, media_size};
-pub use merge::{Merge, merge};
-pub use network_drive::on_network_drive;
-pub use path::VaultPath;
-pub use policy::{AgentOp, WritePolicy, authorize};
-pub use portable::{Kept, KeptReason, Renamed, Renames};
-pub use schema::check_frontmatter;
-pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
-pub use state_db::{BinEntry, Binned, HistoryEntry};
-pub use text_extractor::TextExtractor;
-pub use vault::{
-    Backlink, BlockTarget, ConflictOriginals, EditorSave, Imported, LocalTime, Moved, NoteDraft,
-    Vault, is_conflict_copy,
+pub use index::extract::{Embed, NoteFacts, Observation};
+pub use index::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
+pub use index::indexer::{Indexer, ScanReport};
+pub use notes::actor::{Actor, ActorKind};
+pub use notes::calendar::{DatedTask, EventDates, is_date};
+pub use notes::diff::{DiffKind, DiffLine, line_diff};
+pub use notes::envelope::{Envelope, edit_frontmatter};
+pub use notes::folder::{
+    FolderKind, folder_name, in_hidden_folder, inspect_folder, is_vault, remove_vault_data,
 };
-pub use writer::{Change, VaultWriter};
+pub use notes::merge::{Merge, merge};
+pub use notes::network_drive::on_network_drive;
+pub use notes::path::VaultPath;
+pub use notes::policy::{AgentOp, WritePolicy, authorize};
+pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
+pub use notes::schema::check_frontmatter;
+pub use notes::section::{Heading, SectionMode};
+pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
+pub use store::hash::RevHash;
+pub use store::service::{VaultGone, VaultQueue, VaultService};
+pub use store::state_db::{BinEntry, Binned, HistoryEntry};
+pub use store::writer::{Change, CommitListener, Committed, VaultWriter};
+pub use vault::{
+    Backlink, BlockTarget, ConflictOriginals, EditorSave, Imported, LocalTime, LoggedSession,
+    Moved, NoteDraft, NoteSlice, Outline, OutlineLink, Vault, is_conflict_copy,
+};

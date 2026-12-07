@@ -66,7 +66,13 @@ crates/vault-core/   Rust domain library: parsing, paths, VaultWriter, journal, 
 src-tauri/           Tauri 2 desktop shell: thin commands over vault-core
 src/                 React + Tailwind + Tiptap frontend (plain JavaScript)
   editor/            Markdown codec, editor extensions, block and slash commands
-  components/        Sidebar, note editor, property bar, palette, history panel, menus
+    components/      Note editor, block menus, property bar, pickers
+  calendar/          Calendar views and event edits
+  vault/             Calls into the desktop app, vault switching, device storage
+  pages/             Per-page state (pins, recents, folds, fonts) and the note tree
+  sidebar/           Sidebar, breadcrumbs, page menu, bin
+  panels/            Palette, search, history, settings, conflict compare
+  ui/                Shared primitives: popovers, segmented control, FLIP moves
 docs/agent/          Plan and design specs
 ```
 

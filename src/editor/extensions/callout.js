@@ -3,7 +3,7 @@ import { Selection } from '@tiptap/pm/state'
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { BlockMenu } from '../../components/BlockMenu.jsx'
+import { BlockMenu } from '../components/BlockMenu.jsx'
 import { blockTokens } from './blockTokens.js'
 
 export const CALLOUT_KINDS = ['INFO', 'TIP', 'WARNING', 'ERROR']

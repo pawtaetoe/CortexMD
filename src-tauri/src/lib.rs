@@ -1,19 +1,26 @@
+mod agent_commands;
+mod agent_endpoint;
+mod agent_guard;
+mod agent_host;
+mod agent_token;
 mod commands;
 mod vault_commands;
 mod vault_place;
-mod vault_service;
 mod watcher;
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tauri::{AppHandle, Manager};
-use vault_core::{Vault, VaultError, VaultPath};
+use cortex_mcp::{AgentIdentity, CortexMcp, SystemClock};
+use tauri::{AppHandle, Emitter, Manager};
+use vault_core::{Vault, VaultError, VaultPath, VaultQueue, VaultService};
 
-use crate::vault_service::VaultService;
-use crate::watcher::VaultWatcher;
+use crate::agent_endpoint::AgentAccess;
+use crate::agent_host::AppVaultHost;
+use crate::agent_token::Keyring;
+use crate::watcher::{VAULT_CHANGED, VaultWatcher};
 
 pub(crate) const VAULT_FOLDER: &str = "CortexMD";
 pub(crate) const ATTACHMENTS_FOLDER: &str = ".attachments";
@@ -42,6 +49,8 @@ pub struct AppState {
     listing: Mutex<()>,
     // Where a read-only vault keeps its index, in the app's cache folder.
     index_cache: PathBuf,
+    // The local MCP endpoint for agents on this device (docs/02 §6).
+    agents: Arc<AgentAccess>,
 }
 
 // Why a vault folder couldn't open at launch.
@@ -209,6 +218,27 @@ fn adopt_chunk(
     (vault.root() == root).then(|| vault.adopt_external(chunk, LOCAL_USER))
 }
 
+// The tools over the app's own vault thread, acting as this device's agent; the window hears
+// of their writes as of another app's (docs/02 §6).
+fn agent_access(
+    app: &AppHandle,
+    vault: VaultQueue,
+    device_id: &str,
+    data_dir: PathBuf,
+) -> AgentAccess {
+    let app = app.clone();
+    let changed = Arc::new(move |paths: Vec<String>| {
+        let _ = app.emit(VAULT_CHANGED, paths);
+    });
+    let identity = AgentIdentity {
+        user: LOCAL_USER.to_owned(),
+        device_id: device_id.to_owned(),
+    };
+    let host = AppVaultHost::new(vault, changed);
+    let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
+    AgentAccess::new(data_dir, mcp, Arc::new(Keyring))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -230,19 +260,29 @@ pub fn run() {
             {
                 eprintln!("Couldn't list the vault folder for switching: {error}");
             }
+            let vault = VaultService::start(vault)?;
+            let device_id = device_id(&data_dir)?;
+            let agents = Arc::new(agent_access(
+                app.handle(),
+                vault.queue(),
+                &device_id,
+                data_dir,
+            ));
             app.manage(AppState {
-                vault: VaultService::start(vault)?,
-                device_id: device_id(&data_dir)?,
+                vault,
+                device_id,
                 watcher: Mutex::new(None),
                 chosen: Mutex::new(None),
                 unavailable: Mutex::new(unavailable),
                 switching: tokio::sync::Mutex::new(()),
                 listing: Mutex::new(()),
                 index_cache,
+                agents: Arc::clone(&agents),
             });
             if let Some(root) = root {
                 attach(app.handle(), &root);
             }
+            agents.launch();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -285,6 +325,11 @@ pub fn run() {
             vault_commands::list_vaults,
             vault_commands::open_known_vault,
             vault_commands::forget_vault,
+            agent_commands::agent_access_info,
+            agent_commands::set_agent_access,
+            agent_commands::set_agent_port,
+            agent_commands::new_agent_token,
+            agent_commands::agent_mcp_config,
         ])
         .run(tauri::generate_context!())
         .expect("CortexMD failed to start");

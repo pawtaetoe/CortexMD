@@ -77,7 +77,7 @@ fn plain(root: &Path) -> io::Result<&str> {
 }
 
 // Writes `name` in the app's data folder; a half-written file never replaces the last one.
-fn write_data(data_dir: &Path, name: &str, text: &str) -> io::Result<()> {
+pub(crate) fn write_data(data_dir: &Path, name: &str, text: &str) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
     let temporary = data_dir.join(format!("{name}.tmp"));
     fs::write(&temporary, text)?;

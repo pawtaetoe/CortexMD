@@ -1,0 +1,963 @@
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+
+use crate::error::Result;
+use crate::index::extract::NoteFacts;
+use crate::notes::calendar::{DatedTask, EventDates};
+use crate::notes::path::VaultPath;
+use crate::notes::policy::WritePolicy;
+use crate::store::hash::RevHash;
+
+// Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
+const SCHEMA_VERSION: i64 = 5;
+const SCHEMA: &str = "
+    CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        icon TEXT,
+        type TEXT,
+        status TEXT,
+        author TEXT,
+        write_policy TEXT NOT NULL,
+        open_reviews INTEGER NOT NULL,
+        rev_hash TEXT NOT NULL,
+        mtime INTEGER NOT NULL,
+        size INTEGER NOT NULL
+    );
+    CREATE VIRTUAL TABLE notes_fts USING fts5(title, tags, body, tokenize = 'porter unicode61');
+    CREATE VIRTUAL TABLE notes_cjk USING fts5(title, body, tokenize = 'trigram');
+    CREATE TABLE observations (note_id INTEGER NOT NULL, tag TEXT NOT NULL, content TEXT NOT NULL);
+    CREATE INDEX observations_by_note ON observations (note_id);
+    CREATE INDEX observations_by_tag ON observations (tag);
+    CREATE TABLE links (note_id INTEGER NOT NULL, dst_slug TEXT NOT NULL COLLATE NOCASE);
+    CREATE INDEX links_by_note ON links (note_id);
+    CREATE INDEX links_by_dst ON links (dst_slug);
+    CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL, alias TEXT);
+    CREATE INDEX embeds_by_note ON embeds (note_id);
+    CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
+    CREATE TABLE events (
+        note_id INTEGER PRIMARY KEY,
+        date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        time TEXT,
+        end_time TEXT
+    );
+    CREATE INDEX events_by_date ON events (date);
+    CREATE TABLE tasks (
+        note_id INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        date TEXT NOT NULL,
+        done INTEGER NOT NULL
+    );
+    CREATE INDEX tasks_by_note ON tasks (note_id);
+    CREATE INDEX tasks_by_date ON tasks (date);
+    CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
+";
+// What every search query selects, before its snippet, and the filter it applies. Notes
+// under `templates/` (any case, as LIKE folds ASCII) are never hits (docs/01 §1).
+const HIT_COLUMNS: &str =
+    "n.path, n.title, n.type, n.status, n.write_policy, n.open_reviews, n.rev_hash";
+const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)
+    AND n.path NOT LIKE 'templates/%'";
+// Most events, and most tasks, one calendar range returns.
+const CALENDAR_LIMIT: i64 = 1000;
+// Trigram matching needs at least three characters.
+const MIN_TRIGRAM_CHARS: usize = 3;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+// When a file was last indexed, to skip unchanged files on scan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub rev_hash: RevHash,
+    pub mtime: i64,
+    pub size: i64,
+}
+
+// A note as lists show it: its title and page icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteListing {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+}
+
+// A note linking to another, with its body as last indexed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkingNote {
+    pub path: String,
+    pub title: String,
+    pub body: String,
+}
+
+// An event page as the calendar shows it (docs/01 §7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarEvent {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub dates: EventDates,
+}
+
+// A dated task with its page, and the page's hash for ticking it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarTask {
+    pub path: String,
+    pub title: String,
+    pub rev_hash: RevHash,
+    pub task: DatedTask,
+}
+
+// A search match with what an agent needs to decide whether, and how, to edit it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchHit {
+    pub path: String,
+    pub title: String,
+    pub snippet: String,
+    // `attachment` for an attachment's extracted text.
+    pub note_type: Option<String>,
+    pub status: Option<String>,
+    pub write_policy: WritePolicy,
+    pub open_reviews: usize,
+    pub rev_hash: RevHash,
+}
+
+// Frontmatter values a search keeps to; `None` matches any.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchFilter<'a> {
+    pub note_type: Option<&'a str>,
+    pub status: Option<&'a str>,
+}
+
+// Disposable search and link index in `.cortex/index.db` (docs/02 §2).
+pub struct IndexDb {
+    conn: Connection,
+}
+
+impl IndexDb {
+    pub fn open(file: &Path) -> Result<Self> {
+        let conn = Connection::open(file)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let conn = match version {
+            SCHEMA_VERSION => conn,
+            _ => {
+                drop(conn);
+                recreate(file)?
+            }
+        };
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // The attachment worker writes through a second connection.
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(Self { conn })
+    }
+
+    pub fn upsert(&mut self, path: &VaultPath, facts: &NoteFacts, stamp: &FileStamp) -> Result<()> {
+        let tx = self.write_transaction()?;
+        if let Some(id) = note_id(&tx, path.as_str())? {
+            delete_rows(&tx, id)?;
+        }
+        tx.execute(
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, rev_hash, mtime, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                path.as_str(),
+                facts.title,
+                facts.icon,
+                facts.note_type,
+                facts.status,
+                facts.author,
+                facts.write_policy.as_str(),
+                facts.open_reviews as i64,
+                stamp.rev_hash.as_str(),
+                stamp.mtime,
+                stamp.size,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO notes_fts (rowid, title, tags, body) VALUES (?1, ?2, ?3, ?4)",
+            params![id, facts.title, facts.tags.join(" "), facts.body],
+        )?;
+        tx.execute(
+            "INSERT INTO notes_cjk (rowid, title, body) VALUES (?1, ?2, ?3)",
+            params![id, facts.title, facts.body],
+        )?;
+        for link in &facts.links {
+            tx.execute(
+                "INSERT INTO links (note_id, dst_slug) VALUES (?1, ?2)",
+                params![id, link],
+            )?;
+        }
+        for embed in &facts.embeds {
+            tx.execute(
+                "INSERT INTO embeds (note_id, attachment_path, alias) VALUES (?1, ?2, ?3)",
+                params![id, embed.path, embed.alias],
+            )?;
+        }
+        for observation in &facts.observations {
+            tx.execute(
+                "INSERT INTO observations (note_id, tag, content) VALUES (?1, ?2, ?3)",
+                params![id, observation.tag, observation.content],
+            )?;
+        }
+        if let Some(event) = &facts.event {
+            tx.execute(
+                "INSERT INTO events (note_id, date, end_date, time, end_time)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, event.date, event.end, event.time, event.end_time],
+            )?;
+        }
+        for task in &facts.tasks {
+            tx.execute(
+                "INSERT INTO tasks (note_id, line, text, date, done) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, task.line as i64, task.text, task.date, task.done],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove(&mut self, path: &str) -> Result<()> {
+        let tx = self.write_transaction()?;
+        if let Some(id) = note_id(&tx, path)? {
+            delete_rows(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn stamps(&self) -> Result<HashMap<String, FileStamp>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT path, rev_hash, mtime, size FROM notes")?;
+        let rows = statement.query_map([], |row| {
+            let stamp = FileStamp {
+                rev_hash: RevHash::from_stored(row.get(1)?),
+                mtime: row.get(2)?,
+                size: row.get(3)?,
+            };
+            Ok((row.get(0)?, stamp))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        self.search_filtered(query, &SearchFilter::default(), limit)
+    }
+
+    // Ranked full-text search; CJK queries use the trigram table (docs/02 §2).
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let limit = limit as i64;
+        let (note_type, status) = (filter.note_type, filter.status);
+        if !query.chars().any(is_cjk) {
+            return match fts_query(query) {
+                Some(fts) => self.hits(
+                    &format!(
+                        "SELECT {HIT_COLUMNS}, snippet(notes_fts, 2, '', '', '…', 12)
+                         FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+                         WHERE notes_fts MATCH ?1 AND {HIT_FILTER}
+                         ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2"
+                    ),
+                    params![fts, limit, note_type, status],
+                ),
+                None => Ok(Vec::new()),
+            };
+        }
+        let query = query.trim();
+        if query.chars().count() >= MIN_TRIGRAM_CHARS {
+            return self.hits(
+                &format!(
+                    "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
+                     FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
+                     WHERE notes_cjk MATCH ?1 AND {HIT_FILTER} ORDER BY rank LIMIT ?2"
+                ),
+                params![quote_phrase(query), limit, note_type, status],
+            );
+        }
+        self.hits(
+            &format!(
+                "SELECT {HIT_COLUMNS}, '' FROM notes n
+                 WHERE n.title LIKE '%' || ?1 || '%' ESCAPE '\\' AND {HIT_FILTER}
+                 ORDER BY n.title LIMIT ?2"
+            ),
+            params![escape_like(query), limit, note_type, status],
+        )
+    }
+
+    // Notes linking to `path` via `[[folder/slug]]`, case-insensitively.
+    pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
+        let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM links l JOIN notes n ON n.id = l.note_id
+             WHERE l.dst_slug = ?1 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([slug], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes linking to `slug` or to anything under it, ASCII case-insensitively.
+    pub fn backlinks_under(&self, slug: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM links l JOIN notes n ON n.id = l.note_id
+             WHERE l.dst_slug = ?1 OR l.dst_slug LIKE ?2 ESCAPE '\\' ORDER BY n.path",
+        )?;
+        let under = format!("{}/%", escape_like(slug));
+        let rows = statement.query_map(params![slug, under], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // As `backlinks`, with each note's title and indexed body, so no file is read.
+    pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
+        let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, f.body FROM notes n JOIN notes_fts f ON f.rowid = n.id
+             WHERE n.id IN (SELECT note_id FROM links WHERE dst_slug = ?1) ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([slug], |row| {
+            Ok(LinkingNote {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                body: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes that `path` links to and that exist, by path; links match ASCII case-insensitively.
+    pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path, n.title, n.icon
+             FROM notes src JOIN links l ON l.note_id = src.id
+             JOIN notes n ON n.path = (l.dst_slug || '.md') COLLATE NOCASE
+             WHERE src.path = ?1 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([path.as_str()], listing)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Paths of the notes anywhere under `folder`, last path first.
+    pub fn note_paths_under(&self, folder: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path FROM notes WHERE path LIKE ?1 ESCAPE '\\' AND type IS NOT 'attachment'
+             ORDER BY path DESC",
+        )?;
+        let under = format!("{}/%", escape_like(folder));
+        let rows = statement.query_map([under], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn stamp(&self, path: &str) -> Result<Option<FileStamp>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT rev_hash, mtime, size FROM notes WHERE path = ?1",
+                [path],
+                |row| {
+                    Ok(FileStamp {
+                        rev_hash: RevHash::from_stored(row.get(0)?),
+                        mtime: row.get(1)?,
+                        size: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    // Display name from the first note, by path, that embeds `path` with one.
+    pub fn embed_alias(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT e.alias FROM embeds e JOIN notes n ON n.id = e.note_id
+                 WHERE e.attachment_path = ?1 AND e.alias IS NOT NULL
+                 ORDER BY n.path LIMIT 1",
+                [path],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    // Every indexed note, by path.
+    pub fn notes(&self) -> Result<Vec<NoteListing>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path, title, icon FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
+        )?;
+        let rows = statement.query_map([], listing)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Events on any day from `from` to `to` (`YYYY-MM-DD`, inclusive), by start day, all-day
+    // first, then by time and title.
+    pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.icon, e.date, e.end_date, e.time, e.end_time
+             FROM events e JOIN notes n ON n.id = e.note_id
+             WHERE e.date <= ?2 AND e.end_date >= ?1
+             ORDER BY e.date, e.time, n.title LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
+            Ok(CalendarEvent {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                icon: row.get(2)?,
+                dates: EventDates {
+                    date: row.get(3)?,
+                    end: row.get(4)?,
+                    time: row.get(5)?,
+                    end_time: row.get(6)?,
+                },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Tasks due from `from` to `to` (inclusive), by day, page title, then line.
+    pub fn tasks_between(&self, from: &str, to: &str) -> Result<Vec<CalendarTask>> {
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
+             FROM tasks t JOIN notes n ON n.id = t.note_id
+             WHERE t.date BETWEEN ?1 AND ?2
+             ORDER BY t.date, n.title, n.path, t.line LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], calendar_task)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Tasks not done and due before `day`, oldest first, then by page title and line.
+    pub fn overdue_tasks(&self, day: &str) -> Result<Vec<CalendarTask>> {
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
+             FROM tasks t JOIN notes n ON n.id = t.note_id
+             WHERE t.done = 0 AND t.date < ?1
+             ORDER BY t.date, n.title, n.path, t.line LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![day, CALENDAR_LIMIT], calendar_task)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Attachment paths the indexed note `path` embeds.
+    pub fn embeds_of(&self, path: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT e.attachment_path FROM embeds e JOIN notes n ON n.id = e.note_id
+             WHERE n.path = ?1",
+        )?;
+        let rows = statement.query_map([path], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // First note, by path, that embeds the attachment at `path`, as `(path, title)`.
+    pub fn embedding_note(&self, path: &str) -> Result<Option<(String, String)>> {
+        let note = self
+            .conn
+            .query_row(
+                "SELECT n.path, n.title FROM embeds e JOIN notes n ON n.id = e.note_id
+                 WHERE e.attachment_path = ?1 ORDER BY n.path LIMIT 1",
+                [path],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(note)
+    }
+
+    // Renames an indexed entry, leaving its text alone; a no-op when unchanged.
+    pub fn retitle(&mut self, path: &str, title: &str) -> Result<()> {
+        let stale: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM notes WHERE path = ?1 AND title IS NOT ?2",
+                params![path, title],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(id) = stale else {
+            return Ok(());
+        };
+        let tx = self.write_transaction()?;
+        tx.execute(
+            "UPDATE notes SET title = ?2 WHERE id = ?1",
+            params![id, title],
+        )?;
+        tx.execute(
+            "UPDATE notes_fts SET title = ?2 WHERE rowid = ?1",
+            params![id, title],
+        )?;
+        tx.execute(
+            "UPDATE notes_cjk SET title = ?2 WHERE rowid = ?1",
+            params![id, title],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Locks up front; a read upgraded to a write fails at once in WAL mode.
+    fn write_transaction(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+    }
+
+    // Rows of HIT_COLUMNS then the snippet.
+    fn hits(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<SearchHit>> {
+        let mut statement = self.conn.prepare(sql)?;
+        let rows = statement.query_map(params, |row| {
+            let policy: String = row.get(4)?;
+            Ok(SearchHit {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                note_type: row.get(2)?,
+                status: row.get(3)?,
+                write_policy: WritePolicy::parse(&policy).unwrap_or(WritePolicy::HumanLocked),
+                open_reviews: row.get::<_, i64>(5)? as usize,
+                rev_hash: RevHash::from_stored(row.get(6)?),
+                snippet: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // An attachment's indexed text and hash; None until it is indexed.
+    pub fn attachment_text(&self, path: &str) -> Result<Option<(String, RevHash)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT f.body, n.rev_hash FROM notes n JOIN notes_fts f ON f.rowid = n.id
+                 WHERE n.path = ?1 AND n.type = 'attachment'",
+                [path],
+                |row| Ok((row.get(0)?, RevHash::from_stored(row.get(1)?))),
+            )
+            .optional()?)
+    }
+}
+
+fn recreate(file: &Path) -> Result<Connection> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = file.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::remove_file(&name) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    let conn = Connection::open(file)?;
+    conn.execute_batch(SCHEMA)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(conn)
+}
+
+fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
+    Ok(tx
+        .query_row("SELECT id FROM notes WHERE path = ?1", [path], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
+// A row of path, title and icon as a note listing.
+fn listing(row: &Row) -> rusqlite::Result<NoteListing> {
+    Ok(NoteListing {
+        path: row.get(0)?,
+        title: row.get(1)?,
+        icon: row.get(2)?,
+    })
+}
+
+// A row of path, title, rev_hash, line, text, date and done as a calendar task.
+fn calendar_task(row: &Row) -> rusqlite::Result<CalendarTask> {
+    Ok(CalendarTask {
+        path: row.get(0)?,
+        title: row.get(1)?,
+        rev_hash: RevHash::from_stored(row.get(2)?),
+        task: DatedTask {
+            line: row.get::<_, i64>(3)? as usize,
+            text: row.get(4)?,
+            date: row.get(5)?,
+            done: row.get(6)?,
+        },
+    })
+}
+
+fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
+    for sql in [
+        "DELETE FROM notes_fts WHERE rowid = ?1",
+        "DELETE FROM notes_cjk WHERE rowid = ?1",
+        "DELETE FROM links WHERE note_id = ?1",
+        "DELETE FROM embeds WHERE note_id = ?1",
+        "DELETE FROM observations WHERE note_id = ?1",
+        "DELETE FROM events WHERE note_id = ?1",
+        "DELETE FROM tasks WHERE note_id = ?1",
+        "DELETE FROM notes WHERE id = ?1",
+    ] {
+        tx.execute(sql, [id])?;
+    }
+    Ok(())
+}
+
+// Quotes every term so user text is never FTS syntax; the last term matches as a prefix.
+fn fts_query(query: &str) -> Option<String> {
+    let terms: Vec<String> = query.split_whitespace().map(quote_phrase).collect();
+    let last = terms.last()?;
+    let mut quoted = terms[..terms.len() - 1].to_vec();
+    quoted.push(format!("{last}*"));
+    Some(quoted.join(" "))
+}
+
+fn quote_phrase(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+fn escape_like(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF // Hiragana, Katakana.
+        | 0x3400..=0x4DBF // CJK Extension A.
+        | 0x4E00..=0x9FFF // CJK Unified Ideographs.
+        | 0xAC00..=0xD7AF // Hangul syllables.
+        | 0xF900..=0xFAFF // CJK Compatibility Ideographs.
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn index_note(db: &mut IndexDb, path: &str, text: &str) {
+        let path = VaultPath::parse(path).unwrap();
+        let facts = NoteFacts::extract(&path, text);
+        let stamp = FileStamp {
+            rev_hash: RevHash::of(text.as_bytes()),
+            mtime: 1,
+            size: text.len() as i64,
+        };
+        db.upsert(&path, &facts, &stamp).unwrap();
+    }
+
+    fn open() -> (tempfile::TempDir, IndexDb) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = IndexDb::open(&dir.path().join("index.db")).unwrap();
+        (dir, db)
+    }
+
+    fn paths(hits: Vec<SearchHit>) -> Vec<String> {
+        hits.into_iter().map(|hit| hit.path).collect()
+    }
+
+    #[test]
+    fn searches_with_title_ranked_first_and_prefix_matching() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "a.md",
+            "---\ntitle: Notes\n---\nConsensus appears in the body.\n",
+        );
+        index_note(&mut db, "b.md", "---\ntitle: Consensus\n---\nBody.\n");
+        assert_eq!(
+            paths(db.search("consensus", 10).unwrap()),
+            vec!["b.md", "a.md"]
+        );
+        assert_eq!(paths(db.search("consen", 10).unwrap()).len(), 2);
+        assert!(db.search("\"unbalanced (", 10).unwrap().is_empty());
+        assert!(db.search("   ", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_filters_by_type_and_status_and_carries_each_hits_facts() {
+        let (_dir, mut db) = open();
+        let essay = "---\ntitle: Raft\ntype: essay\nstatus: draft\nwrite_policy: review_only\n---\nConsensus.\n";
+        index_note(&mut db, "essay.md", essay);
+        index_note(
+            &mut db,
+            "plan.md",
+            "---\ntitle: Plan\ntype: project\nstatus: active\n---\nConsensus.\n",
+        );
+        index_note(&mut db, "loose.md", "Consensus without frontmatter.\n");
+
+        let hits = db
+            .search_filtered("consensus", &SearchFilter::default(), 10)
+            .unwrap();
+        assert_eq!(hits.len(), 3);
+        let filtered = |note_type, status| {
+            let filter = SearchFilter { note_type, status };
+            paths(db.search_filtered("consensus", &filter, 10).unwrap())
+        };
+        assert_eq!(filtered(Some("essay"), None), vec!["essay.md"]);
+        assert_eq!(filtered(None, Some("active")), vec!["plan.md"]);
+        assert_eq!(
+            filtered(Some("essay"), Some("active")),
+            Vec::<String>::new()
+        );
+
+        let hit = &db
+            .search_filtered("raft", &SearchFilter::default(), 10)
+            .unwrap()[0];
+        assert_eq!(hit.note_type.as_deref(), Some("essay"));
+        assert_eq!(hit.status.as_deref(), Some("draft"));
+        assert_eq!(hit.write_policy, WritePolicy::ReviewOnly);
+        assert_eq!(hit.open_reviews, 0);
+        assert_eq!(hit.rev_hash, RevHash::of(essay.as_bytes()));
+    }
+
+    #[test]
+    fn search_leaves_out_notes_under_templates() {
+        let (_dir, mut db) = open();
+        let text = "---\ntitle: Daily 會議記錄\n---\nStandup agenda.\n";
+        index_note(&mut db, "templates/daily.md", text);
+        index_note(&mut db, "Templates/weekly.md", text);
+        index_note(&mut db, "notes/templates/daily.md", text);
+        index_note(&mut db, "templates-guide.md", text);
+        let kept = vec!["notes/templates/daily.md", "templates-guide.md"];
+        let mut found = paths(db.search("standup", 10).unwrap());
+        found.sort();
+        assert_eq!(found, kept);
+        let mut found = paths(db.search("會議記錄", 10).unwrap());
+        found.sort();
+        assert_eq!(found, kept);
+        let mut found = paths(db.search("會", 10).unwrap());
+        found.sort();
+        assert_eq!(found, kept);
+        let filter = SearchFilter::default();
+        assert_eq!(db.search_filtered("agenda", &filter, 10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn searches_cjk_text() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "zh.md",
+            "---\ntitle: 會議\n---\n我們討論了分散式共識演算法。\n",
+        );
+        index_note(
+            &mut db,
+            "ja.md",
+            "---\ntitle: メモ\n---\n分散システムの設計。\n",
+        );
+        assert_eq!(paths(db.search("共識演算", 10).unwrap()), vec!["zh.md"]);
+        assert_eq!(paths(db.search("分散", 10).unwrap()), Vec::<String>::new());
+        assert_eq!(paths(db.search("會議", 10).unwrap()), vec!["zh.md"]);
+    }
+
+    #[test]
+    fn upsert_replaces_and_remove_deletes() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "a.md", "Old words [[x]]\n");
+        index_note(&mut db, "a.md", "New words\n");
+        assert!(db.search("old", 10).unwrap().is_empty());
+        assert_eq!(paths(db.search("new", 10).unwrap()), vec!["a.md"]);
+        assert!(
+            db.backlinks(&VaultPath::parse("x.md").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+
+        db.remove("a.md").unwrap();
+        assert!(db.search("new", 10).unwrap().is_empty());
+        assert!(db.stamps().unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_backlinks_case_insensitively() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "a.md", "See [[Projects/X]].\n");
+        index_note(
+            &mut db,
+            "b.md",
+            "See [[projects/x|alias]] and [[projects/x#Part]].\n",
+        );
+        index_note(&mut db, "c.md", "See [[projects/y]].\n");
+        let target = VaultPath::parse("projects/x.md").unwrap();
+        assert_eq!(db.backlinks(&target).unwrap(), vec!["a.md", "b.md"]);
+        let linking = db.linking_notes(&target).unwrap();
+        assert_eq!(
+            linking
+                .iter()
+                .map(|note| (note.path.as_str(), note.body.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("a.md", "See [[Projects/X]].\n"),
+                (
+                    "b.md",
+                    "See [[projects/x|alias]] and [[projects/x#Part]].\n"
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn lists_the_existing_notes_a_note_links_to() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "plan.md",
+            "See [[Sync]], [[sync|again]], [[gone]] and [[a/b]].\n",
+        );
+        index_note(&mut db, "sync.md", "---\ntitle: Sync\n---\n");
+        index_note(&mut db, "a/b.md", "---\ntitle: B\n---\n");
+        let plan = VaultPath::parse("plan.md").unwrap();
+        let linked: Vec<(String, String)> = db
+            .linked_notes(&plan)
+            .unwrap()
+            .into_iter()
+            .map(|note| (note.path, note.title))
+            .collect();
+        let expected = [("a/b.md", "B"), ("sync.md", "Sync")];
+        assert_eq!(
+            linked,
+            expected.map(|(path, title)| (path.to_owned(), title.to_owned()))
+        );
+        let lone = VaultPath::parse("sync.md").unwrap();
+        assert!(db.linked_notes(&lone).unwrap().is_empty());
+    }
+
+    #[test]
+    fn lists_note_paths_under_a_folder_last_first() {
+        let (_dir, mut db) = open();
+        for path in [
+            "log/2026-01.md",
+            "log/2026-02.md",
+            "log/old/x.md",
+            "logbook.md",
+            "a_b/c.md",
+        ] {
+            index_note(&mut db, path, "Text\n");
+        }
+        assert_eq!(
+            db.note_paths_under("log").unwrap(),
+            vec!["log/old/x.md", "log/2026-02.md", "log/2026-01.md"],
+        );
+        // `_` is literal, not a LIKE wildcard.
+        assert!(db.note_paths_under("a-b").unwrap().is_empty());
+    }
+
+    #[test]
+    fn lists_events_and_dated_tasks_in_a_date_range() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "before.md", "---\ndate: 2026-11-30\n---\n");
+        index_note(
+            &mut db,
+            "trip.md",
+            "---\ntitle: Trip\ndate: 2026-11-29\nend: 2026-12-01\n---\n",
+        );
+        index_note(
+            &mut db,
+            "standup.md",
+            "---\ntitle: Standup\ndate: 2026-12-01\ntime: '09:00'\n---\n",
+        );
+        index_note(
+            &mut db,
+            "review.md",
+            "---\ntitle: Review\ndate: 2026-12-07\n---\n",
+        );
+        index_note(&mut db, "after.md", "---\ndate: 2026-12-08\n---\n");
+        let todo = "- [ ] Pay 📅 2026-12-07\n- [x] Book 📅 2026-12-01\n- [ ] Later 📅 2026-12-08\n";
+        index_note(&mut db, "todo.md", todo);
+
+        let events: Vec<(String, String)> = db
+            .events_between("2026-12-01", "2026-12-07")
+            .unwrap()
+            .into_iter()
+            .map(|event| (event.path, event.dates.date))
+            .collect();
+        let expected = [
+            ("trip.md", "2026-11-29"),
+            ("standup.md", "2026-12-01"),
+            ("review.md", "2026-12-07"),
+        ];
+        assert_eq!(
+            events,
+            expected.map(|(path, date)| (path.to_owned(), date.to_owned()))
+        );
+
+        let tasks = db.tasks_between("2026-12-01", "2026-12-07").unwrap();
+        let found: Vec<_> = tasks
+            .iter()
+            .map(|task| (task.task.text.as_str(), task.task.line, task.task.done))
+            .collect();
+        assert_eq!(found, vec![("Book", 2, true), ("Pay", 1, false)]);
+        assert_eq!(tasks[0].rev_hash, RevHash::of(todo.as_bytes()));
+
+        // A reindex without the date or tasks drops them.
+        index_note(&mut db, "review.md", "---\ntitle: Review\n---\n");
+        index_note(&mut db, "todo.md", "- [ ] Pay\n");
+        assert_eq!(
+            db.events_between("2026-12-07", "2026-12-07").unwrap(),
+            vec![]
+        );
+        assert_eq!(
+            db.tasks_between("2026-12-01", "2026-12-07").unwrap(),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn lists_overdue_tasks_oldest_first() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "work.md",
+            "- [ ] Today 📅 2026-12-07\n- [ ] Yesterday 📅 2026-12-06\n- [x] Done 📅 2026-12-01\n",
+        );
+        index_note(&mut db, "alpha.md", "- [ ] Old 📅 2025-01-31\n");
+        index_note(&mut db, "beta.md", "- [ ] Same day 📅 2026-12-06\n");
+
+        let overdue: Vec<_> = db
+            .overdue_tasks("2026-12-07")
+            .unwrap()
+            .into_iter()
+            .map(|task| (task.path, task.task.text, task.task.line))
+            .collect();
+        let expected = [
+            ("alpha.md", "Old", 1),
+            ("beta.md", "Same day", 1),
+            ("work.md", "Yesterday", 2),
+        ];
+        assert_eq!(
+            overdue,
+            expected.map(|(path, text, line)| (path.to_owned(), text.to_owned(), line))
+        );
+        assert_eq!(db.overdue_tasks("2025-01-31").unwrap(), vec![]);
+        // Reads only open tasks, however many done ones history holds.
+        let mut statement = db
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT t.line FROM tasks t JOIN notes n ON n.id = t.note_id
+                 WHERE t.done = 0 AND t.date < ?1 ORDER BY t.date, n.title, n.path, t.line",
+            )
+            .unwrap();
+        let plan: Vec<String> = statement
+            .query_map(["2026-12-07"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("tasks_open_by_date")),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn schema_change_rebuilds_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("index.db");
+        let mut db = IndexDb::open(&file).unwrap();
+        index_note(&mut db, "a.md", "Text\n");
+        db.conn.pragma_update(None, "user_version", 0).unwrap();
+        drop(db);
+        assert!(IndexDb::open(&file).unwrap().stamps().unwrap().is_empty());
+    }
+}

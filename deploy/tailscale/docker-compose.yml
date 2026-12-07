@@ -1,0 +1,61 @@
+# CortexMD server on a Tailscale tailnet (docs/05 §2). The server shares the Tailscale
+# container's network namespace, so it is reached at http://cortex:8080 on the tailnet
+# only; no port is published on the host.
+#
+# Setup:
+# - Make a Tailscale auth key, put it in ./secrets/ts_authkey.
+# - docker compose up -d
+# - docker compose exec server cortex-server init --admin <name> --email <email>
+# - docker compose exec server cortex-server pair <name>
+
+services:
+  tailscale:
+    image: docker.io/tailscale/tailscale:v1.90.6
+    restart: unless-stopped
+    hostname: cortex
+    environment:
+      TS_AUTHKEY: file:/run/secrets/ts_authkey
+      TS_HOSTNAME: cortex
+      TS_STATE_DIR: /var/lib/tailscale
+      # Kernel networking, so tailnet traffic reaches the server's listener.
+      TS_USERSPACE: 'false'
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    secrets:
+      - ts_authkey
+
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    image: cortex-server:latest
+    restart: unless-stopped
+    init: true
+    network_mode: service:tailscale
+    depends_on: [tailscale]
+    environment:
+      TZ: ${TZ:-UTC}
+      # No proxy: the socket address is the client's tailnet address.
+      RUST_LOG: ${RUST_LOG:-info}
+      # With a backup deploy key (see below):
+      # CORTEX_BACKUP_KEY: /run/secrets/backup_key
+    volumes:
+      - cortex-data:/data
+    # Off-site Git backup: put a deploy key, readable by uid 10001 and mode 600, in
+    # ./secrets/backup_key, then uncomment this and the secret below.
+    # secrets:
+    #   - backup_key
+
+secrets:
+  ts_authkey:
+    file: ./secrets/ts_authkey
+  # backup_key:
+  #   file: ./secrets/backup_key
+
+volumes:
+  cortex-data:
+  tailscale-state:

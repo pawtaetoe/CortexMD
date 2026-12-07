@@ -1,0 +1,21 @@
+[package]
+name = "cortex-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jiff = "1.1.0"
+rmcp = { version = "3.12.1", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tracing = "0.1.44"
+vault-core = { path = "../vault-core" }
+
+[dev-dependencies]
+axum = { version = "0.8.9", default-features = false }
+rmcp = { version = "3.12.1", default-features = false, features = ["client"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

@@ -1,10 +1,10 @@
-use std::path::{Component, Path};
+use std::path::Path;
 use std::time::Duration;
 
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, VaultPath};
+use vault_core::{Vault, VaultError, VaultPath, in_hidden_folder};
 
 use crate::{AppState, LOCAL_USER};
 
@@ -28,7 +28,7 @@ impl VaultWatcher {
                 // The index and history live under `.cortex`; their writes must not loop back.
                 Ok(DebouncedEventBatch::Events(events)) => events
                     .iter()
-                    .any(|event| !hidden(&root_for_events, &event.path)),
+                    .any(|event| !in_hidden_folder(&root_for_events, &event.path)),
                 // Events were missed, so any note may have changed.
                 Ok(DebouncedEventBatch::Rescan) => true,
                 Ok(_) | Err(_) => false,
@@ -42,15 +42,6 @@ impl VaultWatcher {
             _debouncer: debouncer,
         })
     }
-}
-
-// Whether `path` is inside a hidden folder of the vault, or is a hidden file.
-fn hidden(root: &Path, path: &Path) -> bool {
-    let inside = path.strip_prefix(root).unwrap_or(path);
-    inside.components().any(|part| match part {
-        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
-        _ => false,
-    })
 }
 
 // Runs on the debouncer's thread, so it waits for the vault thread in place.
@@ -97,15 +88,6 @@ pub fn report_unadopted(failed: &[(VaultPath, VaultError)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hidden_paths_are_the_apps_own_folders_and_dotfiles() {
-        let root = Path::new("/home/me/CortexMD");
-        assert!(hidden(root, &root.join(".cortex/index.db-wal")));
-        assert!(hidden(root, &root.join("plan/.plan.md.swp")));
-        assert!(!hidden(root, &root.join("plan/steps.md")));
-        assert!(!hidden(root, root));
-    }
 
     #[test]
     fn a_rescan_for_a_vault_no_longer_open_does_nothing() {

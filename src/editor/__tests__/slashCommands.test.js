@@ -241,6 +241,31 @@ describe('Due date', () => {
     )
   })
 
+  it('selects a date the to-do already has rather than adding a second', () => {
+    const dated = [
+      ['- [ ] Pay rent 📅 2026-12-24 /x', '- [ ] Pay rent 📅 2026-12-24'],
+      ['- [ ] Pay/x rent 📅 2026-12-24 #home', '- [ ] Pay rent 📅 2026-12-24 #home'],
+      ['- [ ] **Pay** 📅2026-12-24 /x', '- [ ] **Pay** 📅2026-12-24'],
+      // The Calendar reads the last one.
+      ['- [ ] 📅 2026-12-01 Pay 📅 2026-12-24 /x', '- [ ] 📅 2026-12-01 Pay 📅 2026-12-24'],
+    ]
+    for (const [markdown, expected] of dated) {
+      expect(insert('dueDate', markdown).trimEnd(), markdown).toBe(expected)
+      expect(selected(), markdown).toBe('2026-12-24')
+    }
+  })
+
+  it('adds a date when the marker on the line has none the Calendar reads', () => {
+    const undated = [
+      ['- [ ] Pay 📅 soon /x', '- [ ] Pay 📅 soon 📅 2026-12-07'],
+      ['- [ ] Pay 📅 2026-12-24x /x', '- [ ] Pay 📅 2026-12-24x 📅 2026-12-07'],
+    ]
+    for (const [markdown, expected] of undated) {
+      expect(insert('dueDate', markdown).trimEnd(), markdown).toBe(expected)
+      expect(selected(), markdown).toBe('2026-12-07')
+    }
+  })
+
   it('survives a save and reload, and undoes in one step', () => {
     const saved = insert('dueDate', '- [x] Book flights /x')
     expect(codec.serialize(codec.parse(saved))).toBe(saved)

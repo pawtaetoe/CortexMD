@@ -3,60 +3,92 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, BlockTarget, EditorSave, Envelope, MediaSize, NoteDraft, RevHash, Vault,
-    VaultError, VaultPath, YamlValue, edit_frontmatter, media_size,
+    Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, ErrorCode, MediaSize, NoteDraft,
+    RevHash, Vault, VaultError, VaultPath, YamlMapping, YamlValue, check_frontmatter,
+    edit_frontmatter, is_date, media_size,
 };
 
 use crate::vault_service::VaultGone;
-use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER};
+use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
 
-// Errors as the webview sees them: a stable code plus a readable message.
+// Errors as the webview sees them: a vault-core code, plus a message written for the user
+// when there is one. Without it, the webview shows its own words for the code (src/vault.js).
 #[derive(Debug, Serialize)]
 pub struct CommandError {
-    code: &'static str,
-    message: String,
+    code: ErrorCode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 impl From<VaultError> for CommandError {
     fn from(error: VaultError) -> Self {
-        Self {
-            code: error.code(),
-            message: error.to_string(),
+        match error {
+            // Worded for agents (docs/02 §1) or raw system text, so not shown as is.
+            VaultError::NotFound(_)
+            | VaultError::PathInvalid { .. }
+            | VaultError::AlreadyExists(_)
+            | VaultError::PolicyDenied { .. }
+            | VaultError::StaleRev { .. }
+            | VaultError::TooLarge { .. }
+            | VaultError::FrontmatterInvalid => Self::coded(error.code()),
+            VaultError::Io(io) => match io.kind() {
+                io::ErrorKind::StorageFull => Self::new(ErrorCode::Internal, DISK_FULL),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                    Self::new(ErrorCode::NotWritable, vault_place::DENIED)
+                }
+                _ => Self::internal(io),
+            },
+            VaultError::Db(_) => Self::internal(error),
+            _ => Self::new(error.code(), error.to_string()),
         }
     }
 }
 
+const DISK_FULL: &str = "The disk is full. Free some space, then try again.";
+
 impl From<VaultGone> for CommandError {
     fn from(_: VaultGone) -> Self {
-        Self {
-            code: "INTERNAL",
-            message: "The vault is closed. Restart CortexMD.".to_owned(),
-        }
+        Self::coded(ErrorCode::NoVault)
     }
 }
 
 pub(crate) type CommandResult<T> = Result<T, CommandError>;
 
 impl CommandError {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
-            message: message.into(),
+            message: Some(message.into()),
         }
     }
 
-    pub(crate) fn message(&self) -> &str {
-        &self.message
+    // Shown with the webview's words for `code`.
+    pub(crate) fn coded(code: ErrorCode) -> Self {
+        Self {
+            code,
+            message: None,
+        }
+    }
+
+    // An unexpected failure: logged, and shown with the webview's words for INTERNAL.
+    pub(crate) fn internal(error: impl std::fmt::Display) -> Self {
+        eprintln!("A command failed: {error}");
+        Self::coded(ErrorCode::Internal)
     }
 
     #[cfg(test)]
-    pub(crate) fn code(&self) -> &'static str {
+    pub(crate) fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> ErrorCode {
         self.code
     }
 }
@@ -85,12 +117,14 @@ pub struct NoteParts {
 impl NoteParts {
     fn from_bytes(path: &VaultPath, bytes: Vec<u8>) -> CommandResult<Self> {
         let rev = RevHash::of(&bytes).as_str().to_owned();
-        let text = String::from_utf8(bytes).map_err(|_| CommandError {
-            code: "NOT_TEXT",
-            message: format!(
-                "{} is not UTF-8 text and cannot be edited here.",
-                path.as_str()
-            ),
+        let text = String::from_utf8(bytes).map_err(|_| {
+            CommandError::new(
+                ErrorCode::NotText,
+                format!(
+                    "{} isn’t plain text, so it can’t be edited here.",
+                    path.as_str()
+                ),
+            )
         })?;
         let envelope = Envelope::split(&text);
         let frontmatter = envelope.frontmatter.unwrap_or_default();
@@ -148,7 +182,7 @@ pub struct SearchResult {
     attachment: Option<String>,
 }
 
-fn human() -> Actor {
+pub(crate) fn human() -> Actor {
     Actor::new(LOCAL_USER, ActorKind::Human)
 }
 
@@ -222,28 +256,59 @@ pub async fn save_note(
     })
 }
 
-// Applies property edits to a frontmatter block; `null` removes a key. Touches no file.
+// Applies property edits to the frontmatter block of the note at `path`; `null` removes a
+// key. An edit giving a known key the wrong shape is refused (docs/01 §2). Touches no file.
 #[tauri::command]
 pub fn set_properties(
+    path: String,
     frontmatter: String,
     edits: Vec<(String, JsonValue)>,
 ) -> CommandResult<EditedFrontmatter> {
-    let mut yaml_edits = Vec::with_capacity(edits.len());
-    for (key, value) in &edits {
-        let value = match value {
-            JsonValue::Null => None,
-            value => Some(
-                serde_json::from_value::<YamlValue>(value.clone())
-                    .map_err(|_| VaultError::FrontmatterInvalid)?,
-            ),
-        };
-        yaml_edits.push((key.as_str(), value));
-    }
-    let frontmatter = edit_frontmatter(&frontmatter, &yaml_edits)?;
+    let path = note_path(&path)?;
+    let edited = edit_frontmatter(&frontmatter, &yaml_edits(&edits)?)?;
+    // A lone block reads as a note with no body.
+    check_frontmatter(&path, &edited, Some(&frontmatter))?;
     Ok(EditedFrontmatter {
-        properties: properties(&frontmatter),
-        frontmatter,
+        properties: properties(&edited),
+        frontmatter: edited,
     })
+}
+
+// Sets or removes (`null`) frontmatter keys of the page at `path` as it is now, in one write
+// that never leaves a conflict copy, and returns its new rev (docs/03 §4, Calendar).
+#[tauri::command]
+pub async fn edit_properties(
+    state: State<'_, AppState>,
+    path: String,
+    edits: Vec<(String, JsonValue)>,
+) -> CommandResult<String> {
+    let path = note_path(&path)?;
+    let rev = state
+        .vault
+        .run(move |vault| {
+            let edits = yaml_edits(&edits)?;
+            vault.edit_properties(&path, &edits, &human())
+        })
+        .await??;
+    Ok(rev.as_str().to_owned())
+}
+
+// The UI's `[key, value]` property edits as YAML; `null` removes a key.
+fn yaml_edits(edits: &[(String, JsonValue)]) -> vault_core::Result<Vec<(&str, Option<YamlValue>)>> {
+    edits
+        .iter()
+        .map(|(key, value)| {
+            let value = match value {
+                JsonValue::Null => None,
+                value => Some(yaml_value(value)?),
+            };
+            Ok((key.as_str(), value))
+        })
+        .collect()
+}
+
+fn yaml_value(value: &JsonValue) -> vault_core::Result<YamlValue> {
+    serde_json::from_value(value.clone()).map_err(|_| VaultError::FrontmatterInvalid)
 }
 
 // The loaded text's own hash is the rev the editor read.
@@ -321,6 +386,103 @@ pub async fn linked_from(
         .collect())
 }
 
+// An event page in the calendar (docs/01 §7); `end` is `date` for a one-day event, and `time`
+// is null for an all-day one.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventEntry {
+    path: String,
+    title: String,
+    icon: Option<String>,
+    date: String,
+    end: String,
+    time: Option<String>,
+    end_time: Option<String>,
+}
+
+// A dated task: `title` is its page's, `rev` the page's hash to tick it with, `line` 1-based.
+#[derive(Debug, Serialize)]
+pub struct TaskEntry {
+    path: String,
+    title: String,
+    rev: String,
+    line: usize,
+    text: String,
+    date: String,
+    done: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CalendarRange {
+    events: Vec<EventEntry>,
+    tasks: Vec<TaskEntry>,
+}
+
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
+// index; no file is read.
+#[tauri::command]
+pub async fn calendar(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> CommandResult<CalendarRange> {
+    if !is_date(&from) || !is_date(&to) || from > to {
+        return Err(CommandError::new(
+            ErrorCode::PathInvalid,
+            "The calendar asked for days that aren’t a valid range.",
+        ));
+    }
+    let (events, tasks) = state
+        .vault
+        .run(move |vault| vault.calendar(&from, &to))
+        .await??;
+    Ok(CalendarRange {
+        events: events
+            .into_iter()
+            .map(|event| EventEntry {
+                path: event.path,
+                title: event.title,
+                icon: event.icon,
+                date: event.dates.date,
+                end: event.dates.end,
+                time: event.dates.time,
+                end_time: event.dates.end_time,
+            })
+            .collect(),
+        tasks: tasks
+            .into_iter()
+            .map(|task| TaskEntry {
+                path: task.path,
+                title: task.title,
+                rev: task.rev_hash.as_str().to_owned(),
+                line: task.task.line,
+                text: task.task.text,
+                date: task.task.date,
+                done: task.task.done,
+            })
+            .collect(),
+    })
+}
+
+// Ticks or unticks the task on `line` of the page at `path`, still at `rev`, and returns the
+// page's new rev; STALE_REV if the page changed since, NOT_FOUND if the line is no task.
+#[tauri::command]
+pub async fn set_task_done(
+    state: State<'_, AppState>,
+    path: String,
+    rev: String,
+    line: usize,
+    done: bool,
+) -> CommandResult<String> {
+    let path = note_path(&path)?;
+    let expected = version_hash(&rev)?;
+    let rev = state
+        .vault
+        .run(move |vault| vault.set_task_done(&path, line, &expected, done, &human()))
+        .await??;
+    Ok(rev.as_str().to_owned())
+}
+
 // One earlier version of a note: `replaced_at` (unix seconds) is when `actor` replaced it;
 // `restore` when that write restored a past version, and `replaced_by` the hash it produced.
 #[derive(Debug, Serialize)]
@@ -340,10 +502,8 @@ pub struct DiffLineView {
 }
 
 fn version_hash(version: &str) -> CommandResult<RevHash> {
-    RevHash::parse(version).ok_or_else(|| CommandError {
-        code: "PATH_INVALID",
-        message: "That version id is not valid.".to_owned(),
-    })
+    RevHash::parse(version)
+        .ok_or_else(|| CommandError::new(ErrorCode::PathInvalid, "That version id is not valid."))
 }
 
 // A note's history: `current` is the hash of the file now (`None` once deleted), and
@@ -397,7 +557,11 @@ pub async fn compare_version(
         .vault
         .run(move |vault| vault.compare_version(&path, &version))
         .await??;
-    Ok(hunks
+    Ok(hunk_views(hunks))
+}
+
+fn hunk_views(hunks: Vec<Vec<DiffLine>>) -> Vec<Vec<DiffLineView>> {
+    hunks
         .into_iter()
         .map(|hunk| {
             hunk.into_iter()
@@ -407,7 +571,80 @@ pub async fn compare_version(
                 })
                 .collect()
         })
-        .collect())
+        .collect()
+}
+
+// The changes keeping `other`'s text as the note at `path` would make: `removed` lines are only
+// in the note, `added` lines only in `other`. Empty when they match.
+#[tauri::command]
+pub async fn compare_notes(
+    state: State<'_, AppState>,
+    path: String,
+    other: String,
+) -> CommandResult<Vec<Vec<DiffLineView>>> {
+    let path = note_path(&path)?;
+    let other = note_path(&other)?;
+    let hunks = state
+        .vault
+        .run(move |vault| vault.compare_notes(&path, &other))
+        .await??;
+    Ok(hunk_views(hunks))
+}
+
+// Writes the conflict copy read as `copy_base` over the note the editor loaded as `base`, and
+// moves the copy to the Bin, in one commit. `STALE_REV` if either changed since.
+#[tauri::command]
+pub async fn keep_copy(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    copy: String,
+    copy_base: NoteParts,
+) -> CommandResult<NoteParts> {
+    let path = note_path(&path)?;
+    let copy = note_path(&copy)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let copy_expected = RevHash::of(
+        copy_base
+            .assemble(&copy_base.frontmatter, &copy_base.body)
+            .as_bytes(),
+    );
+    let bytes = {
+        let path = path.clone();
+        state
+            .vault
+            .run(move |vault| -> vault_core::Result<Vec<u8>> {
+                vault.keep_copy(&path, &expected, &copy, &copy_expected, &human())?;
+                Ok(vault.read(&path)?.0)
+            })
+            .await??
+    };
+    NoteParts::from_bytes(&path, bytes)
+}
+
+// Moves the conflict copy read as `copy_base` to the Bin, keeping the note the editor loaded
+// as `base`. `STALE_REV` if either changed since.
+#[tauri::command]
+pub async fn keep_theirs(
+    state: State<'_, AppState>,
+    path: String,
+    base: NoteParts,
+    copy: String,
+    copy_base: NoteParts,
+) -> CommandResult<()> {
+    let path = note_path(&path)?;
+    let copy = note_path(&copy)?;
+    let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+    let copy_expected = RevHash::of(
+        copy_base
+            .assemble(&copy_base.frontmatter, &copy_base.body)
+            .as_bytes(),
+    );
+    state
+        .vault
+        .run(move |vault| vault.keep_theirs(&path, &expected, &copy, &copy_expected, &human()))
+        .await??;
+    Ok(())
 }
 
 // Writes `version` back over the note the editor loaded as `base`, as a new version, so the
@@ -440,22 +677,23 @@ pub async fn restore_version(
     NoteParts::from_bytes(&path, bytes)
 }
 
-// Creates an untitled note at the top of the vault and returns it.
+// Creates a note at the top of the vault titled `title` ("Untitled" when blank or absent),
+// with any more frontmatter `properties` in the same write, and returns it.
 #[tauri::command]
-pub async fn create_note(state: State<'_, AppState>) -> CommandResult<NoteEntry> {
-    let draft = NoteDraft {
-        title: NEW_PAGE_TITLE.to_owned(),
-        note_type: None,
-        body: String::new(),
-        tags: Vec::new(),
-    };
+pub async fn create_note(
+    state: State<'_, AppState>,
+    title: Option<String>,
+    properties: Option<JsonMap<String, JsonValue>>,
+) -> CommandResult<NoteEntry> {
+    let draft = page_draft(title.as_deref().unwrap_or_default(), properties)?;
+    let title = draft.title.clone();
     let (path, _) = state
         .vault
         .run(move |vault| vault.create_titled_note("", &draft, &human()))
         .await??;
     Ok(NoteEntry {
         path: path.as_str().to_owned(),
-        title: NEW_PAGE_TITLE.to_owned(),
+        title,
         icon: None,
     })
 }
@@ -468,22 +706,41 @@ fn page_title(title: &str) -> String {
     }
 }
 
-// Creates a sub-page of `parent` titled `title` ("Untitled" when blank) and returns it.
+// A new page titled as `page_title` says, with `properties` after the usual keys.
+fn page_draft(
+    title: &str,
+    properties: Option<JsonMap<String, JsonValue>>,
+) -> CommandResult<NoteDraft> {
+    let title = page_title(title);
+    let mut mapping = YamlMapping::new();
+    for (key, value) in properties.unwrap_or_default() {
+        mapping.insert(YamlValue::String(key), yaml_value(&value)?);
+    }
+    Ok(NoteDraft {
+        title,
+        note_type: None,
+        body: String::new(),
+        tags: Vec::new(),
+        properties: mapping,
+    })
+}
+
+// Creates a sub-page of `parent` titled `title` ("Untitled" when blank), with any more
+// frontmatter `properties` in the same write, and returns it.
 #[tauri::command]
 pub async fn create_sub_page(
     state: State<'_, AppState>,
     parent: String,
     title: String,
+    properties: Option<JsonMap<String, JsonValue>>,
 ) -> CommandResult<NoteEntry> {
     let parent = note_path(&parent)?;
-    let title = page_title(&title);
-    let (path, _) = {
-        let title = title.clone();
-        state
-            .vault
-            .run(move |vault| vault.create_sub_page(&parent, &title, &human()))
-            .await??
-    };
+    let draft = page_draft(&title, properties)?;
+    let title = draft.title.clone();
+    let (path, _) = state
+        .vault
+        .run(move |vault| vault.create_sub_page(&parent, &draft, &human()))
+        .await??;
     Ok(NoteEntry {
         path: path.as_str().to_owned(),
         title,
@@ -696,9 +953,12 @@ pub async fn reveal_page(state: State<'_, AppState>, path: String) -> CommandRes
     let shown = path.as_str().to_owned();
     let file = state.vault.run(move |vault| vault.file_path(&path)).await?;
     fs::metadata(&file).map_err(|error| missing_file(&shown, error))?;
-    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|error| CommandError {
-        code: "IO",
-        message: format!("Couldn’t show {shown}: {error}"),
+    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|error| {
+        eprintln!("Couldn't show {shown} in the file manager: {error}");
+        CommandError::new(
+            ErrorCode::Internal,
+            format!("Couldn’t open the file manager to show {shown}."),
+        )
     })
 }
 
@@ -738,10 +998,7 @@ fn attachment_file(attachments: &Path, src: &str) -> CommandResult<PathBuf> {
 fn missing_file(src: &str, error: io::Error) -> CommandError {
     match error.kind() {
         io::ErrorKind::NotFound => VaultError::NotFound(src.to_owned()).into(),
-        _ => CommandError {
-            code: "IO",
-            message: format!("Couldn’t read {src}: {error}"),
-        },
+        _ => VaultError::from(error).into(),
     }
 }
 
@@ -788,10 +1045,7 @@ pub struct ImportedFile {
 }
 
 fn bad_import(message: &str) -> CommandError {
-    CommandError {
-        code: "PATH_INVALID",
-        message: message.to_owned(),
-    }
+    CommandError::new(ErrorCode::PathInvalid, message)
 }
 
 fn import_target(headers: &tauri::http::HeaderMap) -> CommandResult<ImportTarget> {
@@ -882,9 +1136,12 @@ fn stored_name(stored: &VaultPath) -> String {
 pub async fn open_attachment(state: State<'_, AppState>, src: String) -> CommandResult<()> {
     let file = open_vault_attachment(&state, &src).await?;
     fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
-    tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|error| CommandError {
-        code: "IO",
-        message: format!("Couldn’t open {src}: {error}"),
+    tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|error| {
+        eprintln!("Couldn't open {src} in its app: {error}");
+        CommandError::new(
+            ErrorCode::Internal,
+            format!("Couldn’t open {src}. Check that an app for this kind of file is installed."),
+        )
     })
 }
 
@@ -897,6 +1154,98 @@ mod tests {
     fn parts(text: &str) -> NoteParts {
         let path = VaultPath::parse("projects/a.md").unwrap();
         NoteParts::from_bytes(&path, text.as_bytes().to_vec()).unwrap()
+    }
+
+    // The webview keys its messages on this list; src/__tests__/vault.test.js checks each has one.
+    #[test]
+    fn the_webview_lists_every_error_code() {
+        let listed: Vec<String> =
+            serde_json::from_str(include_str!("../../src/errorCodes.json")).unwrap();
+        let codes: Vec<&str> = ErrorCode::ALL.iter().map(|code| code.as_str()).collect();
+        assert_eq!(
+            listed, codes,
+            "update src/errorCodes.json to match ErrorCode"
+        );
+    }
+
+    #[test]
+    fn errors_worded_for_people_keep_their_message() {
+        let held = json!(CommandError::from(VaultError::FileInUse("Plan.md".into())));
+        assert_eq!(
+            held,
+            json!({
+                "code": "FILE_IN_USE",
+                "message": "“Plan.md” is open in another app. Close it there, then try again.",
+            }),
+        );
+        let read_only = json!(CommandError::from(VaultError::ReadOnlyFile(
+            "Plan.md".into()
+        )));
+        assert_eq!(
+            read_only,
+            json!({
+                "code": "NOT_WRITABLE",
+                "message": "“Plan.md” is read-only. Turn off Read-only in its Properties, then try again.",
+            }),
+        );
+    }
+
+    #[test]
+    fn agent_and_system_errors_leave_the_wording_to_the_webview() {
+        let gone = CommandError::from(VaultError::NotFound("a.md".into()));
+        assert_eq!(json!(gone), json!({ "code": "NOT_FOUND" }));
+        let unsafe_edit = CommandError::from(VaultError::FrontmatterInvalid);
+        assert_eq!(json!(unsafe_edit), json!({ "code": "FRONTMATTER_INVALID" }));
+        let storage = CommandError::from(VaultError::Io(io::Error::other("disk on fire")));
+        assert_eq!(json!(storage), json!({ "code": "INTERNAL" }));
+        assert_eq!(
+            json!(CommandError::from(VaultGone)),
+            json!({ "code": "NO_VAULT" })
+        );
+    }
+
+    #[test]
+    fn storage_failures_a_person_can_fix_say_how() {
+        let io_error = |kind| CommandError::from(VaultError::Io(io::Error::from(kind)));
+        let full = io_error(io::ErrorKind::StorageFull);
+        assert_eq!(
+            json!(full),
+            json!({
+                "code": "INTERNAL",
+                "message": "The disk is full. Free some space, then try again.",
+            }),
+        );
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::ReadOnlyFilesystem,
+        ] {
+            let denied = io_error(kind);
+            assert_eq!(denied.code(), ErrorCode::NotWritable);
+            assert!(denied.message().unwrap().contains("permissions"));
+        }
+    }
+
+    #[test]
+    fn property_edits_must_give_known_keys_their_shape() {
+        let edit = |key: &str, value| {
+            let block = "---\nstatus: draft\n---\n".to_owned();
+            set_properties("a.md".into(), block, vec![(key.to_owned(), value)])
+        };
+        let refused = edit("status", json!(3)).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::FrontmatterInvalid);
+        assert!(refused.message().unwrap().contains("`status`"));
+        // A key the block already had stays as it is while others change.
+        let edited = edit("title", json!("T")).unwrap();
+        assert_eq!(edited.frontmatter, "---\nstatus: draft\ntitle: T\n---\n");
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_not_text() {
+        let path = VaultPath::parse("projects/a.md").unwrap();
+        let error = NoteParts::from_bytes(&path, vec![0xff, 0xfe])
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), ErrorCode::NotText);
     }
 
     #[test]

@@ -377,7 +377,7 @@ body {
   stroke-linejoin: round;
 }
 
-.note-content .callout-kind:hover,
+.note-content .callout-kind:enabled:hover,
 .note-content .callout-kind[aria-expanded='true'] {
   background: color-mix(in oklab, var(--callout-accent) 14%, transparent);
 }

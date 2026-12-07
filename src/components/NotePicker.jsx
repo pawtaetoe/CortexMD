@@ -9,14 +9,24 @@ const LISTBOX_ID = 'note-picker-options'
 
 const TOP_LEVEL = { id: 'top', path: null, title: 'Top level', hint: 'Not inside any page' }
 
-// Picks where blocks or a page move to (docs/03 §3, Move to…): a search box over the notes.
+// Picks where blocks or a page move to (docs/03 §3, Move to…), or where a new event page goes:
+// a search box over the notes.
 // Before anything is typed it lists the first notes.
 // - `anchor`: viewport `{ left, top, bottom }` of what opened it.
 // - `exclude`: the open note's path, never offered.
 // - `allows(path)`: optional; only notes it accepts are offered.
 // - `topLevel`: offers "Top level" first, picked as `{ path: null }`.
 // - `onPick({ path, title })`; `onClose()` without a choice.
-export function NotePicker({ anchor, exclude, allows, topLevel = false, onPick, onClose }) {
+// - `label`: what picking does, naming the dialog and its search box.
+export function NotePicker({
+  anchor,
+  exclude,
+  allows,
+  topLevel = false,
+  label = 'Move to',
+  onPick,
+  onClose,
+}) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   const [all, setAll] = useState({ status: 'pending', results: [] })
@@ -105,7 +115,7 @@ export function NotePicker({ anchor, exclude, allows, topLevel = false, onPick, 
     <div
       ref={box}
       role="dialog"
-      aria-label="Move to"
+      aria-label={label}
       // Clicks inside never take focus from the input, which handles every key.
       onMouseDown={(event) => event.target.tagName !== 'INPUT' && event.preventDefault()}
       className="menu-enter fixed z-50 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-lg shadow-stone-900/10 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
@@ -118,9 +128,9 @@ export function NotePicker({ anchor, exclude, allows, topLevel = false, onPick, 
           setQueuedEnter(false)
         }}
         onKeyDown={onKeyDown}
-        placeholder="Move to…"
+        placeholder={`${label}…`}
         role="combobox"
-        aria-label="Note to move to"
+        aria-label={`Note to ${label.toLowerCase()}`}
         aria-expanded={options.length > 0}
         aria-controls={LISTBOX_ID}
         aria-autocomplete="list"

@@ -11,3 +11,5 @@
 - [ ] Open task
 - [x] Finished task
   - [ ] Nested subtask
+- [ ] Pay rent 📅 2026-12-10
+- [x] Book flights 📅 2026-12-01 #travel

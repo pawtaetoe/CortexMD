@@ -7,6 +7,8 @@ use crate::error::{Result, VaultError};
 pub(crate) const MAX_SEGMENT_BYTES: usize = 120;
 pub(crate) const MAX_PATH_CHARS: usize = 240;
 const ATTACHMENTS_DIR: &str = ".attachments";
+// The longest numbering and extension a renamed note may get.
+const NUMBERED_NOTE_SUFFIX: &str = "-100.md";
 const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*', '\\'];
 const RESERVED_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -89,11 +91,51 @@ fn check_segment(segment: &str) -> std::result::Result<(), &'static str> {
     if segment.ends_with('.') || segment.ends_with(' ') {
         return Err("path segment ends with a dot or space");
     }
-    let stem = segment.split('.').next().unwrap_or_default();
-    if RESERVED_NAMES.contains(&stem.to_ascii_uppercase().as_str()) {
+    if is_reserved(segment) {
         return Err("path uses a name reserved on Windows");
     }
     Ok(())
+}
+
+// Whether a file or folder may be called `name` on every platform.
+pub(crate) fn is_portable_segment(name: &str) -> bool {
+    check_segment(name).is_ok()
+}
+
+// Whether the name before the first dot is a Windows device name (`CON`, `COM1.notes`).
+fn is_reserved(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or_default();
+    RESERVED_NAMES.contains(&stem.to_ascii_uppercase().as_str())
+}
+
+// `name` made portable, for a note's stem or a folder: NFC, forbidden and control
+// characters as `-`, no trailing dot or space, `_` after a reserved name, and room left
+// for `-100.md`. Never empty.
+pub(crate) fn portable_stem(name: &str) -> String {
+    let mut stem: String = name
+        .nfc()
+        .map(|c| match c.is_control() || FORBIDDEN_CHARS.contains(&c) {
+            true => '-',
+            false => c,
+        })
+        .collect();
+    let trim_end = |stem: &mut String| stem.truncate(stem.trim_end_matches(['.', ' ']).len());
+    trim_end(&mut stem);
+    if is_reserved(&stem) {
+        let at = stem.find('.').unwrap_or(stem.len());
+        stem.insert(at, '_');
+    }
+    let room = MAX_SEGMENT_BYTES - NUMBERED_NOTE_SUFFIX.len();
+    let cut = (0..=room.min(stem.len()))
+        .rev()
+        .find(|&i| stem.is_char_boundary(i))
+        .unwrap_or(0);
+    stem.truncate(cut);
+    trim_end(&mut stem);
+    match stem.is_empty() {
+        true => "untitled".to_owned(),
+        false => stem,
+    }
 }
 
 // Notes are `.md` files outside hidden folders; attachments sit flat in `.attachments/`.
@@ -164,6 +206,32 @@ mod tests {
             long_segment.as_str(),
         ] {
             assert!(VaultPath::parse(input).is_err(), "accepted {input:?}");
+        }
+    }
+
+    #[test]
+    fn portable_stems_fix_only_what_breaks_the_rules() {
+        let long = "é".repeat(70);
+        for (input, expected) in [
+            ("Plan: Q3", "Plan- Q3"),
+            ("a<b>c\"d|e?f*g\\h", "a-b-c-d-e-f-g-h"),
+            ("tab\there", "tab-here"),
+            ("trailing. . ", "trailing"),
+            ("con", "con_"),
+            ("COM1.notes", "COM1_.notes"),
+            ("CON ", "CON_"),
+            ("...", "untitled"),
+            ("cafe\u{301}", "caf\u{e9}"),
+            ("Already fine", "Already fine"),
+            // 140 bytes cut to the 113 that leave room for `-100.md`, on a char boundary.
+            (long.as_str(), "é".repeat(56).as_str()),
+        ] {
+            let stem = portable_stem(input);
+            assert_eq!(stem, expected, "for {input:?}");
+            assert!(
+                is_portable_segment(&format!("{stem}-100.md")),
+                "for {input:?}"
+            );
         }
     }
 

@@ -82,6 +82,16 @@ describe('Sidebar page menus and Bin', () => {
     act(() => settings.click())
     expect(onSettings).toHaveBeenCalledWith(settings)
   })
+
+  it('shows the calendar from its entry, marked current while it shows', () => {
+    const onCalendar = vi.fn()
+    render({ onCalendar })
+    act(() => button('Calendar').click())
+    expect(onCalendar).toHaveBeenCalledOnce()
+    expect(button('Calendar').hasAttribute('aria-current')).toBe(false)
+    render({ onCalendar, calendarOpen: true })
+    expect(button('Calendar').getAttribute('aria-current')).toBe('page')
+  })
 })
 
 describe('Sidebar', () => {
@@ -153,6 +163,27 @@ describe('Sidebar', () => {
   it('invites a first page when the vault is empty', () => {
     render({ notes: { status: 'ready', items: [] } })
     expect(container.textContent).toContain('No pages yet')
+  })
+
+  it('turns off every change in a read-only vault, saying why', () => {
+    const onBin = vi.fn()
+    const onMove = vi.fn()
+    render({ readOnly: true, onBin, onMove })
+    for (const name of ['+ New page', 'Bin']) {
+      const off = button(name)
+      expect(off.getAttribute('aria-disabled')).toBe('true')
+      expect(off.title).toContain('open read-only')
+      act(() => off.click())
+    }
+    expect(onCreate).not.toHaveBeenCalled()
+    expect(onBin).not.toHaveBeenCalled()
+    expect(button('Add a page inside Reading')).toBeUndefined()
+    expect(button('Options for Reading')).toBeDefined()
+    expect(row('Reading').getAttribute('draggable')).toBeNull()
+    drag('dragstart', row('Reading'))
+    expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
+    drag('drop', row('Cortex'))
+    expect(onMove).not.toHaveBeenCalled()
   })
 })
 
@@ -278,5 +309,77 @@ describe('Sidebar page drags', () => {
     expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
     drag('drop', row('Cortex'))
     expect(onMove).not.toHaveBeenCalled()
+  })
+})
+
+describe('Sidebar motion', () => {
+  const proto = HTMLElement.prototype
+  const { animate, getBoundingClientRect, getClientRects } = proto
+
+  // Each element shows 10 px tall below the one before it in the page, so order is place,
+  // in a box showing all of them.
+  beforeEach(() => {
+    window.matchMedia = vi.fn(() => ({ matches: false }))
+    proto.animate = vi.fn(() => ({ cancel() {} }))
+    proto.getBoundingClientRect = function () {
+      const top = [...document.querySelectorAll('*')].indexOf(this) * 10
+      return { top, left: 0, height: 10 }
+    }
+    proto.getClientRects = function () {
+      return [this.getBoundingClientRect()]
+    }
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 10000 })
+  })
+
+  afterEach(() => {
+    proto.animate = animate
+    proto.getBoundingClientRect = getBoundingClientRect
+    proto.getClientRects = getClientRects
+    delete proto.clientHeight
+  })
+
+  const slid = () => proto.animate.mock.contexts.map((element) => element.dataset.flip).sort()
+  const listed = (items) => ({ notes: { status: 'ready', items } })
+
+  it('slides rows a rename reorders, never on the first showing', () => {
+    render()
+    expect(slid()).toEqual([])
+    render(
+      listed(ITEMS.map((item) => (item.path === 'reading.md' ? { ...item, title: 'A' } : item))),
+    )
+    expect(slid()).toEqual(['cortex.md', 'reading.md'])
+  })
+
+  it('slides a moved page from its old place', () => {
+    render({ activePath: 'cortex/sync.md' })
+    const moves = [{ from: 'reading.md', to: 'cortex/reading.md' }]
+    const items = ITEMS.map((item) =>
+      item.path === 'reading.md' ? { ...item, path: 'cortex/reading.md' } : item,
+    )
+    render({ activePath: 'cortex/sync.md', moves, ...listed(items) })
+    expect(slid()).toContain('cortex/reading.md')
+  })
+
+  it('slides nothing when a move unfolds the page it went into', () => {
+    // Cortex is folded; moving the open page into it unfolds it, showing Sync.
+    render({ activePath: 'reading.md' })
+    const moves = [{ from: 'reading.md', to: 'cortex/reading.md' }]
+    const items = ITEMS.map((item) =>
+      item.path === 'reading.md' ? { ...item, path: 'cortex/reading.md' } : item,
+    )
+    render({ activePath: 'cortex/reading.md', moves, ...listed(items) })
+    expect(reachable()).toContain('Sync')
+    expect(slid()).toEqual([])
+  })
+
+  it('leaves rows in folded pages and unchanged lists alone', () => {
+    render()
+    render({ menuPath: 'reading.md' })
+    act(() => button('Show pages inside Cortex').click())
+    expect(slid()).toEqual([])
+    // A new page on top pushes every row down; Merge, folded inside Sync, is out of sight.
+    render(listed([{ path: 'a.md', title: 'A' }, ...ITEMS]))
+    expect(slid()).not.toContain('cortex/sync/merge.md')
+    expect(slid()).toContain('cortex/sync.md')
   })
 })

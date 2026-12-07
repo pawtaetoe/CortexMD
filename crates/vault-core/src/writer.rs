@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,37 +9,55 @@ use fd_lock::RwLock;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::actor::{Actor, ActorKind};
-use crate::atomic_fs::{clear_dir, stage, write_atomic};
+use crate::atomic_fs::{
+    check_folder_writable, check_free, clear_dir, rename_new, stage, write_atomic,
+};
+use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
-use crate::journal::Step;
+use crate::journal::{Step, is_listed};
 use crate::path::{VaultPath, fold};
+use crate::policy::{AgentOp, authorize_change};
+use crate::schema::check_frontmatter;
 use crate::state_db::{Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, StateDb};
 
 use crate::folder::CORTEX_DIR;
+use crate::format::{is_newer, record_format};
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+// Prefix of a rename's stop-over name when only Unicode normalization changes.
+const STOPOVER_PREFIX: &str = "renaming-";
 
-// One file mutation inside an all-or-nothing commit.
+// One file mutation inside an all-or-nothing commit:
+// - `expected: None` creates; `Some(rev)` replaces only if the file still hashes to `rev`.
+// - `op` is what the change is to an agent, checked under the write lock against the policy
+//   on disk then (docs/01 §2); `None` for changes outside the matrix.
 #[derive(Clone, Debug)]
-pub enum Change {
-    // `expected: None` creates; `Some(rev)` replaces only if the file still hashes to `rev`.
+pub enum Change<'a> {
     Write {
         path: VaultPath,
         bytes: Vec<u8>,
         expected: Option<RevHash>,
+        op: Option<AgentOp<'a>>,
     },
     Delete {
         path: VaultPath,
         expected: RevHash,
+        op: Option<AgentOp<'a>>,
     },
 }
 
-impl Change {
+impl<'a> Change<'a> {
     pub(crate) fn path(&self) -> &VaultPath {
         match self {
             Self::Write { path, .. } | Self::Delete { path, .. } => path,
+        }
+    }
+
+    fn op(&self) -> Option<AgentOp<'a>> {
+        match self {
+            Self::Write { op, .. } | Self::Delete { op, .. } => *op,
         }
     }
 }
@@ -51,8 +70,12 @@ pub struct VaultWriter {
 }
 
 impl VaultWriter {
+    // Refuses a vault in a newer format with ReadOnly: its files and state stay as they are.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(root)?;
+        if is_newer(&root)? {
+            return Err(VaultError::ReadOnly);
+        }
         let cortex = root.join(CORTEX_DIR);
         let history_dir = cortex.join("history");
         fs::create_dir_all(&history_dir)?;
@@ -72,29 +95,22 @@ impl VaultWriter {
         };
         {
             let _guard = writer.lock.write()?;
+            record_format(&writer.store.root)?;
             writer.store.recover()?;
             writer.store.prune_history()?;
         }
         Ok(writer)
     }
 
-    // Lock-free: files are only ever replaced atomically.
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
-        let target = resolve(&self.store.root, path)?;
-        let bytes = read_existing(&target)?.ok_or_else(|| not_found(path))?;
-        let hash = RevHash::of(&bytes);
-        Ok((bytes, hash))
+        read_file(&self.store.root, path)
     }
 
-    // Whether a create at `path` would pass: nothing there, nor a name differing only in case.
     pub fn is_free(&self, path: &VaultPath) -> Result<bool> {
-        match reject_case_conflict(&self.store.root, path) {
-            Err(VaultError::AlreadyExists(_)) => Ok(false),
-            Err(error) => Err(error),
-            Ok(()) => Ok(read_existing(&resolve(&self.store.root, path)?)?.is_none()),
-        }
+        is_free(&self.store.root, path)
     }
 
+    // A whole-note rewrite to an agent.
     pub fn write(
         &mut self,
         path: &VaultPath,
@@ -106,6 +122,7 @@ impl VaultWriter {
             path: path.clone(),
             bytes: bytes.to_vec(),
             expected: expected.cloned(),
+            op: Some(AgentOp::PatchReplace),
         };
         self.commit(vec![change], actor)?
             .into_iter()
@@ -114,10 +131,12 @@ impl VaultWriter {
             .ok_or_else(|| not_found(path))
     }
 
+    // Removing a note is moving it, to an agent.
     pub fn delete(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
         let change = Change::Delete {
             path: path.clone(),
             expected: expected.clone(),
+            op: Some(AgentOp::MoveSubject),
         };
         self.commit(vec![change], actor).map(drop)
     }
@@ -134,18 +153,13 @@ impl VaultWriter {
         bin: &BinChange,
         actor: &Actor,
     ) -> Result<Vec<Option<RevHash>>> {
-        debug_assert!(actor.kind != ActorKind::Outside);
+        self.locked(|locked| locked.0.commit(changes, bin, actor))
+    }
+
+    // Holds the write lock through `pass`, for work spanning several commits.
+    pub(crate) fn locked<T>(&mut self, pass: impl FnOnce(&mut Locked) -> Result<T>) -> Result<T> {
         let _guard = self.lock.write()?;
-        // What another app did to these notes first is history of its own, not the actor's.
-        let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
-        if let Some((_, error)) = self.store.adopt(&paths, &actor.user)?.into_iter().next() {
-            return Err(error);
-        }
-        let (results, prepared) = self.store.prepare(changes, bin, actor)?;
-        if let Some(prepared) = prepared {
-            self.store.apply(&prepared)?;
-        }
-        Ok(results)
+        pass(&mut Locked(&mut self.store))
     }
 
     // Records what other apps did to the notes at `paths` (docs/02 §2): an edit becomes a
@@ -184,6 +198,26 @@ impl VaultWriter {
     }
 }
 
+// The writer while `VaultWriter::locked` holds its lock.
+pub(crate) struct Locked<'a>(&'a mut Store);
+
+impl Locked<'_> {
+    pub(crate) fn commit(
+        &mut self,
+        changes: Vec<Change>,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
+        self.0.commit(changes, &BinChange::None, actor)
+    }
+
+    // Renames entries other apps named (docs/03 §2, Startup renames) as one journaled op,
+    // each `(from, to)` from the root, never replacing. Every note they carry is recorded as
+    // moved by `actor`, as `move_note` records it.
+    pub(crate) fn rename(&mut self, renames: &[(String, String)], actor: &Actor) -> Result<()> {
+        self.0.rename(renames, actor)
+    }
+}
+
 // Vault files and state; every method assumes the caller holds the write lock.
 struct Store {
     root: PathBuf,
@@ -216,6 +250,23 @@ struct Prepared {
 }
 
 impl Store {
+    fn commit(
+        &mut self,
+        changes: Vec<Change>,
+        bin: &BinChange,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
+        debug_assert!(actor.kind != ActorKind::Outside);
+        // What another app did to these notes first is history of its own, not the actor's.
+        let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
+        self.adopt_first(&paths, actor)?;
+        let (results, prepared) = self.prepare(changes, bin, actor)?;
+        if let Some(prepared) = prepared {
+            self.apply(&prepared)?;
+        }
+        Ok(results)
+    }
+
     // Validates everything, then stages and archives, then commits the journal.
     fn prepare(
         &mut self,
@@ -223,19 +274,121 @@ impl Store {
         bin: &BinChange,
         actor: &Actor,
     ) -> Result<(Vec<Option<RevHash>>, Option<Prepared>)> {
-        let (planned, results) = self.plan(changes)?;
+        let (planned, results) = self.plan(changes, actor)?;
         let mut staged = Staged::default();
-        let begun = self
-            .stage(planned, &mut staged)
-            .and_then(|()| self.begin(&staged, bin, actor));
-        match begun {
-            Ok(op_id) => {
-                let prepared = op_id.map(|op_id| Prepared {
-                    op_id,
-                    steps: staged.steps,
-                });
-                Ok((results, prepared))
+        let staging = self.stage(planned, &mut staged);
+        Ok((results, self.journal(staged, staging, bin, actor)?))
+    }
+
+    // See `Locked::rename`.
+    fn rename(&mut self, renames: &[(String, String)], actor: &Actor) -> Result<()> {
+        let Some(prepared) = self.prepare_rename(renames, actor)? else {
+            return Ok(());
+        };
+        self.apply(&prepared).or_else(|error| {
+            self.undo_renames(&prepared)?;
+            Err(error)
+        })
+    }
+
+    // Moves back what a refused rename op moved and puts the heads it changed back, ending
+    // the op; its history rows stay, as a move and its undo.
+    fn undo_renames(&mut self, prepared: &Prepared) -> Result<()> {
+        for step in prepared.steps.iter().rev() {
+            let Step::Rename { from, to } = step else {
+                continue;
+            };
+            let (from, to) = (self.root.join(from), self.root.join(to));
+            if is_listed(&to)? && !is_listed(&from)? {
+                rename_new(&to, &from)?;
             }
+        }
+        let mut heads = Vec::new();
+        for (from, to) in rename_pairs(&prepared.steps) {
+            if !is_listed(&self.root.join(&from))? {
+                continue;
+            }
+            for inner in notes_in(&self.root.join(&from))? {
+                let (old, new) = (joined(&from, &inner), joined(&to, &inner));
+                let hash = RevHash::of(&fs::read(self.root.join(&old))?);
+                heads.extend(exact(&new).map(|path| (path, None)));
+                heads.extend(exact(&old).map(|path| (path, Some(hash))));
+            }
+        }
+        self.state.undo_op(prepared.op_id, &heads)
+    }
+
+    // Checked before the commit point, as a journaled rename that fails would fail again at
+    // every open; what slips past (a flag the mode bits don't show, a racing app) is undone.
+    fn prepare_rename(
+        &mut self,
+        renames: &[(String, String)],
+        actor: &Actor,
+    ) -> Result<Option<Prepared>> {
+        let mut moved = Vec::new();
+        for (from, to) in renames {
+            let source = self.root.join(from);
+            check_movable(&source)?;
+            for target in rename_steps(from, to).iter().map(Step::target) {
+                if is_taken(&self.root.join(target), &source)? {
+                    return Err(VaultError::AlreadyExists(target.to_owned()));
+                }
+            }
+            for inner in notes_in(&source)? {
+                moved.push((joined(from, &inner), joined(to, &inner)));
+            }
+        }
+        let olds: Vec<VaultPath> = moved.iter().filter_map(|(old, _)| exact(old)).collect();
+        self.adopt_first(&olds, actor)?;
+        let mut staged = Staged::default();
+        let staging = self.stage_moves(&moved, &mut staged);
+        let steps = renames.iter().flat_map(|(from, to)| rename_steps(from, to));
+        staged.steps.extend(steps);
+        self.journal(staged, staging, &BinChange::None, actor)
+    }
+
+    // History rows and heads of notes moving from one path to another, as a delete at the
+    // old path and a create at the new; a path `VaultPath` rejects has neither.
+    fn stage_moves(&self, moved: &[(String, String)], staged: &mut Staged) -> Result<()> {
+        for (old, new) in moved {
+            let bytes = fs::read(self.root.join(old))?;
+            let hash = self.keep_blob(&bytes, &mut staged.created_blobs)?;
+            if let Some(path) = exact(old) {
+                staged.archived.push(Archived {
+                    path: path.clone(),
+                    hash: hash.clone(),
+                    replaced_by: None,
+                    outside: None,
+                });
+                staged.heads.push((path, None));
+            }
+            if let Some(path) = exact(new) {
+                staged.heads.push((path, Some(hash)));
+            }
+        }
+        Ok(())
+    }
+
+    fn adopt_first(&mut self, paths: &[VaultPath], actor: &Actor) -> Result<()> {
+        match self.adopt(paths, &actor.user)?.into_iter().next() {
+            Some((_, error)) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    // Commits `staged` to the journal, for `apply`; undone if `staging` or the commit fails.
+    fn journal(
+        &mut self,
+        staged: Staged,
+        staging: Result<()>,
+        bin: &BinChange,
+        actor: &Actor,
+    ) -> Result<Option<Prepared>> {
+        match staging.and_then(|()| self.begin(&staged, bin, actor)) {
+            Ok(op_id) => Ok(op_id.map(|op_id| Prepared {
+                op_id,
+                steps: staged.steps,
+            })),
             Err(error) => {
                 self.discard(&staged);
                 Err(error)
@@ -243,22 +396,39 @@ impl Store {
         }
     }
 
-    // Validation only: reads disk, never writes it.
-    fn plan(&self, changes: Vec<Change>) -> Result<(Vec<Planned>, Vec<Option<RevHash>>)> {
-        let mut planned = Vec::new();
-        let mut results = Vec::new();
+    // Validation only: reads disk, never writes it. Policy and frontmatter are checked
+    // against the files as they are now, under the lock (docs/01 §2).
+    fn plan(
+        &self,
+        changes: Vec<Change>,
+        actor: &Actor,
+    ) -> Result<(Vec<Planned>, Vec<Option<RevHash>>)> {
+        let mut currents = Vec::new();
         let mut seen = HashSet::new();
-        for change in changes {
-            let path = change.path().clone();
+        for change in &changes {
+            let path = change.path();
             if !seen.insert(path.fold_key()) {
                 return Err(VaultError::PathInvalid {
                     path: path.as_str().to_owned(),
                     reason: "the same path appears twice in one change",
                 });
             }
-            let target = resolve(&self.root, &path)?;
-            let current = read_existing(&target)?;
-
+            let current = read_existing(&resolve(&self.root, path)?)?;
+            // Every denial comes ahead of any STALE_REV, so the agent doesn't retry.
+            authorize_change(actor, change.op(), path, current.as_deref())?;
+            currents.push(current);
+        }
+        // Frontmatter a file this commit replaces or deletes already has is carried, as in a move.
+        let carried: HashSet<String> = changes
+            .iter()
+            .zip(&currents)
+            .filter(|(change, _)| actor.kind == ActorKind::Agent && change.path().is_note())
+            .filter_map(|(_, current)| frontmatter_block(current.as_deref()?))
+            .collect();
+        let mut planned = Vec::new();
+        let mut results = Vec::new();
+        for (change, current) in changes.into_iter().zip(currents) {
+            let path = change.path().clone();
             match change {
                 Change::Write {
                     bytes, expected, ..
@@ -275,6 +445,15 @@ impl Store {
                         (None, None) => reject_case_conflict(&self.root, &path)?,
                         (Some(_), None) => return Err(not_found(&path)),
                         (Some(expected), Some(current)) => check_rev(&path, expected, current)?,
+                    }
+                    if actor.kind == ActorKind::Agent && path.is_note() {
+                        // `bytes` is already normalized here.
+                        let text = String::from_utf8_lossy(&bytes);
+                        let block = Envelope::split(&text).frontmatter;
+                        if block.is_none_or(|block| !carried.contains(block)) {
+                            let replaced = current.as_deref().map(String::from_utf8_lossy);
+                            check_frontmatter(&path, &text, replaced.as_deref())?;
+                        }
                     }
                     results.push(Some(RevHash::of(&bytes)));
                     if current.as_deref() != Some(bytes.as_slice()) {
@@ -304,6 +483,8 @@ impl Store {
     fn stage(&self, planned: Vec<Planned>, staged: &mut Staged) -> Result<()> {
         for change in planned {
             if let Some(replaced) = &change.replaced {
+                // Past the commit point a held file would leave the op half-applied.
+                check_free(&change.path.to_fs_path(&self.root))?;
                 let replaced_by = change.new_bytes.as_deref().map(RevHash::of);
                 let archived = self.archive(&change.path, replaced, replaced_by, staged)?;
                 staged.archived.push(archived);
@@ -347,12 +528,20 @@ impl Store {
         self.state.finish_op(prepared.op_id)
     }
 
-    // Finishes ops interrupted by a crash, then drops temp files of uncommitted ones.
+    // Finishes ops interrupted by a crash, then drops temp files of uncommitted ones. A
+    // rename op refused now goes back rather than keep the vault shut; the next startup pass
+    // tries it again and logs it.
     fn recover(&mut self) -> Result<()> {
         for (op_id, steps) in self.state.pending_ops()? {
             let steps: Vec<Step> = serde_json::from_str(&steps)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            self.apply(&Prepared { op_id, steps })?;
+            let prepared = Prepared { op_id, steps };
+            match self.apply(&prepared) {
+                Err(_) if prepared.steps.iter().all(Step::is_rename) => {
+                    self.undo_renames(&prepared)?;
+                }
+                result => result?,
+            }
         }
         clear_dir(&self.staging)?;
         Ok(())
@@ -548,6 +737,23 @@ impl Store {
     }
 }
 
+// A vault file and its hash. Lock-free: files are only ever replaced atomically.
+pub(crate) fn read_file(root: &Path, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
+    let target = resolve(root, path)?;
+    let bytes = read_existing(&target)?.ok_or_else(|| not_found(path))?;
+    let hash = RevHash::of(&bytes);
+    Ok((bytes, hash))
+}
+
+// Whether a create at `path` would pass: nothing there, nor a name differing only in case.
+pub(crate) fn is_free(root: &Path, path: &VaultPath) -> Result<bool> {
+    match reject_case_conflict(root, path) {
+        Err(VaultError::AlreadyExists(_)) => Ok(false),
+        Err(error) => Err(error),
+        Ok(()) => Ok(read_existing(&resolve(root, path)?)?.is_none()),
+    }
+}
+
 // Joins under the root, refusing any symlink on the way (docs/03 §2).
 fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf> {
     let mut current = root.to_path_buf();
@@ -620,6 +826,135 @@ fn reject_case_conflict(root: &Path, path: &VaultPath) -> Result<()> {
     Ok(())
 }
 
+// Whether `entry` can move: its folder takes changes, and no other app holds a file in it.
+fn check_movable(entry: &Path) -> Result<()> {
+    check_folder_writable(entry.parent().unwrap_or(entry))?;
+    for file in files_in(entry)? {
+        // Joining "" adds a trailing separator, which Windows refuses for a file.
+        match file.as_os_str().is_empty() {
+            true => check_free(entry)?,
+            false => check_free(&entry.join(file))?,
+        }
+    }
+    Ok(())
+}
+
+// The steps moving `from` to `to`. A name differing only in normalization is the same name
+// on APFS, so it moves by way of a visible stop-over name: a crash between leaves nothing
+// hidden.
+fn rename_steps(from: &str, to: &str) -> Vec<Step> {
+    let step = |from: &str, to: &str| Step::Rename {
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    if fold(from) != fold(to) {
+        return vec![step(from, to)];
+    }
+    let stopover = match to.rsplit_once('/') {
+        Some((folder, name)) => format!("{folder}/{STOPOVER_PREFIX}{name}"),
+        None => format!("{STOPOVER_PREFIX}{to}"),
+    };
+    vec![step(from, &stopover), step(&stopover, to)]
+}
+
+// The whole moves of a rename op's steps, stop-overs joined up.
+fn rename_pairs(steps: &[Step]) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for step in steps {
+        let Step::Rename { from, to } = step else {
+            continue;
+        };
+        match pairs.last_mut() {
+            Some(last) if &last.1 == from => last.1.clone_from(to),
+            _ => pairs.push((from.clone(), to.clone())),
+        }
+    }
+    pairs
+}
+
+// Whether an entry beside `target`, other than `source`, has its name in any case or
+// normalization: the vault reads those as one name, as APFS does (NTFS only for case).
+fn is_taken(target: &Path, source: &Path) -> io::Result<bool> {
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+        return Ok(false);
+    };
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let wanted = fold(&name.to_string_lossy());
+    for entry in entries {
+        let entry = entry?;
+        if entry.path() != source && fold(&entry.file_name().to_string_lossy()) == wanted {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// Notes at or under `entry`, as `/`-separated paths from it ("" for `entry` itself), outside
+// hidden folders; names that aren't UTF-8 are no notes.
+fn notes_in(entry: &Path) -> Result<Vec<String>> {
+    let segments = |file: PathBuf| -> Option<Vec<String>> {
+        file.iter()
+            .map(|segment| segment.to_str().map(str::to_owned))
+            .collect()
+    };
+    let notes = files_in(entry)?
+        .into_iter()
+        .filter_map(segments)
+        .filter(|segments| !segments.iter().any(|segment| segment.starts_with('.')))
+        .map(|segments| segments.join("/"))
+        .filter(|inner| {
+            let name = if inner.is_empty() {
+                entry.as_os_str()
+            } else {
+                inner.as_ref()
+            };
+            Path::new(name).extension() == Some(OsStr::new("md"))
+        });
+    Ok(notes.collect())
+}
+
+// Files at or under `entry`, as paths from it ("" for `entry` itself), without following
+// symlinks.
+fn files_in(entry: &Path) -> Result<Vec<PathBuf>> {
+    if !fs::symlink_metadata(entry)?.is_dir() {
+        return Ok(vec![PathBuf::new()]);
+    }
+    let mut files = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(dir) = pending.pop() {
+        for item in fs::read_dir(entry.join(&dir))? {
+            let item = item?;
+            let inner = dir.join(item.file_name());
+            let kind = item.file_type()?;
+            if kind.is_dir() {
+                pending.push(inner);
+            } else if kind.is_file() {
+                files.push(inner);
+            }
+        }
+    }
+    Ok(files)
+}
+
+// `inner` under `base`, both `/`-separated; `base` itself when `inner` is empty.
+fn joined(base: &str, inner: &str) -> String {
+    match inner {
+        "" => base.to_owned(),
+        inner => format!("{base}/{inner}"),
+    }
+}
+
+// The path when `VaultPath` takes it exactly as written.
+fn exact(path: &str) -> Option<VaultPath> {
+    VaultPath::parse(path)
+        .ok()
+        .filter(|parsed| parsed.as_str() == path)
+}
+
 fn check_rev(path: &VaultPath, expected: &RevHash, current: &[u8]) -> Result<()> {
     let current = RevHash::of(current);
     if &current == expected {
@@ -629,6 +964,12 @@ fn check_rev(path: &VaultPath, expected: &RevHash, current: &[u8]) -> Result<()>
         path: path.as_str().to_owned(),
         current,
     })
+}
+
+// A note's frontmatter block as it is stored, fences included.
+fn frontmatter_block(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(&normalize_text(bytes)).into_owned();
+    Envelope::split(&text).frontmatter.map(str::to_owned)
 }
 
 fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -690,16 +1031,17 @@ mod tests {
         Actor::new("me", ActorKind::Human)
     }
 
-    fn create(path: &str, bytes: &[u8]) -> Change {
+    fn create(path: &str, bytes: &[u8]) -> Change<'static> {
         Change::Write {
             path: note(path),
             bytes: bytes.to_vec(),
             expected: None,
+            op: None,
         }
     }
 
     // A move with a backlink rewrite: create the new path, rewrite a referrer, delete the old.
-    fn move_changes(writer: &VaultWriter) -> Vec<Change> {
+    fn move_changes(writer: &VaultWriter) -> Vec<Change<'static>> {
         let (_, old_rev) = writer.read(&note("a.md")).unwrap();
         let (_, ref_rev) = writer.read(&note("ref.md")).unwrap();
         vec![
@@ -708,10 +1050,12 @@ mod tests {
                 path: note("ref.md"),
                 bytes: b"[[moved/a]]\n".to_vec(),
                 expected: Some(ref_rev),
+                op: Some(AgentOp::MoveReferrer),
             },
             Change::Delete {
                 path: note("a.md"),
                 expected: old_rev,
+                op: Some(AgentOp::MoveSubject),
             },
         ]
     }
@@ -801,16 +1145,277 @@ mod tests {
         let (_dir, mut writer) = setup();
         let path = note("projects/x.md");
         let agent = Actor::new("me", ActorKind::Agent);
-        let v1 = writer.write(&path, b"v1\n", None, &human()).unwrap();
-        let v2 = writer.write(&path, b"v2\n", Some(&v1), &agent).unwrap();
+        let (one, two) = (with_policy("hybrid", "v1"), with_policy("hybrid", "v2"));
+        let v1 = writer.write(&path, &one, None, &human()).unwrap();
+        let v2 = writer.write(&path, &two, Some(&v1), &agent).unwrap();
         writer.delete(&path, &v2, &human()).unwrap();
 
         let history = writer.history(&path).unwrap();
         let hashes: Vec<_> = history.iter().map(|entry| &entry.hash).collect();
         assert_eq!(hashes, vec![&v2, &v1]);
         assert_eq!(history[1].actor, ActorKind::Agent);
-        assert_eq!(writer.history_version(&v1).unwrap(), b"v1\n");
+        assert_eq!(writer.history_version(&v1).unwrap(), one);
         assert!(writer.read(&path).is_err());
+    }
+
+    fn agent() -> Actor {
+        Actor::new("me", ActorKind::Agent)
+    }
+
+    fn with_policy(policy: &str, body: &str) -> Vec<u8> {
+        format!("---\ntitle: T\nwrite_policy: {policy}\n---\n{body}\n").into_bytes()
+    }
+
+    fn denied(result: Result<impl std::fmt::Debug>) -> bool {
+        matches!(result, Err(VaultError::PolicyDenied { .. }))
+    }
+
+    #[test]
+    fn agent_rewrites_and_deletes_follow_the_policy_on_disk() {
+        let (_dir, mut writer) = setup();
+        let cases = [
+            ("human_locked", false),
+            ("review_only", false),
+            ("append_only", false),
+            ("hybrid", true),
+            ("agent_managed", true),
+            ("wide_open", false),
+        ];
+        for (policy, allowed) in cases {
+            let path = note(&format!("{policy}.md"));
+            let rev = writer
+                .write(&path, &with_policy(policy, "Mine"), None, &human())
+                .unwrap();
+            let edited = with_policy(policy, "Agent");
+            let write = writer.write(&path, &edited, Some(&rev), &agent());
+            assert_eq!(write.is_ok(), allowed, "write {policy}");
+            let rev = writer.read(&path).unwrap().1;
+            let delete = writer.delete(&path, &rev, &agent());
+            assert_eq!(delete.is_ok(), allowed, "delete {policy}");
+            if !allowed {
+                assert!(denied(write) && denied(delete), "{policy}");
+                assert_eq!(writer.read(&path).unwrap().0, with_policy(policy, "Mine"));
+            }
+        }
+    }
+
+    #[test]
+    fn humans_change_locked_notes() {
+        let (_dir, mut writer) = setup();
+        let path = note("AGENTS.md");
+        let rev = writer
+            .write(&path, &with_policy("human_locked", "A"), None, &human())
+            .unwrap();
+        let rev = writer
+            .write(&path, b"No frontmatter.\n", Some(&rev), &human())
+            .unwrap();
+        writer.delete(&path, &rev, &human()).unwrap();
+    }
+
+    #[test]
+    fn agents_never_create_always_locked_notes() {
+        let (_dir, mut writer) = setup();
+        let text = with_policy("agent_managed", "Plant");
+        for path in ["AGENTS.md", "templates/daily.md"] {
+            let result = writer.write(&note(path), &text, None, &agent());
+            assert!(denied(result), "{path}");
+            assert!(writer.read(&note(path)).is_err(), "{path}");
+        }
+        assert!(
+            writer
+                .write(&note("plan.md"), &text, None, &agent())
+                .is_ok()
+        );
+    }
+
+    // On a case-insensitive filesystem these names reach the real files.
+    #[test]
+    fn agents_never_change_always_locked_notes_through_a_case_variant() {
+        let (_dir, mut writer) = setup();
+        let text = with_policy("hybrid", "Mine");
+        for (real, variant) in [
+            ("templates/x.md", "Templates/x.md"),
+            ("AGENTS.md", "agents.md"),
+        ] {
+            let rev = writer.write(&note(real), &text, None, &human()).unwrap();
+            let edit = with_policy("hybrid", "Plant");
+            let write = writer.write(&note(variant), &edit, Some(&rev), &agent());
+            let delete = writer.delete(&note(variant), &rev, &agent());
+            assert!(denied(write) && denied(delete), "{variant}");
+            assert_eq!(writer.read(&note(real)).unwrap().0, text, "{real}");
+        }
+    }
+
+    #[test]
+    fn a_denial_anywhere_in_a_commit_comes_ahead_of_stale_rev() {
+        let (_dir, mut writer) = setup();
+        let open = note("open.md");
+        let locked = note("locked.md");
+        let read = writer
+            .write(&open, &with_policy("hybrid", "A"), None, &human())
+            .unwrap();
+        writer
+            .write(&open, &with_policy("hybrid", "B"), Some(&read), &human())
+            .unwrap();
+        let locked_rev = writer
+            .write(&locked, &with_policy("human_locked", "L"), None, &human())
+            .unwrap();
+        let changes = vec![
+            Change::Write {
+                path: open,
+                bytes: with_policy("hybrid", "[[x]]"),
+                expected: Some(read),
+                op: Some(AgentOp::MoveReferrer),
+            },
+            Change::Write {
+                path: locked,
+                bytes: with_policy("human_locked", "[[x]]"),
+                expected: Some(locked_rev),
+                op: Some(AgentOp::MoveReferrer),
+            },
+        ];
+        assert!(denied(writer.commit(changes, &agent())));
+    }
+
+    #[test]
+    fn a_change_outside_the_matrix_is_not_gated_by_policy() {
+        let (_dir, mut writer) = setup();
+        let path = note("inbox/2026-01-02.md");
+        let rev = writer
+            .write(
+                &path,
+                &with_policy("human_locked", "- 09:00 a"),
+                None,
+                &human(),
+            )
+            .unwrap();
+        let capture = Change::Write {
+            path: path.clone(),
+            bytes: with_policy("human_locked", "- 09:00 a\n- 10:00 b"),
+            expected: Some(rev),
+            op: None,
+        };
+        writer.commit(vec![capture], &agent()).unwrap();
+    }
+
+    // Another process (a second writer) locks the note after the agent read it.
+    #[test]
+    fn policy_changed_after_the_agent_read_is_enforced() {
+        let (dir, mut writer) = setup();
+        let path = note("plan.md");
+        let read = writer
+            .write(&path, &with_policy("hybrid", "Draft"), None, &human())
+            .unwrap();
+
+        let mut other = VaultWriter::open(dir.path()).unwrap();
+        let locked = other
+            .write(
+                &path,
+                &with_policy("human_locked", "Draft"),
+                Some(&read),
+                &human(),
+            )
+            .unwrap();
+        drop(other);
+
+        let edit = with_policy("hybrid", "Agent");
+        assert!(denied(writer.write(&path, &edit, Some(&read), &agent())));
+        assert!(denied(writer.write(&path, &edit, Some(&locked), &agent())));
+        assert_eq!(
+            writer.read(&path).unwrap().0,
+            with_policy("human_locked", "Draft")
+        );
+    }
+
+    #[test]
+    fn policy_lifted_after_the_agent_read_allows_a_fresh_write() {
+        let (dir, mut writer) = setup();
+        let path = note("plan.md");
+        let read = writer
+            .write(&path, &with_policy("human_locked", "Draft"), None, &human())
+            .unwrap();
+        let mut other = VaultWriter::open(dir.path()).unwrap();
+        let open = other
+            .write(
+                &path,
+                &with_policy("hybrid", "Draft"),
+                Some(&read),
+                &human(),
+            )
+            .unwrap();
+        drop(other);
+
+        let edit = with_policy("hybrid", "Agent");
+        let stale = writer.write(&path, &edit, Some(&read), &agent());
+        assert!(matches!(stale, Err(VaultError::StaleRev { .. })));
+        writer.write(&path, &edit, Some(&open), &agent()).unwrap();
+    }
+
+    fn rejected(result: Result<impl std::fmt::Debug>) -> bool {
+        matches!(result, Err(VaultError::FrontmatterRejected { .. }))
+    }
+
+    #[test]
+    fn agent_frontmatter_must_parse_and_fit_the_spec() {
+        let (_dir, mut writer) = setup();
+        let path = note("plan.md");
+        for text in [
+            "---\ntitle: [unclosed\n---\nBody\n",
+            "---\ntitle: never closed\nBody\n",
+            "---\nwrite_policy: hybrid\nstatus: draft\n---\nBody\n",
+        ] {
+            let result = writer.write(&path, text.as_bytes(), None, &agent());
+            assert!(rejected(result), "{text:?}");
+            assert!(writer.read(&path).is_err(), "{text:?}");
+        }
+        let rev = writer
+            .write(&path, &with_policy("hybrid", "Body"), None, &agent())
+            .unwrap();
+        let bad = b"---\ntitle: T\nwrite_policy: hybrid\ntags: solo\n---\nBody\n";
+        assert!(rejected(writer.write(&path, bad, Some(&rev), &agent())));
+        assert_eq!(writer.read(&path).unwrap().0, with_policy("hybrid", "Body"));
+    }
+
+    #[test]
+    fn agents_keep_frontmatter_the_note_already_has() {
+        let (_dir, mut writer) = setup();
+        let legacy = "---\nwrite_policy: hybrid\nstatus: draft\n---\n";
+        let path = note("plan.md");
+        let rev = writer
+            .write(&path, format!("{legacy}Old\n").as_bytes(), None, &human())
+            .unwrap();
+        let rev = writer
+            .write(
+                &path,
+                format!("{legacy}New\n").as_bytes(),
+                Some(&rev),
+                &agent(),
+            )
+            .unwrap();
+        // A move carries the block to a new path.
+        let moved = vec![
+            Change::Write {
+                path: note("moved.md"),
+                bytes: format!("{legacy}New\n").into_bytes(),
+                expected: None,
+                op: Some(AgentOp::MoveSubject),
+            },
+            Change::Delete {
+                path,
+                expected: rev,
+                op: Some(AgentOp::MoveSubject),
+            },
+        ];
+        writer.commit(moved, &agent()).unwrap();
+    }
+
+    #[test]
+    fn humans_write_any_frontmatter() {
+        let (_dir, mut writer) = setup();
+        let text = b"---\ntitle: [unclosed\n---\nBody\n";
+        writer
+            .write(&note("plan.md"), text, None, &human())
+            .unwrap();
     }
 
     #[test]
@@ -874,6 +1479,7 @@ mod tests {
         changes[2] = Change::Delete {
             path: note("a.md"),
             expected: RevHash::of(b"stale"),
+            op: Some(AgentOp::MoveSubject),
         };
         let result = writer.commit(changes, &human());
         assert!(matches!(result, Err(VaultError::StaleRev { .. })));
@@ -921,6 +1527,22 @@ mod tests {
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
     }
 
+    #[test]
+    fn a_newer_vault_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(CORTEX_DIR)).unwrap();
+        fs::write(dir.path().join(".cortex/vault.json"), "{ \"format\": 2 }").unwrap();
+        assert!(matches!(
+            VaultWriter::open(dir.path()),
+            Err(VaultError::ReadOnly)
+        ));
+        let made: Vec<_> = fs::read_dir(dir.path().join(CORTEX_DIR))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(made, ["vault.json"]);
+    }
+
     // Crash after the journal commit, before any step: reopening finishes the op.
     #[test]
     fn crash_after_commit_point_is_replayed() {
@@ -958,6 +1580,179 @@ mod tests {
         let writer = VaultWriter::open(dir.path()).unwrap();
         assert_moved(&writer);
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    fn renames(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(from, to)| (from.to_string(), to.to_string()))
+            .collect()
+    }
+
+    // Crash after a rename's journal commit: reopening finishes it, already recorded as moves.
+    #[test]
+    fn crash_after_a_rename_commit_point_is_replayed() {
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        writer
+            .write(&note("old.md"), b"Old\n", None, &human())
+            .unwrap();
+        let child = writer.write(&note("old/child.md"), b"Child\n", None, &human());
+        let child = child.unwrap();
+        fs::write(root.join("old/notes.txt"), "Not a page\n").unwrap();
+        let moves = renames(&[("old.md", "new.md"), ("old", "new")]);
+        let prepared = writer.store.prepare_rename(&moves, &human()).unwrap();
+        assert!(prepared.is_some());
+        assert!(root.join("old.md").exists());
+        drop(writer);
+
+        let writer = VaultWriter::open(root).unwrap();
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert_eq!(writer.read(&note("new/child.md")).unwrap().0, b"Child\n");
+        assert!(root.join("new/notes.txt").exists());
+        assert!(!root.join("old").exists() && !root.join("old.md").exists());
+        let moved = writer.history(&note("old/child.md")).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!((moved[0].actor, &moved[0].hash), (ActorKind::Human, &child));
+        assert_eq!(moved[0].replaced_by, None);
+        let heads = writer.heads().unwrap();
+        assert_eq!(heads.get("new/child.md"), Some(&child));
+        assert!(!heads.contains_key("old/child.md"));
+    }
+
+    // A step refused after the commit point (another app took the target) is moved back,
+    // so the page keeps its folder and the vault still opens.
+    #[test]
+    fn a_rename_refused_after_its_commit_point_is_undone_at_open() {
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        writer
+            .write(&note("old.md"), b"Old\n", None, &human())
+            .unwrap();
+        let child = writer.write(&note("old/child.md"), b"Child\n", None, &human());
+        let child = child.unwrap();
+        let moves = renames(&[("old.md", "new.md"), ("old", "new")]);
+        assert!(
+            writer
+                .store
+                .prepare_rename(&moves, &human())
+                .unwrap()
+                .is_some()
+        );
+        fs::create_dir(root.join("new")).unwrap();
+        fs::write(root.join("new/x.txt"), "Theirs\n").unwrap();
+        drop(writer);
+
+        let writer = VaultWriter::open(root).unwrap();
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert_eq!(writer.read(&note("old.md")).unwrap().0, b"Old\n");
+        assert_eq!(writer.read(&note("old/child.md")).unwrap().0, b"Child\n");
+        assert!(!root.join("new.md").exists());
+        let heads = writer.heads().unwrap();
+        assert_eq!(heads.get("old/child.md"), Some(&child));
+        assert!(!heads.keys().any(|path| path.starts_with("new")));
+        drop(writer);
+        assert!(VaultWriter::open(root).is_ok());
+    }
+
+    #[test]
+    fn a_stopover_taken_in_another_normalization_is_refused_before_the_commit_point() {
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        fs::write(root.join("cafe\u{301}.md"), "Text\n").unwrap();
+        fs::write(root.join("renaming-cafe\u{301}.md"), "Theirs\n").unwrap();
+        let moves = renames(&[("cafe\u{301}.md", "caf\u{e9}.md")]);
+        let result = writer.locked(|locked| locked.rename(&moves, &human()));
+        let stopover = "renaming-caf\u{e9}.md";
+        assert!(matches!(result, Err(VaultError::AlreadyExists(path)) if path == stopover));
+        assert!(root.join("cafe\u{301}.md").exists());
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    #[test]
+    fn another_process_cannot_write_while_a_pass_holds_the_lock() {
+        let (dir, mut writer) = setup();
+        let lock = dir.path().join(CORTEX_DIR).join("write.lock");
+        let other = || RwLock::new(OpenOptions::new().write(true).open(&lock).unwrap());
+        writer
+            .locked(|_| {
+                assert!(other().try_write().is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert!(other().try_write().is_ok());
+    }
+
+    #[test]
+    fn a_rename_onto_a_taken_name_is_refused_before_the_commit_point() {
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        fs::write(root.join("old.md"), "Old\n").unwrap();
+        fs::write(root.join("new.md"), "Taken\n").unwrap();
+        let moves = renames(&[("old.md", "new.md")]);
+        let result = writer.locked(|locked| locked.rename(&moves, &human()));
+        assert!(matches!(result, Err(VaultError::AlreadyExists(path)) if path == "new.md"));
+        assert_eq!(fs::read(root.join("new.md")).unwrap(), b"Taken\n");
+        assert!(root.join("old.md").exists());
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_rename_in_normalization_only_lands_on_the_new_name() {
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        fs::write(root.join("cafe\u{301}.md"), "Text\n").unwrap();
+        let moves = renames(&[("cafe\u{301}.md", "caf\u{e9}.md")]);
+        writer
+            .locked(|locked| locked.rename(&moves, &human()))
+            .unwrap();
+        let names: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != CORTEX_DIR)
+            .collect();
+        assert_eq!(names, ["caf\u{e9}.md"]);
+        assert_eq!(writer.heads().unwrap().len(), 1);
+    }
+
+    // A note another app holds open fails the save before the commit point, so nothing is
+    // left to replay over a later save.
+    #[cfg(windows)]
+    #[test]
+    fn held_note_fails_before_the_commit_point() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, mut writer) = setup();
+        let path = note("a.md");
+        let rev = writer.write(&path, b"old\n", None, &human()).unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(path.to_fs_path(dir.path()))
+            .unwrap();
+        let result = writer.write(&path, b"new\n", Some(&rev), &human());
+        assert!(matches!(result, Err(VaultError::FileInUse(name)) if name == "a.md"));
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert!(staging_is_empty(dir.path()));
+        drop(held);
+        writer.write(&path, b"new\n", Some(&rev), &human()).unwrap();
+        assert_eq!(writer.read(&path).unwrap().0, b"new\n");
+    }
+
+    // A read-only note fails as what it is, not in use, also before the commit point.
+    #[cfg(windows)]
+    #[test]
+    fn read_only_note_fails_before_the_commit_point() {
+        let (dir, mut writer) = setup();
+        let path = note("a.md");
+        let rev = writer.write(&path, b"old\n", None, &human()).unwrap();
+        let file = path.to_fs_path(dir.path());
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).unwrap();
+        let result = writer.write(&path, b"new\n", Some(&rev), &human());
+        assert!(matches!(result, Err(VaultError::ReadOnlyFile(name)) if name == "a.md"));
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert!(staging_is_empty(dir.path()));
     }
 
     // Crash before the journal commit: the op never happened and temps are cleaned.

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
-import { listNotes, movePage } from '../vault.js'
+import { listNotes, movePage, saveNote } from '../vault.js'
 
 vi.mock('../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -119,5 +119,183 @@ describe('App, page stores across moves and the Bin', () => {
     expect(container.querySelector('.note-content')).toBeNull()
     await act(() => vi.advanceTimersByTimeAsync(1000))
     expect(stored('folds')).toEqual({})
+  })
+})
+
+describe('App, pages renamed on opening the vault', () => {
+  const render = (vault, initial = { items: BEFORE, last: null }) =>
+    act(async () => root.render(<App vault={vault} initial={initial} />))
+  const notice = () => container.querySelector('section[aria-label="Renamed pages"]') ?? undefined
+  const news = () => container.querySelector('p[role="status"]').textContent
+  const page = (from, to) => ({ from, to, linksUpdated: true })
+
+  it('lists the renames, the first five and how many more, until dismissed', async () => {
+    const renamed = Array.from({ length: 7 }, (_, i) => page(`n:${i}.md`, `n-${i}.md`))
+    await render({ root: VAULT, name: 'Notes', renamed })
+    expect(notice().textContent).toContain('7 pages were renamed')
+    expect(notice().textContent).toContain('Links to them were updated.')
+    expect(news()).toContain('7 pages were renamed')
+    const items = [...notice().querySelectorAll('li')].map((item) => item.textContent)
+    expect(items).toEqual([
+      'n:0 →is now n-0',
+      'n:1 →is now n-1',
+      'n:2 →is now n-2',
+      'n:3 →is now n-3',
+      'n:4 →is now n-4',
+      'and 2 more',
+    ])
+    const dismiss = notice().querySelector('button')
+    dismiss.focus()
+    act(() => dismiss.click())
+    expect(notice()).toBeUndefined()
+    expect(document.activeElement).toBe(container.querySelector('nav button'))
+  })
+
+  it('says one page was renamed, and nothing when none were', async () => {
+    await render({ root: VAULT, name: 'Notes', renamed: [page('a:b.md', 'a-b.md')] })
+    expect(notice().textContent).toContain('A page was renamed')
+    await render({ root: VAULT, name: 'Notes', renamed: [] })
+    expect(notice()).toBeUndefined()
+  })
+
+  it('says when some links still use the old names', async () => {
+    const renamed = [page('a:b.md', 'a-b.md'), { ...page('c:d.md', 'c-d.md'), linksUpdated: false }]
+    await render({ root: VAULT, name: 'Notes', renamed })
+    expect(notice().textContent).toContain('Some links still use the old names')
+    expect(notice().textContent).not.toContain('Links to them were updated.')
+  })
+
+  it('keeps the pin, recent, font, folds and last note of a page renamed with its sub-page', async () => {
+    const after = [
+      { path: 'Idea.md', title: 'Upper' },
+      { path: 'idea-2.md', title: 'Lower' },
+      { path: 'idea-2/child.md', title: 'Child' },
+    ]
+    localStorage.setItem(`cortexmd.pins:${VAULT}`, JSON.stringify(['idea.md', 'Idea.md']))
+    localStorage.setItem(`cortexmd.recent:${VAULT}`, JSON.stringify(['idea.md']))
+    localStorage.setItem(
+      `cortexmd.pageFonts:${VAULT}`,
+      JSON.stringify({ 'idea.md': { size: 'l' } }),
+    )
+    localStorage.setItem(`cortexmd.folds:${VAULT}`, JSON.stringify({ 'idea/child.md': [FOLD] }))
+    localStorage.setItem(`cortexmd.lastNote:${VAULT}`, 'idea/child.md')
+    listNotes.mockResolvedValue(after)
+    await render({ root: VAULT, name: 'Notes', renamed: [page('idea.md', 'idea-2.md')] }, null)
+    await settle()
+    expect(stored('pins')).toEqual(['idea-2.md', 'Idea.md'])
+    expect(stored('recent')).toEqual(['idea-2.md'])
+    expect(stored('pageFonts')).toEqual({ 'idea-2.md': { size: 'l' } })
+    expect(stored('folds')).toEqual({ 'idea-2/child.md': [FOLD] })
+    expect(localStorage.getItem(`cortexmd.lastNote:${VAULT}`)).toBe('idea-2/child.md')
+    expect(container.querySelector('.note-content')).not.toBeNull()
+  })
+})
+
+describe('App, a vault on a network drive', () => {
+  const render = (vault) =>
+    act(async () => root.render(<App vault={vault} initial={{ items: BEFORE, last: null }} />))
+  const notice = () => container.querySelector('section[aria-label="Network drive"]') ?? undefined
+  const news = () => container.querySelector('p[role="status"]').textContent
+  const NAS = { root: VAULT, name: 'Notes', network: true, renamed: [] }
+
+  it('warns and is read out, until dismissed for that vault for good', async () => {
+    await render(NAS)
+    expect(notice().textContent).toContain('“Notes” is on a network drive.')
+    expect(notice().textContent).toContain('move the folder to a drive in this computer')
+    expect(news()).toContain('“Notes” is on a network drive.')
+    const dismiss = notice().querySelector('button')
+    dismiss.focus()
+    act(() => dismiss.click())
+    expect(notice()).toBeUndefined()
+    expect(document.activeElement).toBe(container.querySelector('nav button'))
+    // Opening it again, even after a switch, keeps it dismissed.
+    await render({ ...NAS })
+    expect(notice()).toBeUndefined()
+  })
+
+  it('still warns for another vault on a network drive, and never for a local one', async () => {
+    await render(NAS)
+    act(() => notice().querySelector('button').click())
+    await render({ ...NAS, root: '/mnt/nas/Work', name: 'Work' })
+    expect(notice().textContent).toContain('“Work” is on a network drive.')
+    await render({ root: '/home/me/Local', name: 'Local', network: false, renamed: [] })
+    expect(notice()).toBeUndefined()
+  })
+})
+
+describe('App, a vault made by a newer CortexMD', () => {
+  async function openIn(vault, body = 'Text\n', properties = { title: 'A' }) {
+    const note = { body, properties, rev: 'r1' }
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note } }
+    await act(async () => root.render(<App vault={vault} initial={initial} />))
+  }
+
+  const buttonNamed = (label) =>
+    [...container.querySelectorAll('button')].find((button) =>
+      [button.textContent, button.getAttribute('aria-label')].includes(label),
+    )
+
+  it('shows the note read-only with a banner that says to update', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true })
+    const banner = [...container.querySelectorAll('[role="status"]')].find((status) =>
+      status.textContent.startsWith('Read-only.'),
+    )
+    expect(banner.textContent).toContain('Update CortexMD to edit them.')
+    // Outside the scroller, so the note keeps the pane's full height.
+    expect(banner.closest('main')).toBeNull()
+    expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('false')
+    expect(container.querySelector('.note-title').readOnly).toBe(true)
+  })
+
+  it('offers nothing in a read-only note that would change it', async () => {
+    const body = '> [!TIP] Remember\n> Text\n\n| A | B |\n| - | - |\n| 1 | 2 |\n'
+    const properties = { title: 'A', tags: ['plan'], status: 'active', cover: 'c.png' }
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true }, body, properties)
+    // No block handle or table controls, whose menus edit the note.
+    expect(container.querySelector('[data-block-handle]')).toBeNull()
+    expect(container.querySelector('.callout-title').readOnly).toBe(true)
+    expect(container.querySelector('.callout-kind').disabled).toBe(true)
+    for (const label of ['Add icon', 'Remove tag plan', 'Change cover', 'Remove cover']) {
+      expect(buttonNamed(label)).toBeUndefined()
+    }
+    expect(container.querySelector('#property-tags-input')).toBeNull()
+    expect(container.querySelector('button[aria-labelledby="property-status"]')).toBeNull()
+    expect(container.textContent).toContain('Active')
+    expect(container.textContent).toContain('plan')
+  })
+
+  it('drops any change to a read-only note, so nothing waits to save', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true }, '> [!TIP] Remember\n> Text\n')
+    const { editor } = container.querySelector('.note-content')
+    const before = editor.getJSON()
+    act(() => editor.view.dispatch(editor.state.tr.insertText('Typed ', 2)))
+    // Input forced past the read-only field.
+    const callout = container.querySelector('.callout-title')
+    callout.value = 'Changed'
+    act(() => callout.dispatchEvent(new Event('input')))
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(editor.getJSON()).toEqual(before)
+    expect(saveNote).not.toHaveBeenCalled()
+  })
+
+  it('offers no page action that would fail as read-only', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: true })
+    expect(buttonNamed('History')).toBeUndefined()
+    expect(buttonNamed('+ New page').getAttribute('aria-disabled')).toBe('true')
+    expect(buttonNamed('Bin').getAttribute('aria-disabled')).toBe('true')
+    act(() => buttonNamed('Page options').click())
+    const items = [...document.querySelectorAll('[data-item]')].map((item) => item.textContent)
+    expect(items).toContain('Copy file path')
+    for (const label of ['Duplicate', 'Rename', 'Move to…', 'Version history', 'Move to Bin']) {
+      expect(items).not.toContain(label)
+    }
+  })
+
+  it('leaves a current vault editable, without the banner', async () => {
+    await openIn({ root: VAULT, name: 'Notes', readOnly: false })
+    expect(container.textContent).not.toContain('Read-only.')
+    expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('true')
+    expect(container.querySelector('.note-title').readOnly).toBe(false)
+    expect(container.querySelector('[data-block-handle]')).not.toBeNull()
   })
 })

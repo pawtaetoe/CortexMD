@@ -30,6 +30,23 @@ export function movedPath(path, moves) {
   return moves.find((move) => move.from === path)?.to ?? path
 }
 
+// The `moves` the launch renames made (vault.js `vaultInfo().renamed`: pages with `.md`,
+// folders without, in the order made), found from the listed `paths` after them. Names
+// compare exactly: a renamed page may differ from one that kept its name only in case.
+export function movesFromRenames(paths, renamed) {
+  const rules = renamed
+    .map(({ from, to }) => ({ from: from.replace(/\.md$/, ''), to: to.replace(/\.md$/, '') }))
+    .reverse()
+  return paths.flatMap((path) => {
+    let name = path.replace(/\.md$/, '')
+    for (const { from, to } of rules) {
+      if (name === to || name.startsWith(`${to}/`)) name = from + name.slice(to.length)
+    }
+    const from = `${name}.md`
+    return from === path ? [] : [{ from, to: path }]
+  })
+}
+
 // Per-page device state `{ [path]: value }` (fonts, folds) kept with its pages:
 // - after `moves`, so each value stays with its page;
 // - without `page` and its sub-pages, so none lands on a later page at their path;

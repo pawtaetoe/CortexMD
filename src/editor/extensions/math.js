@@ -83,7 +83,7 @@ export const LineStartBlockMath = BlockMath.configure({
   },
 })
 
-// Clicking math, or Enter on selected math, asks the editor UI to edit it.
+// Clicking math, or Enter on selected math, asks the editor UI to edit it, unless read-only.
 export const MathEditing = Extension.create({
   name: 'mathEditing',
 
@@ -91,6 +91,7 @@ export const MathEditing = Extension.create({
     return {
       Enter: () => {
         const { selection } = this.editor.state
+        if (!this.editor.isEditable) return false
         if (!(selection instanceof NodeSelection) || !isMath(selection.node)) return false
         this.editor.emit(EDIT_MATH, { pos: selection.from })
         return true
@@ -105,7 +106,8 @@ export const MathEditing = Extension.create({
         key: new PluginKey('mathEditing'),
         props: {
           handleClickOn: (_view, _pos, node, nodePos, _event, direct) => {
-            if (!direct || !isMath(node)) return false
+            // ProseMirror runs this in a read-only note too.
+            if (!direct || !editor.isEditable || !isMath(node)) return false
             editor.emit(EDIT_MATH, { pos: nodePos })
             return true
           },

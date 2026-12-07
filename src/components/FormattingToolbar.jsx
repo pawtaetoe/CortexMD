@@ -1,8 +1,9 @@
 import { BubbleMenu } from '@tiptap/react/menus'
 import { useEditorState } from '@tiptap/react'
 import { useCallback, useState } from 'react'
-import { currentBlock, isBlockType, turnBlockInto, turnIntoItems } from '../editor/blockCommands.js'
+import { currentBlock, liveBlock } from '../editor/blockCommands.js'
 import { FORMATS, canFormat, selectionToMath, setLink } from '../editor/formatting.js'
+import { isBlockType, turnBlockInto, turnIntoItems } from '../editor/turnInto.js'
 import { isComposing } from '../keys.js'
 import { IS_APPLE } from '../palette.js'
 import { BlockMenu } from './BlockMenu.jsx'
@@ -41,10 +42,11 @@ export function FormattingToolbar({ editor }) {
     selector: ({ editor: current }) => {
       if (!current) return {}
       const marks = [...FORMATS.map((format) => format.mark), 'link']
-      const block = currentBlock(current.state)
+      // Only worked out while the toolbar can show, so typing pays nothing for it.
+      const block = canFormat(current.state) && currentBlock(current.state)
       return {
         ...Object.fromEntries(marks.map((mark) => [mark, current.isActive(mark)])),
-        turnable: Boolean(block && turnIntoItems(current, block).length),
+        turnable: Boolean(block && turnIntoItems(current, [block]).length),
       }
     },
   })
@@ -58,11 +60,13 @@ export function FormattingToolbar({ editor }) {
     setTurnMenu({ block, anchor: { left: rect.left, top: rect.top, bottom: rect.bottom } })
   }
 
-  const turnItems = turnMenu
-    ? turnIntoItems(editor, turnMenu.block).map((item) => ({
+  // The menu's block, unless the note changed under it.
+  const turnBlock = turnMenu && liveBlock(editor.state.doc, turnMenu.block)
+  const turnItems = turnBlock
+    ? turnIntoItems(editor, [turnBlock]).map((item) => ({
         id: item.id,
         label: item.title,
-        checked: isBlockType(turnMenu.block, item),
+        checked: isBlockType(editor.state.doc, turnBlock, item),
         item,
       }))
     : []
@@ -81,10 +85,10 @@ export function FormattingToolbar({ editor }) {
               <button
                 type="button"
                 aria-haspopup="menu"
-                aria-expanded={Boolean(turnMenu)}
+                aria-expanded={Boolean(turnBlock)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={openTurnMenu}
-                className={`${BUTTON} ${turnMenu ? ACTIVE : IDLE} gap-1 px-2`}
+                className={`${BUTTON} ${turnBlock ? ACTIVE : IDLE} gap-1 px-2`}
               >
                 Turn into <span aria-hidden="true">▾</span>
               </button>
@@ -139,14 +143,15 @@ export function FormattingToolbar({ editor }) {
           }}
         />
       )}
-      {turnMenu && (
+      {turnBlock && (
         <BlockMenu
           groups={[{ label: 'Turn into', items: turnItems }]}
           anchor={turnMenu.anchor}
           onRun={(id) => {
             const chosen = turnItems.find((entry) => entry.id === id)
+            const block = liveBlock(editor.state.doc, turnMenu.block)
             setTurnMenu(null)
-            if (chosen) turnBlockInto(editor, turnMenu.block, chosen.item)
+            if (chosen && block) turnBlockInto(editor, block, chosen.item)
             editor.commands.focus()
           }}
           onClose={(returnFocus) => {

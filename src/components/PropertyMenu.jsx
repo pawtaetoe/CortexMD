@@ -8,10 +8,13 @@ import { placePopover } from './placePopover.js'
 // - `renderValue(option)`: how a chosen option shows in the field and the menu.
 // - `onChange(value)`: a picked value, or '' for Clear.
 // - `labelledBy`: id of the property's label.
-export function PropertyMenu({ value, options, renderValue, onChange, labelledBy }) {
+// - `readOnly`: shows the value as plain text.
+export function PropertyMenu({ value, options, renderValue, onChange, labelledBy, readOnly }) {
   const [trigger, setTrigger] = useState(null)
   const known = options.find((option) => option.value === value)
   const current = known ?? (value ? { value, label: value } : null)
+  const shown = current ? renderValue(current) : <span className={emptyValue}>Empty</span>
+  if (readOnly) return <span className="flex min-h-7 items-center px-2 py-1">{shown}</span>
   const choices = known || !current ? options : [current, ...options]
   const close = () => {
     trigger?.focus()
@@ -33,7 +36,7 @@ export function PropertyMenu({ value, options, renderValue, onChange, labelledBy
         }}
         className={propertyField}
       >
-        {current ? renderValue(current) : <span className={emptyValue}>Empty</span>}
+        {shown}
       </button>
       {trigger && (
         <OptionList

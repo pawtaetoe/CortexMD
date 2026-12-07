@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,21 +8,32 @@ use std::time::UNIX_EPOCH;
 use crate::error::Result;
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
-use crate::index_db::{FileStamp, IndexDb, LinkingNote, NoteListing, SearchHit};
-use crate::path::VaultPath;
+use crate::index_db::{
+    CalendarEvent, CalendarTask, FileStamp, IndexDb, LinkingNote, NoteListing, SearchHit,
+};
+use crate::path::{VaultPath, fold};
 
-use crate::folder::CORTEX_DIR;
+use crate::folder::{CORTEX_DIR, INDEX_FILE};
 const ATTACHMENTS_DIR: &str = ".attachments";
 const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
 // Notes a scan found changed, by path.
 // - `embeds`: attachments those notes embedded before the scan, whose titles may follow
 //   an embed that is now gone.
+// - `non_portable`: whether a page's name needs `Vault::rename_non_portable`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
     pub indexed: Vec<String>,
     pub removed: Vec<String>,
     pub embeds: Vec<String>,
+    pub non_portable: bool,
+}
+
+// The notes under a folder, and whether any page there has a name that isn't portable
+// or differs from another page's or folder's only in case.
+pub(crate) struct NoteFiles {
+    pub notes: Vec<(VaultPath, PathBuf)>,
+    pub non_portable: bool,
 }
 
 // Keeps `index.db` in step with the notes on disk for one vault root.
@@ -35,16 +47,28 @@ impl Indexer {
         let root = fs::canonicalize(root)?;
         let cortex = root.join(CORTEX_DIR);
         fs::create_dir_all(&cortex)?;
-        let db = IndexDb::open(&cortex.join("index.db"))?;
-        Ok(Self { root, db })
+        Self::open_at(&root, &cortex.join(INDEX_FILE))
+    }
+
+    // Indexes the notes under the canonical `root` into `index`, wherever it is.
+    pub(crate) fn open_at(root: &Path, index: &Path) -> Result<Self> {
+        let db = IndexDb::open(index)?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            db,
+        })
     }
 
     // Startup scan: reindexes changed notes and drops vanished ones.
     pub fn scan(&mut self) -> Result<ScanReport> {
         let stamps = self.db.stamps()?;
         let mut seen = HashSet::new();
-        let mut report = ScanReport::default();
-        for (path, file) in note_files(&self.root, &self.root)? {
+        let files = note_files(&self.root, &self.root)?;
+        let mut report = ScanReport {
+            non_portable: files.non_portable,
+            ..ScanReport::default()
+        };
+        for (path, file) in files.notes {
             // A file deleted since the listing counts as vanished, like any other.
             let Some(meta) = existing(fs::metadata(&file))? else {
                 continue;
@@ -132,12 +156,24 @@ impl Indexer {
         self.db.backlinks(path)
     }
 
+    pub(crate) fn backlinks_under(&self, slug: &str) -> Result<Vec<String>> {
+        self.db.backlinks_under(slug)
+    }
+
     pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
         self.db.linking_notes(path)
     }
 
     pub fn notes(&self) -> Result<Vec<NoteListing>> {
         self.db.notes()
+    }
+
+    pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
+        self.db.events_between(from, to)
+    }
+
+    pub fn tasks_between(&self, from: &str, to: &str) -> Result<Vec<CalendarTask>> {
+        self.db.tasks_between(from, to)
     }
 
     pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
@@ -176,8 +212,9 @@ fn existing<T>(result: io::Result<T>) -> Result<Option<T>> {
 }
 
 // Every `.md` note under `start` (inside `root`), skipping hidden folders, symlinks, and invalid names.
-pub(crate) fn note_files(root: &Path, start: &Path) -> Result<Vec<(VaultPath, PathBuf)>> {
+pub(crate) fn note_files(root: &Path, start: &Path) -> Result<NoteFiles> {
     let mut found = Vec::new();
+    let mut non_portable = false;
     let mut pending = vec![start.to_path_buf()];
     while let Some(dir) = pending.pop() {
         let entries = match fs::read_dir(&dir) {
@@ -195,12 +232,35 @@ pub(crate) fn note_files(root: &Path, start: &Path) -> Result<Vec<(VaultPath, Pa
             }
             if kind.is_dir() {
                 pending.push(entry.path());
-            } else if let Some(path) = vault_path(root, &entry.path()) {
-                found.push((path, entry.path()));
+                continue;
+            }
+            match vault_path(root, &entry.path()) {
+                Some((path, exact)) => {
+                    non_portable |= !exact;
+                    found.push((path, entry.path()));
+                }
+                None => non_portable |= Path::new(&name).extension() == Some(OsStr::new("md")),
             }
         }
     }
-    Ok(found)
+    non_portable |= has_case_twins(&found);
+    Ok(NoteFiles {
+        notes: found,
+        non_portable,
+    })
+}
+
+// Whether two pages, or a page and a folder, differ only in case (`Idea.md` and
+// `idea.md`, `Notes.md` and `notes/x.md`).
+fn has_case_twins(notes: &[(VaultPath, PathBuf)]) -> bool {
+    let mut spelled: HashMap<String, &str> = HashMap::new();
+    notes.iter().any(|(path, _)| {
+        let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
+        let prefixes = slug.match_indices('/').map(|(at, _)| &slug[..at]);
+        prefixes
+            .chain([slug])
+            .any(|prefix| *spelled.entry(fold(prefix)).or_insert(prefix) != prefix)
+    })
 }
 
 // Regular files directly inside `.attachments/` with valid names.
@@ -234,11 +294,14 @@ pub(crate) fn mtime_nanos(meta: &fs::Metadata) -> Result<i64> {
     Ok(modified.as_nanos() as i64)
 }
 
-fn vault_path(root: &Path, file: &Path) -> Option<VaultPath> {
+// The note's path, and whether it is spelled that way on disk (not only once in NFC).
+fn vault_path(root: &Path, file: &Path) -> Option<(VaultPath, bool)> {
     let relative = file.strip_prefix(root).ok()?;
     let segments: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
-    let path = VaultPath::parse(&segments?.join("/")).ok()?;
-    path.is_note().then_some(path)
+    let raw = segments?.join("/");
+    let path = VaultPath::parse(&raw).ok()?;
+    let exact = path.as_str() == raw;
+    path.is_note().then_some((path, exact))
 }
 
 #[cfg(test)]
@@ -274,10 +337,37 @@ mod tests {
                 indexed: Vec::new(),
                 removed: vec!["projects/a.md".to_owned()],
                 embeds: Vec::new(),
+                non_portable: false,
             }
         );
         assert!(indexer.search("alpha", 5).unwrap().is_empty());
         assert!(indexer.search("hidden", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scan_says_whether_a_page_needs_a_portable_name() {
+        let non_portable = |files: &[&str]| {
+            let dir = tempfile::tempdir().unwrap();
+            for file in files {
+                write(dir.path(), file, "Text\n");
+            }
+            note_files(dir.path(), dir.path()).unwrap().non_portable
+        };
+        assert!(!non_portable(&["Idea.md", "Idea/child.md", "Notes/x.md"]));
+        // Windows can't hold these names; Linux alone holds names alike but for case.
+        #[cfg(unix)]
+        {
+            assert!(!non_portable(&["a:b.txt", "Junk:/n.txt", ".hidden/a:b.md"]));
+            assert!(non_portable(&["Plan: Q3.md"]));
+            assert!(non_portable(&["Archive|old/x.md"]));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(non_portable(&["cafe\u{301}.md"]));
+            assert!(non_portable(&["Idea.md", "idea.md"]));
+            assert!(non_portable(&["Notes.md", "notes/x.md"]));
+            assert!(non_portable(&["Work/a.md", "work/b.md"]));
+        }
     }
 
     #[test]
@@ -309,6 +399,29 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert!(indexer.attachment_paths().unwrap().is_empty());
         assert!(indexer.db.stamp(expected.as_str()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_task_keeps_its_date_when_a_later_mark_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "todo.md",
+            "- [ ] Pay rent 📅 2026-12-10 (see 📅 notes)\n",
+        );
+        let mut indexer = Indexer::open(root).unwrap();
+        indexer.scan().unwrap();
+
+        let tasks = indexer.tasks_between("2026-12-10", "2026-12-10").unwrap();
+        let found: Vec<_> = tasks
+            .iter()
+            .map(|t| (t.path.as_str(), t.task.text.as_str(), t.task.date.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("todo.md", "Pay rent (see 📅 notes)", "2026-12-10")]
+        );
     }
 
     #[test]

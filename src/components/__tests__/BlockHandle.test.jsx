@@ -186,11 +186,12 @@ describe('BlockHandle', () => {
     expect(item('Collapse section')).toBeUndefined()
   })
 
-  it('offers no Turn into for a list item', async () => {
+  it('turns a list item into another list type', async () => {
     await mount('- one\n- two\n')
     openMenuAt('two')
-    expect(document.querySelector('[role="group"][aria-label="Turn into"]')).toBeNull()
-    expect(items()[0].textContent).toContain('Duplicate')
+    expect(item('Bulleted list').getAttribute('aria-checked')).toBe('true')
+    act(() => item('Numbered list').click())
+    expect(markdown()).toBe('- one\n\n1. two\n')
   })
 
   it('copies the block as Markdown and says so', async () => {
@@ -247,6 +248,71 @@ describe('BlockHandle', () => {
     expect(menu()).not.toBeNull()
     act(() => handle().click())
     expect(menu()).toBeNull()
+  })
+})
+
+describe('the menu on selected blocks', () => {
+  // Selects the blocks from `anchor` to `head`, then Ctrl+/.
+  function openMenuOn(anchor, head) {
+    act(() => editor.commands.focus())
+    act(() =>
+      editor.view.dispatch(
+        editor.state.tr.setSelection(BlockSelection.create(editor.state.doc, anchor, head)),
+      ),
+    )
+    press(editor.view.dom, '/', { ctrlKey: true })
+  }
+
+  const selectedTexts = () => {
+    expect(editor.state.selection).toBeInstanceOf(BlockSelection)
+    return editor.state.selection.blocks().map(({ node }) => node.textContent)
+  }
+
+  // "## A" is 3 positions long, as is each one-letter paragraph.
+  it('turns every block, keeping them selected, with no section item', async () => {
+    await mount('## A\n\nB\n\nC\n')
+    openMenuOn(0, 6)
+    expect(menu().getAttribute('aria-label')).toBe('Options for the selected blocks')
+    expect(item('Collapse section')).toBeUndefined()
+    expect(item('Heading 2').getAttribute('aria-checked')).toBe('false')
+    act(() => item('Heading 2').click())
+    expect(markdown()).toBe('## A\n\n## B\n\n## C\n')
+    expect(selectedTexts()).toEqual(['A', 'B', 'C'])
+  })
+
+  it('duplicates them all, selecting the copies', async () => {
+    await mount('A\n\nB\n\nC\n')
+    openMenuOn(0, 3)
+    act(() => item('Duplicate').click())
+    expect(markdown()).toBe('A\n\nB\n\nA\n\nB\n\nC\n')
+    expect(selectedTexts()).toEqual(['A', 'B'])
+    expect(editor.state.selection.from).toBe(6)
+  })
+
+  it('moves them together, disabling the way they cannot go', async () => {
+    await mount('A\n\nB\n\nC\n')
+    openMenuOn(0, 3)
+    expect(item('Move up').getAttribute('aria-disabled')).toBe('true')
+    act(() => item('Move down').click())
+    expect(markdown()).toBe('C\n\nA\n\nB\n')
+    expect(selectedTexts()).toEqual(['A', 'B'])
+  })
+
+  it('deletes them all', async () => {
+    await mount('A\n\nB\n\nC\n')
+    openMenuOn(3, 0)
+    act(() => item('Delete').click())
+    expect(markdown()).toBe('C\n')
+  })
+
+  it('copies every selected list item as one list', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    await mount('1. a\n2. b\n3. c\n')
+    // Inside the list, each item is 5 positions long.
+    openMenuOn(6, 11)
+    await act(async () => item('Copy as Markdown').click())
+    expect(writeText).toHaveBeenCalledWith('2. b\n3. c\n')
   })
 })
 

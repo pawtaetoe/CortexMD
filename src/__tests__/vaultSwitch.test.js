@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
+import { noteToReopen } from '../lastNote.js'
 import { switchVault } from '../vaultSwitch.js'
 
 const INFO = { root: '/home/me/Work', name: 'Work' }
@@ -43,6 +45,14 @@ describe('switchVault', () => {
   it('still switches when the new vault can’t be listed', async () => {
     const given = steps({ listNotes: vi.fn(async () => Promise.reject(new Error('busy'))) })
     expect(await switchVault(given)).toEqual({ info: INFO, items: null, last: null })
+  })
+
+  it('reopens a last note the new vault renamed on opening at its new name', async () => {
+    localStorage.setItem(`cortexmd.lastNote:${INFO.root}`, 'plan:q3.md')
+    const info = { ...INFO, renamed: [{ from: 'plan:q3.md', to: 'plan.md', linksUpdated: true }] }
+    const given = steps({ open: vi.fn(async () => info), noteToReopen })
+    expect((await switchVault(given)).last.entry).toEqual(ITEMS[0])
+    localStorage.clear()
   })
 
   it('opens without a note when there is none to reopen or it can’t be read', async () => {

@@ -104,6 +104,19 @@ describe('asking to edit', () => {
     )
     expect(edits).not.toHaveBeenCalled()
   })
+
+  it('a click or Enter on math in a read-only note does not', () => {
+    const edits = open('$$\nx^2\n$$\n')
+    editor.setEditable(false)
+    const math = editor.state.doc.child(0)
+    const click = new MouseEvent('click')
+    editor.view.someProp('handleClickOn', (f) => f(editor.view, 1, math, 0, click, true))
+    editor.commands.setNodeSelection(0)
+    editor.view.someProp('handleKeyDown', (f) =>
+      f(editor.view, new KeyboardEvent('keydown', { key: 'Enter' })),
+    )
+    expect(edits).not.toHaveBeenCalled()
+  })
 })
 
 describe('applyMathEdit', () => {

@@ -1,8 +1,10 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { READ_ONLY_HINT } from './readOnlyHint.js'
 
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
-// Failures reject with `{ code, message }`, where `message` is safe to show.
+// Failures reject with `{ code, message }`; `message` is safe to show and may be absent, so
+// show failures through `errorMessage`.
 
 export const listNotes = () => invoke('list_notes')
 
@@ -15,10 +17,11 @@ export const readNote = (path) => invoke('read_note', { path })
 export const saveNote = (path, base, frontmatter, body) =>
   invoke('save_note', { path, base, frontmatter, body })
 
-// Applies `[key, value]` edits to a frontmatter block (`null` removes a key) without
-// touching any file. Resolves to `{ frontmatter, properties }`.
-export const setProperties = (frontmatter, edits) =>
-  invoke('set_properties', { frontmatter, edits })
+// Applies `[key, value]` edits to the frontmatter block of the note at `path` (`null` removes
+// a key) without touching any file. Resolves to `{ frontmatter, properties }`; rejects with
+// FRONTMATTER_INVALID when an edit gives a known key the wrong shape.
+export const setProperties = (path, frontmatter, edits) =>
+  invoke('set_properties', { path, frontmatter, edits })
 
 export const searchNotes = (query) => invoke('search_notes', { query })
 
@@ -26,11 +29,30 @@ export const searchNotes = (query) => invoke('search_notes', { query })
 // the trimmed line holding the link.
 export const linkedFrom = (path) => invoke('linked_from', { path })
 
-// An untitled page at the top of the vault; resolves to `{ path, title }`.
-export const createNote = () => invoke('create_note')
+// A page at the top of the vault titled `title` (Untitled when blank or left out), with any
+// more frontmatter `properties` (`{ key: value }`) in the same write; resolves to
+// `{ path, title }`.
+export const createNote = (title, properties) => invoke('create_note', { title, properties })
 
-// New child of the note at `parent` (docs/01 §1); resolves to `{ path, title }`.
-export const createSubPage = (parent, title) => invoke('create_sub_page', { parent, title })
+// Applies `[key, value]` edits (`null` removes a key) to the page at `path` as it is now, in
+// one write that never leaves a conflict copy; resolves to its new rev.
+export const editProperties = (path, edits) => invoke('edit_properties', { path, edits })
+
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
+// index (docs/01 §7): `{ events, tasks }`, events as `{ path, title, icon, date, end, time,
+// endTime }` (`end` is `date` for one day, `time` null all day), tasks as `{ path, title, rev,
+// line, text, date, done }` (`title` the page's, `line` 1-based in the file).
+export const calendarRange = (from, to) => invoke('calendar', { from, to })
+
+// Ticks (`done`) or unticks the task on `line` of the page at `path`, still at `rev`; resolves
+// to the page's new rev, rejects with STALE_REV if the page changed since.
+export const setTaskDone = (path, rev, line, done) =>
+  invoke('set_task_done', { path, rev, line, done })
+
+// New child of the note at `parent` (docs/01 §1), with `properties` as `createNote` takes
+// them; resolves to `{ path, title }`.
+export const createSubPage = (parent, title, properties) =>
+  invoke('create_sub_page', { parent, title, properties })
 
 // The path a new sub-page of `parent` titled `title` would get; nothing is written.
 export const subPagePath = (parent, title) => invoke('sub_page_path', { parent, title })
@@ -93,6 +115,21 @@ export const compareVersion = (path, version) => invoke('compare_version', { pat
 export const restoreVersion = (path, base, version) =>
   invoke('restore_version', { path, base, version })
 
+// What keeping the note at `other` as the one at `path` would change, as `compareVersion`
+// hunks: 'removed' lines are only in `path`, 'added' lines only in `other`.
+export const compareNotes = (path, other) => invoke('compare_notes', { path, other })
+
+// Writes the conflict copy at `copy`, read as `copyBase`, over the note loaded as `base`, and
+// moves the copy to the Bin, in one commit. Resolves to the note as saved; rejects with
+// STALE_REV if either changed since.
+export const keepCopy = (path, base, copy, copyBase) =>
+  invoke('keep_copy', { path, base, copy, copyBase })
+
+// Moves the conflict copy at `copy`, read as `copyBase`, to the Bin, keeping the note loaded
+// as `base`. Rejects with STALE_REV if either changed since.
+export const keepTheirs = (path, base, copy, copyBase) =>
+  invoke('keep_theirs', { path, base, copy, copyBase })
+
 // An embedded file as `{ url, size, media }`: an asset URL the webview may load, its bytes,
 // and for an image or PDF its shown `{ width, height }` (null when unknown).
 // Rejects with code NOT_FOUND when the file is gone.
@@ -121,24 +158,77 @@ function importHeaders(target) {
 // Opens an embedded file in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
-// The open vault: `{ root, name, unavailable }`, `root` its folder as shown, and
-// `unavailable` `{ name, reason }` when the chosen folder couldn't open at launch and the
-// default opened instead.
-export const vaultInfo = () => invoke('vault_info')
+// What launch opened: `{ status: 'open', root, name, unavailable, readOnly, network,
+// renamed }` for a vault, `root` its folder as shown, `unavailable` the chosen folder that
+// couldn't open (the default opened instead), `readOnly` true for a vault made by a newer
+// CortexMD, `network` true if it is on a network drive, and `renamed` the
+// `{ from, to, linksUpdated }` pages opening it renamed to portable names, given once.
+// With no vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that
+// couldn't open: `reason` says why and what to do, `missing` if the folder isn't there.
+// `unavailable` has the same fields. Asked once per window load, as the backend hands
+// `renamed` over only once: StrictMode's second effect run shares the first answer.
+let launchInfo = null
+export const vaultInfo = () => (launchInfo ??= invoke('vault_info'))
 
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
-// `{ status, ... }`: 'refused' with `message`, 'current' or 'ready' with `name`, or
-// 'confirm' with `name`, `notes` (Markdown files found) and `more` (there are more).
+// `{ status, ... }`: 'refused' with an error's `code` and `message` (show it through
+// `errorMessage`), 'current' or 'ready' with `name`, or
+// 'confirm' with `name`, `notes` (Markdown files found), `more` (there are more) and
+// `network` (it is on a network drive).
 export const chooseVaultFolder = () => invoke('choose_vault_folder')
 
 // Opens the folder `chooseVaultFolder` kept, in place of the open vault; resolves to the
-// new vault as `vaultInfo` gives it.
+// new vault as `vaultInfo` gives it, without `status`.
 export const openChosenVault = () => invoke('open_chosen_vault')
 
-// Tries again to open the chosen folder that couldn't open at launch.
-export const reopenSavedVault = () => invoke('reopen_saved_vault')
+// Tries again to open the folder that couldn't open at launch; resolves as `openChosenVault`.
+export const reopenVault = () => invoke('reopen_vault')
 
-// Message for a rejected command, falling back for unexpected failures.
+// Shows the folder that couldn't open at launch in the system's file manager.
+export const showUnavailableFolder = () => invoke('show_unavailable_folder')
+
+// The vault folders opened on this device, most recent first: `[{ root, name, open,
+// unavailable }]`, `open` for the open vault, `unavailable` why one can't open now, or null.
+export const listVaults = () => invoke('list_vaults')
+
+// Opens the listed vault at `root` in place of the open one; resolves as `openChosenVault`.
+export const openKnownVault = (root) => invoke('open_known_vault', { root })
+
+// Takes the vault at `root` off the list; its folder and notes stay as they are.
+export const forgetVault = (root) => invoke('forget_vault', { root })
+
+// Words for each error code (errorCodes.json, from vault-core's ErrorCode), shown when the
+// backend sends a code without a message of its own.
+export const ERROR_MESSAGES = {
+  NOT_FOUND: 'That page or file isn’t there anymore. It may have been moved or deleted.',
+  PATH_INVALID: 'That name or place can’t be used. Try a different name.',
+  ALREADY_EXISTS: 'A page or file with that name is already there. Choose a different name.',
+  POLICY_DENIED: 'This page’s write policy doesn’t allow that change. Change its policy first.',
+  STALE_REV: 'This page changed in another app meanwhile. Try again on the version now shown.',
+  TOO_LARGE: 'That file is over the 100 MB limit. Choose a smaller file.',
+  NOT_AN_IMAGE: 'That file isn’t a PNG, JPEG, GIF, WebP or SVG image. Choose an image instead.',
+  FRONTMATTER_INVALID:
+    'This page’s properties are written in a way CortexMD can’t change safely. Edit them in the Markdown file.',
+  IN_APP_FOLDER: 'That’s CortexMD’s own data folder. Choose the vault folder that holds it.',
+  IN_VAULT: 'That folder is inside another vault. Choose that vault’s folder to open it.',
+  HOLDS_VAULT: 'That folder holds another vault. Choose that vault’s folder, or one beside it.',
+  READ_ONLY: READ_ONLY_HINT,
+  FORMAT_UNREADABLE:
+    'CortexMD can’t read this vault’s format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again.',
+  FILE_IN_USE: 'The file is open in another app. Close it there, then try again.',
+  NOT_WRITABLE:
+    'CortexMD can’t write to that file or folder. Check its permissions or Read-only setting, then try again.',
+  INTERNAL:
+    'CortexMD couldn’t read or write a file it needed. Try again, and restart CortexMD if it keeps happening.',
+  NO_VAULT: 'No vault is open. Choose a vault folder, or restart CortexMD.',
+  NOT_TEXT: 'That file isn’t plain text, so it can’t be edited here.',
+  TOO_BROAD: 'Choose a folder inside your home folder, not the whole drive or home folder.',
+  BUSY: 'A vault is already opening. Wait for it, then try again.',
+  NOT_READABLE: 'CortexMD can’t read some files in that folder. Check their permissions.',
+}
+
+// Message for a rejected command: the backend's own, else the words for its code, else a
+// fallback for unexpected failures.
 export function errorMessage(error) {
-  return error?.message ?? 'Something went wrong. Try again.'
+  return error?.message ?? ERROR_MESSAGES[error?.code] ?? 'Something went wrong. Try again.'
 }

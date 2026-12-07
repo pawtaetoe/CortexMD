@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { noteToReopen, rememberNote } from '../lastNote.js'
+import { noteToReopen, rememberNote, rememberedAfterMoves } from '../lastNote.js'
 
 // A Storage stand-in, so each test starts empty.
 function memory() {
@@ -50,6 +50,15 @@ describe('last note', () => {
     expect(noteToReopen(items, VAULT, storage)).toBe(null)
   })
 
+  it('follows the remembered note only when it moved', () => {
+    const storage = memory()
+    rememberNote('old/c.md', VAULT, storage)
+    rememberedAfterMoves(VAULT, [{ from: 'a.md', to: 'z.md' }], storage)
+    expect(noteToReopen(items, VAULT, storage)).toBe(null)
+    rememberedAfterMoves(VAULT, [{ from: 'old/c.md', to: 'b/c.md' }], storage)
+    expect(noteToReopen(items, VAULT, storage).path).toBe('b/c.md')
+  })
+
   it('starts without a note when storage is blocked', () => {
     const blocked = {
       getItem: () => {
@@ -60,6 +69,7 @@ describe('last note', () => {
       },
     }
     expect(() => rememberNote('a.md', VAULT, blocked)).not.toThrow()
+    expect(() => rememberedAfterMoves(VAULT, [], blocked)).not.toThrow()
     expect(noteToReopen(items, VAULT, blocked)).toBe(null)
   })
 })

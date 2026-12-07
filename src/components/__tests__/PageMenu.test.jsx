@@ -106,6 +106,22 @@ describe('PageMenu', () => {
     opener.remove()
   })
 
+  it('offers only what leaves a read-only vault as it is, saying why', () => {
+    mount({ readOnly: true, missing: [{ key: 'tags', label: 'Tags' }] })
+    const items = [...container.querySelectorAll('[role="menuitem"]')].map(
+      (item) => item.textContent,
+    )
+    expect(items).toEqual([
+      'Copy file path',
+      'Copy page contents',
+      'Pin to sidebar',
+      'Show in file manager',
+    ])
+    expect(container.querySelector('[aria-label="Add property"]')).toBe(null)
+    expect(strip()).toHaveLength(3)
+    expect(container.textContent).toContain('open read-only. Update CortexMD to make changes.')
+  })
+
   it('has no Add property group when nothing is missing', () => {
     mount()
     expect(container.querySelector('[aria-label="Add property"]')).toBe(null)

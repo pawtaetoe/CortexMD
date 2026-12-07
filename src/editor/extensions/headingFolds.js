@@ -58,8 +58,8 @@ export const HeadingFolds = Extension.create({
             const change = tr.getMeta(HEADING_FOLDS_KEY)
             if (!tr.docChanged && !change) return value
             let folded = tr.docChanged ? mapFolds(value.folded, tr, before.doc) : value.folded
-            if (change?.fold !== undefined && canFold(tr.doc, change.fold)) {
-              folded = [...folded, change.fold]
+            if (change?.fold) {
+              folded = [...folded, ...change.fold.filter((pos) => canFold(tr.doc, pos))]
             }
             if (change?.unfold) folded = folded.filter((pos) => !change.unfold.includes(pos))
             folded = [...new Set(folded)].sort((a, b) => a - b)
@@ -194,7 +194,7 @@ export function toggleFold(view, pos) {
   const { state } = view
   if (!canFold(state.doc, pos)) return false
   const folded = isFolded(state, pos)
-  const tr = state.tr.setMeta(HEADING_FOLDS_KEY, folded ? { unfold: [pos] } : { fold: pos })
+  const tr = state.tr.setMeta(HEADING_FOLDS_KEY, folded ? { unfold: [pos] } : { fold: [pos] })
   const section = sectionRange(state.doc, pos)
   const { from, to } = state.selection
   if (!folded && section && from < section.to && to > section.from) {

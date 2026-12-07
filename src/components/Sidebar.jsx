@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ancestorKeys, buildNoteTree } from '../noteTree.js'
 import { canMoveTo } from '../pageMoves.js'
+import { READ_ONLY_HINT } from '../readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../search.js'
+import { FlipGroup } from './FlipGroup.jsx'
 
 // The drag data type of a sidebar page, so other drags (files, text) are ignored.
 const PAGE_DRAG = 'application/x-cortex-page'
@@ -9,6 +11,8 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?)`: a new page at the top, or inside `parentPath`.
 // - `onMove(page, parent)`: a page dragged inside `parent`, or to the top level (null).
+// - `moves`: the last moves made (`[{ from, to }]`), so moved rows slide from their old
+//   places; rows that shift as the list or pins change slide too.
 // - `onPageMenu(path, button)`: opens a page's ⋯ menu; `menuPath` is the page whose is open
 //   from the tree, `pinnedMenuPath` from Pinned.
 // - `onBin(button)`: opens the Bin.
@@ -16,8 +20,14 @@ const PAGE_DRAG = 'application/x-cortex-page'
 //   its panel, which shows while `vaultOpen`.
 // - `pinned`: listed notes pinned to the top, in pin order.
 // - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
+// - `onCalendar()`: shows the calendar in the main area, marked current while `calendarOpen`.
+// - `readOnly`: the vault can't be changed, so New page and the Bin are off, saying why, and
+//   pages have no + and don't drag.
 export function Sidebar({
   vault,
+  readOnly = false,
+  calendarOpen = false,
+  onCalendar,
   vaultOpen,
   onVault,
   pinned = [],
@@ -28,6 +38,7 @@ export function Sidebar({
   onOpen,
   onCreate,
   onMove,
+  moves,
   onRetry,
   onPageMenu,
   menuPath,
@@ -50,7 +61,7 @@ export function Sidebar({
           data-vault-button
           aria-haspopup="dialog"
           aria-expanded={Boolean(vaultOpen)}
-          aria-label={vault ? `Vault ${vault.name}. Open another folder` : 'Vault folder'}
+          aria-label={vault ? `Vault ${vault.name}. Switch vaults` : 'Vaults'}
           title={vault?.root}
           onClick={(event) => onVault(event.currentTarget)}
           className="-ml-2 flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold tracking-tight transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
@@ -62,8 +73,9 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          onClick={() => onCreate()}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800"
+          {...offWhen(readOnly)}
+          onClick={() => !readOnly && onCreate()}
+          className={`flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800 ${offClasses}`}
         >
           <span aria-hidden="true">+</span> New page
         </button>
@@ -76,7 +88,21 @@ export function Sidebar({
         aria-label="Search notes"
         className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm outline-none transition-colors duration-[120ms] placeholder:text-stone-400 focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:border-stone-700 dark:bg-stone-900 dark:focus-visible:ring-indigo-900"
       />
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+      <button
+        type="button"
+        aria-current={calendarOpen ? 'page' : undefined}
+        onClick={onCalendar}
+        className={`${footerButton} -my-1 ${calendarOpen ? 'bg-stone-200/80 font-medium dark:bg-stone-800' : ''}`}
+      >
+        <CalendarIcon />
+        Calendar
+      </button>
+      <FlipGroup
+        watch={[notes.items, pinned]}
+        moves={moves}
+        // No scroll anchoring, so rows slide where they show (WebView2 anchors by default).
+        className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 [overflow-anchor:none]"
+      >
         {searching ? (
           <SearchResults search={search} activePath={activePath} onOpen={onOpen} />
         ) : (
@@ -103,6 +129,7 @@ export function Sidebar({
             <PageTree
               tree={tree}
               notes={notes}
+              readOnly={readOnly}
               activePath={activePath}
               onOpen={onOpen}
               onCreate={onCreate}
@@ -113,13 +140,14 @@ export function Sidebar({
             />
           </>
         )}
-      </div>
+      </FlipGroup>
       <div className="flex flex-col">
         <button
           type="button"
-          aria-haspopup="dialog"
-          onClick={(event) => onBin(event.currentTarget)}
-          className={footerButton}
+          aria-haspopup={readOnly ? undefined : 'dialog'}
+          {...offWhen(readOnly)}
+          onClick={(event) => !readOnly && onBin(event.currentTarget)}
+          className={`${footerButton} ${offClasses}`}
         >
           <BinIcon />
           Bin
@@ -143,6 +171,7 @@ export function Sidebar({
 function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
   return (
     <li
+      data-flip={`pinned:${item.path}`}
       className={`group flex items-center rounded-md transition-colors duration-[120ms] ${
         active
           ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
@@ -166,7 +195,7 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
       <button
         type="button"
         aria-label={`Options for ${item.title}`}
-        title="Unpin, delete, duplicate and more"
+        title="Unpin, copy and more"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         onClick={(event) => onPageMenu(item.path, event.currentTarget)}
@@ -205,6 +234,20 @@ function SettingsIcon() {
   )
 }
 
+// A calendar page, drawn in the text colour.
+function CalendarIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
+    </svg>
+  )
+}
+
 // A bin, drawn in the text colour.
 function BinIcon() {
   return (
@@ -221,6 +264,7 @@ function BinIcon() {
 function PageTree({
   tree,
   notes,
+  readOnly,
   activePath,
   onOpen,
   onCreate,
@@ -267,7 +311,7 @@ function PageTree({
   if (tree.length === 0) {
     return (
       <p className="px-2 text-sm text-stone-500 dark:text-stone-400">
-        No pages yet. Use New page to start one.
+        {readOnly ? 'No pages yet.' : 'No pages yet. Use New page to start one.'}
       </p>
     )
   }
@@ -359,6 +403,7 @@ function PageTree({
         dragging={dragging}
         onPageMenu={onPageMenu}
         menuPath={menuPath}
+        readOnly={readOnly}
       />
     </div>
   )
@@ -390,6 +435,7 @@ function TreeNode({
   dragging,
   onPageMenu,
   menuPath,
+  readOnly,
 }) {
   const menuOpen = node.path !== null && node.path === menuPath
   const open = expanded.has(node.key)
@@ -413,7 +459,7 @@ function TreeNode({
   // Rows handle drags over them, so the top-level space behind never does.
   // A page row is what lifts; WebKit does not reliably drag a button.
   const dragProps =
-    node.path === null
+    node.path === null || readOnly
       ? {}
       : {
           draggable: true,
@@ -449,6 +495,8 @@ function TreeNode({
   return (
     <li>
       <div
+        // A page row by its path, which moves follow; a folder row by its key.
+        data-flip={node.path ?? node.key}
         {...dragProps}
         {...dropProps}
         className={`group flex items-center rounded-md transition-[background-color,opacity] duration-[120ms] ${rowTone} ${
@@ -502,7 +550,7 @@ function TreeNode({
             <button
               type="button"
               aria-label={`Options for ${node.title}`}
-              title="Delete, duplicate and more"
+              title="Copy, pin and more"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={(event) => onPageMenu(node.path, event.currentTarget)}
@@ -510,15 +558,17 @@ function TreeNode({
             >
               <span aria-hidden="true">⋯</span>
             </button>
-            <button
-              type="button"
-              aria-label={`Add a page inside ${node.title}`}
-              title="Add a page inside"
-              onClick={() => onCreate(node.path)}
-              className={`${rowAction} mr-1 opacity-0`}
-            >
-              <span aria-hidden="true">+</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                aria-label={`Add a page inside ${node.title}`}
+                title="Add a page inside"
+                onClick={() => onCreate(node.path)}
+                className={`${rowAction} mr-1 opacity-0`}
+              >
+                <span aria-hidden="true">+</span>
+              </button>
+            )}
           </>
         )}
       </div>
@@ -537,6 +587,7 @@ function TreeNode({
               dragging={dragging}
               onPageMenu={onPageMenu}
               menuPath={menuPath}
+              readOnly={readOnly}
             />
           </div>
         </div>
@@ -616,11 +667,20 @@ function SkeletonRows() {
   )
 }
 
+// A button a read-only vault turns off: still focusable, so its tooltip and screen readers
+// say why.
+function offWhen(off) {
+  return off ? { 'aria-disabled': true, title: READ_ONLY_HINT } : {}
+}
+
+const offClasses =
+  'aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent'
+
 // A row's ⋯ and + buttons, shown while the row is hovered or they have focus.
 const rowAction =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-500 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 group-hover:opacity-100 dark:text-stone-400 dark:hover:bg-stone-700'
 
-// Bin and Settings at the foot of the sidebar.
+// Calendar, and Bin and Settings at the foot of the sidebar.
 const footerButton =
   'flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800'
 

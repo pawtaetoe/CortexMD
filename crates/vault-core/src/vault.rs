@@ -1,26 +1,33 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_norway::{Mapping, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::actor::{Actor, ActorKind};
+use crate::atomic_fs::check_folder_writable;
 use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
 use crate::attachment_index::AttachmentIndexer;
+use crate::calendar::set_task_done;
 use crate::diff::{DiffLine, line_diff};
 use crate::envelope::{Envelope, edit_frontmatter};
 use crate::error::{Result, VaultError};
+use crate::folder::{CORTEX_DIR, INDEX_FILE};
+use crate::format::is_newer;
 use crate::hash::RevHash;
-use crate::index_db::{NoteListing, SearchHit};
+use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchHit};
 use crate::indexer::{Indexer, note_files};
 use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
-use crate::policy::{AgentOp, WritePolicy, authorize};
+use crate::policy::AgentOp;
+use crate::portable::{self, Renamed, SlugRename};
+use crate::schema::check_frontmatter;
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
-use crate::writer::{Change, VaultWriter, normalize_text};
+use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_file};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -29,6 +36,8 @@ const MAX_SLUG_SUFFIX: usize = 100;
 const CONFLICT_TAG_LEN: usize = 8;
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
+// Path-hash chars naming a read-only vault's index folder.
+const READ_ONLY_INDEX_NAME_LEN: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct NoteDraft {
@@ -37,6 +46,8 @@ pub struct NoteDraft {
     pub note_type: Option<String>,
     pub body: String,
     pub tags: Vec<String>,
+    // More frontmatter keys, after the usual ones (a Calendar event's `date`, docs/01 §7).
+    pub properties: Mapping,
 }
 
 // The caller's local date (`YYYY-MM-DD`) and time (`HH:MM`).
@@ -101,23 +112,42 @@ pub enum EditorSave {
 // Note operations over one vault root; every commit refreshes the index.
 pub struct Vault {
     root: PathBuf,
-    writer: VaultWriter,
+    // None for a vault in a newer format, which opens read-only (docs/05 §3).
+    writer: Option<VaultWriter>,
     indexer: Indexer,
     attachments: AttachmentIndexer,
+    // Whether the opening scan saw a page `rename_non_portable` would rename.
+    non_portable: bool,
+    // What `rename_non_portable` renamed, until `take_renamed` hands it over.
+    renamed: Vec<Renamed>,
 }
 
 impl Vault {
     // Extracts attachment text with the `cortex-extract` helper shipped beside the app.
-    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with(root, TextExtractor::beside_current_exe())
+    // `index_cache`: the app's folder for read-only vaults' indexes (see `open_with`).
+    pub fn open(root: impl AsRef<Path>, index_cache: &Path) -> Result<Self> {
+        Self::open_with(root, TextExtractor::beside_current_exe(), index_cache)
     }
 
-    pub fn open_with(root: impl AsRef<Path>, extractor: TextExtractor) -> Result<Self> {
+    // A vault in a newer format opens read-only: nothing inside it is written, and its
+    // index is kept in `index_cache` instead, so the next open only rescans it. Only the
+    // open vault's index stays there; any other is stale and removed.
+    pub fn open_with(
+        root: impl AsRef<Path>,
+        extractor: TextExtractor,
+        index_cache: &Path,
+    ) -> Result<Self> {
         let root = fs::canonicalize(root)?;
-        let writer = VaultWriter::open(&root)?;
-        let mut indexer = Indexer::open(&root)?;
-        indexer.scan()?;
-        let attachments = AttachmentIndexer::start(&root, extractor)?;
+        let (writer, index) = if is_newer(&root)? {
+            (None, read_only_index(&root, index_cache)?)
+        } else {
+            clear_index_cache(index_cache, None);
+            let writer = VaultWriter::open(&root)?;
+            (Some(writer), root.join(CORTEX_DIR).join(INDEX_FILE))
+        };
+        let mut indexer = Indexer::open_at(&root, &index)?;
+        let scanned = indexer.scan()?;
+        let attachments = AttachmentIndexer::start(&root, &index, extractor)?;
         // Every attachment: titles may follow notes edited while the vault was closed.
         for path in indexer.attachment_paths()? {
             attachments.enqueue(path);
@@ -127,7 +157,61 @@ impl Vault {
             writer,
             indexer,
             attachments,
+            non_portable: scanned.non_portable,
+            renamed: Vec::new(),
         })
+    }
+
+    // Gives pages and folders whose names break the portable rules (made by other apps)
+    // portable ones, sub-pages moving along, and points links at the new names
+    // (docs/03 §2). Run once after opening, and only if the opening scan saw such a page;
+    // a read-only vault is left as it is. Returns what was left undone, and why: a page
+    // that kept its name or a note whose links weren't updated. `take_renamed` gives what
+    // was renamed.
+    pub fn rename_non_portable(&mut self, actor: &Actor) -> Result<Vec<(String, VaultError)>> {
+        if self.is_read_only() || !std::mem::take(&mut self.non_portable) {
+            return Ok(Vec::new());
+        }
+        let Self {
+            root,
+            writer,
+            indexer,
+            attachments,
+            renamed,
+            ..
+        } = self;
+        let root: &Path = root;
+        let writer = writer.as_mut().ok_or(VaultError::ReadOnly)?;
+        // One lock for the whole pass, so no other process writes between renames and links.
+        writer.locked(|locked| {
+            let rename = &mut |moves: &[(String, String)]| locked.rename(moves, actor);
+            let mut pass = portable::rename_non_portable(root, rename);
+            if pass.slugs.is_empty() {
+                return Ok(pass.skipped);
+            }
+            // Recorded first, so a failure below still shows the renames, links not updated.
+            let first = renamed.len();
+            renamed.extend(pass.renamed);
+            let mut links = LinkPass {
+                root,
+                index: IndexParts {
+                    indexer,
+                    attachments,
+                },
+                locked,
+                actor,
+            };
+            let updated = links.point_links(&pass.slugs, &mut pass.skipped)?;
+            for (renamed, updated) in renamed[first..].iter_mut().zip(updated) {
+                renamed.links_updated = updated;
+            }
+            Ok(pass.skipped)
+        })
+    }
+
+    // Pages renamed since the last call, once each, for the window to list.
+    pub fn take_renamed(&mut self) -> Vec<Renamed> {
+        std::mem::take(&mut self.renamed)
     }
 
     // The vault's folder, as `fs::canonicalize` gave it on open.
@@ -135,36 +219,20 @@ impl Vault {
         &self.root
     }
 
+    // Whether the vault is in a newer format, so every write is refused with ReadOnly.
+    pub fn is_read_only(&self) -> bool {
+        self.writer.is_none()
+    }
+
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
-        self.writer.read(path)
+        read_file(&self.root, path)
     }
 
     // Takes in edits made outside the app (docs/02 §2): reindexes the notes whose files
     // changed since the index last saw them and drops vanished ones. Returns their paths,
     // sorted. The app's own writes are indexed by their commit, so they never show here.
     pub fn rescan(&mut self) -> Result<Vec<String>> {
-        let report = self.indexer.scan()?;
-        // An attachment's title follows the note that embeds it: embeds before the scan
-        // cover dropped and deleted ones, embeds after it the added and renamed ones.
-        let mut attachments: Vec<VaultPath> = report
-            .embeds
-            .iter()
-            .filter_map(|path| VaultPath::parse(path).ok())
-            .collect();
-        for path in &report.indexed {
-            if let Ok(path) = VaultPath::parse(path) {
-                attachments.extend(self.indexer.embedded_attachments(&path)?);
-            }
-        }
-        let mut queued = HashSet::new();
-        for attachment in attachments {
-            if queued.insert(attachment.clone()) {
-                self.attachments.enqueue(attachment);
-            }
-        }
-        let mut changed = [report.indexed, report.removed].concat();
-        changed.sort();
-        Ok(changed)
+        self.index().rescan()
     }
 
     // Takes changes other apps made to the notes at `paths` into history (docs/02 §2);
@@ -179,15 +247,19 @@ impl Vault {
             .iter()
             .filter_map(|path| VaultPath::parse(path).ok())
             .collect();
-        self.writer.adopt_external(&paths, user)
+        self.writer_mut()?.adopt_external(&paths, user)
     }
 
     // Notes whose indexed version is not the one history knows, without reading a file:
     // changed or deleted while the app was closed, or never seen (first launch). Deleted
     // ones come last, so a page moved meanwhile is found at its new path first.
+    // A read-only vault takes nothing into history, so it has none.
     pub fn unadopted(&self) -> Result<Vec<String>> {
+        let Some(writer) = &self.writer else {
+            return Ok(Vec::new());
+        };
         let revs = self.indexer.note_revs()?;
-        let heads = self.writer.heads()?;
+        let heads = writer.heads()?;
         let mut present: Vec<String> = revs
             .iter()
             .filter(|(path, rev)| heads.get(*path) != Some(*rev))
@@ -238,6 +310,62 @@ impl Vault {
         self.indexer.notes()
     }
 
+    // Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), read
+    // from the index alone (docs/01 §7).
+    pub fn calendar(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<(Vec<CalendarEvent>, Vec<CalendarTask>)> {
+        Ok((
+            self.indexer.events_between(from, to)?,
+            self.indexer.tasks_between(from, to)?,
+        ))
+    }
+
+    // Ticks or unticks the task on 1-based `line` of the note read as `expected`; STALE_REV if
+    // the note changed since, NOT_FOUND if that line is no task.
+    pub fn set_task_done(
+        &mut self,
+        path: &VaultPath,
+        line: usize,
+        expected: &RevHash,
+        done: bool,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let (text, rev) = self.read_text(path)?;
+        if rev != *expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        let ticked = set_task_done(&text, line, done).ok_or_else(|| {
+            VaultError::NotFound(format!("a task on line {line} of {}", path.as_str()))
+        })?;
+        self.save(path, ticked.as_bytes(), Some(expected), actor)
+    }
+
+    // Sets (`Some`) or removes (`None`) frontmatter keys of the note as it is now, retrying if
+    // another write lands meanwhile; unlike an editor save, it never leaves a conflict copy.
+    pub fn edit_properties(
+        &mut self,
+        path: &VaultPath,
+        edits: &[(&str, Option<Value>)],
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let mut last_error = None;
+        for _ in 0..MAX_WRITE_ATTEMPTS {
+            let (text, rev) = self.read_text(path)?;
+            let edited = with_properties(path, &text, edits)?;
+            match self.save(path, edited.as_bytes(), Some(&rev), actor) {
+                Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
+                result => return result,
+            }
+        }
+        Err(last_error.unwrap_or_else(|| VaultError::NotFound(path.as_str().to_owned())))
+    }
+
     // The note, by path, that embeds `attachment`, as `(path, title)`; search hits on an
     // attachment's text open it.
     pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
@@ -245,7 +373,7 @@ impl Vault {
     }
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
-        self.writer.history(path)
+        self.writer()?.history(path)
     }
 
     // The bytes of one of `path`'s past versions; `NotFound` for a version that is not in
@@ -261,7 +389,7 @@ impl Vault {
                 path.as_str()
             )));
         }
-        self.writer.history_version(version)
+        self.writer()?.history_version(version)
     }
 
     // Saves a whole note; an agent may only rewrite notes whose policy allows it.
@@ -272,15 +400,11 @@ impl Vault {
         expected: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<RevHash> {
-        if actor.kind == ActorKind::Agent
-            && let Ok((current, _)) = self.read_text(path)
-        {
-            check_policy(actor, AgentOp::PatchReplace, path, &current)?;
-        }
         let change = Change::Write {
             path: path.clone(),
             bytes: bytes.to_vec(),
             expected: expected.cloned(),
+            op: Some(AgentOp::PatchReplace),
         };
         self.commit(vec![change], actor)?
             .into_iter()
@@ -314,7 +438,7 @@ impl Vault {
                 }
                 result => return result.map(|rev| EditorSave::Saved { rev, bytes, merged }),
             }
-            let (disk, rev) = match self.writer.read(path) {
+            let (disk, rev) = match read_file(&self.root, path) {
                 Err(VaultError::NotFound(_)) => {
                     return self.save_deleted(path, &edited, device_id, actor);
                 }
@@ -359,7 +483,7 @@ impl Vault {
         actor: &Actor,
     ) -> Result<VaultPath> {
         let copy = conflict_copy_path(path, device_id)?;
-        let existing = match self.writer.read(&copy) {
+        let existing = match read_file(&self.root, &copy) {
             Ok((_, rev)) => Some(rev),
             Err(VaultError::NotFound(_)) => None,
             Err(error) => return Err(error),
@@ -403,22 +527,16 @@ impl Vault {
         Err(taken(folder, &draft.title))
     }
 
-    // New child of `parent` titled `title`, in the sibling folder named after the parent's
+    // New child of `parent` from `draft`, in the sibling folder named after the parent's
     // slug (docs/01 §1, Sub-Pages).
     pub fn create_sub_page(
         &mut self,
         parent: &VaultPath,
-        title: &str,
+        draft: &NoteDraft,
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
         let folder = sub_page_folder(parent)?;
-        let draft = NoteDraft {
-            title: title.to_owned(),
-            note_type: None,
-            body: String::new(),
-            tags: Vec::new(),
-        };
-        self.create_titled_note(folder, &draft, actor)
+        self.create_titled_note(folder, draft, actor)
     }
 
     // The first free path for a child of `parent` titled `title`, as `create_sub_page`
@@ -427,7 +545,7 @@ impl Vault {
         let folder = sub_page_folder(parent)?;
         for path in titled_paths(folder, title) {
             let path = path?;
-            if self.writer.is_free(&path)? {
+            if is_free(&self.root, &path)? {
                 return Ok(path);
             }
         }
@@ -459,14 +577,13 @@ impl Vault {
         if blocks.trim().is_empty() {
             return Err(invalid(note, "there are no blocks to move"));
         }
-        let (current, rev) = self.read_text(note)?;
+        let rev = self.read(note)?.1;
         if &rev != expected {
             return Err(VaultError::StaleRev {
                 path: note.as_str().to_owned(),
                 current: rev,
             });
         }
-        check_policy(actor, AgentOp::PatchReplace, note, &current)?;
         let moved = match target {
             BlockTarget::NewPage { path, title } => {
                 let parent = slug_of(path).rsplit_once('/').map(|(parent, _)| parent);
@@ -478,11 +595,13 @@ impl Vault {
                     note_type: None,
                     body: blocks.to_owned(),
                     tags: Vec::new(),
+                    properties: Mapping::new(),
                 };
                 Change::Write {
                     path: path.clone(),
                     bytes: note_markdown(&draft, actor)?.into_bytes(),
                     expected: None,
+                    op: Some(AgentOp::PatchReplace),
                 }
             }
             BlockTarget::Note(path) => {
@@ -490,11 +609,11 @@ impl Vault {
                     return Err(invalid(path, "blocks can only move to another note"));
                 }
                 let (target_text, target_rev) = self.read_text(path)?;
-                check_policy(actor, AgentOp::PatchReplace, path, &target_text)?;
                 Change::Write {
                     path: path.clone(),
                     bytes: insert_block(&target_text, None, blocks).into_bytes(),
                     expected: Some(target_rev),
+                    op: Some(AgentOp::PatchReplace),
                 }
             }
         };
@@ -502,6 +621,7 @@ impl Vault {
             path: note.clone(),
             bytes: text.as_bytes().to_vec(),
             expected: Some(rev),
+            op: Some(AgentOp::PatchReplace),
         };
         self.commit(vec![moved, kept], actor)?
             .pop()
@@ -526,7 +646,7 @@ impl Vault {
 
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
-            let (bytes, expected) = match self.writer.read(&path) {
+            let (bytes, expected) = match read_file(&self.root, &path) {
                 Ok((mut bytes, rev)) => {
                     if !bytes.is_empty() && !bytes.ends_with(b"\n") {
                         bytes.push(b'\n');
@@ -540,15 +660,18 @@ impl Vault {
                         note_type: Some("inbox".to_owned()),
                         body: line.clone(),
                         tags: Vec::new(),
+                        properties: Mapping::new(),
                     };
                     (note_markdown(&draft, actor)?.into_bytes(), None)
                 }
                 Err(error) => return Err(error),
             };
+            // Capture is the fallback on POLICY_DENIED, so no policy gates it.
             let change = Change::Write {
                 path: path.clone(),
                 bytes,
                 expected,
+                op: None,
             };
             match self.commit(vec![change], actor) {
                 Err(error @ (VaultError::StaleRev { .. } | VaultError::AlreadyExists(_))) => {
@@ -591,16 +714,17 @@ impl Vault {
                     current: rev,
                 });
             }
-            check_policy(actor, AgentOp::MoveSubject, &page.from, &text)?;
             let text = rewrite_body(&text, rename).unwrap_or(text);
             changes.push(Change::Write {
                 path: page.to.clone(),
                 bytes: text.into_bytes(),
                 expected: None,
+                op: Some(AgentOp::MoveSubject),
             });
             changes.push(Change::Delete {
                 path: page.from.clone(),
                 expected: rev,
+                op: Some(AgentOp::MoveSubject),
             });
         }
         for referrer in self.referrers(&moved)? {
@@ -608,11 +732,11 @@ impl Vault {
             let Some(rewritten) = rewrite_body(&text, rename) else {
                 continue;
             };
-            check_policy(actor, AgentOp::MoveReferrer, &referrer, &text)?;
             changes.push(Change::Write {
                 path: referrer,
                 bytes: rewritten.into_bytes(),
                 expected: Some(rev),
+                op: Some(AgentOp::MoveReferrer),
             });
         }
         self.commit(changes, actor)?;
@@ -632,7 +756,7 @@ impl Vault {
         let folder = match parent {
             Some(parent) => {
                 let folder = sub_page_folder(parent)?;
-                if self.writer.is_free(parent)? {
+                if is_free(&self.root, parent)? {
                     return Err(VaultError::NotFound(parent.as_str().to_owned()));
                 }
                 folder
@@ -648,7 +772,7 @@ impl Vault {
         for path in numbered_paths(folder, name.to_owned()) {
             let path = path?;
             // A leftover folder of that name, in any case, would collide with the sub-pages.
-            if self.writer.is_free(&path)? && !self.has_folder(slug_of(&path))? {
+            if is_free(&self.root, &path)? && !self.has_folder(slug_of(&path))? {
                 return self.move_note(from, &path, expected, actor);
             }
         }
@@ -659,6 +783,75 @@ impl Vault {
     // records them as one Bin batch, restorable with `restore_binned` for as long as history
     // keeps them. Links to them stay as written, so a restore mends them.
     pub fn bin_page(&mut self, path: &VaultPath, expected: &RevHash, actor: &Actor) -> Result<()> {
+        let (changes, pages) = self.bin_changes(path, expected)?;
+        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?;
+        Ok(())
+    }
+
+    // Keeps a conflict copy's text as the note, in one commit that moves the copy to the Bin
+    // as `bin_page` does. `expected` and `copy_expected` are the revs the caller compared.
+    pub fn keep_copy(
+        &mut self,
+        path: &VaultPath,
+        expected: &RevHash,
+        copy: &VaultPath,
+        copy_expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let (bytes, rev) = self.read(copy)?;
+        if &rev != copy_expected {
+            return Err(VaultError::StaleRev {
+                path: copy.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        let (deletes, pages) = self.bin_changes(copy, copy_expected)?;
+        if pages.iter().any(|page| page.path == *path) {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "a note cannot be replaced by itself or a page it is in",
+            });
+        }
+        let write = Change::Write {
+            path: path.clone(),
+            bytes,
+            expected: Some(expected.clone()),
+            op: Some(AgentOp::PatchReplace),
+        };
+        let changes = std::iter::once(write).chain(deletes).collect();
+        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?
+            .into_iter()
+            .next()
+            .flatten()
+            .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // Keeps the note as it is, moving the conflict copy to the Bin as `bin_page` does, only
+    // while the note and copy are at the revs the caller compared.
+    pub fn keep_theirs(
+        &mut self,
+        path: &VaultPath,
+        expected: &RevHash,
+        copy: &VaultPath,
+        copy_expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<()> {
+        let rev = self.read(path)?.1;
+        if &rev != expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        self.bin_page(copy, copy_expected, actor)
+    }
+
+    // The deletes and Bin records that move `path` with its sub-pages to the Bin.
+    fn bin_changes(
+        &self,
+        path: &VaultPath,
+        expected: &RevHash,
+    ) -> Result<(Vec<Change<'static>>, Vec<Binned>)> {
         if !path.is_note() {
             return Err(VaultError::PathInvalid {
                 path: path.as_str().to_owned(),
@@ -670,7 +863,7 @@ impl Vault {
         let mut changes = Vec::new();
         let mut pages = Vec::new();
         for page in self.moved_pages(slug, slug)? {
-            let (text, rev) = self.read_text(&page.from)?;
+            let rev = self.read(&page.from)?.1;
             let top = page.from == *path;
             if top && &rev != expected {
                 return Err(VaultError::StaleRev {
@@ -678,7 +871,6 @@ impl Vault {
                     current: rev,
                 });
             }
-            check_policy(actor, AgentOp::MoveSubject, &page.from, &text)?;
             pages.push(Binned {
                 title: titles
                     .get(page.from.as_str())
@@ -691,22 +883,22 @@ impl Vault {
             changes.push(Change::Delete {
                 path: page.from,
                 expected: rev,
+                op: Some(AgentOp::MoveSubject),
             });
         }
-        self.commit_with_bin(changes, &BinChange::Add(pages), actor)?;
-        Ok(())
+        Ok((changes, pages))
     }
 
     // Pages in the Bin, most recently binned first.
     pub fn bin_entries(&self) -> Result<Vec<BinEntry>> {
-        self.writer.bin()
+        self.writer()?.bin()
     }
 
     // Puts a Bin batch back where it was, or beside it with `-2`, `-3`, … if that name has
     // been taken since, its sub-pages and their links following. Returns the page's path.
     pub fn restore_binned(&mut self, batch: i64, actor: &Actor) -> Result<VaultPath> {
         let entry = self
-            .writer
+            .writer()?
             .bin()?
             .into_iter()
             .find(|entry| entry.batch == batch)
@@ -741,9 +933,7 @@ impl Vault {
                 if !free {
                     break;
                 }
-                free = self
-                    .writer
-                    .is_free(&VaultPath::parse(&format!("{page_slug}.md"))?)?;
+                free = is_free(&self.root, &VaultPath::parse(&format!("{page_slug}.md"))?)?;
             }
             if free {
                 to = Some(path);
@@ -755,7 +945,7 @@ impl Vault {
         let rename = |slug: &str| renamed_slug(slug, &from_slug, &to_slug);
         let mut changes = Vec::new();
         for (page, page_slug) in entry.pages.iter().zip(landing(&to_slug)) {
-            let bytes = self.writer.history_version(&page.hash)?;
+            let bytes = self.writer()?.history_version(&page.hash)?;
             let bytes = match (from_slug != to_slug, utf8(&bytes)) {
                 (true, Ok(text)) => rewrite_body(text, rename)
                     .map(String::into_bytes)
@@ -766,6 +956,7 @@ impl Vault {
                 path: VaultPath::parse(&format!("{page_slug}.md"))?,
                 bytes,
                 expected: None,
+                op: None,
             });
         }
         self.commit_with_bin(changes, &BinChange::Remove(batch), actor)?;
@@ -774,7 +965,7 @@ impl Vault {
 
     // Takes a batch out of the Bin for good; its versions stay in history until pruned.
     pub fn forget_binned(&mut self, batch: i64) -> Result<()> {
-        if self.writer.forget_binned(batch)? {
+        if self.writer_mut()?.forget_binned(batch)? {
             Ok(())
         } else {
             Err(VaultError::NotFound(
@@ -798,7 +989,7 @@ impl Vault {
         let mut to = None;
         for candidate in numbered_paths(folder, format!("{name}-copy")) {
             let candidate = candidate?;
-            if self.writer.is_free(&candidate)? && !self.has_folder(slug_of(&candidate))? {
+            if is_free(&self.root, &candidate)? && !self.has_folder(slug_of(&candidate))? {
                 to = Some(candidate);
                 break;
             }
@@ -821,6 +1012,7 @@ impl Vault {
                 path: page.to,
                 bytes: text.into_bytes(),
                 expected: None,
+                op: None,
             });
         }
         self.commit(changes, actor)?;
@@ -868,6 +1060,17 @@ impl Vault {
         ))
     }
 
+    // What keeping `other`'s text as `path` would change, as `compare_version` shows a version:
+    // `Removed` lines are only in `path`, `Added` lines only in `other`.
+    pub fn compare_notes(&self, path: &VaultPath, other: &VaultPath) -> Result<Vec<Vec<DiffLine>>> {
+        let current = normalize_text(&self.read(path)?.0);
+        let other = normalize_text(&self.read(other)?.0);
+        Ok(line_diff(
+            &String::from_utf8_lossy(&current),
+            &String::from_utf8_lossy(&other),
+        ))
+    }
+
     // Writes a past version back as a new version, so nothing is lost. `current: None`
     // brings back a deleted note. History marks the replaced version as restored over.
     pub fn restore(
@@ -892,7 +1095,7 @@ impl Vault {
         at: Option<usize>,
         actor: &Actor,
     ) -> Result<Imported> {
-        let text = self.attachment_note_text(note, expected, bytes, actor)?;
+        let text = self.attachment_note_text(note, expected, bytes)?;
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let embed = embed_line(attachment_name(&path), name);
         let edited = insert_block(&text, at, &embed);
@@ -915,25 +1118,15 @@ impl Vault {
         (bytes, name): (&[u8], Option<&str>),
         actor: &Actor,
     ) -> Result<(VaultPath, RevHash)> {
-        let text = self.attachment_note_text(note, expected, bytes, actor)?;
+        let text = self.attachment_note_text(note, expected, bytes)?;
         if !FileKind::sniff(bytes).is_image() {
             return Err(VaultError::NotAnImage(
                 name.unwrap_or("This file").to_owned(),
             ));
         }
-        let envelope = Envelope::split(&text);
-        if envelope.has_unreadable_frontmatter() {
-            return Err(VaultError::FrontmatterInvalid);
-        }
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let cover = Value::String(attachment_name(&path).to_owned());
-        let block = envelope.frontmatter.unwrap_or_default();
-        let frontmatter = edit_frontmatter(block, &[("cover", Some(cover))])?;
-        let edited = Envelope {
-            frontmatter: Some(&frontmatter),
-            ..envelope
-        }
-        .assemble();
+        let edited = with_properties(note, &text, &[("cover", Some(cover))])?;
         let note_rev =
             self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
         Ok((path, note_rev))
@@ -946,7 +1139,6 @@ impl Vault {
         note: &VaultPath,
         expected: &RevHash,
         bytes: &[u8],
-        actor: &Actor,
     ) -> Result<String> {
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(VaultError::TooLarge {
@@ -968,7 +1160,6 @@ impl Vault {
                 current,
             });
         }
-        check_policy(actor, AgentOp::PatchReplace, note, &text)?;
         Ok(text)
     }
 
@@ -988,12 +1179,14 @@ impl Vault {
                 path: path.clone(),
                 bytes: bytes.to_vec(),
                 expected: None,
+                op: None,
             });
         }
         changes.push(Change::Write {
             path: note.clone(),
             bytes: edited.into_bytes(),
             expected: Some(expected.clone()),
+            op: Some(AgentOp::PatchReplace),
         });
         self.commit(changes, actor)?
             .pop()
@@ -1012,7 +1205,7 @@ impl Vault {
                 n => format!("{id}-{n}"),
             };
             let path = VaultPath::parse(&format!(".attachments/{stem}.{ext}"))?;
-            match self.writer.read(&path) {
+            match read_file(&self.root, &path) {
                 Ok((_, existing)) if existing == hash => return Ok((path, false)),
                 Ok(_) => continue,
                 Err(VaultError::NotFound(_)) => return Ok((path, true)),
@@ -1026,7 +1219,19 @@ impl Vault {
 
     fn create(&mut self, path: &VaultPath, draft: &NoteDraft, actor: &Actor) -> Result<RevHash> {
         let markdown = note_markdown(draft, actor)?;
+        // The draft's own properties may set a known key, so the result is checked too.
+        check_frontmatter(path, &markdown, None)?;
         self.save(path, markdown.as_bytes(), None, actor)
+    }
+
+    // The writer and its history; a read-only vault has neither.
+    fn writer(&self) -> Result<&VaultWriter> {
+        self.writer.as_ref().ok_or(VaultError::ReadOnly)
+    }
+
+    // Every change to the vault goes through here, so a read-only vault refuses them all.
+    fn writer_mut(&mut self) -> Result<&mut VaultWriter> {
+        self.writer.as_mut().ok_or(VaultError::ReadOnly)
     }
 
     fn commit(&mut self, changes: Vec<Change>, actor: &Actor) -> Result<Vec<Option<RevHash>>> {
@@ -1040,23 +1245,16 @@ impl Vault {
         actor: &Actor,
     ) -> Result<Vec<Option<RevHash>>> {
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
-        let results = self.writer.commit_with_bin(changes, bin, actor)?;
-        // Notes first, so an attachment's title can come from its embed.
-        let (notes, mut attachments): (Vec<_>, Vec<_>) =
-            paths.into_iter().partition(VaultPath::is_note);
-        for path in &notes {
-            // Embeds before and after, so added, renamed and dropped aliases all retitle.
-            attachments.extend(self.indexer.embedded_attachments(path)?);
-            self.indexer.refresh(path)?;
-            attachments.extend(self.indexer.embedded_attachments(path)?);
-        }
-        let mut queued = HashSet::new();
-        for path in attachments {
-            if queued.insert(path.clone()) {
-                self.attachments.enqueue(path);
-            }
-        }
+        let results = self.writer_mut()?.commit_with_bin(changes, bin, actor)?;
+        self.index().refresh(paths)?;
         Ok(results)
+    }
+
+    fn index(&mut self) -> IndexParts<'_> {
+        IndexParts {
+            indexer: &mut self.indexer,
+            attachments: &self.attachments,
+        }
     }
 
     #[cfg(test)]
@@ -1065,8 +1263,7 @@ impl Vault {
     }
 
     fn read_text(&self, path: &VaultPath) -> Result<(String, RevHash)> {
-        let (bytes, rev) = self.writer.read(path)?;
-        Ok((utf8(&bytes)?.to_owned(), rev))
+        read_text(&self.root, path)
     }
 
     // Every note's path to its shown title.
@@ -1103,7 +1300,7 @@ impl Vault {
             from: VaultPath::parse(&format!("{from_slug}.md"))?,
             to: VaultPath::parse(&format!("{to_slug}.md"))?,
         }];
-        let mut children = note_files(&self.root, &self.root.join(from_slug))?;
+        let mut children = note_files(&self.root, &self.root.join(from_slug))?.notes;
         children.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         for (child, _) in children {
             let rest = &child.as_str()[from_slug.len()..];
@@ -1129,6 +1326,161 @@ impl Vault {
             }
         }
         Ok(referrers)
+    }
+}
+
+// The index and the attachment queue, borrowed apart from the writer.
+struct IndexParts<'a> {
+    indexer: &'a mut Indexer,
+    attachments: &'a AttachmentIndexer,
+}
+
+impl IndexParts<'_> {
+    // See `Vault::rescan`.
+    fn rescan(&mut self) -> Result<Vec<String>> {
+        let report = self.indexer.scan()?;
+        // An attachment's title follows the note that embeds it: embeds before the scan
+        // cover dropped and deleted ones, embeds after it the added and renamed ones.
+        let mut attachments: Vec<VaultPath> = report
+            .embeds
+            .iter()
+            .filter_map(|path| VaultPath::parse(path).ok())
+            .collect();
+        for path in &report.indexed {
+            if let Ok(path) = VaultPath::parse(path) {
+                attachments.extend(self.indexer.embedded_attachments(&path)?);
+            }
+        }
+        self.enqueue(attachments);
+        let mut changed = [report.indexed, report.removed].concat();
+        changed.sort();
+        Ok(changed)
+    }
+
+    // Brings the files a commit touched up to date.
+    fn refresh(&mut self, paths: Vec<VaultPath>) -> Result<()> {
+        // Notes first, so an attachment's title can come from its embed.
+        let (notes, mut attachments): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(VaultPath::is_note);
+        for path in &notes {
+            // Embeds before and after, so added, renamed and dropped aliases all retitle.
+            attachments.extend(self.indexer.embedded_attachments(path)?);
+            self.indexer.refresh(path)?;
+            attachments.extend(self.indexer.embedded_attachments(path)?);
+        }
+        self.enqueue(attachments);
+        Ok(())
+    }
+
+    // Queues each attachment once for the worker to retitle.
+    fn enqueue(&self, attachments: Vec<VaultPath>) {
+        let mut queued = HashSet::new();
+        for path in attachments {
+            if queued.insert(path.clone()) {
+                self.attachments.enqueue(path);
+            }
+        }
+    }
+}
+
+// Points links at pages the startup pass renamed, under the writer lock it holds.
+struct LinkPass<'a, 'b> {
+    root: &'a Path,
+    index: IndexParts<'a>,
+    locked: &'a mut Locked<'b>,
+    actor: &'a Actor,
+}
+
+impl LinkPass<'_, '_> {
+    // Each linking note in its own commit, so one that can't be written holds back no
+    // other. Returns, per rename, whether every note linking to it was updated; the rest go
+    // in `skipped`.
+    fn point_links(
+        &mut self,
+        slugs: &[SlugRename],
+        skipped: &mut Vec<(String, VaultError)>,
+    ) -> Result<Vec<bool>> {
+        self.index.rescan()?;
+        // Each rename in turn, so a link into a renamed page's renamed sub-page gets both.
+        let rename = |slug: &str| {
+            slugs.iter().fold(None, |renamed: Option<String>, moved| {
+                let slug = renamed.as_deref().unwrap_or(slug);
+                let found = match moved.exact {
+                    true => renamed_exactly(slug, &moved.from, &moved.to),
+                    false => renamed_slug(slug, &moved.from, &moved.to),
+                };
+                found.or(renamed)
+            })
+        };
+        // Each linking note, with the renames it may link to.
+        let mut referrers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, moved) in slugs.iter().enumerate() {
+            for path in self.index.indexer.backlinks_under(&moved.from)? {
+                referrers.entry(path).or_default().push(index);
+            }
+        }
+        let mut updated = vec![true; slugs.len()];
+        for (path, renames) in referrers {
+            if let Err(error) = self.point_links_in(&path, rename) {
+                for index in renames {
+                    updated[index] = false;
+                }
+                skipped.push((path, error));
+            }
+        }
+        Ok(updated)
+    }
+
+    fn point_links_in(
+        &mut self,
+        path: &str,
+        rename: impl Fn(&str) -> Option<String>,
+    ) -> Result<()> {
+        let path = VaultPath::parse(path)?;
+        let (text, rev) = read_text(self.root, &path)?;
+        let Some(text) = rewrite_body(&text, rename) else {
+            return Ok(());
+        };
+        // A write failing after its journal entry fails again at every open, keeping the
+        // vault shut; this pass was not asked for, so a note that looks unwritable is left.
+        check_writable(&path.to_fs_path(self.root))?;
+        let change = Change::Write {
+            path: path.clone(),
+            bytes: text.into_bytes(),
+            expected: Some(rev),
+            op: Some(AgentOp::MoveReferrer),
+        };
+        self.locked.commit(vec![change], self.actor)?;
+        self.index.refresh(vec![path])
+    }
+}
+
+fn read_text(root: &Path, path: &VaultPath) -> Result<(String, RevHash)> {
+    let (bytes, rev) = read_file(root, path)?;
+    Ok((utf8(&bytes)?.to_owned(), rev))
+}
+
+// A read-only vault's index file: in its own folder of `index_cache`, named by a hash of its
+// path, so the same vault finds it again. Other vaults' folders there are removed.
+fn read_only_index(root: &Path, index_cache: &Path) -> Result<PathBuf> {
+    let hash = RevHash::of(root.as_os_str().as_encoded_bytes());
+    let name = &hash.as_str()[..READ_ONLY_INDEX_NAME_LEN];
+    clear_index_cache(index_cache, Some(name));
+    let folder = index_cache.join(name);
+    fs::create_dir_all(&folder)?;
+    Ok(folder.join(INDEX_FILE))
+}
+
+// Removes the indexes in `index_cache`, but `keep`'s. A stale one costs only space, so a
+// failure here never stops a vault opening.
+fn clear_index_cache(index_cache: &Path, keep: Option<&str>) {
+    let Ok(entries) = fs::read_dir(index_cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if keep.is_none_or(|keep| entry.file_name() != keep) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -1171,10 +1523,6 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error).into())
 }
 
-fn check_policy(actor: &Actor, op: AgentOp, path: &VaultPath, text: &str) -> Result<()> {
-    authorize(actor, op, path, WritePolicy::of_note(path, text))
-}
-
 fn rewrite_body(text: &str, rename: impl Fn(&str) -> Option<String>) -> Option<String> {
     let envelope = Envelope::split(text);
     let body = rewrite_links(envelope.body, rename)?;
@@ -1197,6 +1545,22 @@ fn renamed_slug(slug: &str, from: &str, to: &str) -> Option<String> {
         return slug.get(from.len()..).map(|rest| format!("{to}{rest}"));
     }
     None
+}
+
+// As `renamed_slug`, matching only `from`'s own spelling (in NFC), not other cases.
+fn renamed_exactly(slug: &str, from: &str, to: &str) -> Option<String> {
+    let (slug, from): (String, String) = (slug.nfc().collect(), from.nfc().collect());
+    if slug == from {
+        return Some(to.to_owned());
+    }
+    let rest = slug.strip_prefix(&from)?.strip_prefix('/')?;
+    Some(format!("{to}/{rest}"))
+}
+
+// Whether `file` and its folder look writable, an error saying why not; only writing knows.
+fn check_writable(file: &Path) -> Result<()> {
+    fs::OpenOptions::new().write(true).open(file)?;
+    Ok(check_folder_writable(file.parent().unwrap_or(file))?)
 }
 
 // `<id>.<ext>`: how an embed or a `cover` names a file in `.attachments`.
@@ -1230,6 +1594,28 @@ fn retitled(text: &str, title: &str) -> Result<String> {
     .assemble())
 }
 
+// The note at `path` with frontmatter keys set (`Some`) or removed (`None`):
+// FRONTMATTER_INVALID when its frontmatter can't be changed safely, and rejected when an
+// edit gives a known key the wrong shape (docs/01 §2).
+fn with_properties(
+    path: &VaultPath,
+    text: &str,
+    edits: &[(&str, Option<Value>)],
+) -> Result<String> {
+    let envelope = Envelope::split(text);
+    if envelope.has_unreadable_frontmatter() {
+        return Err(VaultError::FrontmatterInvalid);
+    }
+    let frontmatter = edit_frontmatter(envelope.frontmatter.unwrap_or_default(), edits)?;
+    let edited = Envelope {
+        frontmatter: Some(&frontmatter),
+        ..envelope
+    }
+    .assemble();
+    check_frontmatter(path, &edited, Some(text))?;
+    Ok(edited)
+}
+
 // The folder holding `parent`'s sub-pages: its path without `.md` (docs/01 §1).
 fn sub_page_folder(parent: &VaultPath) -> Result<&str> {
     if !parent.is_note() {
@@ -1247,7 +1633,10 @@ fn titled_paths<'a>(folder: &'a str, title: &str) -> impl Iterator<Item = Result
 }
 
 // `<folder>/<base>.md`, then with `-2`, `-3`, … appended to `base`.
-fn numbered_paths(folder: &str, base: String) -> impl Iterator<Item = Result<VaultPath>> + '_ {
+pub(crate) fn numbered_paths(
+    folder: &str,
+    base: String,
+) -> impl Iterator<Item = Result<VaultPath>> + '_ {
     (1..=MAX_SLUG_SUFFIX).map(move |attempt| {
         let name = match attempt {
             1 => base.clone(),
@@ -1400,6 +1789,9 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
             .collect();
         frontmatter.insert(Value::from("tags"), Value::Sequence(tags));
     }
+    for (key, value) in &draft.properties {
+        frontmatter.insert(key.clone(), value.clone());
+    }
     let yaml = serde_norway::to_string(&frontmatter).map_err(io::Error::other)?;
     let body = draft.body.trim_end_matches('\n');
     Ok(match body {
@@ -1415,7 +1807,14 @@ mod tests {
     use crate::diff::DiffKind;
 
     fn open(root: &Path) -> Vault {
-        Vault::open_with(root, TextExtractor::InProcess).unwrap()
+        Vault::open_with(root, TextExtractor::InProcess, &index_cache(root)).unwrap()
+    }
+
+    // Beside the vault, never inside it, and one per test.
+    fn index_cache(root: &Path) -> PathBuf {
+        let mut name = root.as_os_str().to_owned();
+        name.push("-index");
+        name.into()
     }
 
     fn setup() -> (tempfile::TempDir, Vault) {
@@ -1446,6 +1845,7 @@ mod tests {
             note_type: None,
             body: body.to_owned(),
             tags: Vec::new(),
+            properties: Mapping::new(),
         }
     }
 
@@ -1492,6 +1892,396 @@ mod tests {
         let batch = vault.bin_entries().unwrap()[0].batch;
         vault.restore_binned(batch, &human()).unwrap();
         assert!(text(&vault, "gone.md").ends_with("Gone\n"));
+    }
+
+    // Every file under `dir`, with its bytes, by path.
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(folder) = pending.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push((path.clone(), fs::read(&path).unwrap()));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    // Writes a file as another app would, folders and all.
+    fn outside(root: &Path, path: &str, text: &str) {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    // Every file under `dir` outside `.cortex`, as sorted paths from `dir`.
+    fn files(dir: &Path) -> Vec<String> {
+        let mut files: Vec<String> = snapshot(dir)
+            .into_iter()
+            .map(|(path, _)| {
+                let relative = path.strip_prefix(dir).unwrap();
+                let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+                parts.join("/")
+            })
+            .filter(|path| !path.starts_with(".cortex/"))
+            .collect();
+        files.sort();
+        files
+    }
+
+    // A rename whose links were all updated.
+    fn renamed(from: &str, to: &str) -> Renamed {
+        Renamed {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            links_updated: true,
+        }
+    }
+
+    // Whether names in `dir` differ by case, as on Linux.
+    fn case_sensitive(dir: &Path) -> bool {
+        fs::write(dir.join("Probe"), "").unwrap();
+        let sensitive = !dir.join("probe").exists();
+        fs::remove_file(dir.join("Probe")).unwrap();
+        sensitive
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn non_portable_pages_are_renamed_with_their_sub_pages_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let index = "See [[Plan: Q3]], [[plan: q3/ok|Ok]] and [[Plan: Q3/Tasks?#Part]].\n";
+        outside(root, "index.md", index);
+        outside(root, "Plan: Q3.md", "# Plan\n\n[[Plan: Q3/Tasks?]]\n");
+        outside(root, "Plan: Q3/Tasks?.md", "Tasks\n");
+        outside(root, "Plan: Q3/ok.md", "Ok\n");
+        outside(root, "Plan- Q3.md", "Taken\n");
+        outside(root, "CON.md", "Console\n");
+        outside(root, "Archive|old/x.md", "X\n");
+        outside(root, "Junk:/n.txt", "Not a page\n");
+        outside(root, "a:b.txt", "Not a page\n");
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(
+            files(root),
+            vec![
+                "Archive-old/x.md",
+                "CON_.md",
+                "Junk:/n.txt",
+                "Plan- Q3-2.md",
+                "Plan- Q3-2/Tasks-.md",
+                "Plan- Q3-2/ok.md",
+                "Plan- Q3.md",
+                "a:b.txt",
+                "index.md",
+            ],
+        );
+        assert_eq!(
+            text(&vault, "index.md"),
+            "See [[Plan- Q3-2]], [[Plan- Q3-2/ok|Ok]] and [[Plan- Q3-2/Tasks-#Part]].\n",
+        );
+        assert_eq!(
+            text(&vault, "Plan- Q3-2.md"),
+            "# Plan\n\n[[Plan- Q3-2/Tasks-]]\n"
+        );
+        assert_eq!(text(&vault, "Plan- Q3-2/Tasks-.md"), "Tasks\n");
+        assert_eq!(
+            vault.take_renamed(),
+            vec![
+                renamed("Archive|old", "Archive-old"),
+                renamed("CON.md", "CON_.md"),
+                renamed("Plan: Q3.md", "Plan- Q3-2.md"),
+                renamed("Plan- Q3-2/Tasks?.md", "Plan- Q3-2/Tasks-.md"),
+            ],
+        );
+        assert!(vault.take_renamed().is_empty());
+        let listed: Vec<String> = vault.notes().unwrap().into_iter().map(|n| n.path).collect();
+        assert!(listed.contains(&"Plan- Q3-2/Tasks-.md".to_owned()));
+        // The link rewrite is a version like any other, so it can be undone.
+        let before = RevHash::of(index.as_bytes());
+        let kept = vault.note_version(&note("index.md"), &before).unwrap();
+        assert_eq!(kept, index.as_bytes());
+
+        // Nothing is left to rename the next time.
+        drop(vault);
+        let pages = || {
+            let data = root.join(CORTEX_DIR);
+            let mut files = snapshot(root);
+            files.retain(|(path, _)| !path.starts_with(&data));
+            files
+        };
+        let before = pages();
+        let mut vault = open(root);
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert!(vault.take_renamed().is_empty());
+        assert_eq!(pages(), before);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_and_numbered_past_a_name_taken_in_another_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let long = "A".repeat(125);
+        let cut = "A".repeat(113);
+        outside(root, &format!("{long}.md"), "Long\n");
+        outside(root, &format!("{long}/child.md"), "Child\n");
+        outside(root, &format!("{}.md", "a".repeat(113)), "Taken\n");
+        outside(root, "links.md", &format!("[[{long}/child]]\n"));
+        outside(root, "cafe\u{301}.md", "Decomposed\n");
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(text(&vault, &format!("{cut}-2.md")), "Long\n");
+        assert_eq!(text(&vault, &format!("{cut}-2/child.md")), "Child\n");
+        assert_eq!(text(&vault, "links.md"), format!("[[{cut}-2/child]]\n"));
+        assert_eq!(text(&vault, "caf\u{e9}.md"), "Decomposed\n");
+        assert_eq!(files(root).len(), 5);
+        let taken = format!("{}.md", "a".repeat(113));
+        assert_eq!(fs::read_to_string(root.join(taken)).unwrap(), "Taken\n");
+    }
+
+    #[test]
+    fn pages_named_alike_but_for_case_keep_the_first_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A case-insensitive filesystem can't hold both.
+        if !case_sensitive(root) {
+            return;
+        }
+        outside(root, "Idea.md", "Upper\n");
+        outside(root, "idea.md", "Lower\n");
+        outside(root, "idea/child.md", "Child\n");
+        outside(root, "Notes.md", "Notes\n");
+        outside(root, "notes/x.md", "X\n");
+        let links = "[[Idea]], [[idea]], [[idea/child]], [[Notes]] and [[notes/x]]\n";
+        outside(root, "links.md", links);
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(text(&vault, "Idea.md"), "Upper\n");
+        assert_eq!(text(&vault, "idea-2.md"), "Lower\n");
+        assert_eq!(text(&vault, "idea-2/child.md"), "Child\n");
+        assert_eq!(text(&vault, "notes-2/x.md"), "X\n");
+        // Only links spelled as the renamed page or folder follow it.
+        assert_eq!(
+            text(&vault, "links.md"),
+            "[[Idea]], [[idea-2]], [[idea-2/child]], [[Notes]] and [[notes-2/x]]\n",
+        );
+        assert_eq!(
+            vault.take_renamed(),
+            vec![renamed("idea.md", "idea-2.md"), renamed("notes", "notes-2"),],
+        );
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn startup_renames_are_recorded_as_the_humans_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A case-insensitive filesystem can't hold both.
+        if !case_sensitive(root) {
+            return;
+        }
+        outside(root, "Idea.md", "Upper\n");
+        outside(root, "idea.md", "Lower\n");
+        outside(root, "idea/child.md", "Child\n");
+        outside(root, "a:b.md", "Colon\n");
+        let mut vault = open(root);
+        // The launch history pass has already taken in every note it can name.
+        let unadopted = vault.unadopted().unwrap();
+        vault.adopt_external(&unadopted, "me").unwrap();
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        let moves = |path: &str| -> Vec<(ActorKind, Option<RevHash>)> {
+            let history = vault.history(&note(path)).unwrap();
+            history
+                .into_iter()
+                .map(|e| (e.actor, e.replaced_by))
+                .collect()
+        };
+        assert_eq!(moves("idea.md"), vec![(ActorKind::Human, None)]);
+        assert_eq!(moves("idea/child.md"), vec![(ActorKind::Human, None)]);
+        for new in ["idea-2.md", "idea-2/child.md", "a-b.md", "Idea.md"] {
+            assert!(moves(new).is_empty(), "{new}");
+        }
+        // Nothing is left for the history pass to take in as another app's doing.
+        vault.rescan().unwrap();
+        assert!(vault.unadopted().unwrap().is_empty());
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_note_whose_links_cannot_be_updated_holds_back_no_other_nor_the_next_open() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "a:b.md", "Page\n");
+        outside(root, "top.md", "[[a:b]]\n");
+        outside(root, "ro/ref.md", "[[a:b]]\n");
+        outside(root, "c:d.md", "Unlinked\n");
+        let locked = root.join("ro");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root may write anyway, so there is nothing to test.
+        let writable = fs::write(locked.join("probe"), "").is_ok();
+        let mut vault = open(root);
+        let skipped = (!writable).then(|| vault.rename_non_portable(&human()).unwrap());
+        let Some(skipped) = skipped else {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        };
+
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "ro/ref.md");
+        assert!(
+            matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(text(&vault, "top.md"), "[[a-b]]\n");
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a:b]]\n");
+        let mut held_back = renamed("a:b.md", "a-b.md");
+        held_back.links_updated = false;
+        assert_eq!(
+            vault.take_renamed(),
+            vec![held_back, renamed("c:d.md", "c-d.md")],
+        );
+        drop(vault);
+        let reopened = Vault::open_with(root, TextExtractor::InProcess, &index_cache(root));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(reopened.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_page_that_cannot_be_renamed_keeps_its_name_and_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "locked/a:b.md", "Kept\n");
+        outside(root, "c:d.md", "Renamed\n");
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root may write anyway, so there is nothing to test.
+        let writable = fs::write(locked.join("probe"), "").is_ok();
+        let mut vault = open(root);
+        let skipped = (!writable).then(|| vault.rename_non_portable(&human()).unwrap());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let Some(skipped) = skipped else {
+            return;
+        };
+
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "locked/a:b.md");
+        assert!(
+            matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(fs::read_to_string(locked.join("a:b.md")).unwrap(), "Kept\n");
+        assert_eq!(vault.take_renamed(), vec![renamed("c:d.md", "c-d.md")]);
+    }
+
+    #[test]
+    fn opening_records_the_format_once() {
+        let (dir, vault) = setup();
+        let marker = dir.path().join(".cortex/vault.json");
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            "{ \"format\": 1, \"storage\": \"local\" }\n",
+        );
+        assert!(!vault.is_read_only());
+        drop(vault);
+        fs::write(&marker, "{\"format\":1}").unwrap();
+        drop(open(dir.path()));
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "{\"format\":1}");
+    }
+
+    #[test]
+    fn a_newer_format_opens_read_only_and_changes_nothing() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "plan.md", "Ship the read-only mode\n", "hybrid");
+        put(&mut vault, "other.md", "Other\n", "hybrid");
+        let binned = put(&mut vault, "old.md", "Old\n", "hybrid");
+        vault.bin_page(&note("old.md"), &binned, &human()).unwrap();
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        drop(vault);
+        fs::write(dir.path().join(".cortex/vault.json"), "{ \"format\": 2 }\n").unwrap();
+        outside(dir.path(), &format!("{}.md", "a".repeat(125)), "Too long\n");
+        let before = snapshot(dir.path());
+
+        let mut vault = open(dir.path());
+        assert!(vault.is_read_only());
+        assert!(text(&vault, "plan.md").ends_with("Ship the read-only mode\n"));
+        assert_eq!(
+            hit_titles(&vault, "ship"),
+            vec![("plan.md".to_owned(), "T".to_owned())]
+        );
+        assert_eq!(vault.notes().unwrap().len(), 2);
+        assert!(vault.unadopted().unwrap().is_empty());
+
+        let plan = note("plan.md");
+        let read_only = |result: Result<_>| matches!(result, Err(VaultError::ReadOnly));
+        assert!(read_only(
+            vault.save(&plan, b"x", Some(&rev), &human()).map(drop)
+        ));
+        let base = vault.read(&plan).unwrap().0;
+        let typed = vault.save_editor(&plan, (&base, &rev), b"x", "dev", &human());
+        assert!(read_only(typed.map(drop)));
+        let created = vault.create_note("new", &draft("New", ""), &human());
+        assert!(read_only(created.map(drop)));
+        assert!(read_only(
+            vault
+                .create_sub_page(&plan, &draft("Child", ""), &human())
+                .map(drop)
+        ));
+        let moved = vault.move_page(&plan, Some(&note("other.md")), &rev, &human());
+        assert!(read_only(moved.map(drop)));
+        assert!(read_only(vault.bin_page(&plan, &rev, &human())));
+        assert!(read_only(vault.duplicate_page(&plan, &human()).map(drop)));
+        assert!(read_only(vault.restore_binned(batch, &human()).map(drop)));
+        assert!(read_only(vault.forget_binned(batch)));
+        assert!(read_only(vault.bin_entries().map(drop)));
+        assert!(read_only(vault.history(&plan).map(drop)));
+        assert!(read_only(
+            cover_on(&mut vault, "plan.md", PNG, &human()).map(drop)
+        ));
+        let imported = vault.import_attachment(&plan, &rev, (b"x", None), None, &human());
+        assert!(read_only(imported.map(drop)));
+        assert!(read_only(
+            vault
+                .adopt_external(&["plan.md".to_owned()], "me")
+                .map(drop)
+        ));
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert!(vault.take_renamed().is_empty());
+        assert_eq!(snapshot(dir.path()), before);
+
+        // Another app's edit still shows in search, and is not kept in history.
+        fs::write(dir.path().join("plan.md"), "Edited elsewhere\n").unwrap();
+        let edited = snapshot(dir.path());
+        assert_eq!(vault.rescan().unwrap(), vec!["plan.md"]);
+        assert_eq!(hit_titles(&vault, "elsewhere").len(), 1);
+        drop(vault);
+        assert_eq!(snapshot(dir.path()), edited);
+
+        // The index stays for the next open, until a vault that can be written opens.
+        let cache = index_cache(dir.path());
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+        let vault = open(dir.path());
+        assert_eq!(hit_titles(&vault, "elsewhere").len(), 1);
+        drop(vault);
+        let other = tempfile::tempdir().unwrap();
+        drop(Vault::open_with(other.path(), TextExtractor::InProcess, &cache).unwrap());
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+        fs::remove_dir(cache).unwrap();
     }
 
     #[test]
@@ -1553,18 +2343,17 @@ mod tests {
         let (parent, _) = vault
             .create_note("cortex-md", &draft("CortexMD", ""), &human())
             .unwrap();
-        let (child, _) = vault
-            .create_sub_page(&parent, "Sync Design", &human())
-            .unwrap();
+        let sync = draft("Sync Design", "");
+        let (child, _) = vault.create_sub_page(&parent, &sync, &human()).unwrap();
         assert_eq!(child.as_str(), "cortex-md/sync-design.md");
         assert!(!text(&vault, child.as_str()).contains("type:"));
 
-        let (grandchild, _) = vault.create_sub_page(&child, "Merge", &human()).unwrap();
+        let (grandchild, _) = vault
+            .create_sub_page(&child, &draft("Merge", ""), &human())
+            .unwrap();
         assert_eq!(grandchild.as_str(), "cortex-md/sync-design/merge.md");
 
-        let (again, _) = vault
-            .create_sub_page(&parent, "Sync Design", &human())
-            .unwrap();
+        let (again, _) = vault.create_sub_page(&parent, &sync, &human()).unwrap();
         assert_eq!(again.as_str(), "cortex-md/sync-design-2.md");
     }
 
@@ -1572,7 +2361,7 @@ mod tests {
     fn only_notes_hold_sub_pages() {
         let (_dir, mut vault) = setup();
         let attachment = note(".attachments/0123456789ab.png");
-        let result = vault.create_sub_page(&attachment, "Child", &human());
+        let result = vault.create_sub_page(&attachment, &draft("Child", ""), &human());
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
         let result = vault.sub_page_path(&attachment, "Child");
         assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
@@ -1590,7 +2379,7 @@ mod tests {
         assert!(!dir.path().join("plan").exists());
 
         vault
-            .create_sub_page(&parent, "Next Steps", &human())
+            .create_sub_page(&parent, &draft("Next Steps", ""), &human())
             .unwrap();
         let second = vault.sub_page_path(&parent, "Next Steps").unwrap();
         assert_eq!(second.as_str(), "plan/next-steps-2.md");
@@ -1786,6 +2575,23 @@ mod tests {
         assert!(inbox.ends_with(
             "---\n- 09:15 Read the FLP paper ([source](<https://example.com/flp>))\n- 12:00 Lunch idea\n",
         ));
+    }
+
+    #[test]
+    fn agents_capture_into_an_inbox_day_that_starts_with_a_rule() {
+        let (_dir, mut vault) = setup();
+        let path = note("inbox/2026-12-06.md");
+        let ruled = b"---\n- 08:00 by hand\n";
+        vault.save(&path, ruled, None, &human()).unwrap();
+        let day = LocalTime {
+            date: "2026-12-06",
+            time: "09:00",
+        };
+        vault.capture("Agent note", None, day, &agent()).unwrap();
+        assert_eq!(
+            text(&vault, "inbox/2026-12-06.md"),
+            "---\n- 08:00 by hand\n- 09:00 Agent note\n",
+        );
     }
 
     #[test]
@@ -2360,6 +3166,120 @@ mod tests {
         assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
     }
 
+    // A note changed by sync while `typed` went to this device's conflict copy.
+    fn conflicted(vault: &mut Vault, typed: &str) -> (VaultPath, RevHash, VaultPath, RevHash) {
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\nb\n", None, &human()).unwrap();
+        let theirs = vault.save(&path, b"a\nX\n", Some(&base), &sync()).unwrap();
+        let saved = vault
+            .save_editor(&path, (b"a\nb\n", &base), typed.as_bytes(), "me", &human())
+            .unwrap();
+        let EditorSave::Conflict { copy, .. } = saved else {
+            panic!("expected a conflict");
+        };
+        let copy_rev = vault.read(&copy).unwrap().1;
+        (path, theirs, copy, copy_rev)
+    }
+
+    #[test]
+    fn compare_notes_shows_the_note_as_removed_and_the_copy_as_added() {
+        let (_dir, mut vault) = setup();
+        let (path, _, copy, _) = conflicted(&mut vault, "a\nY\n");
+        let lines: Vec<(DiffKind, String)> = vault
+            .compare_notes(&path, &copy)
+            .unwrap()
+            .concat()
+            .into_iter()
+            .map(|line| (line.kind, line.text))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (DiffKind::Same, "a".to_owned()),
+                (DiffKind::Removed, "X".to_owned()),
+                (DiffKind::Added, "Y".to_owned()),
+            ],
+        );
+        assert!(vault.compare_notes(&path, &path).unwrap().is_empty());
+        assert!(matches!(
+            vault.compare_notes(&path, &note("notes/gone.md")),
+            Err(VaultError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn keep_copy_writes_its_text_and_bins_it_in_one_restorable_commit() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+
+        let rev = vault
+            .keep_copy(&path, &theirs, &copy, &copy_rev, &human())
+            .unwrap();
+        assert_eq!(vault.read(&path).unwrap(), (b"a\nY\n".to_vec(), rev));
+        assert!(vault.read(&copy).is_err());
+        // Their text stays in the note's history.
+        assert_eq!(vault.history(&path).unwrap()[0].hash, theirs);
+        let bin = vault.bin_entries().unwrap();
+        assert_eq!(bin.len(), 1);
+        assert_eq!(bin[0].pages[0].path, copy);
+        vault.restore_binned(bin[0].batch, &human()).unwrap();
+        assert_eq!(text(&vault, copy.as_str()), "a\nY\n");
+    }
+
+    #[test]
+    fn keep_copy_changes_nothing_when_either_side_moved_on() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+        let stale = RevHash::of(b"stale");
+
+        for (expected, copy_expected) in [(&stale, &copy_rev), (&theirs, &stale)] {
+            let result = vault.keep_copy(&path, expected, &copy, copy_expected, &human());
+            assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        }
+        assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
+        assert_eq!(text(&vault, copy.as_str()), "a\nY\n");
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn keep_theirs_bins_only_the_copy() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+
+        vault
+            .keep_theirs(&path, &theirs, &copy, &copy_rev, &human())
+            .unwrap();
+        assert_eq!(text(&vault, "notes/a.md"), "a\nX\n");
+        assert!(vault.read(&copy).is_err());
+        assert_eq!(vault.bin_entries().unwrap()[0].pages[0].path, copy);
+    }
+
+    #[test]
+    fn keep_theirs_changes_nothing_when_either_side_moved_on() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+        let stale = RevHash::of(b"stale");
+
+        for (expected, copy_expected) in [(&stale, &copy_rev), (&theirs, &stale)] {
+            let result = vault.keep_theirs(&path, expected, &copy, copy_expected, &human());
+            assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+        }
+        assert_eq!(text(&vault, copy.as_str()), "a\nY\n");
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn keep_copy_refuses_a_note_inside_the_copy() {
+        let (_dir, mut vault) = setup();
+        let copy = put(&mut vault, "Plan.md", "Copy\n", "hybrid");
+        let kid = put(&mut vault, "Plan/kid.md", "Kid\n", "hybrid");
+        for (path, expected) in [("Plan.md", &copy), ("Plan/kid.md", &kid)] {
+            let result = vault.keep_copy(&note(path), expected, &note("Plan.md"), &copy, &human());
+            assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        }
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
     #[test]
     fn editor_save_rejects_a_device_id_with_a_slash() {
         let (_dir, mut vault) = setup();
@@ -2444,7 +3364,11 @@ mod tests {
         let (_dir, mut vault) = setup();
         let path = note("notes/a.md");
         let base = vault.save(&path, b"a\n", None, &human()).unwrap();
-        vault.writer.delete(&path, &base, &sync()).unwrap();
+        vault
+            .writer_mut()
+            .unwrap()
+            .delete(&path, &base, &sync())
+            .unwrap();
 
         let saved = vault
             .save_editor(&path, (b"a\n", &base), b"typed\n", "me-laptop", &human())
@@ -2791,7 +3715,11 @@ mod tests {
         assert_eq!(hit_titles(&vault, "quarterly"), vec![expected]);
 
         let (_, rev) = vault.read(&imported.path).unwrap();
-        vault.writer.delete(&imported.path, &rev, &human()).unwrap();
+        vault
+            .writer_mut()
+            .unwrap()
+            .delete(&imported.path, &rev, &human())
+            .unwrap();
         vault.attachments.enqueue(imported.path.clone());
         vault.flush_attachment_index();
         assert!(hit_titles(&vault, "quarterly").is_empty());
@@ -2967,5 +3895,113 @@ mod tests {
         // An indexed row carries its stamp, so the file is not retried until it changes.
         let vault = open(dir.path());
         assert_eq!(title_of(&vault, "0123456789ab"), "0123456789ab.pdf");
+    }
+
+    #[test]
+    fn ticks_a_dated_task_from_the_calendar_through_the_writer() {
+        let (_dir, mut vault) = setup();
+        put(
+            &mut vault,
+            "todo.md",
+            "- [ ] Pay 📅 2026-12-10\n",
+            "human_locked",
+        );
+        let (_, tasks) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
+        let task = &tasks[0];
+        assert_eq!((task.task.line, task.task.done), (5, false));
+
+        let rev = vault
+            .set_task_done(&note("todo.md"), 5, &task.rev_hash, true, &human())
+            .unwrap();
+        assert!(text(&vault, "todo.md").ends_with("- [x] Pay 📅 2026-12-10\n"));
+        let (_, tasks) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
+        assert!(tasks[0].task.done);
+        assert_eq!(tasks[0].rev_hash, rev);
+        assert_eq!(vault.history(&note("todo.md")).unwrap().len(), 1);
+
+        // A stale rev or a line that is no task writes nothing.
+        let stale = vault.set_task_done(&note("todo.md"), 5, &task.rev_hash, false, &human());
+        assert!(matches!(stale, Err(VaultError::StaleRev { .. })));
+        let not_task = vault.set_task_done(&note("todo.md"), 2, &rev, false, &human());
+        assert!(matches!(not_task, Err(VaultError::NotFound(_))));
+        assert!(text(&vault, "todo.md").ends_with("- [x] Pay 📅 2026-12-10\n"));
+    }
+
+    #[test]
+    fn an_event_page_is_made_with_its_date_in_one_write() {
+        let (_dir, mut vault) = setup();
+        let mut event = draft("Standup", "");
+        event
+            .properties
+            .insert(Value::from("date"), Value::from("2026-12-10"));
+        let (path, _) = vault.create_titled_note("", &event, &human()).unwrap();
+        assert!(text(&vault, path.as_str()).contains("write_policy: hybrid\ndate: 2026-12-10\n"));
+        let (events, _) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
+        assert_eq!(events[0].path, "standup.md");
+    }
+
+    #[test]
+    fn edits_properties_as_the_note_is_now_without_a_conflict_copy() {
+        let (dir, mut vault) = setup();
+        put(&mut vault, "trip.md", "Body\n", "hybrid");
+        let path = note("trip.md");
+        let set = |value: &str| Some(Value::from(value));
+        vault
+            .edit_properties(
+                &path,
+                &[("date", set("2026-12-10")), ("end", set("2026-12-10"))],
+                &human(),
+            )
+            .unwrap();
+        // Another app's write since is kept; `None` removes a key.
+        let edited = text(&vault, "trip.md").replace("Body", "Body, edited elsewhere");
+        fs::write(dir.path().join("trip.md"), &edited).unwrap();
+        vault
+            .edit_properties(
+                &path,
+                &[("date", set("2026-12-08")), ("end", None)],
+                &human(),
+            )
+            .unwrap();
+        let now = text(&vault, "trip.md");
+        assert!(now.contains("date: 2026-12-08\n"));
+        assert!(!now.contains("end:"));
+        assert!(now.ends_with("Body, edited elsewhere\n"));
+        let (events, _) = vault.calendar("2026-12-08", "2026-12-10").unwrap();
+        assert_eq!(events[0].dates.end, "2026-12-08");
+        let names = fs::read_dir(dir.path()).unwrap();
+        let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+        assert!(
+            !names
+                .iter()
+                .any(|name| name.to_string_lossy().contains("conflict"))
+        );
+    }
+
+    fn rejected<T: std::fmt::Debug>(result: Result<T>) -> bool {
+        matches!(result, Err(VaultError::FrontmatterRejected { .. }))
+    }
+
+    // Humans may write any frontmatter; what the app builds for them must fit docs/01 §2.
+    #[test]
+    fn frontmatter_the_app_builds_must_fit_the_spec() {
+        let (dir, mut vault) = setup();
+        let mut odd = draft("Odd", "");
+        odd.properties
+            .insert(Value::from("status"), Value::from("draft"));
+        assert!(rejected(vault.create_titled_note("", &odd, &human())));
+        assert!(!dir.path().join("odd.md").exists());
+
+        outside(dir.path(), "kept.md", "---\nstatus: draft\n---\nBody\n");
+        vault.rescan().unwrap();
+        let path = note("kept.md");
+        let mut set =
+            |key, value: Value| vault.edit_properties(&path, &[(key, Some(value))], &human());
+        assert!(rejected(set("status", Value::from(3))));
+        assert!(rejected(set("tags", Value::from("solo"))));
+        // A key the note already had stays as it is while others change.
+        set("date", Value::from("2026-12-10")).unwrap();
+        let kept = text(&vault, "kept.md");
+        assert!(kept.starts_with("---\nstatus: draft\ndate: 2026-12-10\n---\n"));
     }
 }

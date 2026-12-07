@@ -1,30 +1,17 @@
+import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
+import { measure, play } from '../flip.js'
 import { BlockSelection } from './blockSelection.js'
-import { SLASH_ITEMS } from './slashCommands.js'
 
 // Nodes whose children are blocks of their own, each with a handle (docs/03 §3).
 const CONTAINERS = new Set(['doc', 'blockquote', 'callout', 'detailsContent'])
 const LIST_ITEMS = new Set(['listItem', 'taskItem'])
 
-// Block types a text block can be turned into, in menu order.
-const TURN_INTO_IDS = [
-  'text',
-  'heading1',
-  'heading2',
-  'heading3',
-  'bulletList',
-  'orderedList',
-  'taskList',
-  'toggle',
-  'quote',
-  'callout',
-  'codeBlock',
-]
-export const TURN_INTO_ITEMS = TURN_INTO_IDS.map((id) => SLASH_ITEMS.find((item) => item.id === id))
-
 export const isListItem = (node) => LIST_ITEMS.has(node.type.name)
 
-const isBlock = (node, parent) => isListItem(node) || CONTAINERS.has(parent.type.name)
+export const isContainer = (node) => CONTAINERS.has(node.type.name)
+
+const isBlock = (node, parent) => isListItem(node) || isContainer(parent)
 
 // The block `{ node, pos }` holding `pos`: the innermost list item, or child of the note
 // or of a quote or callout. Between blocks, the one after. `null` past the last block.
@@ -51,6 +38,10 @@ export function currentBlock(state) {
   return blockAt(state.doc, selection.from)
 }
 
+// `block` if `doc` still has it in place, else null: the note changed under a menu.
+export const liveBlock = (doc, block) =>
+  block.pos <= doc.content.size && doc.nodeAt(block.pos) === block.node ? block : null
+
 const blockEnd = (block) => block.pos + block.node.nodeSize
 
 // `{ from, to }` around `block`. Block commands act on such a range of sibling blocks.
@@ -65,33 +56,141 @@ export function selectedRange(state) {
   return block ? blockRange(block) : null
 }
 
-// Whether `range` has a neighbour to swap with: `step` -1 is up, 1 is down.
-export function canMoveBlocks(doc, range, step) {
-  if (step < 0) return doc.resolve(range.from).index() > 0
-  const $end = doc.resolve(range.to)
-  return $end.index() < $end.parent.childCount
-}
+// Whether the blocks in `range` can move a step: `step` -1 is up, 1 is down.
+export const canMoveBlocks = (doc, range, step) => moveTarget(doc, range, step) !== null
 
-export const canMoveBlock = (doc, block, step) => canMoveBlocks(doc, blockRange(block), step)
-
-// Swaps the blocks in `range` with their neighbour inside the same list, note, quote or
-// callout.
+// Moves the blocks in `range` one step (docs/03 §3): past their neighbour, into a quote,
+// callout or open toggle next to them, or out of the one holding them at either end.
 export function moveBlocks(editor, range, step) {
   const { doc } = editor.state
-  if (!canMoveBlocks(doc, range, step)) return false
+  const target = moveTarget(doc, range, step)
+  if (!target) return false
   const blocks = doc.slice(range.from, range.to).content
-  const neighbour = step < 0 ? doc.resolve(range.from).nodeBefore : doc.resolve(range.to).nodeAfter
-  const from = step < 0 ? range.from - neighbour.nodeSize : range.from
-  const to = step < 0 ? range.to : range.to + neighbour.nodeSize
-  const order = step < 0 ? blocks.addToEnd(neighbour) : blocks.addToStart(neighbour)
-  const newPos = step < 0 ? from : from + neighbour.nodeSize
-  return run(editor, (tr) => {
-    tr.replaceWith(from, to, order)
-    keepSelectionIn(tr, editor.state.selection, range, newPos)
+  const { unwrap } = target
+  const ends = [
+    range.from,
+    range.to,
+    target.at,
+    target.to,
+    unwrap?.pos,
+    unwrap && unwrap.pos + unwrap.node.nodeSize,
+  ].filter(Number.isInteger)
+  const span = { from: Math.min(...ends), to: Math.max(...ends) }
+  const moved = new Set()
+  blocks.forEach((node) => moved.add(node))
+  return withMotion(editor.view, span, moved, () => {
+    let mapping = null
+    run(editor, (tr) => {
+      mapping = tr.mapping
+      // Each move its own undo step, however quick the presses.
+      closeHistory(tr)
+      if (unwrap) {
+        tr.replaceWith(unwrap.pos, unwrap.pos + unwrap.node.nodeSize, blocks)
+        keepSelectionIn(tr, editor.state.selection, range, unwrap.pos)
+        return
+      }
+      // A callout or toggle they leave keeps an empty line, as it must hold a block.
+      if (target.emptied)
+        tr.replaceWith(range.from, range.to, doc.type.schema.nodes.paragraph.create())
+      else tr.delete(range.from, range.to)
+      const newPos = tr.mapping.map(target.at)
+      tr.replaceWith(newPos, tr.mapping.map(target.to ?? target.at), blocks)
+      keepSelectionIn(tr, editor.state.selection, range, newPos)
+    })
+    return mapping
   })
 }
 
-export const moveBlock = (editor, block, step) => moveBlocks(editor, blockRange(block), step)
+// Runs `move`, which changes the blocks in `span` and returns its mapping, then slides
+// the blocks there that moved (docs/03 §4); with reduced motion only `moved` fade in.
+// Blocks are known by node, as a moved node is the same object after; ProseMirror has
+// drawn the change by the time `move` returns.
+function withMotion(view, span, moved, move) {
+  const shown = blockElements(view, span, () => true)
+  const before = measure(shown, view.dom)
+  const mapping = move()
+  const now = { from: mapping.map(span.from, -1), to: mapping.map(span.to, 1) }
+  // Only the outermost block that persists moves; its inner blocks go with it.
+  play(
+    before,
+    blockElements(view, now, (node) => !shown.has(node)),
+    view.dom,
+    moved,
+  )
+  return true
+}
+
+// The blocks in `span` of the shown note as a Map of node to element, looking inside a
+// block when `descend(node)`. A node found twice is left out, as it can't be told apart.
+function blockElements(view, span, descend) {
+  const found = new Map()
+  const twice = new Set()
+  view.state.doc.nodesBetween(span.from, span.to, (node, pos, parent) => {
+    if (!isBlock(node, parent)) return true
+    const element = view.nodeDOM(pos)
+    if (element instanceof HTMLElement) {
+      if (found.has(node)) twice.add(node)
+      found.set(node, element)
+    }
+    return descend(node)
+  })
+  for (const node of twice) found.delete(node)
+  return found
+}
+
+// Where the blocks in `range` go one `step`, as `{ at }` before the move, or `{ at, to }`
+// for the empty line of a body they fill; `emptied` when they leave their callout or toggle
+// empty, and `unwrap`, the quote they replace, when they leave it empty. Null when they
+// can't move: at the end of a list or of the note, or out into a list item.
+function moveTarget(doc, range, step) {
+  const $from = doc.resolve(range.from)
+  const blocks = doc.slice(range.from, range.to).content
+  const neighbour = step < 0 ? $from.nodeBefore : doc.resolve(range.to).nodeAfter
+  if (neighbour) {
+    const neighbourPos = step < 0 ? range.from - neighbour.nodeSize : range.to
+    const body = bodyOf(neighbour, neighbourPos)
+    if (body && isEmptyBody(body.node) && body.node.canReplace(0, 1, blocks)) {
+      return { at: body.pos + 1, to: body.pos + body.node.nodeSize - 1 }
+    }
+    const index = step < 0 ? body?.node.childCount : 0
+    if (body?.node.canReplace(index, index, blocks)) {
+      return { at: step < 0 ? body.pos + body.node.nodeSize - 1 : body.pos + 1 }
+    }
+    return { at: step < 0 ? neighbourPos : range.to + neighbour.nodeSize }
+  }
+  const { parent } = $from
+  if (parent.type.name === 'doc' || !isContainer(parent)) return null
+  const depth = parent.type.name === 'detailsContent' ? $from.depth - 1 : $from.depth
+  const container = { node: $from.node(depth), pos: $from.before(depth) }
+  const holder = $from.node(depth - 1)
+  // Never out into a list item, where they would lose their handle.
+  if (!isContainer(holder)) return null
+  const index = $from.index(depth - 1)
+  const emptied = range.to - range.from === parent.content.size
+  if (emptied && container.node.type.name === 'blockquote') {
+    return holder.canReplace(index, index + 1, blocks) ? { unwrap: container } : null
+  }
+  const at = step < 0 ? index : index + 1
+  if (!holder.canReplace(at, at, blocks)) return null
+  return { at: step < 0 ? container.pos : container.pos + container.node.nodeSize, emptied }
+}
+
+// `{ node, pos }` of the node holding the blocks of a quote, callout or open toggle; null
+// for any other block, and for a closed toggle, which is moved past whole.
+function bodyOf(node, pos) {
+  if (node.type.name === 'details') {
+    return node.attrs.open
+      ? { node: node.lastChild, pos: pos + 1 + node.firstChild.nodeSize }
+      : null
+  }
+  return isContainer(node) ? { node, pos } : null
+}
+
+// Whether a body holds only an empty line, as one a block left does.
+const isEmptyBody = (body) =>
+  body.childCount === 1 &&
+  body.firstChild.type.name === 'paragraph' &&
+  body.firstChild.content.size === 0
 
 // Inserts a copy of the blocks in `range` after them, with the selection in the copy.
 export function duplicateBlocks(editor, range) {
@@ -102,8 +201,6 @@ export function duplicateBlocks(editor, range) {
   })
 }
 
-export const duplicateBlock = (editor, block) => duplicateBlocks(editor, blockRange(block))
-
 // Removes the blocks in `range` in `tr`, and a list or quote they leave empty; the caret
 // goes to the block before.
 export function removeBlocks(tr, range) {
@@ -113,34 +210,6 @@ export function removeBlocks(tr, range) {
 }
 
 export const deleteBlocks = (editor, range) => run(editor, (tr) => removeBlocks(tr, range))
-
-export const deleteBlock = (editor, block) => deleteBlocks(editor, blockRange(block))
-
-// Turn-into items that apply to `block`; only text blocks outside lists change type.
-export function turnIntoItems(editor, block) {
-  const parent = editor.state.doc.resolve(block.pos).parent
-  if (!block.node.isTextblock || !CONTAINERS.has(parent.type.name)) return []
-  return TURN_INTO_ITEMS.filter((item) =>
-    item.run(caretIn(editor.can().chain(), editor, block)).run(),
-  )
-}
-
-// Whether `block` already is the item's type, for the menu's check mark.
-export function isBlockType(block, item) {
-  const { node } = block
-  if (item.id === 'text') return node.type.name === 'paragraph'
-  if (item.id.startsWith('heading')) {
-    return node.type.name === 'heading' && `heading${node.attrs.level}` === item.id
-  }
-  return node.type.name === item.id
-}
-
-export function turnBlockInto(editor, block, item) {
-  return item
-    .run(caretIn(editor.chain(), editor, block))
-    .scrollIntoView()
-    .run()
-}
 
 // The blocks in `range` alone as Markdown; list items keep their list's marker and numbers.
 export function blocksMarkdown(codec, doc, range) {
@@ -158,8 +227,6 @@ export function blocksMarkdown(codec, doc, range) {
   })
 }
 
-export const blockMarkdown = (codec, doc, block) => blocksMarkdown(codec, doc, blockRange(block))
-
 // Starts dragging `block`, with any blocks selected along with it, using ProseMirror's own
 // drop handling, which moves them on drop and shows the drop cursor.
 export function startBlockDrag(view, block, dataTransfer) {
@@ -176,13 +243,6 @@ export function startBlockDrag(view, block, dataTransfer) {
   dataTransfer.effectAllowed = 'copyMove'
   // Without `node`, the drop deletes the current selection: the selected blocks.
   view.dragging = withSelected ? { slice, move: true } : { slice, move: true, node: selection }
-}
-
-// Leaves a selection inside the block as it was, else puts the caret at its start.
-const caretIn = (chain, editor, block) => {
-  const { from, to } = editor.state.selection
-  if (from > block.pos && to < blockEnd(block)) return chain
-  return chain.setTextSelection(block.pos + 1)
 }
 
 function run(editor, change) {

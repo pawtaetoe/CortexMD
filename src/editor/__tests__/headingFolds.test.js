@@ -295,6 +295,34 @@ describe('folds after edits', () => {
   })
 })
 
+describe('keyboard moves', () => {
+  const moveUp = () => press('ArrowUp', { ctrlKey: true, shiftKey: true })
+
+  it('show a folded section a block moves into, inside a callout', () => {
+    open('> [!TIP]\n> ## H\n>\n> h\n\nP\n', ['2:0:H'])
+    select(posOf('P', { inside: true }))
+    moveUp()
+    expect(markdown()).toBe('> [!TIP]\n> ## H\n>\n> h\n>\n> P\n')
+    expect(folded('H')).toBe(false)
+  })
+
+  it('leave a folded heading elsewhere folded when a block steps out of a quote', () => {
+    open('## H\n\nh\n\n# T\n\n> q1\n>\n> q2\n', ['2:0:H'])
+    select(posOf('q1', { inside: true }))
+    moveUp()
+    expect(markdown()).toBe('## H\n\nh\n\n# T\n\nq1\n\n> q2\n')
+    expect(folded('H')).toBe(true)
+  })
+
+  it('move a folded heading alone into a callout, unfolding it', () => {
+    open('> [!TIP]\n> one\n\n## H\n\nh\n', ['2:0:H'])
+    select(posOf('H', { inside: true }))
+    moveUp()
+    expect(markdown()).toBe('> [!TIP]\n> one\n>\n> ## H\n\nh\n')
+    expect(hidden()).toEqual([])
+  })
+})
+
 describe('dragging a folded heading', () => {
   it('selects it with its hidden section', () => {
     open(NESTED, ['2:0:B'])

@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
-import { TURN_INTO_ITEMS, currentBlock, turnBlockInto, turnIntoItems } from '../blockCommands.js'
+import { blockAt, currentBlock } from '../blockCommands.js'
 import { clickBelow } from '../clickBelow.js'
 import { BlockKeys } from '../extensions/blockKeys.js'
-import { HeadingFolds, isFolded } from '../extensions/headingFolds.js'
+import { HEADING_FOLDS_KEY, HeadingFolds, isFolded } from '../extensions/headingFolds.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
+import { BlockSelection } from '../blockSelection.js'
+import { TURN_INTO_ITEMS, turnBlockInto, turnBlocksInto, turnIntoItems } from '../turnInto.js'
 
 // Editor interaction invariants (docs/05 §5); BlockHandle.test.jsx covers the drag.
 const codec = new MarkdownCodec()
@@ -73,12 +75,59 @@ describe('Turn into keeps the caret at the same text offset', () => {
     open(source)
     caretIn(TEXT, 9)
     for (const id of ['heading2', 'text', 'callout', 'quote', 'bulletList']) {
-      const offered = turnIntoItems(editor, currentBlock(editor.state)).map((each) => each.id)
+      const offered = turnIntoItems(editor, [currentBlock(editor.state)]).map((each) => each.id)
       expect(offered).toContain(id)
       turnBlockInto(editor, currentBlock(editor.state), item(id))
       expect(caret()).toEqual({ empty: true, text: TEXT, offset: 9 })
     }
   })
+
+  it.each(kinds)('from a list item to %s', (id) => {
+    open(`- ${TEXT}\n  - nested\n`)
+    caretIn(TEXT, 6)
+    turnBlockInto(editor, currentBlock(editor.state), item(id))
+    expect(caret()).toEqual({ empty: true, text: TEXT, offset: 6 })
+  })
+
+  it.each(['bulletList', 'orderedList', 'taskList'])('from a nested item to %s', (id) => {
+    open(`- outer\n  - ${TEXT}\n`)
+    caretIn(TEXT, 2)
+    turnBlockInto(editor, currentBlock(editor.state), item(id))
+    expect(caret()).toEqual({ empty: true, text: TEXT, offset: 2 })
+  })
+
+  // The quote or callout itself, as its handle picks it, with the caret in its text.
+  const wrapper = () => blockAt(editor.state.doc, editor.state.selection.$from.before(1))
+  const wrappers = [
+    ['a quote', `> ${TEXT}\n>\n> after\n`],
+    ['a callout', `> [!TIP]\n> ${TEXT}\n>\n> after\n`],
+  ]
+  it.each(wrappers.flatMap(([name, source]) => kinds.map((id) => [name, id, source])))(
+    'from %s to %s',
+    (_name, id, source) => {
+      open(source)
+      caretIn(TEXT, 7)
+      turnBlockInto(editor, wrapper(), item(id))
+      expect(caret()).toEqual({ empty: true, text: TEXT, offset: 7 })
+    },
+  )
+
+  it.each(TURN_INTO_ITEMS.map((each) => each.id))('from a toggle’s title to %s', (id) => {
+    open(`<details>\n<summary>${TEXT}</summary>\n\nBody\n\n</details>\n`)
+    caretIn(TEXT, 5)
+    turnBlockInto(editor, currentBlock(editor.state), item(id))
+    expect(caret()).toEqual({ empty: true, text: TEXT, offset: 5 })
+  })
+
+  it.each(['text', 'bulletList', 'toggle', 'callout'])(
+    'in a quote’s later block, turning the quote to %s',
+    (id) => {
+      open(`> First\n>\n> ${TEXT}\n`)
+      caretIn(TEXT, 4)
+      turnBlockInto(editor, wrapper(), item(id))
+      expect(caret()).toEqual({ empty: true, text: TEXT, offset: 4 })
+    },
+  )
 
   it('counts only the text a toggle title keeps', () => {
     open({
@@ -107,6 +156,62 @@ describe('Turn into keeps the caret at the same text offset', () => {
     caretIn('First', 2)
     turnBlockInto(editor, block, item('heading1'))
     expect(caret()).toEqual({ empty: true, text: TEXT, offset: 0 })
+  })
+})
+
+describe('Turn into keeps folds', () => {
+  const folds = () => HEADING_FOLDS_KEY.getState(editor.state).folded
+  const headingPos = () => {
+    let found = null
+    editor.state.doc.descendants((node, pos) => {
+      if (found === null && node.type.name === 'heading') found = pos
+    })
+    return found
+  }
+  const turnQuote = (id) => {
+    const quote = blockAt(editor.state.doc, 0)
+    turnBlockInto(editor, quote, item(id))
+  }
+
+  it.each([
+    [
+      'its first block',
+      'callout',
+      '> ## Plan\n>\n> hidden\n',
+      '> [!INFO]\n> ## Plan\n>\n> hidden\n',
+    ],
+    ['a later block', 'text', '> lead\n>\n> ## Plan\n>\n> hidden\n', 'lead\n\n## Plan\n\nhidden\n'],
+  ])('of a heading as %s of a quote turned to %s', (_name, id, source, expected) => {
+    open(source, ['2:0:Plan'])
+    caretIn('Plan', 0)
+    expect(isFolded(editor.state, headingPos())).toBe(true)
+    turnQuote(id)
+    expect(markdown()).toBe(expected)
+    expect(isFolded(editor.state, headingPos())).toBe(true)
+  })
+
+  it('of headings in each of several blocks turned at once', () => {
+    open('Intro\n\n> ## Plan\n>\n> a\n\n> ## Next\n>\n> b\n', ['2:0:Plan', '2:0:Next'])
+    const { doc } = editor.state
+    const last = doc.content.size - doc.lastChild.nodeSize
+    const selection = BlockSelection.create(doc, 0, last)
+    editor.view.dispatch(editor.state.tr.setSelection(selection))
+    turnBlocksInto(editor, { from: selection.from, to: selection.to }, item('callout'))
+    expect(markdown()).toBe(
+      '> [!INFO]\n> Intro\n\n> [!INFO]\n> ## Plan\n>\n> a\n\n> [!INFO]\n> ## Next\n>\n> b\n',
+    )
+    expect(folds()).toHaveLength(2)
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading') expect(isFolded(editor.state, pos)).toBe(true)
+    })
+  })
+
+  it('but not of a heading that changes type', () => {
+    open('> ## Plan\n>\n> hidden\n', ['2:0:Plan'])
+    caretIn('Plan', 0)
+    turnQuote('text')
+    expect(markdown()).toBe('Plan\n\nhidden\n')
+    expect(folds()).toEqual([])
   })
 })
 

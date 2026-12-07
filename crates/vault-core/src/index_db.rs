@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::calendar::{DatedTask, EventDates};
 use crate::error::Result;
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
 use crate::path::VaultPath;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -39,7 +40,26 @@ const SCHEMA: &str = "
     CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL, alias TEXT);
     CREATE INDEX embeds_by_note ON embeds (note_id);
     CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
+    CREATE TABLE events (
+        note_id INTEGER PRIMARY KEY,
+        date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        time TEXT,
+        end_time TEXT
+    );
+    CREATE INDEX events_by_date ON events (date);
+    CREATE TABLE tasks (
+        note_id INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        date TEXT NOT NULL,
+        done INTEGER NOT NULL
+    );
+    CREATE INDEX tasks_by_note ON tasks (note_id);
+    CREATE INDEX tasks_by_date ON tasks (date);
 ";
+// Most events, and most tasks, one calendar range returns.
+const CALENDAR_LIMIT: i64 = 1000;
 // Trigram matching needs at least three characters.
 const MIN_TRIGRAM_CHARS: usize = 3;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -66,6 +86,24 @@ pub struct LinkingNote {
     pub path: String,
     pub title: String,
     pub body: String,
+}
+
+// An event page as the calendar shows it (docs/01 §7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarEvent {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub dates: EventDates,
+}
+
+// A dated task with its page, and the page's hash for ticking it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarTask {
+    pub path: String,
+    pub title: String,
+    pub rev_hash: RevHash,
+    pub task: DatedTask,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +185,19 @@ impl IndexDb {
                 params![id, observation.tag, observation.content],
             )?;
         }
+        if let Some(event) = &facts.event {
+            tx.execute(
+                "INSERT INTO events (note_id, date, end_date, time, end_time)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, event.date, event.end, event.time, event.end_time],
+            )?;
+        }
+        for task in &facts.tasks {
+            tx.execute(
+                "INSERT INTO tasks (note_id, line, text, date, done) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, task.line as i64, task.text, task.date, task.done],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -217,6 +268,17 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // Notes linking to `slug` or to anything under it, ASCII case-insensitively.
+    pub fn backlinks_under(&self, slug: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM links l JOIN notes n ON n.id = l.note_id
+             WHERE l.dst_slug = ?1 OR l.dst_slug LIKE ?2 ESCAPE '\\' ORDER BY n.path",
+        )?;
+        let under = format!("{}/%", escape_like(slug));
+        let rows = statement.query_map(params![slug, under], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // As `backlinks`, with each note's title and indexed body, so no file is read.
     pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
         let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
@@ -275,6 +337,55 @@ impl IndexDb {
                 path: row.get(0)?,
                 title: row.get(1)?,
                 icon: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Events on any day from `from` to `to` (`YYYY-MM-DD`, inclusive), by start day, all-day
+    // first, then by time and title.
+    pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.icon, e.date, e.end_date, e.time, e.end_time
+             FROM events e JOIN notes n ON n.id = e.note_id
+             WHERE e.date <= ?2 AND e.end_date >= ?1
+             ORDER BY e.date, e.time, n.title LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
+            Ok(CalendarEvent {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                icon: row.get(2)?,
+                dates: EventDates {
+                    date: row.get(3)?,
+                    end: row.get(4)?,
+                    time: row.get(5)?,
+                    end_time: row.get(6)?,
+                },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Tasks due from `from` to `to` (inclusive), by day, page title, then line.
+    pub fn tasks_between(&self, from: &str, to: &str) -> Result<Vec<CalendarTask>> {
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
+             FROM tasks t JOIN notes n ON n.id = t.note_id
+             WHERE t.date BETWEEN ?1 AND ?2
+             ORDER BY t.date, n.title, n.path, t.line LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
+            Ok(CalendarTask {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                rev_hash: RevHash::from_stored(row.get(2)?),
+                task: DatedTask {
+                    line: row.get::<_, i64>(3)? as usize,
+                    text: row.get(4)?,
+                    date: row.get(5)?,
+                    done: row.get(6)?,
+                },
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -383,6 +494,8 @@ fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
         "DELETE FROM links WHERE note_id = ?1",
         "DELETE FROM embeds WHERE note_id = ?1",
         "DELETE FROM observations WHERE note_id = ?1",
+        "DELETE FROM events WHERE note_id = ?1",
+        "DELETE FROM tasks WHERE note_id = ?1",
         "DELETE FROM notes WHERE id = ?1",
     ] {
         tx.execute(sql, [id])?;
@@ -523,6 +636,66 @@ mod tests {
                     "See [[projects/x|alias]] and [[projects/x#Part]].\n"
                 ),
             ],
+        );
+    }
+
+    #[test]
+    fn lists_events_and_dated_tasks_in_a_date_range() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "before.md", "---\ndate: 2026-11-30\n---\n");
+        index_note(
+            &mut db,
+            "trip.md",
+            "---\ntitle: Trip\ndate: 2026-11-29\nend: 2026-12-01\n---\n",
+        );
+        index_note(
+            &mut db,
+            "standup.md",
+            "---\ntitle: Standup\ndate: 2026-12-01\ntime: '09:00'\n---\n",
+        );
+        index_note(
+            &mut db,
+            "review.md",
+            "---\ntitle: Review\ndate: 2026-12-07\n---\n",
+        );
+        index_note(&mut db, "after.md", "---\ndate: 2026-12-08\n---\n");
+        let todo = "- [ ] Pay 📅 2026-12-07\n- [x] Book 📅 2026-12-01\n- [ ] Later 📅 2026-12-08\n";
+        index_note(&mut db, "todo.md", todo);
+
+        let events: Vec<(String, String)> = db
+            .events_between("2026-12-01", "2026-12-07")
+            .unwrap()
+            .into_iter()
+            .map(|event| (event.path, event.dates.date))
+            .collect();
+        let expected = [
+            ("trip.md", "2026-11-29"),
+            ("standup.md", "2026-12-01"),
+            ("review.md", "2026-12-07"),
+        ];
+        assert_eq!(
+            events,
+            expected.map(|(path, date)| (path.to_owned(), date.to_owned()))
+        );
+
+        let tasks = db.tasks_between("2026-12-01", "2026-12-07").unwrap();
+        let found: Vec<_> = tasks
+            .iter()
+            .map(|task| (task.task.text.as_str(), task.task.line, task.task.done))
+            .collect();
+        assert_eq!(found, vec![("Book", 2, true), ("Pay", 1, false)]);
+        assert_eq!(tasks[0].rev_hash, RevHash::of(todo.as_bytes()));
+
+        // A reindex without the date or tasks drops them.
+        index_note(&mut db, "review.md", "---\ntitle: Review\n---\n");
+        index_note(&mut db, "todo.md", "- [ ] Pay\n");
+        assert_eq!(
+            db.events_between("2026-12-07", "2026-12-07").unwrap(),
+            vec![]
+        );
+        assert_eq!(
+            db.tasks_between("2026-12-01", "2026-12-07").unwrap(),
+            vec![]
         );
     }
 

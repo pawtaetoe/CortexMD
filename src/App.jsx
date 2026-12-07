@@ -1,29 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BinPanel } from './components/BinPanel.jsx'
+import { CalendarView } from './components/CalendarView.jsx'
 import { CommandPalette } from './components/CommandPalette.jsx'
 import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
+import { RenamedNotice, renamedSummary } from './components/RenamedNotice.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
 import { foldsWith } from './folds.js'
-import { noteToReopen, rememberNote } from './lastNote.js'
+import { noteToReopen, rememberNote, rememberedAfterMoves } from './lastNote.js'
+import { dismissNetworkNotice, networkSummary, showsNetworkNotice } from './networkNotice.js'
 import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
 import { fontStyleVars } from './noteFont.js'
 import { pinnedNotes, togglePin } from './pins.js'
 import { recentNotes, recentsAfterVisit } from './recents.js'
 import { usePageStores } from './usePageStores.js'
-import { canMoveTo, discardPage, isWithin, movedPath, relocatePage } from './pageMoves.js'
 import {
-  HISTORY_COMMAND,
-  MOVE_PAGE_COMMAND,
-  NEW_PAGE_COMMAND,
-  OPEN_VAULT_COMMAND,
-  PALETTE_SHORTCUT,
-  isPaletteShortcut,
-} from './palette.js'
+  canMoveTo,
+  discardPage,
+  isWithin,
+  movedPath,
+  movesFromRenames,
+  relocatePage,
+} from './pageMoves.js'
+import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
 import {
   binPage,
   createNote,
@@ -34,7 +37,7 @@ import {
   movePage,
   onVaultChanged,
   readNote,
-  reopenSavedVault,
+  reopenVault,
   revealPage,
 } from './vault.js'
 import { switchVault } from './vaultSwitch.js'
@@ -85,6 +88,8 @@ export function App({ vault, initial, onSwitched }) {
   )
   const [openError, setOpenError] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  // The calendar shows in place of a note, opened from the sidebar.
+  const [calendarOpen, setCalendarOpen] = useState(false)
 
   // Resolves to the notes listed, or none if listing failed.
   const loadNotes = useCallback(async () => {
@@ -132,6 +137,7 @@ export function App({ vault, initial, onSwitched }) {
         setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
         showView(() => {
           setOpenError(null)
+          setCalendarOpen(false)
           setOpen({ path: entry.path, title: entry.title, note, focus })
           setHistoryOpen(withHistory)
         }, noteSource(entry.path))
@@ -161,12 +167,23 @@ export function App({ vault, initial, onSwitched }) {
   // In-app moves under way: their pins, fonts, folds and recents follow them only once each
   // is done.
   const movesUnderWay = useRef(0)
+  // The vault's renames on opening (`vault.renamed`) whose page stores have followed them.
+  const followedRenames = useRef(null)
   // Pages deleted or moved by another app take their pins, fonts, folds and recents with
-  // them, so none lands on a later page at the same path.
+  // them, so none lands on a later page at the same path. Pages renamed on opening keep
+  // theirs, and the last note, as after a move; before the launch reopen below runs.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
+    const renamed = vault?.renamed ?? []
+    if (renamed.length && followedRenames.current !== renamed) {
+      followedRenames.current = renamed
+      const moves = movesFromRenames([...listed], renamed)
+      afterMoves(moves)
+      linkedFromAfterMoves(moves)
+      rememberedAfterMoves(root, moves)
+    }
     keepListed(listed)
-  }, [notes, listed, keepListed])
+  }, [notes, listed, keepListed, vault, afterMoves, root])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -206,14 +223,8 @@ export function App({ vault, initial, onSwitched }) {
     () => recentNotes(recents, notes.items, openedPath),
     [recents, notes.items, openedPath],
   )
-  const commands = useMemo(
-    () => [
-      ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
-      NEW_PAGE_COMMAND,
-      OPEN_VAULT_COMMAND,
-    ],
-    [noteIsOpen],
-  )
+  const readOnly = Boolean(vault?.readOnly)
+  const commands = useMemo(() => paletteCommands({ noteIsOpen, readOnly }), [noteIsOpen, readOnly])
 
   // The open note's saver, so a move can hold its saves.
   const saverRef = useRef(null)
@@ -269,6 +280,8 @@ export function App({ vault, initial, onSwitched }) {
   const catchUp = useRef(null)
   // Read out after a page action, as the row it started from changes or leaves.
   const [news, setNews] = useState('')
+  // The last moves made, so the sidebar slides moved rows from their old places.
+  const [lastMoves, setLastMoves] = useState([])
   // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.
   const movePageTo = useCallback(
     async (page, parent) => {
@@ -323,6 +336,7 @@ export function App({ vault, initial, onSwitched }) {
         foldsRef.current?.()
         afterMoves(moves)
         linkedFromAfterMoves(moves)
+        setLastMoves(moves)
         if (reopened && openPath.current === now) {
           const active = document.activeElement
           const focus = active?.classList.contains('note-title')
@@ -360,6 +374,28 @@ export function App({ vault, initial, onSwitched }) {
     },
     [loadNotes, openNote],
   )
+
+  // Shows the calendar in place of the open note, once what was typed there is saved.
+  const showCalendar = async () => {
+    const saver = saverRef.current?.saver
+    if (saver) {
+      await saveAll(saver)
+      if (saver.hasUnsaved) {
+        setOpenError({
+          entry: null,
+          message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
+        })
+        return
+      }
+    }
+    openPath.current = null
+    showView(() => {
+      setOpenError(null)
+      setOpen(null)
+      setHistoryOpen(false)
+      setCalendarOpen(true)
+    })
+  }
 
   // Moves `page` with its sub-pages to the Bin; the open note closes if it was among them.
   const discard = async (page) => {
@@ -444,7 +480,7 @@ export function App({ vault, initial, onSwitched }) {
     setVaultView(null)
   }, [vaultView])
   // Switches to the vault `openNext` opens (vault.js `openChosenVault` or
-  // `reopenSavedVault`), once the open note's edits are saved; rejects, staying here, if
+  // `reopenVault`), once the open note's edits are saved; rejects, staying here, if
   // they or the vault can't.
   const openVault = async (openNext) => {
     switchingNow.current = true
@@ -580,11 +616,28 @@ export function App({ vault, initial, onSwitched }) {
   }, [initial])
   // The chosen vault couldn't open at launch: `{ message }` once Try again failed too.
   const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
+  // Pages renamed on opening the vault, listed until dismissed.
+  const [renamed, setRenamed] = useState(vault?.renamed ?? [])
+  // The vault is on a network drive, until dismissed for it on this device.
+  const [networkNotice, setNetworkNotice] = useState(() => showsNetworkNotice(vault))
   const [noticeFor, setNoticeFor] = useState(vault)
   if (vault !== noticeFor) {
     setNoticeFor(vault)
     setNotice(vault?.unavailable ? {} : null)
+    setRenamed(vault?.renamed ?? [])
+    setNetworkNotice(showsNetworkNotice(vault))
   }
+  // Read out through the status region already in place, so screen readers hear it.
+  useEffect(() => {
+    const said = [
+      showsNetworkNotice(vault) && networkSummary(vault.name),
+      vault?.renamed?.length && renamedSummary(vault.renamed),
+    ].filter(Boolean)
+    if (said.length) setNews(said.join(' '))
+  }, [vault])
+  // Focus goes on to the note, else the sidebar, not lost with a notice's button.
+  const focusPastNotice = () =>
+    (document.querySelector('.note-content') ?? document.querySelector('nav button'))?.focus()
 
   // Focus moves into the opened note; if nothing opens, it goes back to `returnTo`.
   const runPaletteAction = async (action, returnTo) => {
@@ -631,6 +684,9 @@ export function App({ vault, initial, onSwitched }) {
       >
         <Sidebar
           vault={vault}
+          readOnly={readOnly}
+          calendarOpen={calendarOpen}
+          onCalendar={showCalendar}
           vaultOpen={Boolean(vaultView)}
           onVault={(opener) => showVaultPanel(opener)}
           pinned={pinnedItems}
@@ -646,6 +702,7 @@ export function App({ vault, initial, onSwitched }) {
           onOpen={openNote}
           onCreate={createAndOpen}
           onMove={movePageTo}
+          moves={lastMoves}
           onRetry={loadNotes}
           onPageMenu={openPageMenu}
           // Only the row whose ⋯ opened the menu shows it open.
@@ -659,115 +716,170 @@ export function App({ vault, initial, onSwitched }) {
         <p role="status" className="sr-only">
           {news}
         </p>
-        {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
-        <main
-          style={{
-            '--note-width': noteWidthSize(noteWidth),
-            ...fontStyleVars(fonts.fontOf(openedPath)),
-          }}
-          // Focused fields scroll clear of the note's pinned page bar.
-          className="min-w-0 scroll-pt-11 overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-stone-950"
-        >
-          {notice && vault?.unavailable && (
+        <div className="flex min-h-0 min-w-0 flex-col bg-white dark:bg-stone-950">
+          {readOnly && (
+            // Above the scroller, so it stays in view and full-height views keep their size.
             <div
               role="status"
-              className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              className="shrink-0 border-b border-indigo-200 bg-indigo-50 px-6 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-100"
             >
-              <span className="min-w-0 flex-1 basis-64">
-                Couldn’t open “{vault.unavailable.name}” ({vault.unavailable.reason}), so CortexMD
-                opened “{vault.name}”. Your notes there are untouched.
-                {notice.message && <span className="mt-1 block">{notice.message}</span>}
-              </span>
-              <span className="flex gap-1">
-                <button
-                  type="button"
-                  className={noticeButton}
-                  onClick={(event) => {
-                    const button = event.currentTarget
-                    openVault(reopenSavedVault).catch((error) => {
-                      setNotice({ message: errorMessage(error) })
-                      // The window took no focus while opening; it comes back once it does.
-                      requestAnimationFrame(() => button.isConnected && button.focus())
-                    })
-                  }}
-                >
-                  Try again
-                </button>
+              <strong className="font-semibold">Read-only.</strong> A newer version of CortexMD made
+              this vault, so you can read and search your notes here but not change them. Update
+              CortexMD to edit them.
+            </div>
+          )}
+          {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
+          <main
+            style={{
+              '--note-width': noteWidthSize(noteWidth),
+              ...fontStyleVars(fonts.fontOf(openedPath)),
+            }}
+            // Focused fields scroll clear of the note's pinned page bar.
+            className="min-h-0 min-w-0 flex-1 scroll-pt-11 overflow-y-auto [scrollbar-gutter:stable]"
+          >
+            {notice && vault?.unavailable && (
+              <div
+                role="status"
+                className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <span className="min-w-0 flex-1 basis-64">
+                  Couldn’t open “{vault.unavailable.name}”, so CortexMD opened “{vault.name}”
+                  instead. {vault.unavailable.reason}
+                  {notice.message && <span className="mt-1 block">{notice.message}</span>}
+                </span>
+                <span className="flex gap-1">
+                  <button
+                    type="button"
+                    className={noticeButton}
+                    onClick={(event) => {
+                      const button = event.currentTarget
+                      openVault(reopenVault).catch((error) => {
+                        setNotice({ message: errorMessage(error) })
+                        // The window took no focus while opening; it comes back once it does.
+                        requestAnimationFrame(() => button.isConnected && button.focus())
+                      })
+                    }}
+                  >
+                    Try again
+                  </button>
+                  <button
+                    type="button"
+                    className={noticeButton}
+                    onClick={() => {
+                      const button = document.querySelector('[data-vault-button]')
+                      if (button) showVaultPanel(button, true)
+                    }}
+                  >
+                    Choose folder…
+                  </button>
+                  <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
+                    Dismiss
+                  </button>
+                </span>
+              </div>
+            )}
+            {networkNotice && (
+              <section
+                aria-label="Network drive"
+                className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <p className="min-w-0 flex-1 basis-64">{networkSummary(vault.name)}</p>
                 <button
                   type="button"
                   className={noticeButton}
                   onClick={() => {
-                    const button = document.querySelector('[data-vault-button]')
-                    if (button) showVaultPanel(button, true)
+                    focusPastNotice()
+                    dismissNetworkNotice(vault.root)
+                    setNetworkNotice(false)
                   }}
                 >
-                  Choose folder…
-                </button>
-                <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
                   Dismiss
                 </button>
-              </span>
-            </div>
-          )}
-          {openError && (
-            <div
-              role="alert"
-              className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
-            >
-              <span aria-hidden="true">⚠</span>
-              <span className="min-w-0 flex-1">{openError.message}</span>
-              {openError.entry && (
-                <button
-                  type="button"
-                  className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
-                  onClick={() => openNote(openError.entry)}
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-          )}
-          {open ? (
-            // At least the pane's height, so the note's blank space below its text fills it.
-            <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
-              <NoteEditor
-                path={open.path}
-                title={open.title}
-                initialNote={open.note}
-                focus={open.focus}
-                historyOpen={historyOpen}
-                onHistoryOpenChange={setHistoryOpen}
-                onOpen={openNote}
-                onTitleSaved={loadNotes}
-                onNoteCreated={loadNotes}
-                titles={titles}
-                icons={icons}
-                saverRef={saverRef}
-                pageRef={pageRef}
-                outsideChanges={outsideChanges}
-                folds={folds[open.path]}
-                onFoldsChange={foldsChanged}
-                foldsRef={foldsRef}
-                root={root}
-                onPageMenu={(opener) => openPageMenu(open.path, opener)}
-                pageMenuOpen={Boolean(
-                  pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
-                )}
+              </section>
+            )}
+            {renamed.length > 0 && (
+              <RenamedNotice
+                renamed={renamed}
+                onDismiss={() => {
+                  focusPastNotice()
+                  setRenamed([])
+                }}
               />
-            </div>
-          ) : (
-            <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-              <p className="text-lg font-medium">Pick a note to start writing</p>
-              <p className="text-sm text-stone-500 dark:text-stone-400">
-                Choose one from the sidebar, use New page to start one, or press{' '}
-                <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
-                  {PALETTE_SHORTCUT}
-                </kbd>{' '}
-                to search.
-              </p>
-            </div>
-          )}
-        </main>
+            )}
+            {openError && (
+              <div
+                role="alert"
+                className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
+              >
+                <span aria-hidden="true">⚠</span>
+                <span className="min-w-0 flex-1">{openError.message}</span>
+                {openError.entry && (
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
+                    onClick={() => openNote(openError.entry)}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
+            {calendarOpen ? (
+              <CalendarView
+                version={notes.items}
+                readOnly={readOnly}
+                onOpen={openNote}
+                onChanged={loadNotes}
+                onNews={setNews}
+              />
+            ) : open ? (
+              // At least the pane's height, so the note's blank space below its text fills it.
+              <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
+                <NoteEditor
+                  path={open.path}
+                  title={open.title}
+                  initialNote={open.note}
+                  focus={open.focus}
+                  historyOpen={historyOpen}
+                  onHistoryOpenChange={setHistoryOpen}
+                  onOpen={openNote}
+                  onTitleSaved={loadNotes}
+                  onNoteCreated={loadNotes}
+                  onCopyBinned={(copy) => {
+                    forget(copy)
+                    loadNotes()
+                  }}
+                  titles={titles}
+                  icons={icons}
+                  saverRef={saverRef}
+                  pageRef={pageRef}
+                  outsideChanges={outsideChanges}
+                  folds={folds[open.path]}
+                  onFoldsChange={foldsChanged}
+                  foldsRef={foldsRef}
+                  root={root}
+                  readOnly={readOnly}
+                  onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                  pageMenuOpen={Boolean(
+                    pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+                  )}
+                />
+              </div>
+            ) : (
+              <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+                <p className="text-lg font-medium">Pick a note to start writing</p>
+                <p className="text-sm text-stone-500 dark:text-stone-400">
+                  Choose one from the sidebar, {readOnly ? '' : 'use New page to start one, '}or
+                  press{' '}
+                  <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
+                    {PALETTE_SHORTCUT}
+                  </kbd>{' '}
+                  to search.
+                </p>
+              </div>
+            )}
+          </main>
+        </div>
         {paletteOpen && (
           <CommandPalette
             commands={commands}
@@ -786,6 +898,7 @@ export function App({ vault, initial, onSwitched }) {
             font={fonts.fontOf(pageMenu.path)}
             pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
+            readOnly={readOnly}
             onRun={runPageAction}
             onClose={closePageMenu}
           />

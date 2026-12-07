@@ -76,6 +76,28 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: yarn bench
 
+  # Drives the built debug app on a throwaway vault through tauri-driver (docs/05 §5).
+  e2e:
+    name: Desktop E2E
+    # Pinned: Ubuntu 26.04 renames webkit2gtk-driver to webkitgtk-webdriver.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+      - name: Install Tauri system libraries, WebKitWebDriver and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev webkit2gtk-driver xvfb
+      - run: cargo install tauri-driver --locked
+      - run: yarn install --frozen-lockfile
+      - run: xvfb-run -a yarn e2e
+
   # A draft release for this push to main, filled by the builds below, then published.
   release-draft:
     name: Release (draft)

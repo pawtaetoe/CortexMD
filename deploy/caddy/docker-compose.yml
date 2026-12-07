@@ -1,0 +1,59 @@
+# CortexMD server behind Caddy with automatic HTTPS (docs/05 §2). Only Caddy publishes
+# ports; the server's port is never published.
+#
+# Setup:
+# - Point a DNS name at this host and set CORTEX_DOMAIN to it (e.g. in .env).
+# - docker compose up -d
+# - docker compose exec server cortex-server init --admin <name> --email <email>
+# - docker compose exec server cortex-server pair <name>
+
+services:
+  caddy:
+    image: docker.io/library/caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CORTEX_DOMAIN: ${CORTEX_DOMAIN:?set CORTEX_DOMAIN to the server's DNS name}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [server]
+    networks: [internal]
+
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    image: cortex-server:latest
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: ${TZ:-UTC}
+      # Only Caddy reaches the server; the rightmost X-Forwarded-For entry is the one it added.
+      CORTEX_TRUSTED_PROXY: caddy
+      RUST_LOG: ${RUST_LOG:-info}
+      # With a backup deploy key (see below):
+      # CORTEX_BACKUP_KEY: /run/secrets/backup_key
+    volumes:
+      - cortex-data:/data
+    # Off-site Git backup: put a deploy key, readable by uid 10001 and mode 600, in
+    # ./secrets/backup_key, then uncomment this and the secret below.
+    # secrets:
+    #   - backup_key
+    networks: [internal]
+
+# secrets:
+#   backup_key:
+#     file: ./secrets/backup_key
+
+volumes:
+  cortex-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  internal:

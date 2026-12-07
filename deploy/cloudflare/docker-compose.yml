@@ -1,0 +1,54 @@
+# CortexMD server behind a Cloudflare Tunnel (docs/05 §2, recommended). cloudflared opens
+# an outbound tunnel, so no port is published on the host or router.
+#
+# Setup:
+# - Create a tunnel in Cloudflare Zero Trust, put its token in ./secrets/tunnel_token.
+# - Route a hostname on your domain (e.g. sync.notes.example.com) to http://server:8080.
+# - docker compose up -d
+# - docker compose exec server cortex-server init --admin <name> --email <email>
+# - docker compose exec server cortex-server pair <name>
+
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    image: cortex-server:latest
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: ${TZ:-UTC}
+      # Only cloudflared reaches the server, so its CF-Connecting-IP header is trusted.
+      CORTEX_TRUSTED_PROXY: cloudflare
+      RUST_LOG: ${RUST_LOG:-info}
+      # With a backup deploy key (see below):
+      # CORTEX_BACKUP_KEY: /run/secrets/backup_key
+    volumes:
+      - cortex-data:/data
+    # Off-site Git backup: put a deploy key, readable by uid 10001 and mode 600, in
+    # ./secrets/backup_key, then uncomment this and the secret below.
+    # secrets:
+    #   - backup_key
+    networks: [internal]
+
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:2025.11.1
+    restart: unless-stopped
+    # `info`, never `debug`, so request URLs are not logged (docs/05 §2).
+    command: tunnel --no-autoupdate --loglevel info run --token-file /run/secrets/tunnel_token
+    secrets:
+      - tunnel_token
+    depends_on: [server]
+    networks: [internal]
+
+secrets:
+  tunnel_token:
+    file: ./secrets/tunnel_token
+  # backup_key:
+  #   file: ./secrets/backup_key
+
+volumes:
+  cortex-data:
+
+networks:
+  internal:

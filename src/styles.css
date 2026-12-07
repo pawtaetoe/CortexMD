@@ -185,6 +185,11 @@ body {
   }
 }
 
+/* A small control on its way out, as the page bar's comments button after the last. */
+.fade-leave {
+  animation: view-leave 120ms ease-in forwards;
+}
+
 /* Note body typography, relaxed line height. The font and its size are the user's
    (src/pages/noteFont.js); text sizes in em to scale along, embed cards stay fixed. */
 .note-content {

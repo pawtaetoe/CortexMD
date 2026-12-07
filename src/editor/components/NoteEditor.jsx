@@ -20,6 +20,7 @@ import { NoteSaver, UNSAVED_EDITS } from '../noteSaver.js'
 import { replaceDocument } from '../replaceDocument.js'
 import { orderCards } from '../../review/cards.js'
 import { ReviewDrawer } from '../../review/ReviewDrawer.jsx'
+import { FlipGroup } from '../../ui/FlipGroup.jsx'
 import { refocus } from '../../ui/refocus.js'
 import { attachmentOf } from '../../vault/sides.js'
 import {
@@ -67,6 +68,7 @@ import {
 const SAVE_DELAY_MS = 800
 const FOLDS_DELAY_MS = 500
 const codec = new MarkdownCodec()
+const NO_MOVES = []
 
 const STATUS_TEXT = {
   saving: 'Saving…',
@@ -202,7 +204,8 @@ export function NoteEditor({
         titles,
         icons,
         from: path,
-        onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
+        onOpen: (linked, linkedTitle, tab) =>
+          onOpen({ path: linked, title: linkedTitle, tab }, 'body'),
       }),
       // A state setter, so the options read once stay current.
       ReviewMarks.configure({ onOpen: setReviewShown }),
@@ -408,6 +411,12 @@ export function NoteEditor({
   const reviewCards = editor ? orderCards(reviews, reviewOrder(editor.state.doc)) : reviews
   const shownReview = reviewCards.find((card) => card.id === reviewShown)
 
+  // The count on the page bar's comments button, kept while it fades out after the last
+  // comment goes; 0 once it has.
+  const [badge, setBadge] = useState(reviews.length)
+  if (reviews.length > 0 && badge !== reviews.length) setBadge(reviews.length)
+  const badgeLeaving = reviews.length === 0 && badge > 0
+
   const closeReview = () => {
     setReviewShown(null)
     editor.commands.focus()
@@ -512,11 +521,39 @@ export function NoteEditor({
   return (
     <>
       {/* Pinned to the window's top, whatever the note's width: the page's trail on the
-          left, its actions on the right. */}
-      <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
+          left, its actions on the right. What sits left of the comments button slides
+          aside as it comes and goes. */}
+      <FlipGroup
+        watch={[badge > 0]}
+        moves={NO_MOVES}
+        settled
+        className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950"
+      >
         <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
-        {viewSwitch}
-        <SaveStatus status={status} onRetry={() => saver?.flush()} />
+        {viewSwitch && (
+          <span data-flip="views" className="flex shrink-0">
+            {viewSwitch}
+          </span>
+        )}
+        <span data-flip="status" className="flex shrink-0">
+          <SaveStatus status={status} onRetry={() => saver?.flush()} />
+        </span>
+        {/* Only while the page has open comments; it opens the drawer on the first. */}
+        {badge > 0 && (
+          <button
+            type="button"
+            data-flip="review"
+            inert={badgeLeaving}
+            aria-hidden={badgeLeaving || undefined}
+            aria-label={`${badge} open ${badge === 1 ? 'comment' : 'comments'}`}
+            title="Show review comments"
+            onClick={() => setReviewShown(reviewCards[0].id)}
+            onAnimationEnd={() => badgeLeaving && setBadge(0)}
+            className={`${headerButton} tabular-nums ${badgeLeaving ? 'fade-leave' : ''}`}
+          >
+            <span aria-hidden="true">💬 {badge}</span>
+          </button>
+        )}
         {/* A read-only vault keeps no history to show. */}
         {!readOnly && (
           <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
@@ -534,7 +571,7 @@ export function NoteEditor({
         >
           <span aria-hidden="true">⋯</span>
         </button>
-      </div>
+      </FlipGroup>
       {cover != null && (
         <PageCover
           cover={cover}

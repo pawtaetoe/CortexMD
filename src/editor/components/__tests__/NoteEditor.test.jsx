@@ -454,6 +454,52 @@ describe('NoteEditor, agent review', () => {
     expect(body().textContent).toBe('Rewritten.')
     expect(drawer()).toBeNull()
   })
+
+  // The page bar's comments button, while it can be pressed (not fading out).
+  const commentsButton = () =>
+    [
+      ...container.querySelectorAll(
+        'button[aria-label$="open comments"], button[aria-label$="open comment"]',
+      ),
+    ].find((each) => !each.hasAttribute('aria-hidden'))
+
+  it('shows no comments button on a page without open comments', async () => {
+    await mount({ initialNote: withReviews('Plain.\n', [], 'r1') })
+    expect(commentsButton()).toBeUndefined()
+    expect(container.textContent).not.toContain('💬')
+  })
+
+  it('counts the open comments before History and opens the drawer on the first', async () => {
+    await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
+    const shown = commentsButton()
+    expect(shown.getAttribute('aria-label')).toBe('2 open comments')
+    expect(shown.textContent).toBe('💬 2')
+    expect(shown.nextElementSibling.textContent).toBe('History')
+    act(() => shown.click())
+    expect(drawer()).not.toBeNull()
+    // The first in page order.
+    expect(document.activeElement).toBe(card('c1'))
+  })
+
+  it('fades the button out once the last comment is dismissed', async () => {
+    dismissReview.mockResolvedValue(withReviews('Keep this.\n', [], 'r2'))
+    await mount({
+      initialNote: withReviews('Keep <mark data-c="c2">this</mark>.\n', [CARDS[1]], 'r1'),
+    })
+    expect(commentsButton().getAttribute('aria-label')).toBe('1 open comment')
+    act(() => commentsButton().click())
+    act(() => button(card('c2'), 'Dismiss').click())
+    await settle()
+    // Out of reach while it fades, then gone.
+    const leaving = container.querySelector('button[aria-label="1 open comment"]')
+    expect(leaving.getAttribute('aria-hidden')).toBe('true')
+    expect(leaving.hasAttribute('inert')).toBe(true)
+    expect(leaving.className).toContain('fade-leave')
+    expect(commentsButton()).toBeUndefined()
+    // jsdom lacks CSS animations, so React listens for the prefixed name.
+    act(() => leaving.dispatchEvent(new Event('webkitAnimationEnd', { bubbles: true })))
+    expect(container.querySelector('button[aria-label="1 open comment"]')).toBeNull()
+  })
 })
 
 describe('NoteEditor, fold changes', () => {

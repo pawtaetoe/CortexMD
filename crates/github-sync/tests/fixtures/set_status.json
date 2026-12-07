@@ -1,0 +1,17 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": [
+      "mutation SetField",
+      "\"field\":\"F_status\"",
+      "\"item\":\"PI_1\"",
+      "\"project\":\"P_1\"",
+      "\"value\":{\"singleSelectOptionId\":\"{{option}}\"}"
+    ],
+    "response": {
+      "status": 200,
+      "body": { "data": { "updateProjectV2ItemFieldValue": { "projectV2Item": { "id": "PI_1" } } } }
+    }
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query ItemFields", "\"item\":\"PI_1\""],
+    "response": {
+      "status": 200,
+      "body": { "data": { "node": {
+        "updatedAt": "{{updated_at}}",
+        "fieldValues": { "nodes": [{{values}}] }
+      } } }
+    }
+  }
+]

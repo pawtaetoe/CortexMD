@@ -1,0 +1,38 @@
+[
+  {
+    "method": "GET",
+    "path": "/repos/o/r/issues?state=all&sort=created&direction=desc&per_page=50",
+    "response": {
+      "status": 200,
+      "body": [
+        {
+          "number": 5,
+          "node_id": "PR_5",
+          "title": "A pull request quoting the marker",
+          "body": "<!-- cortex-op:{{op_id}} -->",
+          "state": "open",
+          "user": { "login": "o" },
+          "labels": [],
+          "assignees": [],
+          "milestone": null,
+          "created_at": "2026-12-08T10:02:00Z",
+          "updated_at": "2026-12-08T10:02:00Z",
+          "pull_request": { "url": "https://api.github.com/repos/o/r/pulls/5" }
+        },
+        {
+          "number": 4,
+          "node_id": "I_4",
+          "title": "Someone else's",
+          "body": null,
+          "state": "open",
+          "user": { "login": "x" },
+          "labels": [],
+          "assignees": [],
+          "milestone": null,
+          "created_at": "2026-12-08T10:01:00Z",
+          "updated_at": "2026-12-08T10:01:00Z"
+        }{{found}}
+      ]
+    }
+  }
+]

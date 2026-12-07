@@ -13,6 +13,7 @@ mod outbox;
 mod reads;
 mod refresh;
 mod remote;
+mod replay;
 mod schema;
 mod tables;
 mod writes;

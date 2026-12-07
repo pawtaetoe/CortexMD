@@ -1,0 +1,24 @@
+[
+  {
+    "method": "POST",
+    "path": "/repos/o/r/issues",
+    "body_contains": ["\"title\":\"Plan\"", "Steps\\n\\n<!-- cortex-op:{{op_id}} -->"],
+    "response": {
+      "status": 201,
+      "body": {
+        "number": 3,
+        "node_id": "I_3",
+        "title": "Plan",
+        "body": "Steps\n\n<!-- cortex-op:{{op_id}} -->",
+        "state": "open",
+        "user": { "login": "o" },
+        "labels": [{ "name": "bug" }],
+        "assignees": [],
+        "milestone": null,
+        "type": null,
+        "created_at": "2026-12-08T10:00:00Z",
+        "updated_at": "2026-12-08T10:00:00Z"
+      }
+    }
+  }
+]

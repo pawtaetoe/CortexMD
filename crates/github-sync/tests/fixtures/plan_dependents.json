@@ -1,0 +1,26 @@
+[
+  {
+    "method": "POST",
+    "path": "/repos/o/r/issues/3/comments",
+    "body_contains": ["Started"],
+    "response": {
+      "status": 201,
+      "body": {
+        "id": 11,
+        "node_id": "IC_3",
+        "user": { "login": "o" },
+        "body": "Started",
+        "created_at": "2026-12-08T10:01:00Z"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["mutation AddSubIssue", "\"child\":\"I_3\"", "\"issue\":\"I_1\""],
+    "response": {
+      "status": 200,
+      "body": { "data": { "addSubIssue": { "issue": { "id": "I_1" } } } }
+    }
+  }
+]

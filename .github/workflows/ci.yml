@@ -56,7 +56,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p vault-core
+      - run: cargo test -p vault-core -p cortex-mcp
+
+  # The server's Docker image builds (docs/05 §2); publishing it is a later job.
+  server-image:
+    name: Server image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   # Performance budgets on a generated vault (docs/05 §6). Shared runners are noisy, so
   # only a result over 3× its budget fails here; local runs hold the real budgets.

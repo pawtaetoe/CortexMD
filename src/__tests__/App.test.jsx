@@ -13,9 +13,9 @@ import {
   movePage,
   readNote,
   saveNote,
-} from '../vault.js'
+} from '../vault/vault.js'
 
-vi.mock('../vault.js', async (importOriginal) => ({
+vi.mock('../vault/vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
   binPage: vi.fn(async () => {}),
   compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),

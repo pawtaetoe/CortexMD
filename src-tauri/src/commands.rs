@@ -18,7 +18,7 @@ const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
 
 // Errors as the webview sees them: a vault-core code, plus a message written for the user
-// when there is one. Without it, the webview shows its own words for the code (src/vault.js).
+// when there is one. Without it, the webview shows its own words for the code (src/vault/vault.js).
 #[derive(Debug, Serialize)]
 pub struct CommandError {
     code: ErrorCode,
@@ -1221,15 +1221,15 @@ mod tests {
         );
     }
 
-    // The webview keys its messages on this list; src/__tests__/vault.test.js checks each has one.
+    // The webview keys its messages on this list; src/vault/__tests__/vault.test.js checks each has one.
     #[test]
     fn the_webview_lists_every_error_code() {
         let listed: Vec<String> =
-            serde_json::from_str(include_str!("../../src/errorCodes.json")).unwrap();
+            serde_json::from_str(include_str!("../../src/vault/errorCodes.json")).unwrap();
         let codes: Vec<&str> = ErrorCode::ALL.iter().map(|code| code.as_str()).collect();
         assert_eq!(
             listed, codes,
-            "update src/errorCodes.json to match ErrorCode"
+            "update src/vault/errorCodes.json to match ErrorCode"
         );
     }
 

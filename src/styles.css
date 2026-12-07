@@ -99,7 +99,7 @@ body {
 }
 
 /* With the View Transitions API, opening a note crossfades the old view into the new one,
-   and the clicked row morphs into the title (src/viewTransition.js). */
+   and the clicked row morphs into the title (src/ui/viewTransition.js). */
 .note-view {
   view-transition-name: note-view;
 }
@@ -140,7 +140,7 @@ body {
 }
 
 /* A cover added to an open note fades in; a removed one fades out, then the page closes
-   up at once (src/components/PageCover.jsx). Animating its height reflowed the whole note. */
+   up at once (src/editor/components/PageCover.jsx). Animating its height reflowed the whole note. */
 @keyframes cover-enter {
   from {
     opacity: 0;
@@ -168,7 +168,7 @@ body {
 }
 
 /* Note body typography, relaxed line height. The font and its size are the user's
-   (src/noteFont.js); text sizes in em to scale along, embed cards stay fixed. */
+   (src/pages/noteFont.js); text sizes in em to scale along, embed cards stay fixed. */
 .note-content {
   outline: none;
   font-family: var(--note-font, inherit);

@@ -1,6 +1,6 @@
 import { ReactRenderer } from '@tiptap/react'
 import { exitSuggestion } from '@tiptap/suggestion'
-import { SuggestionList } from '../../components/SuggestionList.jsx'
+import { SuggestionList } from '../components/SuggestionList.jsx'
 
 // The editor is a combobox while a menu is open, so screen readers follow the
 // highlighted option while focus stays in the text.

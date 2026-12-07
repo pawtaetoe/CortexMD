@@ -1,5 +1,5 @@
 import { setBlockType } from '@tiptap/pm/commands'
-import { todayIso } from '../calendarDates.js'
+import { todayIso } from '../calendar/calendarDates.js'
 import { insertDueDate } from './dueDate.js'
 
 // Changes only the caret's block; already being that block counts as done. Tiptap's

@@ -1,0 +1,140 @@
+import { useEffect, useState } from 'react'
+import { DEFAULT_FONT, FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
+import { NOTE_WIDTHS } from '../pages/noteWidth.js'
+import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
+import { pageInfo } from '../vault/vault.js'
+import { BlockMenu } from '../editor/components/BlockMenu.jsx'
+
+// What a page's ⋯ menu offers, in groups (Notion's page menu, for a Markdown vault).
+// `writes`: needs a vault that can be written; history is kept by its writer, so it does too.
+export const PAGE_ACTIONS = [
+  [
+    { id: 'copy-path', label: 'Copy file path' },
+    { id: 'copy-contents', label: 'Copy page contents' },
+  ],
+  [
+    { id: 'pin', label: 'Pin to sidebar' },
+    { id: 'duplicate', label: 'Duplicate', writes: true },
+    { id: 'rename', label: 'Rename', writes: true },
+    { id: 'sub-page', label: 'Add sub-page', writes: true },
+    { id: 'move', label: 'Move to…', writes: true },
+  ],
+  [
+    { id: 'history', label: 'Version history', writes: true },
+    { id: 'reveal', label: 'Show in file manager' },
+  ],
+  [{ id: 'bin', label: 'Move to Bin', writes: true }],
+]
+
+const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+// The ⋯ menu of the page at `path`, from the sidebar or the page itself; ends with when it
+// was last edited and its length.
+// - `anchor`, `opener`, `onClose(returnFocus)`: as for BlockMenu.
+// - `width`: the notes' width id (noteWidth.js), chosen on a strip as `width-<id>`.
+// - `font`: the page's `{ style, size }` (noteFont.js), chosen as `font-style-<id>` and
+//   `font-size-<id>`.
+// - `missing`: `{ key, label }` of properties the open page could show, added as
+//   `property-<key>`; empty for other pages.
+// - `copyOf`: for a conflict copy whose page is listed, that page's path, so the menu leads
+//   with `compare` (docs/03 §2, Overlap).
+// - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
+// - `readOnly`: the vault can't be changed, so only what leaves it as it is shows, and the
+//   footer says why.
+// - `onRun(id)`: runs one of PAGE_ACTIONS, the caller closing the menu, or one of the
+//   above.
+export function PageMenu({
+  path,
+  anchor,
+  opener,
+  width,
+  font = DEFAULT_FONT,
+  missing = [],
+  copyOf = null,
+  pinned = false,
+  readOnly = false,
+  onRun,
+  onClose,
+}) {
+  const [info, setInfo] = useState(null)
+  useEffect(() => {
+    let current = true
+    pageInfo(path).then(
+      (found) => current && setInfo(found),
+      // Without it the menu simply has no footer.
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [path])
+  const footer = (info || readOnly) && (
+    <>
+      {readOnly && <p>{READ_ONLY_HINT}</p>}
+      {info && (
+        <>
+          <p>Last edited {EDITED.format(new Date(info.modified * 1000))}</p>
+          <p>
+            {info.words} {info.words === 1 ? 'word' : 'words'}
+          </p>
+        </>
+      )}
+    </>
+  )
+  const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({
+    items: items
+      .filter((item) => !(readOnly && item.writes))
+      .map((item) =>
+        item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,
+      ),
+  }))
+  const strip = {
+    label: 'Page width',
+    segmented: true,
+    items: NOTE_WIDTHS.map(({ id, label, short }) => ({
+      id: `width-${id}`,
+      label: `${label} width`,
+      short,
+      checked: id === width,
+    })),
+  }
+  const fontStrip = (kind, label, options) => ({
+    label,
+    segmented: true,
+    items: options.map((option) => ({
+      id: `font-${kind}-${option.id}`,
+      label: option.label,
+      short: option.short,
+      checked: option.id === font[kind],
+    })),
+  })
+  const properties = {
+    label: 'Add property',
+    items: missing.map(({ key, label }) => ({ id: `property-${key}`, label })),
+  }
+  // Keeping one version is what a conflict copy is for.
+  const compare = { items: [{ id: 'compare', label: 'Compare with original…' }] }
+  // Actions first, as the first item takes focus; Move to Bin stays last.
+  const groups = [
+    ...(copyOf && !readOnly ? [compare] : []),
+    copy,
+    edit,
+    ...(missing.length && !readOnly ? [properties] : []),
+    find,
+    strip,
+    fontStrip('style', 'Font', FONT_STYLES),
+    fontStrip('size', 'Text size', FONT_SIZES),
+    bin,
+  ].filter((group) => group.items.length)
+  return (
+    <BlockMenu
+      label="Page options"
+      groups={groups}
+      anchor={anchor}
+      opener={opener}
+      footer={footer}
+      onRun={onRun}
+      onClose={onClose}
+    />
+  )
+}

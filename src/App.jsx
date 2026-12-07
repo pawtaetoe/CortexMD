@@ -1,30 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { copyText } from './clipboard.js'
-import { BinPanel } from './components/BinPanel.jsx'
-import { CalendarView } from './components/CalendarView.jsx'
-import { CommandPalette } from './components/CommandPalette.jsx'
-import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
-import { NoteEditor } from './components/NoteEditor.jsx'
-import { NotePicker } from './components/NotePicker.jsx'
-import { PageMenu } from './components/PageMenu.jsx'
-import {
-  RenamedNotice,
-  hasRenames,
-  renamedSummary,
-  renamesOf,
-} from './components/RenamedNotice.jsx'
-import { SettingsPanel } from './components/SettingsPanel.jsx'
-import { Sidebar } from './components/Sidebar.jsx'
-import { VaultPanel } from './components/VaultPanel.jsx'
+import { copyText } from './ui/clipboard.js'
+import { BinPanel } from './sidebar/BinPanel.jsx'
+import { CalendarView } from './calendar/CalendarView.jsx'
+import { CommandPalette } from './panels/CommandPalette.jsx'
+import { linkedFromAfterMoves } from './editor/components/LinkedFrom.jsx'
+import { NoteEditor } from './editor/components/NoteEditor.jsx'
+import { NotePicker } from './editor/components/NotePicker.jsx'
+import { PageMenu } from './sidebar/PageMenu.jsx'
+import { RenamedNotice, hasRenames, renamedSummary, renamesOf } from './panels/RenamedNotice.jsx'
+import { SettingsPanel } from './panels/SettingsPanel.jsx'
+import { Sidebar } from './sidebar/Sidebar.jsx'
+import { VaultPanel } from './vault/VaultPanel.jsx'
 import { isLinkJump } from './editor/extensions/linkJump.js'
-import { foldsWith } from './folds.js'
-import { noteToReopen, rememberNote, rememberedAfterMoves } from './lastNote.js'
-import { dismissNetworkNotice, networkSummary, showsNetworkNotice } from './networkNotice.js'
-import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './noteWidth.js'
-import { fontStyleVars } from './noteFont.js'
-import { pinnedNotes, togglePin } from './pins.js'
-import { recentNotes, recentsAfterVisit } from './recents.js'
-import { usePageStores } from './usePageStores.js'
+import { foldsWith } from './pages/folds.js'
+import { noteToReopen, rememberNote, rememberedAfterMoves } from './pages/lastNote.js'
+import { dismissNetworkNotice, networkSummary, showsNetworkNotice } from './vault/networkNotice.js'
+import { loadNoteWidth, noteWidthSize, saveNoteWidth } from './pages/noteWidth.js'
+import { fontStyleVars } from './pages/noteFont.js'
+import { pinnedNotes, togglePin } from './pages/pins.js'
+import { recentNotes, recentsAfterVisit } from './pages/recents.js'
+import { usePageStores } from './pages/usePageStores.js'
 import {
   canMoveTo,
   discardPage,
@@ -33,8 +28,8 @@ import {
   movesFromRenames,
   pathsAfterMoves,
   relocatePage,
-} from './pageMoves.js'
-import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
+} from './pages/pageMoves.js'
+import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './panels/palette.js'
 import {
   binPage,
   createNote,
@@ -47,9 +42,9 @@ import {
   readNote,
   reopenVault,
   revealPage,
-} from './vault.js'
-import { switchVault } from './vaultSwitch.js'
-import { noteSource, showView } from './viewTransition.js'
+} from './vault/vault.js'
+import { switchVault } from './vault/vaultSwitch.js'
+import { noteSource, showView } from './ui/viewTransition.js'
 
 // Saves what the note's saver holds, waiting out a save queued behind one running.
 async function saveAll(saver) {

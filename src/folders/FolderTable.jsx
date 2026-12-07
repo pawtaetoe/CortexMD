@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import {
   AGENT_ACCESS,
   DateTimeField,
@@ -10,21 +10,10 @@ import {
 import { PropertyMenu } from '../editor/components/PropertyMenu.jsx'
 import { isComposing } from '../ui/keys.js'
 import { cellKind, cellText, sortRows, tableColumns, typedValue } from './folderRows.js'
-
-// Rows are one fixed height, taller for touch, so only those in sight (plus a margin) are
-// drawn: a folder of thousands scrolls as lightly as a short one.
-const ROW_HEIGHT = 40
-const TOUCH_ROW_HEIGHT = 48
-const OVERSCAN = 10
-// Drawn before the table is measured (and in tests, which have no layout).
-const UNMEASURED_HEIGHT = 800
-
-const rowHeight = () =>
-  globalThis.matchMedia?.('(pointer: coarse)').matches ? TOUCH_ROW_HEIGHT : ROW_HEIGHT
+import { VirtualTable, cellBox } from './VirtualTable.jsx'
 
 // The pages inside a page as a table (docs/03 §4 item 3): the title, then a column per
-// frontmatter key the pages have. Headers sort; cells edit through `onEdit`. It scrolls both
-// ways in its own box, so a phone pans across the columns.
+// frontmatter key the pages have. Headers sort; cells edit through `onEdit`.
 // - `notes`: as `folderView` lists them, with edits under way already applied.
 // - `onOpen(note)`: opens a page; `onEdit(note, key, value)`: writes a property (`null`
 //   removes it).
@@ -33,103 +22,34 @@ export function FolderTable({ notes, readOnly, onOpen, onEdit }) {
   const [sort, setSort] = useState({ key: 'title', dir: 1 })
   const rows = useMemo(() => sortRows(notes, sort), [notes, sort])
   const headerId = useId()
-  const scroller = useRef(null)
-  const [frame, setFrame] = useState({ top: 0, height: 0 })
-  const measure = () => {
-    const box = scroller.current
-    if (box) setFrame({ top: box.scrollTop, height: box.clientHeight })
-  }
-  useLayoutEffect(() => {
-    measure()
-    if (typeof ResizeObserver !== 'function') return undefined
-    const observer = new ResizeObserver(measure)
-    observer.observe(scroller.current)
-    return () => observer.disconnect()
-  }, [])
-
-  const height = rowHeight()
-  const first = Math.max(0, Math.floor(frame.top / height) - OVERSCAN)
-  const count = Math.ceil((frame.height || UNMEASURED_HEIGHT) / height) + 2 * OVERSCAN
-  const last = Math.min(rows.length, first + count)
+  const headers = [
+    { key: 'title', id: `${headerId}-title`, label: 'Title', wide: true },
+    // Header ids go by column number: keys may hold spaces.
+    ...columns.map((column, at) => ({ ...column, id: `${headerId}-${at}` })),
+  ]
   const sortBy = (key) =>
     setSort((current) => ({ key, dir: current.key === key ? -current.dir : 1 }))
 
   return (
-    <div
-      ref={scroller}
-      onScroll={measure}
-      className="min-h-0 flex-1 overflow-auto overscroll-contain px-6 pb-6"
-    >
-      <table
-        aria-rowcount={rows.length + 1}
-        className="min-w-full border-separate border-spacing-0 text-left text-sm"
-      >
-        <thead className="sticky top-0 z-[1] bg-white dark:bg-stone-950">
-          <tr aria-rowindex={1}>
-            <HeaderCell
-              id={`${headerId}-title`}
-              label="Title"
-              sortKey="title"
-              sort={sort}
-              onSort={sortBy}
-            />
-            {columns.map((column, at) => (
-              <HeaderCell
-                key={column.key}
-                id={`${headerId}-${at}`}
-                label={column.label}
-                sortKey={column.key}
-                sort={sort}
-                onSort={sortBy}
-              />
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {first > 0 && <tr aria-hidden="true" style={{ height: first * height }} />}
-          {rows.slice(first, last).map((note, index) => (
-            <Row
-              key={note.path}
-              note={note}
-              index={first + index}
-              height={height}
-              columns={columns}
-              headerId={headerId}
-              readOnly={readOnly}
-              onOpen={onOpen}
-              onEdit={onEdit}
-            />
-          ))}
-          {last < rows.length && (
-            <tr aria-hidden="true" style={{ height: (rows.length - last) * height }} />
-          )}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function HeaderCell({ id, label, sortKey, sort, onSort }) {
-  const sorted = sort.key === sortKey
-  return (
-    <th
-      scope="col"
-      aria-sort={sorted ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}
-      className={`${cellBox} border-b border-stone-200 font-medium text-stone-500 dark:border-stone-700 dark:text-stone-400 ${sortKey === 'title' ? 'min-w-56' : ''}`}
-    >
-      <button
-        type="button"
-        onClick={() => onSort(sortKey)}
-        className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
-      >
-        <span id={id} className="truncate">
-          {label}
-        </span>
-        <span aria-hidden="true" className="w-3 shrink-0 text-xs">
-          {sorted ? (sort.dir > 0 ? '▲' : '▼') : ''}
-        </span>
-      </button>
-    </th>
+    <VirtualTable
+      rows={rows}
+      rowKey={(note) => note.path}
+      headers={headers}
+      sort={sort}
+      onSort={sortBy}
+      renderRow={(note, { index, height }) => (
+        <Row
+          note={note}
+          index={index}
+          height={height}
+          columns={columns}
+          headerId={headerId}
+          readOnly={readOnly}
+          onOpen={onOpen}
+          onEdit={onEdit}
+        />
+      )}
+    />
   )
 }
 
@@ -160,7 +80,6 @@ function Row({ note, index, height, columns, headerId, readOnly, onOpen, onEdit 
           <Cell
             note={note}
             column={column}
-            // Header ids go by column number: keys may hold spaces.
             labelledBy={`${headerId}-${at} ${titleId}`}
             readOnly={readOnly}
             onEdit={onEdit}
@@ -278,5 +197,3 @@ function TextCell({ value, label, onCommit }) {
     />
   )
 }
-
-const cellBox = 'max-w-80 overflow-hidden px-1 align-middle whitespace-nowrap'

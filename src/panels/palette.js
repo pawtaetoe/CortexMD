@@ -1,4 +1,5 @@
 import { ancestorPages } from '../pages/noteTree.js'
+import { isModShortcut } from '../ui/keys.js'
 import { SIDE_LABELS, plainPath, sideOf } from '../vault/sides.js'
 import { searchDetail } from './search.js'
 
@@ -10,14 +11,8 @@ export const IS_APPLE =
 export const PALETTE_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K'
 
 // ⌘K on Apple platforms, Ctrl+K elsewhere, so macOS keeps Ctrl+K for its text editing.
-// Non-Latin layouts fall back to the physical K key; held keys do not repeat it.
 export function isPaletteShortcut(event, apple = IS_APPLE) {
-  const modifier = apple
-    ? Boolean(event.metaKey) && !event.ctrlKey
-    : Boolean(event.ctrlKey) && !event.metaKey
-  const latin = /^[a-z]$/i.test(event.key)
-  const isK = latin ? event.key.toLowerCase() === 'k' : event.code === 'KeyK'
-  return modifier && isK && !event.altKey && !event.shiftKey && !event.repeat
+  return isModShortcut(event, 'k', { apple })
 }
 
 // Starts an untitled page at the top of the vault.

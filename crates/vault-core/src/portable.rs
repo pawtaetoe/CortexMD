@@ -171,7 +171,7 @@ fn rename_in(
                 .and_then(|_| room(NOTE_EXTENSION.len() + 1))
         });
         let Some(room) = room else {
-            let folder = joined(slug, &old);
+            let folder = joined(slug, &escaped(&stem));
             below.sort();
             pass.too_long
                 .extend(pair.note.as_ref().map(|_| shown.clone()));

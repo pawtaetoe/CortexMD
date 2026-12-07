@@ -2394,6 +2394,31 @@ mod tests {
         );
     }
 
+    // Linux names are bytes, so a folder name that isn't UTF-8 can be made there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pages_left_out_under_a_folder_that_isnt_utf8_are_listed_by_its_escaped_name() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // 232 characters leave no room for a folder holding `page-one.md`.
+        let deep = format!("{}/{}/{}", "x".repeat(100), "y".repeat(100), "w".repeat(30));
+        let folder = root.join(&deep).join(OsStr::from_bytes(b"caf\xe9"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("page-one.md"), "One\n").unwrap();
+        let mut vault = open(root);
+
+        let skipped = vault.rename_non_portable(&human()).unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, format!("{deep}/caf\\xE9"));
+        assert_eq!(
+            vault.take_renamed().too_long,
+            vec![format!("{deep}/caf\\xE9/page-one.md")],
+        );
+    }
+
     #[test]
     fn pages_named_alike_but_for_case_keep_the_first_name() {
         let dir = tempfile::tempdir().unwrap();

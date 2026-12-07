@@ -3,5 +3,7 @@ target/
 node_modules/
 .claude/
 yarn.lock
+# The Android project is generated; each build writes its own files there.
+src-tauri/gen/
 # Codec fixtures must stay byte-exact; docs keep their own layout.
 *.md

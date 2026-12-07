@@ -118,6 +118,38 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: xvfb-run -a yarn e2e
 
+  # A debug APK for 64-bit ARM phones (docs/05 §1), kept as a download on the run; signed
+  # release builds come with signing (Phase 6).
+  android:
+    name: Android build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+      # The runner's preinstalled Android SDK, with its newest NDK.
+      - name: Use the preinstalled Android NDK
+        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - run: yarn install --frozen-lockfile
+      # Builds the frontend first (tauri.android.conf.json: no sidecar on Android).
+      - run: yarn tauri android build --debug --apk --target aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cortexmd-android-debug
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
   # A draft release for this push to main, filled by the builds below, then published.
   release-draft:
     name: Release (draft)

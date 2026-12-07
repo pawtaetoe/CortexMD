@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 use vault_core::{
-    ErrorCode, FolderKind, Renamed, Vault, VaultError, folder_name, inspect_folder, is_vault,
+    ErrorCode, FolderKind, Renames, Vault, VaultError, folder_name, inspect_folder, is_vault,
     on_network_drive, remove_vault_data,
 };
 
@@ -21,7 +21,8 @@ use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, va
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen
 // folder that couldn't open at launch, if any, whether it is in a newer format, so
 // read-only (docs/05 §3), whether it is on a network drive, which isn't supported
-// (docs/03 §5), and the pages renamed on opening it, told once (docs/03 §2).
+// (docs/03 §5), and the pages renamed or found too long on opening it, told once
+// (docs/03 §2).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
@@ -30,7 +31,8 @@ pub struct VaultInfo {
     unavailable: Option<UnavailableInfo>,
     read_only: bool,
     network: bool,
-    renamed: Vec<Renamed>,
+    #[serde(flatten)]
+    renames: Renames,
 }
 
 // A folder that couldn't open: `reason` says why and what to do; `missing` if it isn't there,
@@ -107,14 +109,14 @@ fn unavailable_info(unavailable: &Unavailable) -> UnavailableInfo {
     }
 }
 
-fn info(state: &AppState, (root, read_only): &OpenVault, renamed: Vec<Renamed>) -> VaultInfo {
+fn info(state: &AppState, (root, read_only): &OpenVault, renames: Renames) -> VaultInfo {
     VaultInfo {
         root: shown(root),
         name: folder_name(root),
         unavailable: lock(&state.unavailable).as_ref().map(unavailable_info),
         read_only: *read_only,
         network: on_network_drive(root),
-        renamed,
+        renames,
     }
 }
 
@@ -221,8 +223,8 @@ pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState>
             })
         })
         .await?;
-    if let Some((open, renamed)) = open {
-        return Ok(VaultState::Open(info(&state, &open, renamed)));
+    if let Some((open, renames)) = open {
+        return Ok(VaultState::Open(info(&state, &open, renames)));
     }
     let unavailable = lock(&state.unavailable).clone();
     Ok(VaultState::Failed(unavailable_info(
@@ -483,10 +485,10 @@ async fn switch_to(
     .await?;
     let Some(mut vault) = opened else {
         let open = open_vault(state).await?.ok_or(VaultGone)?;
-        return Ok(info(state, &open, Vec::new()));
+        return Ok(info(state, &open, Renames::default()));
     };
     let open = (vault.root().to_path_buf(), vault.is_read_only());
-    let renamed = vault.take_renamed();
+    let renames = vault.take_renamed();
     // Dropping only signals the watcher's thread; `rescan` skips a vault no longer open.
     drop(lock(&state.watcher).take());
     let old = state
@@ -499,7 +501,7 @@ async fn switch_to(
     // Closing joins the old vault's attachment worker, which may be mid-extraction; that
     // waits on a blocking thread, not on the vault thread or the switch.
     tauri::async_runtime::spawn_blocking(move || drop(old));
-    Ok(info(state, &open, renamed))
+    Ok(info(state, &open, renames))
 }
 
 // Remembers `root` for the next launch, and first in the list of opened vaults; the default

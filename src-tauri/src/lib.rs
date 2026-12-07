@@ -327,7 +327,7 @@ mod tests {
         let cache = dir.path().join("cache");
 
         let (vault, _) = open_at_launch(Some(chosen.clone()), &dir.path().join("x"), &cache);
-        let renamed = vault.unwrap().take_renamed();
+        let renamed = vault.unwrap().take_renamed().renamed;
         assert_eq!(renamed.len(), 1);
         assert_eq!(renamed[0].to, "Plan- Q3.md");
         assert!(chosen.join("Plan- Q3.md").is_file());

@@ -23,7 +23,7 @@ use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::AgentOp;
-use crate::portable::{self, Renamed, SlugRename};
+use crate::portable::{self, Renames, SlugRename};
 use crate::schema::check_frontmatter;
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
 use crate::text_extractor::TextExtractor;
@@ -31,7 +31,7 @@ use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_f
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
-const MAX_SLUG_SUFFIX: usize = 100;
+pub(crate) const MAX_SLUG_SUFFIX: usize = 100;
 // Path-hash chars appended to shortened conflict-copy names.
 const CONFLICT_TAG_LEN: usize = 8;
 // Between a conflict copy's note name and device id.
@@ -120,8 +120,8 @@ pub struct Vault {
     attachments: AttachmentIndexer,
     // Whether the opening scan saw a page `rename_non_portable` would rename.
     non_portable: bool,
-    // What `rename_non_portable` renamed, until `take_renamed` hands it over.
-    renamed: Vec<Renamed>,
+    // What `rename_non_portable` renamed or found too long, until `take_renamed` hands it over.
+    renamed: Renames,
 }
 
 impl Vault {
@@ -160,7 +160,7 @@ impl Vault {
             indexer,
             attachments,
             non_portable: scanned.non_portable,
-            renamed: Vec::new(),
+            renamed: Renames::default(),
         })
     }
 
@@ -169,7 +169,7 @@ impl Vault {
     // (docs/03 §2). Run once after opening, and only if the opening scan saw such a page;
     // a read-only vault is left as it is. Returns what was left undone, and why: a page
     // that kept its name or a note whose links weren't updated. `take_renamed` gives what
-    // was renamed.
+    // was renamed, and the pages too deep to rename.
     pub fn rename_non_portable(&mut self, actor: &Actor) -> Result<Vec<(String, VaultError)>> {
         if self.is_read_only() || !std::mem::take(&mut self.non_portable) {
             return Ok(Vec::new());
@@ -188,10 +188,12 @@ impl Vault {
         writer.locked(|locked| {
             let rename = &mut |moves: &[(String, String)]| locked.rename(moves, actor);
             let mut pass = portable::rename_non_portable(root, rename);
+            renamed.too_long.extend(pass.too_long);
             if pass.slugs.is_empty() {
                 return Ok(pass.skipped);
             }
             // Recorded first, so a failure below still shows the renames, links not updated.
+            let renamed = &mut renamed.renamed;
             let first = renamed.len();
             renamed.extend(pass.renamed);
             let mut links = LinkPass {
@@ -211,8 +213,8 @@ impl Vault {
         })
     }
 
-    // Pages renamed since the last call, once each, for the window to list.
-    pub fn take_renamed(&mut self) -> Vec<Renamed> {
+    // Pages renamed or found too long since the last call, once each, for the window to list.
+    pub fn take_renamed(&mut self) -> Renames {
         std::mem::take(&mut self.renamed)
     }
 
@@ -1703,10 +1705,7 @@ fn titled_paths<'a>(folder: &'a str, title: &str) -> impl Iterator<Item = Result
 }
 
 // `<folder>/<base>.md`, then with `-2`, `-3`, … appended to `base`.
-pub(crate) fn numbered_paths(
-    folder: &str,
-    base: String,
-) -> impl Iterator<Item = Result<VaultPath>> + '_ {
+fn numbered_paths(folder: &str, base: String) -> impl Iterator<Item = Result<VaultPath>> + '_ {
     (1..=MAX_SLUG_SUFFIX).map(move |attempt| {
         let name = match attempt {
             1 => base.clone(),
@@ -1875,6 +1874,7 @@ mod tests {
     use super::*;
     use crate::attachment_text::tests::pdf_with_pages;
     use crate::diff::DiffKind;
+    use crate::portable::Renamed;
 
     fn open(root: &Path) -> Vault {
         Vault::open_with(root, TextExtractor::InProcess, &index_cache(root)).unwrap()
@@ -2064,7 +2064,7 @@ mod tests {
         );
         assert_eq!(text(&vault, "Plan- Q3-2/Tasks-.md"), "Tasks\n");
         assert_eq!(
-            vault.take_renamed(),
+            vault.take_renamed().renamed,
             vec![
                 renamed("Archive|old", "Archive-old"),
                 renamed("CON.md", "CON_.md"),
@@ -2072,7 +2072,7 @@ mod tests {
                 renamed("Plan- Q3-2/Tasks?.md", "Plan- Q3-2/Tasks-.md"),
             ],
         );
-        assert!(vault.take_renamed().is_empty());
+        assert_eq!(vault.take_renamed(), Renames::default());
         let listed: Vec<String> = vault.notes().unwrap().into_iter().map(|n| n.path).collect();
         assert!(listed.contains(&"Plan- Q3-2/Tasks-.md".to_owned()));
         // The link rewrite is a version like any other, so it can be undone.
@@ -2091,7 +2091,7 @@ mod tests {
         let before = pages();
         let mut vault = open(root);
         assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
-        assert!(vault.take_renamed().is_empty());
+        assert_eq!(vault.take_renamed(), Renames::default());
         assert_eq!(pages(), before);
     }
 
@@ -2116,6 +2116,114 @@ mod tests {
         assert_eq!(files(root).len(), 5);
         let taken = format!("{}.md", "a".repeat(113));
         assert_eq!(fs::read_to_string(root.join(taken)).unwrap(), "Taken\n");
+    }
+
+    #[test]
+    fn a_page_past_240_characters_is_cut_unless_its_folders_leave_no_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // 201 characters of folders leave 33 for the name beside `/d.md`, 31 beside `-2`.
+        let folders = format!("{}/{}", "a".repeat(100), "b".repeat(100));
+        let long = "c".repeat(60);
+        outside(root, &format!("{folders}/{long}.md"), "Long\n");
+        outside(root, &format!("{folders}/{long}/d.md"), "Child\n");
+        outside(root, &format!("{folders}/{}.md", "c".repeat(33)), "Taken\n");
+        outside(root, "links.md", &format!("[[{folders}/{long}/d]]\n"));
+        // 237 characters of folders leave no room for one with `.md`.
+        let deep = format!(
+            "{}/{}/{}/zzz.md",
+            "x".repeat(100),
+            "y".repeat(100),
+            "w".repeat(35)
+        );
+        outside(root, &deep, "Deep\n");
+        let mut vault = open(root);
+
+        let skipped = vault.rename_non_portable(&human()).unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, deep);
+        assert!(matches!(&skipped[0].1, VaultError::PathInvalid { .. }));
+        let new = format!("{folders}/{}-2", "c".repeat(31));
+        assert_eq!(text(&vault, &format!("{new}.md")), "Long\n");
+        // Exactly 240 characters.
+        assert_eq!(text(&vault, &format!("{new}/d.md")), "Child\n");
+        assert_eq!(text(&vault, "links.md"), format!("[[{new}/d]]\n"));
+        let taken = format!("{folders}/{}.md", "c".repeat(33));
+        assert_eq!(text(&vault, &taken), "Taken\n");
+        assert_eq!(fs::read_to_string(root.join(&deep)).unwrap(), "Deep\n");
+        assert_eq!(
+            vault.take_renamed(),
+            Renames {
+                renamed: vec![renamed(
+                    &format!("{folders}/{long}.md"),
+                    &format!("{new}.md")
+                )],
+                too_long: vec![deep.clone()],
+            },
+        );
+
+        // Still left out, and said again, at the next open.
+        drop(vault);
+        let mut vault = open(root);
+        assert_eq!(vault.rename_non_portable(&human()).unwrap().len(), 1);
+        assert_eq!(vault.take_renamed().too_long, vec![deep]);
+    }
+
+    #[test]
+    fn a_deep_page_is_cut_only_as_far_as_its_name_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // 232 characters of folders leave 4 for a name with `.md`.
+        let folders = format!("{}/{}/{}", "a".repeat(100), "b".repeat(100), "c".repeat(30));
+        outside(root, &format!("{folders}/x?.md"), "Fixed\n");
+        let clash = case_sensitive(root);
+        if clash {
+            outside(root, &format!("{folders}/A.md"), "Upper\n");
+            outside(root, &format!("{folders}/a.md"), "Lower\n");
+        }
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        // 238 characters.
+        assert_eq!(text(&vault, &format!("{folders}/x-.md")), "Fixed\n");
+        if clash {
+            // 239 characters.
+            assert_eq!(text(&vault, &format!("{folders}/A.md")), "Upper\n");
+            assert_eq!(text(&vault, &format!("{folders}/a-2.md")), "Lower\n");
+        }
+        assert!(vault.take_renamed().too_long.is_empty());
+    }
+
+    #[test]
+    fn a_folder_is_cut_to_leave_room_for_its_pages_or_its_pages_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // 201 characters of folders leave 29 for a folder name beside `/Notes.md`.
+        let folders = format!("{}/{}", "a".repeat(100), "b".repeat(100));
+        let long = "e".repeat(60);
+        outside(root, &format!("{folders}/{long}/Notes.md"), "Notes\n");
+        // 232 characters leave no room for a folder holding `page-one.md`.
+        let deep = format!("{}/{}/{}", "x".repeat(100), "y".repeat(100), "w".repeat(30));
+        outside(root, &format!("{deep}/Archive/page-one.md"), "One\n");
+        outside(root, &format!("{deep}/Archive/sub/two.md"), "Two\n");
+        let mut vault = open(root);
+
+        let skipped = vault.rename_non_portable(&human()).unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, format!("{deep}/Archive"));
+        // Exactly 240 characters.
+        let new = format!("{folders}/{}", "e".repeat(29));
+        assert_eq!(text(&vault, &format!("{new}/Notes.md")), "Notes\n");
+        assert_eq!(
+            vault.take_renamed(),
+            Renames {
+                renamed: vec![renamed(&format!("{folders}/{long}"), &new)],
+                too_long: vec![
+                    format!("{deep}/Archive/page-one.md"),
+                    format!("{deep}/Archive/sub/two.md"),
+                ],
+            },
+        );
     }
 
     #[test]
@@ -2146,7 +2254,7 @@ mod tests {
             "[[Idea]], [[idea-2]], [[idea-2/child]], [[Notes]] and [[notes-2/x]]\n",
         );
         assert_eq!(
-            vault.take_renamed(),
+            vault.take_renamed().renamed,
             vec![renamed("idea.md", "idea-2.md"), renamed("notes", "notes-2"),],
         );
     }
@@ -2221,7 +2329,7 @@ mod tests {
         let mut held_back = renamed("a:b.md", "a-b.md");
         held_back.links_updated = false;
         assert_eq!(
-            vault.take_renamed(),
+            vault.take_renamed().renamed,
             vec![held_back, renamed("c:d.md", "c-d.md")],
         );
         drop(vault);
@@ -2256,7 +2364,10 @@ mod tests {
             matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
         );
         assert_eq!(fs::read_to_string(locked.join("a:b.md")).unwrap(), "Kept\n");
-        assert_eq!(vault.take_renamed(), vec![renamed("c:d.md", "c-d.md")]);
+        assert_eq!(
+            vault.take_renamed().renamed,
+            vec![renamed("c:d.md", "c-d.md")]
+        );
     }
 
     #[test]
@@ -2331,7 +2442,7 @@ mod tests {
                 .map(drop)
         ));
         assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
-        assert!(vault.take_renamed().is_empty());
+        assert_eq!(vault.take_renamed(), Renames::default());
         assert_eq!(snapshot(dir.path()), before);
 
         // Another app's edit still shows in search, and is not kept in history.

@@ -269,7 +269,10 @@ describe('App, a conflict copy found later', () => {
 describe('App, pages renamed on opening the vault', () => {
   const render = (vault, initial = { items: BEFORE, last: null }) =>
     act(async () => root.render(<App vault={vault} initial={initial} />))
-  const notice = () => container.querySelector('section[aria-label="Renamed pages"]') ?? undefined
+  const labels = ['Renamed pages', 'Pages left out', 'Renamed and left-out pages']
+  const notice = () =>
+    container.querySelector(labels.map((label) => `section[aria-label="${label}"]`).join()) ??
+    undefined
   const news = () => container.querySelector('p[role="status"]').textContent
   const page = (from, to) => ({ from, to, linksUpdated: true })
 
@@ -297,8 +300,32 @@ describe('App, pages renamed on opening the vault', () => {
 
   it('says one page was renamed, and nothing when none were', async () => {
     await render({ root: VAULT, name: 'Notes', renamed: [page('a:b.md', 'a-b.md')] })
+    expect(notice().getAttribute('aria-label')).toBe('Renamed pages')
     expect(notice().textContent).toContain('A page was renamed')
     await render({ root: VAULT, name: 'Notes', renamed: [] })
+    expect(notice()).toBeUndefined()
+  })
+
+  it('lists pages left out as too deep to rename, alone or after the renames', async () => {
+    await render({ root: VAULT, name: 'Notes', renamed: [], tooLong: ['a/b/deep.md'] })
+    expect(notice().getAttribute('aria-label')).toBe('Pages left out')
+    expect(notice().textContent).toContain(
+      'A page is left out because the folders above it have names too long',
+    )
+    expect(notice().textContent).not.toContain('renamed because')
+    expect(news()).toContain('A page is left out')
+    expect([...notice().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'a/b/deep',
+    ])
+    const tooLong = Array.from({ length: 6 }, (_, i) => `a/${i}.md`)
+    await render({ root: VAULT, name: 'Notes', renamed: [page('a:b.md', 'a-b.md')], tooLong })
+    expect(notice().getAttribute('aria-label')).toBe('Renamed and left-out pages')
+    expect(notice().textContent).toContain('A page was renamed')
+    expect(notice().textContent).toContain('6 pages are left out')
+    expect(notice().textContent).toContain('bring them in.')
+    const items = [...notice().querySelectorAll('li')].map((item) => item.textContent)
+    expect(items).toEqual(['a:b →is now a-b', 'a/0', 'a/1', 'a/2', 'a/3', 'a/4', 'and 1 more'])
+    act(() => notice().querySelector('button').click())
     expect(notice()).toBeUndefined()
   })
 

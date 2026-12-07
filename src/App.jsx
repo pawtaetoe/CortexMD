@@ -660,8 +660,9 @@ export function App({ vault, initial, onSwitched }) {
   }, [initial])
   // The chosen vault couldn't open at launch: `{ message }` once Try again failed too.
   const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
-  // Pages renamed on opening the vault, listed until dismissed.
+  // Pages renamed or left out on opening the vault, listed until dismissed.
   const [renamed, setRenamed] = useState(vault?.renamed ?? [])
+  const [tooLong, setTooLong] = useState(vault?.tooLong ?? [])
   // The vault is on a network drive, until dismissed for it on this device.
   const [networkNotice, setNetworkNotice] = useState(() => showsNetworkNotice(vault))
   const [noticeFor, setNoticeFor] = useState(vault)
@@ -669,13 +670,14 @@ export function App({ vault, initial, onSwitched }) {
     setNoticeFor(vault)
     setNotice(vault?.unavailable ? {} : null)
     setRenamed(vault?.renamed ?? [])
+    setTooLong(vault?.tooLong ?? [])
     setNetworkNotice(showsNetworkNotice(vault))
   }
   // Read out through the status region already in place, so screen readers hear it.
   useEffect(() => {
     const said = [
       showsNetworkNotice(vault) && networkSummary(vault.name),
-      vault?.renamed?.length && renamedSummary(vault.renamed),
+      renamedSummary(vault?.renamed ?? [], vault?.tooLong),
     ].filter(Boolean)
     if (said.length) setNews(said.join(' '))
   }, [vault])
@@ -841,12 +843,14 @@ export function App({ vault, initial, onSwitched }) {
                 </button>
               </section>
             )}
-            {renamed.length > 0 && (
+            {(renamed.length > 0 || tooLong.length > 0) && (
               <RenamedNotice
                 renamed={renamed}
+                tooLong={tooLong}
                 onDismiss={() => {
                   focusPastNotice()
                   setRenamed([])
+                  setTooLong([])
                 }}
               />
             )}

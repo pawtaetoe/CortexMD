@@ -324,22 +324,39 @@ fn move_file(
     to: &Path,
     flags: windows_sys::Win32::Storage::FileSystem::MOVE_FILE_FLAGS,
 ) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
-    let wide = |path: &Path| {
-        path.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect::<Vec<u16>>()
-    };
-    let (from, to) = (wide(from), wide(to));
+    let (from, to) = (wide_verbatim(from)?, wide_verbatim(to)?);
     // SAFETY: Both buffers are NUL-terminated UTF-16 that outlive the call.
     let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags | MOVEFILE_WRITE_THROUGH) };
     if moved == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+// `path` as NUL-terminated UTF-16 in `\\?\` form, so MoveFileExW takes it past MAX_PATH as
+// std's own calls do. A verbatim path (a canonicalized vault root) stays as it is.
+#[cfg(windows)]
+fn wide_verbatim(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+
+    let path = std::path::absolute(path)?;
+    let (head, skip) = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => (r"\\?\", 0),
+            // `\\server\share` keeps one of its two leading backslashes.
+            Prefix::UNC(..) => (r"\\?\UNC", 1),
+            _ => ("", 0),
+        },
+        _ => ("", 0),
+    };
+    Ok(head
+        .encode_utf16()
+        .chain(path.as_os_str().encode_wide().skip(skip))
+        .chain(std::iter::once(0))
+        .collect())
 }
 
 #[cfg(windows)]
@@ -554,6 +571,35 @@ mod tests {
         let temp = stage(dir.path(), b"new").unwrap();
         let error = publish(&temp, &target).unwrap_err();
         assert!(!error.get_ref().is_some_and(|inner| inner.is::<InUse>()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paths_for_moves_are_verbatim() {
+        let wide = |path: &str| String::from_utf16(&wide_verbatim(Path::new(path)).unwrap());
+        for (path, expected) in [
+            (r"C:\a\b.md", "\\\\?\\C:\\a\\b.md\0"),
+            (r"C:\a/b.md", "\\\\?\\C:\\a\\b.md\0"),
+            (r"\\nas\share\b.md", "\\\\?\\UNC\\nas\\share\\b.md\0"),
+            (r"\\?\C:\a\b.md", "\\\\?\\C:\\a\\b.md\0"),
+        ] {
+            assert_eq!(wide(path).unwrap(), expected, "for {path}");
+        }
+    }
+
+    // Past MAX_PATH, as a vault's deep pages can be.
+    #[cfg(windows)]
+    #[test]
+    fn renames_past_260_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("a".repeat(120)).join("b".repeat(120));
+        fs::create_dir_all(&deep).unwrap();
+        let (from, to) = (deep.join("old.md"), deep.join("new.md"));
+        fs::write(&from, "text").unwrap();
+        assert!(to.as_os_str().len() > 260);
+        rename_new(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"text");
+        assert!(!from.exists());
     }
 
     #[test]

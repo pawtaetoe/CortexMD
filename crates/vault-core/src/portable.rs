@@ -10,8 +10,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::{Result, VaultError};
-use crate::path::{VaultPath, fold, is_portable_segment, portable_stem};
-use crate::vault::numbered_paths;
+use crate::path::{MAX_PATH_CHARS, VaultPath, fold, is_portable_segment, portable_stem};
+use crate::vault::MAX_SLUG_SUFFIX;
 
 const NOTE_EXTENSION: &str = "md";
 
@@ -24,6 +24,15 @@ pub struct Renamed {
     pub from: String,
     pub to: String,
     pub links_updated: bool,
+}
+
+// What startup renames tell the window: the pages `renamed`, and those left as they were
+// as the folders above leave no room for a name (`too_long`, paths from the root).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renames {
+    pub renamed: Vec<Renamed>,
+    pub too_long: Vec<String>,
 }
 
 // A rename as slugs. `exact` when the old name differs from a kept sibling's only in case:
@@ -39,11 +48,14 @@ pub(crate) struct SlugRename {
 // - `renamed`, `slugs`: each rename, alike indexed, in the order made, so later ones see
 //   earlier.
 // - `skipped`: what kept its name, by path, and why.
+// - `too_long`: pages left out as the folders above leave no room to rename them or the
+//   folder holding them.
 #[derive(Debug, Default)]
 pub(crate) struct Pass {
     pub renamed: Vec<Renamed>,
     pub slugs: Vec<SlugRename>,
     pub skipped: Vec<(String, VaultError)>,
+    pub too_long: Vec<String>,
 }
 
 // A page and its same-named sub-page folder; either may be missing.
@@ -102,19 +114,36 @@ fn rename_in(
     let mut folders = Vec::new();
     let mut unfit = Vec::new();
     for (stem, pair) in pairs {
-        match stem.to_str() {
-            Some(stem) if fits(slug, stem, pair.folder.is_some()) && kept.insert(fold(stem)) => {
-                if pair.folder.is_some() {
-                    folders.push(stem.to_owned());
-                }
+        if let Some(name) = stem.to_str()
+            && fits(slug, name, pair.folder.is_some())
+            && kept.insert(fold(name))
+        {
+            if pair.folder.is_some() {
+                folders.push(name.to_owned());
             }
-            // A folder holding no page is no part of the vault, so it is left alone.
-            _ if pair.note.is_some() || holds_notes(&dir.join(&stem)) => unfit.push((stem, pair)),
-            _ => {}
+            continue;
+        }
+        let below = match pair.folder {
+            Some(_) => notes_below(&dir.join(&stem)),
+            None => Vec::new(),
+        };
+        // A folder holding no page is no part of the vault, so it is left alone.
+        if pair.note.is_some() || !below.is_empty() {
+            unfit.push((stem, pair, below));
         }
     }
 
-    for (stem, pair) in unfit {
+    // Characters left for the name with `.md` or a slash after it.
+    let taken = match slug {
+        "" => 0,
+        slug => slug.chars().count() + 1,
+    };
+    let room = |after: usize| {
+        MAX_PATH_CHARS
+            .checked_sub(taken + after)
+            .filter(|&room| room > 0)
+    };
+    for (stem, pair, mut below) in unfit {
         let old = stem.to_string_lossy();
         let shown = joined(slug, &pair.note.as_ref().unwrap_or(&stem).to_string_lossy());
         let own: HashSet<String> = [&pair.note, &pair.folder]
@@ -128,17 +157,46 @@ fn rename_in(
             };
             !taken(fold(candidate)) && !taken(fold(&format!("{candidate}.{NOTE_EXTENSION}")))
         };
-        let new = numbered_paths(slug, portable_stem(&old))
-            .filter_map(|path| path.ok())
-            .map(|path| note_stem_of(&path))
-            .find(|candidate| {
-                (pair.folder.is_none() || is_portable_segment(candidate)) && free(candidate)
-            });
-        let Some(new) = new else {
-            let reason = "every portable name for it is taken or makes the path too long";
+        let skip = |pass: &mut Pass, shown: String, reason: &'static str| {
             let path = shown.clone();
             pass.skipped
                 .push((shown, VaultError::PathInvalid { path, reason }));
+        };
+        // Room for the longest page below as it is, else for the page alone, whose sub-pages
+        // are then cut or left out in turn.
+        let longest = below.iter().map(|path| path.chars().count() + 1).max();
+        let room = longest.and_then(room).or_else(|| {
+            pair.note
+                .as_ref()
+                .and_then(|_| room(NOTE_EXTENSION.len() + 1))
+        });
+        let Some(room) = room else {
+            let folder = joined(slug, &old);
+            below.sort();
+            pass.too_long
+                .extend(pair.note.as_ref().map(|_| shown.clone()));
+            pass.too_long
+                .extend(below.iter().map(|path| format!("{folder}/{path}")));
+            skip(
+                pass,
+                shown,
+                "the folders above it leave no room for its name",
+            );
+            continue;
+        };
+        // Each number gets the name cut to leave room for it.
+        let new = (1..=MAX_SLUG_SUFFIX)
+            .map(|n| match n {
+                1 => String::new(),
+                n => format!("-{n}"),
+            })
+            .filter_map(|suffix| {
+                let chars = room.checked_sub(suffix.len()).filter(|&chars| chars > 0)?;
+                Some(portable_stem(&old, chars) + &suffix)
+            })
+            .find(|candidate| fits(slug, candidate, pair.folder.is_some()) && free(candidate));
+        let Some(new) = new else {
+            skip(pass, shown, "every portable name for it is taken");
             continue;
         };
         if let Err(error) = pair_renames(slug, &pair, &new).and_then(|moves| rename(&moves)) {
@@ -195,20 +253,27 @@ fn fits(slug: &str, stem: &str, folder: bool) -> bool {
     parsed && (!folder || is_portable_segment(stem))
 }
 
-// Whether a page sits in `dir` or below it, outside hidden folders.
-fn holds_notes(dir: &Path) -> bool {
+// Paths from `dir` of the pages in it or below it, outside hidden folders.
+fn notes_below(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
-        return false;
+        return Vec::new();
     };
-    entries.flatten().any(|entry| {
-        let name = entry.file_name();
-        match entry.file_type() {
-            Ok(kind) if is_hidden(&name) || kind.is_symlink() => false,
-            Ok(kind) if kind.is_dir() => holds_notes(&entry.path()),
-            Ok(_) => note_stem(&name).is_some(),
-            Err(_) => false,
-        }
-    })
+    entries
+        .flatten()
+        .flat_map(|entry| {
+            let name = entry.file_name();
+            let shown = name.to_string_lossy().into_owned();
+            match entry.file_type() {
+                Ok(kind) if is_hidden(&name) || kind.is_symlink() => Vec::new(),
+                Ok(kind) if kind.is_dir() => notes_below(&entry.path())
+                    .into_iter()
+                    .map(|path| format!("{shown}/{path}"))
+                    .collect(),
+                Ok(_) if note_stem(&name).is_some() => vec![shown],
+                _ => Vec::new(),
+            }
+        })
+        .collect()
 }
 
 fn is_hidden(name: &OsStr) -> bool {
@@ -221,11 +286,6 @@ fn note_stem(name: &OsStr) -> Option<&OsStr> {
     (path.extension() == Some(OsStr::new(NOTE_EXTENSION)))
         .then(|| path.file_stem())
         .flatten()
-}
-
-fn note_stem_of(path: &VaultPath) -> String {
-    let name = path.segments().last().unwrap_or_default();
-    name.strip_suffix(".md").unwrap_or(name).to_owned()
 }
 
 fn joined(slug: &str, name: &str) -> String {

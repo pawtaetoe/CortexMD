@@ -46,7 +46,21 @@ const DATA = {
       done: false,
     },
   ],
+  overdue: [],
 }
+const task = (path, title, line, text, date) => ({
+  path,
+  title,
+  rev: 'r1',
+  line,
+  text,
+  date,
+  done: false,
+})
+const OVERDUE = [
+  task('my bills.md', 'Bills', 2, 'Pay tax', '2026-11-30'),
+  task('todo.md', 'Todo', 5, 'Call back', '2026-12-06'),
+]
 let root, container, onOpen, onChanged, onNews
 
 async function render(props = {}) {
@@ -112,7 +126,7 @@ afterEach(() => {
 describe('CalendarView month', () => {
   it('shows six weeks from the locale’s first day, today marked, items on their days', async () => {
     await render()
-    expect(calendarRange).toHaveBeenCalledWith('2026-11-30', '2027-01-10')
+    expect(calendarRange).toHaveBeenCalledWith('2026-11-30', '2027-01-10', TODAY)
     expect(title()).toBe('December 2026')
     expect(container.querySelector('[role="columnheader"]').getAttribute('aria-label')).toBe(
       'Monday',
@@ -137,7 +151,7 @@ describe('CalendarView month', () => {
 
   it('starts the week on Sunday where the locale does', async () => {
     await render({ locale: 'en-US' })
-    expect(calendarRange).toHaveBeenCalledWith('2026-11-29', '2027-01-09')
+    expect(calendarRange).toHaveBeenCalledWith('2026-11-29', '2027-01-09', TODAY)
     expect(container.querySelector('[role="columnheader"]').getAttribute('aria-label')).toBe(
       'Sunday',
     )
@@ -165,7 +179,7 @@ describe('CalendarView month', () => {
     click(button('Next month'))
     await settle()
     expect(title()).toBe('January 2027')
-    expect(calendarRange).toHaveBeenLastCalledWith('2026-12-28', '2027-02-07')
+    expect(calendarRange).toHaveBeenLastCalledWith('2026-12-28', '2027-02-07', TODAY)
     click(button('Today'))
     expect(title()).toBe('December 2026')
   })
@@ -310,7 +324,7 @@ describe('CalendarView week and agenda', () => {
     await render()
     click(button('Week'))
     await settle()
-    expect(calendarRange).toHaveBeenLastCalledWith('2026-12-07', '2026-12-13')
+    expect(calendarRange).toHaveBeenLastCalledWith('2026-12-07', '2026-12-13', TODAY)
     expect(cell('2026-12-08Tall').textContent).not.toContain('Standup')
     expect(chip('standup.md').closest('[style]').style.top).toBe(`${(540 / 1440) * 100}%`)
     expect(cell('2026-12-10Tall').textContent).toContain('Review')
@@ -373,7 +387,7 @@ describe('CalendarView week and agenda', () => {
     await render()
     click(container.querySelector('[role="radio"][aria-label="Agenda"]'))
     await settle()
-    expect(calendarRange).toHaveBeenLastCalledWith(TODAY, '2027-01-05')
+    expect(calendarRange).toHaveBeenLastCalledWith(TODAY, '2027-01-05', TODAY)
     const headings = [...container.querySelectorAll('h3')].map((heading) => heading.textContent)
     expect(headings[0]).toBe('Tuesday 8 December')
     const box = container.querySelector('input[type="checkbox"]')
@@ -409,11 +423,114 @@ describe('CalendarView week and agenda', () => {
   })
 
   it('says how to add something when nothing is planned', async () => {
-    calendarRange.mockResolvedValue({ events: [], tasks: [] })
+    calendarRange.mockResolvedValue({ events: [], tasks: [], overdue: [] })
     await render()
     click(container.querySelector('[role="radio"][aria-label="Agenda"]'))
     await settle()
     expect(container.textContent).toContain('Nothing planned for these 30 days')
     expect(container.textContent).toContain('- [ ] Pay rent 📅 2026-12-07')
+    expect(button('0 overdue')).toBeUndefined()
+  })
+})
+
+describe('CalendarView overdue tasks', () => {
+  const overdueSection = () => container.querySelector('#agenda-overdue')?.closest('section')
+  const overdueBox = (text) =>
+    [...overdueSection().querySelectorAll('li')]
+      .find((row) => row.querySelector('label').textContent === text)
+      .querySelector('input')
+
+  beforeEach(() => calendarRange.mockResolvedValue({ ...DATA, overdue: OVERDUE }))
+
+  it('counts them in the header, which opens the Agenda from today led by them', async () => {
+    await render()
+    click(button('Next month'))
+    await settle()
+    click(button('2 overdue'))
+    await settle()
+    expect(title()).toBe('From 7 Dec 2026')
+    expect(calendarRange).toHaveBeenLastCalledWith(TODAY, '2027-01-05', TODAY)
+    const headings = [...container.querySelectorAll('h3')].map((heading) => heading.textContent)
+    expect(headings.slice(0, 2)).toEqual(['Overdue', 'Tuesday 8 December'])
+    const labels = [...overdueSection().querySelectorAll('label')].map((label) => label.textContent)
+    expect(labels).toEqual(['Pay tax', 'Call back'])
+    const due = overdueBox('Pay tax').getAttribute('aria-describedby')
+    expect(document.getElementById(due).textContent).toBe('Due 30 Nov 2026')
+    click(button('Open Bills'))
+    expect(onOpen).toHaveBeenCalledWith({ path: 'my bills.md', title: 'Bills' }, 'body')
+  })
+
+  it('keeps a ticked one in sight, to untick from the rev the tick left', async () => {
+    setTaskDone.mockResolvedValueOnce('r2').mockResolvedValueOnce('r3')
+    await render()
+    click(button('2 overdue'))
+    await settle()
+    // The index after the tick no longer lists it.
+    calendarRange.mockResolvedValue({ ...DATA, overdue: [OVERDUE[1]] })
+    click(overdueBox('Pay tax'))
+    await settle()
+    expect(setTaskDone).toHaveBeenLastCalledWith('my bills.md', 'r1', 2, true)
+    expect(overdueBox('Pay tax').checked).toBe(true)
+    expect(button('1 overdue')).toBeDefined()
+    calendarRange.mockResolvedValue({
+      ...DATA,
+      overdue: [{ ...OVERDUE[0], rev: 'r3' }, OVERDUE[1]],
+    })
+    click(overdueBox('Pay tax'))
+    await settle()
+    expect(setTaskDone).toHaveBeenLastCalledWith('my bills.md', 'r2', 2, false)
+    expect(overdueBox('Pay tax').checked).toBe(false)
+    expect(button('2 overdue')).toBeDefined()
+  })
+
+  it('drops a failed tick for the index’s word', async () => {
+    setTaskDone.mockRejectedValueOnce(new Error('The page changed'))
+    await render()
+    click(button('2 overdue'))
+    await settle()
+    // Edited elsewhere: the task moved down a line, which the tick then failed on.
+    calendarRange.mockResolvedValue({ ...DATA, overdue: [{ ...OVERDUE[0], line: 3 }, OVERDUE[1]] })
+    click(overdueBox('Pay tax'))
+    await settle()
+    const rows = [...overdueSection().querySelectorAll('li')].map(
+      (row) => `${row.querySelector('label').textContent}:${row.querySelector('input').checked}`,
+    )
+    expect(rows).toEqual(['Pay tax:false', 'Call back:false'])
+    expect(container.textContent).toContain('The page changed')
+  })
+
+  it('keeps a tick through a load that started before it', async () => {
+    let tickDone, loadDone
+    setTaskDone.mockReturnValueOnce(new Promise((resolve) => (tickDone = resolve)))
+    await render()
+    click(button('2 overdue'))
+    await settle()
+    calendarRange.mockReturnValueOnce(new Promise((resolve) => (loadDone = resolve)))
+    await render({ version: 2 })
+    click(overdueBox('Pay tax'))
+    // The load read the index before the tick was written.
+    await act(async () => loadDone({ ...DATA, overdue: OVERDUE }))
+    expect(overdueBox('Pay tax').checked).toBe(true)
+    calendarRange.mockResolvedValue({ ...DATA, overdue: [OVERDUE[1]] })
+    await act(async () => tickDone('r2'))
+    await settle()
+    expect(overdueBox('Pay tax').checked).toBe(true)
+    expect(button('1 overdue')).toBeDefined()
+  })
+
+  it('leaves them out of an Agenda that doesn’t start today', async () => {
+    await render()
+    click(container.querySelector('[role="radio"][aria-label="Agenda"]'))
+    click(button('Next 30 days'))
+    await settle()
+    expect(overdueSection()).toBeUndefined()
+    expect(button('2 overdue')).toBeDefined()
+  })
+
+  it('offers no ticks in a read-only vault', async () => {
+    await render({ readOnly: true })
+    click(button('2 overdue'))
+    await settle()
+    expect(overdueBox('Pay tax').disabled).toBe(true)
   })
 })

@@ -262,6 +262,31 @@ mod tests {
         );
     }
 
+    // The property bar sets each key as text through `set_properties`.
+    #[test]
+    fn dates_set_as_text_read_back_as_the_event() {
+        use crate::envelope::{Envelope, edit_frontmatter};
+        let set = |key: &'static str, value: &str| (key, Some(serde_norway::Value::from(value)));
+        let edits = [
+            set("date", "2026-12-14"),
+            set("end", "2026-12-16"),
+            set("time", "09:30"),
+            set("end_time", "17:00"),
+        ];
+        let block = edit_frontmatter("---\ntitle: Offsite\n---\n", &edits).unwrap();
+        assert!(block.contains("date: 2026-12-14\n") && block.contains("end_time: '17:00'\n"));
+        let map = Envelope::split(&block).frontmatter_map().unwrap();
+        assert_eq!(
+            EventDates::from_frontmatter(&map),
+            Some(event(
+                "2026-12-14",
+                "2026-12-16",
+                Some("09:30"),
+                Some("17:00")
+            ))
+        );
+    }
+
     #[test]
     fn finds_dated_tasks_with_their_file_lines() {
         let body = "# Plan\n\

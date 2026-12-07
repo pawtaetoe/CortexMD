@@ -40,11 +40,12 @@ export const createNote = (title, properties) => invoke('create_note', { title, 
 // one write that never leaves a conflict copy; resolves to its new rev.
 export const editProperties = (path, edits) => invoke('edit_properties', { path, edits })
 
-// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
-// index (docs/01 §7): `{ events, tasks }`, events as `{ path, title, icon, date, end, time,
-// endTime }` (`end` is `date` for one day, `time` null all day), tasks as `{ path, title, rev,
-// line, text, date, done }` (`title` the page's, `line` 1-based in the file).
-export const calendarRange = (from, to) => invoke('calendar', { from, to })
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), and tasks
+// not done and due before `today`, from the index (docs/01 §7): `{ events, tasks, overdue }`,
+// events as `{ path, title, icon, date, end, time, endTime }` (`end` is `date` for one day,
+// `time` null all day), tasks as `{ path, title, rev, line, text, date, done }` (`title` the
+// page's, `line` 1-based in the file), overdue ones oldest first.
+export const calendarRange = (from, to, today) => invoke('calendar', { from, to, today })
 
 // Ticks (`done`) or unticks the task on `line` of the page at `path`, still at `rev`; resolves
 // to the page's new rev, rejects with STALE_REV if the page changed since.

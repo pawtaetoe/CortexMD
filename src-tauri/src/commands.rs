@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, BlockTarget, ConflictOriginals, DiffLine, EditorSave, Envelope, ErrorCode,
-    MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultPath, YamlMapping,
-    YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date, media_size,
+    Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
+    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultPath,
+    YamlMapping, YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date,
+    media_size,
 };
 
 use crate::vault_service::VaultGone;
@@ -441,29 +442,48 @@ pub struct TaskEntry {
     done: bool,
 }
 
+impl From<CalendarTask> for TaskEntry {
+    fn from(task: CalendarTask) -> Self {
+        TaskEntry {
+            path: task.path,
+            title: task.title,
+            rev: task.rev_hash.as_str().to_owned(),
+            line: task.task.line,
+            text: task.task.text,
+            date: task.task.date,
+            done: task.task.done,
+        }
+    }
+}
+
+// `overdue`: tasks not done and due before `today`, oldest first.
 #[derive(Debug, Serialize)]
 pub struct CalendarRange {
     events: Vec<EventEntry>,
     tasks: Vec<TaskEntry>,
+    overdue: Vec<TaskEntry>,
 }
 
-// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
-// index; no file is read.
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), and the
+// tasks overdue on the device's `today`, from the index; no file is read.
 #[tauri::command]
 pub async fn calendar(
     state: State<'_, AppState>,
     from: String,
     to: String,
+    today: String,
 ) -> CommandResult<CalendarRange> {
-    if !is_date(&from) || !is_date(&to) || from > to {
+    if !is_date(&from) || !is_date(&to) || !is_date(&today) || from > to {
         return Err(CommandError::new(
             ErrorCode::PathInvalid,
             "The calendar asked for days that aren’t a valid range.",
         ));
     }
-    let (events, tasks) = state
+    let ((events, tasks), overdue) = state
         .vault
-        .run(move |vault| vault.calendar(&from, &to))
+        .run(move |vault| {
+            Ok::<_, VaultError>((vault.calendar(&from, &to)?, vault.overdue_tasks(&today)?))
+        })
         .await??;
     Ok(CalendarRange {
         events: events
@@ -478,18 +498,8 @@ pub async fn calendar(
                 end_time: event.dates.end_time,
             })
             .collect(),
-        tasks: tasks
-            .into_iter()
-            .map(|task| TaskEntry {
-                path: task.path,
-                title: task.title,
-                rev: task.rev_hash.as_str().to_owned(),
-                line: task.task.line,
-                text: task.task.text,
-                date: task.task.date,
-                done: task.task.done,
-            })
-            .collect(),
+        tasks: tasks.into_iter().map(TaskEntry::from).collect(),
+        overdue: overdue.into_iter().map(TaskEntry::from).collect(),
     })
 }
 

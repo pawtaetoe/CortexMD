@@ -341,6 +341,12 @@ impl Vault {
         ))
     }
 
+    // Tasks not done and due before `today` (`YYYY-MM-DD`, the device's own), oldest first,
+    // from the index alone.
+    pub fn overdue_tasks(&self, today: &str) -> Result<Vec<CalendarTask>> {
+        self.indexer.overdue_tasks(today)
+    }
+
     // Ticks or unticks the task on 1-based `line` of the note read as `expected`; STALE_REV if
     // the note changed since, NOT_FOUND if that line is no task.
     pub fn set_task_done(
@@ -4488,6 +4494,7 @@ mod tests {
         let (_, tasks) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
         let task = &tasks[0];
         assert_eq!((task.task.line, task.task.done), (5, false));
+        assert_eq!(vault.overdue_tasks("2026-12-11").unwrap(), tasks);
 
         let rev = vault
             .set_task_done(&note("todo.md"), 5, &task.rev_hash, true, &human())
@@ -4496,6 +4503,7 @@ mod tests {
         let (_, tasks) = vault.calendar("2026-12-10", "2026-12-10").unwrap();
         assert!(tasks[0].task.done);
         assert_eq!(tasks[0].rev_hash, rev);
+        assert_eq!(vault.overdue_tasks("2026-12-11").unwrap(), vec![]);
         assert_eq!(vault.history(&note("todo.md")).unwrap().len(), 1);
 
         // A stale rev or a line that is no task writes nothing.

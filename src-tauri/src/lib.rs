@@ -12,6 +12,9 @@ mod agent_host;
 mod agent_token;
 mod capture;
 mod commands;
+mod github;
+mod github_commands;
+mod github_settings;
 mod secret_store;
 mod server_commands;
 mod server_link;
@@ -39,6 +42,7 @@ use vault_core::{Vault, VaultError, VaultPath, VaultService};
 use crate::agent_endpoint::AgentAccess;
 #[cfg(desktop)]
 use crate::agent_host::AppVaultHost;
+use crate::github::{GitHubEvent, GitHubWork};
 use crate::secret_store::SecretStore;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::Sides;
@@ -50,6 +54,9 @@ use crate::watcher::VaultWatcher;
 const SYNC_STATUS: &str = "sync-status";
 // The event the webview hears with the note paths changed outside its own saves.
 pub(crate) const VAULT_CHANGED: &str = "vault-changed";
+// The events the webview hears with the GitHub mirror's status, and when the mirror changed.
+const GITHUB_STATUS: &str = "github-status";
+const GITHUB_CHANGED: &str = "github-changed";
 // The event the webview hears when the mobile app comes back to the foreground.
 #[cfg(mobile)]
 const APP_RESUMED: &str = "app-resumed";
@@ -98,6 +105,8 @@ pub struct AppState {
     // Held while shared text is captured, so a resume never captures a share twice.
     #[cfg(mobile)]
     sharing: tokio::sync::Mutex<()>,
+    // The GitHub Work tier's mirror of the open vault (docs/04 §3).
+    github: Arc<GitHubWork>,
 }
 
 // Why a vault folder couldn't open at launch.
@@ -225,6 +234,7 @@ pub(crate) fn attach(app: &AppHandle, root: &Path) {
             .ok();
         *lock(&state.watcher) = watcher;
     }
+    app.state::<AppState>().github.opened(root.to_path_buf());
     tauri::async_runtime::spawn(adopt_since_last_open(app.clone(), root.to_path_buf()));
 }
 
@@ -332,6 +342,43 @@ fn device_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
     Arc::new(secret_store::SecretFile::device(data_dir.to_path_buf()))
 }
 
+// Where the GitHub work token is kept: the credential store on desktop, a private file on
+// mobile, as the device token.
+#[cfg(desktop)]
+fn github_token_store(_data_dir: &Path) -> Arc<dyn SecretStore> {
+    Arc::new(secret_store::Keyring::GITHUB)
+}
+
+#[cfg(mobile)]
+fn github_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
+    Arc::new(secret_store::SecretFile::github(data_dir.to_path_buf()))
+}
+
+// The GitHub mirror over HTTPS; the window hears its status and changes, and notes a
+// renumbering rewrote as other apps' edits.
+fn github_work(app: &AppHandle, sides: &Sides, data_dir: &Path) -> Arc<GitHubWork> {
+    let window = app.clone();
+    let notify = Arc::new(move |event: GitHubEvent| {
+        let _ = match event {
+            GitHubEvent::Status(status) => window.emit(GITHUB_STATUS, status),
+            GitHubEvent::Changed => window.emit(GITHUB_CHANGED, ()),
+            GitHubEvent::Notes(paths) => window.emit(VAULT_CHANGED, paths),
+        };
+    });
+    let connect: github::ApiFactory = Arc::new(|token: &str| {
+        let api = github_sync::HttpApi::new(token).map_err(|error| error.to_string())?;
+        Ok(Box::new(api) as Box<dyn github_sync::GitHubApi>)
+    });
+    GitHubWork::new(
+        data_dir.to_path_buf(),
+        github_token_store(data_dir),
+        connect,
+        notify,
+        (sides.local.queue(), sides.server.queue()),
+        tauri::async_runtime::handle().inner().clone(),
+    )
+}
+
 // Sync for the Server side; the window hears its status, and its pulls as other apps' edits.
 fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &str) -> Arc<Syncer> {
     let window = app.clone();
@@ -380,6 +427,7 @@ pub fn run() {
             let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
             let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
             let sides = Sides::new(vault, VaultService::start(server_copy)?);
+            let github = github_work(app.handle(), &sides, &data_dir);
             #[cfg(desktop)]
             let agents = Arc::new(agent_access(app.handle(), &sides, &device_id, data_dir));
             let syncer = syncer(app.handle(), &server, &sides, &device_id);
@@ -401,7 +449,9 @@ pub fn run() {
                 agents: Arc::clone(&agents),
                 #[cfg(mobile)]
                 sharing: tokio::sync::Mutex::new(()),
+                github: Arc::clone(&github),
             });
+            github.launch();
             if let Some(root) = root {
                 attach(app.handle(), &root);
             }
@@ -422,10 +472,12 @@ pub fn run() {
             });
             Ok(())
         })
-        // Coming back to the window catches up with the server.
+        // Coming back to the window catches up with the server and GitHub.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
-                window.state::<AppState>().syncer.request();
+                let state = window.state::<AppState>();
+                state.syncer.request();
+                state.github.foreground();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -496,6 +548,23 @@ pub fn run() {
             server_commands::pair_server,
             server_commands::server_status,
             server_commands::sync_now,
+            github_commands::github_info,
+            github_commands::github_set_token,
+            github_commands::github_remove_token,
+            github_commands::github_set_repos,
+            github_commands::github_status,
+            github_commands::github_refresh,
+            github_commands::github_projects,
+            github_commands::github_issues,
+            github_commands::github_board,
+            github_commands::github_issue,
+            github_commands::github_briefs,
+            github_commands::github_create_issue,
+            github_commands::github_edit_issue,
+            github_commands::github_comment,
+            github_commands::github_set_status,
+            github_commands::github_resolve,
+            github_commands::github_issue_note,
         ])
         .build(tauri::generate_context!())
         .expect("CortexMD failed to start")
@@ -507,7 +576,9 @@ pub fn run() {
 #[cfg(mobile)]
 fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
     if let tauri::RunEvent::Resumed = event {
-        app.state::<AppState>().syncer.request();
+        let state = app.state::<AppState>();
+        state.syncer.request();
+        state.github.foreground();
         let _ = app.emit(APP_RESUMED, ());
     }
 }

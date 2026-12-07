@@ -927,6 +927,7 @@ dependencies = [
  "cortex-sync-client",
  "dunce",
  "getrandom 0.4.4",
+ "github-sync",
  "http-body-util",
  "keyring",
  "notify-debouncer-mini",

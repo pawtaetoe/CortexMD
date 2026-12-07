@@ -1,0 +1,26 @@
+// MCP tool handlers over `vault-core` (docs/02 §3), mounted unchanged by the server's
+// `/mcp` route and the desktop app's loopback endpoint. Authentication is the mounting
+// side's job.
+mod clock;
+mod host;
+mod params;
+mod reply;
+mod server;
+
+use rmcp::transport::streamable_http_server::StreamableHttpService;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+
+pub use clock::{Clock, LocalMinute, SystemClock};
+pub use host::{HostFuture, SharedVault, VaultHost, VaultTask, VaultUnavailable};
+pub use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
+pub use server::{AgentIdentity, CortexMcp};
+
+// The tools as a Streamable-HTTP tower service, mounted in one line:
+// `Router::new().route_service("/mcp", streamable_http_service(server, config))`.
+// `config` carries the mounting side's allowed hosts and origins.
+pub fn streamable_http_service(
+    server: CortexMcp,
+    config: StreamableHttpServerConfig,
+) -> StreamableHttpService<CortexMcp, LocalSessionManager> {
+    StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config)
+}

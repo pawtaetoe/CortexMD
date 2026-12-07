@@ -1,0 +1,162 @@
+// Tool arguments as agents send them (docs/02 §3); descriptions become the input schema.
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+pub(crate) const DEFAULT_BRIEFING_TOKENS: usize = 2500;
+pub(crate) const DEFAULT_SEARCH_LIMIT: usize = 8;
+
+fn default_briefing_tokens() -> usize {
+    DEFAULT_BRIEFING_TOKENS
+}
+
+fn default_search_limit() -> usize {
+    DEFAULT_SEARCH_LIMIT
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct BriefingParams {
+    #[schemars(description = "Project name: projects/<project>.md, lowercase kebab-case")]
+    pub project: String,
+    #[schemars(description = "Rough token budget for the briefing")]
+    #[serde(default = "default_briefing_tokens")]
+    pub max_tokens: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SearchParams {
+    pub query: String,
+    #[schemars(
+        description = "Only notes whose frontmatter `type` is this; `attachment` for files"
+    )]
+    #[serde(rename = "type", default)]
+    pub note_type: Option<String>,
+    #[schemars(description = "Only notes whose frontmatter `status` is this")]
+    #[serde(default)]
+    pub status: Option<String>,
+    #[schemars(description = "Most hits to return (at most 50)")]
+    #[serde(default = "default_search_limit")]
+    pub limit: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct PathParams {
+    #[schemars(description = "Note path, with or without .md")]
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ReadParams {
+    #[schemars(description = "Note path, with or without .md, or an .attachments/ path")]
+    pub path: String,
+    #[schemars(description = "First line to return, 1-based, as kb_outline numbers lines")]
+    #[serde(default)]
+    pub start_line: Option<usize>,
+    #[schemars(description = "Last line to return, inclusive")]
+    #[serde(default)]
+    pub end_line: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CreateNoteParams {
+    #[schemars(description = "<slug> or <parent-path>/<slug>, every segment lowercase kebab-case")]
+    pub path: String,
+    pub title: String,
+    #[schemars(description = "Optional label; it never decides where the note lives")]
+    #[serde(rename = "type", default)]
+    pub note_type: Option<String>,
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CaptureParams {
+    pub text: String,
+    #[serde(default)]
+    pub source_url: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PatchMode {
+    Replace,
+    Append,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct PatchSectionParams {
+    pub path: String,
+    #[schemars(
+        description = "Heading text, optionally with its #s: `Decisions` or `## Decisions`"
+    )]
+    pub heading: String,
+    pub content: String,
+    #[schemars(description = "rev_hash from kb_read or kb_outline")]
+    pub rev_hash: String,
+    pub mode: PatchMode,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct MoveNoteParams {
+    pub path: String,
+    pub new_path: String,
+    pub rev_hash: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct LogSessionParams {
+    #[schemars(description = "Project name: projects/<project>.md must exist")]
+    pub project: String,
+    pub summary: String,
+    #[serde(default)]
+    pub changes: Vec<String>,
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    #[serde(default)]
+    pub blockers: Vec<String>,
+    #[serde(default)]
+    pub next_steps: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CalListParams {
+    #[schemars(description = "First day, YYYY-MM-DD")]
+    pub from: String,
+    #[schemars(description = "Last day, YYYY-MM-DD, inclusive")]
+    pub to: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CreateEventParams {
+    #[schemars(description = "<slug> or <parent-path>/<slug>, as for kb_create_note")]
+    pub path: String,
+    pub title: String,
+    #[schemars(description = "First day, YYYY-MM-DD")]
+    pub date: String,
+    #[schemars(description = "Last day, YYYY-MM-DD, inclusive")]
+    #[serde(default)]
+    pub end: Option<String>,
+    #[schemars(description = "Start time HH:MM; without it the event is all-day")]
+    #[serde(default)]
+    pub time: Option<String>,
+    #[schemars(description = "End time HH:MM, only with a time")]
+    #[serde(default)]
+    pub end_time: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct MoveEventParams {
+    pub path: String,
+    #[schemars(description = "New first day, YYYY-MM-DD; `end` moves by as many days")]
+    pub date: String,
+    pub rev_hash: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SetTaskDoneParams {
+    pub path: String,
+    #[schemars(description = "The task's 1-based line, from cal_list")]
+    pub line: usize,
+    pub done: bool,
+    pub rev_hash: String,
+}

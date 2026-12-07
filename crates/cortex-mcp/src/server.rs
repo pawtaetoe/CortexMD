@@ -1,0 +1,439 @@
+use std::sync::Arc;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use vault_core::{
+    Actor, ActorKind, EventDates, NoteDraft, RevHash, SearchFilter, SectionMode, SessionLog, Vault,
+    VaultPath, YamlMapping, is_date,
+};
+
+use crate::clock::Clock;
+use crate::host::{VaultHost, VaultTask};
+use crate::params::{
+    BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
+    LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode, PatchSectionParams, PathParams,
+    ReadParams, SearchParams, SetTaskDoneParams,
+};
+use crate::reply::{self, ToolError, ToolResult};
+
+const MAX_SEARCH_LIMIT: usize = 50;
+const SNIPPET_LINES: usize = 2;
+const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
+read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
+with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_capture or \
+ask the user.";
+
+// Who the tools act for: the token's user, as an agent, on this endpoint's device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentIdentity {
+    pub user: String,
+    // Names this endpoint's session handoffs: the desktop's device id, or `server`.
+    pub device_id: String,
+}
+
+// The MCP tool surface over one vault (docs/02 §3). Transport-agnostic: serve it over
+// Streamable HTTP with `streamable_http_service`, or any rmcp transport.
+#[derive(Clone)]
+pub struct CortexMcp {
+    host: Arc<dyn VaultHost>,
+    clock: Arc<dyn Clock>,
+    identity: Arc<AgentIdentity>,
+    tool_router: ToolRouter<Self>,
+}
+
+#[tool_router]
+impl CortexMcp {
+    pub fn new(host: Arc<dyn VaultHost>, identity: AgentIdentity, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            host,
+            clock,
+            identity: Arc::new(identity),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        description = "Project briefing: decisions and constraints, the last two session handoffs, linked pages and the project note, within max_tokens."
+    )]
+    async fn kb_briefing(&self, Parameters(params): Parameters<BriefingParams>) -> CallToolResult {
+        let result = self
+            .on_vault(move |vault, _| vault.briefing(&params.project, params.max_tokens))
+            .await;
+        reply::text(result)
+    }
+
+    #[tool(
+        description = "Full-text search with optional type and status filters. Returns path, title, type, write_policy, open_reviews, rev_hash and a 2-line snippet per hit."
+    )]
+    async fn kb_search(&self, Parameters(params): Parameters<SearchParams>) -> CallToolResult {
+        let result = self
+            .on_vault(move |vault, _| {
+                let filter = SearchFilter {
+                    note_type: params.note_type.as_deref(),
+                    status: params.status.as_deref(),
+                };
+                let limit = params.limit.min(MAX_SEARCH_LIMIT);
+                vault.search_filtered(&params.query, &filter, limit)
+            })
+            .await;
+        reply::json(result.map(|hits| {
+            hits.into_iter()
+                .map(|hit| {
+                    json!({
+                        "path": hit.path,
+                        "title": hit.title,
+                        "type": hit.note_type,
+                        "status": hit.status,
+                        "write_policy": hit.write_policy.as_str(),
+                        "open_reviews": hit.open_reviews,
+                        "rev_hash": hit.rev_hash.as_str(),
+                        "snippet": first_lines(&hit.snippet, SNIPPET_LINES),
+                    })
+                })
+                .collect::<Vec<Value>>()
+        }))
+    }
+
+    #[tool(
+        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). Inspect structure before reading."
+    )]
+    async fn kb_outline(&self, Parameters(params): Parameters<PathParams>) -> CallToolResult {
+        let result = self
+            .on_parsed(&params.path, move |vault, _, path| {
+                let outline = vault.outline(&path)?;
+                Ok(json!({
+                    "path": path.as_str(),
+                    "rev_hash": outline.rev_hash.as_str(),
+                    "headings": outline.headings.iter().map(|heading| json!({
+                        "level": heading.level,
+                        "text": heading.text,
+                        "line": heading.line,
+                    })).collect::<Vec<Value>>(),
+                    "backlinks": outline.backlinks.iter().map(|link| json!({
+                        "path": link.path,
+                        "title": link.title,
+                        "line": link.line,
+                        "snippet": link.snippet,
+                    })).collect::<Vec<Value>>(),
+                }))
+            })
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Raw Markdown of a note, or lines start_line to end_line, with its frontmatter and rev_hash. An .attachments/ path returns its extracted text ([page N] markers for PDFs); attachments are read-only."
+    )]
+    async fn kb_read(&self, Parameters(params): Parameters<ReadParams>) -> CallToolResult {
+        let result = self
+            .on_parsed(&params.path, move |vault, _, path| {
+                let slice = vault.read_lines(&path, params.start_line, params.end_line)?;
+                Ok(json!({
+                    "path": path.as_str(),
+                    "rev_hash": slice.rev_hash.as_str(),
+                    "frontmatter": slice.frontmatter.as_ref().map(frontmatter_json),
+                    "start_line": slice.start_line,
+                    "end_line": slice.end_line,
+                    "total_lines": slice.total_lines,
+                    "text": slice.text,
+                }))
+            })
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Creates a note at path (<slug> or <parent-path>/<slug>, lowercase kebab-case); fails if it exists. Written with author: agent, write_policy: hybrid, status: active. Returns path and rev_hash."
+    )]
+    async fn kb_create_note(
+        &self,
+        Parameters(params): Parameters<CreateNoteParams>,
+    ) -> CallToolResult {
+        let result = self
+            .on_vault(move |vault, actor| {
+                let draft = NoteDraft {
+                    title: params.title,
+                    note_type: params.note_type,
+                    body: params.body,
+                    tags: params.tags,
+                    properties: YamlMapping::new(),
+                };
+                vault.create_note(slug_path(&params.path), &draft, actor)
+            })
+            .await;
+        reply::json(result.map(|(path, rev)| written(&path, &rev)))
+    }
+
+    #[tool(
+        description = "Appends `- HH:MM <text>` to today's inbox note (inbox/YYYY-MM-DD.md). Append-only, no rev_hash needed; the fallback when an edit is denied. Returns path."
+    )]
+    async fn kb_capture(&self, Parameters(params): Parameters<CaptureParams>) -> CallToolResult {
+        let now = self.clock.now();
+        let result = self
+            .on_vault(move |vault, actor| {
+                let source = params.source_url.as_deref();
+                vault.capture(&params.text, source, now.local_time(), actor)
+            })
+            .await;
+        reply::json(result.map(|path| json!({ "path": path.as_str() })))
+    }
+
+    #[tool(
+        description = "Replaces, or appends to, the section under a heading (up to the next heading of its level), if rev_hash is still current and the note's write_policy allows. Appending under a missing heading adds it. Returns the new rev_hash."
+    )]
+    async fn kb_patch_section(
+        &self,
+        Parameters(params): Parameters<PatchSectionParams>,
+    ) -> CallToolResult {
+        let expected = rev_hash(&params.rev_hash);
+        let result = self
+            .on_parsed(&params.path, move |vault, actor, path| {
+                let mode = match params.mode {
+                    PatchMode::Replace => SectionMode::Replace,
+                    PatchMode::Append => SectionMode::Append,
+                };
+                let rev = vault.patch_section(
+                    &path,
+                    &params.heading,
+                    &params.content,
+                    mode,
+                    &expected?,
+                    actor,
+                )?;
+                Ok(written(&path, &rev))
+            })
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Moves a note with its sub-pages to new_path and rewrites every [[link]] to them, all or nothing. Refused with POLICY_DENIED when the note or a linking note's write_policy forbids it."
+    )]
+    async fn kb_move_note(&self, Parameters(params): Parameters<MoveNoteParams>) -> CallToolResult {
+        let expected = rev_hash(&params.rev_hash);
+        let to = note_path(&params.new_path);
+        let result = self
+            .on_parsed(&params.path, move |vault, actor, from| {
+                let moved = vault.move_note(&from, &to?, &expected?, actor)?;
+                Ok(json!({
+                    "moved": moved.iter().map(|page| json!({
+                        "from": page.from.as_str(),
+                        "to": page.to.as_str(),
+                    })).collect::<Vec<Value>>(),
+                }))
+            })
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Records a session: writes handoffs/YYYY-MM-DD-HHMM-<project>-<device>.md and appends a dated bullet under ## Session Log in projects/<project>.md, as one commit."
+    )]
+    async fn kb_log_session(
+        &self,
+        Parameters(params): Parameters<LogSessionParams>,
+    ) -> CallToolResult {
+        let now = self.clock.now();
+        let device = self.identity.device_id.clone();
+        let log = SessionLog {
+            project: params.project,
+            summary: params.summary,
+            changes: params.changes,
+            decisions: params.decisions,
+            blockers: params.blockers,
+            next_steps: params.next_steps,
+        };
+        let result = self
+            .on_vault(move |vault, actor| vault.log_session(&log, now.local_time(), &device, actor))
+            .await;
+        reply::json(result.map(|logged| {
+            json!({
+                "handoff": logged.handoff.as_str(),
+                "project": logged.project.as_str(),
+                "project_rev_hash": logged.project_rev.as_str(),
+            })
+        }))
+    }
+
+    #[tool(
+        description = "Events (pages with a date property) and dated tasks (`- [ ] text 📅 YYYY-MM-DD`) from `from` to `to` inclusive, with paths, rev_hash and task lines."
+    )]
+    async fn cal_list(&self, Parameters(params): Parameters<CalListParams>) -> CallToolResult {
+        if !is_date(&params.from) || !is_date(&params.to) || params.from > params.to {
+            let message = "from and to must be YYYY-MM-DD days, from not after to";
+            return reply::text(Err(ToolError::Invalid(message.to_owned())));
+        }
+        let result = self
+            .on_vault(move |vault, _| vault.calendar(&params.from, &params.to))
+            .await;
+        reply::json(result.map(|(events, tasks)| {
+            json!({
+                "events": events.iter().map(|event| json!({
+                    "path": event.path,
+                    "title": event.title,
+                    "date": event.dates.date,
+                    "end": event.dates.end,
+                    "time": event.dates.time,
+                    "end_time": event.dates.end_time,
+                })).collect::<Vec<Value>>(),
+                "tasks": tasks.iter().map(|task| json!({
+                    "path": task.path,
+                    "title": task.title,
+                    "rev_hash": task.rev_hash.as_str(),
+                    "line": task.task.line,
+                    "text": task.task.text,
+                    "date": task.task.date,
+                    "done": task.task.done,
+                })).collect::<Vec<Value>>(),
+            })
+        }))
+    }
+
+    #[tool(
+        description = "Creates an event page: kb_create_note with date, and optional end, time and end_time properties. Returns path and rev_hash."
+    )]
+    async fn cal_create_event(
+        &self,
+        Parameters(params): Parameters<CreateEventParams>,
+    ) -> CallToolResult {
+        let result = self
+            .on_vault(move |vault, actor| {
+                let dates = EventDates {
+                    end: params.end.unwrap_or_else(|| params.date.clone()),
+                    date: params.date,
+                    time: params.time,
+                    end_time: params.end_time,
+                };
+                vault.create_event(slug_path(&params.path), &params.title, &dates, actor)
+            })
+            .await;
+        reply::json(result.map(|(path, rev)| written(&path, &rev)))
+    }
+
+    #[tool(
+        description = "Moves an event to start on `date`, shifting `end` by as many days; times stay. Needs the rev_hash you read. Returns the new rev_hash."
+    )]
+    async fn cal_move_event(
+        &self,
+        Parameters(params): Parameters<MoveEventParams>,
+    ) -> CallToolResult {
+        let expected = rev_hash(&params.rev_hash);
+        let result = self
+            .on_parsed(&params.path, move |vault, actor, path| {
+                let rev = vault.move_event(&path, &params.date, &expected?, actor)?;
+                Ok(written(&path, &rev))
+            })
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Ticks (done: true) or unticks a dated task on its 1-based line, under the note's write_policy, if rev_hash is still current. Returns the new rev_hash."
+    )]
+    async fn cal_set_task_done(
+        &self,
+        Parameters(params): Parameters<SetTaskDoneParams>,
+    ) -> CallToolResult {
+        let expected = rev_hash(&params.rev_hash);
+        let result = self
+            .on_parsed(&params.path, move |vault, actor, path| {
+                let rev =
+                    vault.set_task_done(&path, params.line, &expected?, params.done, actor)?;
+                Ok(written(&path, &rev))
+            })
+            .await;
+        reply::json(result)
+    }
+}
+
+impl CortexMcp {
+    // Runs `work` on the vault as this endpoint's agent, after the calls queued before it.
+    async fn on_vault<T, E>(
+        &self,
+        work: impl FnOnce(&mut Vault, &Actor) -> Result<T, E> + Send + 'static,
+    ) -> ToolResult<T>
+    where
+        T: Send + 'static,
+        E: Into<ToolError> + Send + 'static,
+    {
+        let actor = Actor::new(self.identity.user.clone(), ActorKind::Agent);
+        let (reply, result) = oneshot::channel();
+        let task: VaultTask = Box::new(move |vault| {
+            let _ = reply.send(work(vault, &actor).map_err(Into::into));
+        });
+        self.host
+            .run(task)
+            .await
+            .map_err(|_| ToolError::Unavailable)?;
+        result.await.map_err(|_| ToolError::Unavailable)?
+    }
+
+    // `on_vault` for a tool addressing one note or attachment by `path`.
+    async fn on_parsed<T: Send + 'static>(
+        &self,
+        path: &str,
+        work: impl FnOnce(&mut Vault, &Actor, VaultPath) -> ToolResult<T> + Send + 'static,
+    ) -> ToolResult<T> {
+        let path = note_path(path)?;
+        self.on_vault(move |vault, actor| work(vault, actor, path))
+            .await
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for CortexMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("cortexmd", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+// A note path with or without `.md`, or an `.attachments/` path as it is.
+fn note_path(input: &str) -> ToolResult<VaultPath> {
+    let input = input.trim();
+    let is_file = input.ends_with(".md") || input.starts_with(".attachments/");
+    let path = if is_file {
+        input.to_owned()
+    } else {
+        format!("{input}.md")
+    };
+    Ok(VaultPath::parse(&path)?)
+}
+
+// A create path as `create_note` takes it: the slug, without `.md`.
+fn slug_path(input: &str) -> &str {
+    let input = input.trim();
+    input.strip_suffix(".md").unwrap_or(input)
+}
+
+fn rev_hash(input: &str) -> ToolResult<RevHash> {
+    RevHash::parse(input.trim()).ok_or_else(|| {
+        ToolError::Invalid(
+            "rev_hash must be the 64-hex rev_hash kb_read or kb_outline gave".to_owned(),
+        )
+    })
+}
+
+fn written(path: &VaultPath, rev: &RevHash) -> Value {
+    json!({ "path": path.as_str(), "rev_hash": rev.as_str() })
+}
+
+fn frontmatter_json(frontmatter: &YamlMapping) -> Value {
+    serde_json::to_value(frontmatter).unwrap_or(Value::Null)
+}
+
+// The first `count` non-blank lines of a snippet, trimmed.
+fn first_lines(snippet: &str, count: usize) -> String {
+    snippet
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(count)
+        .collect::<Vec<_>>()
+        .join("\n")
+}

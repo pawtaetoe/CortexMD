@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_MOVED, fadeIn, measure, play } from '../flip.js'
+import { MAX_MOVED, measure, play } from '../flip.js'
 
 let reduced, origin
 
@@ -188,8 +188,12 @@ describe('play', () => {
   })
 })
 
-describe('fadeIn', () => {
-  it('fades elements in by opacity, ease-out, with reduced motion too', () => {
+describe('play with added elements', () => {
+  // Plays with `elements` (a list) added and nothing moved.
+  const fadeIn = (elements) =>
+    play(new Map(), new Map(), origin, new Set(), new Map(elements.map((e, i) => [i, e])))
+
+  it('fades them in by opacity, ease-out, with reduced motion too', () => {
     reduced = true
     const a = box(100)
     fadeIn([a])
@@ -198,14 +202,17 @@ describe('fadeIn', () => {
     expect(options).toEqual({ duration: 120, easing: 'ease-out' })
   })
 
-  it('fades up to the batch limit, and nothing past it', () => {
-    const faded = (count) => {
-      const elements = Array.from({ length: count }, (_, index) => box(100 + index))
+  it('fades up to the batch limit in sight, and nothing past it', () => {
+    const faded = (count, offscreen = 0) => {
+      const elements = Array.from({ length: count + offscreen }, (_, index) =>
+        box(index < count ? 100 + index : 2000 + index),
+      )
       fadeIn(elements)
       return elements.filter((element) => element.animate.mock.calls.length).length
     }
     expect(faded(MAX_MOVED)).toBe(MAX_MOVED)
     expect(faded(MAX_MOVED + 1)).toBe(0)
+    expect(faded(MAX_MOVED, 10)).toBe(MAX_MOVED)
   })
 
   it('cancels a running slide first', () => {

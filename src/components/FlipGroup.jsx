@@ -1,5 +1,5 @@
 import { Component, createRef } from 'react'
-import { fadeIn, measure, play } from '../flip.js'
+import { measure, play } from '../flip.js'
 import { keyMover } from '../pageMoves.js'
 
 // Pinned rows' key prefix; the rest is the page's path.
@@ -41,11 +41,11 @@ export class FlipGroup extends Component {
     if (!snapshot) return
     const shown = this.rows((key) => key, false)
     if ([...shown.keys()].some((key) => snapshot.folded.has(key))) return
-    play(snapshot.before, shown, this.box.current, snapshot.moved)
     const { known } = snapshot
-    if (known) {
-      fadeIn([...shown].filter(([key]) => !known.has(sameRow(key))).map(([, row]) => row))
-    }
+    const added = known
+      ? new Map([...shown].filter(([key]) => !known.has(sameRow(key))))
+      : undefined
+    play(snapshot.before, shown, this.box.current, snapshot.moved, added)
   }
 
   // Rows as a Map of `keyOf(key)` to element: those in folded pages when `folded`, else

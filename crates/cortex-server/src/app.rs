@@ -6,14 +6,18 @@ use std::fs;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use github_sync::{ApiError, HttpApi, Mirror};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use crate::config::Config;
+use crate::config::{Config, GitHubConfig};
 use crate::domain::directory::Directory;
 use crate::domain::events::EventBus;
 use crate::domain::git::Git;
 use crate::domain::git_worker::WorkerSettings;
+use crate::domain::github::ServerGitHub;
+use crate::domain::github_worker::{GitHubWorker, GitHubWorkerContext, REFRESH_EVERY};
+use crate::domain::mirror_thread::MirrorThread;
 use crate::domain::vault_host::VaultHost;
 use crate::http::{AppState, router};
 
@@ -39,8 +43,13 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         )
         .await?,
     );
+    let github = match &config.github {
+        Some(github) => start_github(github, &directory, &vaults).await,
+        None => None,
+    };
+    let (github, github_worker) = github.unzip();
     let stop = CancellationToken::new();
-    let state = AppState::new(
+    let mut state = AppState::new(
         directory,
         Arc::clone(&vaults),
         events.clone(),
@@ -48,6 +57,7 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         config.trusted_proxy,
         stop.clone(),
     );
+    state.github = github;
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %config.listen, "Serving");
     axum::serve(
@@ -62,8 +72,65 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     })
     .await?;
     tracing::info!("Stopping");
+    if let Some(worker) = github_worker {
+        worker.stop().await;
+    }
     vaults.shutdown().await;
     Ok(())
+}
+
+// The admin's GitHub mirror at `<their vault>/.cortex/github.db` and its refresh worker,
+// each on its own connection; logged and left off if it can't start.
+async fn start_github(
+    config: &GitHubConfig,
+    directory: &Directory,
+    vaults: &VaultHost,
+) -> Option<(Arc<ServerGitHub>, GitHubWorker)> {
+    let admin = match directory.users() {
+        Ok(users) => users.into_iter().find(|user| user.admin),
+        Err(error) => {
+            tracing::error!(%error, "GitHub mirror off: couldn't read the users");
+            return None;
+        }
+    };
+    let Some(vault) = admin.and_then(|admin| vaults.get(&admin.vault_id)) else {
+        tracing::warn!("GitHub mirror off: no admin vault is open");
+        return None;
+    };
+    let db = vault.root.join(".cortex").join("github.db");
+    let open = || {
+        let token = config.token.clone();
+        let db = db.clone();
+        move || -> github_sync::Result<Mirror> {
+            let api = HttpApi::new(&token).map_err(ApiError::from)?;
+            Mirror::open(&db, Some(Box::new(api)))
+        }
+    };
+    // One after the other, so the second finds the schema made.
+    let started = match MirrorThread::start(open()).await {
+        Ok(tools) => MirrorThread::start(open())
+            .await
+            .map(|worker| (tools, worker)),
+        Err(error) => Err(error),
+    };
+    let (tools, worker) = match started {
+        Ok(threads) => threads,
+        Err(error) => {
+            tracing::error!(%error, "GitHub mirror off");
+            return None;
+        }
+    };
+    let owner = &vault.owner.name;
+    let github = ServerGitHub::new(owner, tools, config.agent_repos.clone());
+    let worker = GitHubWorker::start(GitHubWorkerContext {
+        mirror: worker,
+        vault: Arc::clone(&vault.service),
+        owner: owner.clone(),
+        allowlist: config.agent_repos.clone(),
+        every: REFRESH_EVERY,
+    });
+    tracing::info!(agent_repos = config.agent_repos.len(), "GitHub mirror on");
+    Some((Arc::new(github), worker))
 }
 
 async fn shutdown_signal() {

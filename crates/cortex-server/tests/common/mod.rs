@@ -17,10 +17,11 @@ use cortex_server::domain::directory::Directory;
 use cortex_server::domain::events::EventBus;
 use cortex_server::domain::git::Git;
 use cortex_server::domain::git_worker::WorkerSettings;
+use cortex_server::domain::github::ServerGitHub;
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, router};
 use http_body_util::BodyExt;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use vault_core::{Actor, ActorKind, NoteDraft, RevHash, VaultPath, YamlMapping};
@@ -49,6 +50,15 @@ pub fn idle_worker() -> WorkerSettings {
 impl TestServer {
     // `alice` is the admin; `extra` users are added with their own vaults.
     pub async fn start(extra: &[&str], settings: WorkerSettings) -> Self {
+        Self::start_with(extra, settings, None).await
+    }
+
+    // `start`, serving `github` as the server's GitHub mirror.
+    pub async fn start_with(
+        extra: &[&str],
+        settings: WorkerSettings,
+        github: Option<Arc<ServerGitHub>>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
@@ -93,6 +103,7 @@ impl TestServer {
         );
         // Revoked devices' event streams end within a test's patience.
         state.device_recheck = Duration::from_millis(100);
+        state.github = github;
         let socket: SocketAddr = "198.51.100.7:40000".parse().unwrap();
         let app = router(state).layer(MockConnectInfo(socket));
         Self {
@@ -175,6 +186,96 @@ impl TestServer {
             .unwrap()
             .map(|(path, rev)| (path.as_str().to_owned(), rev))
             .unwrap()
+    }
+}
+
+// An MCP client on `/mcp` over Streamable HTTP, with one agent token.
+pub struct McpClient<'a> {
+    server: &'a TestServer,
+    token: String,
+    session: Option<String>,
+    next_id: u64,
+}
+
+impl<'a> McpClient<'a> {
+    pub async fn connect(server: &'a TestServer, token: String) -> Self {
+        let mut client = Self {
+            server,
+            token,
+            session: None,
+            next_id: 1,
+        };
+        let init = json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" },
+        });
+        client.request("initialize", init).await;
+        let done = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let (status, _) = client.post(done, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        client
+    }
+
+    // Sends `body`, keeping the session id the server gives; the status and response body.
+    pub async fn post(&mut self, body: Value, origin: Option<&str>) -> (StatusCode, Body) {
+        let mut request = Request::post("/mcp")
+            .header(header::HOST, "notes.example.com")
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream");
+        if let Some(session) = &self.session {
+            request = request.header("mcp-session-id", session);
+        }
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        let response = self
+            .server
+            .send(request.body(Body::from(body.to_string())).unwrap())
+            .await;
+        if let Some(session) = response.headers().get("mcp-session-id") {
+            self.session = Some(session.to_str().unwrap().to_owned());
+        }
+        (response.status(), response.into_body())
+    }
+
+    // The result of one JSON-RPC request, read from the event stream it answers on.
+    pub async fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let (status, mut stream) = self.post(body, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut text = String::new();
+        while let Some(frame) = stream.frame().await {
+            if let Ok(data) = frame.unwrap().into_data() {
+                text.push_str(std::str::from_utf8(&data).unwrap());
+            }
+            let answer = text
+                .lines()
+                .filter_map(|line| line.strip_prefix("data:"))
+                .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+                .find(|message| message["id"] == id);
+            if let Some(answer) = answer {
+                return answer["result"].clone();
+            }
+        }
+        panic!("no answer to {method}: {text}");
+    }
+
+    // A tool's reply: whether it is an error, and its text.
+    pub async fn call_text(&mut self, tool: &str, arguments: Value) -> (bool, String) {
+        let params = json!({ "name": tool, "arguments": arguments });
+        let result = self.request("tools/call", params).await;
+        let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+        (result["isError"] == true, text)
+    }
+
+    // A tool's reply: whether it is an error, and its JSON.
+    pub async fn call(&mut self, tool: &str, arguments: Value) -> (bool, Value) {
+        let (failed, text) = self.call_text(tool, arguments).await;
+        (failed, serde_json::from_str(&text).unwrap())
     }
 }
 

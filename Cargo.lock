@@ -888,6 +888,7 @@ dependencies = [
  "cortex-sync-client",
  "futures-util",
  "getrandom 0.4.4",
+ "github-sync",
  "http-body-util",
  "notify-debouncer-mini",
  "rusqlite",

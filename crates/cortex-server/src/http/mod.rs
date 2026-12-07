@@ -25,6 +25,7 @@ use crate::domain::client_ip::TrustedProxy;
 use crate::domain::directory::Directory;
 use crate::domain::events::EventBus;
 use crate::domain::git::Git;
+use crate::domain::github::ServerGitHub;
 use crate::domain::rate_limit::RateLimiter;
 use crate::domain::vault_host::VaultHost;
 
@@ -46,6 +47,8 @@ pub struct AppState {
     pub proxy: TrustedProxy,
     pub pair_limit: Arc<RateLimiter>,
     pub mcp: Arc<McpServices>,
+    // The admin's GitHub mirror, with GITHUB_SERVER_TOKEN; only their agents reach it.
+    pub github: Option<Arc<ServerGitHub>>,
     // An open event stream ends within this long of its device's revocation.
     pub device_recheck: Duration,
 }
@@ -68,6 +71,7 @@ impl AppState {
             proxy,
             pair_limit: Arc::new(RateLimiter::new(PAIR_ATTEMPTS, PAIR_WINDOW)),
             mcp: Arc::new(McpServices::new(stop)),
+            github: None,
             device_recheck: DEVICE_RECHECK,
         }
     }

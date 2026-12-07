@@ -12,6 +12,14 @@ import {
   setGitHubToken,
 } from '../github.js'
 import { GitHubSettings } from '../GitHubSettings.jsx'
+import { githubAdminInfo, removeAdminToken, setAdminToken } from '../admin.js'
+
+vi.mock('../admin.js', async (actual) => ({
+  ...(await actual()),
+  githubAdminInfo: vi.fn(),
+  removeAdminToken: vi.fn(),
+  setAdminToken: vi.fn(),
+}))
 
 vi.mock('../github.js', async (actual) => ({
   ...(await actual()),
@@ -35,12 +43,17 @@ const NONE = { token: 'none', repos: [], agentRepos: [] }
 const SAVED = { token: 'saved', repos: ['o/r'], agentRepos: [] }
 const IDLE = { refreshing: false, lastRefreshed: null, problem: null, statusMoves: false }
 
-let root, container
+const ADMIN_TOKEN = 'ghp_admin56789abcdefghijklmnopqrstuvwxyzAB'
+const NO_ADMIN = { token: 'none', login: null, locked: false }
 
-async function mount(info, status = IDLE) {
+let root, container, onManage
+
+async function mount(info, status = IDLE, admin = NO_ADMIN) {
   githubInfo.mockResolvedValue(info)
   githubStatus.mockResolvedValue(status)
-  await act(async () => root.render(<GitHubSettings />))
+  githubAdminInfo.mockResolvedValue(admin)
+  onManage = vi.fn()
+  await act(async () => root.render(<GitHubSettings onManage={onManage} />))
 }
 
 beforeEach(() => {
@@ -56,7 +69,12 @@ afterEach(() => {
 
 const button = (name) =>
   [...container.querySelectorAll('button')].find((each) => each.textContent === name)
-const tokenField = () => container.querySelector('input[type="password"]')
+// The admin token's part, after the work token's.
+const adminPart = () => container.querySelector('h3').parentElement
+const tokenField = () =>
+  [...container.querySelectorAll('input[type="password"]')].find(
+    (input) => !adminPart().contains(input),
+  ) ?? null
 const type = (element, value) =>
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
@@ -212,6 +230,60 @@ describe('GitHubSettings', () => {
     expect(container.querySelector('[data-testid="github-problem"]').textContent).toContain(
       'repo and project scopes',
     )
+  })
+
+  describe('the admin token', () => {
+    const adminField = () => adminPart().querySelector('input[type="password"]')
+    const adminSave = () =>
+      [...adminPart().querySelectorAll('button')].find((each) => each.textContent === 'Save')
+    const adminNote = () => adminPart().querySelector('[aria-live]').textContent
+
+    it('says what it’s for and its scopes, with no Manage repositories until saved', async () => {
+      await mount(SAVED)
+      expect(container.querySelector('h3').textContent).toBe('Admin token')
+      expect(container.textContent).toContain('repo scope, plus admin:repo_hook for webhooks')
+      expect(button('Manage repositories')).toBeUndefined()
+    })
+
+    it('saves it masked, naming the login GitHub confirmed, then offers Manage repositories', async () => {
+      await mount(SAVED)
+      type(adminField(), ADMIN_TOKEN)
+      setAdminToken.mockResolvedValue({ token: 'saved', login: 'octo', locked: false })
+      await click(adminSave())
+      expect(setAdminToken).toHaveBeenCalledWith(ADMIN_TOKEN)
+      expect(setGitHubToken).not.toHaveBeenCalled()
+      expect(adminField()).toBeNull()
+      expect(container.textContent).toContain('Admin token saved for octo')
+      expect(container.innerHTML).not.toContain(ADMIN_TOKEN)
+      await click(button('Manage repositories'))
+      expect(onManage).toHaveBeenCalledOnce()
+    })
+
+    it('clears the field when refused, as for the work token’s value, saying why', async () => {
+      await mount(SAVED)
+      type(adminField(), TOKEN)
+      setAdminToken.mockRejectedValue({
+        code: 'PATH_INVALID',
+        message: 'That’s the work token. Use a separate admin token.',
+      })
+      await click(adminSave())
+      expect(adminNote()).toBe('That’s the work token. Use a separate admin token.')
+      expect(adminField().value).toBe('')
+      expect(button('Manage repositories')).toBeUndefined()
+    })
+
+    it('removes it, taking Manage repositories away', async () => {
+      await mount(NONE, IDLE, { token: 'saved', login: null, locked: false })
+      expect(container.textContent).toContain('Admin token saved')
+      removeAdminToken.mockResolvedValue(NO_ADMIN)
+      await click(
+        [...adminPart().querySelectorAll('button')].find((each) => each.textContent === 'Remove'),
+      )
+      expect(removeAdminToken).toHaveBeenCalled()
+      expect(removeGitHubToken).not.toHaveBeenCalled()
+      expect(button('Manage repositories')).toBeUndefined()
+      expect(adminField()).not.toBeNull()
+    })
   })
 
   it('says when GitHub can’t be reached or refuses the token', async () => {

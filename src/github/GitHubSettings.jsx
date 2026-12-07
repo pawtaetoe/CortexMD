@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { errorMessage } from '../vault/vault.js'
-import { field, smallButton } from '../panels/settingsControls.js'
+import { smallButton } from '../panels/settingsControls.js'
 import { isMobile } from '../ui/compact.js'
 import { SettingsSection } from '../panels/SettingsSection.jsx'
+import { ActionNote } from './admin/AdminSection.jsx'
+import { AdminTokenSettings } from './AdminTokenSettings.jsx'
 import { RepoPicker } from './RepoPicker.jsx'
+import { TokenField } from './TokenField.jsx'
 import {
   githubAvailableRepos,
   githubInfo,
@@ -17,14 +20,12 @@ import { lastRefreshedText, useGitHubStatus } from './useGitHub.js'
 
 // Settings → GitHub (docs/04 §2): the work token, kept in the credential store and never
 // shown again once saved; the repositories to mirror; the ones agents may write to; and
-// Refresh now with how the last refresh went.
-export function GitHubSettings() {
+// Refresh now with how the last refresh went; then the admin token.
+// - `onManage()`: opens the Repository admin tab.
+export function GitHubSettings({ onManage }) {
   // `{ info }` as githubInfo gives it, or `{ error }`; null until loaded.
   const [loaded, setLoaded] = useState(null)
   const [status, setStatus] = useGitHubStatus()
-  // The token field: shown with no token, or after Replace.
-  const [replacing, setReplacing] = useState(false)
-  const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   // `{ kind: 'done' | 'error', text }` after an action.
   const [note, setNote] = useState(null)
@@ -86,17 +87,10 @@ export function GitHubSettings() {
   }
 
   const { info } = loaded
-  const editing = info.token === 'none' || replacing
-  const saveToken = async (event) => {
-    event.preventDefault()
-    if (!token.trim()) return
+  const saveToken = async (token) => {
     const saved = await run(() => setGitHubToken(token), 'Saved the token. Refreshing…')
-    // The typed token leaves the page either way once it was sent.
-    setToken('')
-    if (saved) {
-      setReplacing(false)
-      setChoices(NO_CHOICES)
-    }
+    if (saved) setChoices(NO_CHOICES)
+    return saved
   }
   const removeToken = async () => {
     if (await run(removeGitHubToken, 'Removed the token from this device.')) {
@@ -112,59 +106,16 @@ export function GitHubSettings() {
 
   return (
     <Section>
-      {editing ? (
-        <form onSubmit={saveToken} className="space-y-1">
-          <label className="block space-y-1 text-xs text-stone-600 dark:text-stone-300">
-            <span className="block">Personal access token (classic)</span>
-            <span className="flex items-end gap-2">
-              <input
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={token}
-                placeholder="ghp_…"
-                onChange={(event) => setToken(event.target.value)}
-                className={field}
-              />
-              <button type="submit" disabled={busy || !token.trim()} className={smallButton}>
-                Save
-              </button>
-            </span>
-          </label>
-          <p className="text-xs text-stone-500 dark:text-stone-400">
-            Give it the repo and project scopes. It is kept in this device’s credential store.
-          </p>
-          {replacing && (
-            <button
-              type="button"
-              className={smallButton}
-              onClick={() => {
-                setReplacing(false)
-                setToken('')
-              }}
-            >
-              Cancel
-            </button>
-          )}
-        </form>
-      ) : (
-        <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-xs text-stone-600 dark:text-stone-300">
-            Token saved <span aria-hidden="true">••••••••</span>
-          </p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setReplacing(true)}
-            className={smallButton}
-          >
-            Replace
-          </button>
-          <button type="button" disabled={busy} onClick={removeToken} className={smallButton}>
-            Remove
-          </button>
-        </div>
-      )}
+      <TokenField
+        label="Personal access token (classic)"
+        hint="Give it the repo and project scopes. It is kept in this device’s credential store."
+        placeholder="ghp_…"
+        saved={info.token !== 'none'}
+        savedText="Token saved"
+        busy={busy}
+        onSave={saveToken}
+        onRemove={removeToken}
+      />
       {info.token === 'session' && (
         <p className="text-xs text-amber-800 dark:text-amber-300">
           This system has no credential store, so the token lasts until CortexMD quits.
@@ -207,13 +158,8 @@ export function GitHubSettings() {
           {problem}
         </p>
       )}
-      {/* Always there, so a note coming or going never shifts the panel. */}
-      <p
-        aria-live="polite"
-        className={`min-h-4 text-xs ${note?.kind === 'error' ? 'text-red-700 dark:text-red-300' : 'text-stone-500 dark:text-stone-400'}`}
-      >
-        {note?.text}
-      </p>
+      <ActionNote note={note} />
+      <AdminTokenSettings onManage={onManage} />
     </Section>
   )
 }

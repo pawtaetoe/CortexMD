@@ -12,8 +12,9 @@ import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 // - `font`, `onFont(kind, id)`: every note's default `{ style, size }` (noteFont.js); a
 //   page's ⋯ menu can set its own.
 // - `onServerChange(info)`: Server was turned on or off or paired (vault.js `serverInfo`).
+// - `onManageRepos()`: opens the Repository admin tab.
 // Server, GitHub and Agent access load and change their own settings.
-export function SettingsView({ width, onWidth, font, onFont, onServerChange }) {
+export function SettingsView({ width, onWidth, font, onFont, onServerChange, onManageRepos }) {
   const choices = [
     {
       label: 'Note width',
@@ -58,7 +59,7 @@ export function SettingsView({ width, onWidth, font, onFont, onServerChange }) {
           ))}
         </SettingsSection>
         <ServerSettings onChange={onServerChange} />
-        <GitHubSettings />
+        <GitHubSettings onManage={onManageRepos} />
         {/* Coding agents don't run on phones, so there is no endpoint (docs/02 §6). */}
         {!isMobile && <AgentAccessSettings />}
       </div>

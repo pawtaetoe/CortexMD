@@ -254,6 +254,9 @@ export const ERROR_MESSAGES = {
   ALREADY_EXISTS: 'A page or file with that name is already there. Choose a different name.',
   POLICY_DENIED: 'This page’s write policy doesn’t allow that change. Change its policy first.',
   STALE_REV: 'This page changed in another app meanwhile. Try again on the version now shown.',
+  CONFLICT:
+    'This page changed on another device too. Your version was kept as a conflict copy beside it.',
+  RESYNC_REQUIRED: 'This device was away from the server too long. CortexMD is syncing everything again.',
   TOO_LARGE: 'That file is over the 100 MB limit. Choose a smaller file.',
   NOT_AN_IMAGE: 'That file isn’t a PNG, JPEG, GIF, WebP or SVG image. Choose an image instead.',
   FRONTMATTER_INVALID:

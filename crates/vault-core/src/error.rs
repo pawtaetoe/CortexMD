@@ -20,6 +20,14 @@ pub enum VaultError {
     PolicyDenied { path: String, policy: WritePolicy },
     #[error("{path} changed since it was read; re-read it and retry")]
     StaleRev { path: String, current: RevHash },
+    // A sync push that could not merge; the server keeps `current` (docs/02 §4).
+    #[error("{path} changed on the server in a way that doesn't merge with this version")]
+    Conflict { path: String, current: RevHash },
+    // A manifest asked for changes older than the server keeps, or from another epoch.
+    #[error(
+        "the server no longer has every change since this device last synced; sync everything again"
+    )]
+    ResyncRequired,
     #[error("file is {size} bytes, over the {limit}-byte attachment limit")]
     TooLarge { size: usize, limit: usize },
     #[error("{0} isn't a PNG, JPEG, GIF, WebP or SVG image, so it can't be a cover")]
@@ -84,6 +92,8 @@ error_codes! {
     AlreadyExists => "ALREADY_EXISTS",
     PolicyDenied => "POLICY_DENIED",
     StaleRev => "STALE_REV",
+    Conflict => "CONFLICT",
+    ResyncRequired => "RESYNC_REQUIRED",
     TooLarge => "TOO_LARGE",
     NotAnImage => "NOT_AN_IMAGE",
     FrontmatterInvalid => "FRONTMATTER_INVALID",
@@ -112,6 +122,20 @@ impl serde::Serialize for ErrorCode {
     }
 }
 
+// A sync client reads codes back from error bodies; one it doesn't know is `INTERNAL`.
+impl<'de> serde::Deserialize<'de> for ErrorCode {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let code = String::deserialize(deserializer)?;
+        Ok(Self::ALL
+            .iter()
+            .copied()
+            .find(|known| known.as_str() == code)
+            .unwrap_or(Self::Internal))
+    }
+}
+
 impl VaultError {
     pub fn code(&self) -> ErrorCode {
         match self {
@@ -120,6 +144,8 @@ impl VaultError {
             Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
             Self::PolicyDenied { .. } => ErrorCode::PolicyDenied,
             Self::StaleRev { .. } => ErrorCode::StaleRev,
+            Self::Conflict { .. } => ErrorCode::Conflict,
+            Self::ResyncRequired => ErrorCode::ResyncRequired,
             Self::TooLarge { .. } => ErrorCode::TooLarge,
             Self::NotAnImage(_) => ErrorCode::NotAnImage,
             Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => {

@@ -31,6 +31,7 @@ use crate::store::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkRefe
 use crate::store::writer::{
     Change, CommitListener, Locked, VaultWriter, is_free, normalize_text, read_file,
 };
+use crate::sync::effects::SyncEffects;
 
 mod across;
 mod agent;
@@ -299,7 +300,11 @@ impl Vault {
             .iter()
             .filter_map(|path| VaultPath::parse(path).ok())
             .collect();
-        self.writer_mut()?.adopt_external(&paths, user)
+        let writer = self.writer_mut()?;
+        let failed = writer.adopt_external(&paths, user)?;
+        // A sync server also logs them, so clients pull them (docs/02 §2).
+        writer.log_outside(&paths)?;
+        Ok(failed)
     }
 
     // Notes whose indexed version is not the one history knows, without reading a file:
@@ -801,7 +806,16 @@ impl Vault {
                 op: Some(AgentOp::MoveReferrer),
             });
         }
-        self.commit(changes, actor)?;
+        // Recorded as moves for sync: a server logs them, a client queues them (docs/02 §4).
+        let effects = SyncEffects {
+            moves: moved
+                .iter()
+                .map(|page| (page.from.clone(), page.to.clone()))
+                .collect(),
+            queue_moves: true,
+            bases: Vec::new(),
+        };
+        self.commit_synced(changes, &effects, actor)?;
         Ok(moved)
     }
 
@@ -1287,17 +1301,35 @@ impl Vault {
     }
 
     // The writer and its history; a read-only vault has neither.
-    fn writer(&self) -> Result<&VaultWriter> {
+    pub(crate) fn writer(&self) -> Result<&VaultWriter> {
         self.writer.as_ref().ok_or(VaultError::ReadOnly)
     }
 
     // Every change to the vault goes through here, so a read-only vault refuses them all.
-    fn writer_mut(&mut self) -> Result<&mut VaultWriter> {
+    pub(crate) fn writer_mut(&mut self) -> Result<&mut VaultWriter> {
         self.writer.as_mut().ok_or(VaultError::ReadOnly)
     }
 
     fn commit(&mut self, changes: Vec<Change>, actor: &Actor) -> Result<Vec<Option<RevHash>>> {
         self.commit_with_bin(changes, &BinChange::None, actor)
+    }
+
+    // A commit with sync effects at its commit point, then the index brought up to date.
+    pub(crate) fn commit_synced(
+        &mut self,
+        changes: Vec<Change>,
+        effects: &SyncEffects,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
+        let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
+        let results = self.writer_mut()?.commit_synced(changes, effects, actor)?;
+        self.index().refresh(paths)?;
+        Ok(results)
+    }
+
+    // Brings the index up to date with files a sync server's push changed under its lock.
+    pub(crate) fn refresh_index(&mut self, paths: Vec<VaultPath>) -> Result<()> {
+        self.index().refresh(paths)
     }
 
     fn commit_with_bin(
@@ -1641,14 +1673,25 @@ fn clear_index_cache(index_cache: &Path, keep: Option<&str>) {
     }
 }
 
+// `<note>.conflict-<device_id>.md`, or `.attachments/<id>.conflict-<device_id>.<ext>`.
 // Long note names are shortened and tagged with a path hash to stay unique.
-fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<VaultPath> {
+pub(crate) fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<VaultPath> {
     let invalid = |reason| VaultError::PathInvalid {
         path: device_id.to_owned(),
         reason,
     };
     if device_id.contains('/') {
         return Err(invalid("device id must be one path segment"));
+    }
+    if !path.is_note() {
+        let name = attachment_name(path);
+        let (id, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        let ext = if ext.is_empty() {
+            String::new()
+        } else {
+            format!(".{ext}")
+        };
+        return VaultPath::parse(&format!(".attachments/{id}{CONFLICT_MARK}{device_id}{ext}"));
     }
     let slug = slug_of(path);
     let (dir, stem) = match slug.rsplit_once('/') {

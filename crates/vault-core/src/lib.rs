@@ -4,6 +4,7 @@ mod error;
 mod index;
 mod notes;
 mod store;
+mod sync;
 mod vault;
 
 pub use agent::session::SessionLog;
@@ -35,6 +36,15 @@ pub use store::hash::RevHash;
 pub use store::service::{VaultGone, VaultQueue, VaultService};
 pub use store::state_db::{BinEntry, Binned, HistoryEntry};
 pub use store::writer::{Change, CommitListener, Committed, VaultWriter};
+pub use sync::client::{RemoteError, SyncDevice, SyncError, SyncReport, SyncTransport, sync_once};
+pub use sync::direct::DirectTransport;
+pub use sync::effects::Base;
+pub use sync::protocol::{
+    BASE_HASH_HEADER, CONTENT_SHA256_HEADER, MIN_CLIENT_VERSION, Manifest, ManifestEntry,
+    ManifestMove, MoveRequest, PushReply, Pushed, RemoteFile, SEQ_HEADER, SYNC_VERSION,
+    version_at_least,
+};
+pub use sync::server::sync_upload_dir;
 pub use vault::{
     Backlink, BlockTarget, ConflictOriginals, EditorSave, Imported, LocalTime, LoggedSession,
     Moved, NoteDraft, NoteSlice, Outline, OutlineLink, Vault, is_conflict_copy,

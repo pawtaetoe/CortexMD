@@ -1,0 +1,497 @@
+// Sync scenarios between one server vault and client vaults (docs/02 §4).
+
+mod sync_common;
+
+use std::cell::Cell;
+use std::fs;
+
+use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
+use vault_core::{
+    DirectTransport, ErrorCode, Manifest, Pushed, RemoteError, RemoteFile, RevHash, SyncDevice,
+    SyncError, SyncTransport, VaultPath, sync_once,
+};
+
+#[test]
+fn a_first_sync_pulls_the_servers_files_and_pushes_the_devices() {
+    let mut cluster = Cluster::new(1);
+    put(
+        &mut cluster.server.lock().unwrap(),
+        "server.md",
+        "# Server\n",
+    );
+    put(cluster.device(0), "device.md", "# Device\n");
+    let report = cluster.sync(0);
+    assert!(report.full);
+    assert_eq!(report.pulled, ["server.md"]);
+    assert_eq!(report.pushed, ["device.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+}
+
+#[test]
+fn concurrent_appends_to_one_note_merge_with_the_servers_first() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "inbox.md", "# Inbox\n- 09:00 one\n");
+    cluster.settle();
+    let base = text(cluster.device(0), "inbox.md").unwrap();
+    put(
+        cluster.device(0),
+        "inbox.md",
+        &format!("{base}- 09:05 first\n"),
+    );
+    put(
+        cluster.device(1),
+        "inbox.md",
+        &format!("{base}- 09:06 second\n"),
+    );
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert_eq!(report.merged, ["inbox.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    assert_eq!(
+        text(cluster.device(1), "inbox.md").unwrap(),
+        "# Inbox\n- 09:00 one\n- 09:05 first\n- 09:06 second\n",
+    );
+}
+
+#[test]
+fn overlapping_edits_keep_the_servers_version_and_a_conflict_copy() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\nship friday\n");
+    cluster.settle();
+    put(cluster.device(0), "plan.md", "# Plan\nship monday\n");
+    put(cluster.device(1), "plan.md", "# Plan\nship tuesday\n");
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert_eq!(report.conflict_copies, ["plan.conflict-alice-d1.md"]);
+    let device = cluster.device(1);
+    assert_eq!(text(device, "plan.md").unwrap(), "# Plan\nship monday\n");
+    assert_eq!(
+        text(device, "plan.conflict-alice-d1.md").unwrap(),
+        "# Plan\nship tuesday\n",
+    );
+    cluster.settle();
+    cluster.assert_converged();
+}
+
+#[test]
+fn a_second_conflict_never_replaces_the_first_copy() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "a\n");
+    cluster.settle();
+    for (theirs, mine) in [("b\n", "c\n"), ("d\n", "e\n")] {
+        put(cluster.device(0), "plan.md", theirs);
+        put(cluster.device(1), "plan.md", mine);
+        cluster.settle();
+    }
+    let device = cluster.device(1);
+    assert_eq!(text(device, "plan.conflict-alice-d1.md").unwrap(), "c\n");
+    assert_eq!(text(device, "plan.conflict-alice-d1-2.md").unwrap(), "e\n");
+    cluster.assert_converged();
+}
+
+#[test]
+fn the_same_new_path_on_two_devices_keeps_both() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "idea.md", "first\n");
+    put(cluster.device(1), "idea.md", "second\n");
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server["idea.md"], b"first\n");
+    assert_eq!(server["idea.conflict-alice-d1.md"], b"second\n");
+}
+
+#[test]
+fn an_edit_wins_over_a_delete_made_first() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "note.md", "keep\n");
+    cluster.settle();
+    let device = cluster.device(0);
+    let current = rev(device, "note.md");
+    device
+        .bin_page(&path("note.md"), &current, &human())
+        .unwrap();
+    put(cluster.device(1), "note.md", "keep\nedited\n");
+    cluster.sync(0);
+    cluster.settle();
+    cluster.assert_converged();
+    assert_eq!(cluster.server_files()["note.md"], b"keep\nedited\n");
+}
+
+#[test]
+fn an_edit_wins_over_a_delete_made_after() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "note.md", "keep\n");
+    cluster.settle();
+    put(cluster.device(1), "note.md", "keep\nedited\n");
+    cluster.sync(1);
+    let device = cluster.device(0);
+    let current = rev(device, "note.md");
+    device
+        .bin_page(&path("note.md"), &current, &human())
+        .unwrap();
+    cluster.settle();
+    cluster.assert_converged();
+    assert_eq!(cluster.server_files()["note.md"], b"keep\nedited\n");
+}
+
+#[test]
+fn an_unedited_note_deleted_elsewhere_is_removed_here() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "note.md", "gone\n");
+    cluster.settle();
+    let device = cluster.device(0);
+    let current = rev(device, "note.md");
+    device
+        .bin_page(&path("note.md"), &current, &human())
+        .unwrap();
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert_eq!(report.removed, ["note.md"]);
+    cluster.assert_converged();
+    assert!(cluster.server_files().is_empty());
+}
+
+#[test]
+fn a_rename_and_an_edit_made_elsewhere_meet_in_one_note() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "draft.md", "# Draft\nline\n");
+    cluster.settle();
+    let device = cluster.device(0);
+    let current = rev(device, "draft.md");
+    device
+        .move_note(&path("draft.md"), &path("final.md"), &current, &human())
+        .unwrap();
+    put(cluster.device(1), "draft.md", "# Draft\nline\nedited\n");
+    cluster.sync(1);
+    let report = cluster.sync(0);
+    assert_eq!(
+        report.moves_sent,
+        [("draft.md".to_owned(), "final.md".to_owned())]
+    );
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server.keys().collect::<Vec<_>>(), ["final.md"]);
+    assert_eq!(server["final.md"], b"# Draft\nline\nedited\n");
+}
+
+#[test]
+fn an_edit_and_a_rename_made_elsewhere_meet_in_one_note() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "draft.md", "# Draft\nline\n");
+    cluster.settle();
+    let device = cluster.device(0);
+    let current = rev(device, "draft.md");
+    device
+        .move_note(&path("draft.md"), &path("final.md"), &current, &human())
+        .unwrap();
+    cluster.sync(0);
+    put(cluster.device(1), "draft.md", "# Draft\nline\nedited\n");
+    let report = cluster.sync(1);
+    assert_eq!(
+        report.moved_here,
+        [("draft.md".to_owned(), "final.md".to_owned())]
+    );
+    assert_eq!(report.pushed, ["final.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server.keys().collect::<Vec<_>>(), ["final.md"]);
+    assert_eq!(server["final.md"], b"# Draft\nline\nedited\n");
+}
+
+#[test]
+fn a_move_with_sub_pages_and_links_syncs_as_moves_and_edits() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "a.md", "# A\n");
+    put(cluster.device(0), "a/child.md", "# Child\n");
+    put(cluster.device(0), "ref.md", "see [[a/child]]\n");
+    cluster.settle();
+    let device = cluster.device(0);
+    let current = rev(device, "a.md");
+    device
+        .move_note(&path("a.md"), &path("b.md"), &current, &human())
+        .unwrap();
+    let report = cluster.sync(0);
+    assert_eq!(report.moves_sent.len(), 2);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(
+        server.keys().collect::<Vec<_>>(),
+        ["b.md", "b/child.md", "ref.md"]
+    );
+    assert_eq!(server["ref.md"], b"see [[b/child]]\n");
+}
+
+#[test]
+fn attachments_never_merge_and_keep_a_conflict_copy() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), ".attachments/abc123.png", "v1");
+    cluster.settle();
+    put(cluster.device(0), ".attachments/abc123.png", "v2");
+    put(cluster.device(1), ".attachments/abc123.png", "v3");
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server[".attachments/abc123.png"], b"v2");
+    assert_eq!(server[".attachments/abc123.conflict-alice-d1.png"], b"v3");
+}
+
+#[test]
+fn a_lost_server_state_makes_devices_resync_without_resurrecting_deletes() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "kept.md", "kept\n");
+    put(cluster.device(0), "deleted.md", "deleted\n");
+    cluster.settle();
+    put(cluster.device(0), "new.md", "offline\n");
+    // The server comes back without its state and without `deleted.md`.
+    let root = {
+        let server = cluster.server.lock().unwrap();
+        server.root().to_path_buf()
+    };
+    let replaced = std::mem::replace(
+        &mut *cluster.server.lock().unwrap(),
+        open(&tempdir_for_swap()),
+    );
+    drop(replaced);
+    fs::remove_file(root.join("deleted.md")).unwrap();
+    fs::remove_dir_all(root.join(".cortex")).unwrap();
+    let mut server = open(&root);
+    server.serve_sync().unwrap();
+    *cluster.server.lock().unwrap() = server;
+
+    let report = cluster.sync(0);
+    assert!(report.full);
+    assert_eq!(report.removed, ["deleted.md"]);
+    assert_eq!(report.pushed, ["new.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server.keys().collect::<Vec<_>>(), ["kept.md", "new.md"]);
+}
+
+// A vault to hold the server's slot while its folder is swapped; kept for the test run.
+fn tempdir_for_swap() -> std::path::PathBuf {
+    let dir = tempfile::tempdir().unwrap();
+    dir.keep()
+}
+
+// Writes `typed` to the device's file outside the vault when the engine fetches it.
+struct TypingDuringPull<'a> {
+    inner: DirectTransport<'a>,
+    file: std::path::PathBuf,
+    typed: &'a str,
+    done: Cell<bool>,
+}
+
+impl SyncTransport for TypingDuringPull<'_> {
+    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+        self.inner.manifest(since, epoch)
+    }
+
+    fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
+        if !self.done.replace(true) {
+            fs::write(&self.file, self.typed).unwrap();
+        }
+        self.inner.get_file(path)
+    }
+
+    fn put_file(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+    ) -> Result<Pushed, RemoteError> {
+        self.inner.put_file(path, bytes, base)
+    }
+
+    fn delete_file(&self, path: &VaultPath, base: &RevHash) -> Result<Pushed, RemoteError> {
+        self.inner.delete_file(path, base)
+    }
+
+    fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError> {
+        self.inner.move_file(from, to)
+    }
+}
+
+#[test]
+fn a_pull_never_overwrites_typing_that_landed_meanwhile() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "note.md", "one\n");
+    cluster.settle();
+    put(cluster.device(0), "note.md", "one\ntwo\n");
+    cluster.sync(0);
+    let file = cluster.device(1).root().join("note.md");
+    let transport = TypingDuringPull {
+        inner: DirectTransport::new(&cluster.server, USER),
+        file,
+        typed: "zero\none\n",
+        done: Cell::new(false),
+    };
+    let report = sync_over(&mut cluster.devices[1], &transport);
+    assert_eq!(report.skipped, ["note.md"]);
+    assert!(report.pulled.is_empty());
+    assert_eq!(text(cluster.device(1), "note.md").unwrap(), "zero\none\n");
+    cluster.settle();
+    cluster.assert_converged();
+    assert_eq!(cluster.server_files()["note.md"], b"zero\none\ntwo\n");
+}
+
+// Answers every manifest as a server that needs a newer client.
+struct NewerServer<'a>(DirectTransport<'a>);
+
+impl SyncTransport for NewerServer<'_> {
+    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+        let mut manifest = self.0.manifest(since, epoch)?;
+        manifest.min_client_version = "999.0.0".to_owned();
+        Ok(manifest)
+    }
+
+    fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
+        self.0.get_file(path)
+    }
+
+    fn put_file(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+    ) -> Result<Pushed, RemoteError> {
+        self.0.put_file(path, bytes, base)
+    }
+
+    fn delete_file(&self, path: &VaultPath, base: &RevHash) -> Result<Pushed, RemoteError> {
+        self.0.delete_file(path, base)
+    }
+
+    fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError> {
+        self.0.move_file(from, to)
+    }
+}
+
+#[test]
+fn a_server_needing_a_newer_client_stops_sync_and_changes_nothing() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "note.md", "local\n");
+    let device = &mut cluster.devices[0];
+    let transport = NewerServer(DirectTransport::new(&cluster.server, USER));
+    let who = SyncDevice {
+        device_id: &device.id,
+        user: USER,
+    };
+    let result = sync_once(&mut device.vault, &transport, who);
+    assert!(matches!(result, Err(SyncError::UpdateRequired { .. })));
+    assert!(cluster.server_files().is_empty());
+}
+
+#[test]
+fn a_stale_cursor_or_another_epoch_is_resync_required() {
+    let cluster = Cluster::new(0);
+    put(&mut cluster.server.lock().unwrap(), "a.md", "a\n");
+    let server = cluster.server.lock().unwrap();
+    let manifest = server.sync_manifest(0, None).unwrap();
+    assert!(manifest.full);
+    assert_eq!(manifest.entries.len(), 1);
+    let ahead = server.sync_manifest(manifest.seq + 1, Some(&manifest.epoch));
+    let other = server.sync_manifest(manifest.seq, Some("another"));
+    for result in [ahead, other] {
+        let error = result.unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ResyncRequired);
+    }
+    let caught_up = server
+        .sync_manifest(manifest.seq, Some(&manifest.epoch))
+        .unwrap();
+    assert!(!caught_up.full && caught_up.entries.is_empty());
+}
+
+#[test]
+fn pushes_on_a_stale_base_merge_or_conflict_on_the_server() {
+    let cluster = Cluster::new(0);
+    let mut server = cluster.server.lock().unwrap();
+    let actor = human();
+    let note = path("n.md");
+    let base = server.sync_push(&note, b"a\nb\nc\n", None, &actor).unwrap();
+    let Pushed::Accepted {
+        hash: Some(base), ..
+    } = base
+    else {
+        panic!("a create is stored as sent");
+    };
+    put(&mut server, "n.md", "A\nb\nc\n");
+    let merged = server
+        .sync_push(&note, b"a\nb\nC\n", Some(&base), &actor)
+        .unwrap();
+    assert!(matches!(&merged, Pushed::Merged { bytes, .. } if bytes == b"A\nb\nC\n"));
+    let conflict = server
+        .sync_push(&note, b"a\nB\nc\n", None, &actor)
+        .unwrap_err();
+    assert_eq!(conflict.code(), ErrorCode::Conflict);
+    assert_eq!(files(&server)["n.md"], b"A\nb\nC\n");
+}
+
+#[test]
+fn a_device_never_synced_to_has_nothing_to_send_for_a_move() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "a.md", "a\n");
+    let device = cluster.device(0);
+    let current = rev(device, "a.md");
+    device
+        .move_note(&path("a.md"), &path("b.md"), &current, &human())
+        .unwrap();
+    let report = cluster.sync(0);
+    assert!(report.moves_sent.is_empty());
+    assert_eq!(report.pushed, ["b.md"]);
+}
+
+#[test]
+fn a_device_that_is_offline_refuses_nothing_locally() {
+    struct Offline;
+    impl SyncTransport for Offline {
+        fn manifest(&self, _: i64, _: Option<&str>) -> Result<Manifest, RemoteError> {
+            Err(RemoteError::Unreachable("offline".to_owned()))
+        }
+        fn get_file(&self, _: &VaultPath) -> Result<RemoteFile, RemoteError> {
+            Err(RemoteError::Unreachable("offline".to_owned()))
+        }
+        fn put_file(
+            &self,
+            _: &VaultPath,
+            _: &[u8],
+            _: Option<&RevHash>,
+        ) -> Result<Pushed, RemoteError> {
+            Err(RemoteError::Unreachable("offline".to_owned()))
+        }
+        fn delete_file(&self, _: &VaultPath, _: &RevHash) -> Result<Pushed, RemoteError> {
+            Err(RemoteError::Unreachable("offline".to_owned()))
+        }
+        fn move_file(&self, _: &VaultPath, _: &VaultPath) -> Result<Pushed, RemoteError> {
+            Err(RemoteError::Unreachable("offline".to_owned()))
+        }
+    }
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "a.md", "a\n");
+    cluster.settle();
+    let device = cluster.device(0);
+    let current = rev(device, "a.md");
+    device
+        .move_note(&path("a.md"), &path("b.md"), &current, &human())
+        .unwrap();
+    put(cluster.device(0), "b.md", "a\nmore\n");
+    let device = &mut cluster.devices[0];
+    let who = SyncDevice {
+        device_id: &device.id,
+        user: USER,
+    };
+    assert!(matches!(
+        sync_once(&mut device.vault, &Offline, who),
+        Err(SyncError::Remote(RemoteError::Unreachable(_))),
+    ));
+    let report = cluster.sync(0);
+    assert_eq!(report.moves_sent, [("a.md".to_owned(), "b.md".to_owned())]);
+    cluster.assert_converged();
+    assert_eq!(cluster.server_files()["b.md"], b"a\nmore\n");
+}

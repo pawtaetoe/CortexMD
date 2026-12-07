@@ -866,6 +866,7 @@ name = "cortex-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "github-sync",
  "jiff 1.1.0",
  "rmcp",
  "schemars 1.2.3",

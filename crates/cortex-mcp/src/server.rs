@@ -12,6 +12,7 @@ use vault_core::{
 };
 
 use crate::clock::Clock;
+use crate::github_host::GitHubHost;
 use crate::host::{Side, VaultHost, VaultTask, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
@@ -21,11 +22,14 @@ use crate::params::{
 use crate::reply::{self, ToolError, ToolResult};
 
 const MAX_SEARCH_LIMIT: usize = 50;
+// Where project notes live, as vault-core keeps them (docs/02 §3).
+const PROJECTS_DIR: &str = "projects";
 const SNIPPET_LINES: usize = 2;
 const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
 read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
 with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_review_note \
-or kb_capture, or ask the user.";
+or kb_capture, or ask the user. GitHub: call gh_read_issue before gh_update_issue and pass its \
+updated_at as base_updated_at; writes are queued, so `pending` is success.";
 
 // Who the tools act for: the token's user, as an agent, on this endpoint's device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +44,8 @@ pub struct AgentIdentity {
 #[derive(Clone)]
 pub struct CortexMcp {
     host: Arc<dyn VaultHost>,
+    // The endpoint's GitHub mirror, if it has one (docs/04 §4).
+    pub(crate) github: Option<Arc<dyn GitHubHost>>,
     clock: Arc<dyn Clock>,
     identity: Arc<AgentIdentity>,
     tool_router: ToolRouter<Self>,
@@ -50,21 +56,36 @@ impl CortexMcp {
     pub fn new(host: Arc<dyn VaultHost>, identity: AgentIdentity, clock: Arc<dyn Clock>) -> Self {
         Self {
             host,
+            github: None,
             clock,
             identity: Arc::new(identity),
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router() + Self::github_router(),
         }
     }
 
+    // Serves the gh_* tools and briefing issue lines from `github`'s mirror.
+    pub fn with_github(mut self, github: Arc<dyn GitHubHost>) -> Self {
+        self.github = Some(github);
+        self
+    }
+
     #[tool(
-        description = "Project briefing: decisions and constraints, the last two session handoffs, linked pages and the project note, within max_tokens."
+        description = "Project briefing: decisions and constraints, the last two session handoffs, linked pages and the project note, then one `owner/repo#n [state] title` line per [[gh:…]] issue it links, within max_tokens."
     )]
     async fn kb_briefing(&self, Parameters(params): Parameters<BriefingParams>) -> CallToolResult {
+        let max_tokens = params.max_tokens;
         let result = self
             .on_project_side(move |vault, _, side| {
-                vault.briefing(&params.project, params.max_tokens, side.prefix)
+                let briefing = vault.briefing(&params.project, params.max_tokens, side.prefix)?;
+                // The briefing read the note, so the project name makes a valid path.
+                let project = VaultPath::parse(&format!("{PROJECTS_DIR}/{}.md", params.project))?;
+                Ok::<_, VaultError>((briefing, vault.gh_refs_in(&project)?))
             })
             .await;
+        let result = match result {
+            Ok((briefing, refs)) => Ok(self.with_issue_lines(briefing, refs, max_tokens).await),
+            Err(error) => Err(error),
+        };
         reply::text(result)
     }
 

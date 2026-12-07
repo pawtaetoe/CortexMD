@@ -69,3 +69,14 @@ export function play(before, elements, origin, moved, added = new Map()) {
     running.set(element, animation)
   }
 }
+
+// Fades in each of `elements`, as rows new to a list, reduced motion or not; more than
+// MAX_MOVED at once, as in a big batch, simply appear.
+export function fadeIn(elements) {
+  if (elements.length > MAX_MOVED) return
+  for (const element of elements) {
+    if (typeof element.animate !== 'function') continue
+    running.get(element)?.cancel()
+    running.set(element, fade(element))
+  }
+}

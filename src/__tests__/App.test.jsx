@@ -360,6 +360,29 @@ describe('App, pages renamed on opening the vault', () => {
     expect(localStorage.getItem(`cortexmd.lastNote:${VAULT}`)).toBe('idea-2/child.md')
     expect(container.querySelector('.note-content')).not.toBeNull()
   })
+
+  const IDEA = [{ path: 'idea-2.md', title: 'Idea' }, ...BEFORE]
+  it.each([
+    ['at launch', null],
+    ['after a vault switch', { items: IDEA, last: null }],
+  ])('shows the pin of a page renamed on opening with the list, %s', async (_, initial) => {
+    const proto = HTMLElement.prototype
+    const { animate } = proto
+    proto.animate = vi.fn(() => ({ cancel() {} }))
+    window.matchMedia = () => ({ matches: false })
+    try {
+      localStorage.setItem(`cortexmd.pins:${VAULT}`, JSON.stringify(['idea.md']))
+      listNotes.mockResolvedValue(IDEA)
+      await render({ root: VAULT, name: 'Notes', renamed: [page('idea.md', 'idea-2.md')] }, initial)
+      await settle()
+      expect(container.querySelector('[data-flip="pinned:idea-2.md"]')).not.toBeNull()
+      // Nothing fades in.
+      expect(proto.animate).not.toHaveBeenCalled()
+    } finally {
+      proto.animate = animate
+      delete window.matchMedia
+    }
+  })
 })
 
 describe('App, a vault on a network drive', () => {

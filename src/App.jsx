@@ -24,6 +24,7 @@ import {
   isWithin,
   movedPath,
   movesFromRenames,
+  pathsAfterMoves,
   relocatePage,
 } from './pageMoves.js'
 import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
@@ -179,23 +180,30 @@ export function App({ vault, initial, onSwitched }) {
   // In-app moves under way: their pins, fonts, folds and recents follow them only once each
   // is done.
   const movesUnderWay = useRef(0)
-  // The vault's renames on opening (`vault.renamed`) whose page stores have followed them.
-  const followedRenames = useRef(null)
+  // The vault's renames on opening (`vault.renamed`), and those the page stores followed.
+  const openingRenames = vault?.renamed
+  const [followedRenames, setFollowedRenames] = useState(null)
+  // Their moves while the page stores have yet to follow them, else null.
+  const launchMoves = useMemo(
+    () =>
+      openingRenames?.length && followedRenames !== openingRenames
+        ? movesFromRenames([...listed], openingRenames)
+        : null,
+    [openingRenames, followedRenames, listed],
+  )
   // Pages deleted or moved by another app take their pins, fonts, folds and recents with
   // them, so none lands on a later page at the same path. Pages renamed on opening keep
   // theirs, and the last note, as after a move; before the launch reopen below runs.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
-    const renamed = vault?.renamed ?? []
-    if (renamed.length && followedRenames.current !== renamed) {
-      followedRenames.current = renamed
-      const moves = movesFromRenames([...listed], renamed)
-      afterMoves(moves)
-      linkedFromAfterMoves(moves)
-      rememberedAfterMoves(root, moves)
+    if (launchMoves) {
+      setFollowedRenames(openingRenames)
+      afterMoves(launchMoves)
+      linkedFromAfterMoves(launchMoves)
+      rememberedAfterMoves(root, launchMoves)
     }
     keepListed(listed)
-  }, [notes, listed, keepListed, vault, afterMoves, root])
+  }, [notes, listed, keepListed, launchMoves, openingRenames, afterMoves, root])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -238,7 +246,11 @@ export function App({ vault, initial, onSwitched }) {
       ),
     [notes.items],
   )
-  const pinnedItems = useMemo(() => pinnedNotes(pins, notes.items), [pins, notes.items])
+  // Pins renamed on opening show at their new paths with the list, so none fades in after.
+  const pinnedItems = useMemo(
+    () => pinnedNotes(launchMoves ? pathsAfterMoves(pins, launchMoves) : pins, notes.items),
+    [pins, launchMoves, notes.items],
+  )
   const recentItems = useMemo(
     () => recentNotes(recents, notes.items, openedPath),
     [recents, notes.items, openedPath],

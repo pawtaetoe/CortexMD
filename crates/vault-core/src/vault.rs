@@ -2553,7 +2553,6 @@ mod tests {
     }
 
     // Opens the vault at `root` and renames its pages, as a launch does.
-    #[cfg(unix)]
     fn launch(root: &Path) -> (Vault, Vec<(String, VaultError)>) {
         let mut vault = open(root);
         let skipped = vault.rename_non_portable(&human()).unwrap();
@@ -2659,21 +2658,10 @@ mod tests {
         assert_eq!(text(&vault, "ro/ref.md"), "[[a-b]]\n");
     }
 
-    // Characters Windows forbids can't be written there, so this runs on Unix.
-    #[cfg(unix)]
-    #[test]
-    fn links_left_at_old_names_by_a_crash_after_the_renames_are_caught_up_at_the_next_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        outside(
-            root,
-            "index.md",
-            "[[Plan: Q3]] and [[Plan: Q3/Tasks?#Part]]\n",
-        );
-        outside(root, "Plan: Q3.md", "# Plan\n");
-        outside(root, "Plan: Q3/Tasks?.md", "Tasks\n");
+    // Opens the vault at `root` and commits its startup renames, then stops before pointing
+    // any link, as a crash would.
+    fn rename_then_stop(root: &Path) {
         let mut vault = open(root);
-        // The renames commit, then the app stops before pointing any link.
         let base = vault.root().to_path_buf();
         let writer = vault.writer.as_mut().unwrap();
         writer
@@ -2689,7 +2677,100 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    // A name past 120 bytes is renamed on every OS, so this runs on Windows too.
+    #[test]
+    fn links_left_at_an_over_long_names_old_name_by_a_crash_are_caught_up_at_the_next_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (long, cut) = ("p".repeat(125), "p".repeat(113));
+        outside(
+            root,
+            "index.md",
+            &format!("[[{long}]] and [[{long}/child#Part]]\n"),
+        );
+        outside(root, &format!("{long}.md"), "# Plan\n");
+        outside(root, &format!("{long}/child.md"), "Child\n");
+        rename_then_stop(root);
+        assert_eq!(
+            files(root),
+            [
+                "index.md".to_owned(),
+                format!("{cut}.md"),
+                format!("{cut}/child.md"),
+            ]
+        );
+
+        let (mut vault, skipped) = launch(root);
+        assert!(skipped.is_empty());
+        assert_eq!(
+            text(&vault, "index.md"),
+            format!("[[{cut}]] and [[{cut}/child#Part]]\n")
+        );
+        assert_eq!(vault.take_renamed(), Renames::default());
         drop(vault);
+        // Caught up once: the next open changes nothing.
+        let (vault, skipped) = launch(root);
+        assert!(skipped.is_empty());
+        assert_eq!(
+            text(&vault, "index.md"),
+            format!("[[{cut}]] and [[{cut}/child#Part]]\n")
+        );
+    }
+
+    // A note with Windows' read-only attribute holds back its links until it is cleared.
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_referrer_holds_back_its_links_until_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (long, cut) = ("p".repeat(125), "p".repeat(113));
+        outside(root, &format!("{long}.md"), "Page\n");
+        outside(root, "ref.md", &format!("[[{long}]]\n"));
+        outside(root, "top.md", &format!("[[{long}]]\n"));
+        let set_read_only = |read_only: bool| {
+            let file = root.join("ref.md");
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(read_only);
+            fs::set_permissions(&file, permissions).unwrap();
+        };
+        set_read_only(true);
+
+        let (mut vault, skipped) = launch(root);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "ref.md");
+        assert!(
+            matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(text(&vault, "ref.md"), format!("[[{long}]]\n"));
+        assert_eq!(text(&vault, "top.md"), format!("[[{cut}]]\n"));
+        let mut held_back = renamed(&format!("{long}.md"), &format!("{cut}.md"));
+        held_back.links_updated = false;
+        assert_eq!(vault.take_renamed().renamed, vec![held_back]);
+        drop(vault);
+
+        set_read_only(false);
+        let (vault, skipped) = launch(root);
+        assert!(skipped.is_empty());
+        assert_eq!(text(&vault, "ref.md"), format!("[[{cut}]]\n"));
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn links_left_at_old_names_by_a_crash_after_the_renames_are_caught_up_at_the_next_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(
+            root,
+            "index.md",
+            "[[Plan: Q3]] and [[Plan: Q3/Tasks?#Part]]\n",
+        );
+        outside(root, "Plan: Q3.md", "# Plan\n");
+        outside(root, "Plan: Q3/Tasks?.md", "Tasks\n");
+        rename_then_stop(root);
         assert_eq!(
             files(root),
             ["Plan- Q3.md", "Plan- Q3/Tasks-.md", "index.md"]

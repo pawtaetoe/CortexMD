@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../SettingsPanel.jsx'
 
+vi.mock('../AgentAccessSettings.jsx', () => ({ AgentAccessSettings: () => null }))
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, onWidth, onFont, onClose

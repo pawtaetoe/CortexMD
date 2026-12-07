@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { copyText } from './clipboard.js'
 import { BinPanel } from './components/BinPanel.jsx'
 import { CalendarView } from './components/CalendarView.jsx'
 import { CommandPalette } from './components/CommandPalette.jsx'
@@ -604,15 +605,7 @@ export function App({ vault, initial, onSwitched }) {
         setNews('Copied the file path')
         opener.focus()
       } else if (id === 'copy-contents') {
-        const body = saveOpenWithin(path).then(async () => (await readNote(path)).body)
-        // WebKit only writes the clipboard during the click, so the write starts now with
-        // the text still to come.
-        if (typeof ClipboardItem === 'function') {
-          const text = body.then((value) => new Blob([value], { type: 'text/plain' }))
-          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })])
-        } else {
-          await navigator.clipboard.writeText(await body)
-        }
+        await copyText(saveOpenWithin(path).then(async () => (await readNote(path)).body))
         setNews('Copied the page')
         opener.focus()
       } else if (id === 'duplicate') {

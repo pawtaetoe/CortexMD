@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { FONT_SIZES, FONT_STYLES } from '../noteFont.js'
 import { NOTE_WIDTHS } from '../noteWidth.js'
+import { AgentAccessSettings } from './AgentAccessSettings.jsx'
 import { SegmentedControl } from './SegmentedControl.jsx'
 import { usePopover } from './usePopover.js'
 
@@ -10,6 +11,7 @@ import { usePopover } from './usePopover.js'
 // - `width`, `onWidth(id)`: the notes' width (noteWidth.js).
 // - `font`, `onFont(kind, id)`: every note's default `{ style, size }` (noteFont.js); a
 //   page's ⋯ menu can set its own.
+// Agent access below loads and changes its own settings.
 export function SettingsPanel({ anchor, opener, width, onWidth, font, onFont, onClose }) {
   const panel = useRef(null)
   usePopover(panel, { anchor, opener, onClose })
@@ -44,7 +46,7 @@ export function SettingsPanel({ anchor, opener, width, onWidth, font, onFont, on
         event.preventDefault()
         onClose()
       }}
-      className="menu-enter fixed z-50 w-72 rounded-xl border border-stone-200 bg-white p-4 shadow-lg shadow-stone-900/10 outline-none dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
+      className="menu-enter fixed z-50 max-h-[85vh] w-72 overflow-y-auto rounded-xl border border-stone-200 bg-white p-4 shadow-lg shadow-stone-900/10 outline-none dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
       <p className="text-sm font-semibold">Settings</p>
       {choices.map(({ label, options, value, onChange }) => (
@@ -63,6 +65,7 @@ export function SettingsPanel({ anchor, opener, width, onWidth, font, onFont, on
       <p className="mt-3 text-xs text-stone-500 dark:text-stone-400">
         A page’s ⋯ menu can set its own font and text size.
       </p>
+      <AgentAccessSettings />
     </div>
   )
 }

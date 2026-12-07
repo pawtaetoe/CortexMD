@@ -203,6 +203,23 @@ export const openKnownVault = (root) => invoke('open_known_vault', { root })
 // Takes the vault at `root` off the list; its folder and notes stay as they are.
 export const forgetVault = (root) => invoke('forget_vault', { root })
 
+// The local MCP endpoint for agents on this device (docs/02 §6), as Settings shows it:
+// `{ enabled, port, status, tokenSaved }`, `status` 'running', 'portInUse', 'off' or 'failed',
+// `tokenSaved` false when there is no credential store, so the token lasts this session only.
+export const agentAccessInfo = () => invoke('agent_access_info')
+
+// Turns the endpoint on or off; resolves as `agentAccessInfo`.
+export const setAgentAccess = (enabled) => invoke('set_agent_access', { enabled })
+
+// Moves the endpoint to `port` (1024 to 65535) and restarts it; resolves as `agentAccessInfo`.
+export const setAgentPort = (port) => invoke('set_agent_port', { port })
+
+// Replaces the token, so agents need the config again; resolves as `agentAccessInfo`.
+export const newAgentToken = () => invoke('new_agent_token')
+
+// The MCP client config, token included, as JSON text for the clipboard.
+export const agentMcpConfig = () => invoke('agent_mcp_config')
+
 // Words for each error code (errorCodes.json, from vault-core's ErrorCode), shown when the
 // backend sends a code without a message of its own.
 export const ERROR_MESSAGES = {

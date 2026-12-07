@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { issueTarget, mountIssueChip } from '../../github/issueChip.js'
 import { tabIntent } from '../../tabs/openIntent.js'
 import { isPageLinkLine, linkedPath, linkTitle } from '../pageLinks.js'
 
@@ -12,17 +13,20 @@ export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
 // - `onOpen(path, title, tab)`: opens the note at `path`, in a new tab as `tab` says
 //   (openIntent.js).
 // - `from`: the path of the page holding the links; they resolve on its side first.
+// - `onIssue(issue)`: opens the issue an `[[gh:owner/repo#12]]` chip names (issueChip.js).
 export const PageLinks = Extension.create({
   name: 'pageLinks',
 
   addOptions() {
-    return { titles: new Map(), icons: new Map(), onOpen: () => {}, from: '' }
+    return { titles: new Map(), icons: new Map(), onOpen: () => {}, onIssue: () => {}, from: '' }
   },
 
   addProseMirrorPlugins() {
-    const { onOpen, from } = this.options
+    const { onOpen, onIssue, from } = this.options
     // A link to a page that does not exist yet has nothing to open.
     const open = (state, node, tab) => {
+      const issue = issueTarget(node.attrs.target)
+      if (issue) return onIssue(issue)
       const { titles } = PAGE_LINKS_KEY.getState(state)
       const path = linkedPath(node.attrs.target, titles, from)
       if (titles.has(path)) onOpen(path, titles.get(path), tab)
@@ -98,6 +102,7 @@ function withDecorations({ titles, icons }, doc, from) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'page-link-line' }))
     }
     if (node.type.name !== 'wikilink') return true
+    if (issueTarget(node.attrs.target)) return false
     const path = linkedPath(node.attrs.target, titles, from)
     const title = linkTitle(node.attrs.target, titles, from)
     const missing = titles.size > 0 && !titles.has(path)
@@ -111,6 +116,17 @@ function withDecorations({ titles, icons }, doc, from) {
 function linkView(node, decorations) {
   const dom = document.createElement('a')
   dom.className = 'wikilink'
+  const issue = issueTarget(node.attrs.target)
+  if (issue) {
+    dom.setAttribute('data-wikilink', node.attrs.target)
+    const stop = mountIssueChip(dom, issue)
+    return {
+      dom,
+      // Another target is another view.
+      update: (next) => next.type === node.type && next.attrs.target === node.attrs.target,
+      destroy: stop,
+    }
+  }
   const render = (current, decos) => {
     dom.setAttribute('data-wikilink', current.attrs.target)
     const spec = decos.find((deco) => 'title' in deco.spec)?.spec ?? {}

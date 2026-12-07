@@ -267,6 +267,55 @@ body {
   text-decoration-style: dashed;
 }
 
+/* A GitHub issue (docs/04 §3): state, number, title and assignee as one tonal chip. */
+.note-content .wikilink.issue-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35em;
+  max-width: 100%;
+  border-radius: 6px;
+  background: var(--color-stone-100);
+  padding: 0.05em 0.4em;
+  color: var(--color-stone-800);
+  font-size: 0.92em;
+  text-decoration: none;
+  transition: background-color 120ms;
+}
+
+.note-content .wikilink.issue-chip:hover {
+  background: var(--color-stone-200);
+}
+
+.note-content .wikilink.issue-chip.is-missing {
+  cursor: pointer;
+  background: none;
+  padding-inline: 0;
+  color: var(--color-stone-500);
+  text-decoration: underline dashed;
+}
+
+.issue-chip-state {
+  color: var(--color-emerald-700);
+  font-weight: 600;
+}
+
+.issue-chip[data-state='closed'] .issue-chip-state {
+  color: var(--color-violet-700);
+}
+
+.issue-chip-number,
+.issue-chip-assignee {
+  color: var(--color-stone-500);
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-chip-title {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A line holding only a page link reads as a page block: icon, title, whole-row hover.
    As a flex row, the line break ProseMirror adds after the link takes no second line. */
 .note-content p.page-link-line {
@@ -1069,6 +1118,33 @@ body {
 
   .note-content p.page-link-line .wikilink:hover {
     background: var(--color-stone-800);
+  }
+
+  .note-content .wikilink.issue-chip {
+    background: var(--color-stone-800);
+    color: var(--color-stone-100);
+  }
+
+  .note-content .wikilink.issue-chip:hover {
+    background: var(--color-stone-700);
+  }
+
+  .note-content .wikilink.issue-chip.is-missing {
+    background: none;
+    color: var(--color-stone-400);
+  }
+
+  .issue-chip-state {
+    color: var(--color-emerald-300);
+  }
+
+  .issue-chip[data-state='closed'] .issue-chip-state {
+    color: var(--color-violet-300);
+  }
+
+  .issue-chip-number,
+  .issue-chip-assignee {
+    color: var(--color-stone-400);
   }
 
   .note-content .embed-loading,

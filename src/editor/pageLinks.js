@@ -65,13 +65,13 @@ export function linkTitle(target, titles, from) {
 }
 
 // Whether `paragraph` holds one wikilink and nothing else but spaces: a page link line,
-// shown as a page block (docs/03 §3).
+// shown as a page block (docs/03 §3). An issue chip alone stays a chip.
 export function isPageLinkLine(paragraph) {
   if (paragraph.type.name !== 'paragraph') return false
   let links = 0
   let other = false
   paragraph.forEach((child) => {
-    if (child.type.name === 'wikilink') links += 1
+    if (child.type.name === 'wikilink' && !child.attrs.target.startsWith('gh:')) links += 1
     else if (!child.isText || child.text.trim()) other = true
   })
   return links === 1 && !other

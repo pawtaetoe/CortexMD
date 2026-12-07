@@ -1,5 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createGitHubIssue } from '../../github/github.js'
 import { transferBlocks } from '../blockTransfer.js'
 import { clickBelow } from '../clickBelow.js'
 import { BlockKeys } from '../extensions/blockKeys.js'
@@ -89,6 +90,8 @@ const noticeBox =
 const noticeButton =
   'shrink-0 rounded-md px-2 py-0.5 font-medium transition-colors duration-[120ms] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-600 dark:hover:bg-amber-900'
 
+const NO_REPOS = []
+
 const UNSAVED_BEFORE_RESTORE = {
   message:
     'Your latest changes couldn’t be saved, so nothing was restored. Try again once they save.',
@@ -126,6 +129,9 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `copyOf` (`{ original }`, optional): the note is a conflict copy of the note at `original`
 //   (null once gone), so a notice says so; `onCompareCopy()` compares the two from it.
 // - `viewSwitch` (optional): the Document / Table / Kanban strip, in the page bar.
+// - `onOpenIssue(issue)` (optional, stable): opens a GitHub issue, `owner/repo#12`, from its
+//   chip.
+// - `issueRepos`: the mirrored GitHub repositories a to-do may become an issue in.
 export function NoteEditor({
   path,
   title,
@@ -154,7 +160,20 @@ export function NoteEditor({
   copyOf,
   onCompareCopy,
   viewSwitch = null,
+  onOpenIssue,
+  issueRepos = NO_REPOS,
 }) {
+  // Turn into issue on a to-do, while some repository is mirrored.
+  const issues = useMemo(
+    () =>
+      issueRepos.length
+        ? {
+            repos: issueRepos,
+            create: async (repo, issueTitle) => (await createGitHubIssue(repo, issueTitle)).target,
+          }
+        : null,
+    [issueRepos],
+  )
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
   const [properties, setLocalProperties] = useState(initialNote.properties)
@@ -211,6 +230,7 @@ export function NoteEditor({
         from: path,
         onOpen: (linked, linkedTitle, tab) =>
           onOpen({ path: linked, title: linkedTitle, tab }, 'body'),
+        onIssue: (issue) => onOpenIssue?.(issue),
       }),
       // A state setter, so the options read once stay current.
       ReviewMarks.configure({ onOpen: setReviewShown }),
@@ -651,6 +671,7 @@ export function NoteEditor({
               transfer={saver ? transfer : null}
               notePath={path}
               onError={(error) => setStatus({ kind: 'actionFailed', error })}
+              issues={issues}
             >
               <TableControls editor={editor}>
                 <EditorContent editor={editor} />

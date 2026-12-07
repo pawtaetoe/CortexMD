@@ -10,9 +10,9 @@ vi.mock('../../github/GitHubSettings.jsx', () => ({ GitHubSettings: () => null }
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, onWidth, onFont
+let root, container, onWidth, onFont, onImportNotion
 
-function mount(width = 'm') {
+function mount(width = 'm', importing = false) {
   act(() =>
     root.render(
       <SettingsView
@@ -20,6 +20,8 @@ function mount(width = 'm') {
         onWidth={onWidth}
         font={{ style: 'sans', size: 'm' }}
         onFont={onFont}
+        onImportNotion={onImportNotion}
+        importing={importing}
       />,
     ),
   )
@@ -30,6 +32,7 @@ beforeEach(() => {
   root = createRoot(container)
   onWidth = vi.fn()
   onFont = vi.fn()
+  onImportNotion = vi.fn()
 })
 
 afterEach(() => {
@@ -75,5 +78,17 @@ describe('SettingsView', () => {
     expect(onFont).toHaveBeenCalledWith('style', 'serif')
     act(() => radios('Text size')[0].click())
     expect(onFont).toHaveBeenCalledWith('size', 's')
+  })
+
+  it('starts Import from Notion on desktop, and not again while one runs', () => {
+    mount()
+    const section = container.querySelector('section[aria-labelledby="notion-heading"]')
+    expect(section.querySelector('h2').textContent).toBe('Import from Notion')
+    const button = section.querySelector('button')
+    act(() => button.click())
+    expect(onImportNotion).toHaveBeenCalledTimes(1)
+    mount('m', true)
+    expect(button.disabled).toBe(true)
+    expect(button.textContent).toBe('Importing…')
   })
 })

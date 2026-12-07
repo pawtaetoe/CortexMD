@@ -84,9 +84,11 @@ import {
   createSubPage,
   duplicatePage,
   errorMessage,
+  importNotion,
   listNotes,
   movePage,
   onAppResumed,
+  onNotionImportProgress,
   onVaultChanged,
   openToday,
   readNote,
@@ -94,6 +96,7 @@ import {
   revealPage,
   serverInfo,
 } from './vault/vault.js'
+import { importProgressText, importedText } from './vault/notionImport.js'
 import { SIDE_LABELS, plainPath, sideOf } from './vault/sides.js'
 import { switchVault } from './vault/vaultSwitch.js'
 import { useSyncStatus } from './vault/syncStatus.js'
@@ -743,6 +746,27 @@ export function App({ vault, initial, onSwitched }) {
   // A page from a template, being named: `{ path, title }` of the template.
   const [templating, setTemplating] = useState(null)
 
+  // Import from Notion: false, true while the zip is picked and read, then its last
+  // `{ done, total }` once pages are being written.
+  const [importing, setImporting] = useState(false)
+  const importFromNotion = async () => {
+    if (importing) return
+    setImporting(true)
+    const stop = await onNotionImportProgress(setImporting)
+    try {
+      const imported = await importNotion()
+      if (imported) {
+        await openMade({ path: imported.page, title: 'Notion import' })
+        setNews(importedText(imported))
+      }
+    } catch (error) {
+      setOpenError({ entry: null, message: `Couldn’t import from Notion. ${errorMessage(error)}` })
+    } finally {
+      stop()
+      setImporting(false)
+    }
+  }
+
   const openCapturedNow = useRef(openCaptured)
   useEffect(() => {
     openCapturedNow.current = openCaptured
@@ -1079,6 +1103,11 @@ export function App({ vault, initial, onSwitched }) {
       showAdmin()
       return
     }
+    if (action.kind === 'notion') {
+      returnTo?.focus?.()
+      importFromNotion()
+      return
+    }
     if (action.kind === 'today') {
       try {
         const path = await openToday()
@@ -1266,6 +1295,14 @@ export function App({ vault, initial, onSwitched }) {
                 Update CortexMD to edit them.
               </div>
             )}
+            {importing?.total > 0 && (
+              <div
+                role="status"
+                className="shrink-0 border-b border-stone-200 bg-stone-50 px-6 py-2.5 text-sm text-stone-700 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-200"
+              >
+                {importProgressText(importing)}
+              </div>
+            )}
             {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
             <main
               ref={mainRef}
@@ -1399,6 +1436,8 @@ export function App({ vault, initial, onSwitched }) {
                       loadNotes()
                     }}
                     onManageRepos={() => showAdmin()}
+                    onImportNotion={importFromNotion}
+                    importing={Boolean(importing)}
                   />
                 </div>
               ) : adminOpen ? (

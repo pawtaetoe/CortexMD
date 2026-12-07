@@ -58,9 +58,16 @@ describe('paletteCommands', () => {
       'new',
       'today',
       'issues',
+      'notion',
       'vault',
     ])
-    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual(['new', 'today', 'issues', 'vault'])
+    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual([
+      'new',
+      'today',
+      'issues',
+      'notion',
+      'vault',
+    ])
   })
 
   it('offers nothing that changes a read-only vault, but views still toggle', () => {
@@ -79,6 +86,7 @@ describe('paletteCommands', () => {
       'today',
       'issues',
       'admin',
+      'notion',
       'vault',
     ])
     expect(ids({ noteIsOpen: false, readOnly: true, admin: true })).toEqual([
@@ -89,6 +97,17 @@ describe('paletteCommands', () => {
     const found = filterCommands('manage repo', paletteCommands({ noteIsOpen: false, admin: true }))
     expect(titles(found)).toEqual(['Manage GitHub repository'])
     expect(found[0].action).toEqual({ kind: 'admin' })
+  })
+
+  it('offers Import from Notion on desktop only, and never for a read-only vault', () => {
+    const found = filterCommands('notion', paletteCommands({ noteIsOpen: false, readOnly: false }))
+    expect(titles(found)).toEqual(['Import from Notion…'])
+    expect(found[0].action).toEqual({ kind: 'notion' })
+    expect(ids({ noteIsOpen: false, readOnly: false, mobile: true })).toEqual([
+      'new',
+      'today',
+      'issues',
+    ])
   })
 
   it('toggles Table/Kanban only for a page with sub-pages, naming the next view', () => {

@@ -195,6 +195,18 @@ export const newFromTemplate = (template, title) => invoke('new_from_template', 
 // uses; resolves to its path.
 export const openToday = () => invoke('open_today')
 
+// Desktop only: asks for a Notion "Markdown & CSV" export zip and imports it under a new
+// import page (docs/03 §6), on the Server side while it is open, else Local. Resolves to null
+// when the picker is cancelled, else `{ page, pages, unresolved, unsupported, leftOut }`:
+// the import page's path, the pages imported, and how many links, blocks and files its report
+// lists. Rejects with BUSY while another import runs.
+export const importNotion = () => invoke('import_notion')
+
+// Calls `handler({ done, total })` after each page an import writes. Resolves to a function
+// that stops listening.
+export const onNotionImportProgress = (handler) =>
+  listen('notion-import-progress', (event) => handler(event.payload))
+
 // Mobile only: captures what other apps shared to CortexMD meanwhile; resolves to the inbox
 // pages they went to, `[]` when nothing waited.
 export const captureShared = () => invoke('capture_shared')

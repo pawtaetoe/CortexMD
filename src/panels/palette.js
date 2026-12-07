@@ -70,6 +70,15 @@ export const OPEN_VAULT_COMMAND = {
   action: { kind: 'vault' },
 }
 
+// Imports a Notion export zip under a new import page (docs/03 §6); desktop only.
+export const NOTION_IMPORT_COMMAND = {
+  id: 'notion',
+  title: 'Import from Notion…',
+  hint: 'Bring in pages from a Notion Markdown & CSV export',
+  keywords: ['import', 'notion', 'export', 'zip', 'migrate', 'bring'],
+  action: { kind: 'notion' },
+}
+
 // Opens today's inbox page, made from templates/daily.md when there is one (docs/03 §4 item 7).
 export const TODAY_COMMAND = {
   id: 'today',
@@ -136,8 +145,8 @@ export function templateCommands(templates, labelSides = false) {
 }
 
 // The commands to offer: History, Move and review only with a page open, nothing that
-// changes a read-only vault or needs its history, and no folder to open on a phone, whose
-// vault is the app's own (`mobile`).
+// changes a read-only vault or needs its history, and no folder to open or Notion import on a
+// phone, whose vault is the app's own (`mobile`).
 // - `nextView`: the view Toggle Table/Kanban goes to, given only for a page with sub-pages.
 // - `templates`: template commands, from `templateCommands`.
 // - `admin`: an admin token is set, so repositories can be managed.
@@ -150,6 +159,7 @@ export function paletteCommands({
   admin = false,
 }) {
   const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
+  const notionImport = mobile ? [] : [NOTION_IMPORT_COMMAND]
   const toggleView = nextView ? [viewCommand(nextView)] : []
   const manage = admin ? [ADMIN_COMMAND] : []
   if (readOnly) return [...toggleView, ISSUES_COMMAND, ...manage, ...openVault]
@@ -161,6 +171,7 @@ export function paletteCommands({
     ISSUES_COMMAND,
     ...manage,
     ...templates,
+    ...notionImport,
     ...openVault,
   ]
 }

@@ -7,12 +7,11 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
-    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultPath,
+    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
     YamlMapping, YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date,
     media_size,
 };
 
-use crate::vault_service::VaultGone;
 use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
 const SEARCH_LIMIT: usize = 50;

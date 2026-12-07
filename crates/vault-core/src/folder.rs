@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Result, VaultError};
 
@@ -87,6 +87,16 @@ pub fn remove_vault_data(dir: &Path) -> io::Result<()> {
     fs::remove_dir_all(dir.join(CORTEX_DIR))
 }
 
+// Whether `path` is inside a hidden folder of the vault at `root`, or is a hidden file:
+// what a watcher skips, as the index and history under `.cortex` must not loop back.
+pub fn in_hidden_folder(root: &Path, path: &Path) -> bool {
+    let inside = path.strip_prefix(root).unwrap_or(path);
+    inside.components().any(|part| match part {
+        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+        _ => false,
+    })
+}
+
 // The folder's own name, or its whole path for a drive root.
 pub fn folder_name(dir: &Path) -> String {
     dir.file_name()
@@ -100,6 +110,15 @@ mod tests {
 
     fn vault_in(dir: &Path) {
         fs::create_dir_all(dir.join(CORTEX_DIR)).unwrap();
+    }
+
+    #[test]
+    fn hidden_paths_are_the_apps_own_folders_and_dotfiles() {
+        let root = Path::new("/home/me/CortexMD");
+        assert!(in_hidden_folder(root, &root.join(".cortex/index.db-wal")));
+        assert!(in_hidden_folder(root, &root.join("plan/.plan.md.swp")));
+        assert!(!in_hidden_folder(root, &root.join("plan/steps.md")));
+        assert!(!in_hidden_folder(root, root));
     }
 
     #[test]

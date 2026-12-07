@@ -65,11 +65,24 @@ impl<'a> Change<'a> {
     }
 }
 
+// A commit that landed: the vault paths it touched (a renamed folder by its old and new
+// path) and who made it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Committed {
+    pub paths: Vec<String>,
+    pub actor: Actor,
+}
+
+// Hears each commit after the write lock is released: the server's change events and Git
+// worker (docs/02 §1, §5). It must return quickly, as the writer waits for it.
+pub type CommitListener = Box<dyn Fn(&Committed) + Send>;
+
 // The only code that mutates a vault root (docs/03 §2). `&mut self` serializes
 // writes in-process; the advisory lock excludes other processes.
 pub struct VaultWriter {
     lock: RwLock<File>,
     store: Store,
+    listener: Option<CommitListener>,
 }
 
 impl VaultWriter {
@@ -94,7 +107,9 @@ impl VaultWriter {
                 state: StateDb::open(&cortex.join("state.db"))?,
                 root,
                 history_dir,
+                committed: Vec::new(),
             },
+            listener: None,
         };
         {
             let _guard = writer.lock.write()?;
@@ -161,8 +176,34 @@ impl VaultWriter {
 
     // Holds the write lock through `pass`, for work spanning several commits.
     pub(crate) fn locked<T>(&mut self, pass: impl FnOnce(&mut Locked) -> Result<T>) -> Result<T> {
+        let result = {
+            let _guard = self.lock.write()?;
+            pass(&mut Locked(&mut self.store))
+        };
+        self.announce();
+        result
+    }
+
+    // Runs `work` holding the write lock, so it sees no multi-file commit half applied
+    // (the server's Git worker staging, docs/02 §5). `work` must not write to the vault.
+    pub fn hold_lock<T>(&mut self, work: impl FnOnce() -> T) -> Result<T> {
         let _guard = self.lock.write()?;
-        pass(&mut Locked(&mut self.store))
+        Ok(work())
+    }
+
+    // `listener` hears every later commit; see `CommitListener`.
+    pub fn set_commit_listener(&mut self, listener: CommitListener) {
+        self.listener = Some(listener);
+    }
+
+    // Tells the listener of the commits since the last call.
+    fn announce(&mut self) {
+        let committed = std::mem::take(&mut self.store.committed);
+        if let Some(listener) = &self.listener {
+            for commit in &committed {
+                listener(commit);
+            }
+        }
     }
 
     // Records what other apps did to the notes at `paths` (docs/02 §2): an edit becomes a
@@ -236,6 +277,8 @@ struct Store {
     staging: PathBuf,
     history_dir: PathBuf,
     state: StateDb,
+    // Commits made under the current lock, announced once it is released.
+    committed: Vec<Committed>,
 }
 
 // A validated change; nothing has touched disk yet.
@@ -277,6 +320,10 @@ impl Store {
         let (results, prepared) = self.prepare(changes, bin, actor)?;
         if let Some(prepared) = prepared {
             self.apply(&prepared)?;
+            self.committed.push(Committed {
+                paths: paths.iter().map(|path| path.as_str().to_owned()).collect(),
+                actor: actor.clone(),
+            });
         }
         Ok(results)
     }
@@ -302,7 +349,15 @@ impl Store {
         self.apply(&prepared).or_else(|error| {
             self.undo_renames(&prepared)?;
             Err(error)
-        })
+        })?;
+        self.committed.push(Committed {
+            paths: renames
+                .iter()
+                .flat_map(|moved| [moved.from.clone(), moved.to.clone()])
+                .collect(),
+            actor: actor.clone(),
+        });
+        Ok(())
     }
 
     // Moves back what a refused rename op moved and puts the heads it changed back, ending
@@ -1083,6 +1138,63 @@ mod tests {
             expected: None,
             op: None,
         }
+    }
+
+    fn listen(writer: &mut VaultWriter) -> std::sync::mpsc::Receiver<Committed> {
+        let (heard, hear) = std::sync::mpsc::channel();
+        writer.set_commit_listener(Box::new(move |commit| {
+            heard.send(commit.clone()).unwrap();
+        }));
+        hear
+    }
+
+    #[test]
+    fn the_listener_hears_each_commit_with_its_paths_and_actor() {
+        let (_dir, mut writer) = setup();
+        let hear = listen(&mut writer);
+        let agent = Actor::new("me", ActorKind::Agent);
+        writer
+            .commit(vec![create("a.md", b"A\n"), create("b.md", b"B\n")], &agent)
+            .unwrap();
+        assert_eq!(
+            hear.try_recv().unwrap(),
+            Committed {
+                paths: vec!["a.md".to_owned(), "b.md".to_owned()],
+                actor: agent,
+            },
+        );
+        assert!(hear.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_refused_or_empty_commit_is_not_heard() {
+        let (_dir, mut writer) = setup();
+        writer
+            .commit(vec![create("a.md", b"A\n")], &human())
+            .unwrap();
+        let hear = listen(&mut writer);
+        assert!(
+            writer
+                .commit(vec![create("a.md", b"again\n")], &human())
+                .is_err()
+        );
+        writer.commit(Vec::new(), &human()).unwrap();
+        assert!(hear.try_recv().is_err());
+    }
+
+    #[test]
+    fn holding_the_lock_keeps_other_processes_from_writing() {
+        let (dir, mut writer) = setup();
+        let held = writer
+            .hold_lock(|| {
+                let lock = OpenOptions::new()
+                    .write(true)
+                    .open(dir.path().join(CORTEX_DIR).join("write.lock"))
+                    .unwrap();
+                RwLock::new(lock).try_write().is_err()
+            })
+            .unwrap();
+        assert!(held);
     }
 
     // A move with a backlink rewrite: create the new path, rewrite a referrer, delete the old.

@@ -287,12 +287,11 @@ mod tests {
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use tower::ServiceExt;
-    use vault_core::Vault;
+    use vault_core::{Vault, VaultService};
 
     use super::*;
     use crate::agent_host::AppVaultHost;
     use crate::agent_token::tests::MemoryStore;
-    use crate::vault_service::VaultService;
 
     // The tools over `service`'s vault thread, with what they told the window.
     fn tools(service: &VaultService) -> (CortexMcp, Arc<StdMutex<Vec<Vec<String>>>>) {

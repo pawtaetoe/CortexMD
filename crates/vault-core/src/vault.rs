@@ -28,7 +28,9 @@ use crate::portable::{self, Pass, Renames, SlugRename};
 use crate::schema::check_frontmatter;
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
 use crate::text_extractor::TextExtractor;
-use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_file};
+use crate::writer::{
+    Change, CommitListener, Locked, VaultWriter, is_free, normalize_text, read_file,
+};
 
 mod agent;
 
@@ -257,6 +259,20 @@ impl Vault {
     // Whether the vault is in a newer format, so every write is refused with ReadOnly.
     pub fn is_read_only(&self) -> bool {
         self.writer.is_none()
+    }
+
+    // `listener` hears every later commit (see `CommitListener`); a read-only vault has none.
+    pub fn set_commit_listener(&mut self, listener: CommitListener) {
+        if let Some(writer) = &mut self.writer {
+            writer.set_commit_listener(listener);
+        }
+    }
+
+    // Runs `work` on the vault folder holding the write lock; see `VaultWriter::hold_lock`.
+    pub fn with_write_lock<T>(&mut self, work: impl FnOnce(&Path) -> T) -> Result<T> {
+        let Self { root, writer, .. } = self;
+        let writer = writer.as_mut().ok_or(VaultError::ReadOnly)?;
+        writer.hold_lock(|| work(root))
     }
 
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {

@@ -2,7 +2,8 @@ use std::io;
 use std::thread::{self, JoinHandle};
 
 use tokio::sync::{mpsc, oneshot};
-use vault_core::Vault;
+
+use crate::vault::Vault;
 
 // Commands waiting for the vault thread before callers wait to enqueue.
 const QUEUE_LEN: usize = 64;
@@ -13,8 +14,9 @@ type Task = Box<dyn FnOnce(&mut Option<Vault>) + Send>;
 #[derive(Debug)]
 pub struct VaultGone;
 
-// Owns the open vault on one thread; commands queue work to it in order (docs/03 §2). With
+// Owns an open vault on one thread; callers queue work to it in order (docs/03 §2). With
 // no vault open (none could open at launch), work for a vault fails with VaultGone.
+// The desktop app holds one, the server one per hosted vault.
 pub struct VaultService {
     tasks: Option<mpsc::Sender<Task>>,
     owner: Option<JoinHandle<()>>,
@@ -113,11 +115,18 @@ impl Drop for VaultService {
 mod tests {
     use super::*;
 
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
     #[test]
     fn work_waits_for_a_vault_and_a_switch_fills_the_slot() {
         let dir = tempfile::tempdir().unwrap();
         let service = VaultService::start(None).unwrap();
-        tauri::async_runtime::block_on(async {
+        block_on(async {
             assert!(
                 service
                     .run(|vault| vault.root().to_path_buf())
@@ -137,14 +146,12 @@ mod tests {
     fn a_queue_follows_the_open_vault_and_stops_with_the_service() {
         let service = VaultService::start(None).unwrap();
         let queue = service.queue();
-        let root = |queue: VaultQueue| {
-            tauri::async_runtime::block_on(queue.run(|vault| vault.root().to_path_buf()))
-        };
+        let root = |queue: VaultQueue| block_on(queue.run(|vault| vault.root().to_path_buf()));
         assert!(root(queue.clone()).is_err());
         let dir = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path(), cache.path()).unwrap();
-        tauri::async_runtime::block_on(service.with_slot(move |open| open.replace(vault))).unwrap();
+        block_on(service.with_slot(move |open| open.replace(vault))).unwrap();
         let canonical = std::fs::canonicalize(dir.path()).unwrap();
         assert_eq!(root(queue.clone()).unwrap(), canonical);
         // Dropping the service joins its thread: the queue holds it open no longer.

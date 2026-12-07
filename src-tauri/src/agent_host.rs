@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use cortex_mcp::{HostFuture, VaultHost, VaultTask, VaultUnavailable};
-
-use crate::vault_service::VaultQueue;
+use vault_core::VaultQueue;
 
 // Told the paths an agent's tool call wrote, moved or deleted.
 pub type Changed = Arc<dyn Fn(Vec<String>) + Send + Sync>;

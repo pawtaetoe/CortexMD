@@ -6,7 +6,6 @@ mod agent_token;
 mod commands;
 mod vault_commands;
 mod vault_place;
-mod vault_service;
 mod watcher;
 
 use std::fs;
@@ -16,12 +15,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cortex_mcp::{AgentIdentity, CortexMcp, SystemClock};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, VaultPath};
+use vault_core::{Vault, VaultError, VaultPath, VaultQueue, VaultService};
 
 use crate::agent_endpoint::AgentAccess;
 use crate::agent_host::AppVaultHost;
 use crate::agent_token::Keyring;
-use crate::vault_service::{VaultQueue, VaultService};
 use crate::watcher::{VAULT_CHANGED, VaultWatcher};
 
 pub(crate) const VAULT_FOLDER: &str = "CortexMD";

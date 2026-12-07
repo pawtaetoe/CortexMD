@@ -1,4 +1,5 @@
 import { TextSelection } from '@tiptap/pm/state'
+import { isDay } from '../calendarDates.js'
 
 // Obsidian Tasks' due-date marker, which makes a to-do a dated task (docs/01 §7).
 const MARK = '📅 '
@@ -6,19 +7,26 @@ const MARK = '📅 '
 const DATED = /📅\s*\d{4}-\d{2}-\d{2}(?=\s|$)/gu
 const DATE_LENGTH = 10
 
-// Where the last due date on the caret's line before any line break is, else null.
+// Where the last due date the Calendar reads on the caret's line, before any line break,
+// is, else null. Only an unmarked real day counts, as marks write `**` or `](` around it.
 function dueDateAt($from) {
   let line = ''
   const positions = []
+  const marked = []
   let ended = false
   $from.parent.forEach((node, offset) => {
     if (ended || node.type.name === 'hardBreak') return void (ended = true)
     // Other inline nodes, as links, take one position and are no space.
     const text = node.isText ? node.text : '￼'
-    for (let i = 0; i < text.length; i += 1) positions.push($from.start() + offset + i)
+    for (let i = 0; i < text.length; i += 1) {
+      positions.push($from.start() + offset + i)
+      marked.push(node.marks.length > 0)
+    }
     line += text
   })
-  const last = [...line.matchAll(DATED)].at(-1)
+  const read = ({ index, 0: match }) =>
+    isDay(match.slice(-DATE_LENGTH)) && !marked.slice(index, index + match.length).some(Boolean)
+  const last = [...line.matchAll(DATED)].filter(read).at(-1)
   if (!last) return null
   const from = positions[last.index + last[0].length - DATE_LENGTH]
   return { from, to: from + DATE_LENGTH }
@@ -28,7 +36,7 @@ function dueDateAt($from) {
 // selects the date to type over. False, changing nothing, anywhere else.
 // - Not after a line break, as the Calendar reads only the to-do's first line.
 // - Unmarked, as a date closed by `**` or `](` doesn't count.
-// - A line with a due date already gets no second one: its date is selected instead.
+// - A line with a due date the Calendar reads gets no second one: it's selected instead.
 export function insertDueDate(tr, dispatch, date) {
   const { $from, empty } = tr.selection
   const item = $from.depth > 1 ? $from.node(-1) : null

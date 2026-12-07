@@ -248,6 +248,8 @@ describe('Due date', () => {
       ['- [ ] **Pay** 📅2026-12-24 /x', '- [ ] **Pay** 📅2026-12-24'],
       // The Calendar reads the last one.
       ['- [ ] 📅 2026-12-01 Pay 📅 2026-12-24 /x', '- [ ] 📅 2026-12-01 Pay 📅 2026-12-24'],
+      // The last one it reads, past one that is no real day.
+      ['- [ ] Pay 📅 2026-12-24 or 📅 2026-02-30 /x', '- [ ] Pay 📅 2026-12-24 or 📅 2026-02-30'],
     ]
     for (const [markdown, expected] of dated) {
       expect(insert('dueDate', markdown).trimEnd(), markdown).toBe(expected)
@@ -259,6 +261,14 @@ describe('Due date', () => {
     const undated = [
       ['- [ ] Pay 📅 soon /x', '- [ ] Pay 📅 soon 📅 2026-12-07'],
       ['- [ ] Pay 📅 2026-12-24x /x', '- [ ] Pay 📅 2026-12-24x 📅 2026-12-07'],
+      ['- [ ] Pay 📅 2026-02-30 /x', '- [ ] Pay 📅 2026-02-30 📅 2026-12-07'],
+      ['- [ ] Pay 📅 2026-13-01 /x', '- [ ] Pay 📅 2026-13-01 📅 2026-12-07'],
+      // Closed by `**` or `](`, so not followed by a space.
+      ['- [ ] **Pay 📅 2026-12-24** /x', '- [ ] **Pay 📅 2026-12-24** 📅 2026-12-07'],
+      [
+        '- [ ] [Pay 📅 2026-12-24](http://a.b) /x',
+        '- [ ] [Pay 📅 2026-12-24](http://a.b) 📅 2026-12-07',
+      ],
     ]
     for (const [markdown, expected] of undated) {
       expect(insert('dueDate', markdown).trimEnd(), markdown).toBe(expected)

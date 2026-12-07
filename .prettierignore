@@ -1,6 +1,7 @@
 dist/
 target/
 node_modules/
+.claude/
 yarn.lock
 # Codec fixtures must stay byte-exact; docs keep their own layout.
 *.md

@@ -291,6 +291,40 @@ mod tests {
         assert!(!is_listed(&root.join("dir").join(name)).unwrap());
     }
 
+    // NTFS names are UTF-16 units, so one with a lone surrogate can be made there.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_keeps_a_wide_name_with_a_lone_surrogate_unit_for_unit() {
+        use std::os::windows::ffi::OsStringExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("dir")).unwrap();
+        let wide =
+            |surrogate: u16| OsString::from_wide(&[0x63, 0x61, 0x66, surrogate, 0x2e, 0x6d, 0x64]);
+        let (name, twin) = (wide(0xd800), wide(0xdc00));
+        fs::write(root.join("dir").join(&name), b"mine").unwrap();
+        fs::write(root.join("dir").join(&twin), b"twin").unwrap();
+        let step = Step::Rename(Move {
+            from: "dir/caf\u{fffd}.md".to_owned(),
+            to: "dir/caf\u{fffd}-2.md".to_owned(),
+            from_name: Some(OsName::new(&name)),
+        });
+        let json = serde_json::to_string(&step).unwrap();
+        assert!(
+            json.ends_with(r#""from_name":"006300610066d800002e006d0064"}"#),
+            "{json}"
+        );
+        let step: Step = serde_json::from_str(&json).unwrap();
+        for _ in 0..2 {
+            step.apply(root).unwrap();
+        }
+        let moved = fs::read(root.join("dir/caf\u{fffd}-2.md")).unwrap();
+        assert_eq!(moved, b"mine");
+        assert_eq!(fs::read(root.join("dir").join(&twin)).unwrap(), b"twin");
+        assert!(!is_listed(&root.join("dir").join(&name)).unwrap());
+    }
+
     #[test]
     fn a_name_that_isnt_whole_hex_units_is_refused() {
         let step = |name: &str| {

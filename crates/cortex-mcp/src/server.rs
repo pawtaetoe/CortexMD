@@ -7,8 +7,8 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
-    Actor, ActorKind, EventDates, NoteDraft, RevHash, SearchFilter, SectionMode, SessionLog, Vault,
-    VaultError, VaultPath, YamlMapping, is_date,
+    Actor, ActorKind, Annotation, EventDates, NoteDraft, RevHash, ReviewMode, SearchFilter,
+    SectionMode, SessionLog, Vault, VaultError, VaultPath, YamlMapping, is_date,
 };
 
 use crate::clock::Clock;
@@ -16,7 +16,7 @@ use crate::host::{Side, VaultHost, VaultTask, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode, PatchSectionParams, PathParams,
-    ReadParams, SearchParams, SetTaskDoneParams,
+    ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
@@ -24,8 +24,8 @@ const MAX_SEARCH_LIMIT: usize = 50;
 const SNIPPET_LINES: usize = 2;
 const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
 read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
-with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_capture or \
-ask the user.";
+with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_review_note \
+or kb_capture, or ask the user.";
 
 // Who the tools act for: the token's user, as an agent, on this endpoint's device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +209,37 @@ impl CortexMcp {
                     actor,
                 )?;
                 Ok(written(side, &path, &rev))
+            })
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Reviews a note without rewriting it: wraps each annotation's quote in <mark data-c=\"cN\"> and adds its comment (and in suggest mode its suggested replacement) to the review block at the end, as one write, if rev_hash is still current and write_policy allows (not human_locked). A quote matching 0 or several places fails with AMBIGUOUS_QUOTE naming it. Returns the new rev_hash and the comment ids."
+    )]
+    async fn kb_review_note(&self, Parameters(params): Parameters<ReviewParams>) -> CallToolResult {
+        let expected = rev_hash(&params.rev_hash);
+        let result = self
+            .on_parsed(&params.path, move |vault, actor, side, path| {
+                let mode = match params.mode {
+                    ReviewModeParam::CommentOnly => ReviewMode::CommentOnly,
+                    ReviewModeParam::Suggest => ReviewMode::Suggest,
+                };
+                let annotations: Vec<Annotation> = params
+                    .annotations
+                    .into_iter()
+                    .map(|annotation| Annotation {
+                        quote: annotation.quote,
+                        comment: annotation.comment,
+                        suggestion: annotation.suggestion,
+                    })
+                    .collect();
+                let (rev, ids) = vault.review_note(&path, &expected?, mode, &annotations, actor)?;
+                Ok(json!({
+                    "path": side.name(path.as_str()),
+                    "rev_hash": rev.as_str(),
+                    "comments": ids,
+                }))
             })
             .await;
         reply::json(result)

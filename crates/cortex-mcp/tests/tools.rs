@@ -154,9 +154,97 @@ async fn every_tool_is_listed() {
             "kb_outline",
             "kb_patch_section",
             "kb_read",
+            "kb_review_note",
             "kb_search",
         ],
     );
+}
+
+#[tokio::test]
+async fn review_note_marks_quotes_and_follows_mode_rev_and_policy() {
+    let essay = note(
+        "review_only",
+        "Consensus needs a quorum. A quorum is a majority. Every quorum overlaps.\n",
+    );
+    let locked = note("human_locked", "Private quorum.\n");
+    let harness = connect(&[("essay.md", &essay), ("locked.md", &locked)]).await;
+    let rev = harness.rev("essay.md");
+    let review = |rev: &str, mode: &str, annotations: Value| json!({ "path": "essay", "rev_hash": rev, "mode": mode, "annotations": annotations });
+
+    let reviewed = harness
+        .call(
+            "kb_review_note",
+            review(
+                &rev,
+                "suggest",
+                json!([
+                    { "quote": "needs a quorum", "comment": "Which kind?", "suggestion": "needs a majority quorum" },
+                    { "quote": "is a majority", "comment": "Of what?" },
+                ]),
+            ),
+        )
+        .await
+        .ok();
+    assert_eq!(reviewed["path"], "essay.md");
+    assert_eq!(reviewed["comments"], json!(["c1", "c2"]));
+    assert_eq!(reviewed["rev_hash"], harness.rev("essay.md"));
+    let text = harness.file("essay.md");
+    assert!(text.contains("Consensus <mark data-c=\"c1\">needs a quorum</mark>."));
+    assert!(text.contains("```diff\n- needs a quorum\n+ needs a majority quorum\n```\n"));
+    let searched = harness
+        .call("kb_search", json!({ "query": "consensus" }))
+        .await
+        .ok();
+    assert_eq!(searched[0]["open_reviews"], 2);
+
+    let current = harness.rev("essay.md");
+    let ambiguous = harness
+        .call(
+            "kb_review_note",
+            review(
+                &current,
+                "comment_only",
+                json!([{ "quote": "quorum", "comment": "x" }]),
+            ),
+        )
+        .await;
+    assert_eq!(ambiguous.error_code(), "AMBIGUOUS_QUOTE");
+    assert_eq!(ambiguous.json()["quote"], "quorum");
+    assert_eq!(ambiguous.json()["matches"], 2);
+
+    let suggestion_in_comment_mode =
+        json!([{ "quote": "Consensus", "comment": "x", "suggestion": "y" }]);
+    let refused = harness
+        .call(
+            "kb_review_note",
+            review(&current, "comment_only", suggestion_in_comment_mode),
+        )
+        .await;
+    assert_eq!(refused.error_code(), "PATH_INVALID");
+
+    let stale = harness
+        .call(
+            "kb_review_note",
+            review(
+                &rev,
+                "comment_only",
+                json!([{ "quote": "Consensus", "comment": "x" }]),
+            ),
+        )
+        .await;
+    assert_eq!(stale.error_code(), "STALE_REV");
+    assert_eq!(stale.json()["current_rev_hash"], current);
+
+    let locked_rev = harness.rev("locked.md");
+    let denied = harness
+        .call(
+            "kb_review_note",
+            json!({ "path": "locked", "rev_hash": locked_rev, "mode": "comment_only", "annotations": [{ "quote": "Private", "comment": "x" }] }),
+        )
+        .await;
+    assert_eq!(denied.error_code(), "POLICY_DENIED");
+    assert_eq!(denied.json()["write_policy"], "human_locked");
+    assert_eq!(harness.file("locked.md"), locked);
 }
 
 #[tokio::test]

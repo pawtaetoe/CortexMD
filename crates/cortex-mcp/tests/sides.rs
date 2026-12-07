@@ -255,6 +255,49 @@ async fn a_stale_local_edit_names_the_prefixed_path() {
 }
 
 #[tokio::test]
+async fn a_review_lands_on_its_sides_note_and_names_it_prefixed() {
+    let essay = "---\ntitle: Essay\nwrite_policy: review_only\n---\nRain falls. Rain stops.\n";
+    let harness = connect(&[("essay.md", essay)], &[("essay.md", essay)]).await;
+    let review = |rev: String, quote: &str| {
+        json!({
+            "path": "@local/essay",
+            "rev_hash": rev,
+            "mode": "comment_only",
+            "annotations": [{ "quote": quote, "comment": "Why?" }],
+        })
+    };
+    let reviewed = harness
+        .ok(
+            "kb_review_note",
+            review(rev(&harness.local, "essay.md"), "falls"),
+        )
+        .await;
+    assert_eq!(reviewed["path"], "@local/essay.md");
+    let local = fs::read_to_string(harness.local.join("essay.md")).unwrap();
+    assert!(local.contains("Rain <mark data-c=\"c1\">falls</mark>."));
+    assert_eq!(
+        fs::read_to_string(harness.server.join("essay.md")).unwrap(),
+        essay
+    );
+
+    let (failed, text) = harness
+        .call(
+            "kb_review_note",
+            review(rev(&harness.local, "essay.md"), "Rain"),
+        )
+        .await;
+    assert!(failed);
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["code"], "AMBIGUOUS_QUOTE");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("@local/essay.md")
+    );
+}
+
+#[tokio::test]
 async fn a_bad_prefix_or_a_move_across_sides_is_path_invalid() {
     let page = "---\ntitle: Diary\nwrite_policy: hybrid\n---\nRain.\n";
     let harness = connect(&[], &[("diary.md", page)]).await;

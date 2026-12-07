@@ -96,6 +96,36 @@ pub(crate) struct PatchSectionParams {
     pub mode: PatchMode,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReviewModeParam {
+    CommentOnly,
+    Suggest,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct AnnotationParams {
+    #[schemars(
+        description = "Exact text of one passage on one line, unique outside existing marks and code; add 3–5 words of context if it repeats"
+    )]
+    pub quote: String,
+    pub comment: String,
+    #[schemars(
+        description = "Replacement text for the quote, one line; suggest mode only (comment_only refuses it)"
+    )]
+    #[serde(default)]
+    pub suggestion: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ReviewParams {
+    pub path: String,
+    #[schemars(description = "rev_hash from kb_read or kb_outline")]
+    pub rev_hash: String,
+    pub mode: ReviewModeParam,
+    pub annotations: Vec<AnnotationParams>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct MoveNoteParams {
     pub path: String,

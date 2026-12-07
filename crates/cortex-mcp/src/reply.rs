@@ -36,6 +36,15 @@ impl ToolError {
                     policy,
                 })
             }
+            Self::Vault(VaultError::AmbiguousQuote {
+                path,
+                quote,
+                matches,
+            }) => Self::Vault(VaultError::AmbiguousQuote {
+                path: side.name(&path),
+                quote,
+                matches,
+            }),
             other => other,
         }
     }
@@ -91,7 +100,8 @@ fn error_body(error: &ToolError) -> Value {
     body
 }
 
-// What an agent branches on besides the code: the current rev to retry with, and who blocked.
+// What an agent branches on besides the code: the current rev to retry with, who blocked,
+// and which review quote to lengthen.
 fn details(error: &VaultError) -> Map<String, Value> {
     let mut details = Map::new();
     match error {
@@ -102,6 +112,10 @@ fn details(error: &VaultError) -> Map<String, Value> {
         VaultError::PolicyDenied { path, policy } => {
             details.insert("path".to_owned(), json!(path));
             details.insert("write_policy".to_owned(), json!(policy.as_str()));
+        }
+        VaultError::AmbiguousQuote { quote, matches, .. } => {
+            details.insert("quote".to_owned(), json!(quote));
+            details.insert("matches".to_owned(), json!(matches));
         }
         _ => {}
     }

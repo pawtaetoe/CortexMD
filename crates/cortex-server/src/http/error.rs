@@ -37,9 +37,11 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::PathInvalid => StatusCode::BAD_REQUEST,
-        ErrorCode::AlreadyExists | ErrorCode::StaleRev | ErrorCode::ReadOnly => {
-            StatusCode::CONFLICT
-        }
+        ErrorCode::AlreadyExists
+        | ErrorCode::StaleRev
+        | ErrorCode::ReadOnly
+        | ErrorCode::Conflict => StatusCode::CONFLICT,
+        ErrorCode::ResyncRequired => StatusCode::GONE,
         ErrorCode::PolicyDenied => StatusCode::FORBIDDEN,
         ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCode::NotAnImage => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -65,19 +67,39 @@ struct Body {
     code: ErrorCode,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    // The server's hash on `CONFLICT` and `STALE_REV`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_hash: Option<String>,
 }
 
 fn body(code: ErrorCode, message: Option<String>) -> Response {
-    (status_for(code), Json(Body { code, message })).into_response()
+    with_hash(code, message, None)
+}
+
+fn with_hash(code: ErrorCode, message: Option<String>, current_hash: Option<String>) -> Response {
+    let body = Body {
+        code,
+        message,
+        current_hash,
+    };
+    (status_for(code), Json(body)).into_response()
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             Self::Code(code, message) => body(code, message),
-            Self::Vault(error) => match error.code() {
-                ErrorCode::Internal => Self::Internal(error.to_string()).into_response(),
-                code => body(code, Some(error.to_string())),
+            Self::Vault(error) => match (error.code(), &error) {
+                (ErrorCode::Internal, _) => Self::Internal(error.to_string()).into_response(),
+                (
+                    code,
+                    VaultError::Conflict { current, .. } | VaultError::StaleRev { current, .. },
+                ) => with_hash(
+                    code,
+                    Some(error.to_string()),
+                    Some(current.as_str().to_owned()),
+                ),
+                (code, _) => body(code, Some(error.to_string())),
             },
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
@@ -141,6 +163,8 @@ mod tests {
             (ErrorCode::FormatUnreadable, 500),
             (ErrorCode::FileInUse, 423),
             (ErrorCode::Internal, 500),
+            (ErrorCode::Conflict, 409),
+            (ErrorCode::ResyncRequired, 410),
         ];
         for (code, status) in expected {
             assert_eq!(status_for(code).as_u16(), status, "{code:?}");

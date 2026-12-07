@@ -1,0 +1,229 @@
+// Sync over the real routes and a real socket, with `cortex-sync-client` (docs/02 §4).
+
+mod common;
+
+use std::path::Path;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use common::{ADMIN, TestServer, idle_worker, json};
+use cortex_sync_client::HttpTransport;
+use vault_core::{
+    ActorKind, RevHash, SyncDevice, SyncReport, TextExtractor, Vault, VaultPath, sync_once,
+};
+
+struct Device {
+    id: &'static str,
+    vault: Vault,
+    _dir: tempfile::TempDir,
+}
+
+impl Device {
+    fn new(id: &'static str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cache = dir.path().as_os_str().to_owned();
+        cache.push("-index");
+        let vault =
+            Vault::open_with(dir.path(), TextExtractor::Disabled, Path::new(&cache)).unwrap();
+        Self {
+            id,
+            vault,
+            _dir: dir,
+        }
+    }
+
+    fn sync(&mut self, transport: &HttpTransport) -> SyncReport {
+        let device = SyncDevice {
+            device_id: self.id,
+            user: ADMIN,
+        };
+        sync_once(&mut self.vault, transport, device).unwrap()
+    }
+
+    fn put(&mut self, at: &str, body: &str) {
+        let path = VaultPath::parse(at).unwrap();
+        let current = self.vault.read(&path).ok().map(|(_, rev)| rev);
+        let actor = vault_core::Actor::new(ADMIN, ActorKind::Human);
+        self.vault
+            .save(&path, body.as_bytes(), current.as_ref(), &actor)
+            .unwrap();
+    }
+
+    fn text(&self, at: &str) -> String {
+        let (bytes, _) = self.vault.read(&VaultPath::parse(at).unwrap()).unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+}
+
+// The server on a loopback port, in its own runtime, so the blocking client runs here.
+struct Running {
+    runtime: tokio::runtime::Runtime,
+    server: TestServer,
+    address: String,
+}
+
+impl Running {
+    fn start() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (server, address) = runtime.block_on(async {
+            let server = TestServer::start(&[], idle_worker()).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(axum::serve(listener, server.app.clone()).into_future());
+            (server, address)
+        });
+        Self {
+            runtime,
+            server,
+            address,
+        }
+    }
+
+    fn transport(&self, device: &str) -> HttpTransport {
+        let token = self
+            .runtime
+            .block_on(self.server.paired_token(ADMIN, device));
+        HttpTransport::new(&self.address, &self.server.admin.vault_id, &token).unwrap()
+    }
+}
+
+#[test]
+fn two_devices_sync_edits_merges_conflicts_and_moves_through_the_routes() {
+    let running = Running::start();
+    let (one, two) = (running.transport("one"), running.transport("two"));
+    let (mut a, mut b) = (Device::new("one"), Device::new("two"));
+    running.runtime.block_on(running.server.write(
+        "from-server.md",
+        b"# Server\n",
+        ActorKind::Human,
+    ));
+    a.put("inbox.md", "# Inbox\n- one\n");
+    a.put(".attachments/abc123.png", "png bytes");
+
+    let report = a.sync(&one);
+    assert!(report.full);
+    assert_eq!(report.pulled, ["from-server.md"]);
+    b.sync(&two);
+    assert_eq!(b.text("inbox.md"), "# Inbox\n- one\n");
+    assert_eq!(b.text(".attachments/abc123.png"), "png bytes");
+
+    // Concurrent appends merge on the server; the merged file comes back.
+    a.put("inbox.md", "# Inbox\n- one\n- from a\n");
+    b.put("inbox.md", "# Inbox\n- one\n- from b\n");
+    a.sync(&one);
+    let report = b.sync(&two);
+    assert_eq!(report.merged, ["inbox.md"]);
+    assert_eq!(b.text("inbox.md"), "# Inbox\n- one\n- from a\n- from b\n");
+
+    // Overlapping edits keep the server's version and a conflict copy.
+    a.sync(&one);
+    a.put("inbox.md", "# Mine\n- one\n- from a\n- from b\n");
+    b.put("inbox.md", "# Theirs\n- one\n- from a\n- from b\n");
+    a.sync(&one);
+    let report = b.sync(&two);
+    assert_eq!(report.conflict_copies, ["inbox.conflict-two.md"]);
+
+    // A move is sent before files, and the other device follows it.
+    let rev = a
+        .vault
+        .read(&VaultPath::parse("from-server.md").unwrap())
+        .unwrap()
+        .1;
+    let actor = vault_core::Actor::new(ADMIN, ActorKind::Human);
+    a.vault
+        .move_note(
+            &VaultPath::parse("from-server.md").unwrap(),
+            &VaultPath::parse("moved.md").unwrap(),
+            &rev,
+            &actor,
+        )
+        .unwrap();
+    a.sync(&one);
+    let report = b.sync(&two);
+    assert_eq!(
+        report.moved_here,
+        [("from-server.md".to_owned(), "moved.md".to_owned())],
+    );
+    for _ in 0..3 {
+        a.sync(&one);
+        b.sync(&two);
+    }
+    assert!(a.sync(&one).is_quiet() && b.sync(&two).is_quiet());
+    for path in [
+        "inbox.md",
+        "inbox.conflict-two.md",
+        "moved.md",
+        ".attachments/abc123.png",
+    ] {
+        assert_eq!(a.text(path), b.text(path), "{path}");
+    }
+}
+
+#[test]
+fn a_push_must_match_its_checksum_and_stays_in_its_users_vault() {
+    let running = Running::start();
+    let runtime = &running.runtime;
+    let server = &running.server;
+    let token = runtime.block_on(server.paired_token(ADMIN, "phone"));
+    let vault_id = &server.admin.vault_id;
+    let put = |vault: &str, sha: &str| {
+        Request::put(format!("/api/v1/vaults/{vault}/sync/file?path=a.md"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("x-content-sha256", sha)
+            .body(Body::from("hello\n"))
+            .unwrap()
+    };
+    let wrong = RevHash::of(b"something else");
+    let response = runtime.block_on(server.send(put(vault_id, wrong.as_str())));
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let right = RevHash::of(b"hello\n");
+    let response = runtime.block_on(server.send(put("ffffffffffffffff", right.as_str())));
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Nothing was kept from either, and no upload is left behind.
+    let root = &server.vaults.get(vault_id).unwrap().root;
+    assert!(!root.join("a.md").exists());
+    let uploads = vault_core::sync_upload_dir(root);
+    assert!(std::fs::read_dir(&uploads).map_or(true, |mut dir| dir.next().is_none()));
+
+    let response = runtime.block_on(server.send(put(vault_id, right.as_str())));
+    assert_eq!(response.status(), StatusCode::OK);
+    let reply = runtime.block_on(json(response));
+    assert_eq!(reply["hash"], right.as_str());
+    assert_eq!(reply["merged"], false);
+}
+
+#[test]
+fn conflicts_and_stale_cursors_answer_409_and_410() {
+    let running = Running::start();
+    let runtime = &running.runtime;
+    let server = &running.server;
+    let token = runtime.block_on(server.paired_token(ADMIN, "phone"));
+    let vault_id = &server.admin.vault_id;
+    runtime.block_on(server.write("a.md", b"server\n", ActorKind::Human));
+    let bearer = format!("Bearer {token}");
+    let mine = RevHash::of(b"mine\n");
+    let conflict = Request::put(format!("/api/v1/vaults/{vault_id}/sync/file?path=a.md"))
+        .header(header::AUTHORIZATION, &bearer)
+        .header("x-content-sha256", mine.as_str())
+        .body(Body::from("mine\n"))
+        .unwrap();
+    let response = runtime.block_on(server.send(conflict));
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = runtime.block_on(json(response));
+    assert_eq!(body["code"], "CONFLICT");
+    assert_eq!(body["current_hash"], RevHash::of(b"server\n").as_str());
+
+    let stale = Request::get(format!(
+        "/api/v1/vaults/{vault_id}/sync/manifest?since=1&epoch=another"
+    ))
+    .header(header::AUTHORIZATION, &bearer)
+    .body(Body::empty())
+    .unwrap();
+    let response = runtime.block_on(server.send(stale));
+    assert_eq!(response.status(), StatusCode::GONE);
+    assert_eq!(runtime.block_on(json(response))["code"], "RESYNC_REQUIRED");
+}

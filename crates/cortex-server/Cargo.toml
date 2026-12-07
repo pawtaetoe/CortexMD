@@ -25,5 +25,6 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 vault-core = { path = "../vault-core" }
 
 [dev-dependencies]
+cortex-sync-client = { path = "../cortex-sync-client" }
 http-body-util = "0.1.5"
 tempfile = "3.27.0"

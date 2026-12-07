@@ -133,6 +133,8 @@ impl VaultHost {
         let human = Actor::new(&owner.name, ActorKind::Human);
         let vault = tokio::task::spawn_blocking(move || -> Result<Vault, VaultError> {
             let mut vault = Vault::open(&root, &index_cache)?;
+            // Every hosted vault is a sync server (docs/02 §4).
+            vault.serve_sync()?;
             vault.set_commit_listener(Box::new(move |committed| listener.committed(committed)));
             // As on the desktop (docs/03 §2): a failure leaves the vault open as it is.
             match vault.rename_non_portable(&human) {

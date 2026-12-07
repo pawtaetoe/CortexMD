@@ -137,9 +137,11 @@ async fn agent_tokens_reach_mcp_and_device_tokens_do_not() {
         }
         request.body(Body::empty()).unwrap()
     };
-    assert_eq!(
-        server.send(mcp(Some(&agent.token))).await.status(),
-        StatusCode::NOT_IMPLEMENTED,
+    // Past the token check: MCP itself refuses an empty request.
+    let status = server.send(mcp(Some(&agent.token))).await.status();
+    assert!(
+        status.is_client_error() && status != StatusCode::UNAUTHORIZED,
+        "{status}"
     );
     assert_eq!(
         server.send(mcp(Some(&device))).await.status(),

@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use vault_core::Vault;
+use vault_core::{Vault, VaultQueue};
 
 // Work for the vault a tool call acts on.
 pub type VaultTask = Box<dyn FnOnce(&mut Vault) + Send>;
@@ -19,6 +19,17 @@ pub struct VaultUnavailable;
 pub trait VaultHost: Send + Sync + 'static {
     // Resolves once `task` has run, or with VaultUnavailable if it never will.
     fn run(&self, task: VaultTask) -> HostFuture<'_>;
+}
+
+// A vault's own thread (`VaultService`), so tool calls share its one writer.
+impl VaultHost for VaultQueue {
+    fn run(&self, task: VaultTask) -> HostFuture<'_> {
+        Box::pin(async move {
+            VaultQueue::run(self, task)
+                .await
+                .map_err(|_| VaultUnavailable)
+        })
+    }
 }
 
 // One vault behind a lock, each task on Tokio's blocking pool.

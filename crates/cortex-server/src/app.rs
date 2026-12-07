@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
 use crate::domain::directory::Directory;
@@ -38,12 +39,14 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         )
         .await?,
     );
+    let stop = CancellationToken::new();
     let state = AppState::new(
         directory,
         Arc::clone(&vaults),
         events.clone(),
         git,
         config.trusted_proxy,
+        stop.clone(),
     );
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %config.listen, "Serving");
@@ -53,8 +56,9 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     )
     .with_graceful_shutdown(async move {
         shutdown_signal().await;
-        // Event streams never end on their own, so they would hold the shutdown open.
+        // Event and MCP streams never end on their own, so they would hold the shutdown open.
         events.close();
+        stop.cancel();
     })
     .await?;
     tracing::info!("Stopping");

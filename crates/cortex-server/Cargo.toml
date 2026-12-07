@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
+cortex-mcp = { path = "../cortex-mcp" }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 notify-debouncer-mini = "0.8.0"
@@ -17,6 +18,8 @@ sha2 = "0.11.3"
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = "0.7.20"
+tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 vault-core = { path = "../vault-core" }
@@ -24,4 +27,3 @@ vault-core = { path = "../vault-core" }
 [dev-dependencies]
 http-body-util = "0.1.5"
 tempfile = "3.27.0"
-tower = { version = "0.5.3", features = ["util"] }

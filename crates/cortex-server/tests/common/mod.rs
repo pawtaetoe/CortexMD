@@ -21,6 +21,7 @@ use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, router};
 use http_body_util::BodyExt;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use vault_core::{Actor, ActorKind, NoteDraft, RevHash, VaultPath, YamlMapping};
 
@@ -88,6 +89,7 @@ impl TestServer {
             events.clone(),
             Arc::clone(&git),
             TrustedProxy::None,
+            CancellationToken::new(),
         );
         let socket: SocketAddr = "198.51.100.7:40000".parse().unwrap();
         let app = router(state).layer(MockConnectInfo(socket));

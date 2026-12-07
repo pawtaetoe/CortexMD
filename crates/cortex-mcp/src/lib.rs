@@ -15,12 +15,15 @@ pub use host::{HostFuture, SharedVault, VaultHost, VaultTask, VaultUnavailable};
 pub use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
 pub use server::{AgentIdentity, CortexMcp};
 
+// The tools served over Streamable HTTP, holding their sessions.
+pub type McpHttpService = StreamableHttpService<CortexMcp, LocalSessionManager>;
+
 // The tools as a Streamable-HTTP tower service, mounted in one line:
 // `Router::new().route_service("/mcp", streamable_http_service(server, config))`.
 // `config` carries the mounting side's allowed hosts and origins.
 pub fn streamable_http_service(
     server: CortexMcp,
     config: StreamableHttpServerConfig,
-) -> StreamableHttpService<CortexMcp, LocalSessionManager> {
+) -> McpHttpService {
     StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config)
 }

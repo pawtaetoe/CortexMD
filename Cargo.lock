@@ -883,6 +883,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "cortex-mcp",
  "futures-util",
  "getrandom 0.4.4",
  "http-body-util",
@@ -895,6 +896,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "tracing-subscriber",

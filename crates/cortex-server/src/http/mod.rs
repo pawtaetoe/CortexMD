@@ -18,6 +18,7 @@ use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
+use tokio_util::sync::CancellationToken;
 
 use crate::domain::client_ip::TrustedProxy;
 use crate::domain::directory::Directory;
@@ -27,7 +28,7 @@ use crate::domain::rate_limit::RateLimiter;
 use crate::domain::vault_host::VaultHost;
 
 pub use error::{ApiError, status_for};
-pub use mcp::AgentContext;
+pub use mcp::{AgentContext, McpServices};
 
 // Pairing attempts per client IP per window (docs/05 §2, Rate Limits).
 const PAIR_ATTEMPTS: u32 = 10;
@@ -41,15 +42,18 @@ pub struct AppState {
     pub git: Arc<Git>,
     pub proxy: TrustedProxy,
     pub pair_limit: Arc<RateLimiter>,
+    pub mcp: Arc<McpServices>,
 }
 
 impl AppState {
+    // `stop` ends open MCP streams at shutdown.
     pub fn new(
         directory: Arc<Directory>,
         vaults: Arc<VaultHost>,
         events: EventBus,
         git: Arc<Git>,
         proxy: TrustedProxy,
+        stop: CancellationToken,
     ) -> Self {
         Self {
             directory,
@@ -58,6 +62,7 @@ impl AppState {
             git,
             proxy,
             pair_limit: Arc::new(RateLimiter::new(PAIR_ATTEMPTS, PAIR_WINDOW)),
+            mcp: Arc::new(McpServices::new(stop)),
         }
     }
 }

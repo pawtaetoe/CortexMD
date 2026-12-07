@@ -353,19 +353,28 @@ pub async fn list_vaults(
 ) -> CommandResult<Vec<KnownVault>> {
     let dir = data_dir(&app)?;
     let current = open_root(&state).await?;
-    let failed = match current {
-        Some(_) => None,
-        None => lock(&state.unavailable).clone().map(|failed| failed.root),
-    };
+    let failed = lock(&state.unavailable).clone().map(|failed| failed.root);
     blocking(move || {
         let roots = vault_place::known_vaults(&dir).map_err(CommandError::internal)?;
-        Ok(roots
+        Ok(shown_vaults(roots, current.as_deref(), failed.as_deref())
             .iter()
-            .filter(|root| failed.as_ref() != Some(*root))
             .map(|root| known_vault(root, current.as_deref()))
             .collect())
     })
     .await
+}
+
+// The listed `roots` to show: all, but `failed` while no vault is `current`.
+fn shown_vaults(
+    roots: Vec<PathBuf>,
+    current: Option<&Path>,
+    failed: Option<&Path>,
+) -> Vec<PathBuf> {
+    let failed = failed.filter(|_| current.is_none());
+    roots
+        .into_iter()
+        .filter(|root| Some(root.as_path()) != failed)
+        .collect()
 }
 
 // Checks the folder, so it runs off the async workers.
@@ -697,6 +706,20 @@ mod tests {
         fs::create_dir(&gone).unwrap();
         assert!(still_a_vault(&gone).is_err());
         assert!(!gone.join(".cortex").exists());
+    }
+
+    #[test]
+    fn the_failed_vault_is_left_out_only_while_none_is_open() {
+        let (a, b) = (PathBuf::from("/v/a"), PathBuf::from("/v/b"));
+        let roots = || vec![a.clone(), b.clone()];
+        assert_eq!(shown_vaults(roots(), None, Some(&b)), [a.clone()]);
+        assert_eq!(shown_vaults(roots(), Some(&a), Some(&b)), roots());
+        assert_eq!(shown_vaults(roots(), None, None), roots());
+        assert_eq!(
+            shown_vaults(roots(), None, Some(Path::new("/v/c"))),
+            roots()
+        );
+        assert!(shown_vaults(Vec::new(), None, Some(&b)).is_empty());
     }
 
     #[test]

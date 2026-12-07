@@ -2,13 +2,13 @@
 
 mod sync_common;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 
 use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
 use vault_core::{
     DirectTransport, ErrorCode, Manifest, Pushed, RemoteError, RemoteFile, RevHash, SyncDevice,
-    SyncError, SyncTransport, VaultPath, sync_once,
+    SyncError, SyncReport, SyncStep, SyncTransport, SyncVault, Vault, VaultPath, sync_once,
 };
 
 #[test]
@@ -339,6 +339,157 @@ fn a_pull_never_overwrites_typing_that_landed_meanwhile() {
     cluster.settle();
     cluster.assert_converged();
     assert_eq!(cluster.server_files()["note.md"], b"zero\none\ntwo\n");
+}
+
+// What the user does on the device while a round waits on the server.
+type Typing = Box<dyn FnOnce(&mut Vault)>;
+
+// Runs a round's steps as an app's vault thread would: notes while one holds the vault,
+// and first runs any user action the transport armed while the server was being asked.
+struct Stepped<'a> {
+    vault: &'a mut Vault,
+    holding: &'a Cell<bool>,
+    steps: &'a Cell<usize>,
+    armed: &'a RefCell<Option<Typing>>,
+}
+
+impl SyncVault for Stepped<'_> {
+    fn step(&mut self, step: SyncStep) -> Result<(), SyncError> {
+        if let Some(typing) = self.armed.borrow_mut().take() {
+            typing(self.vault);
+        }
+        self.holding.set(true);
+        step(self.vault);
+        self.holding.set(false);
+        self.steps.set(self.steps.get() + 1);
+        Ok(())
+    }
+}
+
+// The server, asked only while no step holds the vault; the first file fetched arms
+// `typing` for the next step.
+struct Watching<'a> {
+    inner: DirectTransport<'a>,
+    holding: &'a Cell<bool>,
+    typing: RefCell<Option<Typing>>,
+    armed: &'a RefCell<Option<Typing>>,
+}
+
+impl Watching<'_> {
+    fn asked(&self) {
+        assert!(
+            !self.holding.get(),
+            "the server was asked while the vault was held"
+        );
+    }
+}
+
+impl SyncTransport for Watching<'_> {
+    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+        self.asked();
+        self.inner.manifest(since, epoch)
+    }
+
+    fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
+        self.asked();
+        if let Some(typing) = self.typing.borrow_mut().take() {
+            *self.armed.borrow_mut() = Some(typing);
+        }
+        self.inner.get_file(path)
+    }
+
+    fn put_file(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+    ) -> Result<Pushed, RemoteError> {
+        self.asked();
+        self.inner.put_file(path, bytes, base)
+    }
+
+    fn delete_file(&self, path: &VaultPath, base: &RevHash) -> Result<Pushed, RemoteError> {
+        self.asked();
+        self.inner.delete_file(path, base)
+    }
+
+    fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError> {
+        self.asked();
+        self.inner.move_file(from, to)
+    }
+}
+
+// One round on device `n` through `Stepped` and `Watching`, with `typing` armed; the
+// number of steps it took.
+fn stepped_round(cluster: &mut Cluster, n: usize, typing: Option<Typing>) -> (SyncReport, usize) {
+    let (holding, steps, armed) = (Cell::new(false), Cell::new(0), RefCell::new(None));
+    let transport = Watching {
+        inner: DirectTransport::new(&cluster.server, USER),
+        holding: &holding,
+        typing: RefCell::new(typing),
+        armed: &armed,
+    };
+    let device = &mut cluster.devices[n];
+    let who = SyncDevice {
+        device_id: &device.id,
+        user: USER,
+    };
+    let mut stepped = Stepped {
+        vault: &mut device.vault,
+        holding: &holding,
+        steps: &steps,
+        armed: &armed,
+    };
+    let report = sync_once(&mut stepped, &transport, who).unwrap();
+    (report, steps.get())
+}
+
+#[test]
+fn the_server_is_never_asked_while_a_step_holds_the_vault() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\nship friday\n");
+    put(cluster.device(1), "trip.md", "# Trip\n");
+    cluster.settle();
+    put(cluster.device(0), "plan.md", "# Plan\nship monday\n");
+    put(cluster.device(1), "plan.md", "# Plan\nship tuesday\n");
+    put(cluster.device(1), "new.md", "# New\n");
+    cluster.sync(0);
+    let (report, steps) = stepped_round(&mut cluster, 1, None);
+    assert_eq!(report.conflict_copies, ["plan.conflict-alice-d1.md"]);
+    assert_eq!(report.pushed, ["new.md"]);
+    // Cursor, moves, the file list, a decision per path and the writes: many short steps.
+    assert!(steps > 5, "{steps} steps");
+    cluster.settle();
+    cluster.assert_converged();
+}
+
+#[test]
+fn a_save_and_a_move_between_steps_sync_on_the_next_round() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\na\nb\nc\n");
+    put(cluster.device(0), "other.md", "# Other\n");
+    cluster.settle();
+    put(cluster.device(1), "plan.md", "# Plan\nA\nb\nc\n");
+    cluster.sync(1);
+    // While device 0 fetches the server's plan, the user edits it and moves another page.
+    let typing: Typing = Box::new(|vault| {
+        put(vault, "plan.md", "# Plan\na\nb\nC\n");
+        let current = rev(vault, "other.md");
+        vault
+            .move_note(&path("other.md"), &path("moved.md"), &current, &human())
+            .unwrap();
+    });
+    let (report, _) = stepped_round(&mut cluster, 0, Some(typing));
+    assert_eq!(report.skipped, ["plan.md"]);
+    assert_eq!(
+        text(cluster.device(0), "plan.md").unwrap(),
+        "# Plan\na\nb\nC\n"
+    );
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server["plan.md"], b"# Plan\nA\nb\nC\n");
+    assert_eq!(server.keys().collect::<Vec<_>>(), ["moved.md", "plan.md"]);
 }
 
 // Answers every manifest as a server that needs a newer client.

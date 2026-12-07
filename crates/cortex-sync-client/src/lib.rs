@@ -177,19 +177,18 @@ impl SyncTransport for HttpTransport {
     }
 }
 
-// An error answer: the server's code where it sent one.
+// An error answer: the server's code where it sent one. 401 means the device token was
+// refused, which stops the round rather than failing one path.
 fn refusal(response: Response) -> RemoteError {
     let status = response.status();
+    if status == StatusCode::UNAUTHORIZED {
+        return RemoteError::Revoked;
+    }
     match response.json::<ErrorBody>() {
         Ok(body) => RemoteError::Refused {
             code: body.code,
             message: body.message.unwrap_or_default(),
             current: body.current_hash.as_deref().and_then(RevHash::parse),
-        },
-        Err(_) if status == StatusCode::UNAUTHORIZED => RemoteError::Refused {
-            code: ErrorCode::NotFound,
-            message: "this device is no longer paired".to_owned(),
-            current: None,
         },
         Err(_) => RemoteError::Unreachable(format!("the server answered {status}")),
     }

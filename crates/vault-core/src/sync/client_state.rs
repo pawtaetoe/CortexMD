@@ -69,6 +69,17 @@ pub(crate) fn bases(conn: &Connection) -> Result<HashMap<String, Base>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+pub(crate) fn base(conn: &Connection, path: &str) -> Result<Option<Base>> {
+    let mut statement = conn.prepare_cached("SELECT hash, seq FROM sync_bases WHERE path = ?1")?;
+    let mut rows = statement.query_map([path], |row| {
+        Ok(Base {
+            hash: RevHash::from_stored(row.get(0)?),
+            seq: row.get(1)?,
+        })
+    })?;
+    Ok(rows.next().transpose()?)
+}
+
 pub(crate) fn set_base(conn: &Connection, path: &str, base: Option<&Base>) -> Result<()> {
     match base {
         Some(base) => conn.execute(

@@ -1,7 +1,9 @@
 // The client side of sync (docs/02 §4): one round of reconciliation between a device's
 // Server-side copy and the server, over any `SyncTransport`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::sync::mpsc;
 
 use thiserror::Error;
 
@@ -11,7 +13,7 @@ use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
-use crate::sync::client_state::{self, Cursor};
+use crate::sync::client_state::{self, Cursor, PendingMove};
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::protocol::{
     Manifest, ManifestMove, Pushed, RemoteFile, SYNC_VERSION, version_at_least,
@@ -38,6 +40,24 @@ pub trait SyncTransport {
     fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError>;
 }
 
+// Work for the device's vault: one short step of a round, never waiting on the server.
+pub type SyncStep = Box<dyn FnOnce(&mut Vault) + Send>;
+
+// How a round reaches the device's vault. A round calls the server only between steps,
+// so an app running each step on the vault's own thread keeps its writes waiting at most
+// a step, never a transfer (docs/02 §4, Client Apply). A `Vault` runs them in place.
+pub trait SyncVault {
+    // Runs `step` to the end, or fails with `SyncError::VaultClosed` without running it.
+    fn step(&mut self, step: SyncStep) -> Result<(), SyncError>;
+}
+
+impl SyncVault for Vault {
+    fn step(&mut self, step: SyncStep) -> Result<(), SyncError> {
+        step(self);
+        Ok(())
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum RemoteError {
     // The server answered with an error code; `current` is its hash on CONFLICT or STALE_REV.
@@ -47,6 +67,9 @@ pub enum RemoteError {
         message: String,
         current: Option<RevHash>,
     },
+    // The server refused the device token: the device was revoked and must pair again.
+    #[error("the server no longer accepts this device")]
+    Revoked,
     // No answer, or one that isn't the protocol; the round stops and is retried later.
     #[error("the server can't be reached: {0}")]
     Unreachable(String),
@@ -75,9 +98,12 @@ pub enum SyncError {
     Vault(#[from] VaultError),
     #[error(transparent)]
     Remote(#[from] RemoteError),
-    // The server needs a newer client; local editing goes on (docs/02 §1).
+    // The server needs a newer client; local editing goes on (docs/02 §4).
     #[error("Update CortexMD to keep syncing")]
     UpdateRequired { min_client_version: String },
+    // The device's vault closed or was swapped mid-round; the next round starts afresh.
+    #[error("the vault closed while syncing")]
+    VaultClosed,
 }
 
 // Who syncs: the device's id names its conflict copies, and its user its history rows.
@@ -132,9 +158,9 @@ impl SyncReport {
 // One sync round (docs/02 §4): queued moves first, then the manifest, the server's moves,
 // and every path by the reconciliation table. Writes here go through the `VaultWriter`
 // with compare-and-swap against the version compared, each with its new base in the same
-// commit, so a file changed meanwhile is left for the next round.
+// commit, so a file changed meanwhile (between steps, too) is left for the next round.
 pub fn sync_once(
-    vault: &mut Vault,
+    vault: &mut dyn SyncVault,
     transport: &dyn SyncTransport,
     device: SyncDevice,
 ) -> Result<SyncReport, SyncError> {
@@ -147,7 +173,8 @@ pub fn sync_once(
         recheck: BTreeSet::new(),
     };
     round.send_moves()?;
-    let cursor = client_state::cursor(round.vault.writer()?.state().conn())?;
+    let cursor =
+        round.on_vault(|vault| Ok(client_state::cursor(vault.writer()?.state().conn())?))?;
     let manifest = round.manifest(&cursor)?;
     round.report.full = manifest.full;
     if !version_at_least(SYNC_VERSION, &manifest.min_client_version) {
@@ -169,7 +196,10 @@ pub fn sync_once(
         since,
         epoch: Some(manifest.epoch),
     };
-    client_state::set_cursor(round.vault.writer_mut()?.state_mut().conn_mut(), &next)?;
+    round.on_vault(move |vault| {
+        let conn = vault.writer_mut()?.state_mut().conn_mut();
+        Ok(client_state::set_cursor(conn, &next)?)
+    })?;
     Ok(round.report)
 }
 
@@ -182,8 +212,19 @@ enum Remote {
     Gone { seq: i64 },
 }
 
+// What a path needs from the server, decided on the vault from its file and base there.
+enum Action {
+    // Both sides agree; the base was brought up to date in the same step.
+    Settled,
+    Push(Option<Base>),
+    PushDelete(Base),
+    // Pull over the local version compared (`None`: nothing here).
+    Pull(Option<RevHash>),
+    Remove(RevHash),
+}
+
 struct Round<'a> {
-    vault: &'a mut Vault,
+    vault: &'a mut dyn SyncVault,
     transport: &'a dyn SyncTransport,
     device: SyncDevice<'a>,
     actor: Actor,
@@ -193,49 +234,74 @@ struct Round<'a> {
 }
 
 impl Round<'_> {
+    // Runs `work` as one step on the device's vault and hands back its result.
+    fn on_vault<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Vault) -> Result<T, SyncError> + Send + 'static,
+    ) -> Result<T, SyncError> {
+        let (send, result) = mpsc::sync_channel(1);
+        self.vault.step(Box::new(move |vault| {
+            let _ = send.send(work(vault));
+        }))?;
+        result.recv().map_err(|_| SyncError::VaultClosed)?
+    }
+
     // Moves made here, oldest first, before any file is pushed. A refused move is dropped:
     // its note then syncs at its new path as a create or edit (docs/02 §4, Renames).
     fn send_moves(&mut self) -> Result<(), SyncError> {
-        let pending = client_state::pending_moves(self.vault.writer()?.state().conn())?;
+        let pending = self
+            .on_vault(|vault| Ok(client_state::pending_moves(vault.writer()?.state().conn())?))?;
         for moved in pending {
             let paths = (VaultPath::parse(&moved.from), VaultPath::parse(&moved.to));
-            if let (Ok(from), Ok(to)) = paths {
-                match self.transport.move_file(&from, &to) {
-                    Ok(_) => self
-                        .report
+            let (Ok(from), Ok(to)) = paths else {
+                self.settle_move(moved, MoveOutcome::Taken)?;
+                continue;
+            };
+            let outcome = match self.transport.move_file(&from, &to) {
+                Ok(_) => {
+                    self.report
                         .moves_sent
-                        .push((moved.from.clone(), moved.to.clone())),
-                    // Another note holds `to` there: the base goes back to `from`, so the
-                    // server's `from` is deleted there, and this note sent as a create.
-                    Err(RemoteError::Refused {
-                        code: ErrorCode::AlreadyExists,
-                        ..
-                    }) => {
-                        let conn = self.vault.writer_mut()?.state_mut().conn_mut();
-                        client_state::move_base(conn, to.as_str(), from.as_str())?;
-                        self.recheck.insert(moved.from.clone());
-                        // The base `to` had before the move is gone, so ask what is there.
-                        self.recheck.insert(moved.to.clone());
-                    }
-                    // `from` is gone there: this note is sent as a create.
-                    Err(RemoteError::Refused {
-                        code: ErrorCode::NotFound | ErrorCode::PathInvalid,
-                        ..
-                    }) => {
-                        self.set_base(&to, None)?;
-                        self.recheck.insert(moved.from.clone());
-                        self.recheck.insert(moved.to.clone());
-                    }
-                    Err(RemoteError::Refused { code, .. }) => {
-                        self.report.failed.push((moved.to.clone(), code));
-                        continue;
-                    }
-                    Err(error) => return Err(error.into()),
+                        .push((moved.from.clone(), moved.to.clone()));
+                    MoveOutcome::Taken
                 }
+                // Another note holds `to` there: the base goes back to `from`, so the
+                // server's `from` is deleted there, and this note sent as a create.
+                Err(RemoteError::Refused {
+                    code: ErrorCode::AlreadyExists,
+                    ..
+                }) => MoveOutcome::ToTaken,
+                // `from` is gone there: this note is sent as a create.
+                Err(RemoteError::Refused {
+                    code: ErrorCode::NotFound | ErrorCode::PathInvalid,
+                    ..
+                }) => MoveOutcome::FromGone,
+                Err(RemoteError::Refused { code, .. }) => {
+                    self.report.failed.push((moved.to.clone(), code));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !matches!(outcome, MoveOutcome::Taken) {
+                // The base `to` had before the move is gone, so ask what is there.
+                self.recheck.insert(moved.from.clone());
+                self.recheck.insert(moved.to.clone());
             }
-            client_state::drop_move(self.vault.writer()?.state().conn(), moved.id)?;
+            self.settle_move(moved, outcome)?;
         }
         Ok(())
+    }
+
+    // Drops a sent or refused move from the queue, moving its base as the refusal needs.
+    fn settle_move(&mut self, moved: PendingMove, outcome: MoveOutcome) -> Result<(), SyncError> {
+        self.on_vault(move |vault| {
+            let conn = vault.writer_mut()?.state_mut().conn_mut();
+            match outcome {
+                MoveOutcome::Taken => {}
+                MoveOutcome::ToTaken => client_state::move_base(conn, &moved.to, &moved.from)?,
+                MoveOutcome::FromGone => client_state::set_base(conn, &moved.to, None)?,
+            }
+            Ok(client_state::drop_move(conn, moved.id)?)
+        })
     }
 
     // The manifest after the cursor, or the whole vault's after RESYNC_REQUIRED.
@@ -262,36 +328,45 @@ impl Round<'_> {
         else {
             return Ok(());
         };
-        let bases = client_state::bases(self.vault.writer()?.state().conn())?;
-        let Some(base) = bases.get(from.as_str()).filter(|base| base.seq < moved.seq) else {
-            return Ok(());
-        };
-        if bases.contains_key(to.as_str()) || self.local(&to)?.is_some() {
-            return Ok(());
-        }
-        let Some((bytes, hash)) = self.local(&from)? else {
-            let conn = self.vault.writer_mut()?.state_mut().conn_mut();
-            client_state::move_base(conn, from.as_str(), to.as_str())?;
-            return Ok(());
-        };
-        let changes = vec![
-            Change::Write {
-                path: to.clone(),
-                bytes,
-                expected: None,
-                op: None,
-            },
-            Change::Delete {
-                path: from.clone(),
-                expected: hash,
-                op: None,
-            },
-        ];
-        let bases = vec![(from.clone(), None), (to.clone(), Some(base.clone()))];
-        if self.apply(changes, bases, &to)? {
-            self.report
+        let (seq, actor) = (moved.seq, self.actor.clone());
+        let to_report = to.clone();
+        let applied = self.on_vault(move |vault| {
+            let conn = vault.writer()?.state().conn();
+            let Some(base) = client_state::base(conn, from.as_str())?.filter(|base| base.seq < seq)
+            else {
+                return Ok(Some(false));
+            };
+            if client_state::base(conn, to.as_str())?.is_some() || local(vault, &to)?.is_some() {
+                return Ok(Some(false));
+            }
+            let Some((bytes, hash)) = local(vault, &from)? else {
+                let conn = vault.writer_mut()?.state_mut().conn_mut();
+                client_state::move_base(conn, from.as_str(), to.as_str())?;
+                return Ok(Some(false));
+            };
+            let changes = vec![
+                Change::Write {
+                    path: to.clone(),
+                    bytes,
+                    expected: None,
+                    op: None,
+                },
+                Change::Delete {
+                    path: from.clone(),
+                    expected: hash,
+                    op: None,
+                },
+            ];
+            let bases = vec![(from, None), (to, Some(base))];
+            Ok(commit(vault, changes, bases, &actor)?.then_some(true))
+        })?;
+        match applied {
+            Some(true) => self
+                .report
                 .moved_here
-                .push((moved.from.clone(), moved.to.clone()));
+                .push((moved.from.clone(), moved.to.clone())),
+            Some(false) => {}
+            None => self.report.skipped.push(to_report.as_str().to_owned()),
         }
         Ok(())
     }
@@ -309,11 +384,14 @@ impl Round<'_> {
             };
             remote.insert(entry.path.clone(), side);
         }
-        let files = vault_files(self.vault.root())?;
-        let bases = client_state::bases(self.vault.writer()?.state().conn())?;
+        let (files, based) = self.on_vault(|vault| {
+            let files = vault_files(vault.root())?;
+            let bases = client_state::bases(vault.writer()?.state().conn())?;
+            Ok((files, bases.into_keys().collect::<Vec<_>>()))
+        })?;
         let mut paths: BTreeSet<String> = remote.keys().cloned().collect();
         paths.extend(files.iter().map(|path| path.as_str().to_owned()));
-        paths.extend(bases.keys().cloned());
+        paths.extend(based);
         paths.extend(self.recheck.iter().cloned());
         for path in paths {
             let Ok(parsed) = VaultPath::parse(&path) else {
@@ -325,7 +403,7 @@ impl Round<'_> {
                 None if self.recheck.contains(&path) => self.remote_now(&parsed)?,
                 None => Remote::Unchanged,
             };
-            self.reconcile(&parsed, bases.get(&path), side)?;
+            self.reconcile(parsed, side)?;
         }
         Ok(())
     }
@@ -345,53 +423,23 @@ impl Round<'_> {
         }
     }
 
-    // One row of docs/02 §4's reconciliation table, with deletes where edit wins.
-    fn reconcile(
-        &mut self,
-        path: &VaultPath,
-        base: Option<&Base>,
-        remote: Remote,
-    ) -> Result<(), SyncError> {
-        let local = self.local(path)?.map(|(_, hash)| hash);
-        let base_hash = base.map(|base| &base.hash);
-        let (remote, seq) = match remote {
-            Remote::Unchanged => (base_hash.cloned(), base.map_or(0, |base| base.seq)),
-            Remote::Live { hash, seq } => (Some(hash), seq),
-            Remote::Gone { seq } => (None, seq),
-        };
-        if local == remote {
-            let agreed = local.map(|hash| Base { hash, seq });
-            if agreed.as_ref() != base {
-                self.set_base(path, agreed.as_ref())?;
-            }
-            return Ok(());
-        }
-        if remote.as_ref() == base_hash {
-            return match (local, base) {
-                (Some(_), _) => self.push(path, base),
-                (None, Some(base)) => self.push_delete(path, base),
-                (None, None) => Ok(()),
-            };
-        }
-        if local.as_ref() == base_hash {
-            return match (remote, local) {
-                (Some(_), local) => self.pull(path, local.as_ref()),
-                (None, Some(local)) => self.remove(path, local),
-                (None, None) => Ok(()),
-            };
-        }
-        match (local, remote) {
-            (Some(_), Some(_)) => self.push(path, base),
-            // Edit wins: the note comes back on the server, or here.
-            (Some(_), None) => self.push(path, None),
-            (None, Some(_)) => self.pull(path, None),
-            (None, None) => Ok(()),
+    // Decides on the vault, from the file and base there now, then does what that needs.
+    fn reconcile(&mut self, path: VaultPath, remote: Remote) -> Result<(), SyncError> {
+        let at = path.clone();
+        let action = self.on_vault(move |vault| decide(vault, &at, remote))?;
+        match action {
+            Action::Settled => Ok(()),
+            Action::Push(base) => self.push(&path, base.as_ref()),
+            Action::PushDelete(base) => self.push_delete(&path, &base),
+            Action::Pull(local) => self.pull(&path, local),
+            Action::Remove(local) => self.remove(&path, local),
         }
     }
 
     // Sends the local version on `base`, then adopts what the server stored.
     fn push(&mut self, path: &VaultPath, base: Option<&Base>) -> Result<(), SyncError> {
-        let Some((bytes, hash)) = self.local(path)? else {
+        let at = path.clone();
+        let Some((bytes, hash)) = self.on_vault(move |vault| local(vault, &at))? else {
             self.report.skipped.push(path.as_str().to_owned());
             return Ok(());
         };
@@ -403,7 +451,7 @@ impl Round<'_> {
                 hash: Some(stored),
                 seq,
             }) => {
-                self.set_base(path, Some(&Base { hash: stored, seq }))?;
+                self.set_base(path, Some(Base { hash: stored, seq }))?;
                 self.report.pushed.push(path.as_str().to_owned());
             }
             Ok(Pushed::Merged {
@@ -448,7 +496,7 @@ impl Round<'_> {
     }
 
     // Writes the server's version over `local` (`None`: nothing here).
-    fn pull(&mut self, path: &VaultPath, local: Option<&RevHash>) -> Result<(), SyncError> {
+    fn pull(&mut self, path: &VaultPath, local: Option<RevHash>) -> Result<(), SyncError> {
         let Some(file) = self.fetch(path)? else {
             return Ok(());
         };
@@ -456,7 +504,7 @@ impl Round<'_> {
             hash: file.hash,
             seq: file.seq,
         };
-        let changes = vec![write(path, file.bytes, local.cloned())];
+        let changes = vec![write(path, file.bytes, local)];
         if self.apply(changes, vec![(path.clone(), Some(base))], path)? {
             self.report.pulled.push(path.as_str().to_owned());
         }
@@ -487,48 +535,33 @@ impl Round<'_> {
         let Some(file) = self.fetch(path)? else {
             return Ok(());
         };
-        let copy = self.free_copy(path, &mine)?;
-        let mut changes = vec![write(path, file.bytes, Some(hash))];
-        if let Some(copy) = &copy {
-            changes.push(write(copy, mine, None));
-        }
         let base = Base {
             hash: file.hash,
             seq: file.seq,
         };
-        if self.apply(changes, vec![(path.clone(), Some(base))], path)? {
-            self.report
+        let (at, device_id, actor) = (
+            path.clone(),
+            self.device.device_id.to_owned(),
+            self.actor.clone(),
+        );
+        // Named and written in one step, so the free name is still free at the commit.
+        let kept = self.on_vault(move |vault| {
+            let copy = free_copy(vault, &at, &mine, &device_id)?;
+            let mut changes = vec![write(&at, file.bytes, Some(hash))];
+            if let Some(copy) = &copy {
+                changes.push(write(copy, mine, None));
+            }
+            let bases = vec![(at, Some(base))];
+            Ok(commit(vault, changes, bases, &actor)?.then_some(copy))
+        })?;
+        match kept {
+            Some(copy) => self
+                .report
                 .conflict_copies
-                .extend(copy.map(|copy| copy.as_str().to_owned()));
+                .extend(copy.map(|copy| copy.as_str().to_owned())),
+            None => self.report.skipped.push(path.as_str().to_owned()),
         }
         Ok(())
-    }
-
-    // `<note>.conflict-<device_id>.md` (or the attachment's), numbered past copies holding
-    // other text, so an earlier copy is never replaced; `None` when one already holds `mine`.
-    fn free_copy(&self, path: &VaultPath, mine: &[u8]) -> Result<Option<VaultPath>, SyncError> {
-        for n in 1..=MAX_CONFLICT_COPIES {
-            let device = match n {
-                1 => self.device.device_id.to_owned(),
-                n => format!("{}-{n}", self.device.device_id),
-            };
-            let copy = conflict_copy_path(path, &device)?;
-            match self.vault.read(&copy) {
-                Ok((bytes, _)) if bytes == mine => return Ok(None),
-                Ok(_) => continue,
-                Err(VaultError::NotFound(_)) if self.vault.writer()?.is_free(&copy)? => {
-                    return Ok(Some(copy));
-                }
-                Err(VaultError::NotFound(_)) => continue,
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Err(VaultError::AlreadyExists(
-            conflict_copy_path(path, self.device.device_id)?
-                .as_str()
-                .to_owned(),
-        )
-        .into())
     }
 
     // The server's file, checked against its hash; `None` (and skipped) if it went meanwhile.
@@ -549,30 +582,20 @@ impl Round<'_> {
         }
     }
 
-    // Commits `changes` with `bases` as one transaction. A file changed since it was
-    // compared fails the compare-and-swap and leaves everything for the next round.
+    // Commits `changes` with `bases` as one step; a file changed since it was compared is
+    // left for the next round.
     fn apply(
         &mut self,
         changes: Vec<Change<'static>>,
         bases: Vec<(VaultPath, Option<Base>)>,
         path: &VaultPath,
     ) -> Result<bool, SyncError> {
-        let effects = SyncEffects {
-            bases,
-            ..SyncEffects::default()
-        };
-        match self.vault.commit_synced(changes, &effects, &self.actor) {
-            Ok(_) => Ok(true),
-            Err(
-                VaultError::StaleRev { .. }
-                | VaultError::AlreadyExists(_)
-                | VaultError::NotFound(_),
-            ) => {
-                self.report.skipped.push(path.as_str().to_owned());
-                Ok(false)
-            }
-            Err(error) => Err(error.into()),
+        let actor = self.actor.clone();
+        let applied = self.on_vault(move |vault| commit(vault, changes, bases, &actor))?;
+        if !applied {
+            self.report.skipped.push(path.as_str().to_owned());
         }
+        Ok(applied)
     }
 
     // A refusal fails this path for the round; no answer stops the round.
@@ -586,18 +609,121 @@ impl Round<'_> {
         }
     }
 
-    // The local file's bytes and hash, if there is one.
-    fn local(&self, path: &VaultPath) -> Result<Option<(Vec<u8>, RevHash)>, SyncError> {
-        match self.vault.read(path) {
-            Ok(file) => Ok(Some(file)),
-            Err(VaultError::NotFound(_)) => Ok(None),
-            Err(error) => Err(error.into()),
+    fn set_base(&mut self, path: &VaultPath, base: Option<Base>) -> Result<(), SyncError> {
+        let at = path.clone();
+        self.on_vault(move |vault| {
+            let conn = vault.writer()?.state().conn();
+            Ok(client_state::set_base(conn, at.as_str(), base.as_ref())?)
+        })
+    }
+}
+
+// What the server said to a queued move.
+enum MoveOutcome {
+    // Moved there too, or a move no path can name: nothing left to do.
+    Taken,
+    // ALREADY_EXISTS: another note holds `to` there.
+    ToTaken,
+    // NOT_FOUND: `from` is gone there.
+    FromGone,
+}
+
+// One row of docs/02 §4's reconciliation table, with deletes where edit wins. The file and
+// base are read here, on the vault, so a write since the round began is compared as it is.
+fn decide(vault: &mut Vault, path: &VaultPath, remote: Remote) -> Result<Action, SyncError> {
+    let local = local(vault, path)?.map(|(_, hash)| hash);
+    let conn = vault.writer()?.state().conn();
+    let base = client_state::base(conn, path.as_str())?;
+    let base_hash = base.as_ref().map(|base| &base.hash);
+    let (remote, seq) = match remote {
+        Remote::Unchanged => (base_hash.cloned(), base.as_ref().map_or(0, |base| base.seq)),
+        Remote::Live { hash, seq } => (Some(hash), seq),
+        Remote::Gone { seq } => (None, seq),
+    };
+    if local == remote {
+        let agreed = local.map(|hash| Base { hash, seq });
+        if agreed != base {
+            client_state::set_base(conn, path.as_str(), agreed.as_ref())?;
+        }
+        return Ok(Action::Settled);
+    }
+    if remote.as_ref() == base_hash {
+        return Ok(match (local, base) {
+            (Some(_), base) => Action::Push(base),
+            (None, Some(base)) => Action::PushDelete(base),
+            (None, None) => Action::Settled,
+        });
+    }
+    if local.as_ref() == base_hash {
+        return Ok(match (remote, local) {
+            (Some(_), local) => Action::Pull(local),
+            (None, Some(local)) => Action::Remove(local),
+            (None, None) => Action::Settled,
+        });
+    }
+    Ok(match (local, remote) {
+        (Some(_), Some(_)) => Action::Push(base),
+        // Edit wins: the note comes back on the server, or here.
+        (Some(_), None) => Action::Push(None),
+        (None, Some(_)) => Action::Pull(None),
+        (None, None) => Action::Settled,
+    })
+}
+
+// Commits `changes` with `bases` as one transaction. A file changed since it was compared
+// fails the compare-and-swap: `false`, and nothing is written.
+fn commit(
+    vault: &mut Vault,
+    changes: Vec<Change<'static>>,
+    bases: Vec<(VaultPath, Option<Base>)>,
+    actor: &Actor,
+) -> Result<bool, SyncError> {
+    let effects = SyncEffects {
+        bases,
+        ..SyncEffects::default()
+    };
+    match vault.commit_synced(changes, &effects, actor) {
+        Ok(_) => Ok(true),
+        Err(
+            VaultError::StaleRev { .. } | VaultError::AlreadyExists(_) | VaultError::NotFound(_),
+        ) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+// `<note>.conflict-<device_id>.md` (or the attachment's), numbered past copies holding
+// other text, so an earlier copy is never replaced; `None` when one already holds `mine`.
+fn free_copy(
+    vault: &Vault,
+    path: &VaultPath,
+    mine: &[u8],
+    device_id: &str,
+) -> Result<Option<VaultPath>, SyncError> {
+    for n in 1..=MAX_CONFLICT_COPIES {
+        let device = match n {
+            1 => device_id.to_owned(),
+            n => format!("{device_id}-{n}"),
+        };
+        let copy = conflict_copy_path(path, &device)?;
+        match vault.read(&copy) {
+            Ok((bytes, _)) if bytes == mine => return Ok(None),
+            Ok(_) => continue,
+            Err(VaultError::NotFound(_)) if vault.writer()?.is_free(&copy)? => {
+                return Ok(Some(copy));
+            }
+            Err(VaultError::NotFound(_)) => continue,
+            Err(error) => return Err(error.into()),
         }
     }
+    Err(VaultError::AlreadyExists(conflict_copy_path(path, device_id)?.as_str().to_owned()).into())
+}
 
-    fn set_base(&mut self, path: &VaultPath, base: Option<&Base>) -> Result<(), SyncError> {
-        let conn = self.vault.writer()?.state().conn();
-        Ok(client_state::set_base(conn, path.as_str(), base)?)
+// The local file's bytes and hash, if there is one.
+fn local(vault: &Vault, path: &VaultPath) -> Result<Option<(Vec<u8>, RevHash)>, SyncError> {
+    match vault.read(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(VaultError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

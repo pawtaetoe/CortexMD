@@ -36,7 +36,9 @@ pub use store::hash::RevHash;
 pub use store::service::{VaultGone, VaultQueue, VaultService};
 pub use store::state_db::{BinEntry, Binned, HistoryEntry};
 pub use store::writer::{Change, CommitListener, Committed, VaultWriter};
-pub use sync::client::{RemoteError, SyncDevice, SyncError, SyncReport, SyncTransport, sync_once};
+pub use sync::client::{
+    RemoteError, SyncDevice, SyncError, SyncReport, SyncStep, SyncTransport, SyncVault, sync_once,
+};
 pub use sync::direct::DirectTransport;
 pub use sync::effects::Base;
 pub use sync::protocol::{

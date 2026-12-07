@@ -1134,7 +1134,9 @@ pub async fn page_info(state: State<'_, AppState>, path: String) -> CommandResul
     Ok(PageInfo { modified, words })
 }
 
-// Shows the page's file selected in the system's file manager.
+// Shows the page's file selected in the system's file manager; desktop only, as a phone's
+// vault is private to the app.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn reveal_page(state: State<'_, AppState>, path: String) -> CommandResult<()> {
     let (side, path) = side_note(&path)?;

@@ -6,50 +6,9 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 use subtle::ConstantTimeEq;
 
+use crate::secret_store::SecretStore;
+
 const TOKEN_BYTES: usize = 32;
-const KEYRING_SERVICE: &str = "CortexMD";
-const KEYRING_USER: &str = "mcp-token";
-
-// Where the token is kept between launches.
-pub trait SecretStore: Send + Sync {
-    // None when no token was kept yet.
-    fn load(&self) -> Result<Option<String>, String>;
-    fn save(&self, token: &str) -> Result<(), String>;
-}
-
-// Windows Credential Manager or the Linux Secret Service, one entry per secret. Calls may
-// wait on the OS (an unlock prompt), so they run off the async runtime.
-pub struct Keyring {
-    user: &'static str,
-}
-
-impl Keyring {
-    pub const AGENT: Keyring = Keyring { user: KEYRING_USER };
-    // The Server side's device token (docs/02 §1, Device Tokens).
-    pub const DEVICE: Keyring = Keyring {
-        user: "server-device-token",
-    };
-
-    fn entry(&self) -> keyring::Result<keyring::Entry> {
-        keyring::Entry::new(KEYRING_SERVICE, self.user)
-    }
-}
-
-impl SecretStore for Keyring {
-    fn load(&self) -> Result<Option<String>, String> {
-        match self.entry().and_then(|entry| entry.get_password()) {
-            Ok(token) => Ok(Some(token)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(error.to_string()),
-        }
-    }
-
-    fn save(&self, token: &str) -> Result<(), String> {
-        self.entry()
-            .and_then(|entry| entry.set_password(token))
-            .map_err(|error| error.to_string())
-    }
-}
 
 // The token requests must carry, and whether it outlives this session.
 #[derive(Clone, Debug, Default)]

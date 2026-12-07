@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use vault_core::RevHash;
 
-use crate::agent_token::SecretStore;
+use crate::secret_store::SecretStore;
 use crate::vault_place::write_data;
 
 const SETTINGS_FILE: &str = "server.json";
@@ -30,7 +30,8 @@ pub const NOT_HTTPS: &str = "Use an https:// address. Plain http:// works only f
 const NOT_AN_ADDRESS: &str =
     "That isn’t a server address. It looks like https://notes.example.com.";
 
-// Kept on the device, in the app's data folder; the token is in the credential store.
+// Kept on the device, in the app's data folder; the token is in the credential store (a
+// file on mobile, `secret_store`).
 // `user` and `device_id` are set once paired, `vault_id` (the user's own vault there) once
 // sync first asks for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

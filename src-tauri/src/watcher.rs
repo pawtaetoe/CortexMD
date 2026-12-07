@@ -4,15 +4,12 @@ use std::time::Duration;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, VaultPath, in_hidden_folder};
+use vault_core::{Vault, VaultError, in_hidden_folder};
 
-use crate::{AppState, LOCAL_USER};
+use crate::{AppState, LOCAL_USER, VAULT_CHANGED, report_unadopted};
 
 // One rescan per burst of file events, such as an editor's save or a `git checkout`.
 const SETTLE: Duration = Duration::from_millis(250);
-
-// The event the webview hears, with the changed note paths.
-pub const VAULT_CHANGED: &str = "vault-changed";
 
 // Watches the vault for edits made outside the app (docs/03 §2, External Editors) and tells
 // the webview which notes changed. Dropping it stops watching.
@@ -80,13 +77,6 @@ fn rescan_vault(vault: &mut Vault, root: &Path) -> Result<Option<Vec<String>>, V
         Err(error) => eprintln!("Couldn't keep outside changes in history: {error}"),
     }
     Ok(Some(paths))
-}
-
-// Notes whose outside change could not be read; the next change or launch tries again.
-pub fn report_unadopted(failed: &[(VaultPath, VaultError)]) {
-    for (path, error) in failed {
-        eprintln!("Couldn't keep {} in history: {error}", path.as_str());
-    }
 }
 
 #[cfg(test)]

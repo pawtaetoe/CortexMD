@@ -16,7 +16,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_guard::{Guard, guard};
-use crate::agent_token::{AgentToken, SecretStore};
+use crate::agent_token::AgentToken;
+use crate::secret_store::SecretStore;
 use crate::vault_place::write_data;
 
 const SETTINGS_FILE: &str = "agent-access.json";

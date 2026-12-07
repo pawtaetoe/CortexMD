@@ -7,6 +7,7 @@ mod commands;
 mod server_commands;
 mod server_link;
 mod sides;
+mod sync_runner;
 mod vault_commands;
 mod vault_place;
 mod watcher;
@@ -25,7 +26,11 @@ use crate::agent_host::AppVaultHost;
 use crate::agent_token::Keyring;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::Sides;
+use crate::sync_runner::{SyncEvent, Syncer};
 use crate::watcher::{VAULT_CHANGED, VaultWatcher};
+
+// The event the webview hears with the Server side's sync status.
+const SYNC_STATUS: &str = "sync-status";
 
 pub(crate) const VAULT_FOLDER: &str = "CortexMD";
 pub(crate) const ATTACHMENTS_FOLDER: &str = ".attachments";
@@ -41,7 +46,9 @@ pub struct AppState {
     // Server side's copy while a server is on and paired (docs/02 §4).
     sides: Sides,
     // The server the Server side belongs to.
-    server: ServerLink,
+    server: Arc<ServerLink>,
+    // Syncs the Server side with it.
+    syncer: Arc<Syncer>,
     // Where the Server side's copy keeps its index if it ever opens read-only, apart from
     // the Local side's, as opening one vault clears the others' there.
     server_index_cache: PathBuf,
@@ -263,6 +270,25 @@ fn agent_access(app: &AppHandle, sides: &Sides, device_id: &str, data_dir: PathB
     AgentAccess::new(data_dir, mcp, Arc::new(Keyring::AGENT))
 }
 
+// Sync for the Server side; the window hears its status, and its pulls as other apps' edits.
+fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &str) -> Arc<Syncer> {
+    let window = app.clone();
+    let notify = Arc::new(move |event: SyncEvent| {
+        let _ = match event {
+            SyncEvent::Status(status) => window.emit(SYNC_STATUS, status),
+            SyncEvent::Changed(paths) => window.emit(VAULT_CHANGED, paths),
+        };
+    });
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    Syncer::new(
+        Arc::clone(link),
+        sides.server.queue(),
+        device_id.to_owned(),
+        notify,
+        runtime,
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -286,15 +312,17 @@ pub fn run() {
             }
             let vault = VaultService::start(vault)?;
             let device_id = device_id(&data_dir)?;
-            let server = ServerLink::new(data_dir.clone(), Arc::new(Keyring::DEVICE));
+            let server = Arc::new(ServerLink::new(data_dir.clone(), Arc::new(Keyring::DEVICE)));
             let server_index_cache = paths.app_cache_dir()?.join("server-read-only-indexes");
             let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
             let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
             let sides = Sides::new(vault, VaultService::start(server_copy)?);
             let agents = Arc::new(agent_access(app.handle(), &sides, &device_id, data_dir));
+            let syncer = syncer(app.handle(), &server, &sides, &device_id);
             app.manage(AppState {
                 sides,
                 server,
+                syncer: Arc::clone(&syncer),
                 server_index_cache,
                 device_id,
                 watcher: Mutex::new(None),
@@ -308,15 +336,27 @@ pub fn run() {
             if let Some(root) = root {
                 attach(app.handle(), &root);
             }
-            if let Some(root) = server_root {
-                allow_attachments(app.handle(), &root);
+            if let Some(root) = &server_root {
+                allow_attachments(app.handle(), root);
             }
             agents.launch();
             let handle = app.handle().clone();
+            let launched = server_root.is_some();
             tauri::async_runtime::spawn(async move {
                 handle.state::<AppState>().server.load_token().await;
+                syncer.start();
+                // The first round, once the token is in.
+                if launched {
+                    syncer.opened().await;
+                }
             });
             Ok(())
+        })
+        // Coming back to the window catches up with the server.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                window.state::<AppState>().syncer.request();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_notes,

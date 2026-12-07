@@ -10,6 +10,7 @@ use vault_core::{ErrorCode, Vault, mark_server_vault};
 
 use crate::commands::{CommandError, CommandResult};
 use crate::server_link::{PairError, Reach, ServerSettings, checked_url, copy_folder};
+use crate::sync_runner::{RunOutcome, SyncStatus};
 use crate::{AppState, allow_attachments};
 
 // What Settings shows without asking the server.
@@ -26,22 +27,13 @@ pub struct ServerInfo {
     token_saved: bool,
 }
 
-// Whether the server answers and when the Server side last synced.
-// - `reach`: null while the server is off or this device isn't paired.
-// - `lastSynced`: unix seconds; null until the sync engine has run (see `sync_now`).
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncStatus {
-    reach: Option<Reach>,
-    last_synced: Option<i64>,
-}
-
 async fn info(state: &AppState) -> ServerInfo {
     let ServerSettings {
         enabled,
         url,
         user,
         device_id,
+        ..
     } = state.server.settings().await;
     ServerInfo {
         enabled,
@@ -133,24 +125,39 @@ fn pair_failed(error: PairError) -> CommandError {
     }
 }
 
+// Asks the server whether it answers, then reports as sync sees it.
 #[tauri::command]
 pub async fn server_status(state: State<'_, AppState>) -> CommandResult<SyncStatus> {
-    Ok(SyncStatus {
-        reach: state.server.reach().await,
-        last_synced: None,
-    })
+    state.syncer.heard(state.server.reach().await);
+    Ok(state.syncer.status())
 }
 
-// The hook the sync engine fills (docs/02 §4): it will pull and push the Server side, then
-// report as `server_status` does. For now it syncs nothing and only reports.
+// Syncs the Server side (docs/02 §4), joining a round under way, then reports.
 #[tauri::command]
 pub async fn sync_now(state: State<'_, AppState>) -> CommandResult<SyncStatus> {
-    server_status(state).await
+    state.syncer.sync_and_wait().await;
+    Ok(state.syncer.status())
+}
+
+// Syncs after a page moved into or out of the Server side; None once the server has it,
+// else words for the user. The move stands either way, undone by restoring from the Bin.
+pub async fn after_move_across(state: &AppState) -> Option<String> {
+    let problem = match state.syncer.sync_and_wait().await {
+        RunOutcome::Synced { settled: true } => return None,
+        RunOutcome::Synced { settled: false } => "some of it is still syncing",
+        RunOutcome::Offline | RunOutcome::NotPaired => "the server stopped answering",
+        RunOutcome::Refused => "the server no longer accepts this device",
+        RunOutcome::UpdateRequired => "the server needs a newer CortexMD",
+        RunOutcome::Failed => "syncing failed on this device",
+    };
+    Some(format!(
+        "Moved, but it hasn’t reached the server yet: {problem}. It syncs when it can, or restore it from the Bin to undo the move."
+    ))
 }
 
 // Refuses a move into or out of the Server side unless the server answers, so a page never
-// exists only in an unsynced copy (docs/02 §4, Moves Across Sides). For now an answer is
-// enough; once sync runs, the move should also wait for the copy to sync.
+// exists only in an unsynced copy (docs/02 §4, Moves Across Sides); after the move,
+// `after_move_across` waits for it to reach the server.
 pub async fn server_answers(state: &AppState) -> CommandResult<()> {
     match state.server.reach().await {
         Some(Reach::Online) => Ok(()),
@@ -188,6 +195,7 @@ pub async fn open_server_side(
         }
         None => None,
     };
+    let open = opened.is_some();
     let old = state
         .sides
         .server
@@ -195,6 +203,12 @@ pub async fn open_server_side(
         .await?;
     // Closing joins the old copy's attachment worker, off the async workers.
     tauri::async_runtime::spawn_blocking(move || drop(old));
+    if open {
+        state.syncer.opened().await;
+    } else {
+        state.syncer.relinked();
+        state.syncer.heard(None);
+    }
     Ok(())
 }
 

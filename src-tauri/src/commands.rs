@@ -12,7 +12,7 @@ use vault_core::{
     media_size,
 };
 
-use crate::server_commands::server_answers;
+use crate::server_commands::{after_move_across, server_answers};
 use crate::sides::{Side, Sides};
 use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
@@ -951,12 +951,21 @@ pub struct MovedPage {
     to: String,
 }
 
+// A move's pages, and for a move across sides that hasn't reached the server, why, in
+// words for the user.
+#[derive(Debug, Serialize)]
+pub struct PageMoves {
+    moves: Vec<MovedPage>,
+    notice: Option<String>,
+}
+
 // Moves the page the caller read as `base`, with its sub-pages, inside `parent`, or to the
 // top level of `side` (the page's own when left out) when `parent` is null; links to every
 // moved page are rewritten. Returns each move, none if the page was already there;
 // STALE_REV if the page changed since `base`.
 // A page moving to the other side is copied there with the files it embeds, then goes to
-// its own side's Bin (docs/02 §4, Moves Across Sides); that waits until the server answers.
+// its own side's Bin (docs/02 §4, Moves Across Sides); that waits until the server answers,
+// then syncs, with a `notice` if the result didn't reach the server.
 #[tauri::command]
 pub async fn move_page(
     state: State<'_, AppState>,
@@ -964,33 +973,40 @@ pub async fn move_page(
     base: NoteParts,
     parent: Option<String>,
     side: Option<Side>,
-) -> CommandResult<Vec<MovedPage>> {
+) -> CommandResult<PageMoves> {
     let (from, path) = side_note(&path)?;
     let (to, parent) = match parent.as_deref().map(side_note).transpose()? {
         Some((to, parent)) => (to, Some(parent)),
         None => (side.unwrap_or(from), None),
     };
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
-    let moved = if from == to {
-        state
+    let (moved, notice) = if from == to {
+        let moved = state
             .sides
             .get(from)
             .run(move |vault| vault.move_page(&path, parent.as_ref(), &expected, &human()))
-            .await??
+            .await??;
+        (moved, None)
     } else {
         server_answers(&state).await?;
-        state
+        let moved = state
             .sides
             .move_across(from, path, expected, parent, human())
-            .await??
+            .await??;
+        let notice = match moved.is_empty() {
+            true => None,
+            false => after_move_across(&state).await,
+        };
+        (moved, notice)
     };
-    Ok(moved
+    let moves = moved
         .into_iter()
         .map(|page| MovedPage {
             from: from.qualify(page.from.as_str()),
             to: to.qualify(page.to.as_str()),
         })
-        .collect())
+        .collect();
+    Ok(PageMoves { moves, notice })
 }
 
 // Moves the page the caller read as `base`, with its sub-pages, to the Bin; STALE_REV if it

@@ -1,6 +1,6 @@
 // The server the Server side belongs to (docs/02 §1, §4): its address, this device's
-// pairing and device token, and whether the server answers. Sync itself is not here; see
-// `SyncStatus`.
+// pairing and device token, the user's vault there, and whether the server answers. Sync
+// itself is in `sync_runner`.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,8 @@ const NOT_AN_ADDRESS: &str =
     "That isn’t a server address. It looks like https://notes.example.com.";
 
 // Kept on the device, in the app's data folder; the token is in the credential store.
-// `user` and `device_id` are set once paired.
+// `user` and `device_id` are set once paired, `vault_id` (the user's own vault there) once
+// sync first asks for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerSettings {
@@ -39,6 +40,8 @@ pub struct ServerSettings {
     pub url: Option<String>,
     pub user: Option<String>,
     pub device_id: Option<String>,
+    #[serde(default)]
+    pub vault_id: Option<String>,
 }
 
 impl ServerSettings {
@@ -126,18 +129,46 @@ pub struct Paired {
     pub token: String,
 }
 
+// What a sync round needs: the server, the device token, who it acts for, and the user's
+// own vault there.
+#[derive(Clone, Debug)]
+pub struct SyncTarget {
+    pub url: String,
+    pub token: String,
+    pub user: String,
+    pub vault_id: String,
+}
+
+#[derive(Deserialize)]
+struct VaultList {
+    vaults: Vec<VaultEntry>,
+}
+
+#[derive(Deserialize)]
+struct VaultEntry {
+    vault_id: String,
+    role: String,
+}
+
 pub struct ServerClient {
     http: reqwest::Client,
+    // For the event stream, which stays open: a connect timeout only.
+    stream: reqwest::Client,
 }
 
 impl ServerClient {
     pub fn new() -> Self {
         install_tls();
+        let built = "the HTTP client's TLS setup is built in";
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
-            .expect("the HTTP client's TLS setup is built in");
-        Self { http }
+            .expect(built);
+        let stream = reqwest::Client::builder()
+            .connect_timeout(REQUEST_TIMEOUT)
+            .build()
+            .expect(built);
+        Self { http, stream }
     }
 
     // Exchanges a one-time pairing code for a device token (docs/02 §1, Device Tokens).
@@ -176,6 +207,32 @@ impl ServerClient {
 
     // Asks the server for this device's vaults, the lightest route a device token opens.
     pub async fn reach(&self, url: &str, token: &str) -> Reach {
+        match self.vaults(url, token).await {
+            Ok(_) => Reach::Online,
+            Err(reach) => reach,
+        }
+    }
+
+    // The id of the user's own vault on the server, which the Server side syncs with.
+    pub async fn owner_vault(&self, url: &str, token: &str) -> Result<String, Reach> {
+        let list: VaultList = self
+            .vaults(url, token)
+            .await?
+            .json()
+            .await
+            .map_err(|error| {
+                eprintln!("The server's vault list didn't read: {error}");
+                Reach::Offline
+            })?;
+        let owned = list.vaults.into_iter().find(|vault| vault.role == "owner");
+        owned.map(|vault| vault.vault_id).ok_or_else(|| {
+            eprintln!("The server has no vault of this user's own to sync with.");
+            Reach::Offline
+        })
+    }
+
+    // `GET /api/v1/vaults`: the answer, or how far the server got.
+    async fn vaults(&self, url: &str, token: &str) -> Result<reqwest::Response, Reach> {
         let sent = self
             .http
             .get(format!("{url}/api/v1/vaults"))
@@ -183,13 +240,28 @@ impl ServerClient {
             .send()
             .await;
         match sent {
-            Ok(response) if response.status().is_success() => Reach::Online,
-            Ok(response) if response.status() == StatusCode::UNAUTHORIZED => Reach::Refused,
+            Ok(response) if response.status().is_success() => Ok(response),
+            Ok(response) if response.status() == StatusCode::UNAUTHORIZED => Err(Reach::Refused),
             Ok(response) => {
                 eprintln!("The server answered {}", response.status());
-                Reach::Offline
+                Err(Reach::Offline)
             }
-            Err(_) => Reach::Offline,
+            Err(_) => Err(Reach::Offline),
+        }
+    }
+
+    // Opens `GET /api/v1/events`, the device token's event stream (docs/02 §1).
+    pub async fn events(&self, url: &str, token: &str) -> Result<reqwest::Response, Reach> {
+        let sent = self
+            .stream
+            .get(format!("{url}/api/v1/events"))
+            .bearer_auth(token)
+            .send()
+            .await;
+        match sent {
+            Ok(response) if response.status().is_success() => Ok(response),
+            Ok(response) if response.status() == StatusCode::UNAUTHORIZED => Err(Reach::Refused),
+            Ok(_) | Err(_) => Err(Reach::Offline),
         }
     }
 }
@@ -264,6 +336,7 @@ impl ServerLink {
         if settings.url != url {
             settings.user = None;
             settings.device_id = None;
+            settings.vault_id = None;
             state.1 = DeviceToken::default();
         }
         settings.enabled = enabled;
@@ -292,6 +365,8 @@ impl ServerLink {
         let mut settings = state.0.clone();
         settings.user = Some(paired.user);
         settings.device_id = Some(paired.device_id);
+        // Pairing may be as another user, whose vault sync asks for afresh.
+        settings.vault_id = None;
         settings
             .save(&self.data_dir)
             .map_err(|error| PairError::Unexpected(error.to_string()))?;
@@ -314,10 +389,50 @@ impl ServerLink {
         };
         Some(self.client.reach(settings.url.as_deref()?, &token).await)
     }
+
+    // What sync needs, asking the server for the user's vault and keeping it with the
+    // pairing the first time; None while the server is off or this device isn't paired.
+    pub async fn sync_target(&self) -> Result<Option<SyncTarget>, Reach> {
+        let mut state = self.state.lock().await;
+        let settings = &state.0;
+        let (Some(url), Some(user), Some(_)) = (&settings.url, &settings.user, &settings.device_id)
+        else {
+            return Ok(None);
+        };
+        if !settings.enabled {
+            return Ok(None);
+        }
+        let (url, user) = (url.clone(), user.clone());
+        let token = state.1.value.clone().ok_or(Reach::Refused)?;
+        let vault_id = match &state.0.vault_id {
+            Some(vault_id) => vault_id.clone(),
+            None => {
+                let vault_id = self.client.owner_vault(&url, &token).await?;
+                let mut settings = state.0.clone();
+                settings.vault_id = Some(vault_id.clone());
+                if let Err(error) = settings.save(&self.data_dir) {
+                    eprintln!("Couldn't keep the server vault's id, so it is asked again: {error}");
+                }
+                state.0 = settings;
+                vault_id
+            }
+        };
+        Ok(Some(SyncTarget {
+            url,
+            token,
+            user,
+            vault_id,
+        }))
+    }
+
+    // Opens the server's event stream for `target`.
+    pub async fn events(&self, target: &SyncTarget) -> Result<reqwest::Response, Reach> {
+        self.client.events(&target.url, &target.token).await
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::SocketAddr;
     use std::sync::Arc;
 
@@ -385,14 +500,14 @@ mod tests {
     }
 
     // A real cortex-server on a local port, with `alice` as admin.
-    struct Running {
-        url: String,
-        directory: Arc<Directory>,
-        _vaults: Arc<VaultHost>,
+    pub(crate) struct Running {
+        pub(crate) url: String,
+        pub(crate) directory: Arc<Directory>,
+        pub(crate) vaults: Arc<VaultHost>,
         _dir: tempfile::TempDir,
     }
 
-    async fn serve() -> Running {
+    pub(crate) async fn serve() -> Running {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
@@ -432,7 +547,7 @@ mod tests {
         Running {
             url,
             directory,
-            _vaults: vaults,
+            vaults,
             _dir: dir,
         }
     }

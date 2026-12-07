@@ -223,27 +223,54 @@ describe('turn selected blocks into', () => {
   }
 
   const targets = (range) => turnTargets(editor.state.doc, range)
+  // The menu's items for the selection `range`.
+  const offered = (range) => ids(turnIntoItems(editor, targets(range), range))
+  const WRAPPER_IDS = ['toggle', 'quote', 'callout']
 
   it('offers only the types every block can take, checked when every block is one', () => {
     open('One\n\nTwo\n\n> - x\n')
-    expect(ids(turnIntoItems(editor, targets(select(blockOf('One'), blockOf('Two')))))).toEqual(ALL)
+    expect(offered(select(blockOf('One'), blockOf('Two')))).toEqual(ALL)
     expect(checked(targets(select(blockOf('One'), blockOf('Two'))))).toEqual(['text'])
-    const range = select(blockOf('One'), wrapperBlock('blockquote'))
-    expect(ids(turnIntoItems(editor, targets(range)))).toEqual(['toggle', 'quote', 'callout'])
+    expect(offered(select(blockOf('One'), wrapperBlock('blockquote')))).toEqual(WRAPPER_IDS)
   })
 
-  it('dry-runs one block of each kind, however many are selected', () => {
+  it('dry-runs one block of each kind for each type but a container', () => {
     open(Array.from({ length: 50 }, (_, i) => `Line ${i}\n`).join('\n'))
     const range = select(blockOf('Line 0'), blockOf('Line 49'))
     const can = vi.spyOn(editor, 'can')
-    expect(ids(turnIntoItems(editor, targets(range)))).toEqual(ALL)
-    expect(can).toHaveBeenCalledTimes(ALL.length)
+    expect(offered(range)).toEqual(ALL)
+    expect(can).toHaveBeenCalledTimes(ALL.length - WRAPPER_IDS.length)
   })
 
-  it('offers nothing when one block has no text of its own', () => {
+  it('offers only a container when one block has no text of its own', () => {
     open('One\n\n---\n')
     const rule = blockAt(editor.state.doc, editor.state.doc.firstChild.nodeSize)
-    expect(turnIntoItems(editor, targets(select(blockOf('One'), rule)))).toEqual([])
+    expect(offered(select(blockOf('One'), rule))).toEqual(WRAPPER_IDS)
+  })
+
+  it('offers a quote for text and a table, wrapping the table as it is', () => {
+    open('One\n\n| a   | b   |\n| --- | --- |\n| 1   | 2   |\n')
+    const range = select(blockOf('One'), wrapperBlock('table'))
+    expect(offered(range)).toEqual(WRAPPER_IDS)
+    expect(turnAll(range, 'quote')).toBe(
+      '> One\n>\n> | a   | b   |\n> | --- | --- |\n> | 1   | 2   |\n',
+    )
+  })
+
+  it('offers a toggle for code after the first block, not leading it', () => {
+    open('One\n\n```\ncode\n```\n\nTwo\n')
+    const middle = offered(select(blockOf('One'), blockOf('Two')))
+    expect(middle).toEqual(expect.arrayContaining(WRAPPER_IDS))
+    expect(offered(select(blockOf('code'), blockOf('Two')))).not.toContain('toggle')
+  })
+
+  it('offers no container for items of a list nested in another item', () => {
+    open('- outer\n  - x\n  - y\n')
+    expect(offered(select(blockOf('x'), blockOf('y')))).toEqual([
+      'bulletList',
+      'orderedList',
+      'taskList',
+    ])
   })
 
   it('a list from paragraphs, its items selected, undoing in one step', () => {
@@ -276,16 +303,102 @@ describe('turn selected blocks into', () => {
     expect(selectedTexts()).toEqual(['a', 'b'])
   })
 
-  it('a quote from each item of a list, the list gone', () => {
-    open('- a\n- b\n')
-    expect(turnAll(select(blockOf('a'), blockOf('b')), 'quote')).toBe('> a\n\n> b\n')
-    expect(selectedTexts()).toEqual(['a', 'b'])
+  // The one container the blocks became, as the selection holds it.
+  const selectedWrapper = () => {
+    expect(editor.state.selection).toBeInstanceOf(BlockSelection)
+    return editor.state.selection.blocks().map(({ node }) => node.type.name)
+  }
+
+  it('one quote holding every block, selected, undoing in one step', () => {
+    open('One\n\nTwo\n\nThree\n')
+    expect(turnAll(select(blockOf('One'), blockOf('Three')), 'quote')).toBe(
+      '> One\n>\n> Two\n>\n> Three\n',
+    )
+    expect(selectedWrapper()).toEqual(['blockquote'])
+    editor.commands.undo()
+    expect(markdown()).toBe('One\n\nTwo\n\nThree\n')
   })
 
-  it('a quote each, keeping them selected', () => {
-    open('One\n\nTwo\n')
-    expect(turnAll(select(blockOf('One'), blockOf('Two')), 'quote')).toBe('> One\n\n> Two\n')
-    expect(selectedTexts()).toEqual(['One', 'Two'])
+  it('one toggle titled with the first block’s text', () => {
+    open('## Plan\n\nOne\n\nTwo\n')
+    expect(turnAll(select(blockOf('Plan'), blockOf('Two')), 'toggle')).toBe(
+      '<details>\n<summary>Plan</summary>\n\nOne\n\nTwo\n\n</details>\n',
+    )
+    expect(selectedWrapper()).toEqual(['details'])
+  })
+
+  it('one toggle with an empty title when the first block is a list', () => {
+    open('- a\n- b\n\nOne\n')
+    expect(turnAll(select(wrapperBlock('bulletList'), blockOf('One')), 'toggle')).toBe(
+      '<details>\n<summary></summary>\n\n- a\n- b\n\nOne\n\n</details>\n',
+    )
+  })
+
+  it('one callout keeping a whole selected list a list', () => {
+    open('Intro\n\n- a\n- b\n')
+    expect(turnAll(select(blockOf('Intro'), wrapperBlock('bulletList')), 'callout')).toBe(
+      '> [!INFO]\n> Intro\n>\n> - a\n> - b\n',
+    )
+  })
+
+  it('one quote from items in the middle of a list, which splits around it', () => {
+    open('1. a\n2. b\n   - b1\n3. c\n4. d\n')
+    expect(turnAll(select(blockOf('b'), blockOf('c')), 'quote')).toBe(
+      '1. a\n\n> b\n>\n> - b1\n>\n> c\n\n4. d\n',
+    )
+    expect(selectedWrapper()).toEqual(['blockquote'])
+  })
+
+  it('one callout holding the blocks of a selected quote, not the quote', () => {
+    open('One\n\n> a\n>\n> b\n')
+    expect(turnAll(select(blockOf('One'), wrapperBlock('blockquote')), 'callout')).toBe(
+      '> [!INFO]\n> One\n>\n> a\n>\n> b\n',
+    )
+  })
+
+  it('one quote led by a callout’s title', () => {
+    open('> [!TIP] Title\n> body\n\nAfter\n')
+    expect(turnAll(select(wrapperBlock('callout'), blockOf('After')), 'quote')).toBe(
+      '> Title\n>\n> body\n>\n> After\n',
+    )
+  })
+
+  it('one callout keeping the kind and title of the callout leading it', () => {
+    open('> [!WARNING] Careful\n> body\n\nOne\n')
+    expect(turnAll(select(wrapperBlock('callout'), blockOf('One')), 'callout')).toBe(
+      '> [!WARNING] Careful\n> body\n>\n> One\n',
+    )
+  })
+
+  it('one callout of the kind of a callout after the first block, its title a line', () => {
+    open('One\n\n> [!TIP] Hint\n> body\n')
+    expect(turnAll(select(blockOf('One'), wrapperBlock('callout')), 'callout')).toBe(
+      '> [!TIP]\n> One\n>\n> Hint\n>\n> body\n',
+    )
+  })
+
+  it('one toggle staying closed when a closed toggle leads it', () => {
+    open('<details>\n<summary>Sum</summary>\n\nbody\n\n</details>\n\nAfter\n')
+    const toggle = wrapperBlock('details')
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(toggle.pos, 'open', false))
+    expect(turnAll(select(toggle, blockOf('After')), 'toggle')).toBe(
+      '<details>\n<summary>Sum</summary>\n\nbody\n\nAfter\n\n</details>\n',
+    )
+    expect(editor.state.doc.firstChild.attrs.open).toBe(false)
+  })
+
+  it('no line for an empty toggle title after the first block', () => {
+    open('One\n\n<details>\n<summary></summary>\n\nbody\n\n</details>\n')
+    expect(turnAll(select(blockOf('One'), wrapperBlock('details')), 'quote')).toBe(
+      '> One\n>\n> body\n',
+    )
+  })
+
+  it('nothing when every block already is that type', () => {
+    open('> a\n\n> b\n')
+    const first = wrapperBlock('blockquote')
+    const last = blockAt(editor.state.doc, first.node.nodeSize)
+    expect(turnAll(select(first, last), 'quote')).toBe('> a\n\n> b\n')
   })
 
   it('headings, changing only the blocks not already one', () => {

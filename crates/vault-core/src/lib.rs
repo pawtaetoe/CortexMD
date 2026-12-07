@@ -26,6 +26,7 @@ pub use notes::folder::{
     FolderKind, folder_name, in_hidden_folder, inspect_folder, is_vault, remove_vault_data,
 };
 pub use notes::format::mark_server_vault;
+pub use notes::gh_ref::{IssueNumber, IssueRef, RepoName};
 pub use notes::merge::{Merge, merge};
 pub use notes::network_drive::on_network_drive;
 pub use notes::path::VaultPath;

@@ -36,6 +36,7 @@ use crate::sync::effects::SyncEffects;
 mod across;
 mod agent;
 mod folder_view;
+mod gh_refs;
 mod review;
 mod templates;
 
@@ -425,13 +426,35 @@ impl Vault {
         edits: &[(&str, Option<Value>)],
         actor: &Actor,
     ) -> Result<RevHash> {
+        let edit = |text: &str| with_properties(path, text, edits).map(Some);
+        self.edit_retrying(path, AgentOp::PatchReplace, actor, edit)?
+            .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // Rewrites the note as it is now with `edit`, retrying if another write lands meanwhile.
+    // `None` from `edit` leaves the note as it is, and returns `None`.
+    fn edit_retrying(
+        &mut self,
+        path: &VaultPath,
+        op: AgentOp,
+        actor: &Actor,
+        edit: impl Fn(&str) -> Result<Option<String>>,
+    ) -> Result<Option<RevHash>> {
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
             let (text, rev) = self.read_text(path)?;
-            let edited = with_properties(path, &text, edits)?;
-            match self.save(path, edited.as_bytes(), Some(&rev), actor) {
+            let Some(edited) = edit(&text)? else {
+                return Ok(None);
+            };
+            let change = Change::Write {
+                path: path.clone(),
+                bytes: edited.into_bytes(),
+                expected: Some(rev),
+                op: Some(op),
+            };
+            match self.commit(vec![change], actor) {
                 Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
-                result => return result,
+                result => return Ok(result?.into_iter().flatten().next()),
             }
         }
         Err(last_error.unwrap_or_else(|| VaultError::NotFound(path.as_str().to_owned())))
@@ -1786,8 +1809,14 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
 }
 
 fn rewrite_body(text: &str, rename: impl Fn(&str) -> Option<String>) -> Option<String> {
+    with_body(text, |body| rewrite_links(body, rename))
+}
+
+// The note with its body as `rewrite` makes it, frontmatter and review block kept; `None`
+// if `rewrite` changes nothing.
+fn with_body(text: &str, rewrite: impl FnOnce(&str) -> Option<String>) -> Option<String> {
     let envelope = Envelope::split(text);
-    let body = rewrite_links(envelope.body, rename)?;
+    let body = rewrite(envelope.body)?;
     Some(
         Envelope {
             body: &body,

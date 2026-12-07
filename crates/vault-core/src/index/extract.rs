@@ -1,8 +1,9 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::{code_free_lines, note_links};
+use crate::index::links::{code_free_lines, gh_links, note_links};
 use crate::notes::calendar::{DatedTask, EventDates, dated_tasks};
 use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
+use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
 
@@ -25,6 +26,8 @@ pub struct NoteFacts {
     pub open_reviews: usize,
     pub body: String,
     pub links: Vec<String>,
+    // `[[gh:…]]` issue references, a scheme apart from note links (docs/02 §2).
+    pub gh_refs: Vec<IssueRef>,
     pub embeds: Vec<Embed>,
     pub observations: Vec<Observation>,
     // Set when the frontmatter has a `date` (docs/01 §7).
@@ -74,6 +77,10 @@ impl NoteFacts {
             links: note_links(envelope.body)
                 .into_iter()
                 .map(|link| link.slug.to_owned())
+                .collect(),
+            gh_refs: gh_links(envelope.body)
+                .into_iter()
+                .map(|link| link.issue)
                 .collect(),
             embeds: lines.iter().filter_map(|(_, line)| embed(line)).collect(),
             observations: lines
@@ -217,6 +224,10 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         assert_eq!(facts.write_policy, WritePolicy::Hybrid);
         assert_eq!(facts.open_reviews, 1);
         assert_eq!(facts.links, vec!["entities/sqlite", "projects/sync"]);
+        assert_eq!(
+            facts.gh_refs,
+            vec![IssueRef::parse("pawtaetoe/cortexmd#42").unwrap()],
+        );
         assert_eq!(
             facts.embeds,
             vec![Embed {

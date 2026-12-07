@@ -162,6 +162,7 @@ impl Worker {
             open_reviews: 0,
             body: body.unwrap_or_default(),
             links: Vec::new(),
+            gh_refs: Vec::new(),
             embeds: Vec::new(),
             observations: Vec::new(),
             event: None,

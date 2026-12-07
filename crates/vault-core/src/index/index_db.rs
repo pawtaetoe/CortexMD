@@ -9,12 +9,13 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::notes::calendar::{DatedTask, EventDates};
+use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 // `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 const SCHEMA: &str = "
     CREATE TABLE notes (
@@ -41,6 +42,13 @@ const SCHEMA: &str = "
     CREATE TABLE links (note_id INTEGER NOT NULL, dst_slug TEXT NOT NULL COLLATE NOCASE);
     CREATE INDEX links_by_note ON links (note_id);
     CREATE INDEX links_by_dst ON links (dst_slug);
+    CREATE TABLE gh_refs (
+        note_id INTEGER NOT NULL,
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number TEXT NOT NULL
+    );
+    CREATE INDEX gh_refs_by_note ON gh_refs (note_id);
+    CREATE INDEX gh_refs_by_issue ON gh_refs (repo, number);
     CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL, alias TEXT);
     CREATE INDEX embeds_by_note ON embeds (note_id);
     CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
@@ -211,6 +219,12 @@ impl IndexDb {
                 params![id, link],
             )?;
         }
+        for issue in &facts.gh_refs {
+            tx.execute(
+                "INSERT INTO gh_refs (note_id, repo, number) VALUES (?1, ?2, ?3)",
+                params![id, issue.repo.as_str(), issue.number.to_string()],
+            )?;
+        }
         for embed in &facts.embeds {
             tx.execute(
                 "INSERT INTO embeds (note_id, attachment_path, alias) VALUES (?1, ?2, ?3)",
@@ -363,6 +377,39 @@ impl IndexDb {
              WHERE src.path = ?1 AND NOT n.template ORDER BY n.path",
         )?;
         let rows = statement.query_map([path.as_str()], listing)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // The issues the note at `path` references, each once, in the order first written.
+    pub fn gh_refs_in(&self, path: &str) -> Result<Vec<IssueRef>> {
+        let mut statement = self.conn.prepare(
+            "SELECT g.repo, g.number FROM gh_refs g JOIN notes n ON n.id = g.note_id
+             WHERE n.path = ?1 ORDER BY g.rowid",
+        )?;
+        let rows = statement.query_map([path], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut issues: Vec<IssueRef> = Vec::new();
+        for row in rows {
+            let (repo, number) = row?;
+            let issue = IssueRef::parse(&format!("{repo}#{number}"));
+            if let Some(issue) = issue.filter(|issue| !issues.contains(issue)) {
+                issues.push(issue);
+            }
+        }
+        Ok(issues)
+    }
+
+    // Notes referencing `issue`, templates included, by path.
+    pub fn notes_referencing(&self, issue: &IssueRef) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM gh_refs g JOIN notes n ON n.id = g.note_id
+             WHERE g.repo = ?1 AND g.number = ?2 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map(
+            params![issue.repo.as_str(), issue.number.to_string()],
+            |row| row.get(0),
+        )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -640,6 +687,7 @@ fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
         "DELETE FROM notes_fts WHERE rowid = ?1",
         "DELETE FROM notes_cjk WHERE rowid = ?1",
         "DELETE FROM links WHERE note_id = ?1",
+        "DELETE FROM gh_refs WHERE note_id = ?1",
         "DELETE FROM embeds WHERE note_id = ?1",
         "DELETE FROM observations WHERE note_id = ?1",
         "DELETE FROM events WHERE note_id = ?1",
@@ -919,6 +967,39 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn indexes_gh_refs_apart_from_note_links() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "plan.md",
+            "- [[gh:o/r#2]]\n- [[gh:o/r#1]] then [[gh:O/R#2|again]]\n`[[gh:o/r#3]]`\n",
+        );
+        index_note(&mut db, "other.md", "See [[gh:o/r#1]] and [[plan]].\n");
+        let issue = |text| IssueRef::parse(text).unwrap();
+
+        assert_eq!(
+            db.gh_refs_in("plan.md").unwrap(),
+            vec![issue("o/r#2"), issue("o/r#1")],
+        );
+        assert!(db.gh_refs_in("missing.md").unwrap().is_empty());
+        assert_eq!(
+            db.notes_referencing(&issue("O/r#1")).unwrap(),
+            vec!["other.md", "plan.md"],
+        );
+        assert!(db.notes_referencing(&issue("o/r#3")).unwrap().is_empty());
+        let plan = VaultPath::parse("plan.md").unwrap();
+        assert_eq!(db.backlinks(&plan).unwrap(), vec!["other.md"]);
+
+        index_note(&mut db, "plan.md", "No refs now.\n");
+        assert_eq!(
+            db.notes_referencing(&issue("o/r#1")).unwrap(),
+            vec!["other.md"],
+        );
+        db.remove("other.md").unwrap();
+        assert!(db.notes_referencing(&issue("o/r#1")).unwrap().is_empty());
     }
 
     #[test]

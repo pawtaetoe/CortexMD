@@ -11,6 +11,7 @@ use crate::index::index_db::{
     CalendarEvent, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote, NoteListing,
     SearchFilter, SearchHit,
 };
+use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::{VaultPath, fold};
 use crate::store::hash::RevHash;
 
@@ -180,6 +181,14 @@ impl Indexer {
 
     pub fn notes(&self) -> Result<Vec<NoteListing>> {
         self.db.notes()
+    }
+
+    pub(crate) fn gh_refs_in(&self, path: &VaultPath) -> Result<Vec<IssueRef>> {
+        self.db.gh_refs_in(path.as_str())
+    }
+
+    pub(crate) fn notes_referencing(&self, issue: &IssueRef) -> Result<Vec<String>> {
+        self.db.notes_referencing(issue)
     }
 
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {

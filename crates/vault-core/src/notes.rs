@@ -4,6 +4,7 @@ pub(crate) mod diff;
 pub(crate) mod envelope;
 pub(crate) mod folder;
 pub(crate) mod format;
+pub(crate) mod gh_ref;
 pub(crate) mod merge;
 pub(crate) mod network_drive;
 pub(crate) mod path;

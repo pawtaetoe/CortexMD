@@ -3,8 +3,8 @@ use serde_norway::{Mapping, Value};
 use crate::error::{Result, VaultError};
 
 const FENCE: &str = "---";
-const REVIEW_START: &str = "<!-- cortex-review:start -->";
-const REVIEW_END: &str = "<!-- cortex-review:end -->";
+pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
+pub(crate) const REVIEW_END: &str = "<!-- cortex-review:end -->";
 // A shared page's stable id (docs/01 §2): hidden from views, never copied to a new page.
 pub(crate) const PAGE_ID_KEY: &str = "id";
 

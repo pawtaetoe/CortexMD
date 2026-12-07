@@ -45,7 +45,9 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
         ErrorCode::PolicyDenied => StatusCode::FORBIDDEN,
         ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCode::NotAnImage => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        ErrorCode::FrontmatterInvalid => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::FrontmatterInvalid | ErrorCode::AmbiguousQuote => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
         ErrorCode::FileInUse => StatusCode::LOCKED,
         ErrorCode::FormatUnreadable
         | ErrorCode::Internal
@@ -159,6 +161,7 @@ mod tests {
             (ErrorCode::TooLarge, 413),
             (ErrorCode::NotAnImage, 415),
             (ErrorCode::FrontmatterInvalid, 422),
+            (ErrorCode::AmbiguousQuote, 422),
             (ErrorCode::ReadOnly, 409),
             (ErrorCode::FormatUnreadable, 500),
             (ErrorCode::FileInUse, 423),

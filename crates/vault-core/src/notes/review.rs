@@ -1,0 +1,932 @@
+// Agent review annotations (docs/01 §4): `<mark data-c="cN">` anchors in a note's body, and one
+// review block closing the file with an entry per open comment. Each operation takes the whole
+// file and returns it changed, so the vault commits it as one compare-and-swap write.
+use std::ops::Range;
+
+use crate::error::{Result, VaultError};
+use crate::index::links::{code_free_lines, inline_code_ranges};
+use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
+
+const MARK_OPEN: &str = "<mark data-c=\"";
+const MARK_ID_END: &str = "\">";
+const MARK_CLOSE: &str = "</mark>";
+const BLOCK_HEADING: &str = "## Agent Review";
+const ENTRY_OPEN: &str = "### [";
+const MODE_OPEN: &str = " (`mode: ";
+const AGENT_SAYS: &str = "> **Agent:** ";
+const USER_SAYS: &str = "> **User:** ";
+const DIFF_OPEN: &str = "```diff";
+const DIFF_CLOSE: &str = "```";
+// Quote characters an entry's title keeps.
+const TITLE_CHARS: usize = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewMode {
+    CommentOnly,
+    Suggest,
+}
+
+impl ReviewMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CommentOnly => "comment_only",
+            Self::Suggest => "suggest",
+        }
+    }
+}
+
+// A passage an agent comments on, and in suggest mode the text it proposes in its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Annotation {
+    pub quote: String,
+    pub comment: String,
+    pub suggestion: Option<String>,
+}
+
+// A suggested change: the passage as quoted, and the text proposed for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggestion {
+    pub old: String,
+    pub new: String,
+}
+
+// One open comment of a review block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewEntry {
+    pub id: String,
+    pub title: String,
+    pub mode: ReviewMode,
+    pub comment: String,
+    pub suggestion: Option<Suggestion>,
+    pub replies: Vec<String>,
+}
+
+// A `<mark data-c="id">` in a body: `span` covers the tags, `inner` the passage.
+struct Mark {
+    id: String,
+    span: Range<usize>,
+    inner: Range<usize>,
+}
+
+// An entry of a review block, from its `### [cN]` line up to the next entry or the end marker.
+struct EntrySpan {
+    id: String,
+    range: Range<usize>,
+}
+
+// The open comments of a review block, in file order.
+pub fn review_entries(review: &str) -> Vec<ReviewEntry> {
+    entry_spans(review)
+        .into_iter()
+        .map(|span| parse_entry(&review[span.range]))
+        .collect()
+}
+
+// Marks each annotation's quote and adds its entry to the review block, numbering past every
+// id the file already uses; returns the file and the ids given, in order. All or nothing.
+pub fn add_review(
+    path: &str,
+    text: &str,
+    mode: ReviewMode,
+    annotations: &[Annotation],
+) -> Result<(String, Vec<String>)> {
+    if annotations.is_empty() {
+        return Err(invalid(path, "a review needs at least one annotation"));
+    }
+    let envelope = Envelope::split(text);
+    let mut body = envelope.body.to_owned();
+    let mut next = next_id(&body, envelope.review.unwrap_or_default());
+    let mut entries = String::new();
+    let mut ids = Vec::new();
+    for annotation in annotations {
+        check_annotation(path, mode, annotation)?;
+        let at = locate(path, &body, &annotation.quote)?;
+        let id = format!("c{next}");
+        next = next.saturating_add(1);
+        let marked = format!(
+            "{MARK_OPEN}{id}{MARK_ID_END}{}{MARK_CLOSE}",
+            annotation.quote
+        );
+        body.replace_range(at..at + annotation.quote.len(), &marked);
+        entries.push_str(&entry_text(&id, annotation));
+        ids.push(id);
+    }
+    let block = match envelope.review {
+        Some(review) => {
+            let end = review.rfind(REVIEW_END).unwrap_or(review.len());
+            let mut block = review[..end].to_owned();
+            if !block.ends_with('\n') {
+                block.push('\n');
+            }
+            block + &entries + &review[end..]
+        }
+        None => {
+            // A blank line between the body and the new block.
+            if !body.is_empty() {
+                if !body.ends_with('\n') {
+                    body.push('\n');
+                }
+                body.push('\n');
+            }
+            format!("{REVIEW_START}\n{BLOCK_HEADING}\n{entries}{REVIEW_END}\n")
+        }
+    };
+    let file = [envelope.frontmatter.unwrap_or_default(), &body, &block].concat();
+    Ok((file, ids))
+}
+
+// Accept Change: the passage marked `id` becomes the suggested text, and the entry goes.
+pub fn accept_suggestion(path: &str, text: &str, id: &str) -> Result<String> {
+    let envelope = Envelope::split(text);
+    let review = envelope.review.unwrap_or_default();
+    let span = find_entry(path, review, id)?;
+    let suggestion = parse_entry(&review[span.range.clone()])
+        .suggestion
+        .ok_or_else(|| VaultError::NotFound(format!("a suggested change for {id} in {path}")))?;
+    let (body, marked) = replace_marks(envelope.body, id, Some(&suggestion.new));
+    if !marked {
+        return Err(VaultError::NotFound(format!(
+            "the passage {id} marks in {path}"
+        )));
+    }
+    Ok(assemble(
+        envelope.frontmatter,
+        body,
+        &without_entry(review, span.range),
+    ))
+}
+
+// Dismiss: the passage marked `id` stays as plain text, and the entry goes. Either may be
+// missing already (a human deleted the passage, or edited the block).
+pub fn dismiss_comment(path: &str, text: &str, id: &str) -> Result<String> {
+    let envelope = Envelope::split(text);
+    let review = envelope.review.unwrap_or_default();
+    let (body, marked) = replace_marks(envelope.body, id, None);
+    let review = match find_entry(path, review, id) {
+        Ok(span) => without_entry(review, span.range),
+        Err(error) if !marked => return Err(error),
+        Err(_) => review.to_owned(),
+    };
+    Ok(assemble(envelope.frontmatter, body, &review))
+}
+
+// Reply: `> **User:** <reply>` at the end of entry `id`, for the agent's next pass.
+pub fn reply_to_comment(path: &str, text: &str, id: &str, reply: &str) -> Result<String> {
+    if reply.trim().is_empty() {
+        return Err(invalid(path, "a reply needs some text"));
+    }
+    if has_block_marker(reply) {
+        return Err(invalid(
+            path,
+            "review text can't hold the review block's markers",
+        ));
+    }
+    let envelope = Envelope::split(text);
+    let review = envelope.review.unwrap_or_default();
+    let span = find_entry(path, review, id)?;
+    let at = span.range.start + review[span.range].trim_end().len();
+    let mut lines = String::new();
+    push_quoted(&mut lines, USER_SAYS, reply);
+    let review = [
+        &review[..at],
+        "\n",
+        lines.trim_end_matches('\n'),
+        &review[at..],
+    ]
+    .concat();
+    Ok([
+        envelope.frontmatter.unwrap_or_default(),
+        envelope.body,
+        &review,
+    ]
+    .concat())
+}
+
+fn check_annotation(path: &str, mode: ReviewMode, annotation: &Annotation) -> Result<()> {
+    let refuse = |reason| Err(invalid(path, reason));
+    if annotation.quote.trim().is_empty() {
+        return refuse("each annotation needs a quote");
+    }
+    if annotation.quote.contains(['\n', '\r']) {
+        return refuse("a quote must sit on one line; quote part of the passage");
+    }
+    if annotation.comment.trim().is_empty() {
+        return refuse("each annotation needs a comment");
+    }
+    match (&annotation.suggestion, mode) {
+        (Some(_), ReviewMode::CommentOnly) => {
+            return refuse(
+                "a comment_only review can't suggest changes; leave out suggestion or use mode suggest",
+            );
+        }
+        (Some(suggestion), ReviewMode::Suggest) if suggestion.contains(['\n', '\r']) => {
+            return refuse(
+                "a suggestion replaces a passage on one line, so it can't hold a line break",
+            );
+        }
+        _ => {}
+    }
+    let texts = [Some(&annotation.comment), annotation.suggestion.as_ref()];
+    if texts
+        .into_iter()
+        .flatten()
+        .any(|text| has_block_marker(text))
+    {
+        return refuse("review text can't hold the review block's markers");
+    }
+    Ok(())
+}
+
+fn has_block_marker(text: &str) -> bool {
+    text.contains(REVIEW_START) || text.contains(REVIEW_END)
+}
+
+fn invalid(path: &str, reason: &'static str) -> VaultError {
+    VaultError::PathInvalid {
+        path: path.to_owned(),
+        reason,
+    }
+}
+
+// Where the one place `quote` matches in `body` starts: outside existing marks, fenced code
+// and code spans. Overlapping matches count, so `aa` in `aaa` is ambiguous.
+fn locate(path: &str, body: &str, quote: &str) -> Result<usize> {
+    let marks = marks(body);
+    let mut found = Vec::new();
+    for (offset, line) in code_free_lines(body) {
+        let code = inline_code_ranges(line);
+        let mut from = 0;
+        while let Some(at) = line[from..].find(quote) {
+            let (start, end) = (from + at, from + at + quote.len());
+            let in_code = code.iter().any(|span| span.start < end && start < span.end);
+            let (start_in_body, end_in_body) = (offset + start, offset + end);
+            let marked = marks
+                .iter()
+                .any(|mark| mark.span.start < end_in_body && start_in_body < mark.span.end);
+            if !in_code && !marked {
+                found.push(start_in_body);
+            }
+            from = start + line[start..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    match found.as_slice() {
+        [at] => Ok(*at),
+        _ => Err(VaultError::AmbiguousQuote {
+            path: path.to_owned(),
+            quote: quote.to_owned(),
+            matches: found.len(),
+        }),
+    }
+}
+
+fn marks(body: &str) -> Vec<Mark> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = body[from..].find(MARK_OPEN) {
+        let start = from + at;
+        let id_start = start + MARK_OPEN.len();
+        let id = body[id_start..]
+            .split_once(MARK_ID_END)
+            .map(|(id, _)| id)
+            .filter(|id| is_comment_id(id));
+        let Some(id) = id else {
+            from = id_start;
+            continue;
+        };
+        let inner_start = id_start + id.len() + MARK_ID_END.len();
+        let Some(close) = body[inner_start..].find(MARK_CLOSE) else {
+            break;
+        };
+        let inner = inner_start..inner_start + close;
+        let end = inner.end + MARK_CLOSE.len();
+        found.push(Mark {
+            id: id.to_owned(),
+            span: start..end,
+            inner,
+        });
+        from = end;
+    }
+    found
+}
+
+// The body with each mark of `id` replaced by `replacement`, or by its passage when `None`,
+// and whether it had one.
+fn replace_marks(body: &str, id: &str, replacement: Option<&str>) -> (String, bool) {
+    let mut replaced = String::with_capacity(body.len());
+    let mut last = 0;
+    let mut found = false;
+    for mark in marks(body).into_iter().filter(|mark| mark.id == id) {
+        replaced.push_str(&body[last..mark.span.start]);
+        replaced.push_str(replacement.unwrap_or(&body[mark.inner]));
+        last = mark.span.end;
+        found = true;
+    }
+    replaced.push_str(&body[last..]);
+    (replaced, found)
+}
+
+// `c` and digits, as `c12`.
+fn is_comment_id(id: &str) -> bool {
+    id.strip_prefix('c')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn id_number(id: &str) -> Option<u32> {
+    id.strip_prefix('c')?.parse().ok()
+}
+
+// One past the highest id the body's marks or the block's entries use.
+fn next_id(body: &str, review: &str) -> u32 {
+    let in_body = marks(body)
+        .into_iter()
+        .filter_map(|mark| id_number(&mark.id));
+    let in_review = entry_spans(review)
+        .into_iter()
+        .filter_map(|span| id_number(&span.id));
+    in_body
+        .chain(in_review)
+        .max()
+        .map_or(1, |high| high.saturating_add(1))
+}
+
+fn entry_text(id: &str, annotation: &Annotation) -> String {
+    let mode = match annotation.suggestion {
+        Some(_) => ReviewMode::Suggest,
+        None => ReviewMode::CommentOnly,
+    };
+    let mut text = format!(
+        "\n{ENTRY_OPEN}{id}] {}{MODE_OPEN}{}` · `status: open`)\n",
+        title(&annotation.quote),
+        mode.as_str()
+    );
+    push_quoted(&mut text, AGENT_SAYS, &annotation.comment);
+    if let Some(suggestion) = &annotation.suggestion {
+        let added = if suggestion.is_empty() {
+            "+".to_owned()
+        } else {
+            format!("+ {suggestion}")
+        };
+        text.push_str(&format!(
+            "{DIFF_OPEN}\n- {}\n{added}\n{DIFF_CLOSE}\n",
+            annotation.quote
+        ));
+    }
+    text
+}
+
+// The quote in curly quotes, cut to TITLE_CHARS characters.
+fn title(quote: &str) -> String {
+    let quote = quote.trim();
+    let mut title: String = quote.chars().take(TITLE_CHARS).collect();
+    if title.len() < quote.len() {
+        title.push('…');
+    }
+    format!("“{title}”")
+}
+
+// `text` as quoted lines, the first after `says`.
+fn push_quoted(out: &mut String, says: &str, text: &str) {
+    for (index, line) in text.trim().lines().enumerate() {
+        let line = line.trim_end();
+        let lead = match index {
+            0 => says,
+            _ if line.is_empty() => ">",
+            _ => "> ",
+        };
+        out.push_str(lead);
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+fn entry_spans(review: &str) -> Vec<EntrySpan> {
+    let end = review.rfind(REVIEW_END).unwrap_or(review.len());
+    let mut spans: Vec<EntrySpan> = Vec::new();
+    let mut offset = 0;
+    for line in review[..end].split_inclusive('\n') {
+        if let Some((id, _, _)) = parse_heading(line.trim_end()) {
+            if let Some(last) = spans.last_mut() {
+                last.range.end = offset;
+            }
+            spans.push(EntrySpan {
+                id: id.to_owned(),
+                range: offset..end,
+            });
+        }
+        offset += line.len();
+    }
+    spans
+}
+
+fn find_entry(path: &str, review: &str, id: &str) -> Result<EntrySpan> {
+    entry_spans(review)
+        .into_iter()
+        .find(|span| span.id == id)
+        .ok_or_else(|| VaultError::NotFound(format!("review comment {id} in {path}")))
+}
+
+// `### [c1] “title” (`mode: suggest` · `status: open`)` as its id, title and mode.
+fn parse_heading(line: &str) -> Option<(&str, &str, ReviewMode)> {
+    let (id, rest) = line.strip_prefix(ENTRY_OPEN)?.split_once(']')?;
+    if !is_comment_id(id) {
+        return None;
+    }
+    let rest = rest.trim();
+    let (title, mode) = match rest.rfind(MODE_OPEN) {
+        Some(at) => (&rest[..at], &rest[at + MODE_OPEN.len()..]),
+        None => (rest, ""),
+    };
+    let mode = if mode.starts_with(ReviewMode::Suggest.as_str()) {
+        ReviewMode::Suggest
+    } else {
+        ReviewMode::CommentOnly
+    };
+    Some((id, title.trim(), mode))
+}
+
+#[derive(Clone, Copy)]
+enum Speaker {
+    Agent,
+    User,
+}
+
+fn parse_entry(text: &str) -> ReviewEntry {
+    let mut lines = text.lines();
+    let (id, title, mode) =
+        lines
+            .next()
+            .and_then(parse_heading)
+            .unwrap_or(("", "", ReviewMode::CommentOnly));
+    let mut entry = ReviewEntry {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        mode,
+        comment: String::new(),
+        suggestion: None,
+        replies: Vec::new(),
+    };
+    let (mut old, mut new) = (None, None);
+    let mut speaker = None;
+    let mut in_diff = false;
+    for line in lines {
+        if in_diff {
+            if line.trim_end() == DIFF_CLOSE {
+                in_diff = false;
+            } else if let Some(text) = diff_text(line, '-') {
+                old.get_or_insert(text);
+            } else if let Some(text) = diff_text(line, '+') {
+                new.get_or_insert(text);
+            }
+            continue;
+        }
+        if line.trim_end() == DIFF_OPEN {
+            in_diff = true;
+            speaker = None;
+        } else if let Some(text) = line.strip_prefix(AGENT_SAYS) {
+            entry.comment = text.to_owned();
+            speaker = Some(Speaker::Agent);
+        } else if let Some(text) = line.strip_prefix(USER_SAYS) {
+            entry.replies.push(text.to_owned());
+            speaker = Some(Speaker::User);
+        } else if let Some(text) = line.strip_prefix("> ").or((line == ">").then_some("")) {
+            let said = match speaker {
+                Some(Speaker::Agent) => Some(&mut entry.comment),
+                Some(Speaker::User) => entry.replies.last_mut(),
+                None => None,
+            };
+            if let Some(said) = said {
+                said.push('\n');
+                said.push_str(text);
+            }
+        } else {
+            speaker = None;
+        }
+    }
+    entry.suggestion = new.map(|new: &str| Suggestion {
+        old: old.unwrap_or_default().to_owned(),
+        new: new.to_owned(),
+    });
+    entry
+}
+
+// A diff line's text after its `-` or `+`, and the space after that.
+fn diff_text(line: &str, sign: char) -> Option<&str> {
+    let rest = line.strip_prefix(sign)?;
+    Some(rest.strip_prefix(' ').unwrap_or(rest))
+}
+
+// `review` without the entry at `range`. When no entry follows, the blank line before it goes
+// too, so the end marker sits right under the last entry.
+fn without_entry(review: &str, range: Range<usize>) -> String {
+    let mut start = range.start;
+    if review[range.end..].starts_with(REVIEW_END) && review[..start].ends_with("\n\n") {
+        start -= 1;
+    }
+    [&review[..start], &review[range.end..]].concat()
+}
+
+// The file from its parts; a block left with no entry is stripped with the blank line before
+// it (docs/01 §4, Auto-Cleanup).
+fn assemble(frontmatter: Option<&str>, mut body: String, review: &str) -> String {
+    let review = if !review.is_empty() && entry_spans(review).is_empty() {
+        if body.ends_with("\n\n") {
+            body.pop();
+        }
+        ""
+    } else {
+        review
+    };
+    [frontmatter.unwrap_or_default(), &body, review].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+
+    const FRONT: &str = "---\ntitle: Essay\nwrite_policy: review_only\n---\n";
+
+    fn note(body: &str) -> String {
+        format!("{FRONT}{body}")
+    }
+
+    fn comment(quote: &str, comment: &str) -> Annotation {
+        Annotation {
+            quote: quote.to_owned(),
+            comment: comment.to_owned(),
+            suggestion: None,
+        }
+    }
+
+    fn suggest(quote: &str, comment: &str, suggestion: &str) -> Annotation {
+        Annotation {
+            suggestion: Some(suggestion.to_owned()),
+            ..self::comment(quote, comment)
+        }
+    }
+
+    fn review(text: &str, mode: ReviewMode, annotations: &[Annotation]) -> String {
+        add_review("essay.md", text, mode, annotations).unwrap().0
+    }
+
+    fn entries(text: &str) -> Vec<ReviewEntry> {
+        review_entries(Envelope::split(text).review.unwrap_or_default())
+    }
+
+    #[test]
+    fn marks_the_quote_and_appends_the_block_as_docs_01_shows_it() {
+        let text = note("Linearizable under asynchronous network partitions without clocks.\n");
+        let (reviewed, ids) = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::Suggest,
+            &[suggest(
+                "asynchronous network partitions",
+                "FLP rules this out.\nAssume partial synchrony.",
+                "partially synchronous networks",
+            )],
+        )
+        .unwrap();
+        assert_eq!(ids, ["c1"]);
+        let expected = note(
+            "Linearizable under <mark data-c=\"c1\">asynchronous network partitions</mark> without clocks.\n\
+             \n\
+             <!-- cortex-review:start -->\n\
+             ## Agent Review\n\
+             \n\
+             ### [c1] “asynchronous network partitions” (`mode: suggest` · `status: open`)\n\
+             > **Agent:** FLP rules this out.\n\
+             > Assume partial synchrony.\n\
+             ```diff\n\
+             - asynchronous network partitions\n\
+             + partially synchronous networks\n\
+             ```\n\
+             <!-- cortex-review:end -->\n",
+        );
+        assert_eq!(reviewed, expected);
+    }
+
+    #[test]
+    fn reads_back_the_docs_01_example() {
+        let text = "Body <mark data-c=\"c1\">x</mark>\n\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] Technical Accuracy (`mode: suggest` · `status: open`)\n> **Agent:** FLP impossibility; clarify GST.\n```diff\n- asynchronous network partitions\n+ partially synchronous networks after Global Stabilization Time (GST)\n```\n<!-- cortex-review:end -->\n";
+        assert_eq!(
+            entries(text),
+            [ReviewEntry {
+                id: "c1".to_owned(),
+                title: "Technical Accuracy".to_owned(),
+                mode: ReviewMode::Suggest,
+                comment: "FLP impossibility; clarify GST.".to_owned(),
+                suggestion: Some(Suggestion {
+                    old: "asynchronous network partitions".to_owned(),
+                    new: "partially synchronous networks after Global Stabilization Time (GST)"
+                        .to_owned(),
+                }),
+                replies: Vec::new(),
+            }],
+        );
+    }
+
+    #[test]
+    fn a_second_pass_numbers_past_existing_ids_and_extends_the_block() {
+        let first = review(
+            &note("One alpha. Two beta.\n"),
+            ReviewMode::CommentOnly,
+            &[comment("alpha", "First.")],
+        );
+        let (second, ids) = add_review(
+            "essay.md",
+            &first,
+            ReviewMode::CommentOnly,
+            &[comment("beta", "Second."), comment("Two", "Third.")],
+        )
+        .unwrap();
+        assert_eq!(ids, ["c2", "c3"]);
+        assert!(second.contains(
+            "One <mark data-c=\"c1\">alpha</mark>. <mark data-c=\"c3\">Two</mark> <mark data-c=\"c2\">beta</mark>.\n"
+        ));
+        let found: Vec<_> = entries(&second).into_iter().map(|e| e.id).collect();
+        assert_eq!(found, ["c1", "c2", "c3"]);
+        assert_eq!(second.matches(REVIEW_START).count(), 1);
+        assert!(second.ends_with("> **Agent:** Third.\n<!-- cortex-review:end -->\n"));
+    }
+
+    #[test]
+    fn ids_continue_past_a_mark_whose_entry_is_gone() {
+        let text = note("Kept <mark data-c=\"c7\">old</mark> mark, and new text.\n");
+        let (_, ids) = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::CommentOnly,
+            &[comment("new text", "Hm.")],
+        )
+        .unwrap();
+        assert_eq!(ids, ["c8"]);
+    }
+
+    fn ambiguous(text: &str, quote: &str) -> (String, usize) {
+        let result = add_review(
+            "essay.md",
+            text,
+            ReviewMode::CommentOnly,
+            &[comment(quote, "x")],
+        );
+        match result {
+            Err(VaultError::AmbiguousQuote { quote, matches, .. }) => (quote, matches),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_quote_matching_twice_or_never_is_ambiguous_and_named() {
+        let text = note("The cat sat. The cat ran.\n");
+        assert_eq!(ambiguous(&text, "The cat"), ("The cat".to_owned(), 2));
+        assert_eq!(ambiguous(&text, "The dog"), ("The dog".to_owned(), 0));
+        // Overlapping matches count too.
+        assert_eq!(ambiguous(&note("aaa\n"), "aa").1, 2);
+        let error = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::CommentOnly,
+            &[comment("cat", "x")],
+        );
+        let error = error.unwrap_err();
+        assert_eq!(error.code(), ErrorCode::AmbiguousQuote);
+        assert!(error.to_string().contains("“cat”"), "{error}");
+    }
+
+    #[test]
+    fn one_bad_quote_changes_nothing() {
+        let text = note("Alpha beta.\n");
+        let result = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::CommentOnly,
+            &[comment("Alpha", "ok"), comment("gamma", "missing")],
+        );
+        assert!(matches!(result, Err(VaultError::AmbiguousQuote { .. })));
+    }
+
+    #[test]
+    fn existing_marks_and_code_are_left_out_of_matching() {
+        let text = note("<mark data-c=\"c1\">shared words</mark> and shared words.\n");
+        let reviewed = review(
+            &text,
+            ReviewMode::CommentOnly,
+            &[comment("shared words", "x")],
+        );
+        assert!(reviewed.contains(
+            "<mark data-c=\"c1\">shared words</mark> and <mark data-c=\"c2\">shared words</mark>."
+        ));
+        let only_marked = note("<mark data-c=\"c1\">alone here</mark>\n");
+        assert_eq!(ambiguous(&only_marked, "alone").1, 0);
+        // The tags themselves are never matched.
+        assert_eq!(ambiguous(&only_marked, "data-c").1, 0);
+
+        let code =
+            note("Run `cargo test` now.\n\n```sh\ncargo test\n```\n\nThen cargo test again.\n");
+        let reviewed = review(
+            &code,
+            ReviewMode::CommentOnly,
+            &[comment("cargo test", "x")],
+        );
+        assert!(reviewed.contains("Then <mark data-c=\"c1\">cargo test</mark> again."));
+        assert!(reviewed.contains("`cargo test`") && reviewed.contains("\ncargo test\n"));
+    }
+
+    #[test]
+    fn comment_only_refuses_suggestions_and_suggest_mixes_both() {
+        let text = note("Alpha beta.\n");
+        let refused = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::CommentOnly,
+            &[suggest("Alpha", "x", "Gamma")],
+        );
+        assert_eq!(refused.unwrap_err().code(), ErrorCode::PathInvalid);
+
+        let reviewed = review(
+            &text,
+            ReviewMode::Suggest,
+            &[
+                suggest("Alpha", "Rename.", "Gamma"),
+                comment("beta", "Why?"),
+            ],
+        );
+        let found = entries(&reviewed);
+        assert_eq!(found[0].mode, ReviewMode::Suggest);
+        assert_eq!(
+            found[0].suggestion,
+            Some(Suggestion {
+                old: "Alpha".to_owned(),
+                new: "Gamma".to_owned(),
+            })
+        );
+        assert_eq!(found[1].mode, ReviewMode::CommentOnly);
+        assert_eq!(found[1].suggestion, None);
+    }
+
+    #[test]
+    fn malformed_annotations_are_refused() {
+        let text = note("Alpha beta.\n");
+        let cases = [
+            comment("Alpha\nbeta", "x"),
+            comment("  ", "x"),
+            comment("Alpha", " "),
+            comment("Alpha", "<!-- cortex-review:end -->"),
+        ];
+        for annotation in cases {
+            let result = add_review("essay.md", &text, ReviewMode::Suggest, &[annotation]);
+            assert_eq!(result.unwrap_err().code(), ErrorCode::PathInvalid);
+        }
+        let broken = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::Suggest,
+            &[suggest("Alpha", "x", "two\nlines")],
+        );
+        assert_eq!(broken.unwrap_err().code(), ErrorCode::PathInvalid);
+        let none = add_review("essay.md", &text, ReviewMode::Suggest, &[]);
+        assert_eq!(none.unwrap_err().code(), ErrorCode::PathInvalid);
+    }
+
+    #[test]
+    fn accepting_the_only_suggestion_leaves_a_clean_file() {
+        let text = note("Under asynchronous partitions it holds.\n");
+        let reviewed = review(
+            &text,
+            ReviewMode::Suggest,
+            &[suggest(
+                "asynchronous partitions",
+                "FLP.",
+                "partial synchrony",
+            )],
+        );
+        let accepted = accept_suggestion("essay.md", &reviewed, "c1").unwrap();
+        assert_eq!(accepted, note("Under partial synchrony it holds.\n"));
+    }
+
+    #[test]
+    fn dismissing_the_only_comment_restores_the_file_exactly() {
+        // A body without a final newline gains one before the block.
+        let cases = [
+            ("Alpha beta.\n", "Alpha beta.\n"),
+            ("Alpha beta.\n\n", "Alpha beta.\n\n"),
+            ("Alpha beta.", "Alpha beta.\n"),
+        ];
+        for (body, after) in cases {
+            let reviewed = review(
+                &note(body),
+                ReviewMode::CommentOnly,
+                &[comment("beta", "Why?")],
+            );
+            let dismissed = dismiss_comment("essay.md", &reviewed, "c1").unwrap();
+            assert_eq!(dismissed, note(after), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn resolving_one_of_several_keeps_the_others() {
+        let reviewed = review(
+            &note("Alpha beta gamma.\n"),
+            ReviewMode::Suggest,
+            &[
+                suggest("Alpha", "One.", "A"),
+                comment("beta", "Two."),
+                suggest("gamma", "Three.", "G"),
+            ],
+        );
+        let accepted = accept_suggestion("essay.md", &reviewed, "c1").unwrap();
+        let dismissed = dismiss_comment("essay.md", &accepted, "c3").unwrap();
+        assert_eq!(
+            dismissed,
+            note(
+                "A <mark data-c=\"c2\">beta</mark> gamma.\n\
+                 \n\
+                 <!-- cortex-review:start -->\n\
+                 ## Agent Review\n\
+                 \n\
+                 ### [c2] “beta” (`mode: comment_only` · `status: open`)\n\
+                 > **Agent:** Two.\n\
+                 <!-- cortex-review:end -->\n"
+            )
+        );
+    }
+
+    #[test]
+    fn accept_needs_a_suggestion_and_its_passage() {
+        let reviewed = review(
+            &note("Alpha beta.\n"),
+            ReviewMode::Suggest,
+            &[comment("Alpha", "x"), suggest("beta", "y", "B")],
+        );
+        let no_suggestion = accept_suggestion("essay.md", &reviewed, "c1");
+        assert_eq!(no_suggestion.unwrap_err().code(), ErrorCode::NotFound);
+        let unknown = accept_suggestion("essay.md", &reviewed, "c9");
+        assert_eq!(unknown.unwrap_err().code(), ErrorCode::NotFound);
+        // The human deleted the marked passage meanwhile.
+        let unmarked = reviewed.replace("<mark data-c=\"c2\">beta</mark>", "");
+        let gone = accept_suggestion("essay.md", &unmarked, "c2");
+        assert_eq!(gone.unwrap_err().code(), ErrorCode::NotFound);
+        // Dismiss still clears its entry.
+        let dismissed = dismiss_comment("essay.md", &unmarked, "c2").unwrap();
+        assert_eq!(entries(&dismissed).len(), 1);
+        assert_eq!(
+            dismiss_comment("essay.md", &reviewed, "c9")
+                .unwrap_err()
+                .code(),
+            ErrorCode::NotFound
+        );
+    }
+
+    #[test]
+    fn replies_append_under_their_entry() {
+        let reviewed = review(
+            &note("Alpha beta.\n"),
+            ReviewMode::Suggest,
+            &[suggest("Alpha", "One.", "A"), comment("beta", "Two.")],
+        );
+        let replied =
+            reply_to_comment("essay.md", &reviewed, "c1", "Good point.\nWill fix.").unwrap();
+        assert!(replied.contains(
+            "```diff\n- Alpha\n+ A\n```\n> **User:** Good point.\n> Will fix.\n\n### [c2]"
+        ));
+        let again = reply_to_comment("essay.md", &replied, "c2", "No.").unwrap();
+        assert!(
+            again.ends_with("> **Agent:** Two.\n> **User:** No.\n<!-- cortex-review:end -->\n")
+        );
+        let found = entries(&again);
+        assert_eq!(found[0].replies, ["Good point.\nWill fix."]);
+        assert_eq!(found[0].comment, "One.");
+        assert_eq!(found[1].replies, ["No."]);
+        assert_eq!(
+            Envelope::split(&again).body,
+            Envelope::split(&reviewed).body
+        );
+
+        let blank = reply_to_comment("essay.md", &reviewed, "c1", " ");
+        assert_eq!(blank.unwrap_err().code(), ErrorCode::PathInvalid);
+        let unknown = reply_to_comment("essay.md", &reviewed, "c5", "Hi");
+        assert_eq!(unknown.unwrap_err().code(), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn unicode_quotes_match_and_titles_cut_by_character() {
+        let long = "é".repeat(70);
+        let text = note(&format!("Il a dit « naïve 東京 🙂 » puis {long}.\n"));
+        let reviewed = review(
+            &text,
+            ReviewMode::Suggest,
+            &[
+                suggest("« naïve 東京 🙂 »", "Ton.", "“naive Tokyo”"),
+                comment(&long, "Long."),
+            ],
+        );
+        assert!(reviewed.contains("dit <mark data-c=\"c1\">« naïve 東京 🙂 »</mark> puis"));
+        let found = entries(&reviewed);
+        assert_eq!(found[0].title, "“« naïve 東京 🙂 »”");
+        assert_eq!(found[1].title, format!("“{}…”", "é".repeat(60)));
+        let accepted = accept_suggestion("essay.md", &reviewed, "c1").unwrap();
+        assert!(accepted.contains("dit “naive Tokyo” puis"));
+        assert_eq!(ambiguous(&text, "東京 🙂 « ").1, 0);
+    }
+}

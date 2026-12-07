@@ -287,6 +287,7 @@ export const ERROR_MESSAGES = {
   ALREADY_EXISTS: 'A page or file with that name is already there. Choose a different name.',
   POLICY_DENIED: 'This page’s write policy doesn’t allow that change. Change its policy first.',
   STALE_REV: 'This page changed in another app meanwhile. Try again on the version now shown.',
+  AMBIGUOUS_QUOTE: 'That passage couldn’t be found once in the page. Quote a longer passage.',
   CONFLICT:
     'This page changed on another device too. Your version was kept as a conflict copy beside it.',
   RESYNC_REQUIRED:

@@ -127,7 +127,7 @@ pub fn code_free_lines(text: &str) -> Vec<(usize, &str)> {
 }
 
 // Byte ranges of paired backtick code spans in one line.
-fn inline_code_ranges(line: &str) -> Vec<Range<usize>> {
+pub(crate) fn inline_code_ranges(line: &str) -> Vec<Range<usize>> {
     let ticks: Vec<usize> = line.match_indices('`').map(|(index, _)| index).collect();
     let (pairs, _) = ticks.as_chunks::<2>();
     pairs.iter().map(|[open, close]| *open..close + 1).collect()

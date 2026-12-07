@@ -31,6 +31,7 @@ pub use notes::network_drive::on_network_drive;
 pub use notes::path::VaultPath;
 pub use notes::policy::{AgentOp, WritePolicy, authorize};
 pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
+pub use notes::review::{Annotation, ReviewEntry, ReviewMode, Suggestion, review_entries};
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};

@@ -20,6 +20,15 @@ pub enum VaultError {
     PolicyDenied { path: String, policy: WritePolicy },
     #[error("{path} changed since it was read; re-read it and retry")]
     StaleRev { path: String, current: RevHash },
+    // A review quote that matched no passage, or more than one (docs/02 §3, kb_review_note).
+    #[error(
+        "the quote “{quote}” matched {matches} places in {path} outside existing review marks and code; quote one passage on one line exactly, with 3–5 words of context if it repeats"
+    )]
+    AmbiguousQuote {
+        path: String,
+        quote: String,
+        matches: usize,
+    },
     // A sync push that could not merge; the server keeps `current` (docs/02 §4).
     #[error("{path} changed on the server in a way that doesn't merge with this version")]
     Conflict { path: String, current: RevHash },
@@ -92,6 +101,7 @@ error_codes! {
     AlreadyExists => "ALREADY_EXISTS",
     PolicyDenied => "POLICY_DENIED",
     StaleRev => "STALE_REV",
+    AmbiguousQuote => "AMBIGUOUS_QUOTE",
     Conflict => "CONFLICT",
     ResyncRequired => "RESYNC_REQUIRED",
     TooLarge => "TOO_LARGE",
@@ -144,6 +154,7 @@ impl VaultError {
             Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
             Self::PolicyDenied { .. } => ErrorCode::PolicyDenied,
             Self::StaleRev { .. } => ErrorCode::StaleRev,
+            Self::AmbiguousQuote { .. } => ErrorCode::AmbiguousQuote,
             Self::Conflict { .. } => ErrorCode::Conflict,
             Self::ResyncRequired => ErrorCode::ResyncRequired,
             Self::TooLarge { .. } => ErrorCode::TooLarge,

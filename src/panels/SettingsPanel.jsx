@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
 import { NOTE_WIDTHS } from '../pages/noteWidth.js'
 import { AgentAccessSettings } from './AgentAccessSettings.jsx'
+import { ServerSettings } from './ServerSettings.jsx'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 import { usePopover } from '../ui/usePopover.js'
 
@@ -11,8 +12,18 @@ import { usePopover } from '../ui/usePopover.js'
 // - `width`, `onWidth(id)`: the notes' width (noteWidth.js).
 // - `font`, `onFont(kind, id)`: every note's default `{ style, size }` (noteFont.js); a
 //   page's ⋯ menu can set its own.
-// Agent access below loads and changes its own settings.
-export function SettingsPanel({ anchor, opener, width, onWidth, font, onFont, onClose }) {
+// - `onServerChange(info)`: Server was turned on or off or paired (vault.js `serverInfo`).
+// Server and Agent access below load and change their own settings.
+export function SettingsPanel({
+  anchor,
+  opener,
+  width,
+  onWidth,
+  font,
+  onFont,
+  onServerChange,
+  onClose,
+}) {
   const panel = useRef(null)
   usePopover(panel, { anchor, opener, onClose })
   const choices = [
@@ -65,6 +76,7 @@ export function SettingsPanel({ anchor, opener, width, onWidth, font, onFont, on
       <p className="mt-3 text-xs text-stone-500 dark:text-stone-400">
         A page’s ⋯ menu can set its own font and text size.
       </p>
+      <ServerSettings onChange={onServerChange} />
       <AgentAccessSettings />
     </div>
   )

@@ -1,3 +1,5 @@
+import { sideOf } from '../vault/sides.js'
+
 // Moving pages between parents (docs/01 §1, Sub-Pages): where a page may go, and the move.
 // Paths compare case-insensitively, as the vault does.
 
@@ -17,10 +19,11 @@ export function parentOf(path) {
   return slash < 0 ? null : `${name.slice(0, slash)}.md`
 }
 
-// Whether `page` may move inside `parent` (null: the top level): never into itself or its
-// sub-pages, and not where it already is.
-export function canMoveTo(page, parent) {
+// Whether `page` may move inside `parent` (null: the top level of `side`, the page's own
+// when left out): never into itself or its sub-pages, and not where it already is.
+export function canMoveTo(page, parent, side = sideOf(page)) {
   if (parent !== null && isWithin(parent, page)) return false
+  if (parent === null && side !== sideOf(page)) return true
   const current = parentOf(page)
   return (current === null ? null : slug(current)) !== (parent === null ? null : slug(parent))
 }
@@ -114,16 +117,17 @@ export async function discardPage(page, open, api) {
   })
 }
 
-// Moves `page` with its sub-pages inside `parent` (null: the top level).
+// Moves `page` with its sub-pages inside `parent` (null: the top level of `side`, the
+// page's own when left out).
 // - `open`: `{ path, saver, retarget(path) }` of the note being edited, or null. Its saves
 //   wait meanwhile; if it moved, later saves go to its new path, so none lands on the old
 //   one. If it is `page`, the move starts from its base.
 // - `api`: `{ readNote, movePage }` from vault.js.
 // Resolves to the moves made; rejects as `movePage` does, or with UNSAVED_EDITS.
-export async function relocatePage(page, parent, open, api) {
+export async function relocatePage(page, parent, open, api, side) {
   const move = async (editing) => {
     const base = editing && open.path === page ? editing : await api.readNote(page)
-    return api.movePage(page, base, parent)
+    return api.movePage(page, base, parent, side)
   }
   if (!open?.saver) return move(null)
   let moves = []

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../SettingsPanel.jsx'
 
 vi.mock('../AgentAccessSettings.jsx', () => ({ AgentAccessSettings: () => null }))
+vi.mock('../ServerSettings.jsx', () => ({ ServerSettings: () => null }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

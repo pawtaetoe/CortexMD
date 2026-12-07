@@ -4,8 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sidebar } from '../Sidebar.jsx'
 
+const { searchNotes } = vi.hoisted(() => ({ searchNotes: vi.fn(async () => []) }))
 vi.mock('../../vault/vault.js', () => ({
-  searchNotes: async () => [],
+  searchNotes,
   errorMessage: (error) => error.message,
 }))
 
@@ -228,6 +229,13 @@ function drag(type, element) {
   return event
 }
 const row = (title) => button(title).parentElement
+const typeSearch = (text) => {
+  const search = container.querySelector('input[type="search"]')
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, text)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 const tree = () => container.querySelector('nav ul').parentElement
 
 describe('Sidebar page drags', () => {
@@ -342,6 +350,105 @@ describe('Sidebar page drags', () => {
     expect(drag('dragover', row('Cortex')).defaultPrevented).toBe(false)
     drag('drop', row('Cortex'))
     expect(onMove).not.toHaveBeenCalled()
+  })
+})
+
+describe('Sidebar with a Server side', () => {
+  const BOTH = [
+    ...ITEMS,
+    { path: 'server:plan.md', title: 'Plan' },
+    { path: 'server:plan/step.md', title: 'Step' },
+  ]
+  const both = (props) =>
+    render({ serverActive: true, notes: { status: 'ready', items: BOTH }, ...props })
+  const section = (side) => container.querySelector(`section[data-side="${side}"]`)
+  const heading = (side) => container.querySelector(`#sidebar-side-${side}`)
+
+  it('shows Server above Local, each with its own pages', () => {
+    both()
+    const headings = [...container.querySelectorAll('h2')].map((each) => each.textContent)
+    expect(headings.map((each) => each.replace('▶', ''))).toEqual(['Server', 'Local'])
+    expect(section('server').textContent).toContain('Plan')
+    expect(section('server').textContent).not.toContain('Reading')
+    expect(section('local').textContent).toContain('Reading')
+    expect(section('local').textContent).not.toContain('Plan')
+    expect(reachable()).toEqual(['Plan', 'Cortex', 'Reading'])
+  })
+
+  it('shows one plain tree with no server', () => {
+    render({ notes: { status: 'ready', items: ITEMS } })
+    expect(container.querySelector('section[data-side]')).toBeNull()
+    expect(button('Bin')).toBeDefined()
+  })
+
+  it('folds a side away from its heading, out of the tab order', () => {
+    both()
+    const server = heading('server')
+    expect(server.getAttribute('aria-expanded')).toBe('true')
+    act(() => server.click())
+    expect(server.getAttribute('aria-expanded')).toBe('false')
+    expect(reachable()).toEqual(['Cortex', 'Reading'])
+    act(() => server.click())
+    expect(reachable()).toEqual(['Plan', 'Cortex', 'Reading'])
+  })
+
+  it('unfolds a folded side when one of its pages opens', () => {
+    both()
+    act(() => heading('server').click())
+    both({ activePath: 'server:plan/step.md' })
+    expect(heading('server').getAttribute('aria-expanded')).toBe('true')
+    expect(reachable()).toContain('Step')
+  })
+
+  it('makes a page and opens the Bin on each side', () => {
+    const onBin = vi.fn()
+    both({ onBin })
+    act(() => button('New page on Server').click())
+    expect(onCreate).toHaveBeenLastCalledWith(undefined, 'server')
+    act(() => button('New page on Local').click())
+    expect(onCreate).toHaveBeenLastCalledWith(undefined, 'local')
+    const bin = button('Server Bin')
+    act(() => bin.click())
+    expect(onBin).toHaveBeenCalledWith(bin, 'server')
+    expect(button('Bin')).toBeUndefined()
+  })
+
+  it('moves a page across sides: into a page there, or onto its heading', () => {
+    const onMove = vi.fn()
+    both({ onMove })
+    drag('dragstart', button('Reading'))
+    expect(drag('dragover', row('Plan')).defaultPrevented).toBe(true)
+    drag('drop', row('Plan'))
+    expect(onMove).toHaveBeenLastCalledWith('reading.md', 'server:plan.md', 'server')
+
+    drag('dragstart', button('Reading'))
+    // Its own side's top level is where it is already.
+    expect(drag('dragover', section('local')).defaultPrevented).toBe(false)
+    expect(drag('dragover', heading('server')).defaultPrevented).toBe(true)
+    expect(section('server').className).toContain('outline-indigo-300')
+    expect(section('local').className).not.toContain('outline-indigo-300')
+    drag('drop', heading('server'))
+    expect(onMove).toHaveBeenLastCalledWith('reading.md', null, 'server')
+  })
+
+  it('says which side each search result is on', async () => {
+    vi.useFakeTimers()
+    try {
+      searchNotes.mockResolvedValue([
+        { path: 'server:plan.md', title: 'Plan', snippet: 'the plan', attachment: null },
+        { path: 'reading.md', title: 'Reading', snippet: 'a plan', attachment: null },
+      ])
+      both()
+      typeSearch('plan')
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      const results = container.querySelector('[aria-label="Search results"]')
+      expect([...results.querySelectorAll('li')].map((each) => each.textContent)).toEqual([
+        'PlanServer · the plan',
+        'ReadingLocal · a plan',
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

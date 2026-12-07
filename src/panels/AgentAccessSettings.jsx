@@ -9,13 +9,10 @@ import {
   setAgentPort,
 } from '../vault/vault.js'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
+import { SWITCH, field, smallButton } from './settingsControls.js'
 
 const MIN_PORT = 1024
 const MAX_PORT = 65535
-const SWITCH = [
-  { id: 'on', label: 'On' },
-  { id: 'off', label: 'Off' },
-]
 
 // Settings → Agent access: the local MCP endpoint agents on this device use (docs/02 §6),
 // its switch, port and status, the client config to copy, and a new token.
@@ -195,9 +192,3 @@ const DOT = {
   failed: 'bg-red-500',
   off: 'bg-stone-400',
 }
-
-const field =
-  'w-full rounded-md border border-stone-200 bg-white px-2 py-1 text-sm text-stone-900 outline-none transition-colors duration-[120ms] focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-200 aria-[invalid=true]:border-red-400 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100 dark:focus-visible:ring-indigo-900'
-
-const smallButton =
-  'shrink-0 rounded-md border border-stone-200 px-2 py-1 text-xs transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800'

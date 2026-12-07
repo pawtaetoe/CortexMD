@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { SideLabel } from '../ui/SideLabel.jsx'
 import { eventWhen, eventsOn, formatDay, formatTime, isMultiDay, tasksOn } from './calendarDates.js'
 
 // The days ahead that hold events or dated tasks, one list each, led by overdue tasks when
@@ -74,7 +75,7 @@ export function CalendarAgenda({ cal, days, loading }) {
                 <button
                   type="button"
                   onClick={() => cal.open(event)}
-                  aria-label={`${event.title}, ${eventWhen(event, cal.locale)}`}
+                  aria-label={`${event.title}${cal.sideWords(event)}, ${eventWhen(event, cal.locale)}`}
                   className={agendaRow}
                 >
                   <span className="w-20 shrink-0 text-stone-500 dark:text-stone-400">
@@ -90,6 +91,7 @@ export function CalendarAgenda({ cal, days, loading }) {
                     )}
                     {event.title}
                   </span>
+                  {cal.side(event) && <SideLabel side={cal.side(event)} />}
                 </button>
               </li>
             ))}
@@ -132,10 +134,11 @@ function TaskRow({ cal, task, overdue = false }) {
       <button
         type="button"
         onClick={() => cal.open(task)}
-        aria-label={`Open ${task.title}`}
+        aria-label={`Open ${task.title}${cal.sideWords(task)}`}
         className="max-w-[40%] shrink-0 truncate rounded px-1.5 text-xs text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800"
       >
         {task.title}
+        {cal.side(task) && ` · ${cal.side(task)}`}
       </button>
     </li>
   )

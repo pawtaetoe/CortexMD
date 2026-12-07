@@ -3,6 +3,8 @@ import { listen } from '@tauri-apps/api/event'
 import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 
 // Thin wrappers over the Tauri vault commands (src-tauri/src/commands.rs).
+// A page path names its side, `server:` in front for the Server side (sides.js); commands
+// with no path take a `side`, 'local' or 'server'. Lists, search and the calendar span both.
 // Failures reject with `{ code, message }`; `message` is safe to show and may be absent, so
 // show failures through `errorMessage`.
 
@@ -31,10 +33,11 @@ export const searchNotes = (query) => invoke('search_notes', { query })
 // the trimmed line holding the link.
 export const linkedFrom = (path) => invoke('linked_from', { path })
 
-// A page at the top of the vault titled `title` (Untitled when blank or left out), with any
+// A page at the top of `side` titled `title` (Untitled when blank or left out), with any
 // more frontmatter `properties` (`{ key: value }`) in the same write; resolves to
 // `{ path, title }`.
-export const createNote = (title, properties) => invoke('create_note', { title, properties })
+export const createNote = (title, properties, side = 'local') =>
+  invoke('create_note', { title, properties, side })
 
 // Applies `[key, value]` edits (`null` removes a key) to the page at `path` as it is now, in
 // one write that never leaves a conflict copy; resolves to its new rev.
@@ -74,24 +77,27 @@ export const onVaultChanged = (handler) =>
   listen('vault-changed', (event) => handler(event.payload))
 
 // Moves the page at `path`, read as `base`, with its sub-pages inside the page at `parent`,
-// or to the top level when `parent` is null; links to them are rewritten (docs/01 §1).
-// Resolves to `[{ from, to }]` for every moved page, empty if it was already there; rejects
-// with STALE_REV if the page changed since `base`.
-export const movePage = (path, base, parent) => invoke('move_page', { path, base, parent })
+// or to the top level of `side` (the page's own when left out) when `parent` is null; links
+// to them are rewritten (docs/01 §1). Resolves to `[{ from, to }]` for every moved page,
+// empty if it was already there; rejects with STALE_REV if the page changed since `base`.
+// A move to the other side copies the pages and their files there and bins the originals;
+// it rejects with SERVER_OFFLINE, moving nothing, while the server doesn't answer.
+export const movePage = (path, base, parent, side) =>
+  invoke('move_page', { path, base, parent, side })
 
 // Moves the page at `path`, read as `base`, with its sub-pages to the Bin; rejects with
 // STALE_REV if it changed since.
 export const binPage = (path, base) => invoke('bin_page', { path, base })
 
-// The Bin, most recent first: `[{ id, path, title, subPages, binnedAt }]`, `binnedAt` in unix
-// seconds.
-export const listBin = () => invoke('list_bin')
+// The Bin of `side`, each side having its own, most recent first:
+// `[{ id, path, title, subPages, binnedAt }]`, `binnedAt` in unix seconds.
+export const listBin = (side = 'local') => invoke('list_bin', { side })
 
-// Puts a Bin item back; resolves to its path, numbered if its name was taken meanwhile.
-export const restoreBinned = (id) => invoke('restore_binned', { id })
+// Puts a Bin item of `side` back; resolves to its path, numbered if its name was taken.
+export const restoreBinned = (id, side = 'local') => invoke('restore_binned', { id, side })
 
-// Takes an item out of the Bin for good.
-export const forgetBinned = (id) => invoke('forget_binned', { id })
+// Takes an item out of `side`'s Bin for good.
+export const forgetBinned = (id, side = 'local') => invoke('forget_binned', { id, side })
 
 // Copies a page with its sub-pages beside it; resolves to the copy's `{ path, title, icon }`.
 export const duplicatePage = (path) => invoke('duplicate_page', { path })
@@ -133,7 +139,7 @@ export const keepCopy = (path, base, copy, copyBase) =>
 export const keepTheirs = (path, base, copy, copyBase) =>
   invoke('keep_theirs', { path, base, copy, copyBase })
 
-// An embedded file as `{ url, size, media }`: an asset URL the webview may load, its bytes,
+// An embedded file as `{ url, size, media }`, `src` named as `attachmentOf` gives it: an asset URL the webview may load, its bytes,
 // and for an image or PDF its shown `{ width, height }` (null when unknown).
 // Rejects with code NOT_FOUND when the file is gone.
 export async function describeAttachment(src) {
@@ -158,8 +164,28 @@ function importHeaders(target) {
   return { headers: { 'x-cortex-import': encodeURIComponent(JSON.stringify(target)) } }
 }
 
-// Opens an embedded file in the system's default app.
+// Opens an embedded file, named as `describeAttachment` takes it, in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
+
+// Settings → Server (docs/03 §4): `{ enabled, url, user, deviceId, active, tokenSaved }`,
+// `active` while the Server side is open, `tokenSaved` false when there is no credential
+// store, so pairing lasts this session.
+export const serverInfo = () => invoke('server_info')
+
+// Turns the server on or off at `url`; rejects with PATH_INVALID for an address that isn't
+// https or a private tunnel's. A new address unpairs. Resolves as `serverInfo`.
+export const setServer = (enabled, url) => invoke('set_server', { enabled, url })
+
+// Pairs this device with the code `cortex-server pair` printed; resolves as `serverInfo`.
+export const pairServer = (code, deviceName) => invoke('pair_server', { code, deviceName })
+
+// `{ reach, lastSynced }`: `reach` 'online', 'offline', 'refused' (pair again), or null while
+// the server is off or unpaired; `lastSynced` unix seconds, null until sync has run.
+export const serverStatus = () => invoke('server_status')
+
+// Syncs the Server side now, then resolves as `serverStatus`. Until the sync engine lands
+// it only reports.
+export const syncNow = () => invoke('sync_now')
 
 // What launch opened: `{ status: 'open', root, name, unavailable, readOnly, network,
 // renamed, tooLong, kept }` for a vault, `root` its folder as shown, `unavailable` the
@@ -248,6 +274,7 @@ export const ERROR_MESSAGES = {
   TOO_BROAD: 'Choose a folder inside your home folder, not the whole drive or home folder.',
   BUSY: 'A vault is already opening. Wait for it, then try again.',
   NOT_READABLE: 'CortexMD can’t read some files in that folder. Check their permissions.',
+  SERVER_OFFLINE: 'The server isn’t answering. Check your connection, then try again.',
 }
 
 // Message for a rejected command: the backend's own, else the words for its code, else a

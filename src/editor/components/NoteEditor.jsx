@@ -18,6 +18,7 @@ import { MarkdownCodec } from '../markdownCodec.js'
 import { NoteSaver, UNSAVED_EDITS } from '../noteSaver.js'
 import { replaceDocument } from '../replaceDocument.js'
 import { refocus } from '../../ui/refocus.js'
+import { attachmentOf } from '../../vault/sides.js'
 import {
   compareNotes,
   compareVersion,
@@ -177,13 +178,16 @@ export function NoteEditor({
         onError: (error) => setStatus({ kind: 'actionFailed', error }),
       }),
       EmbedView.configure({
-        describe: describeAttachment,
+        describe: (src) => describeAttachment(attachmentOf(path, src)),
         open: (src) =>
-          openAttachment(src).catch((error) => setStatus({ kind: 'actionFailed', error })),
+          openAttachment(attachmentOf(path, src)).catch((error) =>
+            setStatus({ kind: 'actionFailed', error }),
+          ),
       }),
       PageLinks.configure({
         titles,
         icons,
+        from: path,
         onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
       }),
       ...(readOnly ? [ReadOnlyDocument] : []),
@@ -476,6 +480,7 @@ export function NoteEditor({
       {cover != null && (
         <PageCover
           cover={cover}
+          page={path}
           busy={coverBusy}
           appear={coverAdded}
           changeRef={changeCoverButton}

@@ -42,7 +42,9 @@ import {
   readNote,
   reopenVault,
   revealPage,
+  serverInfo,
 } from './vault/vault.js'
+import { SIDE_LABELS, plainPath, sideOf } from './vault/sides.js'
 import { switchVault } from './vault/vaultSwitch.js'
 import { noteSource, showView } from './ui/viewTransition.js'
 
@@ -93,6 +95,16 @@ export function App({ vault, initial, onSwitched }) {
   const [historyOpen, setHistoryOpen] = useState(false)
   // The calendar shows in place of a note, opened from the sidebar.
   const [calendarOpen, setCalendarOpen] = useState(false)
+  // The Server side is open beside Local (docs/02 §4), so both show and lists say which
+  // side each page is on.
+  const [serverActive, setServerActive] = useState(false)
+  useEffect(() => {
+    serverInfo().then(
+      (info) => setServerActive(Boolean(info?.active)),
+      // Without it the app shows the Local side alone, as with no server.
+      () => {},
+    )
+  }, [])
 
   // Resolves to the notes listed, or none if listing failed.
   const loadNotes = useCallback(async () => {
@@ -316,14 +328,15 @@ export function App({ vault, initial, onSwitched }) {
   const [news, setNews] = useState('')
   // The last moves made, so the sidebar slides moved rows from their old places.
   const [lastMoves, setLastMoves] = useState([])
-  // Moves `page` inside `parent` (null: the top level); resolves to whether it moved.
+  // Moves `page` inside `parent` (null: the top level of `side`, the page's own when left
+  // out); resolves to whether it moved.
   const movePageTo = useCallback(
-    async (page, parent) => {
+    async (page, parent, side) => {
       const current = openPath.current
       const saver = saverRef.current?.saver
       let moves
       try {
-        moves = await relocatePage(page, parent, editingNote(), { readNote, movePage })
+        moves = await relocatePage(page, parent, editingNote(), { readNote, movePage }, side)
       } catch (error) {
         setOpenError({ entry: null, message: errorMessage(error) })
         return false
@@ -334,9 +347,13 @@ export function App({ vault, initial, onSwitched }) {
       const stillOpen = () => openPath.current === current || openPath.current === now
       if (now !== current && stillOpen()) openPath.current = now
       const title = (path) => notes.items.find((item) => item.path === path)?.title
-      setNews(
-        `Moved ${title(page) ?? 'the page'} ${parent ? `inside ${title(parent)}` : 'to the top level'}`,
-      )
+      const across = !parent && side && side !== sideOf(page)
+      const where = parent
+        ? `inside ${title(parent)}`
+        : across
+          ? `to ${SIDE_LABELS[side]}`
+          : 'to the top level'
+      setNews(`Moved ${title(page) ?? 'the page'} ${where}`)
       const failed = (error) => setOpenError({ entry: null, message: errorMessage(error) })
       movesUnderWay.current += 1
       // The open page at its new path, once read.
@@ -396,11 +413,14 @@ export function App({ vault, initial, onSwitched }) {
     setMoving(null)
   }, [moving])
 
-  // A new page at the top of the vault, or inside `parentPath`.
+  // A new page at the top of the vault (of `side`, Local when left out), or inside
+  // `parentPath`.
   const createAndOpen = useCallback(
-    async (parentPath) => {
+    async (parentPath, side) => {
       try {
-        const entry = parentPath ? await createSubPage(parentPath, '') : await createNote()
+        const entry = parentPath
+          ? await createSubPage(parentPath, '')
+          : await createNote(undefined, undefined, side)
         await loadNotes()
         // A new page starts with naming it.
         return await openNote(entry, 'title')
@@ -596,7 +616,7 @@ export function App({ vault, initial, onSwitched }) {
     const isOpen = path === openPath.current
     try {
       if (id === 'copy-path') {
-        await navigator.clipboard.writeText(path)
+        await navigator.clipboard.writeText(plainPath(path))
         setNews('Copied the file path')
         opener.focus()
       } else if (id === 'copy-contents') {
@@ -758,10 +778,13 @@ export function App({ vault, initial, onSwitched }) {
           // Only the row whose ⋯ opened the menu shows it open.
           menuPath={menuFrom === 'tree' ? pageMenu.path : null}
           pinnedMenuPath={menuFrom === 'pinned' ? pageMenu.path : null}
-          onBin={(opener) => {
+          onBin={(opener, side) => {
             const { left, top, bottom } = opener.getBoundingClientRect()
-            setBinView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
+            setBinView((current) =>
+              current?.opener === opener ? null : { opener, side, anchor: { left, top, bottom } },
+            )
           }}
+          serverActive={serverActive}
         />
         <p role="status" className="sr-only">
           {news}
@@ -878,6 +901,7 @@ export function App({ vault, initial, onSwitched }) {
               <CalendarView
                 version={notes.items}
                 readOnly={readOnly}
+                labelSides={serverActive}
                 onOpen={openNote}
                 onChanged={loadNotes}
                 onNews={setNews}
@@ -942,6 +966,7 @@ export function App({ vault, initial, onSwitched }) {
             commands={commands}
             recent={recentItems}
             titles={titles}
+            labelSides={serverActive}
             onRun={runPaletteAction}
             onClose={() => setPaletteOpen(false)}
           />
@@ -969,11 +994,18 @@ export function App({ vault, initial, onSwitched }) {
             onWidth={chooseWidth}
             font={fonts.defaults}
             onFont={fonts.chooseDefault}
+            onServerChange={(info) => {
+              setServerActive(Boolean(info.active))
+              loadNotes()
+            }}
             onClose={closeSettings}
           />
         )}
         {binView && (
           <BinPanel
+            // Each side's Bin loads its own.
+            key={binView.side ?? 'local'}
+            side={binView.side}
             anchor={binView.anchor}
             opener={binView.opener}
             onRestored={restored}

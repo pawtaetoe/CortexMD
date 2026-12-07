@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { errorMessage, forgetBinned, listBin, restoreBinned } from '../vault/vault.js'
+import { SIDE_LABELS } from '../vault/sides.js'
 import { usePopover } from '../ui/usePopover.js'
 
 const BINNED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -9,7 +10,8 @@ const BINNED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 // - `onRestored(path)`: a page came back, at `path`.
 // - `opener`: the Bin button, which closes it itself on a second click.
 // - `onClose()`: closes it; focus goes back to the Bin button.
-export function BinPanel({ anchor, opener, onRestored, onClose }) {
+// - `side`: whose Bin, as each side has its own; named only while there are two.
+export function BinPanel({ anchor, opener, onRestored, onClose, side }) {
   const [bin, setBin] = useState({ status: 'loading', items: [] })
   // The item asking whether to delete it for good, and an action running or failed.
   const [confirming, setConfirming] = useState(null)
@@ -17,14 +19,14 @@ export function BinPanel({ anchor, opener, onRestored, onClose }) {
   const [problem, setProblem] = useState(null)
   const panel = useRef(null)
 
-  const load = useCallback(async () => setBin(await fetchBin()), [])
+  const load = useCallback(async () => setBin(await fetchBin(side)), [side])
   useEffect(() => {
     let current = true
-    fetchBin().then((found) => current && setBin(found))
+    fetchBin(side).then((found) => current && setBin(found))
     return () => {
       current = false
     }
-  }, [])
+  }, [side])
 
   // A click elsewhere closes it; so does Esc.
   usePopover(panel, { anchor, opener, onClose })
@@ -44,15 +46,16 @@ export function BinPanel({ anchor, opener, onRestored, onClose }) {
   }
   const restore = (item) =>
     run(item, async () => {
-      onRestored(await restoreBinned(item.id))
+      onRestored(await restoreBinned(item.id, side))
     })
-  const forget = (item) => run(item, () => forgetBinned(item.id))
+  const forget = (item) => run(item, () => forgetBinned(item.id, side))
+  const name = side ? `${SIDE_LABELS[side]} Bin` : 'Bin'
 
   return (
     <div
       ref={panel}
       role="dialog"
-      aria-label="Bin"
+      aria-label={name}
       tabIndex={-1}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return
@@ -63,7 +66,7 @@ export function BinPanel({ anchor, opener, onRestored, onClose }) {
       className="menu-enter fixed z-50 flex max-h-[70vh] w-80 flex-col rounded-xl border border-stone-200 bg-white shadow-lg shadow-stone-900/10 outline-none dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/40"
     >
       <div className="border-b border-stone-200 px-4 pt-3 pb-2 dark:border-stone-700">
-        <p className="text-sm font-semibold">Bin</p>
+        <p className="text-sm font-semibold">{name}</p>
         <p className="text-xs text-stone-500 dark:text-stone-400">
           Pages here are deleted for good after 30 days.
         </p>
@@ -157,8 +160,8 @@ export function BinPanel({ anchor, opener, onRestored, onClose }) {
 }
 
 // The Bin as panel state; never rejects.
-const fetchBin = () =>
-  listBin().then(
+const fetchBin = (side) =>
+  listBin(side).then(
     (items) => ({ status: 'ready', items }),
     (error) => ({ status: 'error', items: [], error: errorMessage(error) }),
   )

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { githubAdminInfo, onAdminInfo } from './admin.js'
 import { githubInfo, githubStatus, onGitHubChanged, onGitHubStatus } from './github.js'
 
 const REFRESHED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -53,6 +54,29 @@ export function useIssueRepos(version) {
 
 const NO_REPOS = []
 const same = (a, b) => a.length === b.length && a.every((repo, at) => repo === b[at])
+
+// Whether an admin token is set, following Settings; false until known or when unreadable.
+export function useAdminTokenSet() {
+  const [set, setSet] = useState(false)
+  useEffect(() => {
+    let current = true
+    // A change heard first is newer than the answer to the first ask.
+    let heard = false
+    const stop = onAdminInfo((info) => {
+      heard = true
+      setSet(info.token !== 'none')
+    })
+    githubAdminInfo().then(
+      (info) => current && !heard && setSet(info.token !== 'none'),
+      () => {},
+    )
+    return () => {
+      current = false
+      stop()
+    }
+  }, [])
+  return set
+}
 
 // A number that goes up each time the mirror changes, for reads to depend on.
 export function useMirrorVersion() {

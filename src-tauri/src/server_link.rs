@@ -3,15 +3,15 @@
 // `SyncStatus`.
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use std::time::Duration;
 
+use cortex_sync_client::{install_tls, is_private_tunnel};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use url::{Host, Url};
+use url::Url;
 use vault_core::RevHash;
 
 use crate::agent_token::SecretStore;
@@ -89,28 +89,6 @@ pub fn checked_url(input: &str) -> Result<String, &'static str> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-// Loopback, a private LAN range, Tailscale's 100.64.0.0/10, or an IPv6 unique local address
-// (WireGuard and Tailscale): reachable only through the user's own tunnel or network.
-fn is_private_tunnel(host: &Host<&str>) -> bool {
-    match host {
-        Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
-        Host::Ipv4(ip) => private_v4(*ip),
-        Host::Ipv6(ip) => private_v6(*ip),
-    }
-}
-
-fn private_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    ip.is_loopback() || ip.is_private() || (a == 100 && (64..128).contains(&b))
-}
-
-fn private_v6(ip: Ipv6Addr) -> bool {
-    match ip.to_ipv4_mapped() {
-        Some(v4) => private_v4(v4),
-        None => ip.is_loopback() || ip.segments()[0] & 0xfe00 == 0xfc00,
-    }
-}
-
 // Where the copy of the server at `url` is kept, so a copy is never synced with another.
 pub fn copy_folder(data_dir: &Path, url: &str) -> PathBuf {
     let hash = RevHash::of(url.as_bytes());
@@ -152,17 +130,9 @@ pub struct ServerClient {
     http: reqwest::Client,
 }
 
-static CRYPTO: Once = Once::new();
-
 impl ServerClient {
     pub fn new() -> Self {
-        // reqwest takes rustls's process-wide provider. ring is the only one built in, as
-        // aws-lc-rs needs a C toolchain on Windows; rustls marks it deprecated for lacking
-        // post-quantum key exchange, which a personal server can do without for now.
-        #[allow(deprecated)]
-        CRYPTO.call_once(|| {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        });
+        install_tls();
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()

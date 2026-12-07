@@ -1,12 +1,14 @@
 // `SyncTransport` over the server's `/api/v1/vaults/{vault_id}/sync` routes (docs/02 §4).
 // Its own crate, so `vault-core` and the server never build an HTTP client.
 
-use std::net::IpAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Once;
 use std::time::Duration;
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
+use url::Host;
 use vault_core::{
     BASE_HASH_HEADER, CONTENT_SHA256_HEADER, ErrorCode, Manifest, MoveRequest, PushReply, Pushed,
     RemoteError, RemoteFile, RevHash, SEQ_HEADER, SyncTransport, VaultPath,
@@ -34,7 +36,8 @@ impl HttpTransport {
     // Plain HTTP only to this machine or a private network; anything else needs HTTPS.
     pub fn new(server: &str, vault_id: &str, token: &str) -> Result<Self, RemoteError> {
         let server = Url::parse(server).map_err(unreachable)?;
-        if server.scheme() != "https" && !(server.scheme() == "http" && is_private(&server)) {
+        let tunnel = server.host().is_some_and(|host| is_private_tunnel(&host));
+        if server.scheme() != "https" && !(server.scheme() == "http" && tunnel) {
             return Err(RemoteError::Unreachable(
                 "the server address must use https".to_owned(),
             ));
@@ -46,6 +49,7 @@ impl HttpTransport {
             })?
             .pop_if_empty()
             .extend(["api", "v1", "vaults", vault_id, "sync", ""]);
+        install_tls();
         let client = Client::builder()
             .timeout(TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
@@ -199,21 +203,40 @@ fn unreachable(error: impl std::fmt::Display) -> RemoteError {
     RemoteError::Unreachable(error.to_string())
 }
 
-// Loopback, private or link-local addresses, and `localhost`.
-fn is_private(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(domain)) => domain == "localhost",
-        Some(url::Host::Ipv4(ip)) => is_private_ip(IpAddr::V4(ip)),
-        Some(url::Host::Ipv6(ip)) => is_private_ip(IpAddr::V6(ip)),
-        None => false,
+// Whether plain http may reach `host` (docs/02 §1, Transport): loopback, a private LAN
+// range, Tailscale's 100.64.0.0/10, or an IPv6 unique local address (WireGuard and
+// Tailscale), all reachable only through the user's own tunnel or network.
+pub fn is_private_tunnel(host: &Host<&str>) -> bool {
+    match host {
+        Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+        Host::Ipv4(ip) => private_v4(*ip),
+        Host::Ipv6(ip) => private_v6(*ip),
     }
 }
 
-fn is_private_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+fn private_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    ip.is_loopback() || ip.is_private() || (a == 100 && (64..128).contains(&b))
+}
+
+fn private_v6(ip: Ipv6Addr) -> bool {
+    match ip.to_ipv4_mapped() {
+        Some(v4) => private_v4(v4),
+        None => ip.is_loopback() || ip.segments()[0] & 0xfe00 == 0xfc00,
     }
+}
+
+static CRYPTO: Once = Once::new();
+
+// Installs ring as rustls's process-wide provider, which reqwest takes; call before
+// building any client. ring is the only one built in, as aws-lc-rs needs a C toolchain on
+// Windows; rustls marks it deprecated for lacking post-quantum key exchange, which a
+// personal server can do without for now.
+pub fn install_tls() {
+    #[allow(deprecated)]
+    CRYPTO.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
 }
 
 #[cfg(test)]
@@ -226,6 +249,7 @@ mod tests {
             "http://127.0.0.1:8080",
             "http://localhost:8080/",
             "http://192.168.1.4",
+            "http://100.101.102.103",
             "http://[::1]:9000",
             "https://notes.example.com",
         ] {

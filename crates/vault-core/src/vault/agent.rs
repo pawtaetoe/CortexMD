@@ -234,12 +234,14 @@ impl Vault {
     }
 
     // The project's briefing as Markdown within about `max_tokens` (docs/02 §3, kb_briefing):
-    // its `[decision]`/`[constraint]` bullets, newest handoffs, linked pages and note.
-    pub fn briefing(&self, project: &str, max_tokens: usize) -> Result<String> {
+    // its `[decision]`/`[constraint]` bullets, newest handoffs, linked pages and note. Every
+    // path it names starts with `prefix`, an endpoint's name for this vault.
+    pub fn briefing(&self, project: &str, max_tokens: usize, prefix: &str) -> Result<String> {
         let path = project_path(project)?;
         let (text, rev_hash) = self.read_text(&path)?;
         let facts = NoteFacts::extract(&path, &text);
         let parts = BriefingParts {
+            prefix,
             title: &facts.title,
             path: path.as_str(),
             rev_hash: &rev_hash,
@@ -685,7 +687,7 @@ mod tests {
             )
             .unwrap();
 
-        let briefing = vault.briefing("cortexmd", 2500).unwrap();
+        let briefing = vault.briefing("cortexmd", 2500, "").unwrap();
         assert!(
             briefing.starts_with("# projects/cortexmd.md\n"),
             "{briefing}"
@@ -707,7 +709,16 @@ mod tests {
                 "## Linked Pages\n- notes/ref.md (notes/ref.md)\n- sync.md (sync.md)\n\n"
             )
         );
-        assert_eq!(code(vault.briefing("missing", 2500)), ErrorCode::NotFound);
+        assert_eq!(
+            code(vault.briefing("missing", 2500, "")),
+            ErrorCode::NotFound
+        );
+
+        // An endpoint's prefix goes before every path named.
+        let prefixed = vault.briefing("cortexmd", 2500, "@local/").unwrap();
+        assert!(prefixed.contains("path: @local/projects/cortexmd.md · "));
+        assert!(prefixed.contains("### @local/handoffs/2026-12-07-1100-cortexmd-laptop.md\n"));
+        assert!(prefixed.contains("- sync.md (@local/sync.md)\n"));
     }
 
     fn dates(date: &str, end: &str, time: Option<&str>) -> EventDates {

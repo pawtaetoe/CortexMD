@@ -3,6 +3,8 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use vault_core::{ErrorCode, VaultError};
 
+use crate::host::Side;
+
 // Why a tool call failed; each becomes `{code, message, ...details}` with `isError`.
 #[derive(Debug)]
 pub(crate) enum ToolError {
@@ -15,6 +17,27 @@ pub(crate) enum ToolError {
 impl From<VaultError> for ToolError {
     fn from(error: VaultError) -> Self {
         Self::Vault(error)
+    }
+}
+
+impl ToolError {
+    // The error as an agent on `side` reads it: the paths it names carry the side's prefix.
+    pub(crate) fn on_side(self, side: Side) -> Self {
+        match self {
+            Self::Vault(VaultError::StaleRev { path, current }) => {
+                Self::Vault(VaultError::StaleRev {
+                    path: side.name(&path),
+                    current,
+                })
+            }
+            Self::Vault(VaultError::PolicyDenied { path, policy }) => {
+                Self::Vault(VaultError::PolicyDenied {
+                    path: side.name(&path),
+                    policy,
+                })
+            }
+            other => other,
+        }
     }
 }
 

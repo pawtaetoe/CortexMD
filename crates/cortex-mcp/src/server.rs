@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
     Actor, ActorKind, EventDates, NoteDraft, RevHash, SearchFilter, SectionMode, SessionLog, Vault,
-    VaultPath, YamlMapping, is_date,
+    VaultError, VaultPath, YamlMapping, is_date,
 };
 
 use crate::clock::Clock;
-use crate::host::{VaultHost, VaultTask};
+use crate::host::{Side, VaultHost, VaultTask, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode, PatchSectionParams, PathParams,
@@ -35,7 +35,7 @@ pub struct AgentIdentity {
     pub device_id: String,
 }
 
-// The MCP tool surface over one vault (docs/02 §3). Transport-agnostic: serve it over
+// The MCP tool surface over a host's vaults (docs/02 §3, §6). Transport-agnostic: serve it over
 // Streamable HTTP with `streamable_http_service`, or any rmcp transport.
 #[derive(Clone)]
 pub struct CortexMcp {
@@ -61,7 +61,9 @@ impl CortexMcp {
     )]
     async fn kb_briefing(&self, Parameters(params): Parameters<BriefingParams>) -> CallToolResult {
         let result = self
-            .on_vault(move |vault, _| vault.briefing(&params.project, params.max_tokens))
+            .on_project_side(move |vault, _, side| {
+                vault.briefing(&params.project, params.max_tokens, side.prefix)
+            })
             .await;
         reply::text(result)
     }
@@ -70,21 +72,17 @@ impl CortexMcp {
         description = "Full-text search with optional type and status filters. Returns path, title, type, write_policy, open_reviews, rev_hash and a 2-line snippet per hit."
     )]
     async fn kb_search(&self, Parameters(params): Parameters<SearchParams>) -> CallToolResult {
+        let limit = params.limit.min(MAX_SEARCH_LIMIT);
         let result = self
-            .on_vault(move |vault, _| {
+            .on_every_side(move |vault, side| {
                 let filter = SearchFilter {
                     note_type: params.note_type.as_deref(),
                     status: params.status.as_deref(),
                 };
-                let limit = params.limit.min(MAX_SEARCH_LIMIT);
-                vault.search_filtered(&params.query, &filter, limit)
-            })
-            .await;
-        reply::json(result.map(|hits| {
-            hits.into_iter()
-                .map(|hit| {
+                let hits = vault.search_filtered(&params.query, &filter, limit)?;
+                let hits = hits.into_iter().map(|hit| {
                     json!({
-                        "path": hit.path,
+                        "path": side.name(&hit.path),
                         "title": hit.title,
                         "type": hit.note_type,
                         "status": hit.status,
@@ -93,9 +91,11 @@ impl CortexMcp {
                         "rev_hash": hit.rev_hash.as_str(),
                         "snippet": first_lines(&hit.snippet, SNIPPET_LINES),
                     })
-                })
-                .collect::<Vec<Value>>()
-        }))
+                });
+                Ok::<_, VaultError>(hits.collect::<Vec<Value>>())
+            })
+            .await;
+        reply::json(result.map(|per_side| taking_turns(per_side, limit)))
     }
 
     #[tool(
@@ -103,10 +103,10 @@ impl CortexMcp {
     )]
     async fn kb_outline(&self, Parameters(params): Parameters<PathParams>) -> CallToolResult {
         let result = self
-            .on_parsed(&params.path, move |vault, _, path| {
+            .on_parsed(&params.path, move |vault, _, side, path| {
                 let outline = vault.outline(&path)?;
                 Ok(json!({
-                    "path": path.as_str(),
+                    "path": side.name(path.as_str()),
                     "rev_hash": outline.rev_hash.as_str(),
                     "headings": outline.headings.iter().map(|heading| json!({
                         "level": heading.level,
@@ -114,7 +114,7 @@ impl CortexMcp {
                         "line": heading.line,
                     })).collect::<Vec<Value>>(),
                     "backlinks": outline.backlinks.iter().map(|link| json!({
-                        "path": link.path,
+                        "path": side.name(&link.path),
                         "title": link.title,
                         "line": link.line,
                         "snippet": link.snippet,
@@ -130,10 +130,10 @@ impl CortexMcp {
     )]
     async fn kb_read(&self, Parameters(params): Parameters<ReadParams>) -> CallToolResult {
         let result = self
-            .on_parsed(&params.path, move |vault, _, path| {
+            .on_parsed(&params.path, move |vault, _, side, path| {
                 let slice = vault.read_lines(&path, params.start_line, params.end_line)?;
                 Ok(json!({
-                    "path": path.as_str(),
+                    "path": side.name(path.as_str()),
                     "rev_hash": slice.rev_hash.as_str(),
                     "frontmatter": slice.frontmatter.as_ref().map(frontmatter_json),
                     "start_line": slice.start_line,
@@ -153,8 +153,9 @@ impl CortexMcp {
         &self,
         Parameters(params): Parameters<CreateNoteParams>,
     ) -> CallToolResult {
+        let path = params.path.clone();
         let result = self
-            .on_vault(move |vault, actor| {
+            .on_addressed(&path, move |vault, actor, side, path| {
                 let draft = NoteDraft {
                     title: params.title,
                     note_type: params.note_type,
@@ -162,10 +163,11 @@ impl CortexMcp {
                     tags: params.tags,
                     properties: YamlMapping::new(),
                 };
-                vault.create_note(slug_path(&params.path), &draft, actor)
+                let (path, rev) = vault.create_note(slug_path(path), &draft, actor)?;
+                Ok(written(side, &path, &rev))
             })
             .await;
-        reply::json(result.map(|(path, rev)| written(&path, &rev)))
+        reply::json(result)
     }
 
     #[tool(
@@ -173,13 +175,15 @@ impl CortexMcp {
     )]
     async fn kb_capture(&self, Parameters(params): Parameters<CaptureParams>) -> CallToolResult {
         let now = self.clock.now();
+        let side = self.host.sides().await.first().copied();
+        let side = side.unwrap_or(Side::ONLY);
         let result = self
-            .on_vault(move |vault, actor| {
+            .on_side(side, move |vault, actor| {
                 let source = params.source_url.as_deref();
                 vault.capture(&params.text, source, now.local_time(), actor)
             })
             .await;
-        reply::json(result.map(|path| json!({ "path": path.as_str() })))
+        reply::json(result.map(|path| json!({ "path": side.name(path.as_str()) })))
     }
 
     #[tool(
@@ -191,7 +195,7 @@ impl CortexMcp {
     ) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, path| {
+            .on_parsed(&params.path, move |vault, actor, side, path| {
                 let mode = match params.mode {
                     PatchMode::Replace => SectionMode::Replace,
                     PatchMode::Append => SectionMode::Append,
@@ -204,7 +208,7 @@ impl CortexMcp {
                     &expected?,
                     actor,
                 )?;
-                Ok(written(&path, &rev))
+                Ok(written(side, &path, &rev))
             })
             .await;
         reply::json(result)
@@ -215,14 +219,21 @@ impl CortexMcp {
     )]
     async fn kb_move_note(&self, Parameters(params): Parameters<MoveNoteParams>) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
-        let to = note_path(&params.new_path);
+        let sides = self.host.sides().await;
+        let to = resolve(&sides, &params.new_path).map(|(side, to)| (side, note_path(to)));
         let result = self
-            .on_parsed(&params.path, move |vault, actor, from| {
+            .on_parsed(&params.path, move |vault, actor, side, from| {
+                let (to_side, to) = to?;
+                if to_side != side {
+                    let message =
+                        "a note moves within its own side; new_path must name the same one";
+                    return Err(ToolError::Invalid(message.to_owned()));
+                }
                 let moved = vault.move_note(&from, &to?, &expected?, actor)?;
                 Ok(json!({
                     "moved": moved.iter().map(|page| json!({
-                        "from": page.from.as_str(),
-                        "to": page.to.as_str(),
+                        "from": side.name(page.from.as_str()),
+                        "to": side.name(page.to.as_str()),
                     })).collect::<Vec<Value>>(),
                 }))
             })
@@ -248,15 +259,16 @@ impl CortexMcp {
             next_steps: params.next_steps,
         };
         let result = self
-            .on_vault(move |vault, actor| vault.log_session(&log, now.local_time(), &device, actor))
-            .await;
-        reply::json(result.map(|logged| {
-            json!({
-                "handoff": logged.handoff.as_str(),
-                "project": logged.project.as_str(),
-                "project_rev_hash": logged.project_rev.as_str(),
+            .on_project_side(move |vault, actor, side| {
+                let logged = vault.log_session(&log, now.local_time(), &device, actor)?;
+                Ok::<_, VaultError>(json!({
+                    "handoff": side.name(logged.handoff.as_str()),
+                    "project": side.name(logged.project.as_str()),
+                    "project_rev_hash": logged.project_rev.as_str(),
+                }))
             })
-        }))
+            .await;
+        reply::json(result)
     }
 
     #[tool(
@@ -268,28 +280,35 @@ impl CortexMcp {
             return reply::text(Err(ToolError::Invalid(message.to_owned())));
         }
         let result = self
-            .on_vault(move |vault, _| vault.calendar(&params.from, &params.to))
-            .await;
-        reply::json(result.map(|(events, tasks)| {
-            json!({
-                "events": events.iter().map(|event| json!({
-                    "path": event.path,
-                    "title": event.title,
-                    "date": event.dates.date,
-                    "end": event.dates.end,
-                    "time": event.dates.time,
-                    "end_time": event.dates.end_time,
-                })).collect::<Vec<Value>>(),
-                "tasks": tasks.iter().map(|task| json!({
-                    "path": task.path,
-                    "title": task.title,
-                    "rev_hash": task.rev_hash.as_str(),
-                    "line": task.task.line,
-                    "text": task.task.text,
-                    "date": task.task.date,
-                    "done": task.task.done,
-                })).collect::<Vec<Value>>(),
+            .on_every_side(move |vault, side| {
+                let (events, tasks) = vault.calendar(&params.from, &params.to)?;
+                let events = events.iter().map(|event| {
+                    json!({
+                        "path": side.name(&event.path),
+                        "title": event.title,
+                        "date": event.dates.date,
+                        "end": event.dates.end,
+                        "time": event.dates.time,
+                        "end_time": event.dates.end_time,
+                    })
+                });
+                let tasks = tasks.iter().map(|task| {
+                    json!({
+                        "path": side.name(&task.path),
+                        "title": task.title,
+                        "rev_hash": task.rev_hash.as_str(),
+                        "line": task.task.line,
+                        "text": task.task.text,
+                        "date": task.task.date,
+                        "done": task.task.done,
+                    })
+                });
+                Ok::<_, VaultError>((events.collect::<Vec<_>>(), tasks.collect::<Vec<_>>()))
             })
+            .await;
+        reply::json(result.map(|per_side| {
+            let (events, tasks): (Vec<Vec<Value>>, Vec<Vec<Value>>) = per_side.into_iter().unzip();
+            json!({ "events": events.concat(), "tasks": tasks.concat() })
         }))
     }
 
@@ -300,18 +319,21 @@ impl CortexMcp {
         &self,
         Parameters(params): Parameters<CreateEventParams>,
     ) -> CallToolResult {
+        let path = params.path.clone();
         let result = self
-            .on_vault(move |vault, actor| {
+            .on_addressed(&path, move |vault, actor, side, path| {
                 let dates = EventDates {
                     end: params.end.unwrap_or_else(|| params.date.clone()),
                     date: params.date,
                     time: params.time,
                     end_time: params.end_time,
                 };
-                vault.create_event(slug_path(&params.path), &params.title, &dates, actor)
+                let (path, rev) =
+                    vault.create_event(slug_path(path), &params.title, &dates, actor)?;
+                Ok(written(side, &path, &rev))
             })
             .await;
-        reply::json(result.map(|(path, rev)| written(&path, &rev)))
+        reply::json(result)
     }
 
     #[tool(
@@ -323,9 +345,9 @@ impl CortexMcp {
     ) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, path| {
+            .on_parsed(&params.path, move |vault, actor, side, path| {
                 let rev = vault.move_event(&path, &params.date, &expected?, actor)?;
-                Ok(written(&path, &rev))
+                Ok(written(side, &path, &rev))
             })
             .await;
         reply::json(result)
@@ -340,10 +362,10 @@ impl CortexMcp {
     ) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, path| {
+            .on_parsed(&params.path, move |vault, actor, side, path| {
                 let rev =
                     vault.set_task_done(&path, params.line, &expected?, params.done, actor)?;
-                Ok(written(&path, &rev))
+                Ok(written(side, &path, &rev))
             })
             .await;
         reply::json(result)
@@ -351,9 +373,11 @@ impl CortexMcp {
 }
 
 impl CortexMcp {
-    // Runs `work` on the vault as this endpoint's agent, after the calls queued before it.
-    async fn on_vault<T, E>(
+    // Runs `work` on `side`'s vault as this endpoint's agent, after the calls queued before
+    // it.
+    async fn on_side<T, E>(
         &self,
+        side: Side,
         work: impl FnOnce(&mut Vault, &Actor) -> Result<T, E> + Send + 'static,
     ) -> ToolResult<T>
     where
@@ -366,21 +390,80 @@ impl CortexMcp {
             let _ = reply.send(work(vault, &actor).map_err(Into::into));
         });
         self.host
-            .run(task)
+            .run(side, task)
             .await
             .map_err(|_| ToolError::Unavailable)?;
-        result.await.map_err(|_| ToolError::Unavailable)?
+        let result = result.await.map_err(|_| ToolError::Unavailable)?;
+        result.map_err(|error| error.on_side(side))
     }
 
-    // `on_vault` for a tool addressing one note or attachment by `path`.
+    // `on_side` for a tool addressing a page by `path`, on the side its prefix names, with
+    // the path inside that side.
+    async fn on_addressed<T: Send + 'static>(
+        &self,
+        path: &str,
+        work: impl FnOnce(&mut Vault, &Actor, Side, &str) -> ToolResult<T> + Send + 'static,
+    ) -> ToolResult<T> {
+        let sides = self.host.sides().await;
+        let (side, path) = resolve(&sides, path)?;
+        let path = path.to_owned();
+        self.on_side(side, move |vault, actor| work(vault, actor, side, &path))
+            .await
+    }
+
+    // `on_addressed` with the path parsed as a note or attachment.
     async fn on_parsed<T: Send + 'static>(
         &self,
         path: &str,
-        work: impl FnOnce(&mut Vault, &Actor, VaultPath) -> ToolResult<T> + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Actor, Side, VaultPath) -> ToolResult<T> + Send + 'static,
     ) -> ToolResult<T> {
-        let path = note_path(path)?;
-        self.on_vault(move |vault, actor| work(vault, actor, path))
-            .await
+        self.on_addressed(path, move |vault, actor, side, path| {
+            work(vault, actor, side, note_path(path)?)
+        })
+        .await
+    }
+
+    // Runs `work` on each side's vault in turn; one side failing fails the call.
+    async fn on_every_side<T, E>(
+        &self,
+        work: impl FnOnce(&mut Vault, Side) -> Result<T, E> + Clone + Send + 'static,
+    ) -> ToolResult<Vec<T>>
+    where
+        T: Send + 'static,
+        E: Into<ToolError> + Send + 'static,
+    {
+        let mut results = Vec::new();
+        for side in self.host.sides().await {
+            let work = work.clone();
+            results.push(
+                self.on_side(side, move |vault, _| work(vault, side))
+                    .await?,
+            );
+        }
+        Ok(results)
+    }
+
+    // Runs `work` on the first side, in the host's order, whose vault holds what it needs:
+    // a side answering NOT_FOUND hands on to the next.
+    async fn on_project_side<T, E>(
+        &self,
+        work: impl FnOnce(&mut Vault, &Actor, Side) -> Result<T, E> + Clone + Send + 'static,
+    ) -> ToolResult<T>
+    where
+        T: Send + 'static,
+        E: Into<ToolError> + Send + 'static,
+    {
+        let mut result = Err(ToolError::Unavailable);
+        for side in self.host.sides().await {
+            let work = work.clone();
+            result = self
+                .on_side(side, move |vault, actor| work(vault, actor, side))
+                .await;
+            if !matches!(result, Err(ToolError::Vault(VaultError::NotFound(_)))) {
+                break;
+            }
+        }
+        result
     }
 }
 
@@ -419,8 +502,23 @@ fn rev_hash(input: &str) -> ToolResult<RevHash> {
     })
 }
 
-fn written(path: &VaultPath, rev: &RevHash) -> Value {
-    json!({ "path": path.as_str(), "rev_hash": rev.as_str() })
+fn written(side: Side, path: &VaultPath, rev: &RevHash) -> Value {
+    json!({ "path": side.name(path.as_str()), "rev_hash": rev.as_str() })
+}
+
+// Each side's hits taking turns, first sides first, as the app lists them, up to `limit`.
+fn taking_turns(per_side: Vec<Vec<Value>>, limit: usize) -> Vec<Value> {
+    let mut lists: Vec<_> = per_side.into_iter().map(Vec::into_iter).collect();
+    let mut merged = Vec::new();
+    while merged.len() < limit {
+        let before = merged.len();
+        merged.extend(lists.iter_mut().filter_map(Iterator::next));
+        if merged.len() == before {
+            break;
+        }
+    }
+    merged.truncate(limit);
+    merged
 }
 
 fn frontmatter_json(frontmatter: &YamlMapping) -> Value {

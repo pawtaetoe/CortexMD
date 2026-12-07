@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cortex_mcp::{AgentIdentity, CortexMcp, SystemClock};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, VaultPath, VaultQueue, VaultService};
+use vault_core::{Vault, VaultError, VaultPath, VaultService};
 
 use crate::agent_endpoint::AgentAccess;
 use crate::agent_host::AppVaultHost;
@@ -247,14 +247,9 @@ fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
         .ok()
 }
 
-// The tools over the app's own vault thread, acting as this device's agent; the window hears
-// of their writes as of another app's (docs/02 §6).
-fn agent_access(
-    app: &AppHandle,
-    vault: VaultQueue,
-    device_id: &str,
-    data_dir: PathBuf,
-) -> AgentAccess {
+// The tools over the app's own vault threads, one per side, acting as this device's agent;
+// the window hears of their writes as of another app's (docs/02 §6).
+fn agent_access(app: &AppHandle, sides: &Sides, device_id: &str, data_dir: PathBuf) -> AgentAccess {
     let app = app.clone();
     let changed = Arc::new(move |paths: Vec<String>| {
         let _ = app.emit(VAULT_CHANGED, paths);
@@ -263,7 +258,7 @@ fn agent_access(
         user: LOCAL_USER.to_owned(),
         device_id: device_id.to_owned(),
     };
-    let host = AppVaultHost::new(vault, changed);
+    let host = AppVaultHost::new(sides.local.queue(), sides.server.queue(), changed);
     let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
     AgentAccess::new(data_dir, mcp, Arc::new(Keyring::AGENT))
 }
@@ -296,12 +291,7 @@ pub fn run() {
             let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
             let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
             let sides = Sides::new(vault, VaultService::start(server_copy)?);
-            let agents = Arc::new(agent_access(
-                app.handle(),
-                sides.local.queue(),
-                &device_id,
-                data_dir,
-            ));
+            let agents = Arc::new(agent_access(app.handle(), &sides, &device_id, data_dir));
             app.manage(AppState {
                 sides,
                 server,

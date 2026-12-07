@@ -8,6 +8,8 @@ const CUT_NOTE: &str = "… (cut to fit max_tokens; kb_read for the rest)\n";
 
 // What a project briefing is made of (docs/02 §3, kb_briefing).
 pub(crate) struct BriefingParts<'a> {
+    // Put before every path named, for an endpoint serving more than one vault.
+    pub prefix: &'a str,
     pub title: &'a str,
     pub path: &'a str,
     pub rev_hash: &'a RevHash,
@@ -26,8 +28,8 @@ pub(crate) struct BriefingParts<'a> {
 pub(crate) fn assemble(parts: &BriefingParts, max_tokens: usize) -> String {
     let mut briefing = Budget {
         text: format!(
-            "# {}\npath: {} · rev_hash: {}\n",
-            parts.title, parts.path, parts.rev_hash
+            "# {}\npath: {}{} · rev_hash: {}\n",
+            parts.title, parts.prefix, parts.path, parts.rev_hash
         ),
         limit: max_tokens.saturating_mul(CHARS_PER_TOKEN),
         full: false,
@@ -41,13 +43,13 @@ pub(crate) fn assemble(parts: &BriefingParts, max_tokens: usize) -> String {
     let sessions: String = parts
         .sessions
         .iter()
-        .map(|(path, body)| format!("### {path}\n{}\n", body.trim()))
+        .map(|(path, body)| format!("### {}{path}\n{}\n", parts.prefix, body.trim()))
         .collect();
     briefing.add("Recent Sessions", &sessions);
     let linked: String = parts
         .linked
         .iter()
-        .map(|note| format!("- {} ({})\n", note.title, note.path))
+        .map(|note| format!("- {} ({}{})\n", note.title, parts.prefix, note.path))
         .collect();
     briefing.add("Linked Pages", &linked);
     briefing.add("Project Note", parts.body.trim());
@@ -104,6 +106,7 @@ mod tests {
         let decision = observation("decision", "Use Rust");
         let rev = RevHash::of(b"x");
         let parts = BriefingParts {
+            prefix: "",
             title: "CortexMD",
             path: "projects/cortexmd.md",
             rev_hash: &rev,

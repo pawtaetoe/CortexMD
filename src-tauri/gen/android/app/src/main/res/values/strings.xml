@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"CortexMD"</string>
+    <string name="main_activity_title">"CortexMD"</string>
+    <string name="share_label">"Save to CortexMD"</string>
+</resources>

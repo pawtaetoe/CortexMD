@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
 import { NOTE_WIDTHS } from '../pages/noteWidth.js'
+import { GitHubSettings } from '../github/GitHubSettings.jsx'
 import { AgentAccessSettings } from './AgentAccessSettings.jsx'
 import { ServerSettings } from './ServerSettings.jsx'
 import { isMobile } from '../ui/compact.js'
@@ -14,7 +15,7 @@ import { usePopover } from '../ui/usePopover.js'
 // - `font`, `onFont(kind, id)`: every note's default `{ style, size }` (noteFont.js); a
 //   page's ⋯ menu can set its own.
 // - `onServerChange(info)`: Server was turned on or off or paired (vault.js `serverInfo`).
-// Server and Agent access below load and change their own settings.
+// Server, GitHub and Agent access below load and change their own settings.
 export function SettingsPanel({
   anchor,
   opener,
@@ -78,6 +79,7 @@ export function SettingsPanel({
         A page’s ⋯ menu can set its own font and text size.
       </p>
       <ServerSettings onChange={onServerChange} />
+      <GitHubSettings />
       {/* Coding agents don't run on phones, so there is no endpoint (docs/02 §6). */}
       {!isMobile && <AgentAccessSettings />}
     </div>

@@ -6,6 +6,7 @@ import { SettingsPanel } from '../SettingsPanel.jsx'
 
 vi.mock('../AgentAccessSettings.jsx', () => ({ AgentAccessSettings: () => null }))
 vi.mock('../ServerSettings.jsx', () => ({ ServerSettings: () => null }))
+vi.mock('../../github/GitHubSettings.jsx', () => ({ GitHubSettings: () => null }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

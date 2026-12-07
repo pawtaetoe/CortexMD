@@ -1,0 +1,50 @@
+import { useEffect, useState } from 'react'
+import { githubStatus, onGitHubChanged, onGitHubStatus } from './github.js'
+
+const REFRESHED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+// "Last refreshed …", or that it hasn't yet this session.
+export function lastRefreshedText(status) {
+  if (status?.refreshing) return 'Refreshing…'
+  if (status?.lastRefreshed) {
+    return `Last refreshed ${REFRESHED.format(new Date(status.lastRefreshed * 1000))}`
+  }
+  return 'Not refreshed yet'
+}
+
+// The mirror's status, kept current; null until known.
+export function useGitHubStatus() {
+  const [status, setStatus] = useState(null)
+  useEffect(() => {
+    let current = true
+    // An update heard first is newer than the answer to the first ask.
+    let heard = false
+    const stop = onGitHubStatus((next) => {
+      heard = true
+      if (current) setStatus(next)
+    })
+    githubStatus().then(
+      (first) => current && !heard && setStatus(first),
+      () => {},
+    )
+    return () => {
+      current = false
+      stop.then((unlisten) => unlisten())
+    }
+  }, [])
+  return [status, setStatus]
+}
+
+// A number that goes up each time the mirror changes, for reads to depend on.
+export function useMirrorVersion() {
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    let current = true
+    const stop = onGitHubChanged(() => current && setVersion((seen) => seen + 1))
+    return () => {
+      current = false
+      stop.then((unlisten) => unlisten())
+    }
+  }, [])
+  return version
+}

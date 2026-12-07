@@ -60,10 +60,12 @@ const SCHEMA: &str = "
     CREATE INDEX tasks_by_date ON tasks (date);
     CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
 ";
-// What every search query selects, before its snippet, and the filter it applies.
+// What every search query selects, before its snippet, and the filter it applies. Notes
+// under `templates/` (any case, as LIKE folds ASCII) are never hits (docs/01 §1).
 const HIT_COLUMNS: &str =
     "n.path, n.title, n.type, n.status, n.write_policy, n.open_reviews, n.rev_hash";
-const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)";
+const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)
+    AND n.path NOT LIKE 'templates/%'";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
 // Trigram matching needs at least three characters.
@@ -708,6 +710,28 @@ mod tests {
         assert_eq!(hit.write_policy, WritePolicy::ReviewOnly);
         assert_eq!(hit.open_reviews, 0);
         assert_eq!(hit.rev_hash, RevHash::of(essay.as_bytes()));
+    }
+
+    #[test]
+    fn search_leaves_out_notes_under_templates() {
+        let (_dir, mut db) = open();
+        let text = "---\ntitle: Daily 會議記錄\n---\nStandup agenda.\n";
+        index_note(&mut db, "templates/daily.md", text);
+        index_note(&mut db, "Templates/weekly.md", text);
+        index_note(&mut db, "notes/templates/daily.md", text);
+        index_note(&mut db, "templates-guide.md", text);
+        let kept = vec!["notes/templates/daily.md", "templates-guide.md"];
+        let mut found = paths(db.search("standup", 10).unwrap());
+        found.sort();
+        assert_eq!(found, kept);
+        let mut found = paths(db.search("會議記錄", 10).unwrap());
+        found.sort();
+        assert_eq!(found, kept);
+        let mut found = paths(db.search("會", 10).unwrap());
+        found.sort();
+        assert_eq!(found, kept);
+        let filter = SearchFilter::default();
+        assert_eq!(db.search_filtered("agenda", &filter, 10).unwrap().len(), 2);
     }
 
     #[test]

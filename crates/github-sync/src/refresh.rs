@@ -1,0 +1,515 @@
+// Brings the mirror up to date from GitHub's GraphQL API (docs/04 §3, Refresh): issues
+// incrementally by `updatedAt` from each repository's cursor, then the items of its projects.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::json;
+use vault_core::{IssueNumber, IssueRef, RepoName};
+
+use crate::clock::now_secs;
+use crate::error::{ApiError, Error, Result};
+use crate::mirror::{Mirror, keep, remote};
+use crate::model::{IssueState, RefreshReport};
+use crate::reads::FieldOption;
+use crate::remote::{
+    FIELD_VALUE_NODES, FieldValueNode, Login, Named, Nodes, Remote, RemoteComment, RemoteIssue,
+    Titled, decode,
+};
+use crate::tables;
+
+const REPO_META: &str = "query RepoMeta($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    id nameWithOwner
+    labels(first: 100) { nodes { name color } }
+    milestones(first: 100) { nodes { number title state } }
+    issueTypes(first: 50) { nodes { name } }
+    projectsV2(first: 20) { nodes {
+      id number title closed viewerCanUpdate
+      owner { ... on User { login } ... on Organization { login } }
+      fields(first: 50) { nodes {
+        ... on ProjectV2FieldCommon { id name dataType }
+        ... on ProjectV2SingleSelectField { options { id name } }
+      } }
+    } }
+  }
+}";
+
+const REPO_ISSUES: &str = "query RepoIssues($owner: String!, $name: String!, $since: DateTime, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 50, after: $after, orderBy: {field: UPDATED_AT, direction: ASC}, filterBy: {since: $since}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id number title body state createdAt updatedAt
+        author { login }
+        labels(first: 50) { nodes { name } }
+        assignees(first: 20) { nodes { login } }
+        milestone { title }
+        issueType { name }
+        subIssues(first: 50) { nodes { number repository { nameWithOwner } } }
+        comments(last: 10) { nodes { id body createdAt author { login } } }
+      }
+    }
+  }
+}";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepoMeta {
+    id: String,
+    name_with_owner: String,
+    labels: Nodes<Label>,
+    milestones: Nodes<Milestone>,
+    issue_types: Option<Nodes<Named>>,
+    projects_v2: Nodes<ProjectNode>,
+}
+
+#[derive(Deserialize)]
+struct Label {
+    name: String,
+    color: String,
+}
+
+#[derive(Deserialize)]
+struct Milestone {
+    number: u64,
+    title: String,
+    state: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectNode {
+    id: String,
+    number: u64,
+    title: String,
+    closed: bool,
+    viewer_can_update: bool,
+    owner: Option<OwnerNode>,
+    fields: Nodes<FieldNode>,
+}
+
+#[derive(Deserialize)]
+struct OwnerNode {
+    login: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FieldNode {
+    id: Option<String>,
+    name: Option<String>,
+    data_type: Option<String>,
+    #[serde(default)]
+    options: Vec<FieldOption>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page<T> {
+    page_info: PageInfo,
+    #[serde(default = "Vec::new")]
+    nodes: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IssueNode {
+    id: String,
+    number: u64,
+    title: String,
+    body: String,
+    state: String,
+    created_at: String,
+    updated_at: String,
+    author: Option<Login>,
+    labels: Option<Nodes<Named>>,
+    assignees: Option<Nodes<Login>>,
+    milestone: Option<Titled>,
+    issue_type: Option<Named>,
+    sub_issues: Option<Nodes<IssueLink>>,
+    comments: Option<Nodes<CommentNode>>,
+}
+
+#[derive(Deserialize)]
+struct IssueLink {
+    number: Option<u64>,
+    repository: Option<RepoLink>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepoLink {
+    name_with_owner: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentNode {
+    id: String,
+    body: String,
+    created_at: String,
+    author: Option<Login>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemNode {
+    id: String,
+    updated_at: String,
+    content: Option<IssueLink>,
+    field_values: Nodes<FieldValueNode>,
+}
+
+impl Mirror {
+    // Refreshes each repository in turn; one GitHub refuses or can't reach is reported and
+    // the rest still run, but a rate limit holds every request after it.
+    pub fn refresh(&mut self, repos: &[RepoName]) -> Result<RefreshReport> {
+        let remote = remote(&self.conn, self.api.as_deref(), now_secs())?;
+        let mut report = RefreshReport::default();
+        let mut result = Ok(());
+        for repo in repos {
+            match refresh_repo(&mut self.conn, &remote, repo, &mut report) {
+                Ok(()) => {}
+                Err(Error::Api(error)) => report.failed.push((repo.clone(), error.to_string())),
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            }
+        }
+        keep(&self.conn, &remote)?;
+        result.map(|()| report)
+    }
+}
+
+fn refresh_repo(
+    conn: &mut Connection,
+    remote: &Remote,
+    repo: &RepoName,
+    report: &mut RefreshReport,
+) -> Result<()> {
+    let names = json!({ "owner": repo.owner(), "name": repo.name() });
+    let data = remote.graphql(REPO_META, names.clone())?;
+    let meta: RepoMeta = decode(data["repository"].clone())?;
+    let canonical = RepoName::parse(&meta.name_with_owner)
+        .ok_or_else(|| ApiError::Invalid(format!("repository {}", meta.name_with_owner)))?;
+    let projects: Vec<String> = meta
+        .projects_v2
+        .nodes
+        .iter()
+        .filter(|project| !project.closed)
+        .map(|project| project.id.clone())
+        .collect();
+    let tx = conn.transaction()?;
+    store_meta(&tx, &canonical, meta)?;
+    tx.commit()?;
+
+    let scope = format!("repo:{}", repo.as_str().to_ascii_lowercase());
+    let since = cursor(conn, &scope)?;
+    let mut after: Option<String> = None;
+    loop {
+        let mut variables = names.clone();
+        variables["since"] = json!(since);
+        variables["after"] = json!(after);
+        let data = remote.graphql(REPO_ISSUES, variables)?;
+        let page: Page<IssueNode> = decode(data["repository"]["issues"].clone())?;
+        let tx = conn.transaction()?;
+        let mut newest = None;
+        for node in page.nodes {
+            newest = Some(node.updated_at.clone());
+            store_issue(&tx, &canonical, node)?;
+            report.issues += 1;
+        }
+        // Ordered by `updatedAt`, so a page's last issue is the newest yet.
+        if let Some(newest) = newest {
+            set_cursor(&tx, &scope, &newest)?;
+        }
+        tx.commit()?;
+        match page.page_info {
+            PageInfo {
+                has_next_page: true,
+                end_cursor: Some(end),
+            } => after = Some(end),
+            _ => break,
+        }
+    }
+    for project in projects {
+        refresh_project(conn, remote, &project, report)?;
+    }
+    Ok(())
+}
+
+fn store_meta(conn: &Connection, repo: &RepoName, meta: RepoMeta) -> Result<()> {
+    let name = repo.as_str();
+    conn.execute(
+        "INSERT INTO repos (name, node_id) VALUES (?1, ?2)
+         ON CONFLICT (name) DO UPDATE SET name = excluded.name, node_id = excluded.node_id",
+        params![name, meta.id],
+    )?;
+    for table in ["labels", "milestones", "issue_types", "project_repos"] {
+        conn.execute(&format!("DELETE FROM {table} WHERE repo = ?1"), [name])?;
+    }
+    for label in meta.labels.nodes {
+        conn.execute(
+            "INSERT OR REPLACE INTO labels (repo, name, color) VALUES (?1, ?2, ?3)",
+            params![name, label.name, label.color],
+        )?;
+    }
+    for milestone in meta.milestones.nodes {
+        conn.execute(
+            "INSERT OR REPLACE INTO milestones (repo, number, title, state) VALUES (?1, ?2, ?3, ?4)",
+            params![name, milestone.number as i64, milestone.title, milestone.state],
+        )?;
+    }
+    for issue_type in meta
+        .issue_types
+        .map(|types| types.nodes)
+        .unwrap_or_default()
+    {
+        conn.execute(
+            "INSERT OR REPLACE INTO issue_types (repo, name) VALUES (?1, ?2)",
+            params![name, issue_type.name],
+        )?;
+    }
+    for project in meta
+        .projects_v2
+        .nodes
+        .into_iter()
+        .filter(|project| !project.closed)
+    {
+        let owner = project
+            .owner
+            .and_then(|owner| owner.login)
+            .unwrap_or_default();
+        conn.execute(
+            "INSERT INTO projects (id, owner, number, title, can_update) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (id) DO UPDATE SET owner = excluded.owner, number = excluded.number,
+                 title = excluded.title, can_update = excluded.can_update",
+            params![
+                project.id,
+                owner,
+                project.number as i64,
+                project.title,
+                project.viewer_can_update,
+            ],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO project_repos (project_id, repo) VALUES (?1, ?2)",
+            params![project.id, name],
+        )?;
+        store_fields(conn, &project.id, project.fields.nodes)?;
+    }
+    Ok(())
+}
+
+// The project's fields in place of those mirrored; values of a dropped field go with it.
+fn store_fields(conn: &Connection, project: &str, fields: Vec<FieldNode>) -> Result<()> {
+    let mut kept = Vec::new();
+    for field in fields {
+        let (Some(id), Some(name), Some(data_type)) = (field.id, field.name, field.data_type)
+        else {
+            continue;
+        };
+        conn.execute(
+            "INSERT INTO project_fields (id, project_id, name, data_type, options)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (id) DO UPDATE SET name = excluded.name, data_type = excluded.data_type,
+                 options = excluded.options",
+            params![
+                id,
+                project,
+                name,
+                data_type,
+                serde_json::to_string(&field.options)?
+            ],
+        )?;
+        kept.push(id);
+    }
+    conn.execute(
+        "DELETE FROM project_fields WHERE project_id = ?1
+         AND id NOT IN (SELECT value FROM json_each(?2))",
+        params![project, serde_json::to_string(&kept)?],
+    )?;
+    Ok(())
+}
+
+fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()> {
+    let state = IssueState::parse(&node.state)
+        .ok_or_else(|| ApiError::Invalid(format!("issue state {}", node.state)))?;
+    let issue = RemoteIssue {
+        repo: repo.clone(),
+        number: node.number,
+        node_id: node.id,
+        title: node.title,
+        body: node.body,
+        state,
+        author: node.author.map(|author| author.login),
+        labels: names(node.labels),
+        assignees: node
+            .assignees
+            .map(|users| users.nodes.into_iter().map(|user| user.login).collect())
+            .unwrap_or_default(),
+        milestone: node.milestone.map(|milestone| milestone.title),
+        issue_type: node.issue_type.map(|issue_type| issue_type.name),
+        created_at: node.created_at,
+        updated_at: node.updated_at,
+    };
+    let target = issue.issue_ref();
+    tables::upsert_issue(conn, &issue)?;
+    let comments: Vec<RemoteComment> = node
+        .comments
+        .map(|comments| comments.nodes)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|comment| RemoteComment {
+            id: comment.id,
+            author: comment.author.map(|author| author.login),
+            body: comment.body,
+            created_at: comment.created_at,
+        })
+        .collect();
+    tables::replace_comments(conn, &target, &comments)?;
+    let children: Vec<IssueRef> = node
+        .sub_issues
+        .map(|links| links.nodes)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(linked_issue)
+        .collect();
+    tables::replace_sub_issues(conn, &target, &children)?;
+    tables::reapply_pending(conn, Some(&target))
+}
+
+// Items of one project: all are listed, as GitHub can't filter them by `updatedAt`, but only
+// those changed since its cursor are written; items gone from it are dropped.
+fn refresh_project(
+    conn: &mut Connection,
+    remote: &Remote,
+    project: &str,
+    report: &mut RefreshReport,
+) -> Result<()> {
+    let query = format!(
+        "query ProjectItems($id: ID!, $after: String) {{
+  node(id: $id) {{ ... on ProjectV2 {{
+    items(first: 50, after: $after) {{
+      pageInfo {{ hasNextPage endCursor }}
+      nodes {{ id updatedAt content {{ ... on Issue {{ number repository {{ nameWithOwner }} }} }}
+        {FIELD_VALUE_NODES} }}
+    }}
+  }} }}
+}}"
+    );
+    let scope = format!("project:{project}");
+    let since = cursor(conn, &scope)?;
+    let mut newest = since.clone();
+    let mut seen: Vec<String> = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let data = remote.graphql(&query, json!({ "id": project, "after": after }))?;
+        let page: Page<ItemNode> = decode(data["node"]["items"].clone())?;
+        let tx = conn.transaction()?;
+        for item in page.nodes {
+            seen.push(item.id.clone());
+            if since
+                .as_deref()
+                .is_some_and(|since| item.updated_at.as_str() <= since)
+            {
+                continue;
+            }
+            if newest
+                .as_deref()
+                .is_none_or(|newest| item.updated_at.as_str() > newest)
+            {
+                newest = Some(item.updated_at.clone());
+            }
+            store_item(&tx, project, item)?;
+            report.items += 1;
+        }
+        tx.commit()?;
+        match page.page_info {
+            PageInfo {
+                has_next_page: true,
+                end_cursor: Some(end),
+            } => after = Some(end),
+            _ => break,
+        }
+    }
+    let tx = conn.transaction()?;
+    tx.execute(
+        "DELETE FROM project_items WHERE project_id = ?1
+         AND id NOT IN (SELECT value FROM json_each(?2))",
+        params![project, serde_json::to_string(&seen)?],
+    )?;
+    if let Some(newest) = newest {
+        set_cursor(&tx, &scope, &newest)?;
+    }
+    tables::reapply_pending(&tx, None)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn store_item(conn: &Connection, project: &str, item: ItemNode) -> Result<()> {
+    // Draft issues and pull requests are items too; they hold no issue.
+    let issue = item.content.and_then(linked_issue);
+    let (repo, number) = match &issue {
+        Some(issue) => (Some(issue.repo.as_str()), Some(issue.number.to_string())),
+        None => (None, None),
+    };
+    conn.execute(
+        "INSERT INTO project_items (id, project_id, repo, number, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET repo = excluded.repo, number = excluded.number,
+             updated_at = excluded.updated_at",
+        params![item.id, project, repo, number, item.updated_at],
+    )?;
+    conn.execute(
+        "DELETE FROM project_field_values WHERE item_id = ?1",
+        [&item.id],
+    )?;
+    for node in item.field_values.nodes {
+        if let Some((field, value)) = node.into_value() {
+            tables::set_field_value(conn, &item.id, &field, &value)?;
+        }
+    }
+    Ok(())
+}
+
+fn cursor(conn: &Connection, scope: &str) -> Result<Option<String>> {
+    let at = conn
+        .query_row(
+            "SELECT updated_at FROM sync_cursors WHERE scope = ?1",
+            [scope],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(at)
+}
+
+fn set_cursor(conn: &Connection, scope: &str, updated_at: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_cursors (scope, updated_at) VALUES (?1, ?2)
+         ON CONFLICT (scope) DO UPDATE SET updated_at = excluded.updated_at",
+        [scope, updated_at],
+    )?;
+    Ok(())
+}
+
+fn names(labels: Option<Nodes<Named>>) -> Vec<String> {
+    labels
+        .map(|labels| labels.nodes.into_iter().map(|label| label.name).collect())
+        .unwrap_or_default()
+}
+
+fn linked_issue(link: IssueLink) -> Option<IssueRef> {
+    Some(IssueRef {
+        repo: RepoName::parse(&link.repository?.name_with_owner)?,
+        number: IssueNumber::Real(link.number?),
+    })
+}

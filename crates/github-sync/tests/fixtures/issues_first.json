@@ -1,0 +1,62 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query RepoIssues", "\"after\":null", "\"since\":null"],
+    "response": {
+      "status": 200,
+      "body": { "data": { "repository": { "issues": {
+        "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
+        "nodes": [
+          {
+            "id": "I_1",
+            "number": 1,
+            "title": "First",
+            "body": "One",
+            "state": "OPEN",
+            "createdAt": "2026-11-30T09:00:00Z",
+            "updatedAt": "2026-12-01T10:00:00Z",
+            "author": { "login": "o" },
+            "labels": { "nodes": [{ "name": "bug" }] },
+            "assignees": { "nodes": [{ "login": "o" }] },
+            "milestone": { "title": "v1" },
+            "issueType": { "name": "Bug" },
+            "subIssues": { "nodes": [{ "number": 2, "repository": { "nameWithOwner": "o/r" } }] },
+            "comments": { "nodes": [
+              { "id": "C_1", "body": "Looks right", "createdAt": "2026-12-01T09:30:00Z", "author": { "login": "x" } }
+            ] }
+          }
+        ]
+      } } } }
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query RepoIssues", "\"after\":\"c1\"", "\"since\":null"],
+    "response": {
+      "status": 200,
+      "body": { "data": { "repository": { "issues": {
+        "pageInfo": { "hasNextPage": false, "endCursor": "c2" },
+        "nodes": [
+          {
+            "id": "I_2",
+            "number": 2,
+            "title": "Second",
+            "body": "",
+            "state": "CLOSED",
+            "createdAt": "2026-11-30T09:05:00Z",
+            "updatedAt": "2026-12-02T09:00:00Z",
+            "author": null,
+            "labels": { "nodes": [{ "name": "docs" }] },
+            "assignees": { "nodes": [] },
+            "milestone": null,
+            "issueType": null,
+            "subIssues": { "nodes": [] },
+            "comments": { "nodes": [] }
+          }
+        ]
+      } } } }
+    }
+  }
+]

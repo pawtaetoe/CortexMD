@@ -11,6 +11,7 @@ mod model;
 mod ops;
 mod outbox;
 mod reads;
+mod refresh;
 mod remote;
 mod schema;
 mod tables;

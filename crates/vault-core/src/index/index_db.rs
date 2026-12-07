@@ -10,11 +10,11 @@ use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::notes::calendar::{DatedTask, EventDates};
 use crate::notes::path::VaultPath;
-use crate::notes::policy::WritePolicy;
+use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -26,6 +26,7 @@ const SCHEMA: &str = "
         author TEXT,
         write_policy TEXT NOT NULL,
         open_reviews INTEGER NOT NULL,
+        template INTEGER NOT NULL,
         rev_hash TEXT NOT NULL,
         mtime INTEGER NOT NULL,
         size INTEGER NOT NULL
@@ -60,12 +61,12 @@ const SCHEMA: &str = "
     CREATE INDEX tasks_by_date ON tasks (date);
     CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
 ";
-// What every search query selects, before its snippet, and the filter it applies. Notes
-// under `templates/` (any case, as LIKE folds ASCII) are never hits (docs/01 §1).
+// What every search query selects, before its snippet, and the filter it applies. Templates
+// are never hits (docs/01 §1).
 const HIT_COLUMNS: &str =
     "n.path, n.title, n.type, n.status, n.write_policy, n.open_reviews, n.rev_hash";
-const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)
-    AND n.path NOT LIKE 'templates/%'";
+const HIT_FILTER: &str =
+    "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4) AND NOT n.template";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
 // Trigram matching needs at least three characters.
@@ -164,8 +165,8 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, rev_hash, mtime, size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 path.as_str(),
                 facts.title,
@@ -175,6 +176,7 @@ impl IndexDb {
                 facts.author,
                 facts.write_policy.as_str(),
                 facts.open_reviews as i64,
+                is_template(path),
                 stamp.rev_hash.as_str(),
                 stamp.mtime,
                 stamp.size,
@@ -318,12 +320,14 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // As `backlinks`, with each note's title and indexed body, so no file is read.
+    // As `backlinks` without templates, with each note's title and indexed body, so no file is
+    // read. `backlinks` keeps templates, as moves rewrite links in them too.
     pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
         let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, f.body FROM notes n JOIN notes_fts f ON f.rowid = n.id
-             WHERE n.id IN (SELECT note_id FROM links WHERE dst_slug = ?1) ORDER BY n.path",
+             WHERE n.id IN (SELECT note_id FROM links WHERE dst_slug = ?1) AND NOT n.template
+             ORDER BY n.path",
         )?;
         let rows = statement.query_map([slug], |row| {
             Ok(LinkingNote {
@@ -335,13 +339,14 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // Notes that `path` links to and that exist, by path; links match ASCII case-insensitively.
+    // Notes that `path` links to and that exist, by path, templates left out; links match
+    // ASCII case-insensitively.
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
             "SELECT DISTINCT n.path, n.title, n.icon
              FROM notes src JOIN links l ON l.note_id = src.id
              JOIN notes n ON n.path = (l.dst_slug || '.md') COLLATE NOCASE
-             WHERE src.path = ?1 ORDER BY n.path",
+             WHERE src.path = ?1 AND NOT n.template ORDER BY n.path",
         )?;
         let rows = statement.query_map([path.as_str()], listing)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -399,12 +404,12 @@ impl IndexDb {
     }
 
     // Events on any day from `from` to `to` (`YYYY-MM-DD`, inclusive), by start day, all-day
-    // first, then by time and title.
+    // first, then by time and title. Templates hold no events or tasks.
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.icon, e.date, e.end_date, e.time, e.end_time
              FROM events e JOIN notes n ON n.id = e.note_id
-             WHERE e.date <= ?2 AND e.end_date >= ?1
+             WHERE e.date <= ?2 AND e.end_date >= ?1 AND NOT n.template
              ORDER BY e.date, e.time, n.title LIMIT ?3",
         )?;
         let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
@@ -428,7 +433,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
              FROM tasks t JOIN notes n ON n.id = t.note_id
-             WHERE t.date BETWEEN ?1 AND ?2
+             WHERE t.date BETWEEN ?1 AND ?2 AND NOT n.template
              ORDER BY t.date, n.title, n.path, t.line LIMIT ?3",
         )?;
         let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], calendar_task)?;
@@ -440,7 +445,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
              FROM tasks t JOIN notes n ON n.id = t.note_id
-             WHERE t.done = 0 AND t.date < ?1
+             WHERE t.done = 0 AND t.date < ?1 AND NOT n.template
              ORDER BY t.date, n.title, n.path, t.line LIMIT ?2",
         )?;
         let rows = statement.query_map(params![day, CALENDAR_LIMIT], calendar_task)?;
@@ -732,6 +737,46 @@ mod tests {
         assert_eq!(found, kept);
         let filter = SearchFilter::default();
         assert_eq!(db.search_filtered("agenda", &filter, 10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn links_and_calendar_leave_out_templates_but_backlinks_keep_them() {
+        let (_dir, mut db) = open();
+        let text = "---\ndate: 2026-12-07\n---\nSee [[plan]] and [[Templates/daily]].\n- [ ] Pay 📅 2026-12-01\n";
+        index_note(&mut db, "Templates/daily.md", text);
+        index_note(&mut db, "notes/templates/daily.md", text);
+        index_note(&mut db, "plan.md", "See [[templates/daily]].\n");
+        let plan = VaultPath::parse("plan.md").unwrap();
+        let kept = "notes/templates/daily.md";
+
+        let linking: Vec<String> = db
+            .linking_notes(&plan)
+            .unwrap()
+            .into_iter()
+            .map(|note| note.path)
+            .collect();
+        assert_eq!(linking, vec![kept]);
+        assert_eq!(
+            db.backlinks(&plan).unwrap(),
+            vec!["Templates/daily.md", kept]
+        );
+        assert!(db.linked_notes(&plan).unwrap().is_empty());
+
+        let events = db.events_between("2026-12-07", "2026-12-07").unwrap();
+        assert_eq!(
+            events.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            vec![kept]
+        );
+        let tasks = db.tasks_between("2026-12-01", "2026-12-01").unwrap();
+        assert_eq!(
+            tasks.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+            vec![kept]
+        );
+        let overdue = db.overdue_tasks("2026-12-07").unwrap();
+        assert_eq!(
+            overdue.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+            vec![kept]
+        );
     }
 
     #[test]

@@ -721,6 +721,25 @@ mod tests {
         assert!(prefixed.contains("- sync.md (@local/sync.md)\n"));
     }
 
+    #[test]
+    fn briefing_and_outline_leave_out_templates() {
+        let (_dir, mut vault) = setup();
+        let body = "Uses [[templates/kickoff]] and [[sync]].\n";
+        put(&mut vault, "projects/cortexmd.md", body, "hybrid");
+        put(&mut vault, "sync.md", "Sync\n", "hybrid");
+        put(&mut vault, "templates/kickoff.md", "Kickoff\n", "hybrid");
+        let linking = "For [[projects/cortexmd]]\n";
+        put(&mut vault, "templates/project.md", linking, "hybrid");
+
+        let briefing = vault.briefing("cortexmd", 2500, "").unwrap();
+        assert!(
+            briefing.contains("## Linked Pages\n- sync.md (sync.md)\n\n"),
+            "{briefing}"
+        );
+        let outline = vault.outline(&note("projects/cortexmd.md")).unwrap();
+        assert!(outline.backlinks.is_empty(), "{:?}", outline.backlinks);
+    }
+
     fn dates(date: &str, end: &str, time: Option<&str>) -> EventDates {
         EventDates {
             date: date.to_owned(),

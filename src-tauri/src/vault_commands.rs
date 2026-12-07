@@ -53,9 +53,9 @@ pub enum VaultState {
     Failed(UnavailableInfo),
 }
 
-// What the picked folder would be; `notes` counts its Markdown files, `more` if there are
-// more than were counted, `network` if it is on a network drive. `Refused` carries the
-// error's `code` and `message`.
+// What the picked folder would be: `Ready` opens at once (a local vault), `Confirm` asks
+// first, `network` if it is on a network drive. `Refused` carries the error's `code` and
+// `message`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FolderChoice {
@@ -71,10 +71,35 @@ pub enum FolderChoice {
     },
     Confirm {
         name: String,
-        notes: usize,
-        more: bool,
         network: bool,
+        #[serde(flatten)]
+        folder: Picked,
     },
+}
+
+// What a folder to confirm holds; `notes` counts its Markdown files, `more` if there are
+// more than were counted.
+#[derive(Debug, Serialize)]
+#[serde(tag = "folder", rename_all = "camelCase")]
+pub enum Picked {
+    Vault,
+    Empty,
+    Notes { notes: usize, more: bool },
+}
+
+// Whether a checked folder opens at once: only a vault on a local drive does.
+fn choice(name: String, kind: FolderKind, network: bool) -> FolderChoice {
+    let folder = match kind {
+        FolderKind::Vault if !network => return FolderChoice::Ready { name },
+        FolderKind::Vault => Picked::Vault,
+        FolderKind::Empty => Picked::Empty,
+        FolderKind::Notes { count, more } => Picked::Notes { notes: count, more },
+    };
+    FolderChoice::Confirm {
+        name,
+        network,
+        folder,
+    }
 }
 
 // A vault folder opened on this device: `open` if it is the open one, `unavailable` why
@@ -262,15 +287,7 @@ pub async fn choose_vault_folder(
     let name = folder_name(&root);
     let network = on_network_drive(&root);
     *lock(&state.chosen) = Some(root);
-    Ok(Some(match kind {
-        FolderKind::Vault | FolderKind::Empty => FolderChoice::Ready { name },
-        FolderKind::Notes { count, more } => FolderChoice::Confirm {
-            name,
-            network,
-            notes: count,
-            more,
-        },
-    }))
+    Ok(Some(choice(name, kind, network)))
 }
 
 // Opens the folder `choose_vault_folder` kept.
@@ -327,7 +344,8 @@ fn wont_open(lead: &str, root: &Path, reason: &str) -> CommandError {
     CommandError::new(ErrorCode::NotFound, format!("{lead} “{name}”. {reason}"))
 }
 
-// The vault folders opened on this device, most recent first.
+// The vault folders opened on this device, most recent first. With none open, the one that
+// failed at launch is left out unchecked, as it has its own Try again.
 #[tauri::command]
 pub async fn list_vaults(
     app: AppHandle,
@@ -335,10 +353,15 @@ pub async fn list_vaults(
 ) -> CommandResult<Vec<KnownVault>> {
     let dir = data_dir(&app)?;
     let current = open_root(&state).await?;
+    let failed = match current {
+        Some(_) => None,
+        None => lock(&state.unavailable).clone().map(|failed| failed.root),
+    };
     blocking(move || {
         let roots = vault_place::known_vaults(&dir).map_err(CommandError::internal)?;
         Ok(roots
             .iter()
+            .filter(|root| failed.as_ref() != Some(*root))
             .map(|root| known_vault(root, current.as_deref()))
             .collect())
     })
@@ -579,6 +602,42 @@ mod tests {
                 }
             )
         ));
+    }
+
+    #[test]
+    fn only_a_local_vault_opens_without_asking() {
+        let shape = |kind, network| serde_json::to_value(choice("Notes".into(), kind, network));
+        assert_eq!(
+            shape(FolderKind::Vault, false).unwrap(),
+            serde_json::json!({ "status": "ready", "name": "Notes" }),
+        );
+        assert_eq!(
+            shape(FolderKind::Vault, true).unwrap(),
+            serde_json::json!({
+                "status": "confirm", "name": "Notes", "network": true, "folder": "vault",
+            }),
+        );
+        assert_eq!(
+            shape(FolderKind::Empty, false).unwrap(),
+            serde_json::json!({
+                "status": "confirm", "name": "Notes", "network": false, "folder": "empty",
+            }),
+        );
+        assert_eq!(
+            shape(FolderKind::Empty, true).unwrap()["network"],
+            serde_json::json!(true),
+        );
+        let notes = FolderKind::Notes {
+            count: 3,
+            more: true,
+        };
+        assert_eq!(
+            shape(notes, false).unwrap(),
+            serde_json::json!({
+                "status": "confirm", "name": "Notes", "network": false, "folder": "notes",
+                "notes": 3, "more": true,
+            }),
+        );
     }
 
     #[cfg(unix)]

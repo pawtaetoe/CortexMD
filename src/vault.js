@@ -176,9 +176,9 @@ export const vaultInfo = () => (launchInfo ??= invoke('vault_info'))
 
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
 // `{ status, ... }`: 'refused' with an error's `code` and `message` (show it through
-// `errorMessage`), 'current' or 'ready' with `name`, or
-// 'confirm' with `name`, `notes` (Markdown files found), `more` (there are more) and
-// `network` (it is on a network drive).
+// `errorMessage`), 'current' or 'ready' (a local vault) with `name`, or 'confirm' with
+// `name`, `network` (it is on a network drive) and `folder`: 'vault', 'empty' or 'notes',
+// the last with `notes` (Markdown files found) and `more` (there are more).
 export const chooseVaultFolder = () => invoke('choose_vault_folder')
 
 // Opens the folder `chooseVaultFolder` kept, in place of the open vault; resolves to the

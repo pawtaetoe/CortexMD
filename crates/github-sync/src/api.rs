@@ -13,6 +13,8 @@ pub enum Method {
     Get,
     Post,
     Patch,
+    Put,
+    Delete,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +39,8 @@ pub struct ApiResponse {
     pub ratelimit_reset: Option<i64>,
     // `x-oauth-scopes`; only classic tokens send it.
     pub oauth_scopes: Option<String>,
+    // `x-accepted-oauth-scopes`: the scopes the endpoint takes, any one enough.
+    pub accepted_scopes: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -47,6 +51,14 @@ impl ApiRequest {
     pub(crate) fn get(path: String) -> Self {
         Self {
             method: Method::Get,
+            path,
+            body: None,
+        }
+    }
+
+    pub(crate) fn bare(method: Method, path: String) -> Self {
+        Self {
+            method,
             path,
             body: None,
         }

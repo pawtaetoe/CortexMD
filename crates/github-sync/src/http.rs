@@ -42,6 +42,8 @@ impl GitHubApi for HttpApi {
             Method::Get => reqwest::Method::GET,
             Method::Post => reqwest::Method::POST,
             Method::Patch => reqwest::Method::PATCH,
+            Method::Put => reqwest::Method::PUT,
+            Method::Delete => reqwest::Method::DELETE,
         };
         let mut builder = self
             .client
@@ -68,6 +70,7 @@ fn answer(response: Response) -> Result<ApiResponse, NetworkError> {
     let ratelimit_remaining = header("x-ratelimit-remaining").and_then(|value| value.parse().ok());
     let ratelimit_reset = header("x-ratelimit-reset").and_then(|value| value.parse().ok());
     let oauth_scopes = header("x-oauth-scopes");
+    let accepted_scopes = header("x-accepted-oauth-scopes");
     let status = response.status().as_u16();
     let text = response.text().map_err(network)?;
     // An empty or non-JSON body is kept as text; callers treat it as not understood.
@@ -82,6 +85,7 @@ fn answer(response: Response) -> Result<ApiResponse, NetworkError> {
         ratelimit_remaining,
         ratelimit_reset,
         oauth_scopes,
+        accepted_scopes,
     })
 }
 

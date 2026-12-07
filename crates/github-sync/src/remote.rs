@@ -161,6 +161,8 @@ pub(crate) struct Remote<'a> {
     blocked_until: Cell<Option<i64>>,
     // `x-oauth-scopes` as last answered.
     scopes: RefCell<Option<String>>,
+    // The last answer sorted as `ApiError::Refused`, for the admin tier's plain errors.
+    refusal: RefCell<Option<ApiResponse>>,
 }
 
 impl<'a> Remote<'a> {
@@ -170,7 +172,12 @@ impl<'a> Remote<'a> {
             now,
             blocked_until: Cell::new(blocked_until),
             scopes: RefCell::new(None),
+            refusal: RefCell::new(None),
         }
+    }
+
+    pub fn refusal(&self) -> Option<ApiResponse> {
+        self.refusal.borrow().clone()
     }
 
     pub fn blocked_until(&self) -> Option<i64> {
@@ -294,7 +301,8 @@ impl<'a> Remote<'a> {
         decode(self.call(&ApiRequest::get(path))?)
     }
 
-    fn call(&self, request: &ApiRequest) -> Result<Value, ApiError> {
+    // Any request; the answer's body as is, `Null` when it had none.
+    pub fn call(&self, request: &ApiRequest) -> Result<Value, ApiError> {
         if let Some(until) = self.blocked_until.get().filter(|until| *until > self.now) {
             return Err(ApiError::RateLimited { until });
         }
@@ -320,7 +328,10 @@ impl<'a> Remote<'a> {
             500..=599 => Err(ApiError::Server {
                 status: response.status,
             }),
-            status => Err(ApiError::Refused { status, message }),
+            status => {
+                self.refusal.replace(Some(response));
+                Err(ApiError::Refused { status, message })
+            }
         }
     }
 

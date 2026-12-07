@@ -32,6 +32,7 @@ use crate::store::writer::{
     Change, CommitListener, Locked, VaultWriter, is_free, normalize_text, read_file,
 };
 
+mod across;
 mod agent;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};

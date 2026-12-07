@@ -1,0 +1,32 @@
+// The GitHub Work tier (docs/04 §3): a local mirror of issues and projects, readable and
+// editable offline, with an outbox of queued edits replayed in order when GitHub answers.
+
+mod api;
+mod clock;
+mod error;
+mod fixture;
+mod http;
+mod mirror;
+mod model;
+mod ops;
+mod outbox;
+mod reads;
+mod remote;
+mod schema;
+mod tables;
+mod writes;
+
+pub use api::{ApiRequest, ApiResponse, GitHubApi, Method, NetworkError};
+pub use error::{ApiError, Error, Result};
+pub use fixture::{Exchange, FixtureApi, Reply};
+pub use http::HttpApi;
+pub use mirror::Mirror;
+pub use model::{
+    Board, BoardColumn, BoardScope, Capabilities, Comment, IssueBrief, IssueDetail, IssueState,
+    IssueSummary, Project, ProjectStatus, RefreshReport, StateFilter,
+};
+pub use ops::{
+    FieldConflict, FieldEdit, FieldValue, IssueDraft, IssueEdit, IssueField, Keep, OpPayload,
+    OpStatus, Origin, OutboxFilter, OutboxOp, Queued, ReplayReport,
+};
+pub use vault_core::{IssueNumber, IssueRef, RepoName};

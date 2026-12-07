@@ -18,7 +18,7 @@ services:
       TS_HOSTNAME: cortex
       TS_STATE_DIR: /var/lib/tailscale
       # Kernel networking, so tailnet traffic reaches the server's listener.
-      TS_USERSPACE: "false"
+      TS_USERSPACE: 'false'
     volumes:
       - tailscale-state:/var/lib/tailscale
     devices:

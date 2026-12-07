@@ -10,10 +10,12 @@ WORKDIR /src
 # the desktop app's; the registry and target folders are cache mounts.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/vault-core/Cargo.toml crates/vault-core/
+COPY crates/cortex-mcp/Cargo.toml crates/cortex-mcp/
 COPY crates/cortex-server/Cargo.toml crates/cortex-server/
 COPY src-tauri/Cargo.toml src-tauri/
-RUN mkdir -p crates/vault-core/src/bin crates/cortex-server/src src-tauri/src \
-    && touch crates/vault-core/src/lib.rs src-tauri/src/lib.rs crates/cortex-server/src/lib.rs \
+RUN mkdir -p crates/vault-core/src/bin crates/cortex-mcp/src crates/cortex-server/src src-tauri/src \
+    && touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs src-tauri/src/lib.rs \
+        crates/cortex-server/src/lib.rs \
     && echo 'fn main() {}' > crates/vault-core/src/bin/cortex-extract.rs \
     && echo 'fn main() {}' > crates/cortex-server/src/main.rs
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -24,7 +26,7 @@ COPY crates crates
 # The stubs' build outputs are older than the real sources, so cargo rebuilds only these.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    touch crates/vault-core/src/lib.rs crates/cortex-server/src/lib.rs \
+    touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs crates/cortex-server/src/lib.rs \
         crates/cortex-server/src/main.rs crates/vault-core/src/bin/cortex-extract.rs \
     && cargo build --release --locked -p cortex-server --bin cortex-server \
     && cargo build --release --locked -p vault-core --bin cortex-extract \

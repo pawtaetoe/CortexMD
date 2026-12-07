@@ -363,6 +363,7 @@ describe('Sidebar with a Server side', () => {
     render({ serverActive: true, notes: { status: 'ready', items: BOTH }, ...props })
   const section = (side) => container.querySelector(`section[data-side="${side}"]`)
   const heading = (side) => container.querySelector(`#sidebar-side-${side}`)
+  beforeEach(() => localStorage.clear())
 
   it('shows Server above Local, each with its own pages', () => {
     both()
@@ -388,7 +389,12 @@ describe('Sidebar with a Server side', () => {
     act(() => server.click())
     expect(server.getAttribute('aria-expanded')).toBe('false')
     expect(reachable()).toEqual(['Cortex', 'Reading'])
-    act(() => server.click())
+    // The fold is kept on the device.
+    act(() => root.unmount())
+    root = createRoot(container)
+    both()
+    expect(heading('server').getAttribute('aria-expanded')).toBe('false')
+    act(() => heading('server').click())
     expect(reachable()).toEqual(['Plan', 'Cortex', 'Reading'])
   })
 

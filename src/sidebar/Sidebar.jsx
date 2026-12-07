@@ -353,7 +353,11 @@ function PageTree({
   onBin,
 }) {
   const [expanded, setExpanded] = useState(() => new Set())
-  const [sideOpen, setSideOpen] = useState(true)
+  const [sideOpen, setOpen] = useState(() => !side || sideShown(side))
+  const setSideOpen = (open) => {
+    setOpen(open)
+    keepSideShown(side, open)
+  }
   // The open page's parents, and its side, unfold so it is always visible; set during
   // render, not in an effect, so the tree never shows a frame with the page hidden.
   const [shownPath, setShownPath] = useState(null)
@@ -361,7 +365,7 @@ function PageTree({
     setShownPath(activePath)
     const hidden = activePath ? ancestorKeys(activePath).filter((key) => !expanded.has(key)) : []
     if (hidden.length) setExpanded(new Set([...expanded, ...hidden]))
-    if (side && activePath && sideOf(activePath) === side) setSideOpen(true)
+    if (side && activePath && sideOf(activePath) === side) setOpen(true)
   }
   // Stable, so a drag's unfold timer is not restarted by every render.
   const toggle = useCallback(
@@ -516,7 +520,7 @@ function PageTree({
             type="button"
             id={headingId}
             aria-expanded={sideOpen}
-            onClick={() => setSideOpen((open) => !open)}
+            onClick={() => setSideOpen(!sideOpen)}
             className={`${sectionHeading} flex items-center gap-1.5 rounded-md pt-1 focus-visible:outline-2 focus-visible:outline-indigo-400`}
           >
             <span
@@ -562,6 +566,25 @@ function PageTree({
       </div>
     </section>
   )
+}
+
+// Whether `side`'s section shows unfolded, kept on the device; unfolded unless folded here.
+const sideKey = (side) => `cortexmd.sideFolded.${side}`
+function sideShown(side) {
+  try {
+    return window.localStorage.getItem(sideKey(side)) !== '1'
+  } catch {
+    // Storage blocked: unfolded.
+    return true
+  }
+}
+function keepSideShown(side, shown) {
+  try {
+    if (shown) window.localStorage.removeItem(sideKey(side))
+    else window.localStorage.setItem(sideKey(side), '1')
+  } catch {
+    // Storage full or blocked: the fold holds until the app closes.
+  }
 }
 
 // Indent per level, in rem.

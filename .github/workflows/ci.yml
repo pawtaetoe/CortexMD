@@ -1,16 +1,23 @@
-# One workflow for every job (docs/05 §1). Every push to main also releases the desktop
-# apps; mobile release jobs join as their targets land.
+# One workflow for every job (docs/05 §1). It runs only on pushes to main, each checking
+# everything and then releasing, as Actions minutes are limited; dev is checked locally
+# before each push. Run by hand, it checks main, or with `android_release` releases only
+# the signed Android builds.
 name: CI
 
 on:
-  pull_request:
   push:
-    branches: [main, dev]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      android_release:
+        description: Only build and release the signed Android APK and AAB
+        type: boolean
+        default: false
 
-# A newer push replaces a check run, but never a release half made.
+# Never cancels a release half made.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +25,7 @@ env:
 jobs:
   checks:
     name: Checks
+    if: ${{ !inputs.android_release }}
     runs-on: ubuntu-latest
     # The whole workspace's debug build no longer fits the runner's free disk with debug info.
     env:
@@ -52,6 +60,7 @@ jobs:
   # Case-insensitive and Windows naming rules must hold on real filesystems (docs/05 §5).
   filesystems:
     name: Filesystems (${{ matrix.os }})
+    if: ${{ !inputs.android_release }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -66,6 +75,7 @@ jobs:
   # The server's Docker image builds (docs/05 §2); publishing it is a later job.
   server-image:
     name: Server image
+    if: ${{ !inputs.android_release }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +92,7 @@ jobs:
   # only a result over 3× its budget fails here; local runs hold the real budgets.
   bench:
     name: Benchmarks
+    if: ${{ !inputs.android_release }}
     runs-on: ubuntu-latest
     env:
       BENCH_BUDGET_FACTOR: 3
@@ -99,6 +110,7 @@ jobs:
   # Drives the built debug app on a throwaway vault through tauri-driver (docs/05 §5).
   e2e:
     name: Desktop E2E
+    if: ${{ !inputs.android_release }}
     # Pinned: Ubuntu 26.04 renames webkit2gtk-driver to webkitgtk-webdriver.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -118,49 +130,13 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: xvfb-run -a yarn e2e
 
-  # A debug APK for 64-bit ARM phones (docs/05 §1), kept as a download on the run; signed
-  # builds come with releases (release-android).
-  android:
-    name: Android build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-      # The runner's preinstalled Android SDK, with its newest NDK.
-      - name: Use the preinstalled Android NDK
-        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-      - run: yarn install --frozen-lockfile
-      # Builds the frontend first (tauri.android.conf.json: no sidecar on Android).
-      - run: yarn tauri android build --debug --apk --target aarch64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cortexmd-android-debug
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-      # The release build too, unsigned, so shrinking or packaging trouble shows before a
-      # release does.
-      - run: yarn tauri android build --aab --target aarch64
-      - name: Check the AAB was made
-        run: |
-          shopt -s globstar
-          ls -l src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
-
-  # A draft release for this push to main, filled by the builds below, then published.
+  # A draft release for this push to main, or for an Android-only run by hand, filled by
+  # the builds below, then published. Checks skipped in an Android-only run don't hold it.
   release-draft:
     name: Release (draft)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      !failure() && !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.android_release)
     needs: [checks, filesystems]
     runs-on: ubuntu-latest
     permissions:
@@ -172,16 +148,23 @@ jobs:
       - id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_ONLY: ${{ inputs.android_release }}
         run: |
           version=$(node -p "require('./package.json').version")
           tag="v${version}-build.${{ github.run_number }}"
+          android="The Android APK installs directly; the AAB is for Google Play."
+          if [ "$ANDROID_ONLY" = "true" ]; then
+            notes="Android build of ${GITHUB_SHA::7} on main. ${android} Desktop builds are in the latest release that has them."
+          else
+            notes="Build of ${GITHUB_SHA::7} on main. ${android} The desktop installers aren't signed yet, so Windows SmartScreen may warn before it runs; there are no automatic updates yet (docs/05 §1)."
+          fi
           gh release create "$tag" --draft --target "$GITHUB_SHA" \
-            --title "CortexMD ${version} (build ${{ github.run_number }})" \
-            --notes "Desktop build of ${GITHUB_SHA::7} on main. The installers aren't signed yet, so Windows SmartScreen may warn before it runs; there are no automatic updates yet (docs/05 §1)."
+            --title "CortexMD ${version} (build ${{ github.run_number }})" --notes "$notes"
           echo "id=$(gh release view "$tag" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
 
   release-desktop:
     name: Release (${{ matrix.name }})
+    if: ${{ !inputs.android_release }}
     needs: release-draft
     runs-on: ${{ matrix.os }}
     permissions:
@@ -296,6 +279,8 @@ jobs:
 
   release-publish:
     name: Release (publish)
+    # Desktop builds skipped in an Android-only run don't hold it.
+    if: ${{ !failure() && !cancelled() && needs.release-draft.result == 'success' }}
     needs: [release-draft, release-desktop, release-android]
     runs-on: ubuntu-latest
     permissions:

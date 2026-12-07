@@ -2,6 +2,7 @@
 // - Reads one file from stdin and writes its searchable text to stdout.
 // - Fails with no output when the file has no text or the parser gives up.
 // - Capped memory turns a decompression bomb into an abort here, not in the app.
+// - Crashes write no core dump.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -44,7 +45,26 @@ static ALLOCATOR: CappedAllocator = CappedAllocator {
     used: AtomicUsize::new(0),
 };
 
+// A crash on a hostile file must not save the file's bytes as a core dump.
+#[cfg(unix)]
+fn disable_core_dumps() {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: Plain syscalls on this process with a valid rlimit.
+    unsafe {
+        libc::setrlimit(libc::RLIMIT_CORE, &none);
+        #[cfg(target_os = "linux")]
+        libc::prctl(libc::PR_SET_DUMPABLE, 0);
+    }
+}
+
+#[cfg(not(unix))]
+fn disable_core_dumps() {}
+
 fn main() -> ExitCode {
+    disable_core_dumps();
     let mut bytes = Vec::new();
     let limit = MAX_ATTACHMENT_BYTES as u64;
     let read = io::stdin().take(limit + 1).read_to_end(&mut bytes);

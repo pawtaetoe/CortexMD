@@ -417,9 +417,10 @@ export function NoteEditor({
   if (reviews.length > 0 && badge !== reviews.length) setBadge(reviews.length)
   const badgeLeaving = reviews.length === 0 && badge > 0
 
+  // Back to the text with a caret at the passage's start, not the passage still selected.
   const closeReview = () => {
     setReviewShown(null)
-    editor.commands.focus()
+    editor.chain().focus().setTextSelection(editor.state.selection.from).run()
   }
 
   // Accept, dismiss or reply on comment `id` as one write from the saved note; a resolved

@@ -396,6 +396,7 @@ describe('NoteEditor, agent review', () => {
     // The editor focuses on the next frame.
     await act(() => new Promise(requestAnimationFrame))
     expect(body().contains(document.activeElement)).toBe(true)
+    expect(body().editor.state.selection.empty).toBe(true)
   })
 
   it('accepts a change from the saved note and moves on to the next card', async () => {
@@ -423,6 +424,8 @@ describe('NoteEditor, agent review', () => {
     expect(dismissReview).toHaveBeenCalledExactlyOnceWith('plan.md', 'r1', 'c2')
     expect(drawer()).toBeNull()
     expect(body().querySelector('mark')).toBeNull()
+    // No selection is left behind for the formatting toolbar.
+    expect(body().editor.state.selection.empty).toBe(true)
   })
 
   it('sends a reply against the note as saved', async () => {

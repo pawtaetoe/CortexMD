@@ -53,14 +53,50 @@ impl VaultService {
         &self,
         work: impl FnOnce(&mut Option<Vault>) -> T + Send + 'static,
     ) -> Result<T, VaultGone> {
-        let tasks = self.tasks.as_ref().ok_or(VaultGone)?;
-        let (reply, result) = oneshot::channel();
-        let task: Task = Box::new(move |vault| {
-            let _ = reply.send(work(vault));
-        });
-        tasks.send(task).await.map_err(|_| VaultGone)?;
-        result.await.map_err(|_| VaultGone)
+        enqueue(self.tasks.as_ref().ok_or(VaultGone)?, work).await
     }
+
+    // A handle queueing to the same thread, for callers outside the app's state (the agent
+    // endpoint). It doesn't keep the thread alive, so closing the app still stops it.
+    pub fn queue(&self) -> VaultQueue {
+        VaultQueue {
+            tasks: self.tasks.as_ref().map(mpsc::Sender::downgrade),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct VaultQueue {
+    tasks: Option<mpsc::WeakSender<Task>>,
+}
+
+impl VaultQueue {
+    // As `VaultService::run`: on whichever vault is open when the work's turn comes.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Vault) -> T + Send + 'static,
+    ) -> Result<T, VaultGone> {
+        let tasks = self
+            .tasks
+            .as_ref()
+            .and_then(mpsc::WeakSender::upgrade)
+            .ok_or(VaultGone)?;
+        enqueue(&tasks, |open| open.as_mut().map(work))
+            .await?
+            .ok_or(VaultGone)
+    }
+}
+
+async fn enqueue<T: Send + 'static>(
+    tasks: &mpsc::Sender<Task>,
+    work: impl FnOnce(&mut Option<Vault>) -> T + Send + 'static,
+) -> Result<T, VaultGone> {
+    let (reply, result) = oneshot::channel();
+    let task: Task = Box::new(move |vault| {
+        let _ = reply.send(work(vault));
+    });
+    tasks.send(task).await.map_err(|_| VaultGone)?;
+    result.await.map_err(|_| VaultGone)
 }
 
 impl Drop for VaultService {
@@ -95,5 +131,24 @@ mod tests {
             let root = service.run(|vault| vault.root().to_path_buf()).await;
             assert_eq!(root.unwrap(), std::fs::canonicalize(dir.path()).unwrap());
         });
+    }
+
+    #[test]
+    fn a_queue_follows_the_open_vault_and_stops_with_the_service() {
+        let service = VaultService::start(None).unwrap();
+        let queue = service.queue();
+        let root = |queue: VaultQueue| {
+            tauri::async_runtime::block_on(queue.run(|vault| vault.root().to_path_buf()))
+        };
+        assert!(root(queue.clone()).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path(), cache.path()).unwrap();
+        tauri::async_runtime::block_on(service.with_slot(move |open| open.replace(vault))).unwrap();
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(root(queue.clone()).unwrap(), canonical);
+        // Dropping the service joins its thread: the queue holds it open no longer.
+        drop(service);
+        assert!(root(queue).is_err());
     }
 }

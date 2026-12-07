@@ -136,6 +136,14 @@ pub(crate) mod tests {
             *self.kept.lock().unwrap() = Some(token.to_owned());
             Ok(())
         }
+
+        fn clear(&self) -> Result<(), String> {
+            if !self.available {
+                return Err("no Secret Service".to_owned());
+            }
+            *self.kept.lock().unwrap() = None;
+            Ok(())
+        }
     }
 
     #[test]

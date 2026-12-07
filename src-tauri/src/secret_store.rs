@@ -16,6 +16,8 @@ pub trait SecretStore: Send + Sync {
     // None when no secret was kept yet.
     fn load(&self) -> Result<Option<String>, String>;
     fn save(&self, secret: &str) -> Result<(), String>;
+    // Forgets the secret; nothing kept is no error.
+    fn clear(&self) -> Result<(), String>;
 }
 
 // Windows Credential Manager or the Linux Secret Service, one entry per secret. Calls may
@@ -32,6 +34,10 @@ impl Keyring {
     // The Server side's device token (docs/02 §1, Device Tokens).
     pub const DEVICE: Keyring = Keyring {
         user: "server-device-token",
+    };
+    // The GitHub work token (docs/04 §2).
+    pub const GITHUB: Keyring = Keyring {
+        user: "github-work-token",
     };
 
     fn entry(&self) -> keyring::Result<keyring::Entry> {
@@ -54,6 +60,13 @@ impl SecretStore for Keyring {
             .and_then(|entry| entry.set_password(secret))
             .map_err(|error| error.to_string())
     }
+
+    fn clear(&self) -> Result<(), String> {
+        match self.entry().and_then(|entry| entry.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
 
 // A secret in a file in the app's private data folder, which Android sandboxes per app.
@@ -73,6 +86,14 @@ impl SecretFile {
             name: "server-device-token",
         }
     }
+
+    // The GitHub work token, as `Keyring::GITHUB` keeps it on desktop.
+    pub fn github(data_dir: PathBuf) -> Self {
+        Self {
+            dir: data_dir,
+            name: "github-work-token",
+        }
+    }
 }
 
 #[cfg(any(mobile, test))]
@@ -90,6 +111,14 @@ impl SecretStore for SecretFile {
     fn save(&self, secret: &str) -> Result<(), String> {
         write_data(&self.dir, self.name, secret).map_err(|error| error.to_string())
     }
+
+    fn clear(&self) -> Result<(), String> {
+        match std::fs::remove_file(self.dir.join(self.name)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +134,16 @@ mod tests {
         store.save("cxd_second").unwrap();
         let next_launch = SecretFile::device(dir.path().to_path_buf());
         assert_eq!(next_launch.load().unwrap().as_deref(), Some("cxd_second"));
+    }
+
+    #[test]
+    fn a_cleared_secret_file_holds_no_token_and_clearing_twice_is_fine() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretFile::github(dir.path().to_path_buf());
+        store.save("ghp_work").unwrap();
+        store.clear().unwrap();
+        assert_eq!(store.load().unwrap(), None);
+        store.clear().unwrap();
     }
 
     #[test]

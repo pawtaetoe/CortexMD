@@ -19,8 +19,11 @@ use crate::hash::RevHash;
 use crate::journal::{Move, Step, is_listed};
 use crate::path::{VaultPath, fold};
 use crate::policy::{AgentOp, authorize_change};
+use crate::portable::SlugRename;
 use crate::schema::check_frontmatter;
-use crate::state_db::{Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, StateDb};
+use crate::state_db::{
+    Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, OpRecord, StateDb,
+};
 
 use crate::folder::CORTEX_DIR;
 use crate::format::{is_newer, record_format};
@@ -212,9 +215,18 @@ impl Locked<'_> {
 
     // Renames entries other apps named (docs/03 §2, Startup renames) as one journaled op,
     // never replacing. Every note they carry is recorded as moved by `actor`, as `move_note`
-    // records it.
-    pub(crate) fn rename(&mut self, renames: &[Move], actor: &Actor) -> Result<()> {
-        self.0.rename(renames, actor)
+    // records it; `link`, the rename as slugs, is pending in state from its commit point.
+    pub(crate) fn rename(
+        &mut self,
+        renames: &[Move],
+        link: Option<&SlugRename>,
+        actor: &Actor,
+    ) -> Result<()> {
+        self.0.rename(renames, link, actor)
+    }
+
+    pub(crate) fn state(&mut self) -> &mut StateDb {
+        &mut self.0.state
     }
 }
 
@@ -241,6 +253,8 @@ struct Staged {
     archived: Vec<Archived>,
     heads: Vec<Head>,
     created_blobs: Vec<PathBuf>,
+    // A startup rename whose links are pending once this op commits.
+    link: Option<SlugRename>,
 }
 
 // A journaled op whose steps are not yet applied.
@@ -281,8 +295,8 @@ impl Store {
     }
 
     // See `Locked::rename`.
-    fn rename(&mut self, renames: &[Move], actor: &Actor) -> Result<()> {
-        let Some(prepared) = self.prepare_rename(renames, actor)? else {
+    fn rename(&mut self, renames: &[Move], link: Option<&SlugRename>, actor: &Actor) -> Result<()> {
+        let Some(prepared) = self.prepare_rename(renames, link, actor)? else {
             return Ok(());
         };
         self.apply(&prepared).or_else(|error| {
@@ -320,7 +334,12 @@ impl Store {
 
     // Checked before the commit point, as a journaled rename that fails would fail again at
     // every open; what slips past (a flag the mode bits don't show, a racing app) is undone.
-    fn prepare_rename(&mut self, renames: &[Move], actor: &Actor) -> Result<Option<Prepared>> {
+    fn prepare_rename(
+        &mut self,
+        renames: &[Move],
+        link: Option<&SlugRename>,
+        actor: &Actor,
+    ) -> Result<Option<Prepared>> {
         let mut moved = Vec::new();
         for rename in renames {
             let source = rename.source(&self.root);
@@ -340,6 +359,7 @@ impl Store {
         let mut staged = Staged::default();
         let staging = self.stage_moves(&moved, &mut staged);
         staged.steps.extend(renames.iter().flat_map(rename_steps));
+        staged.link = link.cloned();
         self.journal(staged, staging, &BinChange::None, actor)
     }
 
@@ -516,10 +536,14 @@ impl Store {
             return Ok(None);
         }
         let steps = serde_json::to_string(&staged.steps).map_err(io::Error::other)?;
-        let op_id =
-            self.state
-                .begin_op(&steps, &staged.archived, &staged.heads, bin, now(), actor)?;
-        Ok(Some(op_id))
+        let op = OpRecord {
+            archived: &staged.archived,
+            heads: &staged.heads,
+            bin,
+            link: staged.link.as_ref(),
+            replaced_at: now(),
+        };
+        Ok(Some(self.state.begin_op(&steps, &op, actor)?))
     }
 
     fn apply(&mut self, prepared: &Prepared) -> Result<()> {
@@ -1607,6 +1631,14 @@ mod tests {
         pairs.iter().map(|(from, to)| Move::new(from, to)).collect()
     }
 
+    fn slug_rename(from: &str, to: &str) -> SlugRename {
+        SlugRename {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            exact: false,
+        }
+    }
+
     // Crash after a rename's journal commit: reopening finishes it, already recorded as moves.
     #[test]
     fn crash_after_a_rename_commit_point_is_replayed() {
@@ -1619,13 +1651,18 @@ mod tests {
         let child = child.unwrap();
         fs::write(root.join("old/notes.txt"), "Not a page\n").unwrap();
         let moves = renames(&[("old.md", "new.md"), ("old", "new")]);
-        let prepared = writer.store.prepare_rename(&moves, &human()).unwrap();
-        assert!(prepared.is_some());
+        let link = slug_rename("old", "new");
+        let prepared = writer.store.prepare_rename(&moves, Some(&link), &human());
+        assert!(prepared.unwrap().is_some());
         assert!(root.join("old.md").exists());
         drop(writer);
 
         let writer = VaultWriter::open(root).unwrap();
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        // Its links are still to be pointed, the op having finished.
+        let pending = writer.store.state.link_renames().unwrap();
+        let slugs: Vec<_> = pending.iter().map(|link| link.slug.to.as_str()).collect();
+        assert_eq!(slugs, ["new"]);
         assert_eq!(writer.read(&note("new/child.md")).unwrap().0, b"Child\n");
         assert!(root.join("new/notes.txt").exists());
         assert!(!root.join("old").exists() && !root.join("old.md").exists());
@@ -1660,7 +1697,7 @@ mod tests {
             moved("\u{fffd}.md", "\u{fffd}-2.md", page),
             moved("\u{fffd}", "\u{fffd}-2", folder),
         ];
-        let prepared = writer.store.prepare_rename(&moves, &human()).unwrap();
+        let prepared = writer.store.prepare_rename(&moves, None, &human()).unwrap();
         assert!(prepared.is_some());
         drop(writer);
 
@@ -1702,7 +1739,7 @@ mod tests {
         assert!(
             writer
                 .store
-                .prepare_rename(&moves, &human())
+                .prepare_rename(&moves, None, &human())
                 .unwrap()
                 .is_some()
         );
@@ -1733,10 +1770,11 @@ mod tests {
         let child = writer.write(&note("old/child.md"), b"Child\n", None, &human());
         let child = child.unwrap();
         let moves = renames(&[("old.md", "new.md"), ("old", "new")]);
+        let link = slug_rename("old", "new");
         assert!(
             writer
                 .store
-                .prepare_rename(&moves, &human())
+                .prepare_rename(&moves, Some(&link), &human())
                 .unwrap()
                 .is_some()
         );
@@ -1746,6 +1784,8 @@ mod tests {
 
         let writer = VaultWriter::open(root).unwrap();
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        // No page moved, so no link is to be pointed.
+        assert!(writer.store.state.link_renames().unwrap().is_empty());
         assert_eq!(writer.read(&note("old.md")).unwrap().0, b"Old\n");
         assert_eq!(writer.read(&note("old/child.md")).unwrap().0, b"Child\n");
         assert!(!root.join("new.md").exists());
@@ -1763,7 +1803,7 @@ mod tests {
         fs::write(root.join("cafe\u{301}.md"), "Text\n").unwrap();
         fs::write(root.join("renaming-cafe\u{301}.md"), "Theirs\n").unwrap();
         let moves = renames(&[("cafe\u{301}.md", "caf\u{e9}.md")]);
-        let result = writer.locked(|locked| locked.rename(&moves, &human()));
+        let result = writer.locked(|locked| locked.rename(&moves, None, &human()));
         let stopover = "renaming-caf\u{e9}.md";
         assert!(matches!(result, Err(VaultError::AlreadyExists(path)) if path == stopover));
         assert!(root.join("cafe\u{301}.md").exists());
@@ -1791,7 +1831,7 @@ mod tests {
         fs::write(root.join("old.md"), "Old\n").unwrap();
         fs::write(root.join("new.md"), "Taken\n").unwrap();
         let moves = renames(&[("old.md", "new.md")]);
-        let result = writer.locked(|locked| locked.rename(&moves, &human()));
+        let result = writer.locked(|locked| locked.rename(&moves, None, &human()));
         assert!(matches!(result, Err(VaultError::AlreadyExists(path)) if path == "new.md"));
         assert_eq!(fs::read(root.join("new.md")).unwrap(), b"Taken\n");
         assert!(root.join("old.md").exists());
@@ -1805,7 +1845,7 @@ mod tests {
         fs::write(root.join("cafe\u{301}.md"), "Text\n").unwrap();
         let moves = renames(&[("cafe\u{301}.md", "caf\u{e9}.md")]);
         writer
-            .locked(|locked| locked.rename(&moves, &human()))
+            .locked(|locked| locked.rename(&moves, None, &human()))
             .unwrap();
         let names: Vec<_> = fs::read_dir(root)
             .unwrap()

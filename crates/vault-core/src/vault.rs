@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,9 +24,9 @@ use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::policy::AgentOp;
-use crate::portable::{self, Renames, SlugRename};
+use crate::portable::{self, Pass, Renames, SlugRename};
 use crate::schema::check_frontmatter;
-use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry};
+use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
 use crate::text_extractor::TextExtractor;
 use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_file};
 
@@ -167,14 +167,13 @@ impl Vault {
 
     // Gives pages and folders whose names break the portable rules (made by other apps)
     // portable ones, sub-pages moving along, and points links at the new names
-    // (docs/03 §2). Run once after opening, and only if the opening scan saw such a page;
-    // a read-only vault is left as it is. Returns what was left undone, and why: a page
-    // that kept its name or a note whose links weren't updated. `take_renamed` gives what
-    // was renamed, and the pages too deep to rename.
+    // (docs/03 §2). Run once after opening: it renames only if the opening scan saw such a
+    // page, and then points the links still pending from this or an earlier open; a
+    // read-only vault is left as it is. Returns what was left undone, and why: a page that
+    // kept its name or a note whose links weren't updated. `take_renamed` gives what was
+    // renamed, and the pages too deep to rename.
     pub fn rename_non_portable(&mut self, actor: &Actor) -> Result<Vec<(String, VaultError)>> {
-        if self.is_read_only() || !std::mem::take(&mut self.non_portable) {
-            return Ok(Vec::new());
-        }
+        let scan = std::mem::take(&mut self.non_portable);
         let Self {
             root,
             writer,
@@ -183,24 +182,28 @@ impl Vault {
             renamed,
             ..
         } = self;
+        let Some(writer) = writer.as_mut() else {
+            return Ok(Vec::new());
+        };
         let root: &Path = root;
-        let writer = writer.as_mut().ok_or(VaultError::ReadOnly)?;
         // One lock for the whole pass, so no other process writes between renames and links.
         writer.locked(|locked| {
-            let rename = &mut |moves: &[Move]| locked.rename(moves, actor);
-            let mut pass = portable::rename_non_portable(root, rename);
-            renamed.too_long.extend(pass.too_long);
-            if pass.renamed.is_empty() {
-                return Ok(pass.skipped);
+            let mut pass = Pass::default();
+            if scan {
+                let rename = &mut |moves: &[Move], link: Option<&SlugRename>| {
+                    locked.rename(moves, link, actor)
+                };
+                pass = portable::rename_non_portable(root, rename);
             }
+            renamed.too_long.extend(pass.too_long);
             // Recorded first, so a failure below still shows the renames, links not updated.
             let renamed = &mut renamed.renamed;
             let first = renamed.len();
             renamed.extend(pass.renamed);
-            let (at, slugs): (Vec<usize>, Vec<SlugRename>) = (first..)
-                .zip(pass.slugs)
-                .filter_map(|(at, slug)| Some((at, slug?)))
-                .unzip();
+            let pending = locked.state().link_renames()?;
+            if pending.is_empty() && renamed.len() == first {
+                return Ok(pass.skipped);
+            }
             let mut links = LinkPass {
                 root,
                 index: IndexParts {
@@ -210,9 +213,15 @@ impl Vault {
                 locked,
                 actor,
             };
-            let updated = links.point_links(&slugs, &mut pass.skipped)?;
-            for (at, updated) in at.into_iter().zip(updated) {
-                renamed[at].links_updated = updated;
+            // Only this open's renames changed the tree since the opening scan.
+            if renamed.len() > first {
+                links.index.rescan()?;
+            }
+            let held = links.point_links(&pending, &mut pass.skipped)?;
+            for (renamed, slug) in renamed[first..].iter_mut().zip(&pass.slugs) {
+                if let Some(slug) = slug {
+                    renamed.links_updated = !held.contains(slug);
+                }
             }
             Ok(pass.skipped)
         })
@@ -1401,67 +1410,141 @@ struct LinkPass<'a, 'b> {
 }
 
 impl LinkPass<'_, '_> {
-    // Each linking note in its own commit, so one that can't be written holds back no
-    // other. Returns, per rename, whether every note linking to it was updated; the rest go
-    // in `skipped`.
+    // Points links at `renames`, those pending in state from this open or an earlier one cut
+    // short, over a fresh index: each linking note in its own commit, so one that can't be
+    // written holds back no other and is tried again at the next open. Returns the renames
+    // some note still links to by the old name; why goes in `skipped`.
     fn point_links(
         &mut self,
-        slugs: &[SlugRename],
+        renames: &[LinkRename],
         skipped: &mut Vec<(String, VaultError)>,
-    ) -> Result<Vec<bool>> {
-        self.index.rescan()?;
-        // Each rename in turn, so a link into a renamed page's renamed sub-page gets both.
-        let rename = |slug: &str| {
-            slugs.iter().fold(None, |renamed: Option<String>, moved| {
-                let slug = renamed.as_deref().unwrap_or(slug);
-                let found = match moved.exact {
-                    true => renamed_exactly(slug, &moved.from, &moved.to),
-                    false => renamed_slug(slug, &moved.from, &moved.to),
-                };
-                found.or(renamed)
-            })
-        };
-        // Each linking note, with the renames it may link to.
-        let mut referrers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, moved) in slugs.iter().enumerate() {
-            for path in self.index.indexer.backlinks_under(&moved.from)? {
-                referrers.entry(path).or_default().push(index);
-            }
-        }
-        let mut updated = vec![true; slugs.len()];
-        for (path, renames) in referrers {
-            if let Err(error) = self.point_links_in(&path, rename) {
-                for index in renames {
-                    updated[index] = false;
+    ) -> Result<HashSet<SlugRename>> {
+        self.list_referrers(renames)?;
+        let mut held = HashSet::new();
+        let referrers = self.locked.state().link_referrers()?;
+        for rows in referrers.chunk_by(|a, b| a.path == b.path) {
+            let path = &rows[0].path;
+            let (ids, error) = match self.point_links_in(path, renames, rows) {
+                Ok(None) => continue,
+                Ok(Some((current, left))) => {
+                    let path = path.clone();
+                    (left, VaultError::StaleRev { path, current })
                 }
-                skipped.push((path, error));
-            }
+                Err(error) => (rows.iter().map(|row| row.rename).collect(), error),
+            };
+            let slugs = renames.iter().filter(|link| ids.contains(&link.id));
+            held.extend(slugs.map(|link| link.slug.clone()));
+            skipped.push((path.clone(), error));
         }
-        Ok(updated)
+        Ok(held)
     }
 
+    // Lists the notes linking to renames not yet listed, at their indexed versions, in one
+    // transaction, so a crash leaves each rename listed whole or not at all.
+    fn list_referrers(&mut self, renames: &[LinkRename]) -> Result<()> {
+        let unlisted: Vec<&LinkRename> = renames.iter().filter(|link| !link.listed).collect();
+        if unlisted.is_empty() {
+            return Ok(());
+        }
+        let revs = self.index.indexer.note_revs()?;
+        let mut listed = Vec::new();
+        for link in unlisted {
+            let referrers = self.index.indexer.backlinks_under(&link.slug.from)?;
+            let referrers = referrers
+                .into_iter()
+                .filter_map(|path| Some((path.clone(), revs.get(&path)?.clone())))
+                .collect();
+            listed.push((link.id, referrers));
+        }
+        self.locked.state().list_referrers(&listed)
+    }
+
+    // Points one note's links; done with it once they are, or it is gone or changed since it
+    // was listed. A note changed since keeps those links as they are, as the user may have
+    // changed them: only renames it was listed for at its current version apply. Returns its
+    // version and the renames listed at an older one it still links to by the old name.
     fn point_links_in(
         &mut self,
         path: &str,
-        rename: impl Fn(&str) -> Option<String>,
-    ) -> Result<()> {
-        let path = VaultPath::parse(path)?;
-        let (text, rev) = read_text(self.root, &path)?;
-        let Some(text) = rewrite_body(&text, rename) else {
-            return Ok(());
+        renames: &[LinkRename],
+        rows: &[LinkReferrer],
+    ) -> Result<Option<(RevHash, Vec<i64>)>> {
+        let read = VaultPath::parse(path).and_then(|note| Ok((read_text(self.root, &note)?, note)));
+        let ((text, rev), note) = match read {
+            Ok(read) => read,
+            Err(VaultError::NotFound(_) | VaultError::PathInvalid { .. }) => {
+                self.locked.state().drop_referrer(path)?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
         };
-        // A write failing after its journal entry fails again at every open, keeping the
-        // vault shut; this pass was not asked for, so a note that looks unwritable is left.
-        check_writable(&path.to_fs_path(self.root))?;
-        let change = Change::Write {
-            path: path.clone(),
-            bytes: text.into_bytes(),
-            expected: Some(rev),
-            op: Some(AgentOp::MoveReferrer),
+        let listed_at = |link: &LinkRename| rows.iter().find(|row| row.rename == link.id);
+        let stale: Vec<&LinkRename> = renames
+            .iter()
+            .filter(|link| listed_at(link).is_some_and(|row| row.hash != rev))
+            .collect();
+        // Renames it was listed for at this version, in pass order, and those of sub-pages
+        // under one of them, listed under the page's new name, so its links get both.
+        let mut applied: Vec<&SlugRename> = Vec::new();
+        for link in renames {
+            let follows = || {
+                let under = |prev: &&SlugRename| {
+                    renamed_slug(&link.slug.from, &prev.to, &prev.to).is_some()
+                };
+                applied.iter().any(under)
+            };
+            let applies = match listed_at(link) {
+                Some(row) => row.hash == rev,
+                None => follows(),
+            };
+            if applies {
+                applied.push(&link.slug);
+            }
+        }
+        let (text, rev, wrote) = match rewrite_body(&text, |slug| renamed_by(&applied, slug)) {
+            Some(text) => {
+                // A write failing after its journal entry fails again at every open, keeping
+                // the vault shut; this pass was not asked for, so a note that looks
+                // unwritable is left.
+                check_writable(&note.to_fs_path(self.root))?;
+                let change = Change::Write {
+                    path: note.clone(),
+                    bytes: text.clone().into_bytes(),
+                    expected: Some(rev),
+                    op: Some(AgentOp::MoveReferrer),
+                };
+                self.locked.commit(vec![change], self.actor)?;
+                let rev = RevHash::of(text.as_bytes());
+                (text, rev, true)
+            }
+            None => (text, rev, false),
         };
-        self.locked.commit(vec![change], self.actor)?;
-        self.index.refresh(vec![path])
+        // A crash before this leaves the note listed: its links, already pointed, end it.
+        self.locked.state().drop_referrer(path)?;
+        if wrote {
+            self.index.refresh(vec![note])?;
+        }
+        // Said only while old names are left, not after this pass's own write.
+        let left: Vec<i64> = stale
+            .iter()
+            .filter(|link| rewrite_body(&text, |slug| renamed_by(&[&link.slug], slug)).is_some())
+            .map(|link| link.id)
+            .collect();
+        Ok((!left.is_empty()).then_some((rev, left)))
     }
+}
+
+// A link's slug after `renames`, each in turn, so a link into a renamed page's renamed
+// sub-page gets both; `None` if none applies.
+fn renamed_by(renames: &[&SlugRename], slug: &str) -> Option<String> {
+    renames.iter().fold(None, |renamed: Option<String>, moved| {
+        let slug = renamed.as_deref().unwrap_or(slug);
+        let found = match moved.exact {
+            true => renamed_exactly(slug, &moved.from, &moved.to),
+            false => renamed_slug(slug, &moved.from, &moved.to),
+        };
+        found.or(renamed)
+    })
 }
 
 fn read_text(root: &Path, path: &VaultPath) -> Result<(String, RevHash)> {
@@ -2413,8 +2496,194 @@ mod tests {
         );
         drop(vault);
         let reopened = Vault::open_with(root, TextExtractor::InProcess, &index_cache(root));
+        // Tried again at every open, skipped while it still looks unwritable.
+        let mut vault = reopened.unwrap();
+        let skipped = vault.rename_non_portable(&human()).unwrap();
+        let paths: Vec<_> = skipped.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths, ["ro/ref.md"]);
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a:b]]\n");
+        assert_eq!(vault.take_renamed(), Renames::default());
+        drop(vault);
+
+        // Writable again, its links follow at the next open, once.
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(reopened.is_ok());
+        let mut vault = open(root);
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a-b]]\n");
+        assert_eq!(text(&vault, "top.md"), "[[a-b]]\n");
+        assert_eq!(vault.take_renamed(), Renames::default());
+        let backlinks = vault.backlinks(&note("a-b.md")).unwrap();
+        assert_eq!(backlinks, ["ro/ref.md", "top.md"]);
+        drop(vault);
+        outside(root, "ro/ref.md", "[[a:b]] typed again\n");
+        let mut vault = open(root);
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a:b]] typed again\n");
+    }
+
+    // Opens the vault at `root` and renames its pages, as a launch does.
+    #[cfg(unix)]
+    fn launch(root: &Path) -> (Vault, Vec<(String, VaultError)>) {
+        let mut vault = open(root);
+        let skipped = vault.rename_non_portable(&human()).unwrap();
+        (vault, skipped)
+    }
+
+    // Leaves `ro/ref.md`'s link to `a:b` pending, as a launch that found it unwritable does;
+    // false if the folder can be written anyway (as root).
+    #[cfg(unix)]
+    fn held_back_link(root: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+
+        outside(root, "a:b.md", "Page\n");
+        outside(root, "ro/ref.md", "[[a:b]]\n");
+        let locked = root.join("ro");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = fs::write(locked.join("probe"), "").is_ok();
+        if !writable {
+            launch(root);
+        }
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        !writable
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_back_link_the_user_changed_since_is_left_as_they_wrote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        if !held_back_link(root) {
+            return;
+        }
+        outside(root, "ro/ref.md", "[[a:b]] is still the one I mean\n");
+
+        let (vault, skipped) = launch(root);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "ro/ref.md");
+        assert!(matches!(&skipped[0].1, VaultError::StaleRev { .. }));
+        assert_eq!(
+            text(&vault, "ro/ref.md"),
+            "[[a:b]] is still the one I mean\n"
+        );
+        // Said once: nothing is pending after that.
+        drop(vault);
+        assert!(launch(root).1.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_back_link_the_user_changed_since_is_named_even_as_a_newer_rename_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        if !held_back_link(root) {
+            return;
+        }
+        outside(root, "ro/ref.md", "[[a:b]] and [[c:d]]\n");
+        outside(root, "c:d.md", "Page\n");
+
+        let (mut vault, skipped) = launch(root);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "ro/ref.md");
+        assert!(matches!(&skipped[0].1, VaultError::StaleRev { .. }));
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a:b]] and [[c-d]]\n");
+        assert_eq!(
+            vault.take_renamed().renamed,
+            vec![renamed("c:d.md", "c-d.md")],
+        );
+        drop(vault);
+        assert!(launch(root).1.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_typed_after_a_held_back_rename_is_left_as_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        if !held_back_link(root) {
+            return;
+        }
+        // Typed after the held-back rename, so not listed for it.
+        outside(root, "top.md", "[[a:b]] and [[c:d]]\n");
+        outside(root, "c:d.md", "Page\n");
+
+        let (vault, skipped) = launch(root);
+        assert!(skipped.is_empty());
+        assert_eq!(text(&vault, "top.md"), "[[a:b]] and [[c-d]]\n");
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a-b]]\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_back_link_the_user_pointed_already_is_done_quietly() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        if !held_back_link(root) {
+            return;
+        }
+        // As the user would, or this pass's own write before a crash.
+        outside(root, "ro/ref.md", "[[a-b]]\n");
+
+        let (vault, skipped) = launch(root);
+        assert!(skipped.is_empty());
+        assert_eq!(text(&vault, "ro/ref.md"), "[[a-b]]\n");
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn links_left_at_old_names_by_a_crash_after_the_renames_are_caught_up_at_the_next_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(
+            root,
+            "index.md",
+            "[[Plan: Q3]] and [[Plan: Q3/Tasks?#Part]]\n",
+        );
+        outside(root, "Plan: Q3.md", "# Plan\n");
+        outside(root, "Plan: Q3/Tasks?.md", "Tasks\n");
+        let mut vault = open(root);
+        // The renames commit, then the app stops before pointing any link.
+        let base = vault.root().to_path_buf();
+        let writer = vault.writer.as_mut().unwrap();
+        writer
+            .locked(|locked| {
+                let rename = &mut |moves: &[Move], link: Option<&SlugRename>| {
+                    locked.rename(moves, link, &human())
+                };
+                assert!(
+                    portable::rename_non_portable(&base, rename)
+                        .skipped
+                        .is_empty()
+                );
+                Ok(())
+            })
+            .unwrap();
+        drop(vault);
+        assert_eq!(
+            files(root),
+            ["Plan- Q3.md", "Plan- Q3/Tasks-.md", "index.md"]
+        );
+
+        let (mut vault, skipped) = launch(root);
+        assert!(skipped.is_empty());
+        assert_eq!(
+            text(&vault, "index.md"),
+            "[[Plan- Q3]] and [[Plan- Q3/Tasks-#Part]]\n"
+        );
+        // Those renames were the cut-short open's, so this one lists none.
+        assert_eq!(vault.take_renamed(), Renames::default());
+        // The rewrite is the human's, as at any startup rename.
+        let history = vault.history(&note("index.md")).unwrap();
+        assert_eq!(history[0].actor, ActorKind::Human);
+        drop(vault);
+
+        // Caught up once: the next open changes nothing.
+        let before = snapshot(root);
+        assert!(launch(root).1.is_empty());
+        let unchanged = |(path, _): &(PathBuf, Vec<u8>)| !path.starts_with(root.join(CORTEX_DIR));
+        let after: Vec<_> = snapshot(root).into_iter().filter(unchanged).collect();
+        let before: Vec<_> = before.into_iter().filter(unchanged).collect();
+        assert_eq!(after, before);
     }
 
     #[cfg(unix)]

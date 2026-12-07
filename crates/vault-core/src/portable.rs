@@ -38,7 +38,7 @@ pub struct Renames {
 
 // A rename as slugs. `exact` when the old name differs from a kept sibling's only in case:
 // a link spelled any other way means the kept page.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SlugRename {
     pub from: String,
     pub to: String,
@@ -66,8 +66,8 @@ struct Pair {
     folder: Option<OsString>,
 }
 
-// Moves a page and its sub-page folder in one go.
-pub(crate) type Rename<'a> = dyn FnMut(&[Move]) -> Result<()> + 'a;
+// Moves a page and its sub-page folder in one go, with the rename as slugs for its links.
+pub(crate) type Rename<'a> = dyn FnMut(&[Move], Option<&SlugRename>) -> Result<()> + 'a;
 
 // Renames every page and folder under `root` whose name isn't portable, or that takes an
 // earlier one's name in another case, through `rename`. Folders go top-down, so a sub-page
@@ -199,11 +199,16 @@ fn rename_in(
             skip(pass, shown, "every portable name for it is taken");
             continue;
         };
-        if let Err(error) = rename(&pair_renames(slug, &pair, &new)) {
+        // No link can spell a name that isn't UTF-8.
+        let link = stem.to_str().map(|_| SlugRename {
+            from: joined(slug, &old),
+            to: joined(slug, &new),
+            exact: kept.contains(&fold(&old)),
+        });
+        if let Err(error) = rename(&pair_renames(slug, &pair, &new), link.as_ref()) {
             pass.skipped.push((shown, error));
             continue;
         }
-        let exact = kept.contains(&fold(&old));
         kept.insert(fold(&new));
         if pair.folder.is_some() {
             folders.push(new.clone());
@@ -212,17 +217,12 @@ fn rename_in(
             Some(_) => format!("{}.{NOTE_EXTENSION}", joined(slug, &new)),
             None => joined(slug, &new),
         };
-        let linkable = stem.to_str().is_some();
         pass.renamed.push(Renamed {
             from: shown,
             to,
-            links_updated: !linkable,
+            links_updated: link.is_none(),
         });
-        pass.slugs.push(linkable.then(|| SlugRename {
-            from: joined(slug, &old),
-            to: joined(slug, &new),
-            exact,
-        }));
+        pass.slugs.push(link);
     }
     Ok(folders)
 }

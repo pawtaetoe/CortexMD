@@ -62,6 +62,15 @@ describe('toggles', () => {
     expect(types(doc)).not.toContain('details')
   })
 
+  it.each([
+    ['toggle', '- a\n  <details>\n  <summary>x</summary>\n  \n  y\n  \n  </details>\n'],
+    ['callout', '- a\n  > [!INFO]\n  > y\n'],
+  ])('and callouts keep paragraphs in a list item: %s', (_label, markdown) => {
+    const body = codec.parse(markdown).content[0].content[0].content[1]
+    expect(types(body).slice(-2)).toEqual(['paragraph', 'text'])
+    expect(roundTrip(markdown)).toBe(markdown)
+  })
+
   it('ignore the `:::` syntax of the upstream extension', () => {
     const markdown = ':::detailsSummary\nText\n:::\n'
     expect(types(codec.parse(markdown))).not.toContain('detailsSummary')

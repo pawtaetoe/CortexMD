@@ -1,5 +1,5 @@
 import { Fragment } from '@tiptap/pm/model'
-import { Selection, TextSelection } from '@tiptap/pm/state'
+import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { findWrapping } from '@tiptap/pm/transform'
 import { blockRange, isContainer, isListItem } from './blockCommands.js'
 import { BlockSelection } from './blockSelection.js'
@@ -32,6 +32,9 @@ const NODE_NAMES = { text: 'paragraph', quote: 'blockquote', toggle: 'details' }
 const LIST_ITEMS = { bulletList: 'listItem', orderedList: 'listItem', taskList: 'taskItem' }
 const WRAPPERS = new Set(['blockquote', 'callout', 'details'])
 const nodeName = (id) => NODE_NAMES[id] ?? id
+// Whether a list in `node` lets its items become other blocks: a note, quote, callout or
+// toggle, or the list item it is nested in, where they stay.
+const holdsBlocks = (node) => isContainer(node) || isListItem(node)
 
 // Turn-into items that apply to each of `blocks`, checked by a dry run on one block of each
 // kind. Several blocks of `range` go in one quote, callout or toggle, dry-run as a whole.
@@ -143,12 +146,13 @@ const finishTurn = (chain, state, range) =>
 
 // Wraps the sibling blocks in `range` in one quote, callout or toggle `id`, as one block's
 // parts are wrapped: the first block's text leads, the others follow it. False outside a
-// note, quote, callout or toggle, or a list at their top level.
+// note, quote, callout or toggle, or a list in one or nested in a list item.
 // - The first block of that type gives its attributes, such as a callout's kind.
 function wrapBlocks(tr, range, id, folded = []) {
   const $from = tr.doc.resolve(range.from)
   const inList = LIST_ITEMS[$from.parent.type.name]
-  if (!isContainer(inList ? $from.node($from.depth - 1) : $from.parent)) return false
+  const holder = inList ? $from.node($from.depth - 1) : $from.parent
+  if (!(inList ? holdsBlocks(holder) : isContainer(holder))) return false
   const type = nodeName(id)
   const blocks = []
   let attrs = null
@@ -170,7 +174,9 @@ function wrapBlocks(tr, range, id, folded = []) {
     blocks[0],
   )
   const out = rebuild(tr.doc.type.schema, joined, id, attrs)
-  return Boolean(out) && replaceBlocks(tr, range.from, range.to, out, folded)
+  if (!out) return false
+  const turn = (each) => replaceBlocks(each, range.from, range.to, out, folded)
+  return turnKept(tr, range.from, isListItem(holder), turn)
 }
 
 // `block`'s parts in a container of `type`, `first` when it leads:
@@ -273,22 +279,46 @@ const replaceBlock = (tr, block, out, folded) =>
   replaceBlocks(tr, block.pos, block.pos + block.node.nodeSize, out, folded)
 
 // A list type keeps the item and what is nested in it; another type takes it out of its
-// list, which only a list at a note's, quote's, callout's or toggle's top level allows.
+// list, staying in the list item that list is nested in.
 function turnListItem(tr, block, id, folded) {
   const { node, pos } = block
   const $item = tr.doc.resolve(pos)
   if ($item.parent.type.name === id) return true
   const { schema } = tr.doc.type
+  const holder = $item.node($item.depth - 1)
+  const turn = (out) =>
+    turnKept(tr, pos, isListItem(holder), (each) => replaceBlock(each, block, out, folded))
   if (LIST_ITEMS[id]) {
     const itemType = schema.nodes[LIST_ITEMS[id]]
     const item = node.type === itemType ? node : itemType.create(null, node.content)
     const inside = (at) => (at > pos && at < pos + node.nodeSize ? at - pos + 1 : null)
-    const nodes = Fragment.from(schema.nodes[id].create(null, item))
-    return replaceBlock(tr, block, { nodes, map: inside }, folded)
+    return turn({ nodes: Fragment.from(schema.nodes[id].create(null, item)), map: inside })
   }
-  if (!isContainer($item.node($item.depth - 1))) return false
+  if (!holdsBlocks(holder)) return false
   const out = rebuild(schema, partsOf(block), id)
-  return Boolean(out) && replaceBlock(tr, block, out, folded)
+  return Boolean(out) && turn(out)
+}
+
+// Runs `turn` on `tr`; `nested` in a list item, only when Markdown reads the result back the
+// same, as it reads some blocks after a nested list there as part of an item.
+const turnKept = (tr, pos, nested, turn) => (!nested || readsBack(tr, pos, turn)) && turn(tr)
+
+// Whether the note's top-level block holding `pos` reads back from Markdown the same once
+// `turn` runs, tried on a copy of `tr`. A toggle's open state is not kept in Markdown.
+function readsBack(tr, pos, turn) {
+  const trial = EditorState.create({ doc: tr.doc, selection: tr.selection }).tr
+  if (!turn(trial)) return false
+  const top = trial.doc.child(tr.doc.resolve(pos).index(0))
+  const json = (node) =>
+    JSON.stringify(node.toJSON(), (key, value) => (key === 'open' ? undefined : value))
+  try {
+    const markdown = codec.serialize({ type: 'doc', content: [top.toJSON()] })
+    const back = trial.doc.type.schema.nodeFromJSON(codec.parse(markdown))
+    back.check()
+    return back.childCount === 1 && json(back.firstChild) === json(top)
+  } catch {
+    return false
+  }
 }
 
 // `block`'s text (`lead`, a text block, or null when it starts with another block) and

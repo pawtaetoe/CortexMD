@@ -55,12 +55,27 @@ function wrapperBlock(name) {
   return blockAt(editor.state.doc, found)
 }
 
-// Turns `block` into `id`, and checks the result reads back as the same Markdown.
+// Turns `block` into `id`, and checks the note reads back from the result as it is.
 function turn(block, id) {
   expect(turnBlockInto(editor, block, item(id))).toBe(true)
   const result = markdown()
-  expect(codec.serialize(codec.parse(result))).toBe(result)
+  expectReadsBack(result)
   return result
+}
+
+// A doc's blocks as Markdown keeps them: no toggle's open state, no empty last line.
+function kept(doc) {
+  const json = JSON.parse(
+    JSON.stringify(doc.toJSON(), (key, value) => (key === 'open' ? undefined : value)),
+  )
+  const last = json.content.at(-1)
+  return last?.type === 'paragraph' && !last.content ? json.content.slice(0, -1) : json.content
+}
+
+function expectReadsBack(result) {
+  const back = editor.schema.nodeFromJSON(codec.parse(result))
+  back.check()
+  expect(kept(back)).toEqual(kept(editor.state.doc))
 }
 
 const checked = (blocks) =>
@@ -133,13 +148,11 @@ describe('turn a list item into', () => {
     expect(checked([block])).toEqual(['orderedList'])
   })
 
-  it('only another list type when nested in another item', () => {
-    open('- outer\n  - inner\n')
-    expect(ids(turnIntoItems(editor, [blockOf('inner')]))).toEqual([
-      'bulletList',
-      'orderedList',
-      'taskList',
-    ])
+  it('any type when nested in another item, checking its list’s type', () => {
+    open('- outer\n  - [ ] inner\n')
+    const block = blockOf('inner')
+    expect(ids(turnIntoItems(editor, [block]))).toEqual(ALL)
+    expect(checked([block])).toEqual(['taskList'])
   })
 
   it('its own list type, changing nothing', () => {
@@ -194,6 +207,84 @@ describe('turn a list item into', () => {
     )
   })
 
+  it('nested text in the item above, between the items around it, its own after it', () => {
+    open('- a\n  - x\n  - y\n    - y1\n  - z\n- b\n')
+    expect(turn(blockOf('y'), 'text')).toBe('- a\n  - x\n\n  y\n  - y1\n  - z\n- b\n')
+  })
+
+  it('a nested heading first in the item above, a numbered list keeping its numbers', () => {
+    open('- a\n  1. x\n  2. y\n')
+    expect(turn(blockOf('x'), 'heading2')).toBe('- a\n  ## x\n  2. y\n')
+  })
+
+  it('nested code last in a task above', () => {
+    open('- [ ] a\n  - x\n')
+    expect(turn(blockOf('x'), 'codeBlock')).toBe('- [ ] a\n  ```\n  x\n  ```\n')
+  })
+
+  it('a nested quote, callout or toggle holding its text and nested items', () => {
+    const note = '- a\n  - x\n    - x1\n'
+    open(note)
+    expect(turn(blockOf('x'), 'quote')).toBe('- a\n  > x\n  >\n  > - x1\n')
+    open(note)
+    expect(turn(blockOf('x'), 'callout')).toBe('- a\n  > [!INFO]\n  > x\n  >\n  > - x1\n')
+    open(note)
+    expect(turn(blockOf('x'), 'toggle')).toBe(
+      '- a\n  <details>\n  <summary>x</summary>\n  \n  - x1\n  \n  </details>\n',
+    )
+  })
+
+  // Item markers by list kind, numbered by `n`.
+  const MARKERS = { bullet: () => '- ', numbered: (n) => `${n}. `, task: () => '- [ ] ' }
+  // What an item's nested blocks are indented by, as Markdown is saved.
+  const INDENTS = { bullet: '  ', numbered: '   ', task: '  ' }
+  const pairs = Object.keys(MARKERS).flatMap((outer) =>
+    Object.keys(MARKERS).map((inner) => [outer, inner]),
+  )
+
+  it.each(pairs)(
+    'nested in a %s item, from a %s list, only types that read back',
+    (outer, inner) => {
+      const pad = INDENTS[outer]
+      const mark = MARKERS[inner]
+      open(
+        `${MARKERS[outer](1)}a\n${pad}${mark(1)}x\n${pad}${mark(2)}y\n` +
+          `${pad}${INDENTS[inner]}- y1\n${pad}${mark(3)}z\n`,
+      )
+      // As saved, which Markdown reads back the same.
+      const note = markdown()
+      expectReadsBack(note)
+      for (const text of ['x', 'y', 'z']) {
+        open(note)
+        for (const id of ids(turnIntoItems(editor, [blockOf(text)]))) {
+          open(note)
+          turn(blockOf(text), id)
+        }
+      }
+    },
+  )
+
+  it('no type Markdown would read back as part of the item before, or as text', () => {
+    open('- a\n  1. x\n  2. y\n  3. z\n')
+    const between = ids(turnIntoItems(editor, [blockOf('y')]))
+    expect(between).not.toContain('text')
+    expect(between).not.toContain('quote')
+    expect(between).not.toContain('toggle')
+    expect(turnBlockInto(editor, blockOf('y'), item('quote'))).toBe(false)
+    expect(markdown()).toBe('- a\n  1. x\n  2. y\n  3. z\n')
+    open('1. a\n   - x\n   - y\n')
+    const first = ids(turnIntoItems(editor, [blockOf('x')]))
+    expect(first).not.toContain('codeBlock')
+    expect(first).not.toContain('toggle')
+  })
+
+  it('undoes a nested item’s turn in one step', () => {
+    open('- a\n  - x\n  - y\n')
+    turnBlockInto(editor, blockOf('x'), item('heading1'))
+    editor.commands.undo()
+    expect(markdown()).toBe('- a\n  - x\n  - y\n')
+  })
+
   it('undoes in one step', () => {
     open('- a\n- b\n')
     turnBlockInto(editor, blockOf('b'), item('callout'))
@@ -213,7 +304,7 @@ describe('turn selected blocks into', () => {
   function turnAll(range, id) {
     expect(turnBlocksInto(editor, range, item(id))).toBe(true)
     const result = markdown()
-    expect(codec.serialize(codec.parse(result))).toBe(result)
+    expectReadsBack(result)
     return result
   }
 
@@ -264,13 +355,32 @@ describe('turn selected blocks into', () => {
     expect(offered(select(blockOf('code'), blockOf('Two')))).not.toContain('toggle')
   })
 
-  it('offers no container for items of a list nested in another item', () => {
+  it('one quote from items of a list nested in another item, staying in it', () => {
+    open('- outer\n  - x\n  - y\n  - z\n')
+    const range = select(blockOf('x'), blockOf('y'))
+    expect(offered(range)).toEqual(ALL)
+    expect(turnAll(range, 'quote')).toBe('- outer\n  > x\n  >\n  > y\n  - z\n')
+    // Blocks in a list item are no blocks of their own, so the caret goes to its start.
+    const { selection } = editor.state
+    expect(selection).not.toBeInstanceOf(BlockSelection)
+    expect(selection.$from.parent.textContent).toBe('x')
+    editor.commands.undo()
+    expect(markdown()).toBe('- outer\n  - x\n  - y\n  - z\n')
+  })
+
+  it('no container Markdown would read back with the numbered item after it inside', () => {
+    open('- outer\n  1. x\n  2. y\n  3. z\n')
+    const range = select(blockOf('x'), blockOf('y'))
+    expect(offered(range)).not.toContain('quote')
+    expect(turnBlocksInto(editor, range, item('quote'))).toBe(false)
+    expect(markdown()).toBe('- outer\n  1. x\n  2. y\n  3. z\n')
+  })
+
+  it('headings from items of a list nested in another item', () => {
     open('- outer\n  - x\n  - y\n')
-    expect(offered(select(blockOf('x'), blockOf('y')))).toEqual([
-      'bulletList',
-      'orderedList',
-      'taskList',
-    ])
+    expect(turnAll(select(blockOf('x'), blockOf('y')), 'heading3')).toBe(
+      '- outer\n  ### x\n  ### y\n',
+    )
   })
 
   it('a list from paragraphs, its items selected, undoing in one step', () => {

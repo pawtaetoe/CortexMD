@@ -1,6 +1,7 @@
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details'
 import { Fragment } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
+import { blockTokens } from './blockTokens.js'
 
 const OPEN_PATTERN = /^<details>[ \t]*\n<summary>(.*?)<\/summary>[ \t]*(?:\n|$)/
 const NESTED_OPEN = /^<details>[ \t]*$/
@@ -69,7 +70,7 @@ export const Toggle = Details.extend({
         type: 'details',
         raw: src.slice(0, open[0].length + rest.length),
         summary: lexer.inlineTokens(open[1]),
-        tokens: lexer.blockTokens(rest.body),
+        tokens: blockTokens(lexer, rest.body),
       }
     },
   },

@@ -89,8 +89,8 @@ describe('Turn into keeps the caret at the same text offset', () => {
     expect(caret()).toEqual({ empty: true, text: TEXT, offset: 6 })
   })
 
-  it.each(['bulletList', 'orderedList', 'taskList'])('from a nested item to %s', (id) => {
-    open(`- outer\n  - ${TEXT}\n`)
+  it.each(kinds)('from a nested item to %s', (id) => {
+    open(`- outer\n  - before\n  - ${TEXT}\n    - nested\n  - after\n`)
     caretIn(TEXT, 2)
     turnBlockInto(editor, currentBlock(editor.state), item(id))
     expect(caret()).toEqual({ empty: true, text: TEXT, offset: 2 })

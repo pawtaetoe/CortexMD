@@ -5,6 +5,8 @@ use crate::error::{Result, VaultError};
 const FENCE: &str = "---";
 const REVIEW_START: &str = "<!-- cortex-review:start -->";
 const REVIEW_END: &str = "<!-- cortex-review:end -->";
+// A shared page's stable id (docs/01 §2): hidden from views, never copied to a new page.
+pub(crate) const PAGE_ID_KEY: &str = "id";
 
 // A note split into frontmatter, body, and trailing review block.
 // Concatenating the three raw slices reproduces the file byte-for-byte.

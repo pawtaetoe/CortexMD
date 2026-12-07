@@ -35,8 +35,11 @@ use crate::sync::effects::SyncEffects;
 
 mod across;
 mod agent;
+mod folder_view;
+mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
+pub use folder_view::{FOLDER_VIEW_LIMIT, FolderListing};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -696,7 +699,8 @@ impl Vault {
             .ok_or_else(|| VaultError::NotFound(note.as_str().to_owned()))
     }
 
-    // Appends `- HH:MM text` to today's inbox note, creating it if needed (docs/02 §3).
+    // Appends `- HH:MM text` to today's inbox note, creating it if needed as Today does
+    // (docs/02 §3, `open_today`).
     pub fn capture(
         &mut self,
         text: &str,
@@ -704,7 +708,7 @@ impl Vault {
         at: LocalTime,
         actor: &Actor,
     ) -> Result<VaultPath> {
-        let path = VaultPath::parse(&format!("inbox/{}.md", at.date))?;
+        let path = templates::day_note_path(at)?;
         let mut line = format!("- {} {}", at.time, single_line(text));
         if let Some(url) = source_url {
             line.push_str(&format!(" ([source](<{}>))", link_destination(url)));
@@ -713,26 +717,15 @@ impl Vault {
 
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
-            let (bytes, expected) = match read_file(&self.root, &path) {
-                Ok((mut bytes, rev)) => {
-                    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-                        bytes.push(b'\n');
-                    }
-                    bytes.extend_from_slice(line.as_bytes());
-                    (bytes, Some(rev))
-                }
-                Err(VaultError::NotFound(_)) => {
-                    let draft = NoteDraft {
-                        title: at.date.to_owned(),
-                        note_type: Some("inbox".to_owned()),
-                        body: line.clone(),
-                        tags: Vec::new(),
-                        properties: Mapping::new(),
-                    };
-                    (note_markdown(&draft, actor)?.into_bytes(), None)
-                }
+            let (mut bytes, expected) = match read_file(&self.root, &path) {
+                Ok((bytes, rev)) => (bytes, Some(rev)),
+                Err(VaultError::NotFound(_)) => (self.new_day_note(at, actor)?.into_bytes(), None),
                 Err(error) => return Err(error),
             };
+            if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+                bytes.push(b'\n');
+            }
+            bytes.extend_from_slice(line.as_bytes());
             // Capture is the fallback on POLICY_DENIED, so no policy gates it.
             let change = Change::Write {
                 path: path.clone(),

@@ -166,6 +166,7 @@ impl Worker {
             observations: Vec::new(),
             event: None,
             tasks: Vec::new(),
+            properties: "{}".to_owned(),
         };
         self.db.upsert(path, &facts, &stamp)
     }

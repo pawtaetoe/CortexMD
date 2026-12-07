@@ -14,7 +14,8 @@ use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
+// `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -29,7 +30,8 @@ const SCHEMA: &str = "
         template INTEGER NOT NULL,
         rev_hash TEXT NOT NULL,
         mtime INTEGER NOT NULL,
-        size INTEGER NOT NULL
+        size INTEGER NOT NULL,
+        properties TEXT NOT NULL
     );
     CREATE VIRTUAL TABLE notes_fts USING fts5(title, tags, body, tokenize = 'porter unicode61');
     CREATE VIRTUAL TABLE notes_cjk USING fts5(title, body, tokenize = 'trigram');
@@ -87,6 +89,17 @@ pub struct NoteListing {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+}
+
+// A note as a folder's Table and Kanban views show it (docs/03 §4 item 3), with its hash
+// for property edits and its frontmatter as a JSON object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderNote {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub rev_hash: RevHash,
+    pub properties: String,
 }
 
 // A note linking to another, with its body as last indexed.
@@ -165,8 +178,8 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 path.as_str(),
                 facts.title,
@@ -180,6 +193,7 @@ impl IndexDb {
                 stamp.rev_hash.as_str(),
                 stamp.mtime,
                 stamp.size,
+                facts.properties,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -400,6 +414,35 @@ impl IndexDb {
             "SELECT path, title, icon FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
         )?;
         let rows = statement.query_map([], listing)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // The notes directly in `folder` ('' for the top level), by title, at most `limit`;
+    // templates and attachments are left out. A range over `path`'s unique index, so a
+    // folder costs its own notes, not the vault's.
+    pub fn folder_notes(&self, folder: &str, limit: usize) -> Result<Vec<FolderNote>> {
+        let (from, to) = match folder {
+            "" => (String::new(), None),
+            // '0' sorts right after '/', so the range holds exactly the paths under it.
+            folder => (format!("{folder}/"), Some(format!("{folder}0"))),
+        };
+        let mut statement = self.conn.prepare(
+            "SELECT path, title, icon, rev_hash, properties FROM notes
+             WHERE path >= ?1 AND (?2 IS NULL OR path < ?2)
+               AND instr(substr(path, ?3), '/') = 0
+               AND NOT template AND type IS NOT 'attachment'
+             ORDER BY title COLLATE NOCASE, path LIMIT ?4",
+        )?;
+        let start = from.chars().count() as i64 + 1;
+        let rows = statement.query_map(params![from, to, start, limit as i64], |row| {
+            Ok(FolderNote {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                icon: row.get(2)?,
+                rev_hash: RevHash::from_stored(row.get(3)?),
+                properties: row.get(4)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -737,6 +780,41 @@ mod tests {
         assert_eq!(found, kept);
         let filter = SearchFilter::default();
         assert_eq!(db.search_filtered("agenda", &filter, 10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn folder_notes_are_the_folders_own_pages_by_title() {
+        let (_dir, mut db) = open();
+        for (path, title) in [
+            ("tasks.md", "Tasks"),
+            ("tasks/b.md", "beta"),
+            ("tasks/a.md", "Alpha"),
+            ("tasks/a/deeper.md", "Deeper"),
+            ("tasks0.md", "Beside"),
+            ("tasks-x/c.md", "Other folder"),
+            ("Templates/daily.md", "Daily"),
+        ] {
+            index_note(
+                &mut db,
+                path,
+                &format!("---\ntitle: {title}\nstatus: done\n---\n"),
+            );
+        }
+        let listed = |folder: &str, limit| -> Vec<String> {
+            let notes = db.folder_notes(folder, limit).unwrap();
+            notes.into_iter().map(|note| note.title).collect()
+        };
+        assert_eq!(listed("tasks", 10), ["Alpha", "beta"]);
+        assert_eq!(listed("tasks", 1), ["Alpha"]);
+        assert_eq!(listed("", 10), ["Beside", "Tasks"]);
+        assert!(listed("Templates", 10).is_empty());
+        let note = &db.folder_notes("tasks", 1).unwrap()[0];
+        assert_eq!(note.path, "tasks/a.md");
+        let properties: serde_json::Value = serde_json::from_str(&note.properties).unwrap();
+        assert_eq!(
+            properties,
+            serde_json::json!({ "title": "Alpha", "status": "done" })
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@ use serde_norway::{Mapping, Value};
 
 use crate::index::links::{code_free_lines, note_links};
 use crate::notes::calendar::{DatedTask, EventDates, dated_tasks};
-use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
 
@@ -30,6 +30,8 @@ pub struct NoteFacts {
     // Set when the frontmatter has a `date` (docs/01 §7).
     pub event: Option<EventDates>,
     pub tasks: Vec<DatedTask>,
+    // The frontmatter as a JSON object, for folder views (docs/03 §4 item 3).
+    pub properties: String,
 }
 
 // An embedded attachment and the display name the note gives it.
@@ -80,8 +82,23 @@ impl NoteFacts {
                 .collect(),
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
             tasks: dated_tasks(envelope.body, envelope.body_line()),
+            properties: json_properties(frontmatter.as_ref()),
         }
     }
+}
+
+// Text-keyed frontmatter values as a JSON object; the hidden page `id` and values JSON
+// can't hold (a YAML tag) are left out.
+fn json_properties(frontmatter: Option<&Mapping>) -> String {
+    let object: serde_json::Map<String, serde_json::Value> = frontmatter
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            let key = key.as_str().filter(|key| *key != PAGE_ID_KEY)?;
+            Some((key.to_owned(), serde_json::to_value(value).ok()?))
+        })
+        .collect();
+    serde_json::Value::Object(object).to_string()
 }
 
 // An `icon` value fit to show beside a title: trimmed, non-empty and short, as an emoji is
@@ -215,6 +232,20 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
             }],
         );
         assert!(!facts.body.contains("cortex-review"));
+    }
+
+    #[test]
+    fn properties_hold_the_frontmatter_but_the_page_id() {
+        let path = VaultPath::parse("tasks/a.md").unwrap();
+        let text =
+            "---\ntitle: A\nid: 7c1e9a2b4f30\nstatus: done\ntags: [x]\npoints: 3\n---\nBody\n";
+        let properties: serde_json::Value =
+            serde_json::from_str(&NoteFacts::extract(&path, text).properties).unwrap();
+        assert_eq!(
+            properties,
+            serde_json::json!({ "title": "A", "status": "done", "tags": ["x"], "points": 3 }),
+        );
+        assert_eq!(NoteFacts::extract(&path, "Body\n").properties, "{}");
     }
 
     #[test]

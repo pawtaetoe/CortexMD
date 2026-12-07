@@ -14,7 +14,9 @@ pub use attachments::media_size::{MediaSize, media_size};
 pub use attachments::text_extractor::TextExtractor;
 pub use error::{ErrorCode, Result, VaultError};
 pub use index::extract::{Embed, NoteFacts, Observation};
-pub use index::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
+pub use index::index_db::{
+    CalendarEvent, CalendarTask, FolderNote, NoteListing, SearchFilter, SearchHit,
+};
 pub use index::indexer::{Indexer, ScanReport};
 pub use notes::actor::{Actor, ActorKind};
 pub use notes::calendar::{DatedTask, EventDates, is_date};
@@ -48,6 +50,7 @@ pub use sync::protocol::{
 };
 pub use sync::server::sync_upload_dir;
 pub use vault::{
-    Backlink, BlockTarget, ConflictOriginals, EditorSave, Imported, LocalTime, LoggedSession,
-    Moved, NoteDraft, NoteSlice, Outline, OutlineLink, Vault, is_conflict_copy,
+    Backlink, BlockTarget, ConflictOriginals, EditorSave, FOLDER_VIEW_LIMIT, FolderListing,
+    Imported, LocalTime, LoggedSession, Moved, NoteDraft, NoteSlice, Outline, OutlineLink, Vault,
+    is_conflict_copy,
 };

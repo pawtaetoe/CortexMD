@@ -11,3 +11,4 @@ pub(crate) mod policy;
 pub(crate) mod portable;
 pub(crate) mod schema;
 pub(crate) mod section;
+pub(crate) mod template;

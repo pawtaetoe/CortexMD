@@ -5,11 +5,12 @@ mod generate;
 
 use std::env;
 use std::error::Error;
+use std::fs;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use generate::{CJK_PHRASES, generate};
-use vault_core::{TextExtractor, Vault, VaultPath};
+use vault_core::{FOLDER_VIEW_LIMIT, TextExtractor, Vault, VaultPath};
 
 const NOTES: usize = 10_000;
 const SEED: u64 = 0x5EED_C0DE;
@@ -17,6 +18,7 @@ const SEED: u64 = 0x5EED_C0DE;
 const SEARCH_LIMIT: usize = 50;
 const SEARCH_ROUNDS: usize = 20;
 const LINKED_FROM_ROUNDS: usize = 5;
+const FOLDER_VIEW_ROUNDS: usize = 20;
 // Most-linked pages, plus as many from the rest, for Linked from.
 const LINKED_FROM_PAGES: usize = 20;
 // As typed into the palette: words, phrases, prefixes, a miss, and CJK (trigram and title).
@@ -98,6 +100,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     }
     search.sort();
     linked_from.sort();
+    let folder_view = time_folder_view()?;
 
     let rows = [
         Row {
@@ -130,6 +133,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             result: percentile(&linked_from, 95),
             budget: None,
         },
+        Row {
+            measure: format!("Folder view, {FOLDER_VIEW_LIMIT} pages, p95 (info)"),
+            result: percentile(&folder_view, 95),
+            budget: None,
+        },
     ];
     let over = print_table(&rows, factor);
     println!(
@@ -144,6 +152,35 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+// Sorted times to list a page's sub-pages for its Table and Kanban views, in a vault of one
+// page holding as many as a view shows, each with a title, a status and tags.
+fn time_folder_view() -> Result<Vec<Duration>, Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let cache = tempfile::tempdir()?;
+    let statuses = ["active", "review", "backlog", "done", "archived"];
+    fs::write(dir.path().join("board.md"), "# Board\n")?;
+    fs::create_dir(dir.path().join("board"))?;
+    for index in 0..FOLDER_VIEW_LIMIT {
+        let status = statuses[index % statuses.len()];
+        let text = format!(
+            "---\ntitle: Card {index}\nstatus: {status}\ntags: [bench, t{}]\n---\nBody\n",
+            index % 7
+        );
+        fs::write(dir.path().join(format!("board/card-{index}.md")), text)?;
+    }
+    let vault = Vault::open_with(dir.path(), TextExtractor::Disabled, cache.path())?;
+    let board = VaultPath::parse("board.md")?;
+    let mut times = Vec::new();
+    for _ in 0..FOLDER_VIEW_ROUNDS {
+        let started = Instant::now();
+        let listed = vault.sub_pages(&board)?;
+        times.push(started.elapsed());
+        assert_eq!(listed.notes.len(), FOLDER_VIEW_LIMIT);
+    }
+    times.sort();
+    Ok(times)
 }
 
 // Scale for every budget, from `BENCH_BUDGET_FACTOR`; 1 when unset.

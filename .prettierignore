@@ -5,5 +5,7 @@ node_modules/
 yarn.lock
 # The Android project is generated; each build writes its own files there.
 src-tauri/gen/
+# Recorded GitHub exchanges hold `{{var}}` placeholders, so they aren't JSON until filled.
+crates/github-sync/tests/fixtures/
 # Codec fixtures must stay byte-exact; docs keep their own layout.
 *.md

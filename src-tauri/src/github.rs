@@ -444,9 +444,12 @@ impl GitHubHandle {
         ran.ok().flatten().ok_or(NoMirror)
     }
 
+    // Whether the mirror's reader is open now.
+    pub fn has_mirror(&self) -> bool {
+        lock(&self.work.reader).is_some()
+    }
+
     // The repositories agents may write to (docs/04 §4, Guardrails).
-    // Read by the agent endpoint's GitHub tools, wired in by their own lane.
-    #[allow(dead_code)]
     pub fn agent_repos(&self) -> Vec<RepoName> {
         lock(&self.work.settings).agent_repos.clone()
     }

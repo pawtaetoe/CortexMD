@@ -5,6 +5,8 @@ mod agent_commands;
 #[cfg(desktop)]
 mod agent_endpoint;
 #[cfg(desktop)]
+mod agent_github;
+#[cfg(desktop)]
 mod agent_guard;
 #[cfg(desktop)]
 mod agent_host;
@@ -40,6 +42,8 @@ use vault_core::{Vault, VaultError, VaultPath, VaultService};
 
 #[cfg(desktop)]
 use crate::agent_endpoint::AgentAccess;
+#[cfg(desktop)]
+use crate::agent_github::AppGitHubHost;
 #[cfg(desktop)]
 use crate::agent_host::AppVaultHost;
 use crate::github::{GitHubEvent, GitHubWork};
@@ -313,10 +317,16 @@ fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
         .ok()
 }
 
-// The tools over the app's own vault threads, one per side, acting as this device's agent;
-// the window hears of their writes as of another app's (docs/02 §6).
+// The tools over the app's own vault threads, one per side, and its GitHub mirror, acting as
+// this device's agent; the window hears of their writes as of another app's (docs/02 §6).
 #[cfg(desktop)]
-fn agent_access(app: &AppHandle, sides: &Sides, device_id: &str, data_dir: PathBuf) -> AgentAccess {
+fn agent_access(
+    app: &AppHandle,
+    sides: &Sides,
+    github: &Arc<GitHubWork>,
+    device_id: &str,
+    data_dir: PathBuf,
+) -> AgentAccess {
     let app = app.clone();
     let changed = Arc::new(move |paths: Vec<String>| {
         let _ = app.emit(VAULT_CHANGED, paths);
@@ -326,7 +336,8 @@ fn agent_access(app: &AppHandle, sides: &Sides, device_id: &str, data_dir: PathB
         device_id: device_id.to_owned(),
     };
     let host = AppVaultHost::new(sides.local.queue(), sides.server.queue(), changed);
-    let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
+    let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock))
+        .with_github(Arc::new(AppGitHubHost::new(github.handle())));
     AgentAccess::new(data_dir, mcp, Arc::new(secret_store::Keyring::AGENT))
 }
 
@@ -429,7 +440,13 @@ pub fn run() {
             let sides = Sides::new(vault, VaultService::start(server_copy)?);
             let github = github_work(app.handle(), &sides, &data_dir);
             #[cfg(desktop)]
-            let agents = Arc::new(agent_access(app.handle(), &sides, &device_id, data_dir));
+            let agents = Arc::new(agent_access(
+                app.handle(),
+                &sides,
+                &github,
+                &device_id,
+                data_dir,
+            ));
             let syncer = syncer(app.handle(), &server, &sides, &device_id);
             app.manage(AppState {
                 sides,

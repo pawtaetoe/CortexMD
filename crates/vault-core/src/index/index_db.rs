@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::notes::calendar::{DatedTask, EventDates};
-use crate::notes::gh_ref::IssueRef;
+use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
@@ -398,6 +398,19 @@ impl IndexDb {
             }
         }
         Ok(issues)
+    }
+
+    // Repositories any note references, each once ignoring case, by name.
+    pub fn gh_repos(&self) -> Result<Vec<RepoName>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT DISTINCT repo FROM gh_refs ORDER BY repo")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut repos = Vec::new();
+        for row in rows {
+            repos.extend(RepoName::parse(&row?));
+        }
+        Ok(repos)
     }
 
     // Notes referencing `issue`, templates included, by path.

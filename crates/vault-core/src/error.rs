@@ -114,6 +114,8 @@ error_codes! {
     FormatUnreadable => "FORMAT_UNREADABLE",
     FileInUse => "FILE_IN_USE",
     NotWritable => "NOT_WRITABLE",
+    // An agent's GitHub write outside the endpoint's allowlist (docs/04 §4); no `VaultError`.
+    RepoNotAllowed => "REPO_NOT_ALLOWED",
     Internal => "INTERNAL",
     NoVault => "NO_VAULT",
     NotText => "NOT_TEXT",

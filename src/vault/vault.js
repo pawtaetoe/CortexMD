@@ -313,6 +313,7 @@ export const ERROR_MESSAGES = {
   FILE_IN_USE: 'The file is open in another app. Close it there, then try again.',
   NOT_WRITABLE:
     'CortexMD can’t write to that file or folder. Check its permissions or Read-only setting, then try again.',
+  REPO_NOT_ALLOWED: 'Agents can’t change that repository. Add it to the agent allowlist first.',
   INTERNAL:
     'CortexMD couldn’t read or write a file it needed. Try again, and restart CortexMD if it keeps happening.',
   NO_VAULT: 'No vault is open. Choose a vault folder, or restart CortexMD.',

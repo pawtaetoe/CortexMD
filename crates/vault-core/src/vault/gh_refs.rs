@@ -4,7 +4,7 @@ use super::{Vault, with_body};
 use crate::error::{Result, VaultError};
 use crate::index::links::rewrite_gh_links;
 use crate::notes::actor::Actor;
-use crate::notes::gh_ref::IssueRef;
+use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::AgentOp;
 
@@ -12,6 +12,11 @@ impl Vault {
     // The issues the note at `path` references, each once, in the order first written.
     pub fn gh_refs_in(&self, path: &VaultPath) -> Result<Vec<IssueRef>> {
         self.indexer.gh_refs_in(path)
+    }
+
+    // Repositories any note references, each once, for a host's mirror refresh.
+    pub fn gh_repos(&self) -> Result<Vec<RepoName>> {
+        self.indexer.gh_repos()
     }
 
     // Notes referencing `issue`, by path.
@@ -90,6 +95,9 @@ mod tests {
             vec!["log.md", "plan.md"],
         );
         assert!(vault.notes_referencing(&issue("o/r#3")).unwrap().is_empty());
+        // `O/R` and `o/r` are one repository; refs in code don't count.
+        assert_eq!(vault.gh_repos().unwrap().len(), 1);
+        assert_eq!(vault.gh_repos().unwrap()[0], issue("o/r#1").repo);
     }
 
     #[test]

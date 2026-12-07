@@ -31,8 +31,8 @@ impl ApiError {
     }
 }
 
-// The HTTP status for each code. Desktop-only codes never reach the server's routes,
-// so they are server faults here.
+// The HTTP status for each code. Desktop-only and MCP-only codes never reach the server's
+// routes, so they are server faults here.
 pub fn status_for(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
@@ -60,7 +60,8 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::TooBroad
         | ErrorCode::Busy
         | ErrorCode::NotReadable
-        | ErrorCode::ServerOffline => StatusCode::INTERNAL_SERVER_ERROR,
+        | ErrorCode::ServerOffline
+        | ErrorCode::RepoNotAllowed => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

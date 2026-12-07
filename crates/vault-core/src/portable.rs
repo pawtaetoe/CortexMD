@@ -28,12 +28,55 @@ pub struct Renamed {
 }
 
 // What startup renames tell the window: the pages `renamed`, and those left as they were
-// as the folders above leave no room for a name (`too_long`, paths from the root).
+// as the folders above leave no room for a name (`too_long`, paths from the root) or for
+// another reason (`kept`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Renames {
     pub renamed: Vec<Renamed>,
     pub too_long: Vec<String>,
+    pub kept: Vec<Kept>,
+}
+
+// A page, or a folder without its own page, that kept a name breaking the portable rules;
+// `path` from the root, a name that isn't UTF-8 escaped, as in `Renamed`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    pub path: String,
+    pub reason: KeptReason,
+}
+
+// Why a page kept its name, for the window to word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeptReason {
+    // Another app held it through the retries.
+    InUse,
+    // Read-only, or its folder can't be changed.
+    NoPermission,
+    // Every portable name for it is taken.
+    NoFreeName,
+    // Anything else, as a move refused midway and moved back.
+    Failed,
+}
+
+impl KeptReason {
+    fn of(error: &VaultError) -> Self {
+        match error {
+            VaultError::FileInUse(_) => Self::InUse,
+            VaultError::ReadOnlyFile(_) => Self::NoPermission,
+            VaultError::Io(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                Self::NoPermission
+            }
+            VaultError::PathInvalid { .. } => Self::NoFreeName,
+            _ => Self::Failed,
+        }
+    }
 }
 
 // A rename as slugs. `exact` when the old name differs from a kept sibling's only in case:
@@ -51,12 +94,25 @@ pub(crate) struct SlugRename {
 // - `skipped`: what kept its name, by path, and why.
 // - `too_long`: pages left out as the folders above leave no room to rename them or the
 //   folder holding them.
+// - `kept`: the rest of the pages in `skipped`, not folders that couldn't be read.
 #[derive(Debug, Default)]
 pub(crate) struct Pass {
     pub renamed: Vec<Renamed>,
     pub slugs: Vec<Option<SlugRename>>,
     pub skipped: Vec<(String, VaultError)>,
     pub too_long: Vec<String>,
+    pub kept: Vec<Kept>,
+}
+
+impl Pass {
+    // Records the page at `path` as kept for `error`.
+    fn keep(&mut self, path: String, error: VaultError) {
+        self.kept.push(Kept {
+            path: path.clone(),
+            reason: KeptReason::of(&error),
+        });
+        self.skipped.push((path, error));
+    }
 }
 
 // A page and its same-named sub-page folder; either may be missing.
@@ -157,10 +213,9 @@ fn rename_in(
             };
             !taken(fold(candidate)) && !taken(fold(&format!("{candidate}.{NOTE_EXTENSION}")))
         };
-        let skip = |pass: &mut Pass, shown: String, reason: &'static str| {
-            let path = shown.clone();
-            pass.skipped
-                .push((shown, VaultError::PathInvalid { path, reason }));
+        let invalid = |reason| VaultError::PathInvalid {
+            path: shown.clone(),
+            reason,
         };
         // Room for the longest page below as it is, else for the page alone, whose sub-pages
         // are then cut or left out in turn.
@@ -177,11 +232,8 @@ fn rename_in(
                 .extend(pair.note.as_ref().map(|_| shown.clone()));
             pass.too_long
                 .extend(below.iter().map(|path| format!("{folder}/{path}")));
-            skip(
-                pass,
-                shown,
-                "the folders above it leave no room for its name",
-            );
+            let error = invalid("the folders above it leave no room for its name");
+            pass.skipped.push((shown, error));
             continue;
         };
         // Each number gets the name cut to leave room for it.
@@ -196,7 +248,8 @@ fn rename_in(
             })
             .find(|candidate| fits(slug, candidate, pair.folder.is_some()) && free(candidate));
         let Some(new) = new else {
-            skip(pass, shown, "every portable name for it is taken");
+            let error = invalid("every portable name for it is taken");
+            pass.keep(shown, error);
             continue;
         };
         // No link can spell a name that isn't UTF-8.
@@ -206,7 +259,7 @@ fn rename_in(
             exact: kept.contains(&fold(&old)),
         });
         if let Err(error) = rename(&pair_renames(slug, &pair, &new), link.as_ref()) {
-            pass.skipped.push((shown, error));
+            pass.keep(shown, error);
             continue;
         }
         kept.insert(fold(&new));
@@ -318,5 +371,53 @@ fn joined(slug: &str, name: &str) -> String {
     match slug {
         "" => name.to_owned(),
         slug => format!("{slug}/{name}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_failure_keeps_a_page_for_its_reason() {
+        let io = |kind| VaultError::Io(io::Error::from(kind));
+        let cases = [
+            (VaultError::FileInUse("a.md".into()), KeptReason::InUse),
+            (
+                VaultError::ReadOnlyFile("a.md".into()),
+                KeptReason::NoPermission,
+            ),
+            (
+                io(io::ErrorKind::PermissionDenied),
+                KeptReason::NoPermission,
+            ),
+            (
+                io(io::ErrorKind::ReadOnlyFilesystem),
+                KeptReason::NoPermission,
+            ),
+            (
+                VaultError::PathInvalid {
+                    path: "a:b.md".into(),
+                    reason: "every portable name for it is taken",
+                },
+                KeptReason::NoFreeName,
+            ),
+            // A move refused after its commit point, then moved back.
+            (io(io::ErrorKind::AlreadyExists), KeptReason::Failed),
+            (VaultError::NotFound("a.md".into()), KeptReason::Failed),
+        ];
+        for (error, reason) in cases {
+            assert_eq!(KeptReason::of(&error), reason, "{error}");
+        }
+    }
+
+    #[test]
+    fn kept_pages_serialize_for_the_window() {
+        let kept = Kept {
+            path: "caf\\xE9.md".to_owned(),
+            reason: KeptReason::NoFreeName,
+        };
+        let json = serde_json::to_string(&kept).unwrap();
+        assert_eq!(json, r#"{"path":"caf\\xE9.md","reason":"noFreeName"}"#);
     }
 }

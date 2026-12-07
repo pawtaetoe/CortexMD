@@ -6,7 +6,12 @@ import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
-import { RenamedNotice, renamedSummary } from './components/RenamedNotice.jsx'
+import {
+  RenamedNotice,
+  hasRenames,
+  renamedSummary,
+  renamesOf,
+} from './components/RenamedNotice.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
@@ -673,23 +678,21 @@ export function App({ vault, initial, onSwitched }) {
   // The chosen vault couldn't open at launch: `{ message }` once Try again failed too.
   const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
   // Pages renamed or left out on opening the vault, listed until dismissed.
-  const [renamed, setRenamed] = useState(vault?.renamed ?? [])
-  const [tooLong, setTooLong] = useState(vault?.tooLong ?? [])
+  const [renames, setRenames] = useState(() => renamesOf(vault))
   // The vault is on a network drive, until dismissed for it on this device.
   const [networkNotice, setNetworkNotice] = useState(() => showsNetworkNotice(vault))
   const [noticeFor, setNoticeFor] = useState(vault)
   if (vault !== noticeFor) {
     setNoticeFor(vault)
     setNotice(vault?.unavailable ? {} : null)
-    setRenamed(vault?.renamed ?? [])
-    setTooLong(vault?.tooLong ?? [])
+    setRenames(renamesOf(vault))
     setNetworkNotice(showsNetworkNotice(vault))
   }
   // Read out through the status region already in place, so screen readers hear it.
   useEffect(() => {
     const said = [
       showsNetworkNotice(vault) && networkSummary(vault.name),
-      renamedSummary(vault?.renamed ?? [], vault?.tooLong),
+      renamedSummary(renamesOf(vault)),
     ].filter(Boolean)
     if (said.length) setNews(said.join(' '))
   }, [vault])
@@ -855,14 +858,12 @@ export function App({ vault, initial, onSwitched }) {
                 </button>
               </section>
             )}
-            {(renamed.length > 0 || tooLong.length > 0) && (
+            {hasRenames(renames) && (
               <RenamedNotice
-                renamed={renamed}
-                tooLong={tooLong}
+                renames={renames}
                 onDismiss={() => {
                   focusPastNotice()
-                  setRenamed([])
-                  setTooLong([])
+                  setRenames(renamesOf(null))
                 }}
               />
             )}

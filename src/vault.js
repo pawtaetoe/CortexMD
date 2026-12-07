@@ -162,12 +162,13 @@ function importHeaders(target) {
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
 // What launch opened: `{ status: 'open', root, name, unavailable, readOnly, network,
-// renamed, tooLong }` for a vault, `root` its folder as shown, `unavailable` the chosen
-// folder that couldn't open (the default opened instead), `readOnly` true for a vault made
-// by a newer CortexMD, `network` true if it is on a network drive, `renamed` the
-// `{ from, to, linksUpdated }` pages opening it renamed to portable names, and `tooLong`
-// the paths of pages left out as their folders leave no room for a name, both given once
-// per launch.
+// renamed, tooLong, kept }` for a vault, `root` its folder as shown, `unavailable` the
+// chosen folder that couldn't open (the default opened instead), `readOnly` true for a
+// vault made by a newer CortexMD, `network` true if it is on a network drive, `renamed` the
+// `{ from, to, linksUpdated }` pages opening it renamed to portable names, `tooLong` the
+// paths of pages left out as their folders leave no room for a name, and `kept` the
+// `{ path, reason }` pages that kept their names for another reason (`inUse`,
+// `noPermission`, `noFreeName`, `failed`), each given once per launch.
 // With no vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that
 // couldn't open: `reason` says why and what to do, `missing` if the folder isn't there.
 // `unavailable` has the same fields. Asked once per window load, as the backend hands

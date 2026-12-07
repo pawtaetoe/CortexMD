@@ -329,6 +329,35 @@ describe('App, pages renamed on opening the vault', () => {
     expect(notice()).toBeUndefined()
   })
 
+  it('lists pages that kept their names with why, after those too deep', async () => {
+    const kept = [
+      { path: 'n:in-use.md', reason: 'inUse' },
+      { path: 'locked/n:ro.md', reason: 'noPermission' },
+      { path: 'n:full.md', reason: 'noFreeName' },
+      { path: 'caf\\xE9', reason: 'failed' },
+    ]
+    await render({ root: VAULT, name: 'Notes', renamed: [], kept })
+    expect(notice().getAttribute('aria-label')).toBe('Pages left out')
+    expect(notice().textContent).toContain('4 pages keep names some systems don’t allow')
+    expect(news()).toContain('4 pages keep names')
+    expect([...notice().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'n:in-use: open in another app',
+      'locked/n:ro: CortexMD isn’t allowed to change it',
+      'n:full: every other name for it is taken',
+      'caf\\xE9: renaming it didn’t work',
+    ])
+    const one = [{ path: 'n:x.md', reason: 'inUse' }]
+    await render({ root: VAULT, name: 'Notes', renamed: [], tooLong: ['a/deep.md'], kept: one })
+    expect(notice().textContent).toContain('A page keeps a name some systems don’t allow')
+    expect(notice().textContent).toContain('A page is left out because the folders')
+    expect([...notice().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'a/deep',
+      'n:x: open in another app',
+    ])
+    act(() => notice().querySelector('button').click())
+    expect(notice()).toBeUndefined()
+  })
+
   it('says when some links still use the old names', async () => {
     const renamed = [page('a:b.md', 'a-b.md'), { ...page('c:d.md', 'c-d.md'), linksUpdated: false }]
     await render({ root: VAULT, name: 'Notes', renamed })

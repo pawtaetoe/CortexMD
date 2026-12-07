@@ -21,7 +21,7 @@ use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, va
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen
 // folder that couldn't open at launch, if any, whether it is in a newer format, so
 // read-only (docs/05 §3), whether it is on a network drive, which isn't supported
-// (docs/03 §5), and the pages renamed or found too long on opening it, told once
+// (docs/03 §5), and the pages renamed or left out on opening it, told once
 // (docs/03 §2).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

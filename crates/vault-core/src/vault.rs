@@ -196,6 +196,7 @@ impl Vault {
                 pass = portable::rename_non_portable(root, rename);
             }
             renamed.too_long.extend(pass.too_long);
+            renamed.kept.extend(pass.kept);
             // Recorded first, so a failure below still shows the renames, links not updated.
             let renamed = &mut renamed.renamed;
             let first = renamed.len();
@@ -1968,7 +1969,7 @@ mod tests {
     use super::*;
     use crate::attachment_text::tests::pdf_with_pages;
     use crate::diff::DiffKind;
-    use crate::portable::Renamed;
+    use crate::portable::{Kept, KeptReason, Renamed};
 
     fn open(root: &Path) -> Vault {
         Vault::open_with(root, TextExtractor::InProcess, &index_cache(root)).unwrap()
@@ -2327,6 +2328,8 @@ mod tests {
                     &format!("{new}.md")
                 )],
                 too_long: vec![deep.clone()],
+                // Listed once, as too long.
+                kept: Vec::new(),
             },
         );
 
@@ -2390,6 +2393,7 @@ mod tests {
                     format!("{deep}/Archive/page-one.md"),
                     format!("{deep}/Archive/sub/two.md"),
                 ],
+                kept: Vec::new(),
             },
         );
     }
@@ -2824,10 +2828,76 @@ mod tests {
             matches!(&skipped[0].1, VaultError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied)
         );
         assert_eq!(fs::read_to_string(locked.join("a:b.md")).unwrap(), "Kept\n");
+        let renames = vault.take_renamed();
+        assert_eq!(renames.renamed, vec![renamed("c:d.md", "c-d.md")]);
         assert_eq!(
-            vault.take_renamed().renamed,
-            vec![renamed("c:d.md", "c-d.md")]
+            renames.kept,
+            vec![Kept {
+                path: "locked/a:b.md".to_owned(),
+                reason: KeptReason::NoPermission,
+            }],
         );
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_with_every_portable_name_taken_is_listed_as_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "a:b.md", "Kept\n");
+        outside(root, "a-b.md", "Taken\n");
+        for n in 2..=MAX_SLUG_SUFFIX {
+            outside(root, &format!("a-b-{n}.md"), "Taken\n");
+        }
+        let mut vault = open(root);
+
+        let skipped = vault.rename_non_portable(&human()).unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(text(&vault, "a-b.md"), "Taken\n");
+        assert_eq!(
+            vault.take_renamed(),
+            Renames {
+                kept: vec![Kept {
+                    path: "a:b.md".to_owned(),
+                    reason: KeptReason::NoFreeName,
+                }],
+                ..Renames::default()
+            },
+        );
+        // Said again at the next open, while it still keeps the name.
+        drop(vault);
+        let (mut vault, _) = launch(root);
+        assert_eq!(vault.take_renamed().kept.len(), 1);
+    }
+
+    // Only Windows refuses to move a file another app holds open.
+    #[cfg(windows)]
+    #[test]
+    fn a_page_held_open_by_another_app_is_listed_as_kept() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let long = "p".repeat(125);
+        outside(root, &format!("{long}.md"), "Held\n");
+        // Shares reading only, so it can't be moved meanwhile.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(root.join(format!("{long}.md")))
+            .unwrap();
+
+        let (mut vault, skipped) = launch(root);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(
+            vault.take_renamed().kept,
+            vec![Kept {
+                path: format!("{long}.md"),
+                reason: KeptReason::InUse,
+            }],
+        );
+        drop(held);
     }
 
     #[test]

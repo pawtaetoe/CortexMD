@@ -36,6 +36,16 @@ export function ancestorKeys(path) {
   return segments.map((_, index) => segments.slice(0, index + 1).join('/'))
 }
 
+// The pages directly inside `key` ('' for the top level) as `{ path, title }` from `titles`,
+// in the sidebar's order; a folder with no note of its own is left out.
+export function childPages(key, titles) {
+  let nodes = buildNoteTree([...titles].map(([path, title]) => ({ path, title })))
+  for (const step of key ? [...ancestorKeys(`${key}.md`), key] : []) {
+    nodes = nodes.find((node) => node.key === step)?.children ?? []
+  }
+  return nodes.filter((node) => node.path).map(({ path, title }) => ({ path, title }))
+}
+
 // The pages holding `path`, outermost first, as `{ path, title }` from `titles` (path to
 // title); a folder with no note of its own gives its name and a null `path`.
 export function ancestorPages(path, titles) {

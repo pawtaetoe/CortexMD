@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ancestorKeys, ancestorPages, buildNoteTree } from '../noteTree.js'
+import { ancestorKeys, ancestorPages, buildNoteTree, childPages } from '../noteTree.js'
 
 const note = (path, title) => ({ path, title })
 // `title` per node, with children nested, for readable expectations.
@@ -45,6 +45,46 @@ describe('ancestorKeys', () => {
 
   it('is empty for a top-level page', () => {
     expect(ancestorKeys('a.md')).toEqual([])
+  })
+})
+
+describe('childPages', () => {
+  const titles = new Map([
+    ['zen.md', 'Zen'],
+    ['area.md', 'area'],
+    ['area/week-10.md', 'Week 10'],
+    ['area/week-9.md', 'Week 9'],
+    ['area/week-9/notes.md', 'Notes'],
+    ['area/drafts/idea.md', 'Idea'],
+    ['meetings/standup.md', 'Standup'],
+  ])
+
+  it('lists the top-level pages for an empty key, in sidebar order', () => {
+    expect(childPages('', titles)).toEqual([
+      { path: 'area.md', title: 'area' },
+      { path: 'zen.md', title: 'Zen' },
+    ])
+  })
+
+  it('lists only the pages directly inside a page, leaving out folders with no page', () => {
+    expect(childPages('area', titles)).toEqual([
+      { path: 'area/week-9.md', title: 'Week 9' },
+      { path: 'area/week-10.md', title: 'Week 10' },
+    ])
+  })
+
+  it('lists the pages in a folder with no page of its own', () => {
+    expect(childPages('meetings', titles)).toEqual([
+      { path: 'meetings/standup.md', title: 'Standup' },
+    ])
+  })
+
+  it('is empty for a page with nothing inside it', () => {
+    expect(childPages('zen', titles)).toEqual([])
+  })
+
+  it('is empty for a key no note sits under', () => {
+    expect(childPages('missing/deeper', titles)).toEqual([])
   })
 })
 

@@ -20,6 +20,7 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [conten
 // - `opener`: the button that opened it, which closes it itself on a second click.
 // - `footer`: shown below the items, not focusable.
 // - `searchable`: a box at the top filters the items by label; focus stays in it.
+// - `noun`: what the items are, in the search box's hint and its no-match note.
 export function BlockMenu({
   groups: allGroups,
   anchor,
@@ -29,6 +30,7 @@ export function BlockMenu({
   opener,
   footer,
   searchable = false,
+  noun = 'actions',
 }) {
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
@@ -112,6 +114,8 @@ export function BlockMenu({
       role: searchable ? 'option' : choice ? 'menuitemradio' : 'menuitem',
       'aria-checked': choice && !searchable ? item.checked : undefined,
       'aria-selected': searchable ? itemIndex === index : undefined,
+      // An option's selection is the highlight, so a checked one is marked current.
+      'aria-current': searchable && item.checked ? 'true' : undefined,
       'aria-disabled': item.disabled || undefined,
       tabIndex: -1,
       onClick: () => activate(item),
@@ -187,7 +191,7 @@ export function BlockMenu({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search actions"
+            placeholder={`Search ${noun}`}
             aria-label={`Search ${label.toLowerCase()}`}
             role="combobox"
             aria-expanded="true"
@@ -198,7 +202,7 @@ export function BlockMenu({
           />
           {!items.length && (
             <p role="status" className="px-1 pt-2 text-sm text-stone-500 dark:text-stone-400">
-              No matching actions
+              No matching {noun}
             </p>
           )}
         </div>

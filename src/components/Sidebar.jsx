@@ -185,16 +185,11 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
         data-note-link={item.path}
         className="min-w-0 flex-1 truncate py-1 pr-1 pl-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
       >
-        {item.icon && (
-          <span aria-hidden="true" className="mr-1.5">
-            {item.icon}
-          </span>
-        )}
-        {item.title}
+        <PageLabel page={item} />
       </button>
       <button
         type="button"
-        aria-label={`Options for ${item.title}`}
+        aria-label={`Options for ${spokenTitle(item)}`}
         title="Unpin, copy and more"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
@@ -204,6 +199,49 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
         <span aria-hidden="true">⋯</span>
       </button>
     </li>
+  )
+}
+
+// A page's title for its row's button labels, telling a conflict copy from its page.
+const spokenTitle = (page) => (page.conflict ? `${page.title} (conflict copy)` : page.title)
+
+// A page's icon and title; a conflict copy is marked, as it usually has its page's title.
+function PageLabel({ page }) {
+  const label = (
+    <>
+      {page.icon && (
+        <span aria-hidden="true" className="mr-1.5">
+          {page.icon}
+        </span>
+      )}
+      {page.title}
+    </>
+  )
+  if (!page.conflict) return label
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="truncate">{label}</span>
+      {/* Screen readers hear the two apart. */}
+      <span className="sr-only">, </span>
+      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-100 px-1.5 text-xs font-normal text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+        <CopyIcon />
+        Conflict copy
+      </span>
+    </span>
+  )
+}
+
+// Two overlapping pages, drawn in the text colour.
+function CopyIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-3 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+    </svg>
   )
 }
 
@@ -508,7 +546,7 @@ function TreeNode({
           <button
             type="button"
             aria-expanded={open}
-            aria-label={`${open ? 'Hide' : 'Show'} pages inside ${node.title}`}
+            aria-label={`${open ? 'Hide' : 'Show'} pages inside ${spokenTitle(node)}`}
             onClick={() => onToggle(node.key)}
             className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-stone-400 hover:text-stone-700 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:text-stone-200"
           >
@@ -540,16 +578,11 @@ function TreeNode({
               data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
-              {node.icon && (
-                <span aria-hidden="true" className="mr-1.5">
-                  {node.icon}
-                </span>
-              )}
-              {node.title}
+              <PageLabel page={node} />
             </button>
             <button
               type="button"
-              aria-label={`Options for ${node.title}`}
+              aria-label={`Options for ${spokenTitle(node)}`}
               title="Copy, pin and more"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
@@ -561,7 +594,7 @@ function TreeNode({
             {!readOnly && (
               <button
                 type="button"
-                aria-label={`Add a page inside ${node.title}`}
+                aria-label={`Add a page inside ${spokenTitle(node)}`}
                 title="Add a page inside"
                 onClick={() => onCreate(node.path)}
                 className={`${rowAction} mr-1 opacity-0`}

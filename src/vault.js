@@ -6,6 +6,8 @@ import { READ_ONLY_HINT } from './readOnlyHint.js'
 // Failures reject with `{ code, message }`; `message` is safe to show and may be absent, so
 // show failures through `errorMessage`.
 
+// Every note as `{ path, title, icon, conflict }`; `conflict` is null, or for a conflict copy
+// `{ original }`, the path of the note it was kept from, null once that is gone.
 export const listNotes = () => invoke('list_notes')
 
 // Resolves to `{ frontmatter, body, review, properties }`; `properties` is `null` when the

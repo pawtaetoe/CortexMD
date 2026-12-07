@@ -260,6 +260,70 @@ describe('NoteEditor, a conflict copy', () => {
   })
 })
 
+describe('NoteEditor, a conflict copy found later', () => {
+  const COPY = 'plan.conflict-other.md'
+  const MINE = { frontmatter: '', body: 'Mine\n', review: '', properties: {}, rev: 'c1' }
+  const BASE = { body: 'Base\n', properties: {}, rev: 'r1' }
+
+  const button = (label) =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === label)
+  const dialog = () => container.querySelector('[role="dialog"]')
+  const notice = () => container.querySelector('article [role="status"].mb-6')
+  const settle = () => act(async () => {})
+
+  beforeEach(() => {
+    readNote.mockResolvedValue(MINE)
+    compareNotes.mockResolvedValue([[{ kind: 'added', text: 'Mine' }]])
+    // A test above leaves it refusing.
+    keepTheirs.mockResolvedValue()
+  })
+
+  it('opens Compare when asked, and Keep theirs bins the copy against both as compared', async () => {
+    const onCopyBinned = vi.fn()
+    await mount({ initialNote: BASE, compareRequest: { copy: COPY }, onCopyBinned })
+    await settle()
+    expect(compareNotes).toHaveBeenCalledExactlyOnceWith('plan.md', COPY)
+    expect(dialog().textContent).toContain('Yours: Mine')
+    act(() => button('Keep theirs').click())
+    await settle()
+    expect(keepTheirs).toHaveBeenCalledExactlyOnceWith('plan.md', BASE, COPY, MINE)
+    expect(onCopyBinned).toHaveBeenCalledExactlyOnceWith(COPY)
+    expect(dialog()).toBeNull()
+  })
+
+  it('opens Compare again for each new request, not on other renders', async () => {
+    const request = { copy: COPY }
+    await mount({ initialNote: BASE, compareRequest: request })
+    act(() => container.querySelector('[aria-label="Close compare"]').click())
+    await mount({ initialNote: BASE, compareRequest: request })
+    expect(dialog()).toBeNull()
+    await mount({ initialNote: BASE, compareRequest: { copy: COPY } })
+    expect(dialog()).not.toBeNull()
+  })
+
+  it('says on the copy which page it was kept from, offering Compare', async () => {
+    const onCompareCopy = vi.fn()
+    await mount({ path: COPY, copyOf: { original: 'plan.md' }, onCompareCopy })
+    expect(notice().textContent).toContain('A copy of “Plan”, kept when edits to it overlapped.')
+    act(() => button('Compare').click())
+    expect(onCompareCopy).toHaveBeenCalledOnce()
+  })
+
+  it('offers no Compare on a copy with no page beside it, or in a read-only vault', async () => {
+    await mount({ path: COPY, copyOf: { original: null }, onCompareCopy: vi.fn() })
+    expect(notice().textContent).toContain('The page it was kept from isn’t beside it anymore.')
+    expect(button('Compare')).toBeUndefined()
+    await mount({ path: COPY, copyOf: { original: 'plan.md' }, readOnly: true })
+    expect(notice().textContent).toContain('A copy of “Plan”')
+    expect(button('Compare')).toBeUndefined()
+  })
+
+  it('shows no copy notice on other pages', async () => {
+    await mount()
+    expect(notice()).toBeNull()
+  })
+})
+
 describe('NoteEditor, fold changes', () => {
   it('pass on a pending change at once through foldsRef, and only once', async () => {
     const onFoldsChange = vi.fn()

@@ -121,6 +121,39 @@ describe('Sidebar', () => {
     expect(expanded).toEqual(['true', 'false'])
   })
 
+  it('marks conflict copies in the tree and Pinned, and only them, opening them as usual', () => {
+    const copy = { path: 'reading.conflict-d.md', title: 'Reading', conflict: { original: null } }
+    render({
+      notes: { status: 'ready', items: [...ITEMS, copy] },
+      pinned: [copy, { path: 'reading.md', title: 'Reading' }],
+    })
+    const titles = [...container.querySelectorAll('[data-note-link]')].map(
+      (link) => link.textContent,
+    )
+    expect(titles).toEqual([
+      'Reading, Conflict copy',
+      'Reading',
+      'Cortex',
+      'Sync',
+      'Merge',
+      'Reading',
+      'Reading, Conflict copy',
+    ])
+    const labels = [...container.querySelectorAll('button[aria-label*="Reading"]')].map((each) =>
+      each.getAttribute('aria-label'),
+    )
+    expect(labels).toEqual([
+      'Options for Reading (conflict copy)',
+      'Options for Reading',
+      'Options for Reading',
+      'Add a page inside Reading',
+      'Options for Reading (conflict copy)',
+      'Add a page inside Reading (conflict copy)',
+    ])
+    act(() => button('Reading, Conflict copy').click())
+    expect(onOpen).toHaveBeenCalledWith({ path: copy.path, title: 'Reading' })
+  })
+
   it('collapses every page at once', () => {
     render()
     act(() => button('Show pages inside Cortex').click())

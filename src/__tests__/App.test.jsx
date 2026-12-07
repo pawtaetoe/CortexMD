@@ -4,11 +4,21 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
-import { linkedFrom, listNotes, movePage, readNote, saveNote } from '../vault.js'
+import {
+  compareNotes,
+  keepTheirs,
+  linkedFrom,
+  listNotes,
+  movePage,
+  readNote,
+  saveNote,
+} from '../vault.js'
 
 vi.mock('../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
   binPage: vi.fn(async () => {}),
+  compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),
+  keepTheirs: vi.fn(async () => {}),
   linkedFrom: vi.fn(async () => []),
   listNotes: vi.fn(),
   movePage: vi.fn(),
@@ -19,8 +29,11 @@ vi.mock('../vault.js', async (importOriginal) => ({
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
-// jsdom has no layout.
+// jsdom has no layout; focusing the text scrolls the caret into view.
+const LINE = { left: 0, top: 0, right: 0, bottom: 16, width: 0, height: 16, x: 0, y: 0 }
 Element.prototype.scrollIntoView = () => {}
+Range.prototype.getClientRects = () => [LINE]
+Range.prototype.getBoundingClientRect = () => LINE
 
 const VAULT = '/home/me/Notes'
 const BEFORE = [
@@ -168,6 +181,88 @@ describe('App, a Linked from entry', () => {
       delete window.matchMedia
     }
     expect(morphed).toEqual([false])
+  })
+})
+
+describe('App, a conflict copy found later', () => {
+  const COPY = 'a.conflict-other.md'
+  const ITEMS = [...BEFORE, { path: COPY, title: 'A', conflict: { original: 'a.md' } }]
+  const note = (body, rev) => ({ frontmatter: '', body, review: '', properties: {}, rev })
+  const dialog = () => document.querySelector('[role="dialog"][aria-labelledby="compare-heading"]')
+  const button = (label) =>
+    [...container.querySelectorAll('button')].find((each) => each.textContent === label)
+
+  // Opens the copy, its page `a.md` holding `Theirs`.
+  async function openCopy() {
+    listNotes.mockResolvedValue(ITEMS)
+    readNote.mockImplementation(async (path) =>
+      path === COPY ? note('Mine\n', 'c1') : note('Theirs\n', 'r1'),
+    )
+    const initial = { items: ITEMS, last: { entry: ITEMS[2], note: note('Mine\n', 'c1') } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+  }
+
+  afterEach(() =>
+    readNote.mockImplementation(async () => ({
+      body: '## Plan\n\nText\n',
+      properties: {},
+      rev: 'r1',
+    })),
+  )
+
+  it('opens its page with Compare from the ⋯ menu, and Keep theirs bins the copy', async () => {
+    await openCopy()
+    await runPageAction('Compare with original…')
+    expect(container.querySelector('.note-content').editor.getText()).toBe('Theirs')
+    expect(compareNotes).toHaveBeenCalledExactlyOnceWith('a.md', COPY)
+    expect(dialog().textContent).toContain('Yours: Mine')
+    listNotes.mockResolvedValue(BEFORE)
+    act(() =>
+      [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep theirs').click(),
+    )
+    await settle()
+    expect(keepTheirs).toHaveBeenCalledExactlyOnceWith(
+      'a.md',
+      note('Theirs\n', 'r1'),
+      COPY,
+      note('Mine\n', 'c1'),
+    )
+    expect(dialog()).toBeNull()
+    expect(container.querySelector(`[data-note-link="${COPY}"]`)).toBeNull()
+  })
+
+  it('saves what was typed in the copy before comparing from its notice', async () => {
+    saveNote.mockResolvedValue({ status: 'saved', note: note('Mine typed\n', 'c2'), merged: false })
+    await openCopy()
+    expect(button('Compare')).toBeDefined()
+    act(() => container.querySelector('.note-content').editor.commands.insertContent(' typed'))
+    await act(async () => button('Compare').click())
+    await settle()
+    expect(saveNote).toHaveBeenCalledOnce()
+    expect(saveNote.mock.calls[0][0]).toBe(COPY)
+    expect(saveNote.mock.invocationCallOrder[0]).toBeLessThan(
+      compareNotes.mock.invocationCallOrder[0],
+    )
+    expect(dialog()).not.toBeNull()
+  })
+
+  it('keeps the copy open when what was typed in it could not be saved', async () => {
+    saveNote
+      .mockResolvedValue({ status: 'saved', note: note('Mine typed\n', 'c2'), merged: false })
+      .mockRejectedValueOnce(new Error('Disk full'))
+    await openCopy()
+    act(() => container.querySelector('.note-content').editor.commands.insertContent(' typed'))
+    await act(async () => button('Compare').click())
+    await settle()
+    expect(saveNote.mock.calls[0][0]).toBe(COPY)
+    expect(compareNotes).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(container.querySelector('.note-content').editor.getText()).toContain('typed')
+    expect(container.textContent).toContain(
+      'Couldn’t save “A”, so it stays open. Your edits are still here.',
+    )
   })
 })
 

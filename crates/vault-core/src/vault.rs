@@ -34,6 +34,8 @@ const MAX_WRITE_ATTEMPTS: usize = 3;
 const MAX_SLUG_SUFFIX: usize = 100;
 // Path-hash chars appended to shortened conflict-copy names.
 const CONFLICT_TAG_LEN: usize = 8;
+// Between a conflict copy's note name and device id.
+const CONFLICT_MARK: &str = ".conflict-";
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
 // Path-hash chars naming a read-only vault's index folder.
@@ -1498,7 +1500,7 @@ fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<VaultPath> {
         Some((dir, stem)) => (format!("{dir}/"), stem),
         None => (String::new(), slug),
     };
-    let suffix = format!(".conflict-{device_id}.md");
+    let suffix = format!("{CONFLICT_MARK}{device_id}.md");
     let room = MAX_SEGMENT_BYTES
         .min(MAX_PATH_CHARS.saturating_sub(dir.len()))
         .checked_sub(suffix.len())
@@ -1516,6 +1518,74 @@ fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<VaultPath> {
         .find(|&i| stem.is_char_boundary(i))
         .unwrap_or(0);
     VaultPath::parse(&format!("{dir}{}-{tag}{suffix}", &stem[..cut]))
+}
+
+// The device id in a conflict copy's name, if `path` is named as one.
+fn conflict_device(path: &VaultPath) -> Option<&str> {
+    // A name can't start with the mark: hidden names aren't vault paths.
+    let (_, device) = file_stem(path).rsplit_once(CONFLICT_MARK)?;
+    (!device.is_empty()).then_some(device)
+}
+
+// Whether `path` is named as a conflict copy, `<note>.conflict-<device_id>.md`.
+pub fn is_conflict_copy(path: &VaultPath) -> bool {
+    conflict_device(path).is_some()
+}
+
+// A vault's notes by case-folded path, to find the note each conflict copy was kept from
+// without scanning them all per copy.
+pub struct ConflictOriginals<'a> {
+    notes: Vec<&'a VaultPath>,
+    by_key: HashMap<String, Vec<&'a VaultPath>>,
+}
+
+impl<'a> ConflictOriginals<'a> {
+    pub fn new(notes: impl IntoIterator<Item = &'a VaultPath>) -> Self {
+        let notes: Vec<_> = notes.into_iter().collect();
+        let mut by_key: HashMap<String, Vec<_>> = HashMap::new();
+        for note in &notes {
+            by_key.entry(note.fold_key()).or_default().push(*note);
+        }
+        Self { notes, by_key }
+    }
+
+    // The note whose conflict copy is at `copy`, else one whose copy's name differs only in
+    // case, as case-insensitive filesystems see them; `None` if `copy` isn't a copy or no such
+    // note is beside it. A shortened copy name matches only its note's exact path, as its tag
+    // hashes that.
+    pub fn of(&self, copy: &VaultPath) -> Option<&'a VaultPath> {
+        let device = conflict_device(copy)?;
+        let (named, _) = slug_of(copy).rsplit_once(CONFLICT_MARK)?;
+        let mut candidates: Vec<&VaultPath> = VaultPath::parse(&format!("{named}.md"))
+            .ok()
+            .and_then(|note| self.by_key.get(&note.fold_key()))
+            .cloned()
+            .unwrap_or_default();
+        // A shortened name ends in `-<tag>`, so its note is only found by trying those beside.
+        let tagged = named.rsplit_once('-').is_some_and(|(_, tag)| {
+            tag.len() == CONFLICT_TAG_LEN && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        if tagged {
+            fn dir(path: &VaultPath) -> Option<&str> {
+                path.as_str().rsplit_once('/').map(|(dir, _)| dir)
+            }
+            candidates.extend(
+                self.notes
+                    .iter()
+                    .copied()
+                    .filter(|note| *note != copy && dir(note) == dir(copy)),
+            );
+        }
+        let made: Vec<_> = candidates
+            .into_iter()
+            .filter_map(|note| Some((note, conflict_copy_path(note, device).ok()?)))
+            .collect();
+        let key = copy.fold_key();
+        made.iter()
+            .find(|(_, made)| made == copy)
+            .or_else(|| made.iter().find(|(_, made)| made.fold_key() == key))
+            .map(|(note, _)| *note)
+    }
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str> {
@@ -3402,6 +3472,56 @@ mod tests {
 
         let too_long_device = "d".repeat(120);
         assert!(conflict_copy_path(&long, &too_long_device).is_err());
+    }
+
+    #[test]
+    fn conflict_copies_are_told_by_name() {
+        assert!(is_conflict_copy(&note("notes/a.conflict-me-laptop.md")));
+        assert!(is_conflict_copy(&note("a.conflict-d.conflict-d.md")));
+        assert!(!is_conflict_copy(&note("notes/a.md")));
+        assert!(!is_conflict_copy(&note("notes/a.conflict-.md")));
+        assert!(!is_conflict_copy(&note("notes/a.conflict-d/b.md")));
+    }
+
+    #[test]
+    fn conflict_original_is_the_note_beside_whose_copy_it_is() {
+        let long = format!("notes/{}.md", "x".repeat(110));
+        let notes: Vec<VaultPath> = [
+            "notes/a.md",
+            "other/b.md",
+            "notes/a.conflict-d.md",
+            "notes/Plan.md",
+            long.as_str(),
+        ]
+        .into_iter()
+        .map(note)
+        .collect();
+        let originals = ConflictOriginals::new(&notes);
+        let original = |copy: &str| originals.of(&note(copy)).map(VaultPath::as_str);
+
+        assert_eq!(original("notes/a.conflict-alice.md"), Some("notes/a.md"));
+        // A copy of a copy.
+        assert_eq!(
+            original("notes/a.conflict-d.conflict-d.md"),
+            Some("notes/a.conflict-d.md"),
+        );
+        let shortened = conflict_copy_path(&note(&long), "d").unwrap();
+        assert_eq!(original(shortened.as_str()), Some(long.as_str()));
+        // Named only in another case, as NTFS and APFS match it.
+        assert_eq!(original("notes/plan.conflict-d.md"), Some("notes/Plan.md"));
+        // The note is in another folder, or gone.
+        assert_eq!(original("notes/b.conflict-d.md"), None);
+        assert_eq!(original("notes/c.conflict-d.md"), None);
+        assert_eq!(original("notes/a.md"), None);
+    }
+
+    #[test]
+    fn conflict_original_prefers_the_exact_name() {
+        let notes: Vec<VaultPath> = ["A.md", "a.md"].into_iter().map(note).collect();
+        assert_eq!(
+            ConflictOriginals::new(&notes).of(&note("a.conflict-d.md")),
+            Some(&note("a.md")),
+        );
     }
 
     const PDF: &[u8] = b"%PDF-1.7\nreport";

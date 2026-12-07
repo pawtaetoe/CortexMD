@@ -36,6 +36,20 @@ describe('buildNoteTree', () => {
     ])
     expect(shape(tree)).toEqual(['Alpha', 'beta', 'Week 9', 'Week 10'])
   })
+
+  it('keeps what a conflict copy was kept from, and null for other pages and folders', () => {
+    const conflict = { original: 'plan.md' }
+    const tree = buildNoteTree([
+      note('plan.md', 'Plan'),
+      { ...note('plan.conflict-d.md', 'Plan'), conflict },
+      note('meetings/standup.md', 'Standup'),
+    ])
+    expect(tree.map((node) => [node.key, node.conflict])).toEqual([
+      ['meetings', null],
+      ['plan', null],
+      ['plan.conflict-d', conflict],
+    ])
+  })
 })
 
 describe('ancestorKeys', () => {

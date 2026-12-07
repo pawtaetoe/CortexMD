@@ -124,14 +124,17 @@ export function App({ vault, initial, onSwitched }) {
   const openPath = useRef(initial?.last?.entry.path ?? null)
   // `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`) puts the cursor in the note
   // once it shows, 'rename' selecting the title and `{ link }` landing on a link (see
-  // NoteEditor); `withHistory` opens its history panel too.
+  // NoteEditor); `panel` opens its history panel too ('history'), or Compare with the conflict
+  // copy at `copy` (`{ compare: copy }`).
   // Resolves to whether the note is open.
   const openNote = useCallback(
-    async (entry, focus, withHistory = false) => {
+    async (entry, focus, panel) => {
+      const compare = panel?.compare ? { copy: panel.compare } : undefined
       // Reopening the open note would start a second saver over a stale base; a jump to a
-      // link in it only moves there.
+      // link in it only moves there, and Compare opens over it.
       if (entry.path === openPath.current) {
         if (focus?.link) setOpen((shown) => shown && { ...shown, focus })
+        if (compare) setOpen((shown) => shown && { ...shown, compare })
         return true
       }
       try {
@@ -145,8 +148,8 @@ export function App({ vault, initial, onSwitched }) {
           () => {
             setOpenError(null)
             setCalendarOpen(false)
-            setOpen({ path: entry.path, title: entry.title, note, focus })
-            setHistoryOpen(withHistory)
+            setOpen({ path: entry.path, title: entry.title, note, focus, compare })
+            setHistoryOpen(panel === 'history')
           },
           focus?.link ? null : noteSource(entry.path),
         )
@@ -225,6 +228,14 @@ export function App({ vault, initial, onSwitched }) {
   )
   const icons = useMemo(
     () => new Map(notes.items.filter((item) => item.icon).map((item) => [item.path, item.icon])),
+    [notes.items],
+  )
+  // Each listed conflict copy's `{ original }` (see vault.js `listNotes`).
+  const conflicts = useMemo(
+    () =>
+      new Map(
+        notes.items.filter((item) => item.conflict).map((item) => [item.path, item.conflict]),
+      ),
     [notes.items],
   )
   const pinnedItems = useMemo(() => pinnedNotes(pins, notes.items), [pins, notes.items])
@@ -353,7 +364,10 @@ export function App({ vault, initial, onSwitched }) {
             : active?.closest('.note-content')
               ? 'body'
               : undefined
-          setOpen((shown) => shown && { ...shown, path: now, note: reopened, focus })
+          // A remount must not open Compare again.
+          setOpen(
+            (shown) => shown && { ...shown, path: now, note: reopened, focus, compare: undefined },
+          )
         }
         movesUnderWay.current -= 1
       }
@@ -384,16 +398,19 @@ export function App({ vault, initial, onSwitched }) {
     [loadNotes, openNote],
   )
 
+  // Says the open note stays open, as what was typed there couldn't be saved.
+  const keepUnsavedOpen = () =>
+    setOpenError({
+      entry: null,
+      message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
+    })
   // Shows the calendar in place of the open note, once what was typed there is saved.
   const showCalendar = async () => {
     const saver = saverRef.current?.saver
     if (saver) {
       await saveAll(saver)
       if (saver.hasUnsaved) {
-        setOpenError({
-          entry: null,
-          message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
-        })
+        keepUnsavedOpen()
         return
       }
     }
@@ -465,12 +482,26 @@ export function App({ vault, initial, onSwitched }) {
     [pageMenu],
   )
   // Saves what was typed in the open note if it is `page` or one of its sub-pages, so a
-  // read of the files has it; waits out a save queued behind one running.
+  // read of the files has it; waits out a save queued behind one running. False when some
+  // of it couldn't be saved.
   const saveOpenWithin = async (page) => {
     const current = openPath.current
     const saver = saverRef.current?.saver
-    if (!current || !saver || !isWithin(current, page)) return
+    if (!current || !saver || !isWithin(current, page)) return true
     await saveAll(saver)
+    return !saver.hasUnsaved
+  }
+  // Opens the page the conflict copy `copy` was kept from with Compare over it, once what was
+  // typed in the copy is saved, so Compare shows it; the copy stays open if that save fails.
+  const compareCopy = async (copy) => {
+    const original = conflicts.get(copy)?.original
+    if (!original) return
+    if (!(await saveOpenWithin(copy))) {
+      keepUnsavedOpen()
+      return
+    }
+    const entry = { path: original, title: titles.get(original) ?? 'Untitled' }
+    await openNote(entry, undefined, { compare: copy })
   }
 
   // The vault panel, from the vault button or the palette: `{ anchor, opener, picks }`,
@@ -587,7 +618,11 @@ export function App({ vault, initial, onSwitched }) {
         // The panel returns focus to whatever was focused when it opened.
         opener.focus()
         if (isOpen) setHistoryOpen(true)
-        else await openNote(entry, undefined, true)
+        else await openNote(entry, undefined, 'history')
+      } else if (id === 'compare') {
+        // Compare returns focus to whatever was focused when it opened.
+        opener.focus()
+        await compareCopy(path)
       } else if (id === 'reveal') {
         await revealPage(path)
         opener.focus()
@@ -868,6 +903,13 @@ export function App({ vault, initial, onSwitched }) {
                   foldsRef={foldsRef}
                   root={root}
                   readOnly={readOnly}
+                  compareRequest={open.compare}
+                  copyOf={conflicts.get(open.path)}
+                  onCompareCopy={() =>
+                    compareCopy(open.path).catch((error) =>
+                      setOpenError({ entry: null, message: errorMessage(error) }),
+                    )
+                  }
                   onPageMenu={(opener) => openPageMenu(open.path, opener)}
                   pageMenuOpen={Boolean(
                     pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
@@ -907,6 +949,7 @@ export function App({ vault, initial, onSwitched }) {
             font={fonts.fontOf(pageMenu.path)}
             pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
+            copyOf={conflicts.get(pageMenu.path)?.original}
             readOnly={readOnly}
             onRun={runPageAction}
             onClose={closePageMenu}

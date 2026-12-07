@@ -169,6 +169,18 @@ function importHeaders(target) {
 // Opens an embedded file, named as `describeAttachment` takes it, in the system's default app.
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
+// Appends `- HH:MM text` to today's inbox page (docs/03 §5), on the Server side while it is
+// open, else Local; resolves to the page's path.
+export const capture = (text) => invoke('capture', { text })
+
+// Mobile only: captures what other apps shared to CortexMD meanwhile; resolves to the inbox
+// pages they went to, `[]` when nothing waited.
+export const captureShared = () => invoke('capture_shared')
+
+// Mobile only: calls `handler()` each time the app comes back to the foreground. Resolves to
+// a function that stops listening.
+export const onAppResumed = (handler) => listen('app-resumed', () => handler())
+
 // Settings → Server (docs/03 §4): `{ enabled, url, user, deviceId, active, tokenSaved }`,
 // `active` while the Server side is open, `tokenSaved` false when there is no credential
 // store, so pairing lasts this session.

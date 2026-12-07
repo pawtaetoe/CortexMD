@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { networkSummary } from './networkNotice.js'
 import { chooseVaultFolder, errorMessage, openChosenVault, openKnownVault } from './vault.js'
+import { isMobile } from '../ui/compact.js'
 import { usePopover } from '../ui/usePopover.js'
 import { VaultList, useKnownVaults } from './VaultList.jsx'
 
@@ -124,7 +125,8 @@ export function VaultPanel({ vault, anchor, opener, picking = false, onOpen, onC
         >
           {opening ? `Opening “${step.name}”…` : (step.note ?? '')}
         </p>
-        {step.kind === 'idle' && (
+        {/* A phone's vault is the app's own folder; there is no other to open. */}
+        {step.kind === 'idle' && !isMobile && (
           <button ref={addButton} type="button" className={primaryButton} onClick={choose}>
             Open another folder…
           </button>

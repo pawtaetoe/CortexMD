@@ -3,6 +3,7 @@ import { FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
 import { NOTE_WIDTHS } from '../pages/noteWidth.js'
 import { AgentAccessSettings } from './AgentAccessSettings.jsx'
 import { ServerSettings } from './ServerSettings.jsx'
+import { isMobile } from '../ui/compact.js'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 import { usePopover } from '../ui/usePopover.js'
 
@@ -77,7 +78,8 @@ export function SettingsPanel({
         A page’s ⋯ menu can set its own font and text size.
       </p>
       <ServerSettings onChange={onServerChange} />
-      <AgentAccessSettings />
+      {/* Coding agents don't run on phones, so there is no endpoint (docs/02 §6). */}
+      {!isMobile && <AgentAccessSettings />}
     </div>
   )
 }

@@ -82,7 +82,7 @@ export function Sidebar({
           aria-label={vault ? `Vault ${vault.name}. Switch vaults` : 'Vaults'}
           title={vault?.root}
           onClick={(event) => onVault(event.currentTarget)}
-          className="-ml-2 flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold tracking-tight transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
+          className="-ml-2 flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-sm pointer-coarse:py-3 font-semibold tracking-tight transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
         >
           <span className="truncate">{vault?.name ?? 'CortexMD'}</span>
           <span aria-hidden="true" className="text-[0.6rem] text-stone-400">
@@ -93,7 +93,7 @@ export function Sidebar({
           type="button"
           {...offWhen(readOnly)}
           onClick={() => !readOnly && onCreate()}
-          className={`flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800 ${offClasses}`}
+          className={`flex items-center gap-1 rounded-md px-2 py-1 text-sm text-stone-600 pointer-coarse:py-3 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800 ${offClasses}`}
         >
           <span aria-hidden="true">+</span> New page
         </button>
@@ -104,7 +104,7 @@ export function Sidebar({
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Search notes"
         aria-label="Search notes"
-        className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm outline-none transition-colors duration-[120ms] placeholder:text-stone-400 focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:border-stone-700 dark:bg-stone-900 dark:focus-visible:ring-indigo-900"
+        className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm outline-none pointer-coarse:py-3 pointer-coarse:text-base transition-colors duration-[120ms] placeholder:text-stone-400 focus:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:border-stone-700 dark:bg-stone-900 dark:focus-visible:ring-indigo-900"
       />
       <button
         type="button"
@@ -218,7 +218,7 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
         aria-current={active ? 'page' : undefined}
         onClick={() => onOpen({ path: item.path, title: item.title })}
         data-note-link={item.path}
-        className="min-w-0 flex-1 truncate py-1 pr-1 pl-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
+        className="min-w-0 flex-1 truncate py-1 pr-1 pl-2 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
       >
         <PageLabel page={item} />
       </button>
@@ -308,7 +308,7 @@ function SettingsIcon() {
 }
 
 // A calendar page, drawn in the text colour.
-function CalendarIcon() {
+export function CalendarIcon() {
   return (
     <svg
       aria-hidden="true"
@@ -527,7 +527,7 @@ function PageTree({
             id={headingId}
             aria-expanded={sideOpen}
             onClick={() => setSideOpen(!sideOpen)}
-            className={`${sectionHeading} flex items-center gap-1.5 rounded-md pt-1 focus-visible:outline-2 focus-visible:outline-indigo-400`}
+            className={`${sectionHeading} flex items-center gap-1.5 rounded-md pt-1 pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400`}
           >
             <span
               aria-hidden="true"
@@ -695,7 +695,7 @@ function TreeNode({
             aria-expanded={open}
             aria-label={`${open ? 'Hide' : 'Show'} pages inside ${spokenTitle(node)}`}
             onClick={() => onToggle(node.key)}
-            className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-stone-400 hover:text-stone-700 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:text-stone-200"
+            className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-stone-400 pointer-coarse:h-11 pointer-coarse:w-9 hover:text-stone-700 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:text-stone-200"
           >
             <span
               aria-hidden="true"
@@ -705,14 +705,14 @@ function TreeNode({
             </span>
           </button>
         ) : (
-          <span aria-hidden="true" className="w-5 shrink-0" />
+          <span aria-hidden="true" className="w-5 shrink-0 pointer-coarse:w-9" />
         )}
         {node.path === null ? (
           // A folder with no page of its own: it only groups what is inside.
           <button
             type="button"
             onClick={() => onToggle(node.key)}
-            className="min-w-0 flex-1 truncate py-1 pr-2 text-left text-sm text-stone-500 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400"
+            className="min-w-0 flex-1 truncate py-1 pr-2 text-left text-sm text-stone-500 pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400"
           >
             {node.title}
           </button>
@@ -723,7 +723,7 @@ function TreeNode({
               aria-current={active ? 'page' : undefined}
               onClick={() => onOpen({ path: node.path, title: node.title })}
               data-note-link={node.path}
-              className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-400"
+              className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
               <PageLabel page={node} />
             </button>
@@ -744,7 +744,7 @@ function TreeNode({
                 aria-label={`Add a page inside ${spokenTitle(node)}`}
                 title="Add a page inside"
                 onClick={() => onCreate(node.path)}
-                className={`${rowAction} mr-1 opacity-0`}
+                className={`${rowAction} mr-1 opacity-0 pointer-coarse:hidden`}
               >
                 <span aria-hidden="true">+</span>
               </button>
@@ -814,7 +814,7 @@ function NoteRow({ item, active, onOpen, detail }) {
         type="button"
         aria-current={active ? 'page' : undefined}
         onClick={() => onOpen({ path: item.path, title: item.title })}
-        className={`w-full rounded-md px-2 py-1 text-left text-sm transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:outline-indigo-400 ${
+        className={`w-full rounded-md px-2 py-1 text-left text-sm transition-colors pointer-coarse:py-3 duration-[120ms] focus-visible:outline-2 focus-visible:outline-indigo-400 ${
           active
             ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
             : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
@@ -858,11 +858,11 @@ const offClasses =
 
 // A row's ⋯ and + buttons, shown while the row is hovered or they have focus.
 const rowAction =
-  'flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-500 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 group-hover:opacity-100 dark:text-stone-400 dark:hover:bg-stone-700'
+  'flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-500 pointer-coarse:size-11 pointer-coarse:opacity-100 transition-opacity duration-[120ms] hover:bg-stone-300/60 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-400 group-hover:opacity-100 dark:text-stone-400 dark:hover:bg-stone-700'
 
 // Calendar, and Bin and Settings at the foot of the sidebar.
 const footerButton =
-  'flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800'
+  'flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-stone-600 pointer-coarse:py-3 transition-colors duration-[120ms] hover:bg-stone-200/70 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-300 dark:hover:bg-stone-800'
 
 // A section's name in the sidebar: Pinned, Pages.
 const sectionHeading = 'px-2 pb-1 text-xs font-medium text-stone-500 dark:text-stone-400'

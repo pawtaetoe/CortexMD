@@ -58,14 +58,16 @@ export const OPEN_VAULT_COMMAND = {
   action: { kind: 'vault' },
 }
 
-// The commands to offer: History and Move only with a page open, and nothing that changes
-// a read-only vault or needs its history.
-export function paletteCommands({ noteIsOpen, readOnly }) {
-  if (readOnly) return [OPEN_VAULT_COMMAND]
+// The commands to offer: History and Move only with a page open, nothing that changes a
+// read-only vault or needs its history, and no folder to open on a phone, whose vault is
+// the app's own (`mobile`).
+export function paletteCommands({ noteIsOpen, readOnly, mobile = false }) {
+  const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
+  if (readOnly) return openVault
   return [
     ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
     NEW_PAGE_COMMAND,
-    OPEN_VAULT_COMMAND,
+    ...openVault,
   ]
 }
 

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyText } from './ui/clipboard.js'
 import { BinPanel } from './sidebar/BinPanel.jsx'
+import { BottomNav } from './sidebar/BottomNav.jsx'
 import { CalendarView } from './calendar/CalendarView.jsx'
+import { CaptureSheet } from './panels/CaptureSheet.jsx'
 import { CommandPalette } from './panels/CommandPalette.jsx'
 import { linkedFromAfterMoves } from './editor/components/LinkedFrom.jsx'
 import { NoteEditor } from './editor/components/NoteEditor.jsx'
@@ -32,12 +34,14 @@ import {
 import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './panels/palette.js'
 import {
   binPage,
+  captureShared,
   createNote,
   createSubPage,
   duplicatePage,
   errorMessage,
   listNotes,
   movePage,
+  onAppResumed,
   onVaultChanged,
   readNote,
   reopenVault,
@@ -47,6 +51,7 @@ import {
 import { SIDE_LABELS, plainPath, sideOf } from './vault/sides.js'
 import { switchVault } from './vault/vaultSwitch.js'
 import { useSyncStatus } from './vault/syncStatus.js'
+import { isMobile, useCompact } from './ui/compact.js'
 import { noteSource, showView } from './ui/viewTransition.js'
 
 // Saves what the note's saver holds, waiting out a save queued behind one running.
@@ -96,6 +101,11 @@ export function App({ vault, initial, onSwitched }) {
   const [historyOpen, setHistoryOpen] = useState(false)
   // The calendar shows in place of a note, opened from the sidebar.
   const [calendarOpen, setCalendarOpen] = useState(false)
+  // On a phone (docs/03 §5) the sidebar is a page of its own, the Pages tab, shown while
+  // `pagesShown` and whenever nothing else is open.
+  const compact = useCompact()
+  const [pagesShown, setPagesShown] = useState(false)
+  const [captureOpen, setCaptureOpen] = useState(false)
   // The Server side is open beside Local (docs/02 §4), so both show and lists say which
   // side each page is on.
   const [serverActive, setServerActive] = useState(false)
@@ -165,6 +175,7 @@ export function App({ vault, initial, onSwitched }) {
           () => {
             setOpenError(null)
             setCalendarOpen(false)
+            setPagesShown(false)
             setOpen({ path: entry.path, title: entry.title, note, focus, compare })
             setHistoryOpen(panel === 'history')
           },
@@ -272,7 +283,10 @@ export function App({ vault, initial, onSwitched }) {
     [recents, notes.items, openedPath],
   )
   const readOnly = Boolean(vault?.readOnly)
-  const commands = useMemo(() => paletteCommands({ noteIsOpen, readOnly }), [noteIsOpen, readOnly])
+  const commands = useMemo(
+    () => paletteCommands({ noteIsOpen, readOnly, mobile: isMobile }),
+    [noteIsOpen, readOnly],
+  )
 
   // The open note's saver, so a move can hold its saves.
   const saverRef = useRef(null)
@@ -464,8 +478,48 @@ export function App({ vault, initial, onSwitched }) {
       setOpen(null)
       setHistoryOpen(false)
       setCalendarOpen(true)
+      setPagesShown(false)
     })
   }
+
+  // Opens the inbox page a capture went to, so what was saved shows; no cursor, so a
+  // phone's keyboard stays down.
+  const openCaptured = useCallback(
+    async (path) => {
+      const items = await loadNotes()
+      const entry = items.find((item) => item.path === path) ?? { path, title: 'Inbox' }
+      setNews(`Saved to ${entry.title}`)
+      // Already open, the note only needs bringing to the front.
+      if (entry.path === openPath.current) showView(() => setPagesShown(false))
+      else await openNote(entry)
+    },
+    [loadNotes, openNote],
+  )
+  const openCapturedNow = useRef(openCaptured)
+  useEffect(() => {
+    openCapturedNow.current = openCaptured
+  }, [openCaptured])
+  // On a phone, what other apps shared to CortexMD is captured when the window starts and
+  // whenever the app comes back to the foreground (docs/03 §5).
+  useEffect(() => {
+    if (!isMobile) return undefined
+    const take = async () => {
+      try {
+        const paths = await captureShared()
+        if (paths.length) await openCapturedNow.current(paths.at(-1))
+      } catch (error) {
+        setOpenError({
+          entry: null,
+          message: `Couldn’t save what you shared. ${errorMessage(error)}`,
+        })
+      }
+    }
+    take()
+    const listening = onAppResumed(take)
+    return () => {
+      listening.then((stop) => stop())
+    }
+  }, [])
 
   // Moves `page` with its sub-pages to the Bin; the open note closes if it was among them.
   const discard = async (page) => {
@@ -750,6 +804,44 @@ export function App({ vault, initial, onSwitched }) {
     if (!opened) returnTo?.focus?.()
   }
 
+  // On a phone, the page list shows in place of the main area.
+  const pagesOnly = compact && (pagesShown || (!open && !calendarOpen))
+  const sidebar = (
+    <Sidebar
+      vault={vault}
+      readOnly={readOnly}
+      calendarOpen={calendarOpen}
+      onCalendar={showCalendar}
+      vaultOpen={Boolean(vaultView)}
+      onVault={(opener) => showVaultPanel(opener)}
+      pinned={pinnedItems}
+      settingsOpen={Boolean(settingsView)}
+      onSettings={(opener) => {
+        const { left, top, bottom } = opener.getBoundingClientRect()
+        setSettingsView((current) => (current ? null : { opener, anchor: { left, top, bottom } }))
+      }}
+      notes={notes}
+      activePath={open?.path ?? null}
+      onOpen={openNote}
+      onCreate={createAndOpen}
+      onMove={movePageTo}
+      moves={lastMoves}
+      onRetry={loadNotes}
+      onPageMenu={openPageMenu}
+      // Only the row whose ⋯ opened the menu shows it open.
+      menuPath={menuFrom === 'tree' ? pageMenu.path : null}
+      pinnedMenuPath={menuFrom === 'pinned' ? pageMenu.path : null}
+      onBin={(opener, side) => {
+        const { left, top, bottom } = opener.getBoundingClientRect()
+        setBinView((current) =>
+          current?.opener === opener ? null : { opener, side, anchor: { left, top, bottom } },
+        )
+      }}
+      serverActive={serverActive}
+      syncStatus={syncStatus}
+    />
+  )
+
   return (
     <>
       <div
@@ -757,50 +849,33 @@ export function App({ vault, initial, onSwitched }) {
         inert={switching}
         aria-busy={switching}
         onAnimationEnd={(event) => event.target === event.currentTarget && setEntering(false)}
-        // The sidebar narrows to its old width only in a narrow window.
-        className={`grid h-full grid-cols-[clamp(16rem,30vw,24rem)_minmax(0,1fr)] bg-stone-50 text-stone-800 transition-opacity duration-[120ms] dark:bg-stone-900 dark:text-stone-200 ${
+        // The sidebar narrows to its old width only in a narrow window; a phone stacks the
+        // view over its bottom navigation.
+        className={`${
+          compact ? 'flex flex-col' : 'grid grid-cols-[clamp(16rem,30vw,24rem)_minmax(0,1fr)]'
+        } h-full bg-stone-50 text-stone-800 transition-opacity duration-[120ms] dark:bg-stone-900 dark:text-stone-200 ${
           switching ? 'opacity-70' : ''
         } ${entering ? 'vault-enter' : ''}`}
       >
-        <Sidebar
-          vault={vault}
-          readOnly={readOnly}
-          calendarOpen={calendarOpen}
-          onCalendar={showCalendar}
-          vaultOpen={Boolean(vaultView)}
-          onVault={(opener) => showVaultPanel(opener)}
-          pinned={pinnedItems}
-          settingsOpen={Boolean(settingsView)}
-          onSettings={(opener) => {
-            const { left, top, bottom } = opener.getBoundingClientRect()
-            setSettingsView((current) =>
-              current ? null : { opener, anchor: { left, top, bottom } },
-            )
-          }}
-          notes={notes}
-          activePath={open?.path ?? null}
-          onOpen={openNote}
-          onCreate={createAndOpen}
-          onMove={movePageTo}
-          moves={lastMoves}
-          onRetry={loadNotes}
-          onPageMenu={openPageMenu}
-          // Only the row whose ⋯ opened the menu shows it open.
-          menuPath={menuFrom === 'tree' ? pageMenu.path : null}
-          pinnedMenuPath={menuFrom === 'pinned' ? pageMenu.path : null}
-          onBin={(opener, side) => {
-            const { left, top, bottom } = opener.getBoundingClientRect()
-            setBinView((current) =>
-              current?.opener === opener ? null : { opener, side, anchor: { left, top, bottom } },
-            )
-          }}
-          serverActive={serverActive}
-          syncStatus={syncStatus}
-        />
+        {compact ? (
+          // Kept mounted while hidden, so the list keeps its place and folds.
+          <div
+            hidden={!pagesOnly}
+            className="view-enter grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]"
+          >
+            {sidebar}
+          </div>
+        ) : (
+          sidebar
+        )}
         <p role="status" className="sr-only">
           {news}
         </p>
-        <div className="flex min-h-0 min-w-0 flex-col bg-white dark:bg-stone-950">
+        {/* Hidden, not unmounted, behind the page list, so an open note keeps its edits. */}
+        <div
+          hidden={pagesOnly}
+          className={`flex min-h-0 min-w-0 flex-col bg-white dark:bg-stone-950 ${compact ? 'flex-1' : ''}`}
+        >
           {readOnly && (
             // Above the scroller, so it stays in view and full-height views keep their size.
             <div
@@ -973,6 +1048,29 @@ export function App({ vault, initial, onSwitched }) {
             )}
           </main>
         </div>
+        {compact && (
+          <BottomNav
+            current={pagesOnly ? 'pages' : calendarOpen ? 'calendar' : null}
+            readOnly={readOnly}
+            onPages={() => showView(() => setPagesShown(true))}
+            onSearch={() => setPaletteOpen(true)}
+            onCapture={() => setCaptureOpen(true)}
+            onCalendar={() =>
+              calendarOpen ? showView(() => setPagesShown(false)) : showCalendar()
+            }
+          />
+        )}
+        {captureOpen && (
+          <CaptureSheet
+            onSaved={(path) => {
+              setCaptureOpen(false)
+              openCaptured(path).catch((error) =>
+                setOpenError({ entry: null, message: errorMessage(error) }),
+              )
+            }}
+            onClose={() => setCaptureOpen(false)}
+          />
+        )}
         {paletteOpen && (
           <CommandPalette
             commands={commands}

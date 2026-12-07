@@ -80,8 +80,26 @@ body {
   animation: sheet-enter 160ms ease-out;
 }
 
+/* Bottom sheets on phones rise a little from the bottom edge. */
+@keyframes sheet-up-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.sheet-up-enter {
+  animation: sheet-up-enter 160ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   @keyframes sheet-enter {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes sheet-up-enter {
     from {
       opacity: 0;
     }

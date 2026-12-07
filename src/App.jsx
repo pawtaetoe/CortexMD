@@ -42,6 +42,7 @@ import { NewTabView } from './tabs/NewTabView.jsx'
 import { TabStrip, tabElementId, tabTitle } from './tabs/TabStrip.jsx'
 import { tabShortcut } from './tabs/tabKeys.js'
 import {
+  ADMIN_TAB,
   CALENDAR_TAB,
   ISSUES_TAB,
   NEW_TAB,
@@ -65,7 +66,14 @@ import { TemplateDialog } from './panels/TemplateDialog.jsx'
 import { FolderView } from './folders/FolderView.jsx'
 import { IssueDetail } from './github/IssueDetail.jsx'
 import { IssuesView } from './github/IssuesView.jsx'
-import { useGitHubStatus, useIssueRepos, useMirrorVersion } from './github/useGitHub.js'
+import { AdminView } from './github/admin/AdminView.jsx'
+import { readAdminRepo, writeAdminRepo } from './github/admin.js'
+import {
+  useAdminTokenSet,
+  useGitHubStatus,
+  useIssueRepos,
+  useMirrorVersion,
+} from './github/useGitHub.js'
 import { ViewSwitch } from './folders/ViewSwitch.jsx'
 import { hasSubPages, nextView, viewsWith } from './pages/pageViews.js'
 import { requestReview } from './review/reviewPrompt.js'
@@ -207,6 +215,11 @@ export function App({ vault, initial, onSwitched }) {
   const issuesOpen = shownTab.kind === 'issues'
   // Settings likewise, in a tab of its own.
   const settingsOpen = shownTab.kind === 'settings'
+  // Repository admin likewise, offered only while an admin token is set; the repository it
+  // manages is kept on the device.
+  const adminOpen = shownTab.kind === 'admin'
+  const adminTokenSet = useAdminTokenSet()
+  const [adminRepo, setAdminRepo] = useState(() => readAdminRepo())
   const [shownIssue, setShownIssue] = useState(null)
   const githubVersion = useMirrorVersion()
   const [githubStatus, setGithubStatus] = useGitHubStatus()
@@ -496,8 +509,9 @@ export function App({ vault, initial, onSwitched }) {
         mobile: isMobile,
         nextView: pageView && nextView(pageView),
         templates,
+        admin: adminTokenSet,
       }),
-    [noteIsOpen, folderShown, readOnly, pageView, templates],
+    [noteIsOpen, folderShown, readOnly, pageView, templates, adminTokenSet],
   )
 
   // The note being edited as page moves take it (`{ path, saver, retarget }`), or null.
@@ -675,6 +689,15 @@ export function App({ vault, initial, onSwitched }) {
     showTabs((state) =>
       tabsOn ? focusOrOpen(state, SETTINGS_TAB) : showInActive(state, SETTINGS_TAB),
     )
+  const chooseAdminRepo = (repo) => {
+    writeAdminRepo(repo)
+    setAdminRepo(repo)
+  }
+  // Repository admin the same way, managing `repo` when one is given.
+  const showAdmin = (repo) => {
+    if (repo) chooseAdminRepo(repo)
+    showTabs((state) => (tabsOn ? focusOrOpen(state, ADMIN_TAB) : showInActive(state, ADMIN_TAB)))
+  }
 
   // Opens the inbox page a capture went to, so what was saved shows; no cursor, so a
   // phone's keyboard stays down.
@@ -1052,6 +1075,10 @@ export function App({ vault, initial, onSwitched }) {
       showIssues()
       return
     }
+    if (action.kind === 'admin') {
+      showAdmin()
+      return
+    }
     if (action.kind === 'today') {
       try {
         const path = await openToday()
@@ -1138,7 +1165,8 @@ export function App({ vault, initial, onSwitched }) {
   const enter = instantView ? '' : 'view-enter'
   // On a phone, the page list shows in place of the main area.
   const pagesOnly =
-    compact && (pagesShown || (!open && !calendarOpen && !issuesOpen && !settingsOpen))
+    compact &&
+    (pagesShown || (!open && !calendarOpen && !issuesOpen && !settingsOpen && !adminOpen))
   const sidebar = (
     <Sidebar
       vault={vault}
@@ -1353,6 +1381,7 @@ export function App({ vault, initial, onSwitched }) {
                     onStatus={setGithubStatus}
                     onOpenIssue={setShownIssue}
                     onSettings={showSettings}
+                    onManage={adminTokenSet ? showAdmin : undefined}
                     onNews={setNews}
                   />
                 </div>
@@ -1369,6 +1398,16 @@ export function App({ vault, initial, onSwitched }) {
                       if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
                       loadNotes()
                     }}
+                    onManageRepos={() => showAdmin()}
+                  />
+                </div>
+              ) : adminOpen ? (
+                <div key={shownTab.id} className={enter}>
+                  <AdminView
+                    tokenSet={adminTokenSet}
+                    repo={adminRepo}
+                    onRepo={chooseAdminRepo}
+                    onSettings={showSettings}
                   />
                 </div>
               ) : open && folderShown ? (

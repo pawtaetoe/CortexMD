@@ -34,7 +34,17 @@ const FILTERS_KEY = 'cortexmd.issueFilters'
 // by label. The issue detail opens beside it.
 // - `version`: goes up when the mirror changed; `status`: the mirror's, as `githubStatus`.
 // - `onOpenIssue(issue)`: shows the issue detail; `onSettings()`: opens Settings.
-export function IssuesView({ version, status, onStatus, onOpenIssue, onSettings, onNews }) {
+// - `onManage(repo)`: opens Repository admin for the shown repository; given only while an
+//   admin token is set.
+export function IssuesView({
+  version,
+  status,
+  onStatus,
+  onOpenIssue,
+  onSettings,
+  onManage,
+  onNews,
+}) {
   // `{ repos }` from the settings, or `{ error }`; null until read.
   const [settings, setSettings] = useState(null)
   const [shown, setShown] = useState(() => readShown())
@@ -144,6 +154,16 @@ export function IssuesView({ version, status, onStatus, onOpenIssue, onSettings,
         <span className="ml-auto hidden text-xs text-stone-500 sm:inline dark:text-stone-400">
           {lastRefreshedText(status)}
         </span>
+        {onManage && repo && (
+          <button
+            type="button"
+            title={`Manage ${repo} on GitHub`}
+            onClick={() => onManage(repo)}
+            className={smallButton}
+          >
+            Manage
+          </button>
+        )}
         <button
           type="button"
           disabled={refreshing || status?.refreshing}

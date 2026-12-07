@@ -183,3 +183,16 @@ describe('IssuesView, Board', () => {
     expect(container.textContent).toContain('Cards move once the token has the project scope.')
   })
 })
+
+describe('IssuesView, Manage', () => {
+  it('offers no Manage without an admin token', async () => {
+    await render()
+    expect(button('Manage')).toBeUndefined()
+  })
+
+  it('manages the shown repository while an admin token is set', async () => {
+    await render({ onManage: vi.fn() })
+    await click(button('Manage'))
+    expect(props.onManage).toHaveBeenCalledWith('o/r')
+  })
+})

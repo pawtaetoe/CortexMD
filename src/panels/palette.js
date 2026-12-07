@@ -88,6 +88,15 @@ export const ISSUES_COMMAND = {
   action: { kind: 'issues' },
 }
 
+// Opens Repository admin (docs/04 §5); offered only while an admin token is set.
+export const ADMIN_COMMAND = {
+  id: 'admin',
+  title: 'Manage GitHub repository',
+  hint: 'Settings, people, secrets and automation of a repository',
+  keywords: ['manage', 'github', 'repository', 'repo', 'admin', 'secrets', 'collaborators'],
+  action: { kind: 'admin' },
+}
+
 const VIEW_HINTS = {
   table: 'Show the pages inside this one as a table',
   kanban: 'Show the pages inside this one as a board by status',
@@ -131,22 +140,26 @@ export function templateCommands(templates, labelSides = false) {
 // vault is the app's own (`mobile`).
 // - `nextView`: the view Toggle Table/Kanban goes to, given only for a page with sub-pages.
 // - `templates`: template commands, from `templateCommands`.
+// - `admin`: an admin token is set, so repositories can be managed.
 export function paletteCommands({
   noteIsOpen,
   readOnly,
   mobile = false,
   nextView = null,
   templates = [],
+  admin = false,
 }) {
   const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
   const toggleView = nextView ? [viewCommand(nextView)] : []
-  if (readOnly) return [...toggleView, ISSUES_COMMAND, ...openVault]
+  const manage = admin ? [ADMIN_COMMAND] : []
+  if (readOnly) return [...toggleView, ISSUES_COMMAND, ...manage, ...openVault]
   return [
     ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND, ...REVIEW_COMMANDS] : []),
     ...toggleView,
     NEW_PAGE_COMMAND,
     TODAY_COMMAND,
     ISSUES_COMMAND,
+    ...manage,
     ...templates,
     ...openVault,
   ]

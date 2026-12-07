@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ADMIN_TAB,
   CALENDAR_TAB,
   CLOSED_KEPT,
   NEW_TAB,
@@ -91,6 +92,13 @@ describe('opening', () => {
     let state = focusOrOpen(tabsOf(['a.md', 'b.md'], 0), SETTINGS_TAB)
     state = activateTab(state, state.tabs[2].id)
     expect(shape(focusOrOpen(state, SETTINGS_TAB))).toEqual(['a.md', '*settings', 'b.md'])
+  })
+
+  it('opens Repository admin beside the active tab, then switches to it', () => {
+    let state = focusOrOpen(tabsOf(['a.md', 'b.md'], 0), ADMIN_TAB)
+    expect(shape(state)).toEqual(['a.md', '*admin', 'b.md'])
+    state = activateTab(state, state.tabs[0].id)
+    expect(shape(focusOrOpen(state, ADMIN_TAB))).toEqual(['a.md', '*admin', 'b.md'])
   })
 })
 
@@ -225,9 +233,10 @@ describe('kept on the device', () => {
     let state = tabsOf(['a.md', 'calendar', 'new', 'server:b.md'], 3)
     state = closeTab(state, state.tabs[0].id)
     state = openTab(state, SETTINGS_TAB, false)
+    state = openTab(state, ADMIN_TAB, false)
     saveTabs(ROOT, state, storage)
     const restored = loadTabs(ROOT, storage)
-    expect(shape(restored)).toEqual(['calendar', 'new', '*server:b.md', 'settings'])
+    expect(shape(restored)).toEqual(['calendar', 'new', '*server:b.md', 'settings', 'admin'])
     expect(restored.closed).toEqual([])
     expect(shape(loadTabs('/other', storage))).toEqual(['*new'])
   })

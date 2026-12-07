@@ -73,6 +73,24 @@ describe('paletteCommands', () => {
     ])
   })
 
+  it('offers Manage GitHub repository only while an admin token is set, read-only too', () => {
+    expect(ids({ noteIsOpen: false, readOnly: false, admin: true })).toEqual([
+      'new',
+      'today',
+      'issues',
+      'admin',
+      'vault',
+    ])
+    expect(ids({ noteIsOpen: false, readOnly: true, admin: true })).toEqual([
+      'issues',
+      'admin',
+      'vault',
+    ])
+    const found = filterCommands('manage repo', paletteCommands({ noteIsOpen: false, admin: true }))
+    expect(titles(found)).toEqual(['Manage GitHub repository'])
+    expect(found[0].action).toEqual({ kind: 'admin' })
+  })
+
   it('toggles Table/Kanban only for a page with sub-pages, naming the next view', () => {
     const view = paletteCommands({ noteIsOpen: true, readOnly: false, nextView: 'kanban' })
     const toggle = view.find((command) => command.id === 'view')

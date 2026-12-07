@@ -349,6 +349,19 @@ export function IssuesIcon() {
   )
 }
 
+// A shield, for Repository admin, drawn in the text colour.
+export function AdminIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6Z" />
+    </svg>
+  )
+}
+
 // A bin, drawn in the text colour.
 function BinIcon() {
   return (

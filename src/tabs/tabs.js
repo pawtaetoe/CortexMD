@@ -3,7 +3,7 @@ import { readStored, writeStored } from '../vault/deviceStore.js'
 
 // Browser-style tabs on desktop (docs/03 §4 item 10). Each tab holds a note (`kind` 'note'
 // with its `path`), the Calendar ('calendar'), GitHub issues ('issues'), Settings
-// ('settings') or nothing yet ('new'). The state is
+// ('settings'), Repository admin ('admin') or nothing yet ('new'). The state is
 // `{ tabs: [{ id, kind, path, opener }], active: id, closed: [{ kind, path, index }] }`,
 // `closed` newest first; each function returns a new state, leaving the one given as is.
 
@@ -11,6 +11,7 @@ export const NEW_TAB = { kind: 'new', path: null }
 export const CALENDAR_TAB = { kind: 'calendar', path: null }
 export const ISSUES_TAB = { kind: 'issues', path: null }
 export const SETTINGS_TAB = { kind: 'settings', path: null }
+export const ADMIN_TAB = { kind: 'admin', path: null }
 export const noteTab = (path) => ({ kind: 'note', path })
 
 // Closed tabs kept for reopening, in memory only.
@@ -141,7 +142,7 @@ export function closeTabsOf(state, gone) {
 // Kept per vault on the device, like pins: the tabs and which is active, never the closed.
 const keyFor = (root) => `cortexmd.tabs:${root}`
 
-const KINDS = new Set(['note', 'calendar', 'issues', 'settings', 'new'])
+const KINDS = new Set(['note', 'calendar', 'issues', 'settings', 'admin', 'new'])
 const valid = (tab) =>
   tab && KINDS.has(tab.kind) && (tab.kind === 'note' ? typeof tab.path === 'string' : true)
 

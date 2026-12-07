@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { IS_APPLE } from '../panels/palette.js'
-import { CalendarIcon } from '../sidebar/Sidebar.jsx'
+import { CalendarIcon, IssuesIcon } from '../sidebar/Sidebar.jsx'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
 import { SIDE_LABELS, sideOf } from '../vault/sides.js'
 
@@ -12,9 +12,10 @@ const MOD = IS_APPLE ? '⌘' : 'Ctrl+'
 // The element id of tab `id`, which names the tab panel.
 export const tabElementId = (id) => `tab-${id}`
 
-// A tab's title for its label: the page's, "Calendar" or "New tab".
+// A tab's title for its label: the page's, "Calendar", "Issues" or "New tab".
 export function tabTitle(tab, titles) {
   if (tab.kind === 'calendar') return 'Calendar'
+  if (tab.kind === 'issues') return 'Issues'
   if (tab.kind === 'new') return 'New tab'
   return titles.get(tab.path) ?? 'Untitled'
 }
@@ -230,6 +231,8 @@ function Tab({
       >
         {tab.kind === 'calendar' ? (
           <CalendarIcon />
+        ) : tab.kind === 'issues' ? (
+          <IssuesIcon />
         ) : (
           icon && (
             <span aria-hidden="true" className="shrink-0">

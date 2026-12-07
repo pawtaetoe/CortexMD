@@ -79,6 +79,15 @@ export const TODAY_COMMAND = {
   action: { kind: 'today' },
 }
 
+// Shows the mirrored GitHub issues (docs/04 §3).
+export const ISSUES_COMMAND = {
+  id: 'issues',
+  title: 'Show GitHub issues',
+  hint: 'Issues from the repositories brought in, as a list or board',
+  keywords: ['issues', 'github', 'board', 'tasks', 'tickets', 'work'],
+  action: { kind: 'issues' },
+}
+
 const VIEW_HINTS = {
   table: 'Show the pages inside this one as a table',
   kanban: 'Show the pages inside this one as a board by status',
@@ -131,12 +140,13 @@ export function paletteCommands({
 }) {
   const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
   const toggleView = nextView ? [viewCommand(nextView)] : []
-  if (readOnly) return [...toggleView, ...openVault]
+  if (readOnly) return [...toggleView, ISSUES_COMMAND, ...openVault]
   return [
     ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND, ...REVIEW_COMMANDS] : []),
     ...toggleView,
     NEW_PAGE_COMMAND,
     TODAY_COMMAND,
+    ISSUES_COMMAND,
     ...templates,
     ...openVault,
   ]

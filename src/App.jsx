@@ -43,6 +43,7 @@ import { TabStrip, tabElementId, tabTitle } from './tabs/TabStrip.jsx'
 import { tabShortcut } from './tabs/tabKeys.js'
 import {
   CALENDAR_TAB,
+  ISSUES_TAB,
   NEW_TAB,
   activateTab,
   activeTab,
@@ -60,6 +61,9 @@ import {
 import { useTabs } from './tabs/useTabs.js'
 import { TemplateDialog } from './panels/TemplateDialog.jsx'
 import { FolderView } from './folders/FolderView.jsx'
+import { IssueDetail } from './github/IssueDetail.jsx'
+import { IssuesView } from './github/IssuesView.jsx'
+import { useGitHubStatus, useIssueRepos, useMirrorVersion } from './github/useGitHub.js'
 import { ViewSwitch } from './folders/ViewSwitch.jsx'
 import { hasSubPages, nextView, viewsWith } from './pages/pageViews.js'
 import { requestReview } from './review/reviewPrompt.js'
@@ -197,6 +201,12 @@ export function App({ vault, initial, onSwitched }) {
   const [tabsRestored, setTabsRestored] = useState(false)
   // The calendar shows in place of a note, in its tab.
   const calendarOpen = shownTab.kind === 'calendar'
+  // GitHub issues likewise, and the one whose detail shows over any view (`owner/repo#12`).
+  const issuesOpen = shownTab.kind === 'issues'
+  const [shownIssue, setShownIssue] = useState(null)
+  const githubVersion = useMirrorVersion()
+  const [githubStatus, setGithubStatus] = useGitHubStatus()
+  const issueRepos = useIssueRepos(githubVersion)
   // Where each tab left was scrolled to, so it shows there again; in memory only.
   const scrolls = useRef(new Map())
   const mainRef = useRef(null)
@@ -653,6 +663,8 @@ export function App({ vault, initial, onSwitched }) {
 
   // Shows the calendar in the current tab, once what was typed in the open note is saved.
   const showCalendar = () => showTabs((state) => showInActive(state, CALENDAR_TAB))
+  // Shows GitHub issues the same way.
+  const showIssues = () => showTabs((state) => showInActive(state, ISSUES_TAB))
 
   // Opens the inbox page a capture went to, so what was saved shows; no cursor, so a
   // phone's keyboard stays down.
@@ -1033,6 +1045,10 @@ export function App({ vault, initial, onSwitched }) {
       setTemplating({ path: action.path, title: action.title })
       return
     }
+    if (action.kind === 'issues') {
+      showIssues()
+      return
+    }
     if (action.kind === 'today') {
       try {
         const path = await openToday()
@@ -1118,13 +1134,15 @@ export function App({ vault, initial, onSwitched }) {
   // Views fade in as they mount, unless a tab switch showed them at once.
   const enter = instantView ? '' : 'view-enter'
   // On a phone, the page list shows in place of the main area.
-  const pagesOnly = compact && (pagesShown || (!open && !calendarOpen))
+  const pagesOnly = compact && (pagesShown || (!open && !calendarOpen && !issuesOpen))
   const sidebar = (
     <Sidebar
       vault={vault}
       readOnly={readOnly}
       calendarOpen={calendarOpen}
       onCalendar={showCalendar}
+      issuesOpen={issuesOpen}
+      onIssues={showIssues}
       vaultOpen={Boolean(vaultView)}
       onVault={(opener) => showVaultPanel(opener)}
       pinned={pinnedItems}
@@ -1325,6 +1343,23 @@ export function App({ vault, initial, onSwitched }) {
                   onChanged={loadNotes}
                   onNews={setNews}
                 />
+              ) : issuesOpen ? (
+                // The pane's height: the list and board scroll inside.
+                <div key={shownTab.id} className={`${enter} note-view h-full`}>
+                  <IssuesView
+                    version={githubVersion}
+                    status={githubStatus}
+                    onStatus={setGithubStatus}
+                    onOpenIssue={setShownIssue}
+                    onSettings={() => {
+                      const button = document.querySelector('[data-settings-button]')
+                      if (!button) return
+                      const { left, top, bottom } = button.getBoundingClientRect()
+                      setSettingsView({ opener: button, anchor: { left, top, bottom } })
+                    }}
+                    onNews={setNews}
+                  />
+                </div>
               ) : open && folderShown ? (
                 // The pane's height: the Table and board scroll inside, under the page bar.
                 <div key={`${shownTab.id}:${open.path}`} className={`${enter} note-view h-full`}>
@@ -1363,6 +1398,8 @@ export function App({ vault, initial, onSwitched }) {
                     historyOpen={historyOpen}
                     onHistoryOpenChange={setHistoryOpen}
                     onOpen={openNote}
+                    onOpenIssue={setShownIssue}
+                    issueRepos={readOnly ? undefined : issueRepos}
                     onTitleSaved={loadNotes}
                     onNoteCreated={loadNotes}
                     onCopyBinned={(copy) => {
@@ -1428,6 +1465,23 @@ export function App({ vault, initial, onSwitched }) {
               )
             }}
             onClose={() => setCaptureOpen(false)}
+          />
+        )}
+        {shownIssue && (
+          <IssueDetail
+            // Each issue starts its detail over.
+            key={shownIssue}
+            issue={shownIssue}
+            version={githubVersion}
+            statusMoves={Boolean(githubStatus?.statusMoves)}
+            onOpenIssue={setShownIssue}
+            onOpenNote={(entry) => {
+              setShownIssue(null)
+              loadNotes()
+                .then(() => openNote(entry))
+                .catch((error) => setOpenError({ entry: null, message: errorMessage(error) }))
+            }}
+            onClose={() => setShownIssue(null)}
           />
         )}
         {templating && (

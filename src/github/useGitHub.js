@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { githubStatus, onGitHubChanged, onGitHubStatus } from './github.js'
+import { githubInfo, githubStatus, onGitHubChanged, onGitHubStatus } from './github.js'
 
 const REFRESHED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -34,6 +34,25 @@ export function useGitHubStatus() {
   }, [])
   return [status, setStatus]
 }
+
+// The repositories brought in, read again with `version`; none until known.
+export function useIssueRepos(version) {
+  const [repos, setRepos] = useState(NO_REPOS)
+  useEffect(() => {
+    let current = true
+    githubInfo().then(
+      (info) => current && setRepos((shown) => (same(shown, info.repos) ? shown : info.repos)),
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [version])
+  return repos
+}
+
+const NO_REPOS = []
+const same = (a, b) => a.length === b.length && a.every((repo, at) => repo === b[at])
 
 // A number that goes up each time the mirror changes, for reads to depend on.
 export function useMirrorVersion() {

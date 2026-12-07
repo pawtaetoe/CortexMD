@@ -57,15 +57,20 @@ describe('paletteCommands', () => {
       'review-suggest',
       'new',
       'today',
+      'issues',
       'vault',
     ])
-    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual(['new', 'today', 'vault'])
+    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual(['new', 'today', 'issues', 'vault'])
   })
 
   it('offers nothing that changes a read-only vault, but views still toggle', () => {
     const templates = templateCommands([{ path: 'templates/a.md', title: 'A' }])
-    expect(ids({ noteIsOpen: true, readOnly: true, templates })).toEqual(['vault'])
-    expect(ids({ noteIsOpen: true, readOnly: true, nextView: 'table' })).toEqual(['view', 'vault'])
+    expect(ids({ noteIsOpen: true, readOnly: true, templates })).toEqual(['issues', 'vault'])
+    expect(ids({ noteIsOpen: true, readOnly: true, nextView: 'table' })).toEqual([
+      'view',
+      'issues',
+      'vault',
+    ])
   })
 
   it('toggles Table/Kanban only for a page with sub-pages, naming the next view', () => {

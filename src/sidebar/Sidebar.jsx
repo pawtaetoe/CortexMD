@@ -29,6 +29,7 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `pinned`: listed notes pinned to the top, in pin order.
 // - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
 // - `onCalendar()`: shows the calendar in the main area, marked current while `calendarOpen`.
+// - `onIssues()` (optional): shows GitHub issues likewise, current while `issuesOpen`.
 // - `readOnly`: the vault can't be changed, so New page and the Bin are off, saying why, and
 //   pages have no + and don't drag.
 export function Sidebar({
@@ -36,6 +37,8 @@ export function Sidebar({
   readOnly = false,
   calendarOpen = false,
   onCalendar,
+  issuesOpen = false,
+  onIssues,
   vaultOpen,
   onVault,
   pinned = [],
@@ -116,6 +119,17 @@ export function Sidebar({
         <CalendarIcon />
         Calendar
       </button>
+      {onIssues && (
+        <button
+          type="button"
+          aria-current={issuesOpen ? 'page' : undefined}
+          onClick={onIssues}
+          className={`${footerButton} -my-1 ${issuesOpen ? 'bg-stone-200/80 font-medium dark:bg-stone-800' : ''}`}
+        >
+          <IssuesIcon />
+          Issues
+        </button>
+      )}
       <FlipGroup
         watch={[notes.items, pinned]}
         moves={moves}
@@ -190,6 +204,7 @@ export function Sidebar({
         )}
         <button
           type="button"
+          data-settings-button
           aria-haspopup="dialog"
           aria-expanded={Boolean(settingsOpen)}
           onClick={(event) => onSettings(event.currentTarget)}
@@ -318,6 +333,20 @@ export function CalendarIcon() {
     >
       <rect x="3" y="5" width="18" height="16" rx="2" />
       <path d="M3 10h18M8 3v4M16 3v4" />
+    </svg>
+  )
+}
+
+// An issue: a ring round a dot, drawn in the text colour.
+export function IssuesIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="1.5" className="fill-current" />
     </svg>
   )
 }

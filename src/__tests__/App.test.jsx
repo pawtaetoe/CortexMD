@@ -39,6 +39,14 @@ vi.mock('../vault/vault.js', async (importOriginal) => ({
   saveNote: vi.fn(),
 }))
 
+vi.mock('../github/github.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  githubInfo: vi.fn(async () => ({ token: 'none', repos: [], agentRepos: [] })),
+  githubStatus: vi.fn(async () => null),
+  onGitHubChanged: vi.fn(async () => () => {}),
+  onGitHubStatus: vi.fn(async () => () => {}),
+}))
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // jsdom has no layout; focusing the text scrolls the caret into view.
 const LINE = { left: 0, top: 0, right: 0, bottom: 16, width: 0, height: 16, x: 0, y: 0 }

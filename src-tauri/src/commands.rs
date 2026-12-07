@@ -605,6 +605,51 @@ pub async fn set_task_done(
     Ok(rev.as_str().to_owned())
 }
 
+// A page's sub-pages as its Table and Kanban views show them (docs/03 §4 item 3).
+// - `notes`: by title, each with its rev for edits and its frontmatter as `properties`.
+// - `more`: the folder holds more pages than a view lists.
+#[derive(Debug, Serialize)]
+pub struct FolderView {
+    notes: Vec<FolderEntry>,
+    more: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FolderEntry {
+    path: String,
+    title: String,
+    icon: Option<String>,
+    rev: String,
+    properties: JsonValue,
+}
+
+// The pages inside the page at `path`, from the index alone; templates are left out.
+#[tauri::command]
+pub async fn folder_view(state: State<'_, AppState>, path: String) -> CommandResult<FolderView> {
+    let (side, path) = side_note(&path)?;
+    let listing = state
+        .sides
+        .get(side)
+        .run(move |vault| vault.sub_pages(&path))
+        .await??;
+    let notes = listing
+        .notes
+        .into_iter()
+        .map(|note| FolderEntry {
+            path: side.qualify(&note.path),
+            title: note.title,
+            icon: note.icon,
+            rev: note.rev_hash.as_str().to_owned(),
+            properties: serde_json::from_str(&note.properties)
+                .unwrap_or_else(|_| JsonValue::Object(JsonMap::new())),
+        })
+        .collect();
+    Ok(FolderView {
+        notes,
+        more: listing.more,
+    })
+}
+
 // One earlier version of a note: `replaced_at` (unix seconds) is when `actor` replaced it;
 // `restore` when that write restored a past version, and `replaced_by` the hash it produced.
 #[derive(Debug, Serialize)]
@@ -828,7 +873,7 @@ pub async fn create_note(
 }
 
 // A new page's title: `title` trimmed, "Untitled" when blank.
-fn page_title(title: &str) -> String {
+pub(crate) fn page_title(title: &str) -> String {
     match title.trim() {
         "" => NEW_PAGE_TITLE.to_owned(),
         text => text.to_owned(),

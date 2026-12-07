@@ -68,6 +68,16 @@ impl Sides {
             .unwrap_or(false)
     }
 
+    // Where pages made without a place go (captures, Today, New from template): the Server
+    // side while it is open, where they sync, else Local.
+    pub async fn creating_side(&self) -> Side {
+        if self.server_open().await {
+            Side::Server
+        } else {
+            Side::Local
+        }
+    }
+
     // Moves the page at `path` on `from`, still at `expected`, into the other side inside
     // `parent` (None: its top level), with `Vault::move_across`. The other side's vault is
     // lent to `from`'s thread for the move, its own queue waiting meanwhile.

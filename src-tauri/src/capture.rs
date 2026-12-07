@@ -8,7 +8,7 @@ use vault_core::ErrorCode;
 
 use crate::AppState;
 use crate::commands::{CommandError, CommandResult, human};
-use crate::sides::{Side, Sides};
+use crate::sides::Sides;
 
 // Captures `text`, with `source_url` linked after it; resolves to the inbox note's path as
 // the webview names it.
@@ -23,11 +23,7 @@ pub(crate) async fn capture_on_device(
             "Type something to capture first.",
         ));
     }
-    let side = if sides.server_open().await {
-        Side::Server
-    } else {
-        Side::Local
-    };
+    let side = sides.creating_side().await;
     let now = SystemClock.now();
     let path = sides
         .get(side)
@@ -80,6 +76,7 @@ mod tests {
     use vault_core::{Vault, VaultPath, VaultService};
 
     use super::*;
+    use crate::sides::Side;
 
     fn opened(dir: &tempfile::TempDir, name: &str) -> VaultService {
         let root = dir.path().join(name);

@@ -19,6 +19,7 @@ mod server_link;
 mod share_inbox;
 mod sides;
 mod sync_runner;
+mod templates;
 mod vault_commands;
 mod vault_place;
 #[cfg(desktop)]
@@ -461,6 +462,9 @@ pub fn run() {
             commands::set_cover,
             commands::open_attachment,
             capture::capture,
+            commands::folder_view,
+            templates::new_from_template,
+            templates::open_today,
             #[cfg(mobile)]
             share_inbox::mobile::capture_shared,
             vault_commands::vault_info,

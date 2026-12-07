@@ -613,6 +613,47 @@ describe('App, a vault on a network drive', () => {
   })
 })
 
+describe('App, page properties in the ⋯ menu', () => {
+  const menuItem = (start) =>
+    [...document.querySelectorAll('[data-item]')].find((item) => item.textContent.startsWith(start))
+
+  it('shows type, status and agent access there, and sets status from it', async () => {
+    const note = {
+      body: 'Text\n',
+      properties: { title: 'A', type: 'meeting', status: 'review' },
+      rev: 'r1',
+    }
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+    // None of them under the title.
+    expect(container.querySelector('dl')).toBeNull()
+    const options = container.querySelector('button[aria-label="Page options"]')
+    act(() => options.click())
+    await settle()
+    expect(menuItem('Status').textContent).toBe('StatusReview')
+    expect(menuItem('Agent access').textContent).toBe('Agent accessEmpty')
+    expect(document.querySelector('[role="menu"]').textContent).toContain('Type: meeting')
+
+    act(() => menuItem('Status').click())
+    await settle()
+    const list = document.querySelector('[role="listbox"][aria-label="Status"]')
+    expect(document.activeElement).toBe(list)
+    const done = [...list.querySelectorAll('[role="option"]')].find(
+      (option) => option.textContent === 'Done',
+    )
+    act(() => done.click())
+    await settle()
+    // The list closes back to the ⋯ button, and the menu shows the new value.
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+    expect(document.activeElement).toBe(options)
+    act(() => options.click())
+    await settle()
+    expect(menuItem('Status').textContent).toBe('StatusDone')
+  })
+})
+
 describe('App, a vault made by a newer CortexMD', () => {
   async function openIn(vault, body = 'Text\n', properties = { title: 'A' }) {
     const note = { body, properties, rev: 'r1' }
@@ -649,9 +690,14 @@ describe('App, a vault made by a newer CortexMD', () => {
       expect(buttonNamed(label)).toBeUndefined()
     }
     expect(container.querySelector('#property-tags-input')).toBeNull()
-    expect(container.querySelector('button[aria-labelledby="property-status"]')).toBeNull()
-    expect(container.textContent).toContain('Active')
     expect(container.textContent).toContain('plan')
+    // Status shows in the ⋯ menu, with nothing to change it.
+    act(() => buttonNamed('Page options').click())
+    const status = [...document.querySelectorAll('[data-item]')].find((item) =>
+      item.textContent.startsWith('Status'),
+    )
+    expect(status.textContent).toBe('StatusActive')
+    expect(status.getAttribute('aria-disabled')).toBe('true')
   })
 
   it('drops any change to a read-only note, so nothing waits to save', async () => {

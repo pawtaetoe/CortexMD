@@ -60,9 +60,12 @@ import { PageCover } from './PageCover.jsx'
 import {
   PROPERTY_FIELDS,
   PropertyBar,
+  menuProperties,
   missingProperties,
+  noteTypeOf,
   presentProperties,
 } from './PropertyBar.jsx'
+import { PropertyPicker } from './PropertyMenu.jsx'
 
 // Pause after the last keystroke before saving.
 const SAVE_DELAY_MS = 800
@@ -108,8 +111,10 @@ const UNSAVED_BEFORE_RESTORE = {
 //   saves and send later ones to the page's new path.
 // - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
 // - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
-// - `pageRef`: receives `{ missing(), add(key) }`: the optional properties the page doesn't
-//   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
+// - `pageRef`: receives, for the ⋯ menu, `{ missing(), add(key), menu(), pick(key, trigger) }`:
+//   the optional properties the page doesn't show (`{ key, label }`), and showing one,
+//   focused; the page's type and menu properties (`{ type, properties }`, null if its
+//   frontmatter can't be read), and picking one's value in a list by `trigger`.
 // - `folds`: keys of the headings folded when the note opens; `onFoldsChange(keys)` after
 //   they change. `foldsRef` receives `flush()`, passing on a pending change at once, so a
 //   page move or Bin takes it along.
@@ -449,7 +454,10 @@ export function NoteEditor({
   const [shownProperties, setShownProperties] = useState(() => presentProperties(properties))
   const newlyPresent = presentProperties(properties).filter((key) => !shownProperties.includes(key))
   if (newlyPresent.length) setShownProperties([...shownProperties, ...newlyPresent])
-  // The page's ⋯ menu adds the rest.
+  // The menu property being picked from the ⋯ menu: `{ key, trigger }`, or null.
+  const [picking, setPicking] = useState(null)
+  const picked = picking && menuProperties(properties).find(({ key }) => key === picking.key)
+  // The page's ⋯ menu adds the rest, and sets the menu properties.
   useEffect(() => {
     if (!pageRef) return undefined
     const handle = {
@@ -458,6 +466,9 @@ export function NoteEditor({
         setShownProperties((current) => (current.includes(key) ? current : [...current, key]))
         requestAnimationFrame(() => document.querySelector(PROPERTY_FIELDS[key])?.focus())
       },
+      menu: () =>
+        properties && { type: noteTypeOf(properties), properties: menuProperties(properties) },
+      pick: (key, trigger) => setPicking({ key, trigger }),
     }
     pageRef.current = handle
     return () => {
@@ -678,6 +689,17 @@ export function NoteEditor({
               }
               onClose={closeReview}
               readOnly={readOnly}
+            />
+          )}
+          {picked && !readOnly && (
+            <PropertyPicker
+              trigger={picking.trigger}
+              value={picked.value}
+              options={picked.options}
+              renderValue={picked.renderValue}
+              label={picked.label}
+              onChange={(value) => changeProperty(picked.key, value || null)}
+              onDone={() => setPicking(null)}
             />
           )}
           {comparing && saver && (

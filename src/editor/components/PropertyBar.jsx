@@ -3,7 +3,6 @@ import { formatDay, formatTime, isDay, isTime } from '../../calendar/calendarDat
 import { isComposing } from '../../ui/keys.js'
 import { pickCoverImage } from './coverImage.js'
 import { IconPicker } from './IconPicker.jsx'
-import { PropertyMenu } from './PropertyMenu.jsx'
 
 export const STATUSES = [
   { value: 'active', label: 'Active' },
@@ -47,12 +46,13 @@ export const AGENT_ACCESS = [
 ]
 
 // Properties a page shows only once it has them or they are added from its ⋯ menu.
+// - `menu`: set from the page's ⋯ menu instead, never shown under the title.
 // - `input`: the event dates (docs/01 §7), edited in the platform's own picker.
 // - `requires`: offered only once the page has a value for that key.
 export const OPTIONAL_PROPERTIES = [
-  { key: 'status', label: 'Status' },
+  { key: 'status', label: 'Status', menu: true },
   { key: 'tags', label: 'Tags' },
-  { key: 'write_policy', label: 'Agent access' },
+  { key: 'write_policy', label: 'Agent access', menu: true },
   { key: 'date', label: 'Date', input: 'date' },
   { key: 'end', label: 'End date', input: 'date', requires: 'date' },
   { key: 'time', label: 'Time', input: 'time', requires: 'date' },
@@ -60,6 +60,35 @@ export const OPTIONAL_PROPERTIES = [
 ]
 
 const DATE_PROPERTIES = OPTIONAL_PROPERTIES.filter((property) => property.input)
+const BODY_PROPERTIES = OPTIONAL_PROPERTIES.filter((property) => !property.menu)
+
+// The properties set from the page's ⋯ menu, with their choices and how a chosen one shows.
+export const MENU_PROPERTIES = [
+  { key: 'status', label: 'Status', options: STATUSES, renderValue: statusValue },
+  { key: 'write_policy', label: 'Agent access', options: AGENT_ACCESS, renderValue: accessValue },
+]
+
+function statusValue(option) {
+  return <StatusChip option={option} />
+}
+
+function accessValue(option) {
+  return <span className="text-stone-800 dark:text-stone-200">{option.label}</span>
+}
+
+// MENU_PROPERTIES with the page's `value` and its label (both '' when unset).
+export function menuProperties(properties) {
+  return MENU_PROPERTIES.map((property) => {
+    const value = scalarText(properties?.[property.key])
+    const known = property.options.find((option) => option.value === value)
+    return { ...property, value, shown: known?.label ?? value }
+  })
+}
+
+// The page's `type`, shown in its ⋯ menu; '' without one.
+export function noteTypeOf(properties) {
+  return scalarText(properties?.type)
+}
 
 // The values docs/01 §7 reads; any other is ignored by the Calendar.
 const FITS = { date: isDay, time: isTime }
@@ -70,17 +99,17 @@ export function hasProperty(properties, key) {
   return scalarText(properties?.[key]) !== ''
 }
 
-// Keys of the optional properties `properties` has values for.
+// Keys of the optional properties under the title that `properties` has values for.
 export function presentProperties(properties) {
   if (!properties) return []
-  return OPTIONAL_PROPERTIES.map(({ key }) => key).filter((key) => hasProperty(properties, key))
+  return BODY_PROPERTIES.map(({ key }) => key).filter((key) => hasProperty(properties, key))
 }
 
-// The optional properties a page could add, given the keys it shows; none if its
-// frontmatter can't be read.
+// The optional properties a page could add under its title, given the keys it shows; none
+// if its frontmatter can't be read.
 export function missingProperties(properties, shown) {
   if (properties === null) return []
-  return OPTIONAL_PROPERTIES.filter(
+  return BODY_PROPERTIES.filter(
     ({ key, requires }) => !shown.includes(key) && (!requires || hasProperty(properties, requires)),
   )
 }
@@ -101,7 +130,8 @@ function isScalar(value) {
   return ['string', 'number', 'boolean'].includes(typeof value)
 }
 
-// Title plus the frontmatter keys people change by hand; the rest stay in the source.
+// Title plus the frontmatter keys people change by hand; type, status and agent access are
+// in the page's ⋯ menu, and the rest stay in the source.
 // `fallbackTitle` is the title the note shows without a `title` key.
 // `titleRef` receives the title input.
 // `onAddCover(file)` stores a picked image as the cover; `coverBusy` while it does.
@@ -136,7 +166,6 @@ export function PropertyBar({
     )
   }
   const title = typeof properties.title === 'string' ? properties.title : ''
-  const noteType = scalarText(properties.type)
   const icon = typeof properties.icon === 'string' ? properties.icon.trim() : ''
   return (
     <div className="group/header mb-6 space-y-3">
@@ -176,27 +205,8 @@ export function PropertyBar({
         aria-label="Title"
         className="note-title w-full rounded-md bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-stone-300 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:placeholder:text-stone-600 dark:focus-visible:ring-indigo-900"
       />
-      {(noteType || shown.length > 0) && (
+      {shown.length > 0 && (
         <dl className="grid grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-1 gap-y-0.5 text-sm">
-          {noteType && (
-            <Row icon="type" label="Type">
-              <span className="flex min-h-7 items-center px-2 text-stone-700 dark:text-stone-300">
-                {noteType}
-              </span>
-            </Row>
-          )}
-          {shown.includes('status') && (
-            <Row icon="status" label="Status" id="property-status">
-              <PropertyMenu
-                labelledBy="property-status"
-                value={scalarText(properties.status)}
-                options={STATUSES}
-                renderValue={(option) => <StatusChip option={option} />}
-                onChange={(value) => onChange('status', value || null)}
-                readOnly={readOnly}
-              />
-            </Row>
-          )}
           {shown.includes('tags') && (
             <Row
               icon="tags"
@@ -213,20 +223,6 @@ export function PropertyBar({
                   onChange={(tags) => onChange('tags', tags.length ? tags : null)}
                 />
               )}
-            </Row>
-          )}
-          {shown.includes('write_policy') && (
-            <Row icon="agent" label="Agent access" id="property-agent-access">
-              <PropertyMenu
-                labelledBy="property-agent-access"
-                value={scalarText(properties.write_policy)}
-                options={AGENT_ACCESS}
-                renderValue={(option) => (
-                  <span className="text-stone-800 dark:text-stone-200">{option.label}</span>
-                )}
-                onChange={(value) => onChange('write_policy', value || null)}
-                readOnly={readOnly}
-              />
             </Row>
           )}
           {DATE_PROPERTIES.filter(({ key }) => shown.includes(key)).map(({ key, label, input }) => (
@@ -296,9 +292,7 @@ const quietHeaderButton =
 
 // The control to focus once a property is added, by key.
 export const PROPERTY_FIELDS = {
-  status: 'button[aria-labelledby="property-status"]',
   tags: '#property-tags-input',
-  write_policy: 'button[aria-labelledby="property-agent-access"]',
   ...Object.fromEntries(DATE_PROPERTIES.map(({ key }) => [key, `#property-${key}-input`])),
 }
 
@@ -410,18 +404,10 @@ export function StatusChip({ option }) {
 // Line icons for the property names, drawn in the label's colour.
 function PropertyIcon({ name }) {
   const paths = {
-    type: <path d="M3 5.5 8 3l5 2.5L8 8 3 5.5ZM3 8.5 8 11l5-2.5M3 11.5 8 14l5-2.5" />,
-    status: <circle cx="8" cy="8" r="5.25" strokeDasharray="2.6 2" />,
     tags: (
       <>
         <path d="M2.75 8.6V3.5a.75.75 0 0 1 .75-.75h5.1l4.65 4.65a1 1 0 0 1 0 1.4l-3.7 3.7a1 1 0 0 1-1.4 0L2.75 8.6Z" />
         <circle cx="5.75" cy="5.75" r=".9" />
-      </>
-    ),
-    agent: (
-      <>
-        <rect x="3" y="5" width="10" height="7.5" rx="2" />
-        <path d="M8 5V2.75M6 8.5h.01M10 8.5h.01M6.5 10.75h3" />
       </>
     ),
     date: (

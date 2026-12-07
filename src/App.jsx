@@ -754,15 +754,19 @@ export function App({ vault, initial, onSwitched }) {
   }, [settingsView])
   // The open page's optional properties, for its ⋯ menu (see NoteEditor `pageRef`).
   const pageRef = useRef(null)
-  // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener, missing }`
+  // A page's ⋯ menu, from the sidebar or the page: `{ path, anchor, opener, missing, page }`
   // while open.
   const [pageMenu, setPageMenu] = useState(null)
   const openPageMenu = useCallback((path, opener) => {
     const { left, top, bottom } = opener.getBoundingClientRect()
-    const missing = path === openPath.current ? (pageRef.current?.missing() ?? []) : []
+    const shown = path === openPath.current ? pageRef.current : null
+    const missing = shown?.missing() ?? []
+    const page = shown?.menu() ?? null
     // Its own button closes it again.
     setPageMenu((current) =>
-      current?.opener === opener ? null : { path, opener, missing, anchor: { left, top, bottom } },
+      current?.opener === opener
+        ? null
+        : { path, opener, missing, page, anchor: { left, top, bottom } },
     )
   }, [])
   // Where in the sidebar the open menu came from, if there.
@@ -865,6 +869,11 @@ export function App({ vault, initial, onSwitched }) {
     setPageMenu(null)
     if (id.startsWith('property-')) {
       pageRef.current?.add(id.slice('property-'.length))
+      return
+    }
+    // Its list opens by the ⋯ button, which focus returns to.
+    if (id.startsWith('set-')) {
+      pageRef.current?.pick(id.slice('set-'.length), opener)
       return
     }
     // Request agent review, as from the palette.
@@ -1452,6 +1461,7 @@ export function App({ vault, initial, onSwitched }) {
             font={fonts.fontOf(pageMenu.path)}
             pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
+            page={pageMenu.page}
             copyOf={conflicts.get(pageMenu.path)?.original}
             readOnly={readOnly}
             tabs={tabsOn}

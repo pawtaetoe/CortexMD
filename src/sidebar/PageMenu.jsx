@@ -41,6 +41,8 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 //   `font-size-<id>`.
 // - `missing`: `{ key, label }` of properties the open page could show, added as
 //   `property-<key>`; empty for other pages.
+// - `page`: the open page's `{ type, properties }` (NoteEditor `pageRef.menu()`): its type,
+//   shown in the footer, and its menu properties, each set as `set-<key>`; null otherwise.
 // - `copyOf`: for a conflict copy whose page is listed, that page's path, so the menu leads
 //   with `compare` (docs/03 §2, Overlap).
 // - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
@@ -58,6 +60,7 @@ export function PageMenu({
   width,
   font = DEFAULT_FONT,
   missing = [],
+  page = null,
   copyOf = null,
   pinned = false,
   readOnly = false,
@@ -78,9 +81,10 @@ export function PageMenu({
       current = false
     }
   }, [path])
-  const footer = (info || readOnly) && (
+  const footer = (info || readOnly || page?.type) && (
     <>
       {readOnly && <p>{READ_ONLY_HINT}</p>}
+      {page?.type && <p>Type: {page.type}</p>}
       {info && (
         <>
           <p>Last edited {EDITED.format(new Date(info.modified * 1000))}</p>
@@ -121,6 +125,16 @@ export function PageMenu({
       checked: option.id === font[kind],
     })),
   })
+  // Each with its value; a read-only vault shows them without a way to change them.
+  const settable = {
+    label: 'Properties',
+    items: (page?.properties ?? []).map(({ key, label, shown }) => ({
+      id: `set-${key}`,
+      label,
+      value: shown || 'Empty',
+      disabled: readOnly,
+    })),
+  }
   const properties = {
     label: 'Add property',
     items: missing.map(({ key, label }) => ({ id: `property-${key}`, label })),
@@ -136,6 +150,7 @@ export function PageMenu({
     copy,
     edit,
     ...(reviewable && !readOnly ? [review] : []),
+    settable,
     ...(missing.length && !readOnly ? [properties] : []),
     find,
     strip,

@@ -2,22 +2,41 @@
 import { StrictMode, act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PropertyBar, missingProperties, presentProperties } from '../PropertyBar.jsx'
+import {
+  MENU_PROPERTIES,
+  PropertyBar,
+  menuProperties,
+  missingProperties,
+  noteTypeOf,
+  presentProperties,
+} from '../PropertyBar.jsx'
+import { PropertyMenu } from '../PropertyMenu.jsx'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, onChange
 
+// A labelled PropertyMenu for each menu property, as the Table shows them.
 function mount(properties) {
-  const bar = createElement(PropertyBar, {
-    properties,
-    shown: ['status', 'tags', 'write_policy'],
-    fallbackTitle: 'Plan',
-    titleRef: { current: null },
-    onChange,
-    onSubmitTitle: () => {},
-  })
-  act(() => root.render(createElement(StrictMode, null, bar)))
+  const fields = MENU_PROPERTIES.map(({ key, label, options, renderValue }) =>
+    createElement(
+      'dl',
+      { key },
+      createElement('dt', null, createElement('span', { id: `label-${key}` }, label)),
+      createElement(
+        'dd',
+        null,
+        createElement(PropertyMenu, {
+          labelledBy: `label-${key}`,
+          value: properties[key] ?? '',
+          options,
+          renderValue,
+          onChange: (value) => onChange(key, value || null),
+        }),
+      ),
+    ),
+  )
+  act(() => root.render(createElement(StrictMode, null, fields)))
 }
 
 beforeEach(() => {
@@ -44,9 +63,9 @@ const key = (element, name) =>
   act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })))
 
 describe('Optional properties', () => {
-  it('counts only properties with a value as present', () => {
-    expect(presentProperties({ status: 'x', tags: ['a'], write_policy: '' })).toEqual([
-      'status',
+  it('counts only properties under the title with a value as present', () => {
+    // Status and agent access are set from the ⋯ menu instead.
+    expect(presentProperties({ status: 'x', tags: ['a'], write_policy: 'hybrid' })).toEqual([
       'tags',
     ])
     expect(presentProperties({ tags: [] })).toEqual([])
@@ -55,18 +74,33 @@ describe('Optional properties', () => {
 
   it('offers what isn’t shown, and nothing for unreadable frontmatter', () => {
     const keys = (list) => list.map(({ key }) => key)
-    expect(keys(missingProperties({}, ['status']))).toEqual(['tags', 'write_policy', 'date'])
+    expect(keys(missingProperties({}, []))).toEqual(['tags', 'date'])
     // An emptied property still shows, so it isn't offered again.
-    expect(keys(missingProperties({ status: '' }, ['status']))).not.toContain('status')
+    expect(keys(missingProperties({ tags: [] }, ['tags']))).not.toContain('tags')
     expect(missingProperties(null, [])).toEqual([])
+  })
+
+  it('gives the ⋯ menu each menu property’s value, by its label', () => {
+    const shown = (properties) => menuProperties(properties).map(({ key, shown }) => [key, shown])
+    expect(shown({ status: 'review', write_policy: 'hybrid' })).toEqual([
+      ['status', 'Review'],
+      ['write_policy', 'Can edit'],
+    ])
+    // A value it doesn't know shows as is.
+    expect(shown({ status: 'someday' })).toEqual([
+      ['status', 'someday'],
+      ['write_policy', ''],
+    ])
+    expect(noteTypeOf({ type: 'meeting' })).toBe('meeting')
+    expect(noteTypeOf({})).toBe('')
   })
 })
 
-describe('Property menus', () => {
-  it('shows only the properties asked for', () => {
+describe('Property bar', () => {
+  it('shows only the properties asked for, never type, status or agent access', () => {
     const bar = createElement(PropertyBar, {
-      properties: { status: 'review', tags: ['a'] },
-      shown: ['status'],
+      properties: { type: 'meeting', status: 'review', write_policy: 'hybrid', tags: ['a'] },
+      shown: ['tags'],
       fallbackTitle: 'Plan',
       titleRef: { current: null },
       onChange,
@@ -74,9 +108,24 @@ describe('Property menus', () => {
     })
     act(() => root.render(bar))
     const names = [...container.querySelectorAll('dt')].map((each) => each.textContent)
-    expect(names).toEqual(['Status'])
+    expect(names).toEqual(['Tags'])
   })
 
+  it('shows no property list without one to show', () => {
+    const bar = createElement(PropertyBar, {
+      properties: { type: 'inbox', status: 'active' },
+      shown: [],
+      fallbackTitle: 'Plan',
+      titleRef: { current: null },
+      onChange,
+      onSubmitTitle: () => {},
+    })
+    act(() => root.render(bar))
+    expect(container.querySelector('dl')).toBeNull()
+  })
+})
+
+describe('Property menus', () => {
   it('shows the value as a chip, or Empty', () => {
     mount({ status: 'review' })
     expect(field('Status').textContent).toBe('Review')

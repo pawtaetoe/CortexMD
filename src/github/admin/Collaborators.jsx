@@ -105,7 +105,7 @@ export function Collaborators({ repo, confirm }) {
                 {invited.map((each) => (
                   <li key={each.id} className={row}>
                     <span className="min-w-0 flex-1 truncate">
-                      {each.login}
+                      {each.login ?? 'An email invitation'}
                       <span className={`${muted} ml-2`}>
                         Invited as {each.role}, {formatWhen(each.createdAt)}
                       </span>
@@ -114,10 +114,13 @@ export function Collaborators({ repo, confirm }) {
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        run(async () => {
-                          await cancelInvitation(repo, each.id)
-                          data.reload()
-                        }, `Cancelled the invitation to ${each.login}.`)
+                        run(
+                          async () => {
+                            await cancelInvitation(repo, each.id)
+                            data.reload()
+                          },
+                          `Cancelled the invitation to ${each.login ?? 'that email'}.`,
+                        )
                       }
                       className={smallButton}
                     >
@@ -164,6 +167,8 @@ function RoleSelect({ label, value, disabled, onChange }) {
       onChange={(event) => onChange(event.target.value)}
       className={`${field} w-auto`}
     >
+      {/* An organisation's custom role shows as it is, so the menu never misstates it. */}
+      {!ROLES.some((each) => each.id === value) && <option value={value}>{value}</option>}
       {ROLES.map((each) => (
         <option key={each.id} value={each.id}>
           {each.label}

@@ -56,6 +56,17 @@ export function Secrets({ repo, confirm }) {
         names.reload()
       },
     })
+  const removeVariable = (variable) =>
+    confirm({
+      title: `Delete the variable ${variable.name}?`,
+      effect: `Workflows in ${where} that use ${variable.name} stop getting it.`,
+      confirmLabel: 'Delete variable',
+      onConfirm: async () => {
+        await deleteVariable(repo, scope.environment, variable.name)
+        say(`Deleted ${variable.name}.`)
+        vars.reload()
+      },
+    })
 
   return (
     <div className="space-y-4">
@@ -133,15 +144,10 @@ export function Secrets({ repo, confirm }) {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() =>
-                          run(async () => {
-                            await deleteVariable(repo, scope.environment, variable.name)
-                            vars.reload()
-                          }, `Deleted ${variable.name}.`)
-                        }
+                        onClick={() => removeVariable(variable)}
                         className={smallButton}
                       >
-                        Delete
+                        Delete…
                       </button>
                     </li>
                   ))}

@@ -525,7 +525,7 @@ describe('AdminView, writes', () => {
         events: ['push'],
         active: true,
         contentType: 'json',
-        lastStatus: 'OK',
+        lastStatus: 200,
       },
     ]
     answers.github_admin_deliveries = [
@@ -548,6 +548,68 @@ describe('AdminView, writes', () => {
       hookId: 5,
       deliveryId: 9,
     })
+  })
+
+  it('deletes a webhook only after the sheet, naming one GitHub gives no URL', async () => {
+    answers.github_admin_hooks = [
+      { id: 5, url: null, events: ['push'], active: true, contentType: null, lastStatus: null },
+    ]
+    await mount()
+    const area = section('Webhooks')
+    expect(area.textContent).toContain('webhook 5')
+    await click(buttonIn(area, 'Delete…'))
+    expect(sheet().querySelector('h2').textContent).toBe('Delete the webhook to webhook 5?')
+    expect(calledWith('github_admin_delete_hook')).toHaveLength(0)
+    await confirmSheet()
+    expect(invoke).toHaveBeenCalledWith('github_admin_delete_hook', { repo: REPO, id: 5 })
+  })
+
+  it('deletes a variable only after the sheet', async () => {
+    answers.github_admin_variables = [
+      { name: 'REGION', value: 'eu', updatedAt: '2026-12-08T10:00:00Z' },
+    ]
+    await mount()
+    const area = section('Secrets & variables')
+    await click(buttonIn(area.querySelector('[aria-label="Variables"]'), 'Delete…'))
+    expect(sheet().querySelector('h2').textContent).toBe('Delete the variable REGION?')
+    expect(calledWith('github_admin_delete_variable')).toHaveLength(0)
+    await confirmSheet()
+    expect(invoke).toHaveBeenCalledWith('github_admin_delete_variable', {
+      repo: REPO,
+      environment: null,
+      name: 'REGION',
+    })
+  })
+
+  it('shows what GitHub leaves out or names its own way plainly', async () => {
+    answers.github_admin_repo_settings = { ...SETTINGS, visibility: 'internal', description: null }
+    answers.github_admin_collaborators = [{ login: 'kim', role: 'security-reviewer' }]
+    answers.github_admin_invitations = [
+      { id: 3, login: null, role: 'read', createdAt: '2026-12-08T10:00:00Z' },
+    ]
+    answers.github_admin_runs = {
+      runs: [
+        {
+          id: 1,
+          name: null,
+          branch: null,
+          event: 'schedule',
+          status: 'completed',
+          conclusion: 'success',
+          createdAt: '2026-12-08T10:00:00Z',
+          url: '',
+        },
+      ],
+      more: false,
+    }
+    await mount()
+    expect(section('Settings').textContent).toContain('Internal')
+    expect(buttonIn(section('Settings'), 'Make private…')).toBeDefined()
+    const role = section('Collaborators').querySelector('select[aria-label="Role of kim"]')
+    expect(role.value).toBe('security-reviewer')
+    expect(section('Collaborators').textContent).toContain('An email invitation')
+    expect(section('Actions').textContent).toContain('Run 1')
+    expect(section('Actions').textContent).not.toContain('null')
   })
 
   it('adds a webhook, its secret cleared once sent', async () => {

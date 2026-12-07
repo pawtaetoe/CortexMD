@@ -28,6 +28,9 @@ function runState({ status, conclusion }) {
   return { label: conclusion ? conclusion.replaceAll('_', ' ') : 'Done', dot: 'bg-stone-400' }
 }
 
+// A run's name, which GitHub sometimes leaves out.
+const runName = (each) => each.name ?? `Run ${each.id}`
+
 // Workflow runs newest first, with re-running failed jobs and cancelling, and Run workflow
 // for those started by hand.
 export function Actions({ repo }) {
@@ -55,9 +58,11 @@ export function Actions({ repo }) {
                   return (
                     <li key={each.id} className={row}>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{each.name}</span>
+                        <span className="block truncate font-medium">{runName(each)}</span>
                         <span className={`${muted} block truncate`}>
-                          {each.branch} · {each.event} · {formatWhen(each.createdAt)}
+                          {[each.branch, each.event, formatWhen(each.createdAt)]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                       </span>
                       <span className="flex items-center gap-1.5 text-xs">
@@ -69,10 +74,13 @@ export function Actions({ repo }) {
                           type="button"
                           disabled={busy}
                           onClick={() =>
-                            run(async () => {
-                              await rerunFailed(repo, each.id)
-                              data.reload()
-                            }, `Re-running the failed jobs of ${each.name}.`)
+                            run(
+                              async () => {
+                                await rerunFailed(repo, each.id)
+                                data.reload()
+                              },
+                              `Re-running the failed jobs of ${runName(each)}.`,
+                            )
                           }
                           className={smallButton}
                         >
@@ -84,10 +92,13 @@ export function Actions({ repo }) {
                           type="button"
                           disabled={busy}
                           onClick={() =>
-                            run(async () => {
-                              await cancelRun(repo, each.id)
-                              data.reload()
-                            }, `Cancelling ${each.name}.`)
+                            run(
+                              async () => {
+                                await cancelRun(repo, each.id)
+                                data.reload()
+                              },
+                              `Cancelling ${runName(each)}.`,
+                            )
                           }
                           className={smallButton}
                         >

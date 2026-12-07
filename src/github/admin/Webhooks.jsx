@@ -16,11 +16,22 @@ import {
 
 // Webhooks: each with its events and last answer, Ping, Delete and its recent deliveries,
 // and adding one.
-export function Webhooks({ repo }) {
+export function Webhooks({ repo, confirm }) {
   const data = useAdminData(`hooks:${repo}`, () => hooks(repo))
-  const { busy, note, run } = useAdminAction()
+  const { busy, note, run, say } = useAdminAction()
   // The webhook whose deliveries show, by id.
   const [viewing, setViewing] = useState(null)
+  const remove = (hook) =>
+    confirm({
+      title: `Delete the webhook to ${hookName(hook)}?`,
+      effect: `GitHub stops sending ${repo}’s events there, and its delivery history goes with it. This can’t be undone.`,
+      confirmLabel: 'Delete webhook',
+      onConfirm: async () => {
+        await deleteHook(repo, hook.id)
+        say(`Deleted the webhook to ${hookName(hook)}.`)
+        data.reload()
+      },
+    })
 
   return (
     <div className="space-y-4">
@@ -34,7 +45,7 @@ export function Webhooks({ repo }) {
                 <li key={hook.id} className="px-3 py-2">
                   <div className={`${row} px-0 py-0`}>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{hook.url}</span>
+                      <span className="block truncate font-medium">{hookName(hook)}</span>
                       <span className={`${muted} block truncate`}>
                         {hook.active ? 'Active' : 'Inactive'} · {hook.events.join(', ')}
                         {hook.lastStatus ? ` · Last answer: ${hook.lastStatus}` : ''}
@@ -43,7 +54,9 @@ export function Webhooks({ repo }) {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => run(() => pingHook(repo, hook.id), `Pinged ${hook.url}.`)}
+                      onClick={() =>
+                        run(() => pingHook(repo, hook.id), `Pinged ${hookName(hook)}.`)
+                      }
                       className={smallButton}
                     >
                       Ping
@@ -59,15 +72,10 @@ export function Webhooks({ repo }) {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() =>
-                        run(async () => {
-                          await deleteHook(repo, hook.id)
-                          data.reload()
-                        }, `Deleted the webhook to ${hook.url}.`)
-                      }
+                      onClick={() => remove(hook)}
                       className={smallButton}
                     >
-                      Delete
+                      Delete…
                     </button>
                   </div>
                   {viewing === hook.id && (
@@ -103,6 +111,9 @@ export function Webhooks({ repo }) {
   )
 }
 
+// Where a webhook sends to; GitHub leaves some (an app's) without a URL.
+const hookName = (hook) => hook.url ?? `webhook ${hook.id}`
+
 // A webhook's newest deliveries, each with Redeliver.
 function Deliveries({ repo, hook, busy, onRedeliver }) {
   const data = useAdminData(`deliveries:${repo}:${hook.id}`, () => deliveries(repo, hook.id))
@@ -113,7 +124,7 @@ function Deliveries({ repo, hook, busy, onRedeliver }) {
           list.length === 0 ? (
             <Empty>Nothing was delivered yet.</Empty>
           ) : (
-            <ul aria-label={`Deliveries to ${hook.url}`} className="space-y-1">
+            <ul aria-label={`Deliveries to ${hookName(hook)}`} className="space-y-1">
               {list.map((delivery) => (
                 <li key={delivery.id} className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="min-w-0 flex-1 truncate">

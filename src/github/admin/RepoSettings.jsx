@@ -23,6 +23,13 @@ const MERGES = [
   ['deleteBranchOnMerge', 'Delete branches once merged'],
 ]
 
+// Internal is an enterprise's: its members see it. Its button makes it private.
+const VISIBILITY = {
+  public: { label: 'Public', text: 'Anyone can see this repository.' },
+  private: { label: 'Private', text: 'Only people with access can see this repository.' },
+  internal: { label: 'Internal', text: 'Members of its enterprise can see this repository.' },
+}
+
 // Description, topics, visibility, default branch, features, merge options and archiving.
 export function RepoSettings({ repo, confirm }) {
   const data = useAdminData(`settings:${repo}`, () => repoSettings(repo))
@@ -63,7 +70,7 @@ function SettingsForm({ repo, settings, onSettings, reload, confirm }) {
       title: `Make ${repo} ${toPublic ? 'public' : 'private'}?`,
       effect: toPublic
         ? 'Anyone on the internet can then see its code, issues and full history.'
-        : 'Only people with access can then see it. Others lose their stars and watches.',
+        : `Only people with access can then see it.${settings.visibility === 'public' ? ' Others lose their stars and watches.' : ''}`,
       confirmLabel: toPublic ? 'Make public' : 'Make private',
       typeToConfirm: toPublic ? repo : null,
       onConfirm: async () => {
@@ -171,12 +178,8 @@ function SettingsForm({ repo, settings, onSettings, reload, confirm }) {
       />
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm">
-          {settings.visibility === 'public' ? 'Public' : 'Private'}
-          <span className={`${muted} block`}>
-            {settings.visibility === 'public'
-              ? 'Anyone can see this repository.'
-              : 'Only people with access can see this repository.'}
-          </span>
+          {VISIBILITY[settings.visibility]?.label ?? settings.visibility}
+          <span className={`${muted} block`}>{VISIBILITY[settings.visibility]?.text}</span>
         </p>
         <button type="button" disabled={locked} onClick={changeVisibility} className={smallButton}>
           {toPublic ? 'Make public…' : 'Make private…'}

@@ -42,6 +42,7 @@ import { TemplateDialog } from './panels/TemplateDialog.jsx'
 import { FolderView } from './folders/FolderView.jsx'
 import { ViewSwitch } from './folders/ViewSwitch.jsx'
 import { hasSubPages, nextView, viewsWith } from './pages/pageViews.js'
+import { requestReview } from './review/reviewPrompt.js'
 import {
   binPage,
   captureShared,
@@ -853,6 +854,18 @@ export function App({ vault, initial, onSwitched }) {
       // The panel returns focus to whatever was focused when it opened.
       returnTo?.focus?.()
       setHistoryOpen(true)
+      return
+    }
+    if (action.kind === 'review') {
+      returnTo?.focus?.()
+      const path = openPath.current
+      const saver = saverRef.current?.saver
+      if (!saver) return
+      const title = titles.get(path) ?? open?.title ?? 'Untitled'
+      requestReview({ saver, path, title, mode: action.mode, serverActive }).then(
+        () => setNews('Copied the review prompt for your agent'),
+        (error) => setOpenError({ entry: null, message: errorMessage(error) }),
+      )
       return
     }
     if (action.kind === 'move') {

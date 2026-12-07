@@ -4,7 +4,6 @@ import { searchDetail } from './search.js'
 
 // What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
 // notes from search, then commands.
-// Commands that need features not built yet (agent review) join this list with them.
 
 export const IS_APPLE =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -47,6 +46,25 @@ export const MOVE_PAGE_COMMAND = {
   keywords: ['move', 'parent', 'nest', 'reorganize', 'organise', 'organize'],
   action: { kind: 'move' },
 }
+
+// Request agent review, in each mode: sets the open page's `review_mode` and copies a
+// prompt for the user's agent (docs/03 §4 item 1).
+export const REVIEW_COMMANDS = [
+  {
+    id: 'review-comments',
+    title: 'Request agent review: comments only',
+    hint: 'Copy a prompt asking your agent to comment on this page',
+    keywords: ['review', 'agent', 'comment', 'feedback', 'ai'],
+    action: { kind: 'review', mode: 'comment_only' },
+  },
+  {
+    id: 'review-suggest',
+    title: 'Request agent review: comments and changes',
+    hint: 'Copy a prompt asking your agent to comment and propose changes',
+    keywords: ['review', 'agent', 'suggest', 'changes', 'edit', 'feedback', 'ai'],
+    action: { kind: 'review', mode: 'suggest' },
+  },
+]
 
 // Opens another folder as the vault.
 export const OPEN_VAULT_COMMAND = {
@@ -104,9 +122,9 @@ export function templateCommands(templates, labelSides = false) {
     }))
 }
 
-// The commands to offer: History and Move only with a page open, nothing that changes a
-// read-only vault or needs its history, and no folder to open on a phone, whose vault is
-// the app's own (`mobile`).
+// The commands to offer: History, Move and review only with a page open, nothing that
+// changes a read-only vault or needs its history, and no folder to open on a phone, whose
+// vault is the app's own (`mobile`).
 // - `nextView`: the view Toggle Table/Kanban goes to, given only for a page with sub-pages.
 // - `templates`: template commands, from `templateCommands`.
 export function paletteCommands({
@@ -120,7 +138,7 @@ export function paletteCommands({
   const toggleView = nextView ? [viewCommand(nextView)] : []
   if (readOnly) return [...toggleView, ...openVault]
   return [
-    ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
+    ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND, ...REVIEW_COMMANDS] : []),
     ...toggleView,
     NEW_PAGE_COMMAND,
     TODAY_COMMAND,

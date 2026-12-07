@@ -49,10 +49,12 @@ describe('NEW_PAGE_COMMAND', () => {
 describe('paletteCommands', () => {
   const ids = (options) => paletteCommands(options).map((command) => command.id)
 
-  it('offers History and Move only with a page open', () => {
+  it('offers History, Move and agent review only with a page open', () => {
     expect(ids({ noteIsOpen: true, readOnly: false })).toEqual([
       'history',
       'move',
+      'review-comments',
+      'review-suggest',
       'new',
       'today',
       'vault',

@@ -702,6 +702,235 @@ describe('App, a move that hasn’t reached the server', () => {
   })
 })
 
+describe('App, tabs', () => {
+  const TEXTS = { 'a.md': 'A text\n', 'x.md': 'X text\n', 'x/a.md': 'A text\n' }
+  const note = (path) => ({ body: TEXTS[path], properties: {}, rev: 'r1' })
+  const render = (initial = { items: BEFORE, last: { entry: BEFORE[0], note: note('a.md') } }) =>
+    act(async () => root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />))
+  // Each tab's title, the active one marked with `*`.
+  const tabNames = () =>
+    [...container.querySelectorAll('[role="tab"]')].map(
+      (tab) => `${tab.getAttribute('aria-selected') === 'true' ? '*' : ''}${tab.textContent}`,
+    )
+  const tabNamed = (title) =>
+    [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === title)
+  const shownText = () => container.querySelector('.note-content')?.editor.getText()
+  const news = () => container.querySelector('p[role="status"].sr-only').textContent
+  const row = (path) => container.querySelector(`nav [data-note-link="${path}"]`)
+  const click = async (element, init = {}) => {
+    await act(async () =>
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })),
+    )
+    await settle()
+  }
+  const press = async (init) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+    await act(async () => window.dispatchEvent(event))
+    await settle()
+    return event
+  }
+  const saved = { status: 'saved', note: note('a.md'), merged: false }
+
+  beforeEach(() => {
+    readNote.mockImplementation(async (path) => note(path))
+    saveNote.mockResolvedValue(saved)
+  })
+  afterEach(() =>
+    readNote.mockImplementation(async () => ({
+      body: '## Plan\n\nText\n',
+      properties: {},
+      rev: 'r1',
+    })),
+  )
+
+  it('opens a Ctrl+clicked page in a background tab, the view staying as it is', async () => {
+    await render()
+    expect(tabNames()).toEqual(['*A'])
+    await click(row('x.md'), { ctrlKey: true })
+    expect(tabNames()).toEqual(['*A', 'X'])
+    expect(shownText()).toBe('A text')
+    expect(readNote).not.toHaveBeenCalledWith('x.md')
+    expect(news()).toBe('Opened X in a new tab')
+  })
+
+  it('opens a middle-clicked page in a background tab too', async () => {
+    await render()
+    const press = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+    await act(async () => row('x.md').dispatchEvent(press))
+    expect(press.defaultPrevented).toBe(true)
+    expect(tabNames()).toEqual(['*A', 'X'])
+  })
+
+  it('switches to a page Ctrl+Shift+clicked, in a new tab', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true, shiftKey: true })
+    expect(tabNames()).toEqual(['A', '*X'])
+    expect(shownText()).toBe('X text')
+  })
+
+  it('opens a plain click in the current tab, even with the page open in another', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    await click(row('x.md'))
+    expect(tabNames()).toEqual(['*X', 'X'])
+    expect(shownText()).toBe('X text')
+  })
+
+  it('opens a palette result or Linked from entry in a new tab when Ctrl+clicked', async () => {
+    linkedFrom.mockResolvedValue([{ path: 'x.md', title: 'X', snippet: 'See [[A]]' }])
+    try {
+      await render()
+      await settle()
+      const entry = container.querySelector('section[aria-label="Linked from"] li button')
+      await click(entry, { ctrlKey: true })
+      expect(tabNames()).toEqual(['*A', 'X'])
+      // A turns recent once left.
+      await click(row('x.md'))
+      await press({ key: 'k', code: 'KeyK', ctrlKey: true })
+      const recent = [...document.querySelectorAll('[role="option"]')].find((option) =>
+        option.textContent.startsWith('A'),
+      )
+      await click(recent, { ctrlKey: true, shiftKey: true })
+      expect(tabNames()).toEqual(['X', 'X', '*A'])
+    } finally {
+      linkedFrom.mockResolvedValue([])
+    }
+  })
+
+  it('saves the note left before switching, and stays when that fails', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    act(() => container.querySelector('.note-content').editor.commands.insertContent('Typed '))
+    saveNote.mockRejectedValueOnce(new Error('Disk full'))
+    await click(tabNamed('X'))
+    expect(tabNames()).toEqual(['*A', 'X'])
+    expect(shownText()).toContain('Typed')
+    expect(container.querySelector('[role="alert"]').textContent).toContain(
+      'Couldn’t save “A”, so it stays open. Your edits are still here.',
+    )
+    expect(readNote).not.toHaveBeenCalledWith('x.md')
+
+    await click(tabNamed('X'))
+    expect(tabNames()).toEqual(['A', '*X'])
+    expect(shownText()).toBe('X text')
+    expect(saveNote.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      readNote.mock.invocationCallOrder.at(-1),
+    )
+  })
+
+  it('opens, steps through, closes and reopens tabs from the keyboard', async () => {
+    await render()
+    const opened = await press({ key: 't', code: 'KeyT', ctrlKey: true })
+    expect(opened.defaultPrevented).toBe(true)
+    expect(tabNames()).toEqual(['A', '*New tab'])
+    // The New tab lists the pages opened lately and says how to search.
+    expect(container.querySelector('main h1').textContent).toBe('New tab')
+    expect(container.querySelector('main').textContent).toContain('Ctrl+K')
+    const recent = container.querySelector('section[aria-labelledby="new-tab-recent"]')
+    expect(recent.querySelector('button').textContent).toBe('A')
+
+    await press({ key: '1', code: 'Digit1', ctrlKey: true })
+    expect(tabNames()).toEqual(['*A', 'New tab'])
+    expect(shownText()).toBe('A text')
+    await press({ key: '9', code: 'Digit9', ctrlKey: true })
+    expect(tabNames()).toEqual(['A', '*New tab'])
+    await press({ key: 'Tab', ctrlKey: true })
+    expect(tabNames()).toEqual(['*A', 'New tab'])
+    await press({ key: 'Tab', ctrlKey: true, shiftKey: true })
+    expect(tabNames()).toEqual(['A', '*New tab'])
+
+    await press({ key: '1', code: 'Digit1', ctrlKey: true })
+    await press({ key: 'w', code: 'KeyW', ctrlKey: true })
+    expect(tabNames()).toEqual(['*New tab'])
+    expect(news()).toBe('Closed A')
+    // The last tab closing leaves a New tab, never none.
+    await press({ key: 'w', code: 'KeyW', ctrlKey: true })
+    expect(tabNames()).toEqual(['*New tab'])
+
+    await press({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true })
+    expect(tabNames()).toEqual(['*A', 'New tab'])
+    expect(shownText()).toBe('A text')
+    expect(news()).toBe('Reopened A')
+  })
+
+  it('leaves tab keys alone while the palette is open', async () => {
+    await render()
+    await press({ key: 'k', code: 'KeyK', ctrlKey: true })
+    const event = await press({ key: 't', code: 'KeyT', ctrlKey: true })
+    expect(event.defaultPrevented).toBe(false)
+    expect(tabNames()).toEqual(['*A'])
+  })
+
+  it('restores the tabs and the active one, dropping pages gone since', async () => {
+    const kept = [
+      { kind: 'note', path: 'a.md' },
+      { kind: 'calendar' },
+      { kind: 'note', path: 'gone.md' },
+      { kind: 'note', path: 'x.md' },
+    ]
+    localStorage.setItem(`cortexmd.tabs:${VAULT}`, JSON.stringify({ tabs: kept, active: 3 }))
+    await render(null)
+    await settle()
+    expect(tabNames()).toEqual(['A', 'Calendar', '*X'])
+    expect(shownText()).toBe('X text')
+    expect(stored('tabs')).toEqual({ tabs: [kept[0], kept[1], kept[3]], active: 2 })
+  })
+
+  it('shows the tab to the right when the active tab’s page goes to the Bin', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    listNotes.mockResolvedValue([BEFORE[1]])
+    await runPageAction('Move to Bin')
+    expect(tabNames()).toEqual(['*X'])
+    expect(shownText()).toBe('X text')
+  })
+
+  it('follows a moved page', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    listNotes.mockResolvedValue(AFTER)
+    await moveInsideX()
+    expect(tabNames()).toEqual(['*A', 'X'])
+    expect(stored('tabs').tabs).toEqual([
+      { kind: 'note', path: 'x/a.md' },
+      { kind: 'note', path: 'x.md' },
+    ])
+  })
+
+  it('opens a page in a new tab from its ⋯ menu', async () => {
+    await render()
+    await runPageAction('Open in new tab')
+    expect(tabNames()).toEqual(['A', '*A'])
+    expect(shownText()).toBe('A text')
+  })
+
+  it('requests an agent review from the open page’s ⋯ menu, as the palette does', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      await render()
+      await runPageAction('Request agent review: comments and changes')
+      expect(writeText).toHaveBeenCalledOnce()
+      expect(writeText.mock.calls[0][0]).toContain(
+        '“A” (a.md) with the kb_review_note tool, mode suggest',
+      )
+      expect(news()).toBe('Copied the review prompt for your agent')
+    } finally {
+      delete navigator.clipboard
+    }
+  })
+
+  it('offers review only for the open page', async () => {
+    await render()
+    const options = container.querySelector('nav button[aria-label="Options for X"]')
+    act(() => options.click())
+    await settle()
+    const items = [...document.querySelectorAll('[data-item]')].map((item) => item.textContent)
+    expect(items).toContain('Open in new tab')
+    expect(items.some((item) => item.startsWith('Request agent review'))).toBe(false)
+  })
+})
+
 describe('App, on a phone', () => {
   // A narrow touch screen matches the phone layout's query; anything else doesn't.
   const screen = (phone) => {
@@ -768,6 +997,24 @@ describe('App, on a phone', () => {
     expect(container.querySelector('[role="status"].sr-only').textContent).toBe(
       'Saved to 2026-12-07',
     )
+  })
+
+  it('shows no tabs, and opens every click and key in place', async () => {
+    screen(true)
+    await render()
+    expect(container.querySelector('[role="tablist"]')).toBeNull()
+    expect(container.querySelector('[role="tabpanel"]')).toBeNull()
+    await act(async () =>
+      container
+        .querySelector('[data-note-link="a.md"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })),
+    )
+    await settle()
+    expect(shown(container.querySelector('.note-content'))).toBe(true)
+    const key = new KeyboardEvent('keydown', { key: 't', ctrlKey: true, cancelable: true })
+    act(() => window.dispatchEvent(key))
+    expect(key.defaultPrevented).toBe(false)
+    expect(localStorage.getItem(`cortexmd.tabs:${VAULT}`)).toBeNull()
   })
 
   it('keeps the desktop layout in a narrow window without a touch screen', async () => {

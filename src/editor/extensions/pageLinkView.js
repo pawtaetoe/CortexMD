@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { tabIntent } from '../../tabs/openIntent.js'
 import { isPageLinkLine, linkedPath, linkTitle } from '../pageLinks.js'
 
 export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
@@ -8,7 +9,8 @@ export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
 // Wikilinks show the linked note's title and open it on click or Enter; a line holding
 // only a link reads as a page block (docs/03 §3). The Markdown stays `[[target]]`.
 // - `titles`, `icons`: note path to title and to page icon; replace both with `setPageTitles`.
-// - `onOpen(path, title)`: opens the note at `path`.
+// - `onOpen(path, title, tab)`: opens the note at `path`, in a new tab as `tab` says
+//   (openIntent.js).
 // - `from`: the path of the page holding the links; they resolve on its side first.
 export const PageLinks = Extension.create({
   name: 'pageLinks',
@@ -20,10 +22,17 @@ export const PageLinks = Extension.create({
   addProseMirrorPlugins() {
     const { onOpen, from } = this.options
     // A link to a page that does not exist yet has nothing to open.
-    const open = (state, node) => {
+    const open = (state, node, tab) => {
       const { titles } = PAGE_LINKS_KEY.getState(state)
       const path = linkedPath(node.attrs.target, titles, from)
-      if (titles.has(path)) onOpen(path, titles.get(path))
+      if (titles.has(path)) onOpen(path, titles.get(path), tab)
+    }
+    // The link a middle press landed on, if any.
+    const linkAt = (view, event) => {
+      const dom = event.button === 1 && event.target.closest?.('.wikilink')
+      if (!dom || !view.dom.contains(dom)) return null
+      const node = view.state.doc.nodeAt(view.posAtDOM(dom, 0))
+      return node?.type.name === 'wikilink' ? node : null
     }
     return [
       new Plugin({
@@ -41,10 +50,25 @@ export const PageLinks = Extension.create({
           nodeViews: {
             wikilink: (node, _view, _getPos, decorations) => linkView(node, decorations),
           },
-          handleClickOn(view, _pos, node) {
+          handleClickOn(view, _pos, node, _nodePos, event) {
             if (node.type.name !== 'wikilink') return false
-            open(view.state, node)
+            open(view.state, node, tabIntent(event))
             return true
+          },
+          // A middle-click opens the link in a new tab, and never pastes there.
+          handleDOMEvents: {
+            mousedown(view, event) {
+              if (!linkAt(view, event)) return false
+              event.preventDefault()
+              return true
+            },
+            auxclick(view, event) {
+              const node = linkAt(view, event)
+              if (!node) return false
+              event.preventDefault()
+              open(view.state, node, tabIntent(event))
+              return true
+            },
           },
           handleKeyDown(view, event) {
             const { selection } = view.state

@@ -4,6 +4,7 @@ import { canMoveTo } from '../pages/pageMoves.js'
 import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../panels/search.js'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
+import { openOnClick } from '../tabs/openIntent.js'
 import { SIDE_LABELS, sideOf } from '../vault/sides.js'
 import { SyncIndicator } from './SyncIndicator.jsx'
 
@@ -216,7 +217,7 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
       <button
         type="button"
         aria-current={active ? 'page' : undefined}
-        onClick={() => onOpen({ path: item.path, title: item.title })}
+        {...openOnClick((tab) => onOpen({ path: item.path, title: item.title, tab }))}
         data-note-link={item.path}
         className="min-w-0 flex-1 truncate py-1 pr-1 pl-2 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
       >
@@ -721,7 +722,7 @@ function TreeNode({
             <button
               type="button"
               aria-current={active ? 'page' : undefined}
-              onClick={() => onOpen({ path: node.path, title: node.title })}
+              {...openOnClick((tab) => onOpen({ path: node.path, title: node.title, tab }))}
               data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
@@ -813,7 +814,7 @@ function NoteRow({ item, active, onOpen, detail }) {
       <button
         type="button"
         aria-current={active ? 'page' : undefined}
-        onClick={() => onOpen({ path: item.path, title: item.title })}
+        {...openOnClick((tab) => onOpen({ path: item.path, title: item.title, tab }))}
         className={`w-full rounded-md px-2 py-1 text-left text-sm transition-colors pointer-coarse:py-3 duration-[120ms] focus-visible:outline-2 focus-visible:outline-indigo-400 ${
           active
             ? 'bg-stone-200/80 font-medium dark:bg-stone-800'

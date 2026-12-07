@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_FONT, FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
 import { NOTE_WIDTHS } from '../pages/noteWidth.js'
+import { REVIEW_COMMANDS } from '../panels/palette.js'
 import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 import { isMobile } from '../ui/compact.js'
 import { pageInfo } from '../vault/vault.js'
@@ -9,7 +10,9 @@ import { BlockMenu } from '../editor/components/BlockMenu.jsx'
 // What a page's ⋯ menu offers, in groups (Notion's page menu, for a Markdown vault).
 // `writes`: needs a vault that can be written; history is kept by its writer, so it does too.
 // `desktop`: a phone's vault is private to the app, so no file manager shows it.
+// `tabs`: only where there are tabs, the desktop layout.
 export const PAGE_ACTIONS = [
+  [{ id: 'new-tab', label: 'Open in new tab', tabs: true }],
   [
     { id: 'copy-path', label: 'Copy file path' },
     { id: 'copy-contents', label: 'Copy page contents' },
@@ -43,6 +46,9 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 // - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
 // - `readOnly`: the vault can't be changed, so only what leaves it as it is shows, and the
 //   footer says why.
+// - `tabs`: the desktop layout's tabs show, so the page can open in a new one.
+// - `reviewable`: the page is the open document, so it offers the palette's Request agent
+//   review commands (REVIEW_COMMANDS, by their ids).
 // - `onRun(id)`: runs one of PAGE_ACTIONS, the caller closing the menu, or one of the
 //   above.
 export function PageMenu({
@@ -55,6 +61,8 @@ export function PageMenu({
   copyOf = null,
   pinned = false,
   readOnly = false,
+  tabs = false,
+  reviewable = false,
   onRun,
   onClose,
 }) {
@@ -83,9 +91,12 @@ export function PageMenu({
       )}
     </>
   )
-  const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({
+  const [open, copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({
     items: items
-      .filter((item) => !(readOnly && item.writes) && !(isMobile && item.desktop))
+      .filter(
+        (item) =>
+          !(readOnly && item.writes) && !(isMobile && item.desktop) && !(item.tabs && !tabs),
+      )
       .map((item) =>
         item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,
       ),
@@ -116,11 +127,15 @@ export function PageMenu({
   }
   // Keeping one version is what a conflict copy is for.
   const compare = { items: [{ id: 'compare', label: 'Compare with original…' }] }
+  // The palette's Request agent review commands, run as there.
+  const review = { items: REVIEW_COMMANDS.map(({ id, title }) => ({ id, label: title })) }
   // Actions first, as the first item takes focus; Move to Bin stays last.
   const groups = [
     ...(copyOf && !readOnly ? [compare] : []),
+    open,
     copy,
     edit,
+    ...(reviewable && !readOnly ? [review] : []),
     ...(missing.length && !readOnly ? [properties] : []),
     find,
     strip,

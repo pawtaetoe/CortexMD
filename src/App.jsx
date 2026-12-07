@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { copyText } from './ui/clipboard.js'
 import { BinPanel } from './sidebar/BinPanel.jsx'
 import { BottomNav } from './sidebar/BottomNav.jsx'
@@ -32,12 +32,32 @@ import {
   relocatePage,
 } from './pages/pageMoves.js'
 import {
-  PALETTE_SHORTCUT,
+  REVIEW_COMMANDS,
   isPaletteShortcut,
   isTemplate,
   paletteCommands,
   templateCommands,
 } from './panels/palette.js'
+import { NewTabView } from './tabs/NewTabView.jsx'
+import { TabStrip, tabElementId, tabTitle } from './tabs/TabStrip.jsx'
+import { tabShortcut } from './tabs/tabKeys.js'
+import {
+  CALENDAR_TAB,
+  NEW_TAB,
+  activateTab,
+  activeTab,
+  closeTab,
+  closeTabsOf,
+  moveTab,
+  noteTab,
+  numberedTab,
+  openTab,
+  reopenClosed,
+  showInActive,
+  stepTab,
+  tabsAfterMoves,
+} from './tabs/tabs.js'
+import { useTabs } from './tabs/useTabs.js'
 import { TemplateDialog } from './panels/TemplateDialog.jsx'
 import { FolderView } from './folders/FolderView.jsx'
 import { ViewSwitch } from './folders/ViewSwitch.jsx'
@@ -64,7 +84,7 @@ import { SIDE_LABELS, plainPath, sideOf } from './vault/sides.js'
 import { switchVault } from './vault/vaultSwitch.js'
 import { useSyncStatus } from './vault/syncStatus.js'
 import { isMobile, useCompact } from './ui/compact.js'
-import { noteSource, showView } from './ui/viewTransition.js'
+import { noteSource, reducesMotion, showView } from './ui/viewTransition.js'
 
 // Saves what the note's saver holds, waiting out a save queued behind one running.
 async function saveAll(saver) {
@@ -111,8 +131,8 @@ export function App({ vault, initial, onSwitched }) {
   )
   const [openError, setOpenError] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
-  // The calendar shows in place of a note, opened from the sidebar.
-  const [calendarOpen, setCalendarOpen] = useState(false)
+  // Read out after a page or tab action, as the row it started from changes or leaves.
+  const [news, setNews] = useState('')
   // On a phone (docs/03 §5) the sidebar is a page of its own, the Pages tab, shown while
   // `pagesShown` and whenever nothing else is open.
   const compact = useCompact()
@@ -159,47 +179,165 @@ export function App({ vault, initial, onSwitched }) {
   useEffect(() => {
     listedNow.current = listed
   }, [listed])
+  const titles = useMemo(
+    () => new Map(notes.items.map((item) => [item.path, item.title])),
+    [notes.items],
+  )
+  const titlesNow = useRef(titles)
+  useEffect(() => {
+    titlesNow.current = titles
+  }, [titles])
+
+  // The open tabs (docs/03 §4 item 10), kept for this vault on the device; a phone has one,
+  // never kept, and shows no strip.
+  const tabsOn = !compact
+  const { tabs, setTabs, tabsNow } = useTabs(root, tabsOn)
+  const shownTab = activeTab(tabs)
+  // The kept tabs are restored once the notes list is known; until then the strip is empty.
+  const [tabsRestored, setTabsRestored] = useState(false)
+  // The calendar shows in place of a note, in its tab.
+  const calendarOpen = shownTab.kind === 'calendar'
+  // Where each tab left was scrolled to, so it shows there again; in memory only.
+  const scrolls = useRef(new Map())
+  const mainRef = useRef(null)
+  // The last tab switch skipped its crossfade, under reduced motion.
+  const [instantView, setInstantView] = useState(false)
 
   const openPath = useRef(initial?.last?.entry.path ?? null)
+  // The open note's saver, so a move can hold its saves and leaving it save what was typed.
+  const saverRef = useRef(null)
+  const openNow = useRef(open)
+  useEffect(() => {
+    openNow.current = open
+  }, [open])
+  // Says the open note stays open, as what was typed there couldn't be saved.
+  const keepUnsavedOpen = useCallback(
+    () =>
+      setOpenError({
+        entry: null,
+        message: `Couldn’t save “${openNow.current?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
+      }),
+    [],
+  )
+  // Saves what was typed in the open note before it leaves the view, waiting out a save
+  // queued behind one running; false, the reason shown, when some of it couldn't be saved.
+  const saveOpen = useCallback(async () => {
+    const saver = saverRef.current?.saver
+    if (!saver) return true
+    await saveAll(saver)
+    if (!saver.hasUnsaved) return true
+    keepUnsavedOpen()
+    return false
+  }, [keepUnsavedOpen])
+
+  // Shows the tabs `change(tabs)` gives (tabs.js), once the note of the tab then active is
+  // read; `change` runs again on the tabs as they are by then. Only that tab's view mounts.
+  // - `save`: what was typed in the open note is saved first; if that fails, nothing changes
+  //   and the reason shows.
+  // - `arrive`: the tab shows even if its note can't be read, with the reason and Retry;
+  //   otherwise the view stays as it was.
+  // - `focus`, `panel`: as for `openNote`; `title`: the note's, if the list hasn't it yet.
+  // - `from`: the element morphing into the note's title; `instant`: no crossfade.
+  // Resolves to whether the tabs show.
+  const showTabs = useCallback(
+    async (change, options = {}) => {
+      const { save = true, arrive = false, focus, panel, from = null, instant = false } = options
+      if (save && !(await saveOpen())) return false
+      const before = tabsNow.current
+      const tab = activeTab(change(before))
+      const path = tab.kind === 'note' ? tab.path : null
+      const title = options.title ?? titlesNow.current.get(path) ?? 'Untitled'
+      let note = null
+      if (path) {
+        try {
+          note = await readNote(path)
+        } catch (error) {
+          setOpenError({ entry: { path, title }, message: errorMessage(error) })
+          if (!arrive) return false
+        }
+      }
+      const left = openPath.current
+      openPath.current = note ? path : null
+      setRecents((recent) => recentsAfterVisit(recent, left, openPath.current, listedNow.current))
+      // The tab left keeps where it was scrolled to.
+      if (tab.id !== before.active) {
+        scrolls.current.set(before.active, mainRef.current?.scrollTop ?? 0)
+      }
+      const compare = panel?.compare ? { copy: panel.compare } : undefined
+      const update = () => {
+        setTabs(change)
+        // A note that couldn't be read keeps saying why, with Retry.
+        if (note || !path) setOpenError(null)
+        setPagesShown(false)
+        setOpen(note && { path, title, note, focus, compare })
+        setHistoryOpen(Boolean(note) && panel === 'history')
+        setInstantView(instant)
+      }
+      if (instant) update()
+      else showView(update, from)
+      return true
+    },
+    [saveOpen, setRecents, setTabs, tabsNow],
+  )
+  // A tab shown again scrolls to where it was left; a new one starts at the top.
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = scrolls.current.get(shownTab.id) ?? 0
+  }, [shownTab.id])
+
+  // Opens `entry` (`{ path, title, tab }`) in the current tab, or in a new one as `entry.tab`
+  // says (openIntent.js; desktop only): 'background' leaves the view as it is, 'foreground'
+  // saves the open note first and shows the new tab.
   // `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`) puts the cursor in the note
   // once it shows, 'rename' selecting the title and `{ link }` landing on a link (see
   // NoteEditor); `panel` opens its history panel too ('history'), or Compare with the conflict
   // copy at `copy` (`{ compare: copy }`).
-  // Resolves to whether the note is open.
+  // Resolves to whether the note is open, or its background tab made.
   const openNote = useCallback(
     async (entry, focus, panel) => {
-      const compare = panel?.compare ? { copy: panel.compare } : undefined
+      const target = noteTab(entry.path)
+      const where = tabsOn ? entry.tab : undefined
+      if (where === 'background') {
+        setTabs((state) => openTab(state, target, false))
+        setNews(`Opened ${entry.title} in a new tab`)
+        return true
+      }
+      if (where === 'foreground') {
+        const change = (state) => openTab(state, target, true)
+        const shown = await showTabs(change, { focus, panel, title: entry.title })
+        if (shown) setNews(`Opened ${entry.title} in a new tab`)
+        return shown
+      }
       // Reopening the open note would start a second saver over a stale base; a jump to a
       // link in it only moves there, and Compare opens over it.
       if (entry.path === openPath.current) {
+        const compare = panel?.compare ? { copy: panel.compare } : undefined
         if (isLinkJump(focus)) setOpen((shown) => shown && { ...shown, focus })
         if (compare) setOpen((shown) => shown && { ...shown, compare })
         return true
       }
-      try {
-        const note = await readNote(entry.path)
-        const left = openPath.current
-        openPath.current = entry.path
-        setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
-        // A jump to a link scrolls the title away before the new view is captured, so it
-        // crossfades with no morph.
-        showView(
-          () => {
-            setOpenError(null)
-            setCalendarOpen(false)
-            setPagesShown(false)
-            setOpen({ path: entry.path, title: entry.title, note, focus, compare })
-            setHistoryOpen(panel === 'history')
-          },
-          isLinkJump(focus) ? null : noteSource(entry.path),
-        )
-        return true
-      } catch (error) {
-        setOpenError({ entry, message: errorMessage(error) })
-        return false
-      }
+      // A jump to a link scrolls the title away before the new view is captured, so it
+      // crossfades with no morph.
+      return showTabs((state) => showInActive(state, target), {
+        save: false,
+        focus,
+        panel,
+        title: entry.title,
+        from: isLinkJump(focus) ? null : noteSource(entry.path),
+      })
     },
-    [setRecents],
+    [tabsOn, setTabs, showTabs],
+  )
+
+  // Closes the tabs of pages `gone(path)` says went (tabs.js `closeTabsOf`); if the active
+  // tab's did, the tab beside it shows, the open note saved first when `save`.
+  const closePagesTabs = useCallback(
+    async (gone, save) => {
+      const change = (state) => closeTabsOf(state, gone)
+      const tab = activeTab(tabsNow.current)
+      if (tab.kind === 'note' && gone(tab.path)) await showTabs(change, { save, arrive: true })
+      else setTabs(change)
+    },
+    [showTabs, setTabs, tabsNow],
   )
 
   // The vault reopens the note open now when it next opens; nothing is open yet before the
@@ -242,16 +380,48 @@ export function App({ vault, initial, onSwitched }) {
       rememberedAfterMoves(root, launchMoves)
     }
     keepListed(listed)
-  }, [notes, listed, keepListed, launchMoves, openingRenames, afterMoves, root])
+    // Their tabs close too, but the open note's stays until left, so what is typed there
+    // is kept in a copy (docs/03 §2).
+    if (tabsRestored) {
+      closePagesTabs((path) => !listed.has(path) && path !== openPath.current, false)
+    }
+  }, [
+    notes,
+    listed,
+    keepListed,
+    launchMoves,
+    openingRenames,
+    afterMoves,
+    root,
+    tabsRestored,
+    closePagesTabs,
+  ])
 
-  // On launch, once the list and the vault are known, the last note opens; a note opened
-  // first wins.
+  // Once the list and the vault are known, the tabs kept for this vault show, without pages
+  // gone since and following pages renamed on opening. A note opened first, or the one a
+  // vault switch brought, shows in the active tab; with no tabs kept, launch reopens the
+  // last note.
   useEffect(() => {
-    if (launched.current || notes.status !== 'ready' || !root) return
+    if (tabsRestored || notes.status !== 'ready' || !root) return
+    setTabsRestored(true)
+    const launch = !launched.current
     launched.current = true
-    const last = noteToReopen(notes.items, root)
-    if (last && openPath.current === null) openNote(last)
-  }, [notes, openNote, root])
+    const kept = closeTabsOf(
+      tabsAfterMoves(tabsNow.current, launchMoves ?? []),
+      (path) => !listed.has(path),
+    )
+    const tab = activeTab(kept)
+    const current = openPath.current
+    if (current !== null) {
+      setTabs(tab.path === current ? kept : showInActive(kept, noteTab(current)))
+    } else if (tab.kind === 'note') {
+      showTabs(() => kept, { save: false, arrive: true })
+    } else {
+      setTabs(kept)
+      const last = launch && kept.tabs.length === 1 ? noteToReopen(notes.items, root) : null
+      if (last) openNote(last)
+    }
+  }, [tabsRestored, notes, root, listed, launchMoves, tabsNow, setTabs, showTabs, openNote])
 
   // Ctrl/⌘+K opens the palette from anywhere; inside it, the same keys close it.
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -269,10 +439,6 @@ export function App({ vault, initial, onSwitched }) {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
   const noteIsOpen = open !== null
-  const titles = useMemo(
-    () => new Map(notes.items.map((item) => [item.path, item.title])),
-    [notes.items],
-  )
   const icons = useMemo(
     () => new Map(notes.items.filter((item) => item.icon).map((item) => [item.path, item.icon])),
     [notes.items],
@@ -320,8 +486,6 @@ export function App({ vault, initial, onSwitched }) {
     [noteIsOpen, folderShown, readOnly, pageView, templates],
   )
 
-  // The open note's saver, so a move can hold its saves.
-  const saverRef = useRef(null)
   // The note being edited as page moves take it (`{ path, saver, retarget }`), or null.
   const editingNote = () => {
     const current = openPath.current
@@ -372,8 +536,6 @@ export function App({ vault, initial, onSwitched }) {
   // Changes heard while another vault was opening, and the handler to catch up on them.
   const missedChanges = useRef([])
   const catchUp = useRef(null)
-  // Read out after a page action, as the row it started from changes or leaves.
-  const [news, setNews] = useState('')
   // The last moves made, so the sidebar slides moved rows from their old places.
   const [lastMoves, setLastMoves] = useState([])
   // Moves `page` inside `parent` (null: the top level of `side`, the page's own when left
@@ -442,6 +604,7 @@ export function App({ vault, initial, onSwitched }) {
         // Linked from list. Fold changes still waiting go along first.
         foldsRef.current?.()
         afterMoves(moves)
+        setTabs((state) => tabsAfterMoves(state, moves))
         linkedFromAfterMoves(moves)
         setLastMoves(moves)
         if (reopened && openPath.current === now) {
@@ -460,7 +623,7 @@ export function App({ vault, initial, onSwitched }) {
       }
       return true
     },
-    [loadNotes, notes.items, afterMoves],
+    [loadNotes, notes.items, afterMoves, setTabs],
   )
   // "Move page to…" for the open page: `{ page, anchor, returnTo }` while picking.
   const [moving, setMoving] = useState(null)
@@ -488,31 +651,8 @@ export function App({ vault, initial, onSwitched }) {
     [loadNotes, openNote],
   )
 
-  // Says the open note stays open, as what was typed there couldn't be saved.
-  const keepUnsavedOpen = () =>
-    setOpenError({
-      entry: null,
-      message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
-    })
-  // Shows the calendar in place of the open note, once what was typed there is saved.
-  const showCalendar = async () => {
-    const saver = saverRef.current?.saver
-    if (saver) {
-      await saveAll(saver)
-      if (saver.hasUnsaved) {
-        keepUnsavedOpen()
-        return
-      }
-    }
-    openPath.current = null
-    showView(() => {
-      setOpenError(null)
-      setOpen(null)
-      setHistoryOpen(false)
-      setCalendarOpen(true)
-      setPagesShown(false)
-    })
-  }
+  // Shows the calendar in the current tab, once what was typed in the open note is saved.
+  const showCalendar = () => showTabs((state) => showInActive(state, CALENDAR_TAB))
 
   // Opens the inbox page a capture went to, so what was saved shows; no cursor, so a
   // phone's keyboard stays down.
@@ -540,15 +680,8 @@ export function App({ vault, initial, onSwitched }) {
         setOpenError({ entry: null, message: errorMessage(error) })
         return
       }
-    } else {
-      const saver = saverRef.current?.saver
-      if (saver) {
-        await saveAll(saver)
-        if (saver.hasUnsaved) {
-          keepUnsavedOpen()
-          return
-        }
-      }
+    } else if (!(await saveOpen())) {
+      return
     }
     if (openPath.current !== path) return
     showView(() => {
@@ -591,21 +724,18 @@ export function App({ vault, initial, onSwitched }) {
     }
   }, [])
 
-  // Moves `page` with its sub-pages to the Bin; the open note closes if it was among them.
+  // Moves `page` with its sub-pages to the Bin; their tabs close, the open note's giving way
+  // to the tab beside it.
   const discard = async (page) => {
-    const current = openPath.current
     await discardPage(page, editingNote(), { readNote, binPage })
     // Its pins, fonts, folds and recents go too, so none lands on a page later made at the
     // same path; fold changes still waiting go first.
     foldsRef.current?.()
     forget(page)
-    if (current && isWithin(current, page) && openPath.current === current) {
-      openPath.current = null
-      showView(() => {
-        setOpen(null)
-        setHistoryOpen(false)
-      })
-    }
+    const gone = (path) => isWithin(path, page)
+    // Binned, it has nothing left to save, and never turns recent.
+    if (openPath.current && gone(openPath.current)) openPath.current = null
+    await closePagesTabs(gone, false)
     setNews(`Moved ${titles.get(page) ?? 'the page'} to the Bin`)
     await loadNotes()
   }
@@ -737,6 +867,12 @@ export function App({ vault, initial, onSwitched }) {
       pageRef.current?.add(id.slice('property-'.length))
       return
     }
+    // Request agent review, as from the palette.
+    const review = REVIEW_COMMANDS.find((command) => command.id === id)
+    if (review) {
+      runPaletteAction(review.action, opener)
+      return
+    }
     if (id === 'pin') {
       const title = titles.get(path) ?? 'the page'
       setNews(pins.includes(path) ? `Unpinned ${title}` : `Pinned ${title}`)
@@ -749,7 +885,9 @@ export function App({ vault, initial, onSwitched }) {
     const entry = { path, title: titles.get(path) ?? 'Untitled' }
     const isOpen = path === openPath.current
     try {
-      if (id === 'copy-path') {
+      if (id === 'new-tab') {
+        await openNote({ ...entry, tab: 'foreground' })
+      } else if (id === 'copy-path') {
         await navigator.clipboard.writeText(plainPath(path))
         setNews('Copied the file path')
         opener.focus()
@@ -898,15 +1036,78 @@ export function App({ vault, initial, onSwitched }) {
       }
       return
     }
-    const alreadyOpen = action.kind === 'open' && action.path === openPath.current
+    // A page opened in a new tab may be the open one; one in a background tab leaves focus
+    // where it was.
+    const alreadyOpen = action.kind === 'open' && !action.tab && action.path === openPath.current
     const opened =
       !alreadyOpen &&
       (action.kind === 'open'
-        ? await openNote({ path: action.path, title: action.title }, 'body')
+        ? await openNote({ path: action.path, title: action.title, tab: action.tab }, 'body')
         : await createAndOpen())
-    if (!opened) returnTo?.focus?.()
+    if (!opened || (action.tab === 'background' && tabsOn)) returnTo?.focus?.()
   }
 
+  // The strip's and the keys' tab commands (docs/03 §4 item 10), each read out. Leaving the
+  // open note saves it first; under reduced motion a switch shows at once.
+  const titleOfTab = (id) => {
+    const tab = tabsNow.current.tabs.find((each) => each.id === id)
+    return tab ? tabTitle(tab, titles) : 'the tab'
+  }
+  const selectTab = (id) => {
+    if (id === tabsNow.current.active) return
+    showTabs((state) => activateTab(state, id), { arrive: true, instant: reducesMotion() })
+  }
+  const closeTabWith = async (id) => {
+    const title = titleOfTab(id)
+    const change = (state) => closeTab(state, id)
+    if (id !== tabsNow.current.active) setTabs(change)
+    else if (!(await showTabs(change, { arrive: true }))) return
+    setNews(`Closed ${title}`)
+  }
+  const newTab = async () => {
+    if (await showTabs((state) => openTab(state, NEW_TAB, true))) setNews('Opened a new tab')
+  }
+  const reopenTab = async () => {
+    const last = tabsNow.current.closed[0]
+    if (!last) return
+    if (await showTabs(reopenClosed, { arrive: true })) {
+      setNews(`Reopened ${tabTitle(last, titles)}`)
+    }
+  }
+  const moveTabTo = (id, index) => {
+    const title = titleOfTab(id)
+    setTabs((state) => moveTab(state, id, index))
+    setNews(`Moved ${title} to position ${index + 1} of ${tabsNow.current.tabs.length}`)
+  }
+  const runTabShortcut = (shortcut) => {
+    const state = tabsNow.current
+    if (shortcut.kind === 'new') newTab()
+    else if (shortcut.kind === 'close') closeTabWith(state.active)
+    else if (shortcut.kind === 'reopen') reopenTab()
+    else if (shortcut.kind === 'step') selectTab(stepTab(state, shortcut.step).active)
+    else selectTab(numberedTab(state, shortcut.number).active)
+  }
+  // Tab keys work from anywhere on desktop, the editor's included, but not over a dialog.
+  const tabShortcutNow = useRef(runTabShortcut)
+  useEffect(() => {
+    tabShortcutNow.current = runTabShortcut
+  })
+  useEffect(() => {
+    if (!tabsOn) return undefined
+    const onKeyDown = (event) => {
+      const shortcut = tabShortcut(event)
+      if (!shortcut || switchingNow.current) return
+      if (document.querySelector('[aria-modal="true"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      tabShortcutNow.current(shortcut)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [tabsOn])
+
+  // Views fade in as they mount, unless a tab switch showed them at once.
+  const enter = instantView ? '' : 'view-enter'
   // On a phone, the page list shows in place of the main area.
   const pagesOnly = compact && (pagesShown || (!open && !calendarOpen))
   const sidebar = (
@@ -979,200 +1180,223 @@ export function App({ vault, initial, onSwitched }) {
           hidden={pagesOnly}
           className={`flex min-h-0 min-w-0 flex-col bg-white dark:bg-stone-950 ${compact ? 'flex-1' : ''}`}
         >
-          {readOnly && (
-            // Above the scroller, so it stays in view and full-height views keep their size.
-            <div
-              role="status"
-              className="shrink-0 border-b border-indigo-200 bg-indigo-50 px-6 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-100"
-            >
-              <strong className="font-semibold">Read-only.</strong> A newer version of CortexMD made
-              this vault, so you can read and search your notes here but not change them. Update
-              CortexMD to edit them.
-            </div>
+          {tabsOn && (
+            <TabStrip
+              state={tabs}
+              ready={tabsRestored}
+              titles={titles}
+              icons={icons}
+              labelSides={serverActive}
+              onSelect={selectTab}
+              onClose={closeTabWith}
+              onNew={newTab}
+              onMove={moveTabTo}
+            />
           )}
-          {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
-          <main
-            style={{
-              '--note-width': noteWidthSize(noteWidth),
-              ...fontStyleVars(fonts.fontOf(openedPath)),
-            }}
-            // Focused fields scroll clear of the note's pinned page bar.
-            className="min-h-0 min-w-0 flex-1 scroll-pt-11 overflow-y-auto [scrollbar-gutter:stable]"
+          <div
+            id="tab-panel"
+            role={tabsOn ? 'tabpanel' : undefined}
+            aria-labelledby={tabsOn ? tabElementId(shownTab.id) : undefined}
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
           >
-            {notice && vault?.unavailable && (
+            {readOnly && (
+              // Above the scroller, so it stays in view and full-height views keep their size.
               <div
                 role="status"
-                className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+                className="shrink-0 border-b border-indigo-200 bg-indigo-50 px-6 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-100"
               >
-                <span className="min-w-0 flex-1 basis-64">
-                  Couldn’t open “{vault.unavailable.name}”, so CortexMD opened “{vault.name}”
-                  instead. {vault.unavailable.reason}
-                  {notice.message && <span className="mt-1 block">{notice.message}</span>}
-                </span>
-                <span className="flex gap-1">
-                  <button
-                    type="button"
-                    className={noticeButton}
-                    onClick={(event) => {
-                      const button = event.currentTarget
-                      openVault(reopenVault).catch((error) => {
-                        setNotice({ message: errorMessage(error) })
-                        // The window took no focus while opening; it comes back once it does.
-                        requestAnimationFrame(() => button.isConnected && button.focus())
-                      })
-                    }}
-                  >
-                    Try again
-                  </button>
+                <strong className="font-semibold">Read-only.</strong> A newer version of CortexMD
+                made this vault, so you can read and search your notes here but not change them.
+                Update CortexMD to edit them.
+              </div>
+            )}
+            {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
+            <main
+              ref={mainRef}
+              style={{
+                '--note-width': noteWidthSize(noteWidth),
+                ...fontStyleVars(fonts.fontOf(openedPath)),
+              }}
+              // Focused fields scroll clear of the note's pinned page bar.
+              className="min-h-0 min-w-0 flex-1 scroll-pt-11 overflow-y-auto [scrollbar-gutter:stable]"
+            >
+              {notice && vault?.unavailable && (
+                <div
+                  role="status"
+                  className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+                >
+                  <span className="min-w-0 flex-1 basis-64">
+                    Couldn’t open “{vault.unavailable.name}”, so CortexMD opened “{vault.name}”
+                    instead. {vault.unavailable.reason}
+                    {notice.message && <span className="mt-1 block">{notice.message}</span>}
+                  </span>
+                  <span className="flex gap-1">
+                    <button
+                      type="button"
+                      className={noticeButton}
+                      onClick={(event) => {
+                        const button = event.currentTarget
+                        openVault(reopenVault).catch((error) => {
+                          setNotice({ message: errorMessage(error) })
+                          // The window took no focus while opening; it comes back once it does.
+                          requestAnimationFrame(() => button.isConnected && button.focus())
+                        })
+                      }}
+                    >
+                      Try again
+                    </button>
+                    <button
+                      type="button"
+                      className={noticeButton}
+                      onClick={() => {
+                        const button = document.querySelector('[data-vault-button]')
+                        if (button) showVaultPanel(button, true)
+                      }}
+                    >
+                      Choose folder…
+                    </button>
+                    <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
+                      Dismiss
+                    </button>
+                  </span>
+                </div>
+              )}
+              {networkNotice && (
+                <section
+                  aria-label="Network drive"
+                  className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+                >
+                  <p className="min-w-0 flex-1 basis-64">{networkSummary(vault.name)}</p>
                   <button
                     type="button"
                     className={noticeButton}
                     onClick={() => {
-                      const button = document.querySelector('[data-vault-button]')
-                      if (button) showVaultPanel(button, true)
+                      focusPastNotice()
+                      dismissNetworkNotice(vault.root)
+                      setNetworkNotice(false)
                     }}
                   >
-                    Choose folder…
-                  </button>
-                  <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
                     Dismiss
                   </button>
-                </span>
-              </div>
-            )}
-            {networkNotice && (
-              <section
-                aria-label="Network drive"
-                className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
-              >
-                <p className="min-w-0 flex-1 basis-64">{networkSummary(vault.name)}</p>
-                <button
-                  type="button"
-                  className={noticeButton}
-                  onClick={() => {
+                </section>
+              )}
+              {hasRenames(renames) && (
+                <RenamedNotice
+                  renames={renames}
+                  onDismiss={() => {
                     focusPastNotice()
-                    dismissNetworkNotice(vault.root)
-                    setNetworkNotice(false)
+                    setRenames(renamesOf(null))
                   }}
+                />
+              )}
+              {openError && (
+                <div
+                  role="alert"
+                  className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
                 >
-                  Dismiss
-                </button>
-              </section>
-            )}
-            {hasRenames(renames) && (
-              <RenamedNotice
-                renames={renames}
-                onDismiss={() => {
-                  focusPastNotice()
-                  setRenames(renamesOf(null))
-                }}
-              />
-            )}
-            {openError && (
-              <div
-                role="alert"
-                className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
-              >
-                <span aria-hidden="true">⚠</span>
-                <span className="min-w-0 flex-1">{openError.message}</span>
-                {openError.entry && (
-                  <button
-                    type="button"
-                    className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
-                    onClick={() => openNote(openError.entry)}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
-            )}
-            {calendarOpen ? (
-              <CalendarView
-                version={notes.items}
-                readOnly={readOnly}
-                labelSides={serverActive}
-                onOpen={openNote}
-                onChanged={loadNotes}
-                onNews={setNews}
-              />
-            ) : open && folderShown ? (
-              // The pane's height: the Table and board scroll inside, under the page bar.
-              <div key={open.path} className="view-enter note-view h-full">
-                <FolderView
-                  path={open.path}
-                  title={titles.get(open.path) ?? open.title}
-                  icon={icons.get(open.path)}
-                  view={pageView}
-                  onView={chooseView}
-                  titles={titles}
+                  <span aria-hidden="true">⚠</span>
+                  <span className="min-w-0 flex-1">{openError.message}</span>
+                  {openError.entry && (
+                    <button
+                      type="button"
+                      className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
+                      onClick={() => openNote(openError.entry)}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+              {calendarOpen ? (
+                <CalendarView
                   version={notes.items}
                   readOnly={readOnly}
+                  labelSides={serverActive}
                   onOpen={openNote}
-                  onCreate={createAndOpen}
                   onChanged={loadNotes}
                   onNews={setNews}
-                  onPageMenu={(opener) => openPageMenu(open.path, opener)}
-                  pageMenuOpen={Boolean(
-                    pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
-                  )}
                 />
-              </div>
-            ) : open ? (
-              // At least the pane's height, so the note's blank space below its text fills it.
-              <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
-                <NoteEditor
-                  viewSwitch={pageView && <ViewSwitch view={pageView} onChange={chooseView} />}
-                  path={open.path}
-                  title={open.title}
-                  initialNote={open.note}
-                  focus={open.focus}
-                  historyOpen={historyOpen}
-                  onHistoryOpenChange={setHistoryOpen}
-                  onOpen={openNote}
-                  onTitleSaved={loadNotes}
-                  onNoteCreated={loadNotes}
-                  onCopyBinned={(copy) => {
-                    forget(copy)
-                    loadNotes()
-                  }}
-                  titles={titles}
-                  icons={icons}
-                  saverRef={saverRef}
-                  pageRef={pageRef}
-                  outsideChanges={outsideChanges}
-                  folds={folds[open.path]}
-                  onFoldsChange={foldsChanged}
-                  foldsRef={foldsRef}
-                  root={root}
-                  readOnly={readOnly}
-                  labelSides={serverActive}
-                  compareRequest={open.compare}
-                  copyOf={conflicts.get(open.path)}
-                  onCompareCopy={() =>
-                    compareCopy(open.path).catch((error) =>
-                      setOpenError({ entry: null, message: errorMessage(error) }),
-                    )
-                  }
-                  onPageMenu={(opener) => openPageMenu(open.path, opener)}
-                  pageMenuOpen={Boolean(
-                    pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
-                  )}
-                />
-              </div>
-            ) : (
-              <div className="view-enter note-view flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-                <p className="text-lg font-medium">Pick a note to start writing</p>
-                <p className="text-sm text-stone-500 dark:text-stone-400">
-                  Choose one from the sidebar, {readOnly ? '' : 'use New page to start one, '}or
-                  press{' '}
-                  <kbd className="rounded border border-stone-300 px-1 font-sans text-xs dark:border-stone-600">
-                    {PALETTE_SHORTCUT}
-                  </kbd>{' '}
-                  to search.
-                </p>
-              </div>
-            )}
-          </main>
+              ) : open && folderShown ? (
+                // The pane's height: the Table and board scroll inside, under the page bar.
+                <div key={`${shownTab.id}:${open.path}`} className={`${enter} note-view h-full`}>
+                  <FolderView
+                    path={open.path}
+                    title={titles.get(open.path) ?? open.title}
+                    icon={icons.get(open.path)}
+                    view={pageView}
+                    onView={chooseView}
+                    titles={titles}
+                    version={notes.items}
+                    readOnly={readOnly}
+                    onOpen={openNote}
+                    onCreate={createAndOpen}
+                    onChanged={loadNotes}
+                    onNews={setNews}
+                    onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                    pageMenuOpen={Boolean(
+                      pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+                    )}
+                  />
+                </div>
+              ) : open ? (
+                // At least the pane's height, so the note's blank space below its text fills it.
+                // Keyed by tab too, so a page open in two tabs gets its own editor in each.
+                <div
+                  key={`${shownTab.id}:${open.path}`}
+                  className={`${enter} note-view flex min-h-full flex-col`}
+                >
+                  <NoteEditor
+                    viewSwitch={pageView && <ViewSwitch view={pageView} onChange={chooseView} />}
+                    path={open.path}
+                    title={open.title}
+                    initialNote={open.note}
+                    focus={open.focus}
+                    historyOpen={historyOpen}
+                    onHistoryOpenChange={setHistoryOpen}
+                    onOpen={openNote}
+                    onTitleSaved={loadNotes}
+                    onNoteCreated={loadNotes}
+                    onCopyBinned={(copy) => {
+                      forget(copy)
+                      loadNotes()
+                    }}
+                    titles={titles}
+                    icons={icons}
+                    saverRef={saverRef}
+                    pageRef={pageRef}
+                    outsideChanges={outsideChanges}
+                    folds={folds[open.path]}
+                    onFoldsChange={foldsChanged}
+                    foldsRef={foldsRef}
+                    root={root}
+                    readOnly={readOnly}
+                    labelSides={serverActive}
+                    compareRequest={open.compare}
+                    copyOf={conflicts.get(open.path)}
+                    onCompareCopy={() =>
+                      compareCopy(open.path).catch((error) =>
+                        setOpenError({ entry: null, message: errorMessage(error) }),
+                      )
+                    }
+                    onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                    pageMenuOpen={Boolean(
+                      pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+                    )}
+                  />
+                </div>
+              ) : shownTab.kind !== 'note' ? (
+                <div key={shownTab.id} className={`${enter} note-view`}>
+                  <NewTabView
+                    recent={recentItems}
+                    titles={titles}
+                    labelSides={serverActive}
+                    onOpen={(entry) => openNote(entry, 'body')}
+                  />
+                </div>
+              ) : // A note tab whose note is loading, or couldn't be read and says why above.
+              null}
+            </main>
+          </div>
         </div>
         {compact && (
           <BottomNav
@@ -1230,6 +1454,9 @@ export function App({ vault, initial, onSwitched }) {
             missing={pageMenu.missing}
             copyOf={conflicts.get(pageMenu.path)?.original}
             readOnly={readOnly}
+            tabs={tabsOn}
+            // Its review needs the open document's saver.
+            reviewable={pageMenu.path === openedPath && !folderShown}
             onRun={runPageAction}
             onClose={closePageMenu}
           />
@@ -1244,6 +1471,8 @@ export function App({ vault, initial, onSwitched }) {
             onFont={fonts.chooseDefault}
             onServerChange={(info) => {
               setServerActive(Boolean(info.active))
+              // The Server side's pages close with it, their tabs too.
+              if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
               loadNotes()
             }}
             onClose={closeSettings}

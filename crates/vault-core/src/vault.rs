@@ -2412,14 +2412,29 @@ mod tests {
         let folder = root.join(&deep).join(OsStr::from_bytes(b"caf\xe9"));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("page-one.md"), "One\n").unwrap();
+        // Names below it too.
+        let below = folder.join(OsStr::from_bytes(b"na\xefve"));
+        fs::create_dir(&below).unwrap();
+        fs::write(below.join("page.md"), "Two\n").unwrap();
+        fs::write(
+            folder.join(OsStr::from_bytes(b"r\xe9sum\xe9.md")),
+            "Three\n",
+        )
+        .unwrap();
         let mut vault = open(root);
 
         let skipped = vault.rename_non_portable(&human()).unwrap();
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].0, format!("{deep}/caf\\xE9"));
+        let mut too_long = vault.take_renamed().too_long;
+        too_long.sort();
         assert_eq!(
-            vault.take_renamed().too_long,
-            vec![format!("{deep}/caf\\xE9/page-one.md")],
+            too_long,
+            vec![
+                format!("{deep}/caf\\xE9/na\\xEFve/page.md"),
+                format!("{deep}/caf\\xE9/page-one.md"),
+                format!("{deep}/caf\\xE9/r\\xE9sum\\xE9.md"),
+            ],
         );
     }
 

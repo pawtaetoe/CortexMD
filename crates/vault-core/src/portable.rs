@@ -314,7 +314,7 @@ fn notes_below(dir: &Path) -> Vec<String> {
         .flatten()
         .flat_map(|entry| {
             let name = entry.file_name();
-            let shown = name.to_string_lossy().into_owned();
+            let shown = escaped(&name);
             match entry.file_type() {
                 Ok(kind) if is_hidden(&name) || kind.is_symlink() => Vec::new(),
                 Ok(kind) if kind.is_dir() => notes_below(&entry.path())

@@ -56,10 +56,6 @@ impl NoteFacts {
                 .map(str::to_owned)
         };
         let lines = code_free_lines(envelope.body);
-        let body_line = envelope
-            .frontmatter
-            .map_or(0, |block| block.matches('\n').count())
-            + 1;
 
         Self {
             title: field("title")
@@ -83,7 +79,7 @@ impl NoteFacts {
                 .filter_map(|(_, line)| observation(line))
                 .collect(),
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
-            tasks: dated_tasks(envelope.body, body_line),
+            tasks: dated_tasks(envelope.body, envelope.body_line()),
         }
     }
 }

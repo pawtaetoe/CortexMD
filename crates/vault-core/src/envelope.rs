@@ -46,6 +46,13 @@ impl<'a> Envelope<'a> {
         serde_norway::from_str(self.frontmatter_yaml()?).ok()
     }
 
+    // The 1-based line of the file the body starts on.
+    pub fn body_line(&self) -> usize {
+        self.frontmatter
+            .map_or(0, |block| block.matches('\n').count())
+            + 1
+    }
+
     pub fn assemble(&self) -> String {
         [
             self.frontmatter.unwrap_or_default(),

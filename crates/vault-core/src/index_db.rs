@@ -11,6 +11,7 @@ use crate::error::Result;
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
 use crate::path::VaultPath;
+use crate::policy::WritePolicy;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
 const SCHEMA_VERSION: i64 = 5;
@@ -59,6 +60,10 @@ const SCHEMA: &str = "
     CREATE INDEX tasks_by_date ON tasks (date);
     CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
 ";
+// What every search query selects, before its snippet, and the filter it applies.
+const HIT_COLUMNS: &str =
+    "n.path, n.title, n.type, n.status, n.write_policy, n.open_reviews, n.rev_hash";
+const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
 // Trigram matching needs at least three characters.
@@ -107,11 +112,25 @@ pub struct CalendarTask {
     pub task: DatedTask,
 }
 
+// A search match with what an agent needs to decide whether, and how, to edit it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
     pub path: String,
     pub title: String,
     pub snippet: String,
+    // `attachment` for an attachment's extracted text.
+    pub note_type: Option<String>,
+    pub status: Option<String>,
+    pub write_policy: WritePolicy,
+    pub open_reviews: usize,
+    pub rev_hash: RevHash,
+}
+
+// Frontmatter values a search keeps to; `None` matches any.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchFilter<'a> {
+    pub note_type: Option<&'a str>,
+    pub status: Option<&'a str>,
 }
 
 // Disposable search and link index in `.cortex/index.db` (docs/02 §2).
@@ -227,17 +246,29 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // Ranked full-text search; CJK queries use the trigram table (docs/02 §2).
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        self.search_filtered(query, &SearchFilter::default(), limit)
+    }
+
+    // Ranked full-text search; CJK queries use the trigram table (docs/02 §2).
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
         let limit = limit as i64;
+        let (note_type, status) = (filter.note_type, filter.status);
         if !query.chars().any(is_cjk) {
             return match fts_query(query) {
                 Some(fts) => self.hits(
-                    "SELECT n.path, n.title, snippet(notes_fts, 2, '', '', '…', 12)
-                     FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
-                     WHERE notes_fts MATCH ?1
-                     ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2",
-                    params![fts, limit],
+                    &format!(
+                        "SELECT {HIT_COLUMNS}, snippet(notes_fts, 2, '', '', '…', 12)
+                         FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+                         WHERE notes_fts MATCH ?1 AND {HIT_FILTER}
+                         ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2"
+                    ),
+                    params![fts, limit, note_type, status],
                 ),
                 None => Ok(Vec::new()),
             };
@@ -245,16 +276,21 @@ impl IndexDb {
         let query = query.trim();
         if query.chars().count() >= MIN_TRIGRAM_CHARS {
             return self.hits(
-                "SELECT n.path, n.title, snippet(notes_cjk, 1, '', '', '…', 12)
-                 FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
-                 WHERE notes_cjk MATCH ?1 ORDER BY rank LIMIT ?2",
-                params![quote_phrase(query), limit],
+                &format!(
+                    "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
+                     FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
+                     WHERE notes_cjk MATCH ?1 AND {HIT_FILTER} ORDER BY rank LIMIT ?2"
+                ),
+                params![quote_phrase(query), limit, note_type, status],
             );
         }
         self.hits(
-            "SELECT path, title, '' FROM notes
-             WHERE title LIKE '%' || ?1 || '%' ESCAPE '\\' ORDER BY title LIMIT ?2",
-            params![escape_like(query), limit],
+            &format!(
+                "SELECT {HIT_COLUMNS}, '' FROM notes n
+                 WHERE n.title LIKE '%' || ?1 || '%' ESCAPE '\\' AND {HIT_FILTER}
+                 ORDER BY n.title LIMIT ?2"
+            ),
+            params![escape_like(query), limit, note_type, status],
         )
     }
 
@@ -297,6 +333,29 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // Notes that `path` links to and that exist, by path; links match ASCII case-insensitively.
+    pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path, n.title, n.icon
+             FROM notes src JOIN links l ON l.note_id = src.id
+             JOIN notes n ON n.path = (l.dst_slug || '.md') COLLATE NOCASE
+             WHERE src.path = ?1 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([path.as_str()], listing)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Paths of the notes anywhere under `folder`, last path first.
+    pub fn note_paths_under(&self, folder: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path FROM notes WHERE path LIKE ?1 ESCAPE '\\' AND type IS NOT 'attachment'
+             ORDER BY path DESC",
+        )?;
+        let under = format!("{}/%", escape_like(folder));
+        let rows = statement.query_map([under], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn stamp(&self, path: &str) -> Result<Option<FileStamp>> {
         Ok(self
             .conn
@@ -333,13 +392,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(
             "SELECT path, title, icon FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
         )?;
-        let rows = statement.query_map([], |row| {
-            Ok(NoteListing {
-                path: row.get(0)?,
-                title: row.get(1)?,
-                icon: row.get(2)?,
-            })
-        })?;
+        let rows = statement.query_map([], listing)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -452,16 +505,36 @@ impl IndexDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
+    // Rows of HIT_COLUMNS then the snippet.
     fn hits(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<SearchHit>> {
         let mut statement = self.conn.prepare(sql)?;
         let rows = statement.query_map(params, |row| {
+            let policy: String = row.get(4)?;
             Ok(SearchHit {
                 path: row.get(0)?,
                 title: row.get(1)?,
-                snippet: row.get(2)?,
+                note_type: row.get(2)?,
+                status: row.get(3)?,
+                write_policy: WritePolicy::parse(&policy).unwrap_or(WritePolicy::HumanLocked),
+                open_reviews: row.get::<_, i64>(5)? as usize,
+                rev_hash: RevHash::from_stored(row.get(6)?),
+                snippet: row.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // An attachment's indexed text and hash; None until it is indexed.
+    pub fn attachment_text(&self, path: &str) -> Result<Option<(String, RevHash)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT f.body, n.rev_hash FROM notes n JOIN notes_fts f ON f.rowid = n.id
+                 WHERE n.path = ?1 AND n.type = 'attachment'",
+                [path],
+                |row| Ok((row.get(0)?, RevHash::from_stored(row.get(1)?))),
+            )
+            .optional()?)
     }
 }
 
@@ -486,6 +559,15 @@ fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
             row.get(0)
         })
         .optional()?)
+}
+
+// A row of path, title and icon as a note listing.
+fn listing(row: &Row) -> rusqlite::Result<NoteListing> {
+    Ok(NoteListing {
+        path: row.get(0)?,
+        title: row.get(1)?,
+        icon: row.get(2)?,
+    })
 }
 
 // A row of path, title, rev_hash, line, text, date and done as a calendar task.
@@ -592,6 +674,43 @@ mod tests {
     }
 
     #[test]
+    fn search_filters_by_type_and_status_and_carries_each_hits_facts() {
+        let (_dir, mut db) = open();
+        let essay = "---\ntitle: Raft\ntype: essay\nstatus: draft\nwrite_policy: review_only\n---\nConsensus.\n";
+        index_note(&mut db, "essay.md", essay);
+        index_note(
+            &mut db,
+            "plan.md",
+            "---\ntitle: Plan\ntype: project\nstatus: active\n---\nConsensus.\n",
+        );
+        index_note(&mut db, "loose.md", "Consensus without frontmatter.\n");
+
+        let hits = db
+            .search_filtered("consensus", &SearchFilter::default(), 10)
+            .unwrap();
+        assert_eq!(hits.len(), 3);
+        let filtered = |note_type, status| {
+            let filter = SearchFilter { note_type, status };
+            paths(db.search_filtered("consensus", &filter, 10).unwrap())
+        };
+        assert_eq!(filtered(Some("essay"), None), vec!["essay.md"]);
+        assert_eq!(filtered(None, Some("active")), vec!["plan.md"]);
+        assert_eq!(
+            filtered(Some("essay"), Some("active")),
+            Vec::<String>::new()
+        );
+
+        let hit = &db
+            .search_filtered("raft", &SearchFilter::default(), 10)
+            .unwrap()[0];
+        assert_eq!(hit.note_type.as_deref(), Some("essay"));
+        assert_eq!(hit.status.as_deref(), Some("draft"));
+        assert_eq!(hit.write_policy, WritePolicy::ReviewOnly);
+        assert_eq!(hit.open_reviews, 0);
+        assert_eq!(hit.rev_hash, RevHash::of(essay.as_bytes()));
+    }
+
+    #[test]
     fn searches_cjk_text() {
         let (_dir, mut db) = open();
         index_note(
@@ -653,6 +772,52 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn lists_the_existing_notes_a_note_links_to() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "plan.md",
+            "See [[Sync]], [[sync|again]], [[gone]] and [[a/b]].\n",
+        );
+        index_note(&mut db, "sync.md", "---\ntitle: Sync\n---\n");
+        index_note(&mut db, "a/b.md", "---\ntitle: B\n---\n");
+        let plan = VaultPath::parse("plan.md").unwrap();
+        let linked: Vec<(String, String)> = db
+            .linked_notes(&plan)
+            .unwrap()
+            .into_iter()
+            .map(|note| (note.path, note.title))
+            .collect();
+        let expected = [("a/b.md", "B"), ("sync.md", "Sync")];
+        assert_eq!(
+            linked,
+            expected.map(|(path, title)| (path.to_owned(), title.to_owned()))
+        );
+        let lone = VaultPath::parse("sync.md").unwrap();
+        assert!(db.linked_notes(&lone).unwrap().is_empty());
+    }
+
+    #[test]
+    fn lists_note_paths_under_a_folder_last_first() {
+        let (_dir, mut db) = open();
+        for path in [
+            "log/2026-01.md",
+            "log/2026-02.md",
+            "log/old/x.md",
+            "logbook.md",
+            "a_b/c.md",
+        ] {
+            index_note(&mut db, path, "Text\n");
+        }
+        assert_eq!(
+            db.note_paths_under("log").unwrap(),
+            vec!["log/old/x.md", "log/2026-02.md", "log/2026-01.md"],
+        );
+        // `_` is literal, not a LIKE wildcard.
+        assert!(db.note_paths_under("a-b").unwrap().is_empty());
     }
 
     #[test]

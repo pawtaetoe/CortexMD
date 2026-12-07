@@ -1,4 +1,4 @@
-use serde_norway::Mapping;
+use serde_norway::{Mapping, Value};
 
 use crate::envelope::frontmatter_str;
 use crate::links::code_free_lines;
@@ -6,6 +6,10 @@ use crate::links::code_free_lines;
 // Obsidian Tasks' due-date marker, kept as plain text after a task (docs/01 §7).
 const TASK_DATE_MARK: &str = "📅";
 const DATE_LEN: usize = "YYYY-MM-DD".len();
+// Days in 400 Gregorian years, and from 0000-03-01 to 1970-01-01.
+const DAYS_PER_ERA: i64 = 146_097;
+const EPOCH_SHIFT: i64 = 719_468;
+const MAX_YEAR: i64 = 9999;
 const LIST_MARKERS: [&str; 3] = ["- ", "* ", "+ "];
 
 // A page's event dates, from its frontmatter (docs/01 §7): local calendar dates
@@ -41,6 +45,94 @@ impl EventDates {
             end_time: end_time.map(str::to_owned),
         })
     }
+
+    // Why these dates, as an agent gave them, can't be written, worded for
+    // `FrontmatterRejected`; None when they can. Unlike reading, nothing is dropped quietly.
+    pub(crate) fn problem(&self) -> Option<&'static str> {
+        if !is_date(&self.date) {
+            return Some("sets date to something other than a YYYY-MM-DD day");
+        }
+        if !is_date(&self.end) || self.end < self.date {
+            return Some("sets end to something other than a YYYY-MM-DD day on or after date");
+        }
+        match (&self.time, &self.end_time) {
+            (Some(time), _) if !is_time(time) => {
+                Some("sets time to something other than an HH:MM time")
+            }
+            (None, Some(_)) => Some("sets end_time without a time"),
+            (Some(time), Some(end_time))
+                if !is_time(end_time) || (self.end == self.date && end_time <= time) =>
+            {
+                Some("sets end_time to something other than an HH:MM time after time")
+            }
+            _ => None,
+        }
+    }
+
+    // The frontmatter keys for these dates; `end` only when the event spans days.
+    pub(crate) fn properties(&self) -> Mapping {
+        let end = (self.end != self.date).then_some(&self.end);
+        let keys = [
+            ("date", Some(&self.date)),
+            ("end", end),
+            ("time", self.time.as_ref()),
+            ("end_time", self.end_time.as_ref()),
+        ];
+        let mut map = Mapping::new();
+        for (key, value) in keys {
+            if let Some(value) = value {
+                map.insert(Value::from(key), Value::from(value.as_str()));
+            }
+        }
+        map
+    }
+}
+
+// `date` moved by `days` (negative moves earlier); None for a date that isn't one, or a
+// result outside years 0–9999.
+pub(crate) fn shifted_date(date: &str, days: i64) -> Option<String> {
+    date_of_day(day_number(date)? + days)
+}
+
+// Days from `from` to `to`, negative when `to` is earlier.
+pub(crate) fn days_between(from: &str, to: &str) -> Option<i64> {
+    Some(day_number(to)? - day_number(from)?)
+}
+
+// Days since 1970-01-01 (proleptic Gregorian), after Howard Hinnant's `days_from_civil`.
+fn day_number(date: &str) -> Option<i64> {
+    if !is_date(date) {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| date[range].parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    Some(era * DAYS_PER_ERA + day_of_era - EPOCH_SHIFT)
+}
+
+// The inverse of `day_number` (Hinnant's `civil_from_days`).
+fn date_of_day(days: i64) -> Option<String> {
+    let days = days + EPOCH_SHIFT;
+    let era = days.div_euclid(DAYS_PER_ERA);
+    let day_of_era = days - era * DAYS_PER_ERA;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (0..=MAX_YEAR)
+        .contains(&year)
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
 // A task list item with a `📅 YYYY-MM-DD` due date.
@@ -199,6 +291,59 @@ mod tests {
         assert!(!is_date("2026-1-10"));
         assert!(!is_date("2026/12/10"));
         assert!(!is_date("2026-12-10T09:00"));
+    }
+
+    #[test]
+    fn dates_shift_across_months_years_and_leap_days() {
+        assert_eq!(shifted_date("2026-12-14", 3).as_deref(), Some("2026-12-17"));
+        assert_eq!(shifted_date("2026-12-30", 3).as_deref(), Some("2027-01-02"));
+        assert_eq!(shifted_date("2028-02-28", 1).as_deref(), Some("2028-02-29"));
+        assert_eq!(shifted_date("2026-02-28", 1).as_deref(), Some("2026-03-01"));
+        assert_eq!(
+            shifted_date("2026-03-01", -1).as_deref(),
+            Some("2026-02-28")
+        );
+        assert_eq!(shifted_date("1970-01-01", 0).as_deref(), Some("1970-01-01"));
+        assert_eq!(shifted_date("9999-12-31", 1), None);
+        assert_eq!(shifted_date("2026-02-30", 1), None);
+        assert_eq!(days_between("2026-12-14", "2027-01-02"), Some(19));
+        assert_eq!(days_between("2027-01-02", "2026-12-14"), Some(-19));
+        assert_eq!(days_between("2026-12-14", "soon"), None);
+    }
+
+    #[test]
+    fn agent_event_dates_are_refused_rather_than_dropped() {
+        let ok = [
+            event("2026-12-14", "2026-12-14", None, None),
+            event("2026-12-14", "2026-12-16", Some("09:30"), Some("08:00")),
+            event("2026-12-14", "2026-12-14", Some("09:30"), Some("10:00")),
+        ];
+        for dates in ok {
+            assert_eq!(dates.problem(), None, "{dates:?}");
+        }
+        let refused = [
+            event("2026-02-30", "2026-02-30", None, None),
+            event("2026-12-14", "2026-12-13", None, None),
+            event("2026-12-14", "2026-12-14", Some("9:30"), None),
+            event("2026-12-14", "2026-12-14", None, Some("10:00")),
+            event("2026-12-14", "2026-12-14", Some("09:30"), Some("09:30")),
+            event("2026-12-14", "2026-12-14", Some("09:30"), Some("25:00")),
+        ];
+        for dates in refused {
+            assert!(dates.problem().is_some(), "{dates:?}");
+        }
+    }
+
+    #[test]
+    fn event_properties_leave_out_what_the_event_does_not_have() {
+        let one_day = event("2026-12-14", "2026-12-14", None, None).properties();
+        assert_eq!(
+            serde_norway::to_string(&one_day).unwrap(),
+            "date: 2026-12-14\n"
+        );
+        let span = event("2026-12-14", "2026-12-16", Some("09:30"), None).properties();
+        let keys: Vec<&str> = span.keys().filter_map(Value::as_str).collect();
+        assert_eq!(keys, vec!["date", "end", "time"]);
     }
 
     #[test]

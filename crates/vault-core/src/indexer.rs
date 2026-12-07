@@ -9,7 +9,8 @@ use crate::error::Result;
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
 use crate::index_db::{
-    CalendarEvent, CalendarTask, FileStamp, IndexDb, LinkingNote, NoteListing, SearchHit,
+    CalendarEvent, CalendarTask, FileStamp, IndexDb, LinkingNote, NoteListing, SearchFilter,
+    SearchHit,
 };
 use crate::path::{VaultPath, fold};
 
@@ -152,6 +153,19 @@ impl Indexer {
         self.db.search(query, limit)
     }
 
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.db.search_filtered(query, filter, limit)
+    }
+
+    pub(crate) fn attachment_text(&self, path: &VaultPath) -> Result<Option<(String, RevHash)>> {
+        self.db.attachment_text(path.as_str())
+    }
+
     pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
         self.db.backlinks(path)
     }
@@ -166,6 +180,14 @@ impl Indexer {
 
     pub fn notes(&self) -> Result<Vec<NoteListing>> {
         self.db.notes()
+    }
+
+    pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
+        self.db.linked_notes(path)
+    }
+
+    pub fn note_paths_under(&self, folder: &str) -> Result<Vec<String>> {
+        self.db.note_paths_under(folder)
     }
 
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {

@@ -35,7 +35,7 @@ impl WritePolicy {
         "agent_managed",
     ];
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         let index = Self::NAMES.iter().position(|name| *name == value)?;
         Some(Self::ALL[index])
     }

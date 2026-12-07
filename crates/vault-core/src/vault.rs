@@ -17,18 +17,22 @@ use crate::error::{Result, VaultError};
 use crate::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::format::is_newer;
 use crate::hash::RevHash;
-use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchHit};
+use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
 use crate::indexer::{Indexer, note_files};
 use crate::journal::Move;
 use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
-use crate::policy::AgentOp;
+use crate::policy::{AgentOp, WritePolicy, authorize};
 use crate::portable::{self, Pass, Renames, SlugRename};
 use crate::schema::check_frontmatter;
 use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
 use crate::text_extractor::TextExtractor;
 use crate::writer::{Change, Locked, VaultWriter, is_free, normalize_text, read_file};
+
+mod agent;
+
+pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -299,6 +303,16 @@ impl Vault {
         self.indexer.search(query, limit)
     }
 
+    // As `search`, keeping only hits whose frontmatter matches `filter`.
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.indexer.search_filtered(query, filter, limit)
+    }
+
     pub fn backlinks(&self, path: &VaultPath) -> Result<Vec<String>> {
         self.indexer.backlinks(path)
     }
@@ -358,13 +372,7 @@ impl Vault {
         done: bool,
         actor: &Actor,
     ) -> Result<RevHash> {
-        let (text, rev) = self.read_text(path)?;
-        if rev != *expected {
-            return Err(VaultError::StaleRev {
-                path: path.as_str().to_owned(),
-                current: rev,
-            });
-        }
+        let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
         let ticked = set_task_done(&text, line, done).ok_or_else(|| {
             VaultError::NotFound(format!("a task on line {line} of {}", path.as_str()))
         })?;
@@ -1291,6 +1299,27 @@ impl Vault {
         read_text(&self.root, path)
     }
 
+    // The note's text once `actor` may make `op` to it and it is still as read at
+    // `expected`, checked in the writer's order: POLICY_DENIED before STALE_REV (docs/01 §2).
+    // The writer checks both again under its lock.
+    fn read_for_edit(
+        &self,
+        path: &VaultPath,
+        op: AgentOp,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<String> {
+        let (text, rev) = self.read_text(path)?;
+        authorize(actor, op, path, WritePolicy::of_note(path, &text))?;
+        if rev != *expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        Ok(text)
+    }
+
     // Every note's path to its shown title.
     fn titles(&self) -> Result<HashMap<String, String>> {
         Ok(self
@@ -1905,7 +1934,7 @@ fn slugify(title: &str) -> String {
     }
 }
 
-fn single_line(text: &str) -> String {
+pub(crate) fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1956,11 +1985,16 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
     for (key, value) in &draft.properties {
         frontmatter.insert(key.clone(), value.clone());
     }
-    let yaml = serde_norway::to_string(&frontmatter).map_err(io::Error::other)?;
+    // Written as a property edit would write them, so times are quoted (docs/01 §7).
+    let edits: Vec<(&str, Option<Value>)> = frontmatter
+        .iter()
+        .filter_map(|(key, value)| Some((key.as_str()?, Some(value.clone()))))
+        .collect();
+    let block = edit_frontmatter("", &edits)?;
     let body = draft.body.trim_end_matches('\n');
     Ok(match body {
-        "" => format!("---\n{yaml}---\n"),
-        body => format!("---\n{yaml}---\n{body}\n"),
+        "" => block,
+        body => format!("{block}{body}\n"),
     })
 }
 

@@ -72,10 +72,7 @@ pub fn rewrite_links(text: &str, rename: impl Fn(&str) -> Option<String>) -> Opt
 // The trimmed line holding the first link to `slug`, matched as the index does (ASCII
 // case-insensitively); a long line is cut to SNIPPET_CHARS around the link.
 pub fn link_snippet(text: &str, slug: &str) -> Option<String> {
-    let link = note_links(text)
-        .into_iter()
-        .find(|link| link.slug.eq_ignore_ascii_case(slug))?;
-    let at = link.target.start;
+    let at = first_link_at(text, slug)?;
     let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
     let end = text[at..]
         .find('\n')
@@ -96,6 +93,20 @@ pub fn link_snippet(text: &str, slug: &str) -> Option<String> {
     let lead = if from > 0 { "…" } else { "" };
     let tail = if to < chars.len() { "…" } else { "" };
     Some(format!("{lead}{}{tail}", kept.trim()))
+}
+
+// The 1-based line of `text` holding the line `link_snippet` shows.
+pub fn link_line(text: &str, slug: &str) -> Option<usize> {
+    let at = first_link_at(text, slug)?;
+    Some(text[..at].matches('\n').count() + 1)
+}
+
+// Byte offset of the first link to `slug`, matched as the index does (ASCII case-insensitively).
+fn first_link_at(text: &str, slug: &str) -> Option<usize> {
+    note_links(text)
+        .into_iter()
+        .find(|link| link.slug.eq_ignore_ascii_case(slug))
+        .map(|link| link.target.start)
 }
 
 // Lines outside fenced code blocks, with their byte offset into `text`.
@@ -163,6 +174,14 @@ After [[a/b|again]]
             link_snippet(text, "A/B").as_deref(),
             Some("See [[a/b]] too")
         );
+    }
+
+    #[test]
+    fn link_line_is_the_line_of_the_first_link() {
+        let text = "Intro\n  - Plan with [[A/C#Part|Alias]]\nSee [[a/b]] and [[a/c]]\n";
+        assert_eq!(link_line(text, "a/c"), Some(2));
+        assert_eq!(link_line(text, "A/B"), Some(3));
+        assert_eq!(link_line(TEXT, "fenced"), None);
     }
 
     #[test]

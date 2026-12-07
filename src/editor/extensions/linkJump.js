@@ -37,6 +37,10 @@ export function linkSpot(doc, path, snippet) {
   return spot
 }
 
+// Whether a note's `focus` (see NoteEditor) is a jump to a link; `'title'.link` is a String
+// method, so only an object counts.
+export const isLinkJump = (focus) => typeof focus === 'object' && Boolean(focus?.link)
+
 // Puts the caret at the first link to note `link` (else at `snippet`'s line, else the top),
 // its block in the middle of the view and glowing briefly.
 export function showLink(editor, { link, snippet }) {

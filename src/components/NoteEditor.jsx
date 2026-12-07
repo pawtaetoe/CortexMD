@@ -8,7 +8,7 @@ import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
 import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
 import { FOLDS_CHANGED, HeadingFolds } from '../editor/extensions/headingFolds.js'
-import { LinkFlash, showLink } from '../editor/extensions/linkJump.js'
+import { LinkFlash, isLinkJump, showLink } from '../editor/extensions/linkJump.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -201,7 +201,7 @@ export function NoteEditor({
 
   // A jump from Linked from lands on the link, the note open or not.
   useEffect(() => {
-    if (editor && focus?.link) showLink(editor, focus)
+    if (editor && isLinkJump(focus)) showLink(editor, focus)
   }, [editor, focus])
 
   // Passed on after a pause, as typing in a folded heading changes its key at each keystroke;

@@ -6,6 +6,7 @@ import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
 import {
   compareNotes,
+  createNote,
   keepTheirs,
   linkedFrom,
   listNotes,
@@ -18,6 +19,7 @@ vi.mock('../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
   binPage: vi.fn(async () => {}),
   compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),
+  createNote: vi.fn(),
   keepTheirs: vi.fn(async () => {}),
   linkedFrom: vi.fn(async () => []),
   listNotes: vi.fn(),
@@ -132,6 +134,29 @@ describe('App, page stores across moves and the Bin', () => {
     expect(container.querySelector('.note-content')).toBeNull()
     await act(() => vi.advanceTimersByTimeAsync(1000))
     expect(stored('folds')).toEqual({})
+  })
+})
+
+describe('App, New page', () => {
+  it('opens the new page with its title to type in', async () => {
+    const page = { path: 'Untitled.md', title: 'Untitled' }
+    createNote.mockResolvedValue(page)
+    readNote.mockResolvedValueOnce({ body: '', properties: { title: 'Untitled' }, rev: 'r1' })
+    await act(async () =>
+      root.render(
+        <App vault={{ root: VAULT, name: 'Notes' }} initial={{ items: BEFORE, last: null }} />,
+      ),
+    )
+    listNotes.mockResolvedValue([...BEFORE, page])
+    const button = [...container.querySelectorAll('nav button')].find(
+      (each) => each.textContent === '+ New page',
+    )
+    await act(async () => button.click())
+    await settle()
+    // A string's own `link` method once passed for a jump to a link and broke the page.
+    const title = container.querySelector('input[aria-label="Title"]')
+    expect(title.value).toBe('Untitled')
+    expect(document.activeElement).toBe(title)
   })
 })
 

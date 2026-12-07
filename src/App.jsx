@@ -15,6 +15,7 @@ import {
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
+import { isLinkJump } from './editor/extensions/linkJump.js'
 import { foldsWith } from './folds.js'
 import { noteToReopen, rememberNote, rememberedAfterMoves } from './lastNote.js'
 import { dismissNetworkNotice, networkSummary, showsNetworkNotice } from './networkNotice.js'
@@ -139,7 +140,7 @@ export function App({ vault, initial, onSwitched }) {
       // Reopening the open note would start a second saver over a stale base; a jump to a
       // link in it only moves there, and Compare opens over it.
       if (entry.path === openPath.current) {
-        if (focus?.link) setOpen((shown) => shown && { ...shown, focus })
+        if (isLinkJump(focus)) setOpen((shown) => shown && { ...shown, focus })
         if (compare) setOpen((shown) => shown && { ...shown, compare })
         return true
       }
@@ -157,7 +158,7 @@ export function App({ vault, initial, onSwitched }) {
             setOpen({ path: entry.path, title: entry.title, note, focus, compare })
             setHistoryOpen(panel === 'history')
           },
-          focus?.link ? null : noteSource(entry.path),
+          isLinkJump(focus) ? null : noteSource(entry.path),
         )
         return true
       } catch (error) {

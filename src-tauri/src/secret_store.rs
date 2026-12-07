@@ -1,0 +1,126 @@
+// Where the app keeps its secrets between launches: the OS credential store on desktop, and
+// on mobile, for now, a file in the app's own data folder (docs/03 §5).
+
+#[cfg(any(mobile, test))]
+use std::io;
+#[cfg(any(mobile, test))]
+use std::path::PathBuf;
+
+#[cfg(any(mobile, test))]
+use crate::vault_place::write_data;
+
+#[cfg(desktop)]
+const KEYRING_SERVICE: &str = "CortexMD";
+
+pub trait SecretStore: Send + Sync {
+    // None when no secret was kept yet.
+    fn load(&self) -> Result<Option<String>, String>;
+    fn save(&self, secret: &str) -> Result<(), String>;
+}
+
+// Windows Credential Manager or the Linux Secret Service, one entry per secret. Calls may
+// wait on the OS (an unlock prompt), so they run off the async runtime.
+#[cfg(desktop)]
+pub struct Keyring {
+    user: &'static str,
+}
+
+#[cfg(desktop)]
+impl Keyring {
+    // The local MCP endpoint's bearer token (docs/02 §6).
+    pub const AGENT: Keyring = Keyring { user: "mcp-token" };
+    // The Server side's device token (docs/02 §1, Device Tokens).
+    pub const DEVICE: Keyring = Keyring {
+        user: "server-device-token",
+    };
+
+    fn entry(&self) -> keyring::Result<keyring::Entry> {
+        keyring::Entry::new(KEYRING_SERVICE, self.user)
+    }
+}
+
+#[cfg(desktop)]
+impl SecretStore for Keyring {
+    fn load(&self) -> Result<Option<String>, String> {
+        match self.entry().and_then(|entry| entry.get_password()) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn save(&self, secret: &str) -> Result<(), String> {
+        self.entry()
+            .and_then(|entry| entry.set_password(secret))
+            .map_err(|error| error.to_string())
+    }
+}
+
+// A secret in a file in the app's private data folder, which Android sandboxes per app.
+// Temporary on mobile until the Android Keystore holds it.
+#[cfg(any(mobile, test))]
+pub struct SecretFile {
+    dir: PathBuf,
+    name: &'static str,
+}
+
+#[cfg(any(mobile, test))]
+impl SecretFile {
+    // The Server side's device token, as `Keyring::DEVICE` keeps it on desktop.
+    pub fn device(data_dir: PathBuf) -> Self {
+        Self {
+            dir: data_dir,
+            name: "server-device-token",
+        }
+    }
+}
+
+#[cfg(any(mobile, test))]
+impl SecretStore for SecretFile {
+    fn load(&self) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(self.dir.join(self.name)) {
+            Ok(secret) if !secret.trim().is_empty() => Ok(Some(secret.trim().to_owned())),
+            Ok(_) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    // Replaced whole, so a crash never leaves half a token.
+    fn save(&self, secret: &str) -> Result<(), String> {
+        write_data(&self.dir, self.name, secret).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_file_keeps_the_token_for_the_next_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretFile::device(dir.path().to_path_buf());
+        assert_eq!(store.load().unwrap(), None);
+        store.save("cxd_first").unwrap();
+        store.save("cxd_second").unwrap();
+        let next_launch = SecretFile::device(dir.path().to_path_buf());
+        assert_eq!(next_launch.load().unwrap().as_deref(), Some("cxd_second"));
+    }
+
+    #[test]
+    fn an_empty_secret_file_holds_no_token() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("server-device-token"), "\n").unwrap();
+        let store = SecretFile::device(dir.path().to_path_buf());
+        assert_eq!(store.load().unwrap(), None);
+    }
+
+    #[test]
+    fn an_unreadable_secret_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be can't be read as one.
+        std::fs::create_dir(dir.path().join("server-device-token")).unwrap();
+        let store = SecretFile::device(dir.path().to_path_buf());
+        assert!(store.load().is_err());
+    }
+}

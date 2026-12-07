@@ -259,6 +259,9 @@ describe('desktop app', () => {
       () => existsSync(path.join(vault, moved)) && !existsSync(path.join(vault, note)),
       `The page never moved from ${note} to ${moved}`,
     )
+    // The app reopens the page at its new path after the files move; acting sooner would
+    // act on the old one.
+    await shown('//nav[@aria-label="Breadcrumb"][starts-with(@title, "Home / ")]')
     note = moved
   })
 

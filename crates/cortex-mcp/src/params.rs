@@ -13,7 +13,7 @@ fn default_search_limit() -> usize {
     DEFAULT_SEARCH_LIMIT
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct BriefingParams {
     #[schemars(description = "Project name: projects/<project>.md, lowercase kebab-case")]
     pub project: String,
@@ -22,7 +22,7 @@ pub(crate) struct BriefingParams {
     pub max_tokens: usize,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct SearchParams {
     pub query: String,
     #[schemars(
@@ -118,7 +118,7 @@ pub(crate) struct LogSessionParams {
     pub next_steps: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct CalListParams {
     #[schemars(description = "First day, YYYY-MM-DD")]
     pub from: String,

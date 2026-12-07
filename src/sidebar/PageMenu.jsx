@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import { DEFAULT_FONT, FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
 import { NOTE_WIDTHS } from '../pages/noteWidth.js'
 import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
+import { isMobile } from '../ui/compact.js'
 import { pageInfo } from '../vault/vault.js'
 import { BlockMenu } from '../editor/components/BlockMenu.jsx'
 
 // What a page's ⋯ menu offers, in groups (Notion's page menu, for a Markdown vault).
 // `writes`: needs a vault that can be written; history is kept by its writer, so it does too.
+// `desktop`: a phone's vault is private to the app, so no file manager shows it.
 export const PAGE_ACTIONS = [
   [
     { id: 'copy-path', label: 'Copy file path' },
@@ -21,7 +23,7 @@ export const PAGE_ACTIONS = [
   ],
   [
     { id: 'history', label: 'Version history', writes: true },
-    { id: 'reveal', label: 'Show in file manager' },
+    { id: 'reveal', label: 'Show in file manager', desktop: true },
   ],
   [{ id: 'bin', label: 'Move to Bin', writes: true }],
 ]
@@ -83,7 +85,7 @@ export function PageMenu({
   )
   const [copy, edit, find, bin] = PAGE_ACTIONS.map((items) => ({
     items: items
-      .filter((item) => !(readOnly && item.writes))
+      .filter((item) => !(readOnly && item.writes) && !(isMobile && item.desktop))
       .map((item) =>
         item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,
       ),

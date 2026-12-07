@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { isPageLinkLine, linkTitle, targetPath } from '../pageLinks.js'
+import { isPageLinkLine, linkedPath, linkTitle } from '../pageLinks.js'
 
 export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
 
@@ -9,30 +9,31 @@ export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
 // only a link reads as a page block (docs/03 §3). The Markdown stays `[[target]]`.
 // - `titles`, `icons`: note path to title and to page icon; replace both with `setPageTitles`.
 // - `onOpen(path, title)`: opens the note at `path`.
+// - `from`: the path of the page holding the links; they resolve on its side first.
 export const PageLinks = Extension.create({
   name: 'pageLinks',
 
   addOptions() {
-    return { titles: new Map(), icons: new Map(), onOpen: () => {} }
+    return { titles: new Map(), icons: new Map(), onOpen: () => {}, from: '' }
   },
 
   addProseMirrorPlugins() {
-    const { onOpen } = this.options
+    const { onOpen, from } = this.options
     // A link to a page that does not exist yet has nothing to open.
     const open = (state, node) => {
       const { titles } = PAGE_LINKS_KEY.getState(state)
-      const path = targetPath(node.attrs.target)
+      const path = linkedPath(node.attrs.target, titles, from)
       if (titles.has(path)) onOpen(path, titles.get(path))
     }
     return [
       new Plugin({
         key: PAGE_LINKS_KEY,
         state: {
-          init: (_, state) => withDecorations(this.options, state.doc),
+          init: (_, state) => withDecorations(this.options, state.doc, from),
           apply(tr, value) {
             const pages = tr.getMeta(PAGE_LINKS_KEY) ?? value
             if (!tr.docChanged && pages === value) return value
-            return withDecorations(pages, tr.doc)
+            return withDecorations(pages, tr.doc, from)
           },
         },
         props: {
@@ -66,15 +67,15 @@ export function setPageTitles(editor, titles, icons = new Map()) {
 }
 
 // Each link's title and icon, and a class on page link lines.
-function withDecorations({ titles, icons }, doc) {
+function withDecorations({ titles, icons }, doc, from) {
   const decorations = []
   doc.descendants((node, pos) => {
     if (isPageLinkLine(node)) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'page-link-line' }))
     }
     if (node.type.name !== 'wikilink') return true
-    const path = targetPath(node.attrs.target)
-    const title = linkTitle(node.attrs.target, titles)
+    const path = linkedPath(node.attrs.target, titles, from)
+    const title = linkTitle(node.attrs.target, titles, from)
     const missing = titles.size > 0 && !titles.has(path)
     const icon = icons.get(path) ?? null
     decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { title, missing, icon }))

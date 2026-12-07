@@ -1,3 +1,5 @@
+import { plainPath } from '../vault/sides.js'
+
 // Note paths as a nested tree: `a/b.md` holds the pages in `a/b/` (docs/01 §1, Sub-Pages).
 // A folder with no note of its own, e.g. from another app, shows as a plain group.
 // Each node: `{ key, path, title, icon, conflict, children }`; `path` is null for such a
@@ -12,7 +14,7 @@ export function buildNoteTree(items) {
     node = {
       key,
       path: null,
-      title: key.slice(slash + 1),
+      title: plainPath(key.slice(slash + 1)),
       icon: null,
       conflict: null,
       children: [],
@@ -62,6 +64,6 @@ export function ancestorPages(path, titles) {
     const page = `${key}.md`
     return titles.has(page)
       ? { path: page, title: titles.get(page) }
-      : { path: null, title: key.slice(key.lastIndexOf('/') + 1) }
+      : { path: null, title: plainPath(key.slice(key.lastIndexOf('/') + 1)) }
   })
 }

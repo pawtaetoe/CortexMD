@@ -8,6 +8,9 @@ use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::path::VaultPath;
 use crate::notes::portable::SlugRename;
 use crate::store::hash::RevHash;
+use crate::sync::client_state;
+use crate::sync::effects::{Logged, SyncEffects};
+use crate::sync::log;
 
 // Forward-only; index = target user_version - 1. Never edit a shipped entry.
 const MIGRATIONS: &[&str] = &[
@@ -62,6 +65,34 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (rename, path)
     ) WITHOUT ROWID;
     CREATE INDEX link_referrers_by_path ON link_referrers (path);",
+    // Sync (docs/02 §4):
+    // - `changes`: on a server, one row per committed write, delete or move, by `seq`.
+    // - `sync_meta`: the server's `epoch` and `pruned_through`; a client's `server_epoch`
+    //   and `cursor`.
+    // - `sync_bases`: on a client, the version both sides last agreed on, per path.
+    // - `sync_moves`: on a client, moves made here and not yet sent.
+    "CREATE TABLE changes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        path TEXT NOT NULL,
+        hash TEXT,
+        deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+        renamed_from TEXT,
+        committed_at INTEGER NOT NULL,
+        CHECK ((deleted = 1) = (hash IS NULL))
+    );
+    CREATE INDEX changes_by_path ON changes (path, seq);
+    CREATE INDEX changes_by_hash ON changes (hash);
+    CREATE TABLE sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE sync_bases (
+        path TEXT PRIMARY KEY,
+        hash TEXT NOT NULL,
+        seq INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE sync_moves (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        from_path TEXT NOT NULL,
+        to_path TEXT NOT NULL
+    );",
 ];
 
 // A page in a Bin batch.
@@ -126,6 +157,10 @@ pub struct OpRecord<'a> {
     // A startup rename, whose links are pending from then on.
     pub link: Option<&'a SlugRename>,
     pub replaced_at: i64,
+    // A server's `changes` rows for the op; empty elsewhere.
+    pub log: &'a [Logged],
+    // A client's bases and queued moves.
+    pub sync: &'a SyncEffects,
 }
 
 // A startup rename whose links are still to be pointed at its new name.
@@ -195,8 +230,34 @@ impl StateDb {
             }
         }
         record(&tx, op.archived, op.heads, op.replaced_at, actor)?;
+        log::append(&tx, op.log, op.replaced_at)?;
+        client_state::record(&tx, op.sync)?;
         tx.commit()?;
         Ok(op_id)
+    }
+
+    // A client's sync effects for a commit that changed no file.
+    pub(crate) fn record_sync(&mut self, effects: &SyncEffects) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        client_state::record(&tx, effects)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // `changes` rows outside any op: files found changed on disk.
+    pub(crate) fn log(&mut self, rows: &[Logged], at: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        log::append(&tx, rows, at)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     // Takes in changes another app made, which touch no file: their history rows and heads,
@@ -573,6 +634,8 @@ mod tests {
             bin,
             link: None,
             replaced_at,
+            log: &[],
+            sync: &SyncEffects::default(),
         };
         db.begin_op("[]", &op, actor).unwrap()
     }
@@ -625,6 +688,8 @@ mod tests {
                 bin: &BinChange::None,
                 link: Some(&link),
                 replaced_at: 1,
+                log: &[],
+                sync: &SyncEffects::default(),
             };
             db.begin_op("[]", &op, &actor).unwrap()
         };

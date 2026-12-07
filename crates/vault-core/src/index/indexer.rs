@@ -289,6 +289,17 @@ fn has_case_twins(notes: &[(VaultPath, PathBuf)]) -> bool {
     })
 }
 
+// Every note and attachment on disk, as sync sees the vault.
+pub(crate) fn vault_files(root: &Path) -> Result<Vec<VaultPath>> {
+    let mut files: Vec<VaultPath> = note_files(root, root)?
+        .notes
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    files.extend(attachment_files(root)?);
+    Ok(files)
+}
+
 // Regular files directly inside `.attachments/` with valid names.
 fn attachment_files(root: &Path) -> Result<Vec<VaultPath>> {
     let entries = match fs::read_dir(root.join(ATTACHMENTS_DIR)) {

@@ -15,6 +15,7 @@ import {
 } from './calendarDates.js'
 import { createEvent, moveEvent } from './calendarEdits.js'
 import { calendarRange, errorMessage, setTaskDone } from '../vault/vault.js'
+import { SIDE_LABELS, sideOf } from '../vault/sides.js'
 import { CalendarAgenda } from './CalendarAgenda.jsx'
 import { MonthGrid, WeekGrid, cellKey, cellTime } from './CalendarGrids.jsx'
 import { NewEventDialog } from './NewEventDialog.jsx'
@@ -41,10 +42,12 @@ const STEP_NAMES = {
 // - `version`: changes when the vault's notes may have, so the range loads again.
 // - `onOpen(entry, focus)`: opens an event's or task's page.
 // - `onChanged()`: a page was made or changed here; `onNews(text)` reads out what happened.
+// - `labelSides`: events and tasks say whether their page is on Server or Local.
 // - `today`, `locale`: the device's own unless given (tests).
 export function CalendarView({
   version,
   readOnly = false,
+  labelSides = false,
   onOpen,
   onChanged,
   onNews,
@@ -227,6 +230,10 @@ export function CalendarView({
     weekdayIndex: (day) => (weekday(day) - weekStart + 7) % 7,
     moveFocus,
     open: (item) => onOpen({ path: item.path, title: item.title }, 'body'),
+    // The side an item's page is on, as shown, else null.
+    side: (item) => (labelSides ? SIDE_LABELS[sideOf(item.path)] : null),
+    // ", on Server" for screen readers, else ''.
+    sideWords: (item) => (labelSides ? `, on ${SIDE_LABELS[sideOf(item.path)]}` : ''),
     // `hour`: the clicked week cell's (ALL_DAY for the all-day row), null in Month.
     newEvent: (day, hour, opener) => {
       if (readOnly) return

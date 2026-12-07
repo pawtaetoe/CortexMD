@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { noteToReopen } from '../pages/lastNote.js'
+import { isMobile } from '../ui/compact.js'
 import {
   errorMessage,
   listNotes,
@@ -107,16 +108,19 @@ export function VaultFailed({ failure, onOpened }) {
           >
             {opening?.retry ? 'Opening…' : 'Try again'}
           </button>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={Boolean(picker)}
-            className={plainButton}
-            onClick={choose}
-          >
-            Choose another folder…
-          </button>
-          {!failure.missing && (
+          {/* A phone's vault is the app's own folder, which no picker or file manager shows. */}
+          {!isMobile && (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(picker)}
+              className={plainButton}
+              onClick={choose}
+            >
+              Choose another folder…
+            </button>
+          )}
+          {!failure.missing && !isMobile && (
             <button type="button" className={plainButton} onClick={reveal}>
               Show in file manager
             </button>

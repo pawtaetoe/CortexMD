@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isComposing } from '../ui/keys.js'
+import { SideLabel } from '../ui/SideLabel.jsx'
 import { filterCommands, isPaletteShortcut, paletteOptions } from './palette.js'
 import { useNoteSearch } from './search.js'
 
@@ -19,10 +20,11 @@ function groupOptions(options) {
 // - `commands`: from `paletteCommands`.
 // - `recent`: pages opened lately (`{ path, title }`), listed while the query is empty.
 // - `titles`: every note's path to its title, for each page's parent path.
+// - `labelSides`: pages show whether they are on Server or Local.
 // - `onRun(action, returnTo)`: runs an option's action after the palette closes;
 //   `returnTo` is the element focused before it opened.
 // - `onClose()`: closes the palette.
-export function CommandPalette({ commands, recent, titles, onRun, onClose }) {
+export function CommandPalette({ commands, recent, titles, labelSides, onRun, onClose }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   const pending = search.status === 'pending'
@@ -33,8 +35,9 @@ export function CommandPalette({ commands, recent, titles, onRun, onClose }) {
         query.trim() ? [] : recent,
         filterCommands(query, commands),
         titles,
+        labelSides,
       ),
-    [search.results, query, recent, commands, titles],
+    [search.results, query, recent, commands, titles, labelSides],
   )
   // The highlighted option's id, for these results and query.
   const [active, setActive] = useState({ results: search.results, query, id: null })
@@ -180,6 +183,7 @@ export function CommandPalette({ commands, recent, titles, onRun, onClose }) {
                       <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
                         {option.title}
                       </span>
+                      {option.side && <SideLabel side={option.side} />}
                       {option.parent && (
                         // Shrinks before the title does.
                         <span className="min-w-0 shrink-[4] truncate text-xs text-stone-500 dark:text-stone-400">

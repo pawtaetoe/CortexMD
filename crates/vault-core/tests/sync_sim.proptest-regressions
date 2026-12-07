@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 79b8952538fe07d0b073b99a6d61ac26033f8f5fdb52a3c3c9f4dc2457c74390 # shrinks to ops = [Append { device: 0, note: 1 }, Sync { device: 0 }, Append { device: 1, note: 2 }, Sync { device: 0 }, Sync { device: 1 }, Move { device: 0, from: 1, to: 2 }]
+cc 8e8c8f2e453f37443449c5ab6c0b9a67ede4d61576c857bcc9f9be337adeeb54 # shrinks to ops = [Append { device: 2, note: 1 }, Append { device: 0, note: 0 }, Sync { device: 2 }, Sync { device: 0 }, Sync { device: 1 }, Delete { device: 1, note: 1 }, Move { device: 1, from: 0, to: 1 }, Delete { device: 1, note: 1 }]

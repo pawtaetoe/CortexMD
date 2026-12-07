@@ -144,8 +144,8 @@ function CalendarItem({ entry, day, cal, tabbable, timed = false }) {
         data-chip
         tabIndex={tabIndex}
         onClick={() => cal.open(item)}
-        aria-label={`Task: ${item.text}, ${item.done ? 'done' : 'not done'}, in ${item.title}`}
-        title={`${item.text} · ${item.title}`}
+        aria-label={`Task: ${item.text}, ${item.done ? 'done' : 'not done'}, in ${item.title}${cal.sideWords(item)}`}
+        title={[item.text, item.title, cal.side(item)].filter(Boolean).join(' · ')}
         className={`${chip} truncate text-stone-600 dark:text-stone-300 ${item.done ? 'line-through decoration-stone-400' : ''}`}
       >
         <span aria-hidden="true" className="mr-1">
@@ -181,8 +181,14 @@ function CalendarItem({ entry, day, cal, tabbable, timed = false }) {
           event.stopPropagation()
           cal.shiftEvent(item, by)
         }}
-        aria-label={`${item.title}, ${eventWhen(item, cal.locale)}`}
-        title={cal.readOnly ? item.title : `${item.title} · Drag to another day, or Alt+arrow keys`}
+        aria-label={`${item.title}${cal.sideWords(item)}, ${eventWhen(item, cal.locale)}`}
+        title={[
+          item.title,
+          cal.side(item),
+          !cal.readOnly && 'Drag to another day, or Alt+arrow keys',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         className={`${chip} bg-indigo-50 text-indigo-950 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-100 dark:hover:bg-indigo-900 ${
           timed ? 'h-full overflow-hidden border-l-2 border-indigo-400' : 'truncate'
         }`}

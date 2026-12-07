@@ -16,7 +16,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_guard::{Guard, guard};
-use crate::agent_token::{AgentToken, SecretStore};
+use crate::agent_token::AgentToken;
+use crate::secret_store::SecretStore;
 use crate::vault_place::write_data;
 
 const SETTINGS_FILE: &str = "agent-access.json";
@@ -293,12 +294,16 @@ mod tests {
     use crate::agent_host::AppVaultHost;
     use crate::agent_token::tests::MemoryStore;
 
-    // The tools over `service`'s vault thread, with what they told the window.
-    fn tools(service: &VaultService) -> (CortexMcp, Arc<StdMutex<Vec<Vec<String>>>>) {
+    // The tools over the Local and Server sides' vault threads, with what they told the window.
+    fn tools(
+        local: &VaultService,
+        server: &VaultService,
+    ) -> (CortexMcp, Arc<StdMutex<Vec<Vec<String>>>>) {
         let heard = Arc::new(StdMutex::new(Vec::new()));
         let told = Arc::clone(&heard);
         let host = AppVaultHost::new(
-            service.queue(),
+            local.queue(),
+            server.queue(),
             Arc::new(move |paths| told.lock().unwrap().push(paths)),
         );
         let identity = AgentIdentity {
@@ -400,7 +405,8 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path(), cache.path()).unwrap();
         let service = VaultService::start(Some(vault)).unwrap();
-        let (mcp, heard) = tools(&service);
+        let no_server = VaultService::start(None).unwrap();
+        let (mcp, heard) = tools(&service, &no_server);
         let mut client = Client::connect(mcp).await;
 
         let note = json!({ "path": "agent-plan", "title": "Agent plan", "body": "Steps.\n" });
@@ -428,10 +434,52 @@ mod tests {
         assert_eq!(heard.lock().unwrap().len(), 1);
     }
 
+    // The notes listed on `service`'s vault.
+    async fn listed(service: &VaultService) -> Vec<String> {
+        let notes = service.run(|vault| vault.notes()).await.unwrap().unwrap();
+        notes.into_iter().map(|note| note.path).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn with_the_server_side_open_plain_paths_go_there_and_local_ones_carry_a_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let open = |name: &str| {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            let vault = Vault::open(&root, &cache.path().join(name)).unwrap();
+            VaultService::start(Some(vault)).unwrap()
+        };
+        let (local, server) = (open("local"), open("server"));
+        let (mcp, heard) = tools(&local, &server);
+        let mut client = Client::connect(mcp).await;
+
+        let note = json!({ "path": "trip", "title": "Trip", "body": "Plans.\n" });
+        let (failed, reply) = client.call("kb_create_note", note).await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply["path"], "trip.md");
+        let note = json!({ "path": "@local/diary", "title": "Diary", "body": "Plans.\n" });
+        let (failed, reply) = client.call("kb_create_note", note).await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply["path"], "@local/diary.md");
+
+        assert_eq!(listed(&server).await, ["trip.md"]);
+        assert_eq!(listed(&local).await, ["diary.md"]);
+        // The window hears each page by the name it gives it.
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                vec!["server:trip.md".to_owned()],
+                vec!["diary.md".to_owned()]
+            ],
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn with_no_vault_open_a_tool_call_says_so() {
         let service = VaultService::start(None).unwrap();
-        let (mcp, heard) = tools(&service);
+        let no_server = VaultService::start(None).unwrap();
+        let (mcp, heard) = tools(&service, &no_server);
         let mut client = Client::connect(mcp).await;
         let (failed, reply) = client.call("kb_search", json!({ "query": "x" })).await;
         assert!(failed);
@@ -447,7 +495,7 @@ mod tests {
         .save(data_dir)
         .unwrap();
         let service = VaultService::start(None).unwrap();
-        let (mcp, _) = tools(&service);
+        let (mcp, _) = tools(&service, &service);
         AgentAccess::new(
             data_dir.to_path_buf(),
             mcp,

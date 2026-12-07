@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { ancestorKeys, ancestorPages, childPages } from '../pages/noteTree.js'
 import { BlockMenu } from '../editor/components/BlockMenu.jsx'
+import { sideOf } from '../vault/sides.js'
 
 // Crumbs shown in full; a longer trail keeps the first and the last two.
 const MAX_CRUMBS = 4
@@ -121,6 +122,9 @@ function crumbTrail(path, title, titles) {
   const ancestors = ancestorPages(path, titles)
   if (!ancestors.length) return []
   const keys = ancestorKeys(path)
+  // Pages next to a top-level page are those on its own side.
+  const side = sideOf(path)
+  const own = new Map([...titles].filter(([page]) => sideOf(page) === side))
   const trail = [
     ...ancestors.map((page, index) => ({ ...page, key: keys[index] })),
     { path, title, key: path.replace(/\.md$/, ''), current: true },
@@ -130,12 +134,12 @@ function crumbTrail(path, title, titles) {
     beside: crumb.path
       ? {
           label: `Pages next to ${crumb.title}`,
-          pages: childPages(index ? trail[index - 1].key : '', titles),
+          pages: childPages(index ? trail[index - 1].key : '', own),
           checked: crumb.path,
         }
       : {
           label: `Pages in ${crumb.title}`,
-          pages: childPages(crumb.key, titles),
+          pages: childPages(crumb.key, own),
           checked: trail[index + 1].path,
         },
   }))

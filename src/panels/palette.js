@@ -1,4 +1,5 @@
 import { ancestorPages } from '../pages/noteTree.js'
+import { SIDE_LABELS, sideOf } from '../vault/sides.js'
 import { searchDetail } from './search.js'
 
 // What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
@@ -57,14 +58,16 @@ export const OPEN_VAULT_COMMAND = {
   action: { kind: 'vault' },
 }
 
-// The commands to offer: History and Move only with a page open, and nothing that changes
-// a read-only vault or needs its history.
-export function paletteCommands({ noteIsOpen, readOnly }) {
-  if (readOnly) return [OPEN_VAULT_COMMAND]
+// The commands to offer: History and Move only with a page open, nothing that changes a
+// read-only vault or needs its history, and no folder to open on a phone, whose vault is
+// the app's own (`mobile`).
+export function paletteCommands({ noteIsOpen, readOnly, mobile = false }) {
+  const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
+  if (readOnly) return openVault
   return [
     ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
     NEW_PAGE_COMMAND,
-    OPEN_VAULT_COMMAND,
+    ...openVault,
   ]
 }
 
@@ -87,14 +90,16 @@ function parentPath(path, titles) {
 
 // The palette's options in display order: recent pages, notes from search, then commands.
 // Each option has a stable `id` for the listbox and an `action` the palette runs; a page
-// also has its `parent` path, so same-named pages can be told apart.
+// also has its `parent` path, so same-named pages can be told apart, and its `side`,
+// Server or Local, while `labelSides` (else null).
 // - `recent`: listed notes (`{ path, title }`), shown for an empty query only.
 // - `titles`: every note's path to its title.
-export function paletteOptions(noteResults, recent, commands, titles) {
+export function paletteOptions(noteResults, recent, commands, titles, labelSides = false) {
   const page = (group, id, note, hint) => ({
     id,
     group,
     title: note.title,
+    side: labelSides ? SIDE_LABELS[sideOf(note.path)] : null,
     parent: parentPath(note.path, titles),
     hint,
     action: { kind: 'open', path: note.path, title: note.title },

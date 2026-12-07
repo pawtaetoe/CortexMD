@@ -1,0 +1,290 @@
+// The server side of sync (docs/02 §4): the manifest from `changes`, file transfers, and
+// pushes, deletes and moves merged and committed under the vault's write lock.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::error::{Result, VaultError};
+use crate::index::indexer::vault_files;
+use crate::notes::actor::Actor;
+use crate::notes::folder::CORTEX_DIR;
+use crate::notes::merge::{Merge, merge};
+use crate::notes::path::VaultPath;
+use crate::store::hash::RevHash;
+use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
+use crate::sync::effects::SyncEffects;
+use crate::sync::log;
+use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
+use crate::vault::Vault;
+
+// Hex digits of a new epoch.
+const EPOCH_LEN: usize = 32;
+// Where a sync route streams an upload before handing it over, inside `.cortex`.
+const UPLOADS_DIR: &str = "uploads";
+
+// The folder for uploads in flight to the vault at `root`, on the vault's own filesystem.
+pub fn sync_upload_dir(root: &Path) -> PathBuf {
+    root.join(CORTEX_DIR).join(UPLOADS_DIR)
+}
+
+impl Vault {
+    // Makes this vault a sync server: an epoch if it has none, and every file on disk
+    // logged as it is now, so the first manifest lists them all. Run at each open, as
+    // files may have changed while the server was down.
+    pub fn serve_sync(&mut self) -> Result<()> {
+        let files = vault_files(self.root())?;
+        let epoch = new_epoch(self.root());
+        self.writer_mut()?.serve_sync(&epoch, &files)?;
+        clear_uploads(self.root());
+        Ok(())
+    }
+
+    // The changes after `since` (docs/02 §4, Server Sequence), or every live path and kept
+    // tombstone when `since` is 0. RESYNC_REQUIRED when `since` is older than retention,
+    // newer than this log (an older copy was restored), or `epoch` isn't this server's.
+    pub fn sync_manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest> {
+        let conn = self.serving()?.state().conn();
+        let current = log::epoch(conn)?.ok_or(VaultError::ResyncRequired)?;
+        let seq = log::max_seq(conn)?;
+        let stale = since < log::pruned_through(conn)?
+            || since > seq
+            || epoch.is_some_and(|epoch| epoch != current);
+        if since > 0 && stale {
+            return Err(VaultError::ResyncRequired);
+        }
+        let full = since <= 0;
+        Ok(Manifest {
+            server_version: SYNC_VERSION.to_owned(),
+            min_client_version: MIN_CLIENT_VERSION.to_owned(),
+            epoch: current,
+            seq,
+            full,
+            entries: log::entries_since(conn, since.max(0))?,
+            moves: if full {
+                Vec::new()
+            } else {
+                log::moves_since(conn, since)?
+            },
+        })
+    }
+
+    // A file with the `changes` row it came from (0 if not logged yet).
+    pub fn sync_file(&self, path: &VaultPath) -> Result<RemoteFile> {
+        let conn = self.serving()?.state().conn();
+        let (bytes, hash) = self.read(path)?;
+        let seq = log::latest(conn, path.as_str())?.map_or(0, |(_, seq)| seq);
+        Ok(RemoteFile { bytes, hash, seq })
+    }
+
+    // A client's version of `path`, made on `base` (`None`: no base, or a create), stored
+    // per docs/02 §4, Server Push Handling:
+    // - No file here: created, also over a tombstone (edit wins).
+    // - Unchanged since `base`, or already this version: stored as sent.
+    // - Otherwise a note merges with `base` from the blob store; overlapping edits, a
+    //   missing base or an attachment are CONFLICT, the server's version kept.
+    pub fn sync_push(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        self.serving()?;
+        let pushed = if path.is_note() {
+            normalize_text(bytes)
+        } else {
+            bytes.to_vec()
+        };
+        let stored = self.writer_mut()?.locked(|locked| {
+            let Some(current) = locked.read(path)? else {
+                write(locked, path, &pushed, None, actor)?;
+                return Ok(pushed);
+            };
+            if current == pushed {
+                return Ok(current);
+            }
+            let current_hash = RevHash::of(&current);
+            if base == Some(&current_hash) {
+                write(locked, path, &pushed, Some(current_hash), actor)?;
+                return Ok(pushed);
+            }
+            let merged = match base.filter(|_| path.is_note()) {
+                Some(base) => merged(locked, base, &current, &pushed)?,
+                None => None,
+            };
+            let Some(merged) = merged else {
+                return Err(VaultError::Conflict {
+                    path: path.as_str().to_owned(),
+                    current: current_hash,
+                });
+            };
+            write(locked, path, &merged, Some(current_hash), actor)?;
+            Ok(merged)
+        })?;
+        self.refresh_index(vec![path.clone()])?;
+        let (hash, seq) = (RevHash::of(&stored), self.logged_seq(path)?);
+        Ok(match stored == bytes {
+            true => Pushed::Accepted {
+                hash: Some(hash),
+                seq,
+            },
+            false => Pushed::Merged {
+                bytes: stored,
+                hash,
+                seq,
+            },
+        })
+    }
+
+    // A client's delete of `path`, made on `base`: done while the server still has `base`,
+    // CONFLICT once it has another version (edit wins), nothing if it is already gone.
+    pub fn sync_delete(
+        &mut self,
+        path: &VaultPath,
+        base: &RevHash,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        self.serving()?;
+        self.writer_mut()?.locked(|locked| {
+            let Some(current) = locked.read(path)? else {
+                return Ok(());
+            };
+            let current = RevHash::of(&current);
+            if &current != base {
+                return Err(VaultError::Conflict {
+                    path: path.as_str().to_owned(),
+                    current,
+                });
+            }
+            let delete = Change::Delete {
+                path: path.clone(),
+                expected: current,
+                op: None,
+            };
+            locked.commit(vec![delete], actor).map(drop)
+        })?;
+        self.refresh_index(vec![path.clone()])?;
+        Ok(Pushed::Accepted {
+            hash: None,
+            seq: self.logged_seq(path)?,
+        })
+    }
+
+    // A client's move of one note, logged as a rename (docs/02 §4, Renames). It moves the
+    // server's version, whatever edits it has; sub-pages and links follow as their own
+    // moves and edits from the client.
+    pub fn sync_move(&mut self, from: &VaultPath, to: &VaultPath, actor: &Actor) -> Result<Pushed> {
+        self.serving()?;
+        if !from.is_note() || !to.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: to.as_str().to_owned(),
+                reason: "only notes can be moved",
+            });
+        }
+        let hash = self.writer_mut()?.locked(|locked| {
+            let bytes = locked
+                .read(from)?
+                .ok_or_else(|| VaultError::NotFound(from.as_str().to_owned()))?;
+            if !locked.is_free(to)? {
+                return Err(VaultError::AlreadyExists(to.as_str().to_owned()));
+            }
+            let hash = RevHash::of(&bytes);
+            let changes = vec![
+                Change::Write {
+                    path: to.clone(),
+                    bytes,
+                    expected: None,
+                    op: None,
+                },
+                Change::Delete {
+                    path: from.clone(),
+                    expected: hash.clone(),
+                    op: None,
+                },
+            ];
+            let effects = SyncEffects {
+                moves: vec![(from.clone(), to.clone())],
+                ..SyncEffects::default()
+            };
+            locked.commit_synced(changes, &effects, actor)?;
+            Ok(hash)
+        })?;
+        self.refresh_index(vec![from.clone(), to.clone()])?;
+        Ok(Pushed::Accepted {
+            hash: Some(hash),
+            seq: self.logged_seq(to)?,
+        })
+    }
+
+    // Whether this vault serves sync; NOT_FOUND to a client otherwise.
+    fn serving(&self) -> Result<&VaultWriter> {
+        let writer = self.writer()?;
+        match writer.serves_sync() {
+            true => Ok(writer),
+            false => Err(VaultError::NotFound("sync".to_owned())),
+        }
+    }
+
+    fn logged_seq(&self, path: &VaultPath) -> Result<i64> {
+        let conn = self.serving()?.state().conn();
+        Ok(log::latest(conn, path.as_str())?.map_or(0, |(_, seq)| seq))
+    }
+}
+
+fn write(
+    locked: &mut Locked,
+    path: &VaultPath,
+    bytes: &[u8],
+    expected: Option<RevHash>,
+    actor: &Actor,
+) -> Result<()> {
+    let change = Change::Write {
+        path: path.clone(),
+        bytes: bytes.to_vec(),
+        expected,
+        op: None,
+    };
+    locked.commit(vec![change], actor).map(drop)
+}
+
+// The three-way merge of a pushed note with the server's, or `None` when it overlaps, the
+// base is no longer kept, or either side isn't UTF-8 text.
+fn merged(
+    locked: &Locked,
+    base: &RevHash,
+    current: &[u8],
+    pushed: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    let Some(base) = locked.sync_blob(base)? else {
+        return Ok(None);
+    };
+    let base = normalize_text(&base);
+    let current = normalize_text(current);
+    let texts = (
+        std::str::from_utf8(&base),
+        std::str::from_utf8(&current),
+        std::str::from_utf8(pushed),
+    );
+    let (Ok(base), Ok(current), Ok(pushed)) = texts else {
+        return Ok(None);
+    };
+    Ok(match merge(base, current, pushed) {
+        Merge::Clean(text) => Some(text.into_bytes()),
+        Merge::Conflict => None,
+    })
+}
+
+// A new random-enough epoch: the hash of this vault's place, the time and the process.
+fn new_epoch(root: &Path) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let seed = format!("{}:{nanos}:{}", root.display(), std::process::id());
+    RevHash::of(seed.as_bytes()).as_str()[..EPOCH_LEN].to_owned()
+}
+
+// Uploads cut short by a restart are dropped; the client sends them again.
+fn clear_uploads(root: &Path) {
+    let _ = std::fs::remove_dir_all(sync_upload_dir(root));
+}

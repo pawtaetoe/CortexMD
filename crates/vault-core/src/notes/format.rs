@@ -38,10 +38,21 @@ pub(crate) fn is_newer(root: &Path) -> Result<bool> {
 }
 
 // Records this build's format in a vault that has none yet; a recorded one is never changed.
-// Every vault is local for now (docs/01 §1); no `storage` also means local.
+// A vault opened without one is the Local side (docs/01 §1); no `storage` also means local.
 pub(crate) fn record_format(root: &Path) -> Result<()> {
+    record_storage(root, "local")
+}
+
+// Makes the folder at `root` the Server side's copy on this device (docs/02 §4), marked
+// `"storage": "server"` before it first opens. A recorded marker is never changed.
+pub fn mark_server_vault(root: &Path) -> Result<()> {
+    fs::create_dir_all(root.join(CORTEX_DIR))?;
+    record_storage(root, "server")
+}
+
+fn record_storage(root: &Path, storage: &str) -> Result<()> {
     if recorded_format(root)?.is_none() {
-        let marker = format!("{{ \"format\": {VAULT_FORMAT}, \"storage\": \"local\" }}\n");
+        let marker = format!("{{ \"format\": {VAULT_FORMAT}, \"storage\": \"{storage}\" }}\n");
         write_atomic(&root.join(CORTEX_DIR).join(FORMAT_FILE), marker.as_bytes())?;
     }
     Ok(())
@@ -67,6 +78,24 @@ mod tests {
             "{ \"format\": 1, \"storage\": \"local\" }\n",
         );
         assert_eq!(recorded_format(dir.path()).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn a_server_copy_is_marked_before_it_opens_and_keeps_its_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("server-vault");
+        fs::create_dir(&root).unwrap();
+        mark_server_vault(&root).unwrap();
+        let marked = "{ \"format\": 1, \"storage\": \"server\" }\n";
+        assert_eq!(
+            fs::read_to_string(root.join(".cortex/vault.json")).unwrap(),
+            marked
+        );
+        record_format(&root).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(".cortex/vault.json")).unwrap(),
+            marked
+        );
     }
 
     #[test]

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { embedKind } from '../embeds.js'
 import { describeAttachment } from '../../vault/vault.js'
+import { attachmentOf } from '../../vault/sides.js'
 import { pickCoverImage } from './coverImage.js'
 
 // The note's cover image as a banner across the page (docs/01 §2, `cover`), with Change and
 // Remove. The banner keeps its height while the image loads, so the title never jumps.
 // - `cover`: the frontmatter value, `<id>.<ext>` in `.attachments`.
+// - `page`: the page's path, naming the side whose `.attachments` holds it.
 // - `busy`: a new cover is being stored.
 // - `appear`: grow in, for a cover just added rather than one the note opened with.
 // - `changeRef`: receives the Change cover button.
@@ -14,6 +16,7 @@ import { pickCoverImage } from './coverImage.js'
 // - `readOnly`: the image alone, without Change and Remove.
 export function PageCover({
   cover,
+  page,
   busy,
   appear,
   changeRef,
@@ -47,7 +50,7 @@ export function PageCover({
       className={`group/cover relative h-[30vh] max-h-72 min-h-40 w-full overflow-hidden bg-stone-100 dark:bg-stone-800 ${motion}`}
     >
       {/* Keyed, so a new cover starts from its own loading state. */}
-      <CoverImage key={cover} cover={cover} />
+      <CoverImage key={cover} cover={cover} page={page} />
       {!readOnly && (
         <div
           className={`absolute right-4 bottom-3 flex gap-1.5 transition-opacity duration-[120ms] group-focus-within/cover:opacity-100 group-hover/cover:opacity-100 ${
@@ -73,21 +76,21 @@ export function PageCover({
 }
 
 // The picture itself, faded in once decoded, or a note saying it can't be shown.
-function CoverImage({ cover }) {
+function CoverImage({ cover, page }) {
   const shown = typeof cover === 'string' && embedKind(cover) === 'image'
   const [image, setImage] = useState({ status: shown ? 'loading' : 'missing', url: null })
 
   useEffect(() => {
     if (!shown) return undefined
     let current = true
-    describeAttachment(cover).then(
+    describeAttachment(attachmentOf(page, cover)).then(
       ({ url }) => current && setImage({ status: 'loading', url }),
       () => current && setImage({ status: 'missing', url: null }),
     )
     return () => {
       current = false
     }
-  }, [cover, shown])
+  }, [cover, page, shown])
 
   if (image.status === 'missing') {
     return (

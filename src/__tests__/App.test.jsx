@@ -4,7 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
+import { COMPACT_QUERY } from '../ui/compact.js'
 import {
+  capture,
   compareNotes,
   createNote,
   keepTheirs,
@@ -18,6 +20,7 @@ import {
 vi.mock('../vault/vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
   binPage: vi.fn(async () => {}),
+  capture: vi.fn(),
   compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),
   createNote: vi.fn(),
   keepTheirs: vi.fn(async () => {}),
@@ -92,7 +95,7 @@ beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'))
   root = createRoot(container)
   listNotes.mockResolvedValue(BEFORE)
-  movePage.mockResolvedValue([{ from: 'a.md', to: 'x/a.md' }])
+  movePage.mockResolvedValue({ moves: [{ from: 'a.md', to: 'x/a.md' }], notice: null })
 })
 
 afterEach(() => {
@@ -545,5 +548,97 @@ describe('App, a vault made by a newer CortexMD', () => {
     expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('true')
     expect(container.querySelector('.note-title').readOnly).toBe(false)
     expect(container.querySelector('[data-block-handle]')).not.toBeNull()
+  })
+})
+
+describe('App, a move that hasn’t reached the server', () => {
+  it('says so plainly, keeping the move', async () => {
+    const notice = 'Moved, but it hasn’t reached the server yet: the server stopped answering.'
+    movePage.mockResolvedValue({ moves: [{ from: 'a.md', to: 'x/a.md' }], notice })
+    await openWithPendingFold()
+    listNotes.mockResolvedValue(AFTER)
+    await moveInsideX()
+    expect(container.querySelector('[role="alert"]').textContent).toContain(notice)
+    expect(stored('folds')).toEqual({ 'x/a.md': [FOLD] })
+  })
+})
+
+describe('App, on a phone', () => {
+  // A narrow touch screen matches the phone layout's query; anything else doesn't.
+  const screen = (phone) => {
+    window.matchMedia = (query) => ({
+      matches: phone && query === COMPACT_QUERY,
+      addEventListener() {},
+      removeEventListener() {},
+    })
+  }
+  afterEach(() => delete window.matchMedia)
+
+  const render = (initial = { items: BEFORE, last: null }) =>
+    act(async () => root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />))
+  const pageList = () => container.querySelector('nav[aria-label="Notes"]')
+  const mainArea = () => container.querySelector('main').parentElement
+  const tab = (label) =>
+    [...container.querySelectorAll('nav[aria-label="Main"] button')].find(
+      (button) => button.textContent === label,
+    )
+  const shown = (element) => !element.closest('[hidden]')
+
+  it('shows the page list with bottom navigation when no page is open', async () => {
+    screen(true)
+    await render()
+    expect(shown(pageList())).toBe(true)
+    expect(shown(mainArea())).toBe(false)
+    expect(tab('Pages').getAttribute('aria-current')).toBe('page')
+  })
+
+  it('opens a page in place of the list, and Pages brings the list back over it', async () => {
+    screen(true)
+    await render()
+    await act(async () => container.querySelector('[data-note-link="a.md"]').click())
+    await settle()
+    expect(shown(pageList())).toBe(false)
+    expect(shown(container.querySelector('.note-content'))).toBe(true)
+    expect(tab('Pages').hasAttribute('aria-current')).toBe(false)
+
+    await act(async () => tab('Pages').click())
+    expect(shown(pageList())).toBe(true)
+    // Hidden, not closed, so what was typed stays.
+    expect(container.querySelector('.note-content')).not.toBeNull()
+    expect(shown(container.querySelector('.note-content'))).toBe(false)
+  })
+
+  it('captures from the Capture tab and opens the inbox page it went to', async () => {
+    screen(true)
+    const inbox = { path: 'inbox/2026-12-07.md', title: '2026-12-07' }
+    capture.mockResolvedValue(inbox.path)
+    await render()
+    listNotes.mockResolvedValue([...BEFORE, inbox])
+    await act(async () => tab('Capture').click())
+    const field = document.querySelector('input[aria-label="What to capture"]')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Idea')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    expect(capture).toHaveBeenCalledWith('Idea')
+    expect(document.querySelector('[aria-labelledby="capture-title"]')).toBeNull()
+    expect(readNote).toHaveBeenLastCalledWith(inbox.path)
+    expect(shown(container.querySelector('.note-content'))).toBe(true)
+    expect(container.querySelector('[role="status"].sr-only').textContent).toBe(
+      'Saved to 2026-12-07',
+    )
+  })
+
+  it('keeps the desktop layout in a narrow window without a touch screen', async () => {
+    screen(false)
+    await render()
+    expect(container.querySelector('nav[aria-label="Main"]')).toBeNull()
+    expect(shown(pageList())).toBe(true)
+    expect(shown(mainArea())).toBe(true)
+    expect(container.firstChild.className).toContain(
+      'grid-cols-[clamp(16rem,30vw,24rem)_minmax(0,1fr)]',
+    )
   })
 })

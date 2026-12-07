@@ -21,13 +21,14 @@ const ITEMS = [
 
 let root, container, onRestored, onClose
 
-async function mount() {
+async function mount(side) {
   onRestored = vi.fn()
   onClose = vi.fn()
   await act(async () =>
     root.render(
       <BinPanel
         anchor={{ left: 10, top: 700, bottom: 724 }}
+        side={side}
         onRestored={onRestored}
         onClose={onClose}
       />,
@@ -72,9 +73,23 @@ describe('BinPanel', () => {
     await mount()
     listBin.mockResolvedValue(ITEMS.slice(1))
     await act(async () => button('Restore Plans').click())
-    expect(restoreBinned).toHaveBeenCalledWith(7)
+    expect(restoreBinned).toHaveBeenCalledWith(7, undefined)
     expect(onRestored).toHaveBeenCalledWith('plans.md')
     expect(container.textContent).not.toContain('Plans')
+  })
+
+  it('lists, restores and deletes on its own side', async () => {
+    restoreBinned.mockResolvedValue('server:plans.md')
+    forgetBinned.mockResolvedValue(undefined)
+    await mount('server')
+    expect(listBin).toHaveBeenCalledWith('server')
+    expect(container.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('Server Bin')
+    await act(async () => button('Restore Plans').click())
+    expect(restoreBinned).toHaveBeenCalledWith(7, 'server')
+    expect(onRestored).toHaveBeenCalledWith('server:plans.md')
+    act(() => button('Delete Old for good').click())
+    await act(async () => button('Delete for good').click())
+    expect(forgetBinned).toHaveBeenCalledWith(3, 'server')
   })
 
   it('deletes for good only after asking, with Keep focused', async () => {
@@ -84,7 +99,7 @@ describe('BinPanel', () => {
     expect(forgetBinned).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(button('Keep'))
     await act(async () => button('Delete for good').click())
-    expect(forgetBinned).toHaveBeenCalledWith(3)
+    expect(forgetBinned).toHaveBeenCalledWith(3, undefined)
   })
 
   it('keeps the page when the deletion is called off', async () => {

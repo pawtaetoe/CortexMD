@@ -24,10 +24,15 @@ use crate::store::journal::{Move, Step, is_listed};
 use crate::store::state_db::{
     Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, OpRecord, StateDb,
 };
+use crate::sync::effects::{Logged, SyncEffects};
+use crate::sync::log;
+use crate::sync::protocol::SYNC_RETENTION_SECS;
 
 use crate::notes::folder::CORTEX_DIR;
 use crate::notes::format::{is_newer, record_format};
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
+// A sync server's content-addressed copies of committed note versions (docs/02 §4).
+const SYNC_BLOBS_DIR: &str = "blobs";
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 // Prefix of a rename's stop-over name when only Unicode normalization changes.
 const STOPOVER_PREFIX: &str = "renaming-";
@@ -102,14 +107,18 @@ impl VaultWriter {
             .truncate(false)
             .write(true)
             .open(cortex.join("write.lock"))?;
+        let state = StateDb::open(&cortex.join("state.db"))?;
+        let serving = log::epoch(state.conn())?.is_some();
         let mut writer = Self {
             lock: RwLock::new(lock_file),
             store: Store {
                 staging: cortex.join("staging"),
-                state: StateDb::open(&cortex.join("state.db"))?,
+                blobs_dir: cortex.join(SYNC_BLOBS_DIR),
+                state,
                 root,
                 history_dir,
                 committed: Vec::new(),
+                serving,
             },
             listener: None,
             tracked: None,
@@ -119,8 +128,63 @@ impl VaultWriter {
             record_format(&writer.store.root)?;
             writer.store.recover()?;
             writer.store.prune_history()?;
+            if serving {
+                writer.store.prune_sync()?;
+            }
         }
         Ok(writer)
+    }
+
+    // Whether this vault is a sync server, logging every commit in `changes`.
+    pub(crate) fn serves_sync(&self) -> bool {
+        self.store.serving
+    }
+
+    // Makes this vault a sync server from now on: an epoch, if it has none, and every
+    // file on disk logged as it is.
+    pub(crate) fn serve_sync(&mut self, epoch: &str, files: &[VaultPath]) -> Result<()> {
+        self.locked(|locked| {
+            let store = &mut *locked.0;
+            if log::epoch(store.state.conn())?.is_none() {
+                log::set_epoch(store.state.conn(), epoch)?;
+            }
+            fs::create_dir_all(&store.blobs_dir)?;
+            store.serving = true;
+            let mut paths = files.to_vec();
+            paths.extend(
+                log::live(store.state.conn())?
+                    .into_keys()
+                    .filter_map(|path| VaultPath::parse(&path).ok()),
+            );
+            store.log_disk(&paths)
+        })
+    }
+
+    // Logs `paths` as they are on disk where that differs from their newest row: edits made
+    // outside the writer (docs/02 §2, Out-of-Band Edits). Only a sync server logs.
+    pub(crate) fn log_outside(&mut self, paths: &[VaultPath]) -> Result<()> {
+        if !self.store.serving {
+            return Ok(());
+        }
+        self.locked(|locked| locked.0.log_disk(paths))
+    }
+
+    pub(crate) fn state(&self) -> &StateDb {
+        &self.store.state
+    }
+
+    pub(crate) fn state_mut(&mut self) -> &mut StateDb {
+        &mut self.store.state
+    }
+
+    // A commit that also records sync effects at its commit point.
+    pub(crate) fn commit_synced(
+        &mut self,
+        changes: Vec<Change>,
+        effects: &SyncEffects,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
+        self.locked(|locked| locked.commit_synced(changes, effects, actor))
     }
 
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
@@ -174,7 +238,8 @@ impl VaultWriter {
         bin: &BinChange,
         actor: &Actor,
     ) -> Result<Vec<Option<RevHash>>> {
-        self.locked(|locked| locked.0.commit(changes, bin, actor))
+        let effects = SyncEffects::default();
+        self.locked(|locked| locked.0.commit(changes, bin, &effects, actor))
     }
 
     // Holds the write lock through `pass`, for work spanning several commits.
@@ -275,7 +340,30 @@ impl Locked<'_> {
         changes: Vec<Change>,
         actor: &Actor,
     ) -> Result<Vec<Option<RevHash>>> {
-        self.0.commit(changes, &BinChange::None, actor)
+        self.0
+            .commit(changes, &BinChange::None, &SyncEffects::default(), actor)
+    }
+
+    pub(crate) fn commit_synced(
+        &mut self,
+        changes: Vec<Change>,
+        effects: &SyncEffects,
+        actor: &Actor,
+    ) -> Result<Vec<Option<RevHash>>> {
+        self.0.commit(changes, &BinChange::None, effects, actor)
+    }
+
+    pub(crate) fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
+        read_existing(&resolve(&self.0.root, path)?)
+    }
+
+    pub(crate) fn is_free(&self, path: &VaultPath) -> Result<bool> {
+        is_free(&self.0.root, path)
+    }
+
+    // A note version from the sync blob store, if kept.
+    pub(crate) fn sync_blob(&self, hash: &RevHash) -> Result<Option<Vec<u8>>> {
+        read_existing(&self.0.blobs_dir.join(hash.as_str()))
     }
 
     // Renames entries other apps named (docs/03 §2, Startup renames) as one journaled op,
@@ -300,9 +388,12 @@ struct Store {
     root: PathBuf,
     staging: PathBuf,
     history_dir: PathBuf,
+    blobs_dir: PathBuf,
     state: StateDb,
     // Commits made under the current lock, announced once it is released.
     committed: Vec<Committed>,
+    // A sync server logs each commit in `changes` and keeps note versions in `blobs_dir`.
+    serving: bool,
 }
 
 // A validated change; nothing has touched disk yet.
@@ -322,6 +413,8 @@ struct Staged {
     created_blobs: Vec<PathBuf>,
     // A startup rename whose links are pending once this op commits.
     link: Option<SlugRename>,
+    // A sync server's `changes` rows.
+    log: Vec<Logged>,
 }
 
 // A journaled op whose steps are not yet applied.
@@ -335,13 +428,14 @@ impl Store {
         &mut self,
         changes: Vec<Change>,
         bin: &BinChange,
+        effects: &SyncEffects,
         actor: &Actor,
     ) -> Result<Vec<Option<RevHash>>> {
         debug_assert!(actor.kind != ActorKind::Outside);
         // What another app did to these notes first is history of its own, not the actor's.
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
         self.adopt_first(&paths, actor)?;
-        let (results, prepared) = self.prepare(changes, bin, actor)?;
+        let (results, prepared) = self.prepare(changes, bin, effects, actor)?;
         if let Some(prepared) = prepared {
             self.apply(&prepared)?;
             self.committed.push(Committed {
@@ -357,12 +451,13 @@ impl Store {
         &mut self,
         changes: Vec<Change>,
         bin: &BinChange,
+        effects: &SyncEffects,
         actor: &Actor,
     ) -> Result<(Vec<Option<RevHash>>, Option<Prepared>)> {
         let (planned, results) = self.plan(changes, actor)?;
         let mut staged = Staged::default();
-        let staging = self.stage(planned, &mut staged);
-        Ok((results, self.journal(staged, staging, bin, actor)?))
+        let staging = self.stage(planned, effects, &mut staged);
+        Ok((results, self.journal(staged, staging, bin, effects, actor)?))
     }
 
     // See `Locked::rename`.
@@ -439,7 +534,8 @@ impl Store {
         let staging = self.stage_moves(&moved, &mut staged);
         staged.steps.extend(renames.iter().flat_map(rename_steps));
         staged.link = link.cloned();
-        self.journal(staged, staging, &BinChange::None, actor)
+        let effects = SyncEffects::default();
+        self.journal(staged, staging, &BinChange::None, &effects, actor)
     }
 
     // History rows and heads of notes moving from one path to another, as a delete at the
@@ -453,6 +549,17 @@ impl Store {
         for (file, old, new) in moved {
             let bytes = fs::read(file)?;
             let hash = self.keep_blob(&bytes, &mut staged.created_blobs)?;
+            if self.serving
+                && let (Some(old), Some(new)) = (old, exact(new))
+            {
+                self.keep_sync_blob(&bytes, &mut staged.created_blobs)?;
+                staged.log.push(Logged {
+                    path: new.as_str().to_owned(),
+                    hash: Some(hash.clone()),
+                    renamed_from: Some(old.as_str().to_owned()),
+                });
+                staged.log.push(tombstone(old));
+            }
             if let Some(path) = old.clone() {
                 staged.archived.push(Archived {
                     path: path.clone(),
@@ -482,9 +589,10 @@ impl Store {
         staged: Staged,
         staging: Result<()>,
         bin: &BinChange,
+        effects: &SyncEffects,
         actor: &Actor,
     ) -> Result<Option<Prepared>> {
-        match staging.and_then(|()| self.begin(&staged, bin, actor)) {
+        match staging.and_then(|()| self.begin(&staged, bin, effects, actor)) {
             Ok(op_id) => Ok(op_id.map(|op_id| Prepared {
                 op_id,
                 steps: staged.steps,
@@ -580,8 +688,30 @@ impl Store {
     }
 
     // Writes staged files and history blobs, recording each in `staged` for undo.
-    fn stage(&self, planned: Vec<Planned>, staged: &mut Staged) -> Result<()> {
+    fn stage(
+        &self,
+        planned: Vec<Planned>,
+        effects: &SyncEffects,
+        staged: &mut Staged,
+    ) -> Result<()> {
         for change in planned {
+            if self.serving {
+                let hash = change.new_bytes.as_deref().map(RevHash::of);
+                if let Some(bytes) = change
+                    .new_bytes
+                    .as_deref()
+                    .filter(|_| change.path.is_note())
+                {
+                    self.keep_sync_blob(bytes, &mut staged.created_blobs)?;
+                }
+                staged.log.push(Logged {
+                    path: change.path.as_str().to_owned(),
+                    hash,
+                    renamed_from: effects
+                        .moved_from(&change.path)
+                        .map(|from| from.as_str().to_owned()),
+                });
+            }
             if let Some(replaced) = &change.replaced {
                 // Past the commit point a held file would leave the op half-applied.
                 check_free(&change.path.to_fs_path(&self.root))?;
@@ -609,9 +739,17 @@ impl Store {
         Ok(())
     }
 
-    // Nothing to do on disk is no op, so a Bin change needs file changes to ride on.
-    fn begin(&mut self, staged: &Staged, bin: &BinChange, actor: &Actor) -> Result<Option<i64>> {
+    // Nothing to do on disk is no op, so a Bin change needs file changes to ride on; a
+    // client's bases are still recorded.
+    fn begin(
+        &mut self,
+        staged: &Staged,
+        bin: &BinChange,
+        effects: &SyncEffects,
+        actor: &Actor,
+    ) -> Result<Option<i64>> {
         if staged.steps.is_empty() {
+            self.state.record_sync(effects)?;
             return Ok(None);
         }
         let steps = serde_json::to_string(&staged.steps).map_err(io::Error::other)?;
@@ -621,6 +759,8 @@ impl Store {
             bin,
             link: staged.link.as_ref(),
             replaced_at: now(),
+            log: &staged.log,
+            sync: effects,
         };
         Ok(Some(self.state.begin_op(&steps, &op, actor)?))
     }
@@ -675,6 +815,63 @@ impl Store {
             hash: self.keep_blob(bytes, &mut staged.created_blobs)?,
             replaced_by,
             outside: None,
+        })
+    }
+
+    // Stores a note version in the sync blob store, where merges find their bases.
+    fn keep_sync_blob(&self, bytes: &[u8], created: &mut Vec<PathBuf>) -> Result<()> {
+        let blob = self.blobs_dir.join(RevHash::of(bytes).as_str());
+        if !blob.exists() {
+            write_atomic(&blob, bytes)?;
+            created.push(blob);
+        }
+        Ok(())
+    }
+
+    // Drops `changes` rows and blobs past retention (docs/02 §4, Retention Window).
+    fn prune_sync(&mut self) -> Result<()> {
+        let unused = log::prune(self.state.conn_mut(), now() - SYNC_RETENTION_SECS)?;
+        for hash in unused {
+            match fs::remove_file(self.blobs_dir.join(hash.as_str())) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    // Logs each of `paths` whose file differs from its newest row: a new version (its blob
+    // kept, for a note), or a tombstone once the file is gone.
+    fn log_disk(&mut self, paths: &[VaultPath]) -> Result<()> {
+        let mut rows = Vec::new();
+        let mut created = Vec::new();
+        let mut seen = HashSet::new();
+        for path in paths {
+            if !seen.insert(path.as_str()) {
+                continue;
+            }
+            let bytes = read_existing(&resolve(&self.root, path)?)?;
+            let hash = bytes.as_deref().map(RevHash::of);
+            let logged = log::latest(self.state.conn(), path.as_str())?.and_then(|(hash, _)| hash);
+            if hash == logged {
+                continue;
+            }
+            if let Some(bytes) = bytes.as_deref().filter(|_| path.is_note()) {
+                self.keep_sync_blob(bytes, &mut created)?;
+            }
+            rows.push(Logged {
+                path: path.as_str().to_owned(),
+                hash,
+                renamed_from: None,
+            });
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.state.log(&rows, now()).inspect_err(|_| {
+            for blob in &created {
+                let _ = fs::remove_file(blob);
+            }
         })
     }
 
@@ -1077,6 +1274,14 @@ fn exact(path: &str) -> Option<VaultPath> {
     VaultPath::parse(path)
         .ok()
         .filter(|parsed| parsed.as_str() == path)
+}
+
+fn tombstone(path: &VaultPath) -> Logged {
+    Logged {
+        path: path.as_str().to_owned(),
+        hash: None,
+        renamed_from: None,
+    }
 }
 
 fn check_rev(path: &VaultPath, expected: &RevHash, current: &[u8]) -> Result<()> {
@@ -1732,7 +1937,7 @@ mod tests {
         let changes = move_changes(&writer);
         let (_, prepared) = writer
             .store
-            .prepare(changes, &BinChange::None, &human())
+            .prepare(changes, &BinChange::None, &SyncEffects::default(), &human())
             .unwrap();
         assert!(prepared.is_some());
         drop(writer);
@@ -1751,7 +1956,7 @@ mod tests {
         let changes = move_changes(&writer);
         let (_, prepared) = writer
             .store
-            .prepare(changes, &BinChange::None, &human())
+            .prepare(changes, &BinChange::None, &SyncEffects::default(), &human())
             .unwrap();
         let prepared = prepared.unwrap();
         prepared.steps[0].apply(&writer.store.root).unwrap();

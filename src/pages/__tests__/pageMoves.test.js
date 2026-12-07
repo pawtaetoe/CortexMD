@@ -154,7 +154,7 @@ describe('page move rules', () => {
 })
 
 describe('relocatePage', () => {
-  const moves = [{ from: 'a.md', to: 'c/a.md' }]
+  const moves = { moves: [{ from: 'a.md', to: 'c/a.md' }], notice: null }
   const api = () => ({
     readNote: vi.fn(async (path) => ({ path, rev: 'disk' })),
     movePage: vi.fn(async () => moves),
@@ -167,7 +167,12 @@ describe('relocatePage', () => {
   it('reads the page and moves it when no note is open', async () => {
     const calls = api()
     expect(await relocatePage('a.md', 'c.md', null, calls)).toBe(moves)
-    expect(calls.movePage).toHaveBeenCalledWith('a.md', { path: 'a.md', rev: 'disk' }, 'c.md')
+    expect(calls.movePage).toHaveBeenCalledWith(
+      'a.md',
+      { path: 'a.md', rev: 'disk' },
+      'c.md',
+      undefined,
+    )
   })
 
   it('moves the open page from the editor’s base, with its saves held and retargeted', async () => {
@@ -176,7 +181,12 @@ describe('relocatePage', () => {
     expect(await relocatePage('a.md', null, open, calls)).toBe(moves)
     expect(open.saver.exclusive).toHaveBeenCalledOnce()
     expect(calls.readNote).not.toHaveBeenCalled()
-    expect(calls.movePage).toHaveBeenCalledWith('a.md', { path: 'open', rev: 'editor' }, null)
+    expect(calls.movePage).toHaveBeenCalledWith(
+      'a.md',
+      { path: 'open', rev: 'editor' },
+      null,
+      undefined,
+    )
     // Saves made after the move go to the new path.
     expect(open.retarget).toHaveBeenCalledWith('c/a.md')
   })
@@ -186,7 +196,12 @@ describe('relocatePage', () => {
     const open = { path: 'notes.md', saver: saver(), retarget: vi.fn() }
     await relocatePage('a.md', 'c.md', open, calls)
     expect(open.saver.exclusive).toHaveBeenCalledOnce()
-    expect(calls.movePage).toHaveBeenCalledWith('a.md', { path: 'a.md', rev: 'disk' }, 'c.md')
+    expect(calls.movePage).toHaveBeenCalledWith(
+      'a.md',
+      { path: 'a.md', rev: 'disk' },
+      'c.md',
+      undefined,
+    )
     expect(open.retarget).not.toHaveBeenCalled()
   })
 

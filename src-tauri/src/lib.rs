@@ -1,11 +1,27 @@
+// Desktop only: the loopback MCP endpoint for agents (docs/02 §6, Not on Mobile) and the
+// watcher for other apps' edits, as no other app edits a phone's private vault.
+#[cfg(desktop)]
 mod agent_commands;
+#[cfg(desktop)]
 mod agent_endpoint;
+#[cfg(desktop)]
 mod agent_guard;
+#[cfg(desktop)]
 mod agent_host;
+#[cfg(desktop)]
 mod agent_token;
+mod capture;
 mod commands;
+mod secret_store;
+mod server_commands;
+mod server_link;
+#[cfg(any(mobile, test))]
+mod share_inbox;
+mod sides;
+mod sync_runner;
 mod vault_commands;
 mod vault_place;
+#[cfg(desktop)]
 mod watcher;
 
 use std::fs;
@@ -13,14 +29,29 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+#[cfg(desktop)]
 use cortex_mcp::{AgentIdentity, CortexMcp, SystemClock};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, VaultPath, VaultQueue, VaultService};
+use vault_core::{Vault, VaultError, VaultPath, VaultService};
 
+#[cfg(desktop)]
 use crate::agent_endpoint::AgentAccess;
+#[cfg(desktop)]
 use crate::agent_host::AppVaultHost;
-use crate::agent_token::Keyring;
-use crate::watcher::{VAULT_CHANGED, VaultWatcher};
+use crate::secret_store::SecretStore;
+use crate::server_link::{ServerLink, ServerSettings, copy_folder};
+use crate::sides::Sides;
+use crate::sync_runner::{SyncEvent, Syncer};
+#[cfg(desktop)]
+use crate::watcher::VaultWatcher;
+
+// The event the webview hears with the Server side's sync status.
+const SYNC_STATUS: &str = "sync-status";
+// The event the webview hears with the note paths changed outside its own saves.
+pub(crate) const VAULT_CHANGED: &str = "vault-changed";
+// The event the webview hears when the mobile app comes back to the foreground.
+#[cfg(mobile)]
+const APP_RESUMED: &str = "app-resumed";
 
 pub(crate) const VAULT_FOLDER: &str = "CortexMD";
 pub(crate) const ATTACHMENTS_FOLDER: &str = ".attachments";
@@ -32,13 +63,24 @@ pub(crate) const LOCAL_USER: &str = "local";
 const ADOPT_CHUNK: usize = 25;
 
 pub struct AppState {
-    // The open vault; a switch swaps it on its thread (docs/03 §2).
-    vault: VaultService,
+    // The Local side's open vault, which a switch swaps on its thread (docs/03 §2), and the
+    // Server side's copy while a server is on and paired (docs/02 §4).
+    sides: Sides,
+    // The server the Server side belongs to.
+    server: Arc<ServerLink>,
+    // Syncs the Server side with it.
+    syncer: Arc<Syncer>,
+    // Where the Server side's copy keeps its index if it ever opens read-only, apart from
+    // the Local side's, as opening one vault clears the others' there.
+    server_index_cache: PathBuf,
     // Names this device's conflict copies (docs/03 §2).
     device_id: String,
     // Watches the open vault for outside edits; None if it couldn't start.
+    #[cfg(desktop)]
     watcher: Mutex<Option<VaultWatcher>>,
     // The folder picked in the vault panel, waiting to be opened; the webview never names one.
+    // Desktop only: on mobile the vault is the app's own folder.
+    #[cfg(desktop)]
     chosen: Mutex<Option<PathBuf>>,
     // The folder that couldn't open at launch, until another vault opens. With no vault
     // open, the window shows why (docs/03 §5).
@@ -50,7 +92,11 @@ pub struct AppState {
     // Where a read-only vault keeps its index, in the app's cache folder.
     index_cache: PathBuf,
     // The local MCP endpoint for agents on this device (docs/02 §6).
+    #[cfg(desktop)]
     agents: Arc<AgentAccess>,
+    // Held while shared text is captured, so a resume never captures a share twice.
+    #[cfg(mobile)]
+    sharing: tokio::sync::Mutex<()>,
 }
 
 // Why a vault folder couldn't open at launch.
@@ -67,7 +113,17 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// The default desktop vault, `<home>/CortexMD` (docs/03 §5), made if missing.
+// The default vault folder (docs/03 §5): `<home>/CortexMD` on desktop; on mobile
+// `<app data>/CortexMD`, private to the app, so no storage permission is needed.
+pub(crate) fn default_vault(app: &AppHandle) -> tauri::Result<PathBuf> {
+    #[cfg(desktop)]
+    let parent = app.path().home_dir()?;
+    #[cfg(mobile)]
+    let parent = app.path().app_data_dir()?;
+    Ok(parent.join(VAULT_FOLDER))
+}
+
+// The default vault, made if missing.
 fn open_vault(root: &Path, index_cache: &Path) -> Result<Vault, VaultError> {
     fs::create_dir_all(root)?;
     open_renaming(root, index_cache)
@@ -156,11 +212,31 @@ fn write_device_id(data_dir: &Path, file: &Path) -> io::Result<String> {
 
 // Hooks the vault just opened at `root` (canonical) up to the app: the webview may load
 // its attachments, a watcher follows outside edits, and history takes in what changed
-// while it was closed. Without a watcher the app still works; outside edits then show
-// when the vault next opens.
+// while it was closed. Without a watcher (always on mobile) the app still works; outside
+// edits then show when the vault next opens.
 pub(crate) fn attach(app: &AppHandle, root: &Path) {
-    // Embeds load through the asset protocol (docs/03 §4). An earlier vault's folder stays
-    // allowed, as the scope can't shrink; the webview only names the open vault's files.
+    allow_attachments(app, root);
+    #[cfg(desktop)]
+    {
+        let state = app.state::<AppState>();
+        let watcher = VaultWatcher::start(app.clone(), root)
+            .inspect_err(|error| eprintln!("Not watching the vault for outside edits: {error}"))
+            .ok();
+        *lock(&state.watcher) = watcher;
+    }
+    tauri::async_runtime::spawn(adopt_since_last_open(app.clone(), root.to_path_buf()));
+}
+
+// Notes whose outside change could not be read; the next change or launch tries again.
+pub(crate) fn report_unadopted(failed: &[(VaultPath, VaultError)]) {
+    for (path, error) in failed {
+        eprintln!("Couldn't keep {} in history: {error}", path.as_str());
+    }
+}
+
+// Embeds load through the asset protocol (docs/03 §4). An earlier vault's folder stays
+// allowed, as the scope can't shrink; the webview only names the open vaults' files.
+pub(crate) fn allow_attachments(app: &AppHandle, root: &Path) {
     let attachments = root.join(ATTACHMENTS_FOLDER);
     if let Err(error) = app
         .asset_protocol_scope()
@@ -168,12 +244,6 @@ pub(crate) fn attach(app: &AppHandle, root: &Path) {
     {
         eprintln!("Embeds in this vault won't load: {error}");
     }
-    let state = app.state::<AppState>();
-    let watcher = VaultWatcher::start(app.clone(), root)
-        .inspect_err(|error| eprintln!("Not watching the vault for outside edits: {error}"))
-        .ok();
-    *lock(&state.watcher) = watcher;
-    tauri::async_runtime::spawn(adopt_since_last_open(app.clone(), root.to_path_buf()));
 }
 
 // Takes into history what other apps changed while the vault at `root` was closed, and on
@@ -183,7 +253,8 @@ async fn adopt_since_last_open(app: AppHandle, root: PathBuf) {
     let state = app.state::<AppState>();
     let at = root.clone();
     let pending = match state
-        .vault
+        .sides
+        .local
         .run(move |vault| (vault.root() == at).then(|| vault.unadopted()))
         .await
     {
@@ -198,11 +269,12 @@ async fn adopt_since_last_open(app: AppHandle, root: PathBuf) {
         let chunk = chunk.to_vec();
         let at = root.clone();
         match state
-            .vault
+            .sides
+            .local
             .run(move |vault| adopt_chunk(vault, &at, &chunk))
             .await
         {
-            Ok(Some(Ok(failed))) => watcher::report_unadopted(&failed),
+            Ok(Some(Ok(failed))) => report_unadopted(&failed),
             Ok(Some(Err(error))) => eprintln!("Couldn't keep outside changes in history: {error}"),
             Ok(None) | Err(_) => return,
         }
@@ -218,14 +290,22 @@ fn adopt_chunk(
     (vault.root() == root).then(|| vault.adopt_external(chunk, LOCAL_USER))
 }
 
-// The tools over the app's own vault thread, acting as this device's agent; the window hears
-// of their writes as of another app's (docs/02 §6).
-fn agent_access(
-    app: &AppHandle,
-    vault: VaultQueue,
-    device_id: &str,
-    data_dir: PathBuf,
-) -> AgentAccess {
+// The Server side's copy, when a server is on and paired; with none, or if the copy won't
+// open, the app starts with the Local side alone and says why in the log.
+fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
+    let settings = ServerSettings::load(data_dir);
+    let url = settings
+        .url
+        .filter(|_| settings.enabled && settings.device_id.is_some())?;
+    server_commands::open_copy(&copy_folder(data_dir, &url), index_cache)
+        .inspect_err(|error| eprintln!("The Server side didn't open: {error:?}"))
+        .ok()
+}
+
+// The tools over the app's own vault threads, one per side, acting as this device's agent;
+// the window hears of their writes as of another app's (docs/02 §6).
+#[cfg(desktop)]
+fn agent_access(app: &AppHandle, sides: &Sides, device_id: &str, data_dir: PathBuf) -> AgentAccess {
     let app = app.clone();
     let changed = Arc::new(move |paths: Vec<String>| {
         let _ = app.emit(VAULT_CHANGED, paths);
@@ -234,9 +314,40 @@ fn agent_access(
         user: LOCAL_USER.to_owned(),
         device_id: device_id.to_owned(),
     };
-    let host = AppVaultHost::new(vault, changed);
+    let host = AppVaultHost::new(sides.local.queue(), sides.server.queue(), changed);
     let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
-    AgentAccess::new(data_dir, mcp, Arc::new(Keyring))
+    AgentAccess::new(data_dir, mcp, Arc::new(secret_store::Keyring::AGENT))
+}
+
+// Where the Server side's device token is kept: the credential store on desktop.
+#[cfg(desktop)]
+fn device_token_store(_data_dir: &Path) -> Arc<dyn SecretStore> {
+    Arc::new(secret_store::Keyring::DEVICE)
+}
+
+// On mobile, a file in the app's private data folder until the Android Keystore holds it.
+#[cfg(mobile)]
+fn device_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
+    Arc::new(secret_store::SecretFile::device(data_dir.to_path_buf()))
+}
+
+// Sync for the Server side; the window hears its status, and its pulls as other apps' edits.
+fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &str) -> Arc<Syncer> {
+    let window = app.clone();
+    let notify = Arc::new(move |event: SyncEvent| {
+        let _ = match event {
+            SyncEvent::Status(status) => window.emit(SYNC_STATUS, status),
+            SyncEvent::Changed(paths) => window.emit(VAULT_CHANGED, paths),
+        };
+    });
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    Syncer::new(
+        Arc::clone(link),
+        sides.server.queue(),
+        device_id.to_owned(),
+        notify,
+        runtime,
+    )
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -250,7 +361,7 @@ pub fn run() {
                 eprintln!("Couldn't read which vault folder was chosen: {error}");
                 None
             });
-            let default = paths.home_dir()?.join(VAULT_FOLDER);
+            let default = default_vault(app.handle())?;
             let index_cache = paths.app_cache_dir()?.join("read-only-indexes");
             let (vault, unavailable) = open_at_launch(saved, &default, &index_cache);
             let root = vault.as_ref().map(|vault| vault.root().to_path_buf());
@@ -262,28 +373,59 @@ pub fn run() {
             }
             let vault = VaultService::start(vault)?;
             let device_id = device_id(&data_dir)?;
-            let agents = Arc::new(agent_access(
-                app.handle(),
-                vault.queue(),
-                &device_id,
-                data_dir,
-            ));
+            let token_store = device_token_store(&data_dir);
+            let server = Arc::new(ServerLink::new(data_dir.clone(), token_store));
+            let server_index_cache = paths.app_cache_dir()?.join("server-read-only-indexes");
+            let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
+            let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
+            let sides = Sides::new(vault, VaultService::start(server_copy)?);
+            #[cfg(desktop)]
+            let agents = Arc::new(agent_access(app.handle(), &sides, &device_id, data_dir));
+            let syncer = syncer(app.handle(), &server, &sides, &device_id);
             app.manage(AppState {
-                vault,
+                sides,
+                server,
+                syncer: Arc::clone(&syncer),
+                server_index_cache,
                 device_id,
+                #[cfg(desktop)]
                 watcher: Mutex::new(None),
+                #[cfg(desktop)]
                 chosen: Mutex::new(None),
                 unavailable: Mutex::new(unavailable),
                 switching: tokio::sync::Mutex::new(()),
                 listing: Mutex::new(()),
                 index_cache,
+                #[cfg(desktop)]
                 agents: Arc::clone(&agents),
+                #[cfg(mobile)]
+                sharing: tokio::sync::Mutex::new(()),
             });
             if let Some(root) = root {
                 attach(app.handle(), &root);
             }
+            if let Some(root) = &server_root {
+                allow_attachments(app.handle(), root);
+            }
+            #[cfg(desktop)]
             agents.launch();
+            let handle = app.handle().clone();
+            let launched = server_root.is_some();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<AppState>().server.load_token().await;
+                syncer.start();
+                // The first round, once the token is in.
+                if launched {
+                    syncer.opened().await;
+                }
+            });
             Ok(())
+        })
+        // Coming back to the window catches up with the server.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                window.state::<AppState>().syncer.request();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_notes,
@@ -306,6 +448,7 @@ pub fn run() {
             commands::forget_binned,
             commands::duplicate_page,
             commands::page_info,
+            #[cfg(desktop)]
             commands::reveal_page,
             commands::note_history,
             commands::compare_version,
@@ -317,23 +460,53 @@ pub fn run() {
             commands::import_attachment,
             commands::set_cover,
             commands::open_attachment,
+            capture::capture,
+            #[cfg(mobile)]
+            share_inbox::mobile::capture_shared,
             vault_commands::vault_info,
+            #[cfg(desktop)]
             vault_commands::choose_vault_folder,
+            #[cfg(desktop)]
             vault_commands::open_chosen_vault,
             vault_commands::reopen_vault,
+            #[cfg(desktop)]
             vault_commands::show_unavailable_folder,
             vault_commands::list_vaults,
             vault_commands::open_known_vault,
             vault_commands::forget_vault,
+            #[cfg(desktop)]
             agent_commands::agent_access_info,
+            #[cfg(desktop)]
             agent_commands::set_agent_access,
+            #[cfg(desktop)]
             agent_commands::set_agent_port,
+            #[cfg(desktop)]
             agent_commands::new_agent_token,
+            #[cfg(desktop)]
             agent_commands::agent_mcp_config,
+            server_commands::server_info,
+            server_commands::set_server,
+            server_commands::pair_server,
+            server_commands::server_status,
+            server_commands::sync_now,
         ])
-        .run(tauri::generate_context!())
-        .expect("CortexMD failed to start");
+        .build(tauri::generate_context!())
+        .expect("CortexMD failed to start")
+        .run(on_run_event);
 }
+
+// Tauri has no background tasks on mobile, so coming back to the foreground syncs, and the
+// webview captures anything shared meanwhile (docs/03 §5).
+#[cfg(mobile)]
+fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
+    if let tauri::RunEvent::Resumed = event {
+        app.state::<AppState>().syncer.request();
+        let _ = app.emit(APP_RESUMED, ());
+    }
+}
+
+#[cfg(desktop)]
+fn on_run_event(_app: &AppHandle, _event: tauri::RunEvent) {}
 
 #[cfg(test)]
 mod tests {

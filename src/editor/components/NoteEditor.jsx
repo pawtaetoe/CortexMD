@@ -18,6 +18,7 @@ import { MarkdownCodec } from '../markdownCodec.js'
 import { NoteSaver, UNSAVED_EDITS } from '../noteSaver.js'
 import { replaceDocument } from '../replaceDocument.js'
 import { refocus } from '../../ui/refocus.js'
+import { attachmentOf } from '../../vault/sides.js'
 import {
   compareNotes,
   compareVersion,
@@ -105,6 +106,7 @@ const UNSAVED_BEFORE_RESTORE = {
 //   page move or Bin takes it along.
 // - `root`: the open vault's folder, for the Linked from list.
 // - `readOnly`: the vault is in a newer format, so the note can be read but not edited.
+// - `labelSides`: Linked from entries say whether their page is on Server or Local.
 // - `compareRequest` (`{ copy }`, optional): opens Compare with the conflict copy at `copy`;
 //   each new request opens it again.
 // - `copyOf` (`{ original }`, optional): the note is a conflict copy of the note at `original`
@@ -132,6 +134,7 @@ export function NoteEditor({
   foldsRef,
   root,
   readOnly = false,
+  labelSides = false,
   compareRequest,
   copyOf,
   onCompareCopy,
@@ -177,13 +180,16 @@ export function NoteEditor({
         onError: (error) => setStatus({ kind: 'actionFailed', error }),
       }),
       EmbedView.configure({
-        describe: describeAttachment,
+        describe: (src) => describeAttachment(attachmentOf(path, src)),
         open: (src) =>
-          openAttachment(src).catch((error) => setStatus({ kind: 'actionFailed', error })),
+          openAttachment(attachmentOf(path, src)).catch((error) =>
+            setStatus({ kind: 'actionFailed', error }),
+          ),
       }),
       PageLinks.configure({
         titles,
         icons,
+        from: path,
         onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
       }),
       ...(readOnly ? [ReadOnlyDocument] : []),
@@ -476,6 +482,7 @@ export function NoteEditor({
       {cover != null && (
         <PageCover
           cover={cover}
+          page={path}
           busy={coverBusy}
           appear={coverAdded}
           changeRef={changeCoverButton}
@@ -547,6 +554,7 @@ export function NoteEditor({
             root={root}
             path={path}
             titles={titles}
+            labelSides={labelSides}
             onOpen={onOpen}
             onLeave={focusTextEnd}
           />

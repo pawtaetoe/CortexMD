@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { plainPath } from '../../vault/sides.js'
 import { targetPath } from '../pageLinks.js'
 import { toWikilinkMarkdown } from './wikilink.js'
 
@@ -17,7 +18,7 @@ const leafMarkdown = (leaf) => (leaf.type.name === 'wikilink' ? toWikilinkMarkdo
 // - The first page link to `path`, matched as the index does (any case, heading or alias).
 // - Else the start of the first text block holding `snippet`, the link's line in Linked from.
 export function linkSpot(doc, path, snippet) {
-  const wanted = path.toLowerCase()
+  const wanted = plainPath(path).toLowerCase()
   let spot = null
   doc.descendants((node, pos) => {
     const linked = node.type.name === 'wikilink' && targetPath(node.attrs.target).toLowerCase()

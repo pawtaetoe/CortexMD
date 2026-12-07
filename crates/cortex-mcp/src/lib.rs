@@ -11,7 +11,9 @@ use rmcp::transport::streamable_http_server::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 
 pub use clock::{Clock, LocalMinute, SystemClock};
-pub use host::{HostFuture, SharedVault, VaultHost, VaultTask, VaultUnavailable};
+pub use host::{
+    HostFuture, SharedVault, Side, SidesFuture, VaultHost, VaultTask, VaultUnavailable,
+};
 pub use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
 pub use server::{AgentIdentity, CortexMcp};
 

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+#[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
+#[cfg(desktop)]
 use tokio::sync::oneshot;
 use vault_core::{
     ErrorCode, FolderKind, Renames, Vault, VaultError, VaultGone, folder_name, inspect_folder,
@@ -15,7 +17,7 @@ use vault_core::{
 };
 
 use crate::commands::{CommandError, CommandResult};
-use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, vault_place};
+use crate::{AppState, Unavailable, attach, default_vault, lock, open_renaming, vault_place};
 
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen
 // folder that couldn't open at launch, if any, whether it is in a newer format, so
@@ -55,6 +57,7 @@ pub enum VaultState {
 // What the picked folder would be: `Ready` opens at once (a local vault), `Confirm` asks
 // first, `network` if it is on a network drive. `Refused` carries the error's `code` and
 // `message`.
+#[cfg(desktop)]
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FolderChoice {
@@ -78,6 +81,7 @@ pub enum FolderChoice {
 
 // What a folder to confirm holds; `notes` counts its Markdown files, `more` if there are
 // more than were counted.
+#[cfg(desktop)]
 #[derive(Debug, Serialize)]
 #[serde(tag = "folder", rename_all = "camelCase")]
 pub enum Picked {
@@ -87,6 +91,7 @@ pub enum Picked {
 }
 
 // Whether a checked folder opens at once: only a vault on a local drive does.
+#[cfg(desktop)]
 fn choice(name: String, kind: FolderKind, network: bool) -> FolderChoice {
     let folder = match kind {
         FolderKind::Vault if !network => return FolderChoice::Ready { name },
@@ -149,7 +154,8 @@ type OpenVault = (PathBuf, bool);
 
 async fn open_vault(state: &AppState) -> CommandResult<Option<OpenVault>> {
     Ok(state
-        .vault
+        .sides
+        .local
         .with_slot(|open| {
             open.as_ref()
                 .map(|vault| (vault.root().to_path_buf(), vault.is_read_only()))
@@ -209,6 +215,7 @@ fn not_readable(root: &Path) -> CommandError {
 }
 
 // Asks for a folder, starting beside `near`; None if the user cancels.
+#[cfg(desktop)]
 async fn pick_folder(app: &AppHandle, near: Option<&Path>) -> Option<PathBuf> {
     let (picked, choice) = oneshot::channel();
     let mut dialog = app
@@ -239,7 +246,8 @@ async fn blocking<T: Send + 'static>(
 #[tauri::command]
 pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState> {
     let open = state
-        .vault
+        .sides
+        .local
         .with_slot(|open| {
             open.as_mut().map(|vault| {
                 let open = (vault.root().to_path_buf(), vault.is_read_only());
@@ -258,6 +266,7 @@ pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState>
 
 // Shows the folder picker and checks the folder picked, keeping it for `open_chosen_vault`.
 // Resolves to null when the user cancels.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn choose_vault_folder(
     app: AppHandle,
@@ -290,6 +299,7 @@ pub async fn choose_vault_folder(
 }
 
 // Opens the folder `choose_vault_folder` kept.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn open_chosen_vault(
     app: AppHandle,
@@ -427,6 +437,7 @@ pub async fn forget_vault(
 }
 
 // Shows the folder that couldn't open at launch in the system's file manager.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn show_unavailable_folder(state: State<'_, AppState>) -> CommandResult<()> {
     let root = lock(&state.unavailable).clone().map(|failed| failed.root);
@@ -521,9 +532,11 @@ async fn switch_to(
     let open = (vault.root().to_path_buf(), vault.is_read_only());
     let renames = vault.take_renamed();
     // Dropping only signals the watcher's thread; `rescan` skips a vault no longer open.
+    #[cfg(desktop)]
     drop(lock(&state.watcher).take());
     let old = state
-        .vault
+        .sides
+        .local
         .with_slot(move |slot| slot.replace(vault))
         .await?;
     *lock(&state.unavailable) = None;
@@ -542,11 +555,9 @@ fn remember(app: &AppHandle, root: &Path) {
     let remembered = data_dir(app)
         .map_err(|_| "no app data folder".to_owned())
         .and_then(|dir| {
-            let default = app
-                .path()
-                .home_dir()
+            let default = default_vault(app)
                 .ok()
-                .and_then(|home| fs::canonicalize(home.join(VAULT_FOLDER)).ok());
+                .and_then(|default| fs::canonicalize(default).ok());
             let state = app.state::<AppState>();
             let _listing = lock(&state.listing);
             let saved = if default.as_deref() == Some(root) {

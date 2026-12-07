@@ -4,26 +4,81 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use vault_core::{Vault, VaultQueue};
 
+use crate::reply::{ToolError, ToolResult};
+
 // Work for the vault a tool call acts on.
 pub type VaultTask = Box<dyn FnOnce(&mut Vault) + Send>;
 
 pub type HostFuture<'a> = Pin<Box<dyn Future<Output = Result<(), VaultUnavailable>> + Send + 'a>>;
 
+pub type SidesFuture<'a> = Pin<Box<dyn Future<Output = Vec<Side>> + Send + 'a>>;
+
 // No vault is open, or its owner has stopped, so the task never ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaultUnavailable;
 
-// Resolves the vault a tool call acts on and runs work on it one task at a time, so
+// One vault a host serves (docs/02 §6, Sides Served).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Side {
+    // Starts the side's paths in tool calls and replies: "" for the unprefixed side, else
+    // `@<name>/`.
+    pub prefix: &'static str,
+    // The host's own name for the vault, handed back to `run`.
+    pub key: u8,
+}
+
+impl Side {
+    // A host's one vault, its paths as they are.
+    pub const ONLY: Side = Side { prefix: "", key: 0 };
+
+    // `path` on this side as tool replies name it.
+    pub fn name(self, path: &str) -> String {
+        format!("{}{path}", self.prefix)
+    }
+}
+
+// Resolves the vaults tool calls act on and runs work on each one task at a time, so
 // concurrent calls serialize. The server and the desktop app each supply their own: the
-// app routes tasks to the thread owning its open vault.
+// app routes tasks to the threads owning its open vaults.
 pub trait VaultHost: Send + Sync + 'static {
-    // Resolves once `task` has run, or with VaultUnavailable if it never will.
-    fn run(&self, task: VaultTask) -> HostFuture<'_>;
+    // The vaults served now, at most one unprefixed. The first takes writes no path
+    // addresses (kb_capture). Default: one vault, unprefixed.
+    fn sides(&self) -> SidesFuture<'_> {
+        Box::pin(async { vec![Side::ONLY] })
+    }
+
+    // Resolves once `task` has run on `side`, or with VaultUnavailable if it never will.
+    fn run(&self, side: Side, task: VaultTask) -> HostFuture<'_>;
+}
+
+// The side a tool's `path` is on, among `sides`, and the path inside it:
+// - A served prefix picks its side and is stripped.
+// - Any other `@` path fails while a prefixed side is served.
+// - Else the unprefixed side takes the path as it is.
+pub(crate) fn resolve<'p>(sides: &[Side], path: &'p str) -> ToolResult<(Side, &'p str)> {
+    let path = path.trim();
+    let prefixed = sides.iter().filter(|side| !side.prefix.is_empty());
+    if let Some(side) = prefixed.clone().find(|side| path.starts_with(side.prefix)) {
+        return Ok((*side, &path[side.prefix.len()..]));
+    }
+    let unprefixed = sides.iter().find(|side| side.prefix.is_empty());
+    match unprefixed {
+        Some(side) if !(path.starts_with('@') && prefixed.clone().next().is_some()) => {
+            Ok((*side, path))
+        }
+        _ => {
+            let served: Vec<&str> = prefixed.map(|side| side.prefix).collect();
+            Err(ToolError::Invalid(format!(
+                "{path} names no vault this endpoint serves; prefix a path with one of {} or none",
+                served.join(", "),
+            )))
+        }
+    }
 }
 
 // A vault's own thread (`VaultService`), so tool calls share its one writer.
 impl VaultHost for VaultQueue {
-    fn run(&self, task: VaultTask) -> HostFuture<'_> {
+    fn run(&self, _: Side, task: VaultTask) -> HostFuture<'_> {
         Box::pin(async move {
             VaultQueue::run(self, task)
                 .await
@@ -47,7 +102,7 @@ impl SharedVault {
 }
 
 impl VaultHost for SharedVault {
-    fn run(&self, task: VaultTask) -> HostFuture<'_> {
+    fn run(&self, _: Side, task: VaultTask) -> HostFuture<'_> {
         let vault = Arc::clone(&self.vault);
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {

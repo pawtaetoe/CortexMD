@@ -1,10 +1,10 @@
 use serde_norway::{Mapping, Value};
 
-use crate::calendar::{DatedTask, EventDates, dated_tasks};
-use crate::envelope::{Envelope, frontmatter_str};
-use crate::links::{code_free_lines, note_links};
-use crate::path::VaultPath;
-use crate::policy::WritePolicy;
+use crate::index::links::{code_free_lines, note_links};
+use crate::notes::calendar::{DatedTask, EventDates, dated_tasks};
+use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::path::VaultPath;
+use crate::notes::policy::WritePolicy;
 
 const EMBED_OPEN: &str = "![[";
 const EMBED_CLOSE: &str = "]]";

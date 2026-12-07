@@ -6,7 +6,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Serialize;
 
-use crate::attachment::FileKind;
+use crate::attachments::attachment::FileKind;
 
 // Bytes read to tell the file's kind and find a JPEG's orientation, which sits near the start.
 const HEAD_BYTES: u64 = 64 * 1024;

@@ -10,8 +10,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::{Result, VaultError};
-use crate::journal::{Move, OsName};
-use crate::path::{MAX_PATH_CHARS, VaultPath, fold, is_portable_segment, portable_stem};
+use crate::notes::path::{MAX_PATH_CHARS, VaultPath, fold, is_portable_segment, portable_stem};
+use crate::store::journal::{Move, OsName};
 use crate::vault::MAX_SLUG_SUFFIX;
 
 const NOTE_EXTENSION: &str = "md";

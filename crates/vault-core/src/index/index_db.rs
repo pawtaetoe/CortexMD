@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
-use crate::calendar::{DatedTask, EventDates};
 use crate::error::Result;
-use crate::extract::NoteFacts;
-use crate::hash::RevHash;
-use crate::path::VaultPath;
-use crate::policy::WritePolicy;
+use crate::index::extract::NoteFacts;
+use crate::notes::calendar::{DatedTask, EventDates};
+use crate::notes::path::VaultPath;
+use crate::notes::policy::WritePolicy;
+use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
 const SCHEMA_VERSION: i64 = 5;

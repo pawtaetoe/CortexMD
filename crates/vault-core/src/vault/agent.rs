@@ -5,21 +5,21 @@ use super::{
     LocalTime, MAX_WRITE_ATTEMPTS, NoteDraft, Vault, is_kebab, note_markdown, slug_of,
     with_properties,
 };
-use crate::actor::Actor;
-use crate::briefing::{self, BriefingParts};
-use crate::calendar::{EventDates, days_between, shifted_date};
-use crate::envelope::{Envelope, frontmatter_str};
+use crate::agent::briefing::{self, BriefingParts};
+use crate::agent::session::{SESSION_LOG_HEADING, SessionLog};
 use crate::error::{Result, VaultError};
-use crate::extract::NoteFacts;
-use crate::hash::RevHash;
-use crate::index_db::NoteListing;
-use crate::links::link_line;
-use crate::path::VaultPath;
-use crate::policy::{AgentOp, WritePolicy, authorize};
-use crate::schema::check_frontmatter;
-use crate::section::{self, Heading, SectionMode, slice_lines};
-use crate::session::{SESSION_LOG_HEADING, SessionLog};
-use crate::writer::Change;
+use crate::index::extract::NoteFacts;
+use crate::index::index_db::NoteListing;
+use crate::index::links::link_line;
+use crate::notes::actor::Actor;
+use crate::notes::calendar::{EventDates, days_between, shifted_date};
+use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::path::VaultPath;
+use crate::notes::policy::{AgentOp, WritePolicy, authorize};
+use crate::notes::schema::check_frontmatter;
+use crate::notes::section::{self, Heading, SectionMode, slice_lines};
+use crate::store::hash::RevHash;
+use crate::store::writer::Change;
 
 // Where project notes and session handoffs live (docs/02 §3).
 const PROJECTS_DIR: &str = "projects";
@@ -374,10 +374,10 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::actor::ActorKind;
-    use crate::attachment_text::tests::pdf_with_pages;
+    use crate::attachments::attachment_text::tests::pdf_with_pages;
+    use crate::attachments::text_extractor::TextExtractor;
     use crate::error::ErrorCode;
-    use crate::text_extractor::TextExtractor;
+    use crate::notes::actor::ActorKind;
 
     const AT: LocalTime = LocalTime {
         date: "2026-12-07",

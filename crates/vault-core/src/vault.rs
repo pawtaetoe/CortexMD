@@ -6,29 +6,29 @@ use std::path::{Path, PathBuf};
 use serde_norway::{Mapping, Value};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::actor::{Actor, ActorKind};
-use crate::atomic_fs::check_folder_writable;
-use crate::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
-use crate::attachment_index::AttachmentIndexer;
-use crate::calendar::set_task_done;
-use crate::diff::{DiffLine, line_diff};
-use crate::envelope::{Envelope, edit_frontmatter};
+use crate::attachments::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, embed_line};
+use crate::attachments::text_extractor::TextExtractor;
 use crate::error::{Result, VaultError};
-use crate::folder::{CORTEX_DIR, INDEX_FILE};
-use crate::format::is_newer;
-use crate::hash::RevHash;
-use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
-use crate::indexer::{Indexer, note_files};
-use crate::journal::Move;
-use crate::links::{code_free_lines, link_snippet, rewrite_links};
-use crate::merge::{Merge, merge};
-use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
-use crate::policy::{AgentOp, WritePolicy, authorize};
-use crate::portable::{self, Pass, Renames, SlugRename};
-use crate::schema::check_frontmatter;
-use crate::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
-use crate::text_extractor::TextExtractor;
-use crate::writer::{
+use crate::index::attachment_index::AttachmentIndexer;
+use crate::index::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
+use crate::index::indexer::{Indexer, note_files};
+use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
+use crate::notes::actor::{Actor, ActorKind};
+use crate::notes::calendar::set_task_done;
+use crate::notes::diff::{DiffLine, line_diff};
+use crate::notes::envelope::{Envelope, edit_frontmatter};
+use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
+use crate::notes::format::is_newer;
+use crate::notes::merge::{Merge, merge};
+use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
+use crate::notes::policy::{AgentOp, WritePolicy, authorize};
+use crate::notes::portable::{self, Pass, Renames, SlugRename};
+use crate::notes::schema::check_frontmatter;
+use crate::store::atomic_fs::check_folder_writable;
+use crate::store::hash::RevHash;
+use crate::store::journal::Move;
+use crate::store::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
+use crate::store::writer::{
     Change, CommitListener, Locked, VaultWriter, is_free, normalize_text, read_file,
 };
 
@@ -2029,9 +2029,9 @@ fn note_markdown(draft: &NoteDraft, actor: &Actor) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachment_text::tests::pdf_with_pages;
-    use crate::diff::DiffKind;
-    use crate::portable::{Kept, KeptReason, Renamed};
+    use crate::attachments::attachment_text::tests::pdf_with_pages;
+    use crate::notes::diff::DiffKind;
+    use crate::notes::portable::{Kept, KeptReason, Renamed};
 
     fn open(root: &Path) -> Vault {
         Vault::open_with(root, TextExtractor::InProcess, &index_cache(root)).unwrap()

@@ -6,15 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
-use crate::attachment::MAX_ATTACHMENT_BYTES;
+use crate::attachments::attachment::MAX_ATTACHMENT_BYTES;
+use crate::attachments::text_extractor::TextExtractor;
 use crate::error::Result;
-use crate::extract::NoteFacts;
-use crate::hash::RevHash;
-use crate::index_db::{FileStamp, IndexDb};
-use crate::indexer::mtime_nanos;
-use crate::path::VaultPath;
-use crate::policy::WritePolicy;
-use crate::text_extractor::TextExtractor;
+use crate::index::extract::NoteFacts;
+use crate::index::index_db::{FileStamp, IndexDb};
+use crate::index::indexer::mtime_nanos;
+use crate::notes::path::VaultPath;
+use crate::notes::policy::WritePolicy;
+use crate::store::hash::RevHash;
 
 enum Job {
     Index(VaultPath),

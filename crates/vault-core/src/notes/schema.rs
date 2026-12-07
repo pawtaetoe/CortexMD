@@ -1,9 +1,9 @@
 use serde_norway::{Mapping, Value};
 
-use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
-use crate::path::VaultPath;
-use crate::policy::WritePolicy;
+use crate::notes::envelope::Envelope;
+use crate::notes::path::VaultPath;
+use crate::notes::policy::WritePolicy;
 
 // What a known frontmatter key holds (docs/01 §2).
 enum Shape {

@@ -3,11 +3,11 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::actor::{Actor, ActorKind};
 use crate::error::Result;
-use crate::hash::RevHash;
-use crate::path::VaultPath;
-use crate::portable::SlugRename;
+use crate::notes::actor::{Actor, ActorKind};
+use crate::notes::path::VaultPath;
+use crate::notes::portable::SlugRename;
+use crate::store::hash::RevHash;
 
 // Forward-only; index = target user_version - 1. Never edit a shipped entry.
 const MIGRATIONS: &[&str] = &[

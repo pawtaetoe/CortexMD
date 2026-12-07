@@ -1,5 +1,5 @@
-use crate::envelope::Envelope;
-use crate::links::code_free_lines;
+use crate::index::links::code_free_lines;
+use crate::notes::envelope::Envelope;
 
 // Deepest heading an outline lists (docs/02 §3, kb_outline).
 const OUTLINE_DEPTH: usize = 3;

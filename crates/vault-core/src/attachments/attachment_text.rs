@@ -6,7 +6,7 @@ use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
 use zip::ZipArchive;
 
-use crate::attachment::FileKind;
+use crate::attachments::attachment::FileKind;
 
 // Searchable text kept per attachment (docs/02 §2).
 pub const MAX_TEXT_CHARS: usize = 200_000;

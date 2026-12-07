@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::attachment_text::MAX_TEXT_CHARS;
+use crate::attachments::attachment_text::MAX_TEXT_CHARS;
 #[cfg(test)]
-use crate::attachment_text::attachment_text;
+use crate::attachments::attachment_text::attachment_text;
 
 // Helper binary name; hosts ship it beside their executable (a Tauri sidecar).
 const HELPER: &str = "cortex-extract";

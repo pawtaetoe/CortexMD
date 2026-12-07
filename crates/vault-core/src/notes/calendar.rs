@@ -1,7 +1,7 @@
 use serde_norway::{Mapping, Value};
 
-use crate::envelope::frontmatter_str;
-use crate::links::code_free_lines;
+use crate::index::links::code_free_lines;
+use crate::notes::envelope::frontmatter_str;
 
 // Obsidian Tasks' due-date marker, kept as plain text after a task (docs/01 §7).
 const TASK_DATE_MARK: &str = "📅";
@@ -410,7 +410,7 @@ mod tests {
     // The property bar sets each key as text through `set_properties`.
     #[test]
     fn dates_set_as_text_read_back_as_the_event() {
-        use crate::envelope::{Envelope, edit_frontmatter};
+        use crate::notes::envelope::{Envelope, edit_frontmatter};
         let set = |key: &'static str, value: &str| (key, Some(serde_norway::Value::from(value)));
         let edits = [
             set("date", "2026-12-14"),

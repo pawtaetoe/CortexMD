@@ -8,25 +8,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fd_lock::RwLock;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::actor::{Actor, ActorKind};
-use crate::atomic_fs::{
+use crate::error::{Result, VaultError};
+use crate::index::extract::NoteFacts;
+use crate::notes::actor::{Actor, ActorKind};
+use crate::notes::envelope::Envelope;
+use crate::notes::path::{VaultPath, fold};
+use crate::notes::policy::{AgentOp, authorize_change};
+use crate::notes::portable::SlugRename;
+use crate::notes::schema::check_frontmatter;
+use crate::store::atomic_fs::{
     check_folder_writable, check_free, clear_dir, rename_new, stage, write_atomic,
 };
-use crate::envelope::Envelope;
-use crate::error::{Result, VaultError};
-use crate::extract::NoteFacts;
-use crate::hash::RevHash;
-use crate::journal::{Move, Step, is_listed};
-use crate::path::{VaultPath, fold};
-use crate::policy::{AgentOp, authorize_change};
-use crate::portable::SlugRename;
-use crate::schema::check_frontmatter;
-use crate::state_db::{
+use crate::store::hash::RevHash;
+use crate::store::journal::{Move, Step, is_listed};
+use crate::store::state_db::{
     Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, OpRecord, StateDb,
 };
 
-use crate::folder::CORTEX_DIR;
-use crate::format::{is_newer, record_format};
+use crate::notes::folder::CORTEX_DIR;
+use crate::notes::format::{is_newer, record_format};
 const HISTORY_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 // Prefix of a rename's stop-over name when only Unicode normalization changes.
@@ -1139,7 +1139,7 @@ fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actor::ActorKind;
+    use crate::notes::actor::ActorKind;
 
     fn setup() -> (tempfile::TempDir, VaultWriter) {
         let dir = tempfile::tempdir().unwrap();
@@ -1817,7 +1817,7 @@ mod tests {
     fn crash_after_renaming_names_that_arent_utf8_is_replayed() {
         use std::os::unix::ffi::OsStrExt;
 
-        use crate::journal::OsName;
+        use crate::store::journal::OsName;
 
         let (dir, mut writer) = setup();
         let root = dir.path();
@@ -1856,7 +1856,7 @@ mod tests {
     fn a_refused_rename_moves_a_name_that_isnt_utf8_back_byte_for_byte() {
         use std::os::unix::ffi::OsStrExt;
 
-        use crate::journal::OsName;
+        use crate::store::journal::OsName;
 
         let (dir, mut writer) = setup();
         let root = dir.path();

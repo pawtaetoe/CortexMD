@@ -2,10 +2,10 @@ use std::fmt;
 
 use serde_norway::Mapping;
 
-use crate::actor::{Actor, ActorKind};
-use crate::envelope::{Envelope, frontmatter_str};
 use crate::error::{Result, VaultError};
-use crate::path::VaultPath;
+use crate::notes::actor::{Actor, ActorKind};
+use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::path::VaultPath;
 
 const APPEND_ONLY_HEADINGS: &[&str] = &["Session Log", "Decisions"];
 

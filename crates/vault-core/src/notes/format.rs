@@ -6,9 +6,9 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::atomic_fs::write_atomic;
 use crate::error::{Result, VaultError};
-use crate::folder::CORTEX_DIR;
+use crate::notes::folder::CORTEX_DIR;
+use crate::store::atomic_fs::write_atomic;
 
 // The newest vault format this build reads and writes.
 const VAULT_FORMAT: u32 = 1;

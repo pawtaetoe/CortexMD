@@ -6,15 +6,15 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::error::Result;
-use crate::extract::NoteFacts;
-use crate::hash::RevHash;
-use crate::index_db::{
+use crate::index::extract::NoteFacts;
+use crate::index::index_db::{
     CalendarEvent, CalendarTask, FileStamp, IndexDb, LinkingNote, NoteListing, SearchFilter,
     SearchHit,
 };
-use crate::path::{VaultPath, fold};
+use crate::notes::path::{VaultPath, fold};
+use crate::store::hash::RevHash;
 
-use crate::folder::{CORTEX_DIR, INDEX_FILE};
+use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 const ATTACHMENTS_DIR: &str = ".attachments";
 const ATTACHMENTS_PREFIX: &str = ".attachments/";
 

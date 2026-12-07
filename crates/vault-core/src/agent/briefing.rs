@@ -1,6 +1,6 @@
-use crate::extract::Observation;
-use crate::hash::RevHash;
-use crate::index_db::NoteListing;
+use crate::index::extract::Observation;
+use crate::index::index_db::NoteListing;
+use crate::store::hash::RevHash;
 
 // Rough characters per token for budgeting; no tokenizer is shipped.
 const CHARS_PER_TOKEN: usize = 4;

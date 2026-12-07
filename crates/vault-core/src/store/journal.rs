@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::atomic_fs::{publish, remove_durable, remove_empty_dirs, rename_new};
+use crate::store::atomic_fs::{publish, remove_durable, remove_empty_dirs, rename_new};
 
 // One redo step of a multi-file op; paths are relative to the vault root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,7 +181,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::atomic_fs::stage;
+    use crate::store::atomic_fs::stage;
 
     #[test]
     fn steps_can_be_applied_twice() {

@@ -712,7 +712,10 @@ mod tests {
     fn the_failed_vault_is_left_out_only_while_none_is_open() {
         let (a, b) = (PathBuf::from("/v/a"), PathBuf::from("/v/b"));
         let roots = || vec![a.clone(), b.clone()];
-        assert_eq!(shown_vaults(roots(), None, Some(&b)), [a.clone()]);
+        assert_eq!(
+            shown_vaults(roots(), None, Some(&b)),
+            std::slice::from_ref(&a)
+        );
         assert_eq!(shown_vaults(roots(), Some(&a), Some(&b)), roots());
         assert_eq!(shown_vaults(roots(), None, None), roots());
         assert_eq!(

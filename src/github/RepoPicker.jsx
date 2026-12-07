@@ -7,6 +7,14 @@ import { pickerProblemText } from './github.js'
 const SHOWN = 50
 const REPO_NAME = /^[\w.-]+\/[\w.-]+$/
 
+// What the picker says when it adds to a list.
+const ADDING = {
+  verb: 'Add',
+  typedHint: 'Not in your list; GitHub checks it on refresh',
+  noMatch: 'No repositories match. Type owner/name to add one.',
+  noneLeft: 'Every repository you can reach is added.',
+}
+
 // A search box over the repositories the token reaches, adding the one picked; a typed
 // `owner/name` not listed is offered too.
 // - `label`: names the box; `chosen`: names already in the list, never offered.
@@ -14,7 +22,8 @@ const REPO_NAME = /^[\w.-]+\/[\w.-]+$/
 //   the rest as github.js `githubAvailableRepos` gives them.
 // - `onLoad()`: asks for the repositories, the first time the box is focused.
 // - `onAdd(name)`: resolves true once added; `busy`: nothing is added meanwhile.
-export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd }) {
+// - `wording`: its words, as `ADDING`, for pickers that do something else with the pick.
+export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd, wording = ADDING }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const box = useRef(null)
@@ -41,7 +50,8 @@ export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd }) {
   const [active, setActive] = useState({ options, index: 0 })
   // New matches restart the highlight at the top.
   const index = active.options === options ? active.index : 0
-  const shown = open && (options.length > 0 || notice(choices, query, options) !== '')
+  const said = notice(choices, query, options, wording)
+  const shown = open && (options.length > 0 || said !== '')
 
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -145,7 +155,7 @@ export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd }) {
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-sm font-medium text-stone-800 dark:text-stone-100">
-                      {option.typed ? `Add ${option.name}` : option.name}
+                      {option.typed ? `${wording.verb} ${option.name}` : option.name}
                     </span>
                     {option.private && (
                       <span className="shrink-0 rounded-md bg-stone-100 px-1.5 text-xs text-stone-600 dark:bg-stone-800 dark:text-stone-300">
@@ -155,9 +165,7 @@ export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd }) {
                   </span>
                   {(option.description || option.typed) && (
                     <span className="truncate text-xs text-stone-500 dark:text-stone-400">
-                      {option.typed
-                        ? 'Not in your list; GitHub checks it on refresh'
-                        : option.description}
+                      {option.typed ? wording.typedHint : option.description}
                     </span>
                   )}
                 </li>
@@ -168,7 +176,7 @@ export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd }) {
             role="status"
             className="border-t border-stone-200 px-3.5 py-2 text-xs text-stone-500 empty:hidden dark:border-stone-700 dark:text-stone-400"
           >
-            {notice(choices, query, options)}
+            {said}
           </p>
         </div>
       )}
@@ -177,14 +185,10 @@ export function RepoPicker({ label, chosen, choices, busy, onLoad, onAdd }) {
 }
 
 // What the list says under its options: why none show, or that not every repository was read.
-function notice(choices, query, options) {
+function notice(choices, query, options, wording) {
   if (choices.status !== 'ready') return 'Loading your repositories…'
   const problem = pickerProblemText(choices.problem)
   if (problem) return problem
-  if (options.length === 0) {
-    return query.trim()
-      ? 'No repositories match. Type owner/name to add one.'
-      : 'Every repository you can reach is added.'
-  }
+  if (options.length === 0) return query.trim() ? wording.noMatch : wording.noneLeft
   return choices.more ? 'Showing the 500 you pushed to last. Type owner/name for others.' : ''
 }

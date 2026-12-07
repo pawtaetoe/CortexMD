@@ -67,6 +67,9 @@ pub enum VaultError {
     // A Windows read-only file, which no retry can replace or delete.
     #[error("“{0}” is read-only. Turn off Read-only in its Properties, then try again.")]
     ReadOnlyFile(String),
+    // A Notion export that can't be imported, worded for the user (docs/03 §6).
+    #[error("{0}")]
+    ImportRefused(String),
     #[error("storage error: {0}")]
     Io(io::Error),
     #[error("state database error: {0}")]
@@ -152,7 +155,7 @@ impl VaultError {
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::NotFound(_) => ErrorCode::NotFound,
-            Self::PathInvalid { .. } => ErrorCode::PathInvalid,
+            Self::PathInvalid { .. } | Self::ImportRefused(_) => ErrorCode::PathInvalid,
             Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
             Self::PolicyDenied { .. } => ErrorCode::PolicyDenied,
             Self::StaleRev { .. } => ErrorCode::StaleRev,

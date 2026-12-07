@@ -1,6 +1,7 @@
 mod agent;
 mod attachments;
 mod error;
+mod import;
 mod index;
 mod notes;
 mod store;
@@ -13,6 +14,7 @@ pub use attachments::attachment_text::attachment_text;
 pub use attachments::media_size::{MediaSize, media_size};
 pub use attachments::text_extractor::TextExtractor;
 pub use error::{ErrorCode, Result, VaultError};
+pub use import::{ImportTarget, NotionImported, import_notion};
 pub use index::extract::{Embed, NoteFacts, Observation};
 pub use index::index_db::{
     CalendarEvent, CalendarTask, FolderNote, NoteListing, SearchFilter, SearchHit,

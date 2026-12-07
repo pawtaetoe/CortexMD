@@ -37,6 +37,7 @@ mod across;
 mod agent;
 mod folder_view;
 mod gh_refs;
+mod notion_import;
 mod review;
 mod templates;
 
@@ -1192,8 +1193,8 @@ impl Vault {
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let embed = embed_line(attachment_name(&path), name);
         let edited = insert_block(&text, at, &embed);
-        let note_rev =
-            self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
+        let files = new_file(&path, is_new, bytes);
+        let note_rev = self.store_with_note(note, Some(expected), files, edited, actor)?;
         Ok(Imported {
             path,
             embed,
@@ -1220,8 +1221,8 @@ impl Vault {
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let cover = Value::String(attachment_name(&path).to_owned());
         let edited = with_properties(note, &text, &[("cover", Some(cover))])?;
-        let note_rev =
-            self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
+        let files = new_file(&path, is_new, bytes);
+        let note_rev = self.store_with_note(note, Some(expected), files, edited, actor)?;
         Ok((path, note_rev))
     }
 
@@ -1256,29 +1257,30 @@ impl Vault {
         Ok(text)
     }
 
-    // Writes the file, unless its slot already holds it, and the edited note in one commit;
-    // returns the note's new rev.
+    // Writes the new `files` (slots from `attachment_slot` not yet holding them) and the
+    // edited note in one commit; returns the note's new rev. `expected`: the note's rev, or
+    // None for a note being created.
     fn store_with_note(
         &mut self,
         note: &VaultPath,
-        expected: &RevHash,
-        (path, is_new, bytes): (&VaultPath, bool, &[u8]),
+        expected: Option<&RevHash>,
+        files: Vec<(VaultPath, &[u8])>,
         edited: String,
         actor: &Actor,
     ) -> Result<RevHash> {
-        let mut changes = Vec::new();
-        if is_new {
-            changes.push(Change::Write {
-                path: path.clone(),
+        let mut changes: Vec<Change> = files
+            .into_iter()
+            .map(|(path, bytes)| Change::Write {
+                path,
                 bytes: bytes.to_vec(),
                 expected: None,
                 op: None,
-            });
-        }
+            })
+            .collect();
         changes.push(Change::Write {
             path: note.clone(),
             bytes: edited.into_bytes(),
-            expected: Some(expected.clone()),
+            expected: expected.cloned(),
             op: Some(AgentOp::PatchReplace),
         });
         self.commit(changes, actor)?
@@ -1289,9 +1291,17 @@ impl Vault {
 
     // `.attachments/<id>.<ext>`, reused while it holds these bytes, else `<id>-N`.
     fn attachment_slot(&self, bytes: &[u8], name: Option<&str>) -> Result<(VaultPath, bool)> {
-        let hash = RevHash::of(bytes);
-        let id = &hash.as_str()[..ID_LEN];
-        let ext = FileKind::sniff(bytes).extension(name);
+        self.hashed_attachment_slot(&RevHash::of(bytes), bytes, name)
+    }
+
+    // As `attachment_slot`, for bytes already hashed as `hash`.
+    fn hashed_attachment_slot(
+        &self,
+        hash: &RevHash,
+        bytes: &[u8],
+        name: Option<&str>,
+    ) -> Result<(VaultPath, bool)> {
+        let (id, ext) = attachment_id(hash, bytes, name);
         for attempt in 1..=MAX_SLUG_SUFFIX {
             let stem = match attempt {
                 1 => id.to_owned(),
@@ -1299,7 +1309,7 @@ impl Vault {
             };
             let path = VaultPath::parse(&format!(".attachments/{stem}.{ext}"))?;
             match read_file(&self.root, &path) {
-                Ok((_, existing)) if existing == hash => return Ok((path, false)),
+                Ok((_, existing)) if existing == *hash => return Ok((path, false)),
                 Ok(_) => continue,
                 Err(VaultError::NotFound(_)) => return Ok((path, true)),
                 Err(error) => return Err(error),
@@ -1859,6 +1869,26 @@ fn attachment_name(path: &VaultPath) -> &str {
     path.segments().last().unwrap_or_default()
 }
 
+// The `<id>` and `<ext>` of the first slot `attachment_slot` tries for bytes hashed as `hash`.
+pub(crate) fn attachment_id<'h>(
+    hash: &'h RevHash,
+    bytes: &[u8],
+    name: Option<&str>,
+) -> (&'h str, String) {
+    (
+        &hash.as_str()[..ID_LEN],
+        FileKind::sniff(bytes).extension(name),
+    )
+}
+
+// The file `attachment_slot` gave, to write with its note unless the slot already holds it.
+fn new_file<'b>(path: &VaultPath, is_new: bool, bytes: &'b [u8]) -> Vec<(VaultPath, &'b [u8])> {
+    match is_new {
+        true => vec![(path.clone(), bytes)],
+        false => Vec::new(),
+    }
+}
+
 fn slug_of(path: &VaultPath) -> &str {
     path.as_str().strip_suffix(".md").unwrap_or(path.as_str())
 }
@@ -2010,7 +2040,7 @@ fn is_kebab(slug: &str) -> bool {
 }
 
 // Lowercase words joined by hyphens; keeps non-Latin letters so CJK titles stay readable.
-fn slugify(title: &str) -> String {
+pub(crate) fn slugify(title: &str) -> String {
     let mut slug = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
         if c.is_alphanumeric() {

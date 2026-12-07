@@ -5,7 +5,7 @@ import { pickCoverImage } from './coverImage.js'
 import { IconPicker } from './IconPicker.jsx'
 import { PropertyMenu } from './PropertyMenu.jsx'
 
-const STATUSES = [
+export const STATUSES = [
   { value: 'active', label: 'Active' },
   { value: 'review', label: 'Review' },
   { value: 'backlog', label: 'Backlog' },
@@ -22,7 +22,7 @@ const STATUS_TONES = {
 }
 
 // Write policies in plain words, with what each lets agents do (docs/01 §2).
-const AGENT_ACCESS = [
+export const AGENT_ACCESS = [
   {
     value: 'human_locked',
     label: 'Read only',
@@ -320,7 +320,7 @@ function dateMinimum(properties, key) {
 // A value the Calendar ignores is named beside it once the field is left (a year typed digit
 // by digit passes through early ones): one that isn't a real date or time (the picker then
 // shows empty, and a pick replaces it), or one before `min` (or at it, for an end time).
-function DateTimeField({ id, type, value, min, onChange, readOnly }) {
+export function DateTimeField({ id, type, value, min, onChange, readOnly }) {
   const [editing, setEditing] = useState(false)
   const fits = FITS[type](value)
   if (readOnly) {
@@ -395,7 +395,7 @@ function Row({ icon, label, id, htmlFor, children }) {
 }
 
 // Status as a tinted chip; the word is always there, so the tint never carries it alone.
-function StatusChip({ option }) {
+export function StatusChip({ option }) {
   const tone = STATUS_TONES[option.value] ?? STATUS_TONES.backlog
   return (
     <span
@@ -474,7 +474,7 @@ function TagList({ tags }) {
 }
 
 // Chips with remove buttons; Enter or a comma adds the typed tag.
-function TagEditor({ id, tags, onChange }) {
+export function TagEditor({ id, tags, onChange }) {
   const [draft, setDraft] = useState('')
   const input = useRef(null)
   const add = () => {

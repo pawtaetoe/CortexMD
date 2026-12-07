@@ -31,7 +31,17 @@ import {
   pathsAfterMoves,
   relocatePage,
 } from './pages/pageMoves.js'
-import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './panels/palette.js'
+import {
+  PALETTE_SHORTCUT,
+  isPaletteShortcut,
+  isTemplate,
+  paletteCommands,
+  templateCommands,
+} from './panels/palette.js'
+import { TemplateDialog } from './panels/TemplateDialog.jsx'
+import { FolderView } from './folders/FolderView.jsx'
+import { ViewSwitch } from './folders/ViewSwitch.jsx'
+import { hasSubPages, nextView, viewsWith } from './pages/pageViews.js'
 import {
   binPage,
   captureShared,
@@ -43,6 +53,7 @@ import {
   movePage,
   onAppResumed,
   onVaultChanged,
+  openToday,
   readNote,
   reopenVault,
   revealPage,
@@ -138,7 +149,7 @@ export function App({ vault, initial, onSwitched }) {
   // This vault's pinned and recent pages, fonts and folded headings, kept on the device.
   const root = vault?.root
   const stores = usePageStores(root)
-  const { pins, setPins, recents, setRecents, folds, setFolds, fonts } = stores
+  const { pins, setPins, recents, setRecents, folds, setFolds, fonts, views, setViews } = stores
   const { afterMoves, forget, keepListed } = stores
   // The listed paths; the latest for `openNote`, so a page left after another app deleted or
   // moved it never turns recent once the pruning below has run.
@@ -283,9 +294,29 @@ export function App({ vault, initial, onSwitched }) {
     [recents, notes.items, openedPath],
   )
   const readOnly = Boolean(vault?.readOnly)
+  // How the open page shows: its document, or its sub-pages' Table or Kanban (null: it has
+  // none, so no choice).
+  const pageView = hasSubPages(openedPath, titles) ? (views[openedPath] ?? 'document') : null
+  const folderShown = pageView === 'table' || pageView === 'kanban'
+  const templates = useMemo(
+    () =>
+      templateCommands(
+        notes.items.filter((item) => isTemplate(item.path)),
+        serverActive,
+      ),
+    [notes.items, serverActive],
+  )
   const commands = useMemo(
-    () => paletteCommands({ noteIsOpen, readOnly, mobile: isMobile }),
-    [noteIsOpen, readOnly],
+    () =>
+      paletteCommands({
+        // History and Move work from the document.
+        noteIsOpen: noteIsOpen && !folderShown,
+        readOnly,
+        mobile: isMobile,
+        nextView: pageView && nextView(pageView),
+        templates,
+      }),
+    [noteIsOpen, folderShown, readOnly, pageView, templates],
   )
 
   // The open note's saver, so a move can hold its saves.
@@ -495,6 +526,44 @@ export function App({ vault, initial, onSwitched }) {
     },
     [loadNotes, openNote],
   )
+  // Shows the open page as `view` (docs/03 §4 item 3), remembered on this device. Its
+  // document is saved before the Table or Kanban shows, and read again on the way back.
+  const chooseView = async (view) => {
+    const path = openPath.current
+    if (!path || view === pageView) return
+    let note = null
+    if (view === 'document') {
+      try {
+        note = await readNote(path)
+      } catch (error) {
+        setOpenError({ entry: null, message: errorMessage(error) })
+        return
+      }
+    } else {
+      const saver = saverRef.current?.saver
+      if (saver) {
+        await saveAll(saver)
+        if (saver.hasUnsaved) {
+          keepUnsavedOpen()
+          return
+        }
+      }
+    }
+    if (openPath.current !== path) return
+    showView(() => {
+      setViews((current) => viewsWith(current, path, view))
+      if (note)
+        setOpen((shown) => shown && { ...shown, note, focus: undefined, compare: undefined })
+    })
+  }
+  // Opens a page just made by Today or a template, the cursor in its text.
+  const openMade = async (entry) => {
+    const items = await loadNotes()
+    return openNote(items.find((item) => item.path === entry.path) ?? entry, 'body')
+  }
+  // A page from a template, being named: `{ path, title }` of the template.
+  const [templating, setTemplating] = useState(null)
+
   const openCapturedNow = useRef(openCaptured)
   useEffect(() => {
     openCapturedNow.current = openCaptured
@@ -795,6 +864,27 @@ export function App({ vault, initial, onSwitched }) {
       })
       return
     }
+    if (action.kind === 'view') {
+      returnTo?.focus?.()
+      await chooseView(action.view)
+      return
+    }
+    if (action.kind === 'template') {
+      setTemplating({ path: action.path, title: action.title })
+      return
+    }
+    if (action.kind === 'today') {
+      try {
+        const path = await openToday()
+        // Already open, it only needs bringing to the front.
+        if (path === openPath.current) showView(() => setPagesShown(false))
+        else if (!(await openMade({ path, title: 'Today' }))) returnTo?.focus?.()
+      } catch (error) {
+        setOpenError({ entry: null, message: `Couldn’t open Today. ${errorMessage(error)}` })
+        returnTo?.focus?.()
+      }
+      return
+    }
     const alreadyOpen = action.kind === 'open' && action.path === openPath.current
     const opened =
       !alreadyOpen &&
@@ -992,10 +1082,33 @@ export function App({ vault, initial, onSwitched }) {
                 onChanged={loadNotes}
                 onNews={setNews}
               />
+            ) : open && folderShown ? (
+              // The pane's height: the Table and board scroll inside, under the page bar.
+              <div key={open.path} className="view-enter note-view h-full">
+                <FolderView
+                  path={open.path}
+                  title={titles.get(open.path) ?? open.title}
+                  icon={icons.get(open.path)}
+                  view={pageView}
+                  onView={chooseView}
+                  titles={titles}
+                  version={notes.items}
+                  readOnly={readOnly}
+                  onOpen={openNote}
+                  onCreate={createAndOpen}
+                  onChanged={loadNotes}
+                  onNews={setNews}
+                  onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                  pageMenuOpen={Boolean(
+                    pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
+                  )}
+                />
+              </div>
             ) : open ? (
               // At least the pane's height, so the note's blank space below its text fills it.
               <div key={open.path} className="view-enter note-view flex min-h-full flex-col">
                 <NoteEditor
+                  viewSwitch={pageView && <ViewSwitch view={pageView} onChange={chooseView} />}
                   path={open.path}
                   title={open.title}
                   initialNote={open.note}
@@ -1069,6 +1182,18 @@ export function App({ vault, initial, onSwitched }) {
               )
             }}
             onClose={() => setCaptureOpen(false)}
+          />
+        )}
+        {templating && (
+          <TemplateDialog
+            template={templating}
+            onCreated={(entry) => {
+              setTemplating(null)
+              openMade(entry).catch((error) =>
+                setOpenError({ entry: null, message: errorMessage(error) }),
+              )
+            }}
+            onClose={() => setTemplating(null)}
           />
         )}
         {paletteOpen && (

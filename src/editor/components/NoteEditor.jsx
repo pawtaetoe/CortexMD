@@ -111,6 +111,7 @@ const UNSAVED_BEFORE_RESTORE = {
 //   each new request opens it again.
 // - `copyOf` (`{ original }`, optional): the note is a conflict copy of the note at `original`
 //   (null once gone), so a notice says so; `onCompareCopy()` compares the two from it.
+// - `viewSwitch` (optional): the Document / Table / Kanban strip, in the page bar.
 export function NoteEditor({
   path,
   title,
@@ -138,6 +139,7 @@ export function NoteEditor({
   compareRequest,
   copyOf,
   onCompareCopy,
+  viewSwitch = null,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -460,6 +462,7 @@ export function NoteEditor({
           left, its actions on the right. */}
       <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
         <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
+        {viewSwitch}
         <SaveStatus status={status} onRetry={() => saver?.flush()} />
         {/* A read-only vault keeps no history to show. */}
         {!readOnly && (

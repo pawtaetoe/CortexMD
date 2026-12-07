@@ -173,6 +173,20 @@ export const openAttachment = (src) => invoke('open_attachment', { src })
 // open, else Local; resolves to the page's path.
 export const capture = (text) => invoke('capture', { text })
 
+// The pages inside the page at `path`, from the index (docs/03 §4 item 3), templates left
+// out: `{ notes, more }`, `notes` by title as `{ path, title, icon, rev, properties }`
+// (`properties` the frontmatter), `more` when the folder holds more than a view lists.
+export const folderView = (path) => invoke('folder_view', { path })
+
+// A top-level page titled `title` from the template at `template` (either side), its
+// placeholders filled (docs/01 §1), on the Server side while it is open, else Local;
+// resolves to `{ path, title }`.
+export const newFromTemplate = (template, title) => invoke('new_from_template', { template, title })
+
+// Today's inbox page, made from `templates/daily.md` when there is one, on the side capture
+// uses; resolves to its path.
+export const openToday = () => invoke('open_today')
+
 // Mobile only: captures what other apps shared to CortexMD meanwhile; resolves to the inbox
 // pages they went to, `[]` when nothing waited.
 export const captureShared = () => invoke('capture_shared')

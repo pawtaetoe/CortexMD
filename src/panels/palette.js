@@ -1,11 +1,10 @@
 import { ancestorPages } from '../pages/noteTree.js'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { SIDE_LABELS, plainPath, sideOf } from '../vault/sides.js'
 import { searchDetail } from './search.js'
 
 // What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
 // notes from search, then commands.
-// Commands that need features not built yet (templates, capture, Today, history, agent
-// review) join this list with those features.
+// Commands that need features not built yet (agent review) join this list with them.
 
 export const IS_APPLE =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -58,15 +57,74 @@ export const OPEN_VAULT_COMMAND = {
   action: { kind: 'vault' },
 }
 
+// Opens today's inbox page, made from templates/daily.md when there is one (docs/03 §4 item 7).
+export const TODAY_COMMAND = {
+  id: 'today',
+  title: 'Open Today',
+  hint: 'Today’s inbox page, where captures go',
+  keywords: ['today', 'daily', 'journal', 'inbox', 'date'],
+  action: { kind: 'today' },
+}
+
+const VIEW_HINTS = {
+  table: 'Show the pages inside this one as a table',
+  kanban: 'Show the pages inside this one as a board by status',
+  document: 'Show this page as a document again',
+}
+
+// Steps the open page through Document, Table and Kanban; `next` is the view it goes to.
+export function viewCommand(next) {
+  return {
+    id: 'view',
+    title: 'Toggle Table/Kanban',
+    hint: VIEW_HINTS[next],
+    keywords: ['table', 'kanban', 'board', 'view', 'document', 'database', 'toggle'],
+    action: { kind: 'view', view: next },
+  }
+}
+
+// Whether `path` is a template: under the root `templates/` folder, in any case (docs/01 §1).
+export function isTemplate(path) {
+  return plainPath(path).toLowerCase().startsWith('templates/')
+}
+
+// "New from template" for each template (`{ path, title }`), by title; `labelSides` names
+// the side each is on.
+export function templateCommands(templates, labelSides = false) {
+  return [...templates]
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map((template) => ({
+      id: `template:${encodeURIComponent(template.path)}`,
+      title: `New from template: ${template.title}`,
+      hint: labelSides
+        ? `A new page from this ${SIDE_LABELS[sideOf(template.path)]} template`
+        : 'A new page from this template, its placeholders filled',
+      keywords: ['new', 'template', 'create', 'page'],
+      action: { kind: 'template', path: template.path, title: template.title },
+    }))
+}
+
 // The commands to offer: History and Move only with a page open, nothing that changes a
 // read-only vault or needs its history, and no folder to open on a phone, whose vault is
 // the app's own (`mobile`).
-export function paletteCommands({ noteIsOpen, readOnly, mobile = false }) {
+// - `nextView`: the view Toggle Table/Kanban goes to, given only for a page with sub-pages.
+// - `templates`: template commands, from `templateCommands`.
+export function paletteCommands({
+  noteIsOpen,
+  readOnly,
+  mobile = false,
+  nextView = null,
+  templates = [],
+}) {
   const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
-  if (readOnly) return openVault
+  const toggleView = nextView ? [viewCommand(nextView)] : []
+  if (readOnly) return [...toggleView, ...openVault]
   return [
     ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
+    ...toggleView,
     NEW_PAGE_COMMAND,
+    TODAY_COMMAND,
+    ...templates,
     ...openVault,
   ]
 }

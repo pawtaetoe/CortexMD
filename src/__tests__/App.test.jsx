@@ -9,10 +9,13 @@ import {
   capture,
   compareNotes,
   createNote,
+  folderView,
   keepTheirs,
   linkedFrom,
   listNotes,
   movePage,
+  newFromTemplate,
+  openToday,
   readNote,
   saveNote,
 } from '../vault/vault.js'
@@ -23,7 +26,10 @@ vi.mock('../vault/vault.js', async (importOriginal) => ({
   capture: vi.fn(),
   compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),
   createNote: vi.fn(),
+  folderView: vi.fn(async () => ({ notes: [], more: false })),
   keepTheirs: vi.fn(async () => {}),
+  newFromTemplate: vi.fn(),
+  openToday: vi.fn(),
   linkedFrom: vi.fn(async () => []),
   listNotes: vi.fn(),
   movePage: vi.fn(),
@@ -160,6 +166,139 @@ describe('App, New page', () => {
     const title = container.querySelector('input[aria-label="Title"]')
     expect(title.value).toBe('Untitled')
     expect(document.activeElement).toBe(title)
+  })
+})
+
+describe('App, Today and templates from the palette', () => {
+  const TEMPLATE = { path: 'templates/meeting.md', title: 'Meeting' }
+  const render = (items) =>
+    act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={{ items, last: null }} />),
+    )
+  // Opens the palette with Ctrl+K and runs the command titled `title`.
+  async function runCommand(title) {
+    act(() =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }),
+      ),
+    )
+    await settle()
+    const option = [...document.querySelectorAll('[role="option"]')].find((element) =>
+      element.textContent.startsWith(title),
+    )
+    await act(async () => option.click())
+    await settle()
+  }
+
+  it('opens Today’s page, the cursor in its text', async () => {
+    const today = { path: 'inbox/2026-12-08.md', title: '2026-12-08' }
+    openToday.mockResolvedValue(today.path)
+    await render(BEFORE)
+    listNotes.mockResolvedValue([...BEFORE, today])
+    await runCommand('Open Today')
+    expect(openToday).toHaveBeenCalledOnce()
+    expect(readNote).toHaveBeenLastCalledWith(today.path)
+    expect(container.querySelector('.note-content')).not.toBeNull()
+  })
+
+  it('says Today couldn’t open, and why', async () => {
+    openToday.mockRejectedValue(new Error('The server is unreachable.'))
+    await render(BEFORE)
+    await runCommand('Open Today')
+    expect(container.querySelector('[role="alert"]').textContent).toContain(
+      'Couldn’t open Today. The server is unreachable.',
+    )
+  })
+
+  it('names a page from a template, then opens it', async () => {
+    const made = { path: 'sync.md', title: 'Sync' }
+    newFromTemplate.mockResolvedValue(made)
+    await render([...BEFORE, TEMPLATE])
+    listNotes.mockResolvedValue([...BEFORE, TEMPLATE, made])
+    await runCommand('New from template: Meeting')
+    const field = document.querySelector('input[aria-label="Page title"]')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Sync')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    expect(newFromTemplate).toHaveBeenCalledWith('templates/meeting.md', 'Sync')
+    expect(document.querySelector('input[aria-label="Page title"]')).toBeNull()
+    expect(readNote).toHaveBeenLastCalledWith('sync.md')
+  })
+})
+
+describe('App, a page’s Table and Kanban', () => {
+  const ITEMS = [
+    { path: 'board.md', title: 'Board' },
+    { path: 'board/ship.md', title: 'Ship' },
+  ]
+  const render = () =>
+    act(async () =>
+      root.render(
+        <App
+          vault={{ root: VAULT, name: 'Notes' }}
+          initial={{
+            items: ITEMS,
+            last: { entry: ITEMS[0], note: { body: 'Text\n', properties: {}, rev: 'r1' } },
+          }}
+        />,
+      ),
+    )
+  const choice = (label) =>
+    [...container.querySelectorAll('[role="radio"]')].find((each) => each.textContent === label)
+
+  beforeEach(() => {
+    listNotes.mockResolvedValue(ITEMS)
+    folderView.mockResolvedValue({
+      notes: [{ ...ITEMS[1], icon: null, rev: 'r1', properties: { status: 'active' } }],
+      more: false,
+    })
+  })
+
+  it('switches a page with sub-pages to its Table, remembered on this device', async () => {
+    await render()
+    expect(choice('Document').getAttribute('aria-checked')).toBe('true')
+    await act(async () => choice('Table').click())
+    await settle()
+    expect(folderView).toHaveBeenCalledWith('board.md')
+    expect(container.querySelector('table')).not.toBeNull()
+    expect(container.querySelector('.note-content')).toBeNull()
+    expect(stored('views')).toEqual({ 'board.md': 'table' })
+
+    await act(async () => choice('Kanban').click())
+    await settle()
+    expect(container.querySelector('section h2').textContent).toContain('Active')
+    expect(stored('views')).toEqual({ 'board.md': 'kanban' })
+  })
+
+  it('reads the document again on the way back, and forgets the choice', async () => {
+    localStorage.setItem(`cortexmd.views:${VAULT}`, JSON.stringify({ 'board.md': 'table' }))
+    await render()
+    expect(container.querySelector('table')).not.toBeNull()
+    readNote.mockClear()
+    await act(async () => choice('Document').click())
+    await settle()
+    expect(readNote).toHaveBeenCalledWith('board.md')
+    expect(container.querySelector('.note-content')).not.toBeNull()
+    expect(stored('views')).toEqual({})
+  })
+
+  it('offers no views on a page without sub-pages', async () => {
+    listNotes.mockResolvedValue(BEFORE)
+    await act(async () =>
+      root.render(
+        <App
+          vault={{ root: VAULT, name: 'Notes' }}
+          initial={{
+            items: BEFORE,
+            last: { entry: BEFORE[0], note: { body: 'Text\n', properties: {}, rev: 'r1' } },
+          }}
+        />,
+      ),
+    )
+    expect(choice('Table')).toBeUndefined()
   })
 })
 

@@ -83,7 +83,7 @@ impl TestServer {
             .await
             .unwrap(),
         );
-        let state = AppState::new(
+        let mut state = AppState::new(
             Arc::clone(&directory),
             Arc::clone(&vaults),
             events.clone(),
@@ -91,6 +91,8 @@ impl TestServer {
             TrustedProxy::None,
             CancellationToken::new(),
         );
+        // Revoked devices' event streams end within a test's patience.
+        state.device_recheck = Duration::from_millis(100);
         let socket: SocketAddr = "198.51.100.7:40000".parse().unwrap();
         let app = router(state).layer(MockConnectInfo(socket));
         Self {

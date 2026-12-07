@@ -56,6 +56,15 @@ pub fn exists(conn: &Connection, device_id: &str) -> DbResult<bool> {
     )
 }
 
+// Whether the device exists and isn't revoked.
+pub fn is_live(conn: &Connection, device_id: &str) -> DbResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = ?1 AND revoked = 0)",
+        [device_id],
+        |row| row.get(0),
+    )
+}
+
 pub fn credential(conn: &Connection, selector: &str) -> DbResult<Option<DeviceCredential>> {
     conn.query_row(
         "SELECT device_id, user_id, token_hash, revoked FROM devices WHERE selector = ?1",

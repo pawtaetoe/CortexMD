@@ -242,6 +242,11 @@ impl Directory {
         }
     }
 
+    // Whether `device_id` is still paired; open event streams poll it.
+    pub fn device_is_live(&self, device_id: &str) -> DirectoryResult<bool> {
+        Ok(devices::is_live(self.db().conn(), device_id)?)
+    }
+
     // The live device holding `token`, or `None` for any token that isn't one.
     pub fn authenticate_device(&self, token: &str) -> DirectoryResult<Option<DeviceSession>> {
         let Some(presented) = PresentedToken::parse(TokenKind::Device, token) else {

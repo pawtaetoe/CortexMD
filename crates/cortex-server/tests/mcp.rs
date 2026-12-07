@@ -123,6 +123,30 @@ async fn an_agent_token_calls_the_tools_on_its_users_vault() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_token_is_refused_on_its_open_session() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let agent = server
+        .directory
+        .create_agent_token(ADMIN, "claude")
+        .unwrap();
+    let mut client = Client::connect(&server, agent.token).await;
+    let note = json!({ "path": "plan", "title": "Plan", "body": "First step." });
+    let (failed, created) = client.call("kb_create_note", note).await;
+    assert!(!failed, "{created}");
+
+    // Every request is checked, so the session's next call is refused.
+    server.directory.revoke_agent_token(&agent.id).unwrap();
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "tools/call",
+        "params": { "name": "kb_read", "arguments": { "path": "plan" } },
+    });
+    let (status, _) = client.post(call, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_browser_request_to_mcp_is_refused() {
     let server = TestServer::start(&[], idle_worker()).await;
     let agent = server

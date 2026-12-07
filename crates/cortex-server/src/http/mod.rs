@@ -34,6 +34,8 @@ pub use mcp::{AgentContext, McpServices};
 // Pairing attempts per client IP per window (docs/05 §2, Rate Limits).
 const PAIR_ATTEMPTS: u32 = 10;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
+// How often an open event stream checks its device is still paired.
+const DEVICE_RECHECK: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -44,6 +46,8 @@ pub struct AppState {
     pub proxy: TrustedProxy,
     pub pair_limit: Arc<RateLimiter>,
     pub mcp: Arc<McpServices>,
+    // An open event stream ends within this long of its device's revocation.
+    pub device_recheck: Duration,
 }
 
 impl AppState {
@@ -64,6 +68,7 @@ impl AppState {
             proxy,
             pair_limit: Arc::new(RateLimiter::new(PAIR_ATTEMPTS, PAIR_WINDOW)),
             mcp: Arc::new(McpServices::new(stop)),
+            device_recheck: DEVICE_RECHECK,
         }
     }
 }

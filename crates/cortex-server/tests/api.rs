@@ -431,6 +431,34 @@ async fn events_stream_a_change_when_a_note_is_written() {
 }
 
 #[tokio::test]
+async fn revoking_a_device_ends_its_open_event_stream() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let phone = server.paired_token(ADMIN, "Phone").await;
+    let tablet = server.paired_token(ADMIN, "Tablet").await;
+    let mut phones = server.get("/api/v1/events", Some(&phone)).await.into_body();
+    let mut tablets = server
+        .get("/api/v1/events", Some(&tablet))
+        .await
+        .into_body();
+
+    server.directory.revoke_device("alice-phone").unwrap();
+    // Only keep-alive comments may come before the end.
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), phones.frame())
+            .await
+            .expect("the stream ends in time");
+        let Some(frame) = frame else { break };
+        if let Ok(data) = frame.unwrap().into_data() {
+            assert!(data.starts_with(b":"), "{data:?}");
+        }
+    }
+
+    server.write("plan.md", b"Plan\n", ActorKind::Human).await;
+    let frame = next_frame(&mut tablets).await;
+    assert!(frame.starts_with("event: change\n"), "{frame}");
+}
+
+#[tokio::test]
 async fn events_start_with_a_standing_backup_warning() {
     let server = TestServer::start(&[], idle_worker()).await;
     let token = server.paired_token(ADMIN, "Laptop").await;

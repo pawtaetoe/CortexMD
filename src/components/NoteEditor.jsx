@@ -7,6 +7,7 @@ import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
 import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
 import { FOLDS_CHANGED, HeadingFolds } from '../editor/extensions/headingFolds.js'
+import { LinkFlash, showLink } from '../editor/extensions/linkJump.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -80,8 +81,9 @@ const UNSAVED_BEFORE_RESTORE = {
 
 // Edits one note's properties and body; the review block is kept as loaded.
 // - `onTitleSaved()`: after a save that changed the title or icon, or a restore.
-// - `focus` ('title' | 'rename' | 'body', optional): puts the cursor there when the note
-//   opens; 'rename' selects the title.
+// - `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`, optional): puts the cursor
+//   there when the note opens; 'rename' selects the title. `{ link, snippet }` lands on the
+//   first link to note `link`, briefly glowing, and does so again for each new one.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page, or blocks moved out to a
 //   page.
@@ -146,6 +148,7 @@ export function NoteEditor({
       BlockKeys,
       HeadingFolds.configure({ folded: folds }),
       MathEditing,
+      LinkFlash,
       PagePicker.configure({
         currentPath: path,
         findNotes: (query) => (query.trim() ? searchNotes(query) : listNotes()),
@@ -184,6 +187,11 @@ export function NoteEditor({
       scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },
     },
   })
+
+  // A jump from Linked from lands on the link, the note open or not.
+  useEffect(() => {
+    if (editor && focus?.link) showLink(editor, focus)
+  }, [editor, focus])
 
   // Passed on after a pause, as typing in a folded heading changes its key at each keystroke;
   // leaving the note passes on what is pending.

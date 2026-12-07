@@ -122,25 +122,34 @@ export function App({ vault, initial, onSwitched }) {
   }, [listed])
 
   const openPath = useRef(initial?.last?.entry.path ?? null)
-  // `focus` ('title' | 'rename' | 'body') puts the cursor in the note once it shows, 'rename'
-  // selecting the title; `withHistory`
-  // opens its history panel too.
+  // `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`) puts the cursor in the note
+  // once it shows, 'rename' selecting the title and `{ link }` landing on a link (see
+  // NoteEditor); `withHistory` opens its history panel too.
   // Resolves to whether the note is open.
   const openNote = useCallback(
     async (entry, focus, withHistory = false) => {
-      // Reopening the open note would start a second saver over a stale base.
-      if (entry.path === openPath.current) return true
+      // Reopening the open note would start a second saver over a stale base; a jump to a
+      // link in it only moves there.
+      if (entry.path === openPath.current) {
+        if (focus?.link) setOpen((shown) => shown && { ...shown, focus })
+        return true
+      }
       try {
         const note = await readNote(entry.path)
         const left = openPath.current
         openPath.current = entry.path
         setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
-        showView(() => {
-          setOpenError(null)
-          setCalendarOpen(false)
-          setOpen({ path: entry.path, title: entry.title, note, focus })
-          setHistoryOpen(withHistory)
-        }, noteSource(entry.path))
+        // A jump to a link scrolls the title away before the new view is captured, so it
+        // crossfades with no morph.
+        showView(
+          () => {
+            setOpenError(null)
+            setCalendarOpen(false)
+            setOpen({ path: entry.path, title: entry.title, note, focus })
+            setHistoryOpen(withHistory)
+          },
+          focus?.link ? null : noteSource(entry.path),
+        )
         return true
       } catch (error) {
         setOpenError({ entry, message: errorMessage(error) })

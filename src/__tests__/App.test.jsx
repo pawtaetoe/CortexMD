@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
-import { listNotes, movePage, saveNote } from '../vault.js'
+import { linkedFrom, listNotes, movePage, readNote, saveNote } from '../vault.js'
 
 vi.mock('../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -119,6 +119,55 @@ describe('App, page stores across moves and the Bin', () => {
     expect(container.querySelector('.note-content')).toBeNull()
     await act(() => vi.advanceTimersByTimeAsync(1000))
     expect(stored('folds')).toEqual({})
+  })
+})
+
+describe('App, a Linked from entry', () => {
+  afterEach(() => linkedFrom.mockResolvedValue([]))
+
+  it('opens the linking page with the cursor at its link', async () => {
+    const note = (body) => ({ body, properties: {}, rev: 'r1' })
+    readNote.mockResolvedValueOnce(note('Intro\n\nSee [[A]]\n'))
+    linkedFrom.mockResolvedValue([{ path: 'x.md', title: 'X', snippet: 'See [[A]]' }])
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note: note('A\n') } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+    const entry = container.querySelector('section[aria-label="Linked from"] li button')
+    await act(async () => entry.click())
+    await settle()
+    const { editor } = container.querySelector('.note-content')
+    expect(editor.getText()).toContain('Intro')
+    // "Intro" fills 0–7; "See " runs 8–12.
+    expect(editor.state.selection.from).toBe(12)
+    expect(container.querySelectorAll('.link-flash')).toHaveLength(1)
+  })
+
+  it('opens it with a crossfade, never morphing its sidebar row into the title', async () => {
+    const note = (body) => ({ body, properties: {}, rev: 'r1' })
+    readNote.mockResolvedValueOnce(note('See [[A]]\n'))
+    linkedFrom.mockResolvedValue([{ path: 'x.md', title: 'X', snippet: 'See [[A]]' }])
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note: note('A\n') } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+    expect(container.querySelector('[data-note-link="x.md"]')).not.toBeNull()
+    const morphed = []
+    document.startViewTransition = (update) => {
+      update()
+      morphed.push(document.documentElement.classList.contains('morph-to-title'))
+      return { finished: Promise.resolve() }
+    }
+    window.matchMedia = () => ({ matches: false })
+    try {
+      const entry = container.querySelector('section[aria-label="Linked from"] li button')
+      await act(async () => entry.click())
+      await settle()
+    } finally {
+      delete document.startViewTransition
+      delete window.matchMedia
+    }
+    expect(morphed).toEqual([false])
   })
 })
 

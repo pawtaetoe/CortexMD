@@ -26,7 +26,8 @@ export function linkedFromAfterMoves(moves) {
 // - `path`: the open note.
 // - `titles`: every note's path to its title; each new one loads the links again, the old
 //   ones staying until the new ones come.
-// - `onOpen(entry, focus)`: opens a linking page, the cursor in its text.
+// - `onOpen(entry, focus)`: opens a linking page, the cursor at its link to this one
+//   (`focus` is `{ link, snippet }`).
 // - `onLeave()`: focuses the note's text, when the whole list goes from under the keyboard.
 export function LinkedFrom({ root, path, titles, onOpen, onLeave }) {
   // The links last loaded, with the note they are for.
@@ -107,7 +108,12 @@ export function LinkedFrom({ root, path, titles, onOpen, onLeave }) {
             <li key={link.path}>
               <button
                 type="button"
-                onClick={() => onOpen({ path: link.path, title: link.title }, 'body')}
+                onClick={() =>
+                  onOpen(
+                    { path: link.path, title: link.title },
+                    { link: path, snippet: link.snippet },
+                  )
+                }
                 className="-mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-1.5 text-left transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
               >
                 <span className="block truncate text-sm font-medium text-stone-800 dark:text-stone-100">

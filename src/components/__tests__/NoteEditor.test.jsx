@@ -130,6 +130,29 @@ describe('NoteEditor, a press below the text with Linked from entries', () => {
   })
 })
 
+describe('NoteEditor, opened from Linked from', () => {
+  const BODY = 'Intro\n\nSee [[plan]] here\n\nMore\n\nAgain [[Plan]]\n'
+  const selection = () => body().editor.state.selection.from
+  const glowing = () => [...body().querySelectorAll('.link-flash')].map((el) => el.textContent)
+
+  it('puts the cursor at the link, its block glowing', async () => {
+    await mount({ path: 'zeta.md', body: BODY, focus: { link: 'plan.md', snippet: 'See' } })
+    // "Intro" fills 0–7; "See " runs 8–12.
+    expect(selection()).toBe(12)
+    expect(body().contains(document.activeElement)).toBe(true)
+    expect(glowing()).toHaveLength(1)
+  })
+
+  it('moves to the link again when asked while open', async () => {
+    const focus = { link: 'plan.md', snippet: 'See [[plan]] here' }
+    await mount({ path: 'zeta.md', body: BODY, focus })
+    // The cursor wandered off to the end.
+    act(() => body().editor.commands.focus('end'))
+    await mount({ path: 'zeta.md', body: BODY, focus: { ...focus } })
+    expect(selection()).toBe(12)
+  })
+})
+
 describe('NoteEditor, a conflict copy', () => {
   const COPY = 'plan.conflict-me.md'
   const parts = (body, rev) => ({ frontmatter: '', body, review: '', properties: {}, rev })

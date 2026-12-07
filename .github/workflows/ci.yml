@@ -164,7 +164,10 @@ jobs:
 
   release-desktop:
     name: Release (${{ matrix.name }})
-    if: ${{ !inputs.android_release }}
+    # Explicit, as a job is skipped whenever any job before it was, however far back.
+    if: >-
+      !failure() && !cancelled() && needs.release-draft.result == 'success' &&
+      !inputs.android_release
     needs: release-draft
     runs-on: ${{ matrix.os }}
     permissions:
@@ -205,6 +208,7 @@ jobs:
   # the Play upload key from secrets (docs/05 §1). Skipped, with a warning, until they're set.
   release-android:
     name: Release (Android)
+    if: ${{ !failure() && !cancelled() && needs.release-draft.result == 'success' }}
     needs: release-draft
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -217,7 +221,10 @@ jobs:
     steps:
       - id: key
         run: |
-          if [ -z "$UPLOAD_KEY" ]; then
+          if [ -z "$UPLOAD_KEY" ] && [ "${{ inputs.android_release }}" = "true" ]; then
+            echo "::error::An Android-only release needs the upload key in secrets (docs/05 §1)."
+            exit 1
+          elif [ -z "$UPLOAD_KEY" ]; then
             echo "::warning::No Android upload key in secrets, so this release has no Android builds (docs/05 §1)."
             echo "set=false" >> "$GITHUB_OUTPUT"
           else
@@ -279,8 +286,11 @@ jobs:
 
   release-publish:
     name: Release (publish)
-    # Desktop builds skipped in an Android-only run don't hold it.
-    if: ${{ !failure() && !cancelled() && needs.release-draft.result == 'success' }}
+    # Desktop builds skipped in an Android-only run don't hold it; a release with no build
+    # in it is never published.
+    if: >-
+      !failure() && !cancelled() && needs.release-draft.result == 'success' &&
+      (needs.release-desktop.result == 'success' || needs.release-android.result == 'success')
     needs: [release-draft, release-desktop, release-android]
     runs-on: ubuntu-latest
     permissions:

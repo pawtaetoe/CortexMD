@@ -7,9 +7,9 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
-    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
-    YamlMapping, YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date,
-    media_size,
+    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, ReviewEntry, Vault, VaultError,
+    VaultGone, VaultPath, YamlMapping, YamlValue, check_frontmatter, edit_frontmatter,
+    is_conflict_copy, is_date, media_size, review_entries,
 };
 
 use crate::server_commands::{after_move_across, server_answers};
@@ -116,6 +116,7 @@ pub struct ConflictCopy {
 // A note split for the editor; joining the three parts gives the file back (docs/03 §3).
 // - `properties`: the parsed frontmatter, or `null` when it is not a YAML mapping.
 // - `rev`: the file's hash, for writes that must start from this exact version.
+// - `reviews`: the review block's open comments, for the review cards (docs/03 §4 item 1).
 #[derive(Debug, Deserialize, Serialize)]
 pub struct NoteParts {
     frontmatter: String,
@@ -125,6 +126,42 @@ pub struct NoteParts {
     properties: Option<JsonValue>,
     #[serde(default, skip_deserializing)]
     rev: String,
+    #[serde(default, skip_deserializing)]
+    reviews: Vec<ReviewCard>,
+}
+
+// One open review comment; `mode` is `comment_only` or `suggest`, and `suggestion` the diff's
+// `{ old, new }` text, null for a comment.
+#[derive(Debug, Serialize)]
+pub struct ReviewCard {
+    id: String,
+    title: String,
+    mode: &'static str,
+    comment: String,
+    suggestion: Option<SuggestionView>,
+    replies: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SuggestionView {
+    old: String,
+    new: String,
+}
+
+impl From<ReviewEntry> for ReviewCard {
+    fn from(entry: ReviewEntry) -> Self {
+        Self {
+            id: entry.id,
+            title: entry.title,
+            mode: entry.mode.as_str(),
+            comment: entry.comment,
+            suggestion: entry.suggestion.map(|suggestion| SuggestionView {
+                old: suggestion.old,
+                new: suggestion.new,
+            }),
+            replies: entry.replies,
+        }
+    }
 }
 
 impl NoteParts {
@@ -141,10 +178,15 @@ impl NoteParts {
         })?;
         let envelope = Envelope::split(&text);
         let frontmatter = envelope.frontmatter.unwrap_or_default();
+        let review = envelope.review.unwrap_or_default();
         Ok(Self {
             frontmatter: frontmatter.to_owned(),
             body: envelope.body.to_owned(),
-            review: envelope.review.unwrap_or_default().to_owned(),
+            review: review.to_owned(),
+            reviews: review_entries(review)
+                .into_iter()
+                .map(ReviewCard::from)
+                .collect(),
             properties: if envelope.has_unreadable_frontmatter() {
                 None
             } else {
@@ -816,6 +858,76 @@ pub async fn keep_theirs(
     Ok(())
 }
 
+// Accept Change on review comment `id` of the page at `path`, still at `rev`: its passage
+// becomes the suggested text. Resolves to the note as written; STALE_REV if it changed since.
+#[tauri::command]
+pub async fn accept_review(
+    state: State<'_, AppState>,
+    path: String,
+    rev: String,
+    id: String,
+) -> CommandResult<NoteParts> {
+    answer_review(&state, &path, &rev, move |vault, path, expected| {
+        vault.accept_review(path, expected, &id, &human())
+    })
+    .await
+}
+
+// Dismiss on review comment `id`: its passage stays as plain text. As `accept_review`.
+#[tauri::command]
+pub async fn dismiss_review(
+    state: State<'_, AppState>,
+    path: String,
+    rev: String,
+    id: String,
+) -> CommandResult<NoteParts> {
+    answer_review(&state, &path, &rev, move |vault, path, expected| {
+        vault.dismiss_review(path, expected, &id, &human())
+    })
+    .await
+}
+
+// Adds the user's `reply` under review comment `id`, for the agent's next pass. As
+// `accept_review`.
+#[tauri::command]
+pub async fn reply_review(
+    state: State<'_, AppState>,
+    path: String,
+    rev: String,
+    id: String,
+    reply: String,
+) -> CommandResult<NoteParts> {
+    answer_review(&state, &path, &rev, move |vault, path, expected| {
+        vault.reply_review(path, expected, &id, &reply, &human())
+    })
+    .await
+}
+
+// Runs `answer` on the page at `path` read at `rev`, on its side, and reads the note back.
+async fn answer_review(
+    state: &AppState,
+    path: &str,
+    rev: &str,
+    answer: impl FnOnce(&mut Vault, &VaultPath, &RevHash) -> vault_core::Result<RevHash>
+    + Send
+    + 'static,
+) -> CommandResult<NoteParts> {
+    let (side, path) = side_note(path)?;
+    let expected = version_hash(rev)?;
+    let bytes = {
+        let path = path.clone();
+        state
+            .sides
+            .get(side)
+            .run(move |vault| -> vault_core::Result<Vec<u8>> {
+                answer(vault, &path, &expected)?;
+                Ok(vault.read(&path)?.0)
+            })
+            .await??
+    };
+    NoteParts::from_bytes(&path, bytes)
+}
+
 // Writes `version` back over the note the editor loaded as `base`, as a new version, so the
 // current text stays in history; a deleted note comes back. `STALE_REV` if the file changed
 // since `base`; `NOT_TEXT`, writing nothing, for a version the editor could not open.
@@ -1398,6 +1510,25 @@ mod tests {
     fn parts(text: &str) -> NoteParts {
         let path = VaultPath::parse("projects/a.md").unwrap();
         NoteParts::from_bytes(&path, text.as_bytes().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn a_note_carries_its_open_review_comments_for_the_cards() {
+        let note = parts(
+            "Body <mark data-c=\"c1\">x</mark>\n\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “x” (`mode: suggest` · `status: open`)\n> **Agent:** Shorter.\n```diff\n- x\n+ y\n```\n> **User:** Sure.\n<!-- cortex-review:end -->\n",
+        );
+        assert_eq!(
+            json!(note)["reviews"],
+            json!([{
+                "id": "c1",
+                "title": "“x”",
+                "mode": "suggest",
+                "comment": "Shorter.",
+                "suggestion": { "old": "x", "new": "y" },
+                "replies": ["Sure."],
+            }]),
+        );
+        assert_eq!(json!(parts("Plain.\n"))["reviews"], json!([]));
     }
 
     #[test]

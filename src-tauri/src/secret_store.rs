@@ -39,6 +39,10 @@ impl Keyring {
     pub const GITHUB: Keyring = Keyring {
         user: "github-work-token",
     };
+    // The GitHub admin token, apart from the work token (docs/04 §2).
+    pub const GITHUB_ADMIN: Keyring = Keyring {
+        user: "github-admin-token",
+    };
 
     fn entry(&self) -> keyring::Result<keyring::Entry> {
         keyring::Entry::new(KEYRING_SERVICE, self.user)
@@ -94,6 +98,14 @@ impl SecretFile {
             name: "github-work-token",
         }
     }
+
+    // The GitHub admin token, as `Keyring::GITHUB_ADMIN` keeps it on desktop.
+    pub fn github_admin(data_dir: PathBuf) -> Self {
+        Self {
+            dir: data_dir,
+            name: "github-admin-token",
+        }
+    }
 }
 
 #[cfg(any(mobile, test))]
@@ -144,6 +156,18 @@ mod tests {
         store.clear().unwrap();
         assert_eq!(store.load().unwrap(), None);
         store.clear().unwrap();
+    }
+
+    #[test]
+    fn the_admin_token_is_kept_apart_from_the_work_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = SecretFile::github(dir.path().to_path_buf());
+        let admin = SecretFile::github_admin(dir.path().to_path_buf());
+        work.save("ghp_work").unwrap();
+        admin.save("ghp_admin").unwrap();
+        admin.clear().unwrap();
+        assert_eq!(admin.load().unwrap(), None);
+        assert_eq!(work.load().unwrap().as_deref(), Some("ghp_work"));
     }
 
     #[test]

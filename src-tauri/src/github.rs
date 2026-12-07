@@ -17,6 +17,7 @@ use github_sync::{
     ReplayReport, RepoName, available_repos,
 };
 use serde::Serialize;
+use subtle::ConstantTimeEq;
 use tokio::runtime::Handle;
 use vault_core::{Vault, VaultQueue};
 
@@ -33,6 +34,8 @@ const FOREGROUND_GAP: Duration = Duration::from_secs(60);
 // GitHub's classic tokens are 40 to 93 characters; this leaves room and refuses pastes of
 // whole documents.
 const MAX_TOKEN_CHARS: usize = 255;
+pub(crate) const NOT_A_TOKEN: &str =
+    "That doesn’t look like a GitHub token. Copy it again from GitHub’s Developer settings.";
 
 // Makes the client a token reaches GitHub with: `HttpApi` in the app, a fixture in tests.
 pub type ApiFactory = Arc<dyn Fn(&str) -> Result<Box<dyn GitHubApi>, String> + Send + Sync>;
@@ -214,6 +217,11 @@ impl GitHubWork {
         }
     }
 
+    // Whether `token` is the work token, so it is never also kept as the admin token.
+    pub fn holds_token(&self, token: &str) -> bool {
+        same_token(lock(&self.token).value.as_deref(), token)
+    }
+
     pub fn handle(self: &Arc<Self>) -> GitHubHandle {
         GitHubHandle {
             work: Arc::clone(self),
@@ -224,8 +232,8 @@ impl GitHubWork {
     // GitHub with it. `Err` names what is wrong with it, never the token.
     pub async fn set_token(self: &Arc<Self>, token: &str) -> Result<GitHubInfo, String> {
         let token = token.trim().to_owned();
-        if token.is_empty() || token.len() > MAX_TOKEN_CHARS || !token.bytes().all(token_byte) {
-            return Err("That doesn’t look like a GitHub token. Copy it again from GitHub’s Developer settings.".to_owned());
+        if !looks_like_token(&token) {
+            return Err(NOT_A_TOKEN.to_owned());
         }
         let store = Arc::clone(&self.store);
         let kept = token.clone();
@@ -476,9 +484,16 @@ impl GitHubHandle {
     }
 }
 
-// Printable ASCII with no spaces, as every GitHub token is.
-fn token_byte(byte: u8) -> bool {
-    byte.is_ascii_graphic()
+// Printable ASCII with no spaces, as every GitHub token is, and not too long.
+pub(crate) fn looks_like_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= MAX_TOKEN_CHARS
+        && token.bytes().all(|b| b.is_ascii_graphic())
+}
+
+// Whether `held` is `token`, compared in constant time.
+pub(crate) fn same_token(held: Option<&str>, token: &str) -> bool {
+    held.is_some_and(|held| bool::from(held.as_bytes().ct_eq(token.as_bytes())))
 }
 
 // The notes whose links to each renumbered issue were rewritten; those left as they were
@@ -574,7 +589,7 @@ fn problem_in(repo: &RepoName, text: &str) -> Problem {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as i64)

@@ -20,6 +20,7 @@ use crate::github_settings::parse_repos;
 const LIST_LIMIT: usize = 1000;
 // The project field a board's columns are.
 const STATUS_FIELD: &str = "Status";
+const ADMIN_AS_WORK: &str = "That’s the admin token. Use a separate token for issues and projects.";
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,12 +51,16 @@ pub async fn github_info(state: State<'_, AppState>) -> CommandResult<GitHubInfo
     Ok(state.github.info())
 }
 
-// Never echoed back: Settings hears only whether a token is kept.
+// Never echoed back: Settings hears only whether a token is kept. The admin token is refused,
+// so a leaked work token is never also an admin token (docs/04 §2).
 #[tauri::command]
 pub async fn github_set_token(
     state: State<'_, AppState>,
     token: String,
 ) -> CommandResult<GitHubInfo> {
+    if state.github_admin.holds_token(token.trim()) {
+        return Err(CommandError::new(ErrorCode::PathInvalid, ADMIN_AS_WORK));
+    }
     state
         .github
         .set_token(&token)
@@ -357,7 +362,7 @@ fn sentence(text: &str) -> String {
     format!("{}{}.", first.unwrap_or_default(), chars.as_str())
 }
 
-fn parse_repo(text: &str) -> CommandResult<RepoName> {
+pub(crate) fn parse_repo(text: &str) -> CommandResult<RepoName> {
     RepoName::parse(text.trim()).ok_or_else(|| {
         CommandError::new(
             ErrorCode::PathInvalid,

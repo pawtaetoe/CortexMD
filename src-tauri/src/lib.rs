@@ -15,6 +15,9 @@ mod agent_token;
 mod capture;
 mod commands;
 mod github;
+mod github_admin;
+mod github_admin_commands;
+mod github_admin_gate;
 mod github_commands;
 mod github_settings;
 mod secret_store;
@@ -47,6 +50,8 @@ use crate::agent_github::AppGitHubHost;
 #[cfg(desktop)]
 use crate::agent_host::AppVaultHost;
 use crate::github::{GitHubEvent, GitHubWork};
+use crate::github_admin::GitHubAdmin;
+use crate::github_admin_gate::UnlockGate;
 use crate::secret_store::SecretStore;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::Sides;
@@ -111,6 +116,8 @@ pub struct AppState {
     sharing: tokio::sync::Mutex<()>,
     // The GitHub Work tier's mirror of the open vault (docs/04 §3).
     github: Arc<GitHubWork>,
+    // The GitHub Admin tier's token and unlock gate (docs/04 §5).
+    github_admin: Arc<GitHubAdmin>,
 }
 
 // Why a vault folder couldn't open at launch.
@@ -365,6 +372,38 @@ fn github_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
     Arc::new(secret_store::SecretFile::github(data_dir.to_path_buf()))
 }
 
+// Where the GitHub admin token is kept, apart from the work token.
+#[cfg(desktop)]
+fn github_admin_token_store(_data_dir: &Path) -> Arc<dyn SecretStore> {
+    Arc::new(secret_store::Keyring::GITHUB_ADMIN)
+}
+
+#[cfg(mobile)]
+fn github_admin_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
+    Arc::new(secret_store::SecretFile::github_admin(
+        data_dir.to_path_buf(),
+    ))
+}
+
+// GitHub over HTTPS with the token given.
+fn github_https() -> github::ApiFactory {
+    Arc::new(|token: &str| {
+        let api = github_sync::HttpApi::new(token).map_err(|error| error.to_string())?;
+        Ok(Box::new(api) as Box<dyn github_sync::GitHubApi>)
+    })
+}
+
+// The Admin tier; on Android and iOS behind the unlock gate.
+fn github_admin(data_dir: &Path) -> Arc<GitHubAdmin> {
+    let gate = UnlockGate::new(cfg!(mobile), Arc::new(github::now));
+    GitHubAdmin::new(
+        github_admin_token_store(data_dir),
+        github_https(),
+        gate,
+        tauri::async_runtime::handle().inner().clone(),
+    )
+}
+
 // The GitHub mirror over HTTPS; the window hears its status and changes, and notes a
 // renumbering rewrote as other apps' edits.
 fn github_work(app: &AppHandle, sides: &Sides, data_dir: &Path) -> Arc<GitHubWork> {
@@ -376,14 +415,10 @@ fn github_work(app: &AppHandle, sides: &Sides, data_dir: &Path) -> Arc<GitHubWor
             GitHubEvent::Notes(paths) => window.emit(VAULT_CHANGED, paths),
         };
     });
-    let connect: github::ApiFactory = Arc::new(|token: &str| {
-        let api = github_sync::HttpApi::new(token).map_err(|error| error.to_string())?;
-        Ok(Box::new(api) as Box<dyn github_sync::GitHubApi>)
-    });
     GitHubWork::new(
         data_dir.to_path_buf(),
         github_token_store(data_dir),
-        connect,
+        github_https(),
         notify,
         (sides.local.queue(), sides.server.queue()),
         tauri::async_runtime::handle().inner().clone(),
@@ -411,8 +446,11 @@ fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &st
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    // The Admin tier's unlock prompt (docs/04 §5, Unlock Gate).
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_biometric::init());
+    builder
         .setup(|app| {
             let paths = app.path();
             let data_dir = paths.app_data_dir()?;
@@ -439,6 +477,7 @@ pub fn run() {
             let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
             let sides = Sides::new(vault, VaultService::start(server_copy)?);
             let github = github_work(app.handle(), &sides, &data_dir);
+            let github_admin = github_admin(&data_dir);
             #[cfg(desktop)]
             let agents = Arc::new(agent_access(
                 app.handle(),
@@ -467,8 +506,10 @@ pub fn run() {
                 #[cfg(mobile)]
                 sharing: tokio::sync::Mutex::new(()),
                 github: Arc::clone(&github),
+                github_admin: Arc::clone(&github_admin),
             });
             github.launch();
+            github_admin.launch();
             if let Some(root) = root {
                 attach(app.handle(), &root);
             }
@@ -583,6 +624,46 @@ pub fn run() {
             github_commands::github_set_status,
             github_commands::github_resolve,
             github_commands::github_issue_note,
+            github_admin_commands::github_admin_info,
+            github_admin_commands::github_set_admin_token,
+            github_admin_commands::github_remove_admin_token,
+            github_admin_commands::github_admin_unlock,
+            github_admin_commands::github_admin_repos,
+            github_admin_commands::github_admin_environments,
+            github_admin_commands::github_admin_secrets,
+            github_admin_commands::github_admin_set_secret,
+            github_admin_commands::github_admin_delete_secret,
+            github_admin_commands::github_admin_variables,
+            github_admin_commands::github_admin_set_variable,
+            github_admin_commands::github_admin_delete_variable,
+            github_admin_commands::github_admin_collaborators,
+            github_admin_commands::github_admin_invitations,
+            github_admin_commands::github_admin_invite,
+            github_admin_commands::github_admin_set_role,
+            github_admin_commands::github_admin_remove_collaborator,
+            github_admin_commands::github_admin_cancel_invitation,
+            github_admin_commands::github_admin_rulesets,
+            github_admin_commands::github_admin_ruleset,
+            github_admin_commands::github_admin_set_enforcement,
+            github_admin_commands::github_admin_protect_default,
+            github_admin_commands::github_admin_runs,
+            github_admin_commands::github_admin_rerun_failed,
+            github_admin_commands::github_admin_cancel_run,
+            github_admin_commands::github_admin_workflows,
+            github_admin_commands::github_admin_dispatch,
+            github_admin_commands::github_admin_hooks,
+            github_admin_commands::github_admin_add_hook,
+            github_admin_commands::github_admin_delete_hook,
+            github_admin_commands::github_admin_ping_hook,
+            github_admin_commands::github_admin_deliveries,
+            github_admin_commands::github_admin_redeliver,
+            github_admin_commands::github_admin_deploy_keys,
+            github_admin_commands::github_admin_add_deploy_key,
+            github_admin_commands::github_admin_delete_deploy_key,
+            github_admin_commands::github_admin_repo_settings,
+            github_admin_commands::github_admin_update_repo,
+            github_admin_commands::github_admin_set_topics,
+            github_admin_commands::github_admin_archive,
         ])
         .build(tauri::generate_context!())
         .expect("CortexMD failed to start")

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use github_sync::{FixtureApi, IssueRef, Mirror, RepoName};
+use serde_json::{Value, json};
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -38,6 +39,22 @@ pub fn push(api: &FixtureApi, name: &str, vars: &[(&str, &str)]) {
         json = json.replace(&format!("{{{{{key}}}}}"), value);
     }
     api.push_json(&json).unwrap();
+}
+
+// Queues one exchange: `method` on `path`, answered with `status` and `body`.
+pub fn answer(api: &FixtureApi, method: &str, path: &str, status: u16, body: Value) {
+    answer_with(api, method, path, json!({ "status": status, "body": body }));
+}
+
+// Queues one exchange answered with `response`, headers included.
+pub fn answer_with(api: &FixtureApi, method: &str, path: &str, response: Value) {
+    let exchange = json!([{ "method": method, "path": path, "response": response }]);
+    api.push_json(&exchange.to_string()).unwrap();
+}
+
+// The body of the `index`th request sent.
+pub fn sent_body(api: &FixtureApi, index: usize) -> Value {
+    api.requests()[index].body.clone().unwrap_or(Value::Null)
 }
 
 // A mirror holding `o/r` as first refreshed: open #1 "First" (bug, Todo on Roadmap) and

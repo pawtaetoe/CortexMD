@@ -1,6 +1,8 @@
 // The GitHub Work tier (docs/04 §3): a local mirror of issues and projects, readable and
 // editable offline, with an outbox of queued edits replayed in order when GitHub answers.
+// The Admin tier (docs/04 §5) reaches GitHub directly and keeps nothing.
 
+mod admin;
 mod api;
 mod clock;
 mod error;
@@ -19,6 +21,12 @@ mod schema;
 mod tables;
 mod writes;
 
+pub use admin::{
+    Admin, AdminError, AdminResult, Collaborator, Delivery, DeployKey, Enforcement, Hook,
+    HookContentType, InputType, Invitation, NewHook, RepoChanges, RepoSettings, Role, Ruleset,
+    RulesetDetail, Run, Runs, SecretEntry, SecretKind, SecretScope, SecretText, Variable,
+    Visibility, Workflow, WorkflowInput,
+};
 pub use api::{ApiRequest, ApiResponse, GitHubApi, Method, NetworkError};
 pub use error::{ApiError, Error, Result};
 pub use fixture::{Exchange, FixtureApi, Reply};

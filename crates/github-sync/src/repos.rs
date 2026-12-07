@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use vault_core::RepoName;
 
 use crate::api::GitHubApi;
-use crate::error::Result;
+use crate::error::{ApiError, Result};
 use crate::remote::Remote;
 
 // GitHub's largest page.
@@ -29,18 +29,36 @@ pub struct AvailableRepos {
 }
 
 #[derive(Deserialize)]
-struct RestRepo {
+pub(crate) struct RestRepo {
     full_name: String,
     #[serde(default)]
     private: bool,
     description: Option<String>,
     #[serde(default)]
-    archived: bool,
+    pub archived: bool,
+    #[serde(default)]
+    pub permissions: Permissions,
+}
+
+// What the token's user may do there.
+#[derive(Default, Deserialize)]
+pub(crate) struct Permissions {
+    #[serde(default)]
+    pub admin: bool,
 }
 
 // Every repository the token's user owns, collaborates on or reaches through an organisation.
 pub fn available_repos(api: &dyn GitHubApi, now: i64) -> Result<AvailableRepos> {
-    let remote = Remote::new(api, now, None);
+    Ok(user_repos(&Remote::new(api, now, None), |repo| {
+        !repo.archived
+    })?)
+}
+
+// The token user's repositories that `keep` keeps, newest pushed first.
+pub(crate) fn user_repos(
+    remote: &Remote<'_>,
+    keep: impl Fn(&RestRepo) -> bool,
+) -> std::result::Result<AvailableRepos, ApiError> {
     let mut repos = Vec::new();
     for page in 1..=MAX_PAGES {
         let path = format!(
@@ -51,7 +69,7 @@ pub fn available_repos(api: &dyn GitHubApi, now: i64) -> Result<AvailableRepos> 
         repos.extend(
             listed
                 .into_iter()
-                .filter(|repo| !repo.archived)
+                .filter(|repo| keep(repo))
                 .filter_map(|repo| {
                     Some(AvailableRepo {
                         name: RepoName::parse(&repo.full_name)?,

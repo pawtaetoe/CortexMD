@@ -2346,7 +2346,8 @@ mod tests {
         let root = dir.path();
         // 232 characters of folders leave 4 for a name with `.md`.
         let folders = format!("{}/{}/{}", "a".repeat(100), "b".repeat(100), "c".repeat(30));
-        outside(root, &format!("{folders}/x?.md"), "Fixed\n");
+        // Decomposed, as every system can name a file; `?` is never valid on Windows.
+        outside(root, &format!("{folders}/xe\u{301}.md"), "Fixed\n");
         let clash = case_sensitive(root);
         if clash {
             outside(root, &format!("{folders}/A.md"), "Upper\n");
@@ -2356,7 +2357,7 @@ mod tests {
 
         assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
         // 238 characters.
-        assert_eq!(text(&vault, &format!("{folders}/x-.md")), "Fixed\n");
+        assert_eq!(text(&vault, &format!("{folders}/x\u{e9}.md")), "Fixed\n");
         if clash {
             // 239 characters.
             assert_eq!(text(&vault, &format!("{folders}/A.md")), "Upper\n");

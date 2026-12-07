@@ -1,4 +1,6 @@
 import { setBlockType } from '@tiptap/pm/commands'
+import { todayIso } from '../calendarDates.js'
+import { insertDueDate } from './dueDate.js'
 
 // Changes only the caret's block; already being that block counts as done. Tiptap's
 // setNode would instead lift the block out of every wrapper (list, callout) when the
@@ -12,7 +14,8 @@ const setBlock =
       return setBlockType(type, attrs)(state, dispatch)
     })
 
-// Blocks the `/` menu inserts (docs/03 §3); `run` replaces the typed `/query` with the block.
+// Blocks the `/` menu inserts, and a to-do's due date (docs/03 §3); `run` replaces the typed
+// `/query` with the block.
 // `inList: false` items are not offered inside a list: toggling a list type would rewrite
 // the whole surrounding list.
 export const SLASH_ITEMS = [
@@ -53,6 +56,14 @@ export const SLASH_ITEMS = [
     keywords: ['todo', 'task', 'checkbox'],
     inList: false,
     run: (chain) => chain.toggleTaskList(),
+  },
+  {
+    id: 'dueDate',
+    title: 'Due date',
+    hint: 'Today’s date on this to-do, for the Calendar',
+    keywords: ['date', 'deadline', 'calendar', 'today', 'when'],
+    // Only on a to-do's own line; the date stays selected to type over.
+    run: (chain) => chain.command(({ tr, dispatch }) => insertDueDate(tr, dispatch, todayIso())),
   },
   {
     id: 'toggle',

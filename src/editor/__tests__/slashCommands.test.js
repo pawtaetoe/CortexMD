@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 import {
@@ -47,7 +47,8 @@ function offered(markdown) {
 
 // "Page" needs the page picker, which these editors leave out (see PagePicker.test.jsx).
 // Page and File need the page picker and file import, not set up here.
-const ALL = ids(SLASH_ITEMS).filter((id) => id !== 'page' && id !== 'file')
+// A due date goes only on a to-do.
+const ALL = ids(SLASH_ITEMS).filter((id) => !['page', 'file', 'dueDate'].includes(id))
 const LISTS = ['bulletList', 'orderedList', 'taskList']
 
 describe('where the menu opens', () => {
@@ -186,5 +187,64 @@ describe('runSlashItem', () => {
     insert('heading1')
     editor.commands.undo()
     expect(codec.serialize(editor.getJSON()).trimEnd()).toBe('Intro\n\n/x')
+  })
+})
+
+describe('Due date', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 7, 23, 30))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const selected = () => {
+    const { from, to } = editor.state.selection
+    return editor.state.doc.textBetween(from, to)
+  }
+
+  it('is offered only on a to-do’s own line', () => {
+    expect(offered('- [ ] Pay rent /x')).toContain('dueDate')
+    expect(offered('- [x] one\n  - [ ] Nested /x')).toContain('dueDate')
+    const elsewhere = [
+      'Pay /x',
+      '- Pay /x',
+      '1. Pay /x',
+      '- [ ] one\n\n  More /x',
+      '- [ ] Pay\\\n  rent /x',
+    ]
+    for (const markdown of elsewhere) {
+      expect(offered(markdown), markdown).not.toContain('dueDate')
+    }
+  })
+
+  it('adds today’s date as a dated task, selected to type over', () => {
+    expect(insert('dueDate', '- [ ] Pay rent /x').trimEnd()).toBe('- [ ] Pay rent 📅 2026-12-07')
+    expect(selected()).toBe('2026-12-07')
+    editor.commands.insertContent('2026-12-24')
+    expect(codec.serialize(editor.getJSON()).trimEnd()).toBe('- [ ] Pay rent 📅 2026-12-24')
+  })
+
+  it('spaces the date from the text on both sides', () => {
+    expect(insert('dueDate', '- [ ] Pay/x').trimEnd()).toBe('- [ ] Pay 📅 2026-12-07')
+    expect(insert('dueDate', '- [ ] Pay /x#home').trimEnd()).toBe('- [ ] Pay 📅 2026-12-07 #home')
+    expect(insert('dueDate', '- [ ] /x').trimEnd()).toBe('- [ ] 📅 2026-12-07')
+    expect(selected()).toBe('2026-12-07')
+  })
+
+  it('keeps the date out of the marks the text ends in', () => {
+    expect(insert('dueDate', '- [ ] **Pay rent/x**').trimEnd()).toBe(
+      '- [ ] **Pay rent** 📅 2026-12-07',
+    )
+    expect(insert('dueDate', '- [ ] *Pay rent/x*').trimEnd()).toBe('- [ ] *Pay rent* 📅 2026-12-07')
+    expect(insert('dueDate', '- [ ] Pay [rent](http://a.b)/x').trimEnd()).toBe(
+      '- [ ] Pay [rent](http://a.b) 📅 2026-12-07',
+    )
+  })
+
+  it('survives a save and reload, and undoes in one step', () => {
+    const saved = insert('dueDate', '- [x] Book flights /x')
+    expect(codec.serialize(codec.parse(saved))).toBe(saved)
+    editor.commands.undo()
+    expect(codec.serialize(editor.getJSON()).trimEnd()).toBe('- [x] Book flights /x')
   })
 })

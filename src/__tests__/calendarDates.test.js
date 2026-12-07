@@ -7,6 +7,8 @@ import {
   eventsOn,
   firstDayOfWeek,
   formatDay,
+  isDay,
+  isTime,
   monthDays,
   timedLayout,
   todayIso,
@@ -27,6 +29,17 @@ describe('calendar day maths', () => {
     expect(addMonths('2026-01-31', -1)).toBe('2025-12-01')
     expect(daysBetween('2026-12-30', '2027-01-02')).toBe(3)
     expect(daysBetween('2027-01-02', '2026-12-30')).toBe(-3)
+  })
+
+  it('tells real days and times from ones of the right shape that don’t exist', () => {
+    expect(['2028-02-29', '2026-12-31', '0001-01-01'].filter(isDay)).toHaveLength(3)
+    for (const text of ['2026-02-29', '2026-02-30', '2026-13-01', '2026-00-10', '2026-1-01']) {
+      expect(isDay(text), text).toBe(false)
+    }
+    expect(['00:00', '23:59'].filter(isTime)).toHaveLength(2)
+    for (const text of ['24:00', '25:00', '09:60', '9:30', '09:30:00']) {
+      expect(isTime(text), text).toBe(false)
+    }
   })
 
   it('keeps days across the DST change and in years below 100', () => {

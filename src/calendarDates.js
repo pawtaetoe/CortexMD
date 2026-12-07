@@ -24,6 +24,13 @@ function fromUtc(date) {
   return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
 }
 
+// A real `YYYY-MM-DD` day, as vault-core's `is_date` reads it (so not `2026-02-30`).
+export const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && fromUtc(toUtc(text)) === text
+
+// A real `HH:MM` time of day, as vault-core's `is_time` reads it (so not `25:00`).
+export const isTime = (text) =>
+  /^\d{2}:\d{2}$/.test(text) && Number(text.slice(0, 2)) < 24 && Number(text.slice(3)) < 60
+
 // Today on this device's own calendar.
 export function todayIso(now = new Date()) {
   return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`

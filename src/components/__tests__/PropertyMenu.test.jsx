@@ -55,7 +55,7 @@ describe('Optional properties', () => {
 
   it('offers what isn’t shown, and nothing for unreadable frontmatter', () => {
     const keys = (list) => list.map(({ key }) => key)
-    expect(keys(missingProperties({}, ['status']))).toEqual(['tags', 'write_policy'])
+    expect(keys(missingProperties({}, ['status']))).toEqual(['tags', 'write_policy', 'date'])
     // An emptied property still shows, so it isn't offered again.
     expect(keys(missingProperties({ status: '' }, ['status']))).not.toContain('status')
     expect(missingProperties(null, [])).toEqual([])

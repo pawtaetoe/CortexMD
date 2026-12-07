@@ -12,7 +12,13 @@ use vault_core::{
     media_size,
 };
 
+use crate::server_commands::server_answers;
+use crate::sides::{Side, Sides};
 use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
+
+// Every command names a page by its path, `server:` in front for a Server page (see
+// `Side`), and works on that page's side; one with no path takes a `side`, Local if left
+// out. Lists, search and the calendar span both sides while the Server side is open.
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
@@ -205,14 +211,48 @@ fn note_path(path: &str) -> CommandResult<VaultPath> {
     Ok(path)
 }
 
-#[tauri::command]
-pub async fn list_notes(state: State<'_, AppState>) -> CommandResult<Vec<NoteEntry>> {
-    let notes = state.vault.run(|vault| vault.notes()).await??;
-    Ok(note_entries(notes))
+// The side the webview's `path` is on, and the note there.
+fn side_note(path: &str) -> CommandResult<(Side, VaultPath)> {
+    let (side, path) = Side::of(path);
+    Ok((side, note_path(path)?))
 }
 
-// Listed notes, each conflict copy with the note it was kept from.
-fn note_entries(notes: Vec<NoteListing>) -> Vec<NoteEntry> {
+// Two notes one command works on together, which must be on the same side.
+fn same_side(path: &str, other: &str) -> CommandResult<(Side, VaultPath, VaultPath)> {
+    let ((side, path), (other_side, other)) = (side_note(path)?, side_note(other)?);
+    if side != other_side {
+        return Err(CommandError::new(
+            ErrorCode::PathInvalid,
+            "Those pages are on different sides. Move one across first.",
+        ));
+    }
+    Ok((side, path, other))
+}
+
+// `work` on the Local side, then on the Server side while it is open (docs/03 §4, Spanning
+// Both).
+async fn each_side<T: Send + 'static>(
+    sides: &Sides,
+    work: impl Fn(&mut Vault) -> T + Clone + Send + 'static,
+) -> CommandResult<Vec<(Side, T)>> {
+    let mut results = vec![(Side::Local, sides.local.run(work.clone()).await?)];
+    if let Ok(server) = sides.server.run(work).await {
+        results.push((Side::Server, server));
+    }
+    Ok(results)
+}
+
+#[tauri::command]
+pub async fn list_notes(state: State<'_, AppState>) -> CommandResult<Vec<NoteEntry>> {
+    let mut entries = Vec::new();
+    for (side, notes) in each_side(&state.sides, |vault| vault.notes()).await? {
+        entries.extend(note_entries(side, notes?));
+    }
+    Ok(entries)
+}
+
+// Listed notes on `side`, each conflict copy with the note it was kept from.
+fn note_entries(side: Side, notes: Vec<NoteListing>) -> Vec<NoteEntry> {
     let paths: Vec<_> = notes
         .iter()
         .map(|note| VaultPath::parse(&note.path).ok())
@@ -224,7 +264,7 @@ fn note_entries(notes: Vec<NoteListing>) -> Vec<NoteEntry> {
             let copy = path.as_ref().filter(|path| is_conflict_copy(path))?;
             let original = originals.of(copy);
             Some(ConflictCopy {
-                original: original.map(|path| path.as_str().to_owned()),
+                original: original.map(|path| side.qualify(path.as_str())),
             })
         })
         .collect();
@@ -232,7 +272,7 @@ fn note_entries(notes: Vec<NoteListing>) -> Vec<NoteEntry> {
         .into_iter()
         .zip(conflicts)
         .map(|(note, conflict)| NoteEntry {
-            path: note.path,
+            path: side.qualify(&note.path),
             title: note.title,
             icon: note.icon,
             conflict,
@@ -242,10 +282,14 @@ fn note_entries(notes: Vec<NoteListing>) -> Vec<NoteEntry> {
 
 #[tauri::command]
 pub async fn read_note(state: State<'_, AppState>, path: String) -> CommandResult<NoteParts> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let (bytes, _) = {
         let path = path.clone();
-        state.vault.run(move |vault| vault.read(&path)).await??
+        state
+            .sides
+            .get(side)
+            .run(move |vault| vault.read(&path))
+            .await??
     };
     NoteParts::from_bytes(&path, bytes)
 }
@@ -259,14 +303,15 @@ pub async fn save_note(
     frontmatter: String,
     body: String,
 ) -> CommandResult<SaveResult> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let device_id = state.device_id.clone();
     let base_text = base.assemble(&base.frontmatter, &base.body);
     let edited = base.assemble(&frontmatter, &body);
     let saved = {
         let path = path.clone();
         state
-            .vault
+            .sides
+            .get(side)
             .run(move |vault| save(vault, &path, &base_text, &edited, &device_id))
             .await??
     };
@@ -277,10 +322,10 @@ pub async fn save_note(
         },
         EditorSave::Conflict { copy, bytes, .. } => SaveResult::Conflict {
             note: NoteParts::from_bytes(&path, bytes)?,
-            copy: copy.as_str().to_owned(),
+            copy: side.qualify(copy.as_str()),
         },
         EditorSave::Deleted { copy } => SaveResult::Deleted {
-            copy: copy.as_str().to_owned(),
+            copy: side.qualify(copy.as_str()),
         },
     })
 }
@@ -293,7 +338,7 @@ pub fn set_properties(
     frontmatter: String,
     edits: Vec<(String, JsonValue)>,
 ) -> CommandResult<EditedFrontmatter> {
-    let path = note_path(&path)?;
+    let (_, path) = side_note(&path)?;
     let edited = edit_frontmatter(&frontmatter, &yaml_edits(&edits)?)?;
     // A lone block reads as a note with no body.
     check_frontmatter(&path, &edited, Some(&frontmatter))?;
@@ -311,9 +356,10 @@ pub async fn edit_properties(
     path: String,
     edits: Vec<(String, JsonValue)>,
 ) -> CommandResult<String> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let rev = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| {
             let edits = yaml_edits(&edits)?;
             vault.edit_properties(&path, &edits, &human())
@@ -357,10 +403,31 @@ pub async fn search_notes(
     state: State<'_, AppState>,
     query: String,
 ) -> CommandResult<Vec<SearchResult>> {
-    Ok(state
-        .vault
-        .run(move |vault| search(vault, &query))
-        .await??)
+    let found = each_side(&state.sides, move |vault| search(vault, &query)).await?;
+    let mut sides = Vec::new();
+    for (side, results) in found {
+        let mut results = results?;
+        for result in &mut results {
+            result.path = side.qualify(&result.path);
+        }
+        sides.push(results.into_iter());
+    }
+    Ok(interleaved(sides, SEARCH_LIMIT))
+}
+
+// Each side's results in turn, best first, so neither side's best hits fall below the
+// other's weaker ones; at most `limit`.
+fn interleaved<T>(mut lists: Vec<impl Iterator<Item = T>>, limit: usize) -> Vec<T> {
+    let mut merged = Vec::new();
+    while merged.len() < limit {
+        let before = merged.len();
+        merged.extend(lists.iter_mut().filter_map(Iterator::next));
+        if merged.len() == before {
+            break;
+        }
+    }
+    merged.truncate(limit);
+    merged
 }
 
 // Hits on an attachment's text open the note embedding it; orphaned attachments drop out.
@@ -395,24 +462,30 @@ pub struct LinkedFromEntry {
 }
 
 // Other pages linking to the note at `path`, by title, each with the line holding the link.
+// A link resolves on its own side first, so pages on the other side count only while that
+// side has no page at the same path (docs/03 §4, Links).
 #[tauri::command]
 pub async fn linked_from(
     state: State<'_, AppState>,
     path: String,
 ) -> CommandResult<Vec<LinkedFromEntry>> {
-    let path = note_path(&path)?;
-    let links = state
-        .vault
-        .run(move |vault| vault.linked_from(&path))
-        .await??;
-    Ok(links
-        .into_iter()
-        .map(|link| LinkedFromEntry {
-            path: link.path,
+    let (side, path) = side_note(&path)?;
+    let mut linked = Vec::new();
+    let found = each_side(&state.sides, move |vault| {
+        (vault.read(&path).is_ok(), vault.linked_from(&path))
+    })
+    .await?;
+    for (on, (has_page, links)) in found {
+        if on != side && has_page {
+            continue;
+        }
+        linked.extend(links?.into_iter().map(|link| LinkedFromEntry {
+            path: on.qualify(&link.path),
             title: link.title,
             snippet: link.snippet,
-        })
-        .collect())
+        }));
+    }
+    Ok(linked)
 }
 
 // An event page in the calendar (docs/01 §7); `end` is `date` for a one-day event, and `time`
@@ -441,10 +514,10 @@ pub struct TaskEntry {
     done: bool,
 }
 
-impl From<CalendarTask> for TaskEntry {
-    fn from(task: CalendarTask) -> Self {
+impl TaskEntry {
+    fn on(side: Side, task: CalendarTask) -> Self {
         TaskEntry {
-            path: task.path,
+            path: side.qualify(&task.path),
             title: task.title,
             rev: task.rev_hash.as_str().to_owned(),
             line: task.task.line,
@@ -478,28 +551,38 @@ pub async fn calendar(
             "The calendar asked for days that aren’t a valid range.",
         ));
     }
-    let ((events, tasks), overdue) = state
-        .vault
-        .run(move |vault| {
-            Ok::<_, VaultError>((vault.calendar(&from, &to)?, vault.overdue_tasks(&today)?))
-        })
-        .await??;
-    Ok(CalendarRange {
-        events: events
-            .into_iter()
-            .map(|event| EventEntry {
-                path: event.path,
+    let found = each_side(&state.sides, move |vault| {
+        Ok::<_, VaultError>((vault.calendar(&from, &to)?, vault.overdue_tasks(&today)?))
+    })
+    .await?;
+    let mut range = CalendarRange {
+        events: Vec::new(),
+        tasks: Vec::new(),
+        overdue: Vec::new(),
+    };
+    for (side, found) in found {
+        let ((events, tasks), overdue) = found?;
+        range
+            .events
+            .extend(events.into_iter().map(|event| EventEntry {
+                path: side.qualify(&event.path),
                 title: event.title,
                 icon: event.icon,
                 date: event.dates.date,
                 end: event.dates.end,
                 time: event.dates.time,
                 end_time: event.dates.end_time,
-            })
-            .collect(),
-        tasks: tasks.into_iter().map(TaskEntry::from).collect(),
-        overdue: overdue.into_iter().map(TaskEntry::from).collect(),
-    })
+            }));
+        range
+            .tasks
+            .extend(tasks.into_iter().map(|task| TaskEntry::on(side, task)));
+        range
+            .overdue
+            .extend(overdue.into_iter().map(|task| TaskEntry::on(side, task)));
+    }
+    // Oldest first across both sides, as each side gives its own.
+    range.overdue.sort_by(|a, b| a.date.cmp(&b.date));
+    Ok(range)
 }
 
 // Ticks or unticks the task on `line` of the page at `path`, still at `rev`, and returns the
@@ -512,10 +595,11 @@ pub async fn set_task_done(
     line: usize,
     done: bool,
 ) -> CommandResult<String> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let expected = version_hash(&rev)?;
     let rev = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.set_task_done(&path, line, &expected, done, &human()))
         .await??;
     Ok(rev.as_str().to_owned())
@@ -554,9 +638,10 @@ pub struct NoteHistory {
 
 #[tauri::command]
 pub async fn note_history(state: State<'_, AppState>, path: String) -> CommandResult<NoteHistory> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let (current, entries) = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| -> vault_core::Result<_> {
             let current = match vault.read(&path) {
                 Ok((_, rev)) => Some(rev),
@@ -589,10 +674,11 @@ pub async fn compare_version(
     path: String,
     version: String,
 ) -> CommandResult<Vec<Vec<DiffLineView>>> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let version = version_hash(&version)?;
     let hunks = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.compare_version(&path, &version))
         .await??;
     Ok(hunk_views(hunks))
@@ -620,10 +706,10 @@ pub async fn compare_notes(
     path: String,
     other: String,
 ) -> CommandResult<Vec<Vec<DiffLineView>>> {
-    let path = note_path(&path)?;
-    let other = note_path(&other)?;
+    let (side, path, other) = same_side(&path, &other)?;
     let hunks = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.compare_notes(&path, &other))
         .await??;
     Ok(hunk_views(hunks))
@@ -639,8 +725,7 @@ pub async fn keep_copy(
     copy: String,
     copy_base: NoteParts,
 ) -> CommandResult<NoteParts> {
-    let path = note_path(&path)?;
-    let copy = note_path(&copy)?;
+    let (side, path, copy) = same_side(&path, &copy)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let copy_expected = RevHash::of(
         copy_base
@@ -650,7 +735,8 @@ pub async fn keep_copy(
     let bytes = {
         let path = path.clone();
         state
-            .vault
+            .sides
+            .get(side)
             .run(move |vault| -> vault_core::Result<Vec<u8>> {
                 vault.keep_copy(&path, &expected, &copy, &copy_expected, &human())?;
                 Ok(vault.read(&path)?.0)
@@ -670,8 +756,7 @@ pub async fn keep_theirs(
     copy: String,
     copy_base: NoteParts,
 ) -> CommandResult<()> {
-    let path = note_path(&path)?;
-    let copy = note_path(&copy)?;
+    let (side, path, copy) = same_side(&path, &copy)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let copy_expected = RevHash::of(
         copy_base
@@ -679,7 +764,8 @@ pub async fn keep_theirs(
             .as_bytes(),
     );
     state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.keep_theirs(&path, &expected, &copy, &copy_expected, &human()))
         .await??;
     Ok(())
@@ -695,13 +781,14 @@ pub async fn restore_version(
     base: NoteParts,
     version: String,
 ) -> CommandResult<NoteParts> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let version = version_hash(&version)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let bytes = {
         let path = path.clone();
         state
-            .vault
+            .sides
+            .get(side)
             .run(move |vault| -> CommandResult<Vec<u8>> {
                 let old = vault.note_version(&path, &version)?;
                 NoteParts::from_bytes(&path, old)?;
@@ -715,22 +802,25 @@ pub async fn restore_version(
     NoteParts::from_bytes(&path, bytes)
 }
 
-// Creates a note at the top of the vault titled `title` ("Untitled" when blank or absent),
+// Creates a note at the top of `side` titled `title` ("Untitled" when blank or absent),
 // with any more frontmatter `properties` in the same write, and returns it.
 #[tauri::command]
 pub async fn create_note(
     state: State<'_, AppState>,
     title: Option<String>,
     properties: Option<JsonMap<String, JsonValue>>,
+    side: Option<Side>,
 ) -> CommandResult<NoteEntry> {
+    let side = side.unwrap_or_default();
     let draft = page_draft(title.as_deref().unwrap_or_default(), properties)?;
     let title = draft.title.clone();
     let (path, _) = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.create_titled_note("", &draft, &human()))
         .await??;
     Ok(NoteEntry {
-        path: path.as_str().to_owned(),
+        path: side.qualify(path.as_str()),
         title,
         icon: None,
         conflict: None,
@@ -773,15 +863,16 @@ pub async fn create_sub_page(
     title: String,
     properties: Option<JsonMap<String, JsonValue>>,
 ) -> CommandResult<NoteEntry> {
-    let parent = note_path(&parent)?;
+    let (side, parent) = side_note(&parent)?;
     let draft = page_draft(&title, properties)?;
     let title = draft.title.clone();
     let (path, _) = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.create_sub_page(&parent, &draft, &human()))
         .await??;
     Ok(NoteEntry {
-        path: path.as_str().to_owned(),
+        path: side.qualify(path.as_str()),
         title,
         icon: None,
         conflict: None,
@@ -795,13 +886,14 @@ pub async fn sub_page_path(
     parent: String,
     title: String,
 ) -> CommandResult<String> {
-    let parent = note_path(&parent)?;
+    let (side, parent) = side_note(&parent)?;
     let title = page_title(&title);
     let path = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.sub_page_path(&parent, &title))
         .await??;
-    Ok(path.as_str().to_owned())
+    Ok(side.qualify(path.as_str()))
 }
 
 // Where `move_blocks` puts the blocks: a new sub-page at a path from `sub_page_path`
@@ -825,17 +917,18 @@ pub async fn move_blocks(
     blocks: String,
     to: BlocksTo,
 ) -> CommandResult<NoteParts> {
-    let path = note_path(&path)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let text = base.assemble(&base.frontmatter, &body);
     let (target, title) = match to {
-        BlocksTo::NewPage { path, title } => (note_path(&path)?, Some(page_title(&title))),
-        BlocksTo::Note { path } => (note_path(&path)?, None),
+        BlocksTo::NewPage { path, title } => (path, Some(page_title(&title))),
+        BlocksTo::Note { path } => (path, None),
     };
+    let (side, path, target) = same_side(&path, &target)?;
     let bytes = {
         let path = path.clone();
         state
-            .vault
+            .sides
+            .get(side)
             .run(move |vault| -> vault_core::Result<Vec<u8>> {
                 let target = match &title {
                     Some(title) => BlockTarget::NewPage {
@@ -859,27 +952,43 @@ pub struct MovedPage {
 }
 
 // Moves the page the caller read as `base`, with its sub-pages, inside `parent`, or to the
-// top level when `parent` is null; links to every moved page are rewritten. Returns each
-// move, none if the page was already there; STALE_REV if the page changed since `base`.
+// top level of `side` (the page's own when left out) when `parent` is null; links to every
+// moved page are rewritten. Returns each move, none if the page was already there;
+// STALE_REV if the page changed since `base`.
+// A page moving to the other side is copied there with the files it embeds, then goes to
+// its own side's Bin (docs/02 §4, Moves Across Sides); that waits until the server answers.
 #[tauri::command]
 pub async fn move_page(
     state: State<'_, AppState>,
     path: String,
     base: NoteParts,
     parent: Option<String>,
+    side: Option<Side>,
 ) -> CommandResult<Vec<MovedPage>> {
-    let path = note_path(&path)?;
-    let parent = parent.as_deref().map(note_path).transpose()?;
+    let (from, path) = side_note(&path)?;
+    let (to, parent) = match parent.as_deref().map(side_note).transpose()? {
+        Some((to, parent)) => (to, Some(parent)),
+        None => (side.unwrap_or(from), None),
+    };
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
-    let moved = state
-        .vault
-        .run(move |vault| vault.move_page(&path, parent.as_ref(), &expected, &human()))
-        .await??;
+    let moved = if from == to {
+        state
+            .sides
+            .get(from)
+            .run(move |vault| vault.move_page(&path, parent.as_ref(), &expected, &human()))
+            .await??
+    } else {
+        server_answers(&state).await?;
+        state
+            .sides
+            .move_across(from, path, expected, parent, human())
+            .await??
+    };
     Ok(moved
         .into_iter()
         .map(|page| MovedPage {
-            from: page.from.as_str().to_owned(),
-            to: page.to.as_str().to_owned(),
+            from: from.qualify(page.from.as_str()),
+            to: to.qualify(page.to.as_str()),
         })
         .collect())
 }
@@ -892,10 +1001,11 @@ pub async fn bin_page(
     path: String,
     base: NoteParts,
 ) -> CommandResult<()> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.bin_page(&path, &expected, &human()))
         .await??;
     Ok(())
@@ -912,16 +1022,25 @@ pub struct BinItem {
     binned_at: i64,
 }
 
+// The Bin of `side`, each side having its own (docs/02 §4).
 #[tauri::command]
-pub async fn list_bin(state: State<'_, AppState>) -> CommandResult<Vec<BinItem>> {
-    let entries = state.vault.run(|vault| vault.bin_entries()).await??;
+pub async fn list_bin(
+    state: State<'_, AppState>,
+    side: Option<Side>,
+) -> CommandResult<Vec<BinItem>> {
+    let side = side.unwrap_or_default();
+    let entries = state
+        .sides
+        .get(side)
+        .run(|vault| vault.bin_entries())
+        .await??;
     Ok(entries
         .into_iter()
         .filter_map(|entry| {
             let top = entry.pages.first()?;
             Some(BinItem {
                 id: entry.batch,
-                path: top.path.as_str().to_owned(),
+                path: side.qualify(top.path.as_str()),
                 title: top.title.clone(),
                 sub_pages: entry.pages.len() - 1,
                 binned_at: entry.binned_at,
@@ -932,18 +1051,29 @@ pub async fn list_bin(state: State<'_, AppState>) -> CommandResult<Vec<BinItem>>
 
 // Puts a Bin item back; returns the page's path, which has `-2`, … if its name was taken.
 #[tauri::command]
-pub async fn restore_binned(state: State<'_, AppState>, id: i64) -> CommandResult<String> {
+pub async fn restore_binned(
+    state: State<'_, AppState>,
+    id: i64,
+    side: Option<Side>,
+) -> CommandResult<String> {
+    let side = side.unwrap_or_default();
     let path = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.restore_binned(id, &human()))
         .await??;
-    Ok(path.as_str().to_owned())
+    Ok(side.qualify(path.as_str()))
 }
 
 #[tauri::command]
-pub async fn forget_binned(state: State<'_, AppState>, id: i64) -> CommandResult<()> {
+pub async fn forget_binned(
+    state: State<'_, AppState>,
+    id: i64,
+    side: Option<Side>,
+) -> CommandResult<()> {
     state
-        .vault
+        .sides
+        .get(side.unwrap_or_default())
         .run(move |vault| vault.forget_binned(id))
         .await??;
     Ok(())
@@ -952,20 +1082,20 @@ pub async fn forget_binned(state: State<'_, AppState>, id: i64) -> CommandResult
 // Copies a page and its sub-pages beside it; returns the copy as a list entry.
 #[tauri::command]
 pub async fn duplicate_page(state: State<'_, AppState>, path: String) -> CommandResult<NoteEntry> {
-    let path = note_path(&path)?;
-    let copy = state
-        .vault
+    let (side, path) = side_note(&path)?;
+    let vault = state.sides.get(side);
+    let copy = vault
         .run(move |vault| vault.duplicate_page(&path, &human()))
         .await??;
     let path = copy.as_str().to_owned();
-    let notes = state.vault.run(|vault| vault.notes()).await??;
+    let notes = vault.run(|vault| vault.notes()).await??;
     let listed = notes.into_iter().find(|note| note.path == path);
     Ok(NoteEntry {
         title: listed
             .as_ref()
             .map_or_else(|| path.clone(), |note| note.title.clone()),
         icon: listed.and_then(|note| note.icon),
-        path,
+        path: side.qualify(&path),
         conflict: None,
     })
 }
@@ -979,9 +1109,10 @@ pub struct PageInfo {
 
 #[tauri::command]
 pub async fn page_info(state: State<'_, AppState>, path: String) -> CommandResult<PageInfo> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let (modified, words) = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| vault.page_info(&path))
         .await??;
     Ok(PageInfo { modified, words })
@@ -990,9 +1121,13 @@ pub async fn page_info(state: State<'_, AppState>, path: String) -> CommandResul
 // Shows the page's file selected in the system's file manager.
 #[tauri::command]
 pub async fn reveal_page(state: State<'_, AppState>, path: String) -> CommandResult<()> {
-    let path = note_path(&path)?;
+    let (side, path) = side_note(&path)?;
     let shown = path.as_str().to_owned();
-    let file = state.vault.run(move |vault| vault.file_path(&path)).await?;
+    let file = state
+        .sides
+        .get(side)
+        .run(move |vault| vault.file_path(&path))
+        .await?;
     fs::metadata(&file).map_err(|error| missing_file(&shown, error))?;
     tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|error| {
         eprintln!("Couldn't show {shown} in the file manager: {error}");
@@ -1013,10 +1148,13 @@ pub struct AttachmentInfo {
     media: Option<MediaSize>,
 }
 
-// `<vault>/.attachments/<src>` in the vault open now.
+// `<vault>/.attachments/<src>` on the side `src` names, `server:` in front for the Server
+// side's files, as for pages.
 async fn open_vault_attachment(state: &AppState, src: &str) -> CommandResult<PathBuf> {
+    let (side, src) = Side::of(src);
     let attachments = state
-        .vault
+        .sides
+        .get(side)
         .run(|vault| vault.root().join(ATTACHMENTS_FOLDER))
         .await?;
     attachment_file(&attachments, src)
@@ -1111,12 +1249,13 @@ pub async fn import_attachment(
         return Err(bad_import("The import has no file."));
     };
     let target = import_target(request.headers())?;
-    let path = note_path(&target.path)?;
+    let (side, path) = side_note(&target.path)?;
     let expected = version_hash(&target.rev)?;
     let bytes = bytes.clone();
     let name = target.name.clone();
     let (stored, note) = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| -> CommandResult<_> {
             let imported = vault.import_attachment(
                 &path,
@@ -1147,12 +1286,13 @@ pub async fn set_cover(
         return Err(bad_import("The cover has no image."));
     };
     let target = import_target(request.headers())?;
-    let path = note_path(&target.path)?;
+    let (side, path) = side_note(&target.path)?;
     let expected = version_hash(&target.rev)?;
     let bytes = bytes.clone();
     let name = target.name.clone();
     let (stored, note) = state
-        .vault
+        .sides
+        .get(side)
         .run(move |vault| -> CommandResult<_> {
             let (stored, _) =
                 vault.set_cover(&path, &expected, (&bytes, name.as_deref()), &human())?;
@@ -1204,11 +1344,14 @@ mod tests {
             title: "Plan".to_owned(),
             icon: None,
         };
-        let entries = note_entries(vec![
-            listing("plan.conflict-d.md"),
-            listing("plan.md"),
-            listing("gone.conflict-d.md"),
-        ]);
+        let entries = note_entries(
+            Side::Local,
+            vec![
+                listing("plan.conflict-d.md"),
+                listing("plan.md"),
+                listing("gone.conflict-d.md"),
+            ],
+        );
         assert_eq!(
             json!(entries),
             json!([
@@ -1219,6 +1362,46 @@ mod tests {
                   "conflict": { "original": null } },
             ]),
         );
+    }
+
+    #[test]
+    fn server_pages_are_named_with_their_side() {
+        let listing = |path: &str| NoteListing {
+            path: path.to_owned(),
+            title: "Plan".to_owned(),
+            icon: None,
+        };
+        let entries = note_entries(
+            Side::Server,
+            vec![listing("a/plan.conflict-d.md"), listing("a/plan.md")],
+        );
+        assert_eq!(entries[0].path, "server:a/plan.conflict-d.md");
+        let original = entries[0].conflict.as_ref().unwrap().original.as_deref();
+        assert_eq!(original, Some("server:a/plan.md"));
+        assert_eq!(entries[1].path, "server:a/plan.md");
+    }
+
+    #[test]
+    fn pages_on_two_sides_are_not_worked_on_together() {
+        let (side, a, b) = same_side("server:a.md", "server:b.md").unwrap();
+        assert_eq!(
+            (side, a.as_str(), b.as_str()),
+            (Side::Server, "a.md", "b.md")
+        );
+        let refused = same_side("a.md", "server:b.md").err().unwrap();
+        assert_eq!(refused.code(), ErrorCode::PathInvalid);
+    }
+
+    #[test]
+    fn results_from_both_sides_take_turns() {
+        let merged = interleaved(
+            vec![vec![1, 2, 3].into_iter(), vec![10].into_iter()],
+            usize::MAX,
+        );
+        assert_eq!(merged, [1, 10, 2, 3]);
+        let capped = interleaved(vec![vec![1, 2].into_iter(), vec![10, 20].into_iter()], 3);
+        assert_eq!(capped, [1, 10, 2]);
+        assert!(interleaved(Vec::<std::vec::IntoIter<u8>>::new(), 5).is_empty());
     }
 
     // The webview keys its messages on this list; src/vault/__tests__/vault.test.js checks each has one.

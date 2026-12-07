@@ -4,6 +4,9 @@ mod agent_guard;
 mod agent_host;
 mod agent_token;
 mod commands;
+mod server_commands;
+mod server_link;
+mod sides;
 mod vault_commands;
 mod vault_place;
 mod watcher;
@@ -20,6 +23,8 @@ use vault_core::{Vault, VaultError, VaultPath, VaultQueue, VaultService};
 use crate::agent_endpoint::AgentAccess;
 use crate::agent_host::AppVaultHost;
 use crate::agent_token::Keyring;
+use crate::server_link::{ServerLink, ServerSettings, copy_folder};
+use crate::sides::Sides;
 use crate::watcher::{VAULT_CHANGED, VaultWatcher};
 
 pub(crate) const VAULT_FOLDER: &str = "CortexMD";
@@ -32,8 +37,14 @@ pub(crate) const LOCAL_USER: &str = "local";
 const ADOPT_CHUNK: usize = 25;
 
 pub struct AppState {
-    // The open vault; a switch swaps it on its thread (docs/03 §2).
-    vault: VaultService,
+    // The Local side's open vault, which a switch swaps on its thread (docs/03 §2), and the
+    // Server side's copy while a server is on and paired (docs/02 §4).
+    sides: Sides,
+    // The server the Server side belongs to.
+    server: ServerLink,
+    // Where the Server side's copy keeps its index if it ever opens read-only, apart from
+    // the Local side's, as opening one vault clears the others' there.
+    server_index_cache: PathBuf,
     // Names this device's conflict copies (docs/03 §2).
     device_id: String,
     // Watches the open vault for outside edits; None if it couldn't start.
@@ -159,8 +170,18 @@ fn write_device_id(data_dir: &Path, file: &Path) -> io::Result<String> {
 // while it was closed. Without a watcher the app still works; outside edits then show
 // when the vault next opens.
 pub(crate) fn attach(app: &AppHandle, root: &Path) {
-    // Embeds load through the asset protocol (docs/03 §4). An earlier vault's folder stays
-    // allowed, as the scope can't shrink; the webview only names the open vault's files.
+    allow_attachments(app, root);
+    let state = app.state::<AppState>();
+    let watcher = VaultWatcher::start(app.clone(), root)
+        .inspect_err(|error| eprintln!("Not watching the vault for outside edits: {error}"))
+        .ok();
+    *lock(&state.watcher) = watcher;
+    tauri::async_runtime::spawn(adopt_since_last_open(app.clone(), root.to_path_buf()));
+}
+
+// Embeds load through the asset protocol (docs/03 §4). An earlier vault's folder stays
+// allowed, as the scope can't shrink; the webview only names the open vaults' files.
+pub(crate) fn allow_attachments(app: &AppHandle, root: &Path) {
     let attachments = root.join(ATTACHMENTS_FOLDER);
     if let Err(error) = app
         .asset_protocol_scope()
@@ -168,12 +189,6 @@ pub(crate) fn attach(app: &AppHandle, root: &Path) {
     {
         eprintln!("Embeds in this vault won't load: {error}");
     }
-    let state = app.state::<AppState>();
-    let watcher = VaultWatcher::start(app.clone(), root)
-        .inspect_err(|error| eprintln!("Not watching the vault for outside edits: {error}"))
-        .ok();
-    *lock(&state.watcher) = watcher;
-    tauri::async_runtime::spawn(adopt_since_last_open(app.clone(), root.to_path_buf()));
 }
 
 // Takes into history what other apps changed while the vault at `root` was closed, and on
@@ -183,7 +198,8 @@ async fn adopt_since_last_open(app: AppHandle, root: PathBuf) {
     let state = app.state::<AppState>();
     let at = root.clone();
     let pending = match state
-        .vault
+        .sides
+        .local
         .run(move |vault| (vault.root() == at).then(|| vault.unadopted()))
         .await
     {
@@ -198,7 +214,8 @@ async fn adopt_since_last_open(app: AppHandle, root: PathBuf) {
         let chunk = chunk.to_vec();
         let at = root.clone();
         match state
-            .vault
+            .sides
+            .local
             .run(move |vault| adopt_chunk(vault, &at, &chunk))
             .await
         {
@@ -216,6 +233,18 @@ fn adopt_chunk(
     chunk: &[String],
 ) -> Option<Result<Vec<(VaultPath, VaultError)>, VaultError>> {
     (vault.root() == root).then(|| vault.adopt_external(chunk, LOCAL_USER))
+}
+
+// The Server side's copy, when a server is on and paired; with none, or if the copy won't
+// open, the app starts with the Local side alone and says why in the log.
+fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
+    let settings = ServerSettings::load(data_dir);
+    let url = settings
+        .url
+        .filter(|_| settings.enabled && settings.device_id.is_some())?;
+    server_commands::open_copy(&copy_folder(data_dir, &url), index_cache)
+        .inspect_err(|error| eprintln!("The Server side didn't open: {error:?}"))
+        .ok()
 }
 
 // The tools over the app's own vault thread, acting as this device's agent; the window hears
@@ -236,7 +265,7 @@ fn agent_access(
     };
     let host = AppVaultHost::new(vault, changed);
     let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
-    AgentAccess::new(data_dir, mcp, Arc::new(Keyring))
+    AgentAccess::new(data_dir, mcp, Arc::new(Keyring::AGENT))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -262,14 +291,21 @@ pub fn run() {
             }
             let vault = VaultService::start(vault)?;
             let device_id = device_id(&data_dir)?;
+            let server = ServerLink::new(data_dir.clone(), Arc::new(Keyring::DEVICE));
+            let server_index_cache = paths.app_cache_dir()?.join("server-read-only-indexes");
+            let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
+            let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
+            let sides = Sides::new(vault, VaultService::start(server_copy)?);
             let agents = Arc::new(agent_access(
                 app.handle(),
-                vault.queue(),
+                sides.local.queue(),
                 &device_id,
                 data_dir,
             ));
             app.manage(AppState {
-                vault,
+                sides,
+                server,
+                server_index_cache,
                 device_id,
                 watcher: Mutex::new(None),
                 chosen: Mutex::new(None),
@@ -282,7 +318,14 @@ pub fn run() {
             if let Some(root) = root {
                 attach(app.handle(), &root);
             }
+            if let Some(root) = server_root {
+                allow_attachments(app.handle(), &root);
+            }
             agents.launch();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<AppState>().server.load_token().await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -330,6 +373,11 @@ pub fn run() {
             agent_commands::set_agent_port,
             agent_commands::new_agent_token,
             agent_commands::agent_mcp_config,
+            server_commands::server_info,
+            server_commands::set_server,
+            server_commands::pair_server,
+            server_commands::server_status,
+            server_commands::sync_now,
         ])
         .run(tauri::generate_context!())
         .expect("CortexMD failed to start");

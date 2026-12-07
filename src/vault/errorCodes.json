@@ -19,5 +19,6 @@
   "NOT_TEXT",
   "TOO_BROAD",
   "BUSY",
-  "NOT_READABLE"
+  "NOT_READABLE",
+  "SERVER_OFFLINE"
 ]

@@ -17,19 +17,27 @@ pub trait SecretStore: Send + Sync {
     fn save(&self, token: &str) -> Result<(), String>;
 }
 
-// Windows Credential Manager or the Linux Secret Service. Calls may wait on the OS (an
-// unlock prompt), so they run off the async runtime.
-pub struct Keyring;
+// Windows Credential Manager or the Linux Secret Service, one entry per secret. Calls may
+// wait on the OS (an unlock prompt), so they run off the async runtime.
+pub struct Keyring {
+    user: &'static str,
+}
 
 impl Keyring {
-    fn entry() -> keyring::Result<keyring::Entry> {
-        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+    pub const AGENT: Keyring = Keyring { user: KEYRING_USER };
+    // The Server side's device token (docs/02 §1, Device Tokens).
+    pub const DEVICE: Keyring = Keyring {
+        user: "server-device-token",
+    };
+
+    fn entry(&self) -> keyring::Result<keyring::Entry> {
+        keyring::Entry::new(KEYRING_SERVICE, self.user)
     }
 }
 
 impl SecretStore for Keyring {
     fn load(&self) -> Result<Option<String>, String> {
-        match Self::entry().and_then(|entry| entry.get_password()) {
+        match self.entry().and_then(|entry| entry.get_password()) {
             Ok(token) => Ok(Some(token)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(error.to_string()),
@@ -37,7 +45,7 @@ impl SecretStore for Keyring {
     }
 
     fn save(&self, token: &str) -> Result<(), String> {
-        Self::entry()
+        self.entry()
             .and_then(|entry| entry.set_password(token))
             .map_err(|error| error.to_string())
     }

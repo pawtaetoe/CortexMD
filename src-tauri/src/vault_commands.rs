@@ -149,7 +149,8 @@ type OpenVault = (PathBuf, bool);
 
 async fn open_vault(state: &AppState) -> CommandResult<Option<OpenVault>> {
     Ok(state
-        .vault
+        .sides
+        .local
         .with_slot(|open| {
             open.as_ref()
                 .map(|vault| (vault.root().to_path_buf(), vault.is_read_only()))
@@ -239,7 +240,8 @@ async fn blocking<T: Send + 'static>(
 #[tauri::command]
 pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState> {
     let open = state
-        .vault
+        .sides
+        .local
         .with_slot(|open| {
             open.as_mut().map(|vault| {
                 let open = (vault.root().to_path_buf(), vault.is_read_only());
@@ -523,7 +525,8 @@ async fn switch_to(
     // Dropping only signals the watcher's thread; `rescan` skips a vault no longer open.
     drop(lock(&state.watcher).take());
     let old = state
-        .vault
+        .sides
+        .local
         .with_slot(move |slot| slot.replace(vault))
         .await?;
     *lock(&state.unavailable) = None;

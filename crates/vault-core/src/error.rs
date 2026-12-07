@@ -100,6 +100,7 @@ error_codes! {
     TooBroad => "TOO_BROAD",
     Busy => "BUSY",
     NotReadable => "NOT_READABLE",
+    ServerOffline => "SERVER_OFFLINE",
 }
 
 impl serde::Serialize for ErrorCode {

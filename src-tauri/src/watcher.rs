@@ -48,8 +48,12 @@ impl VaultWatcher {
 fn rescan(app: &AppHandle, root: &Path) {
     let state = app.state::<AppState>();
     let root = root.to_path_buf();
-    let changed =
-        tauri::async_runtime::block_on(state.vault.run(move |vault| rescan_vault(vault, &root)));
+    let changed = tauri::async_runtime::block_on(
+        state
+            .sides
+            .local
+            .run(move |vault| rescan_vault(vault, &root)),
+    );
     match changed {
         Ok(Ok(Some(paths))) if !paths.is_empty() => {
             let _ = app.emit(VAULT_CHANGED, paths);

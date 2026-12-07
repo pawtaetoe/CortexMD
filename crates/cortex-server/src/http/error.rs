@@ -55,7 +55,8 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::NotText
         | ErrorCode::TooBroad
         | ErrorCode::Busy
-        | ErrorCode::NotReadable => StatusCode::INTERNAL_SERVER_ERROR,
+        | ErrorCode::NotReadable
+        | ErrorCode::ServerOffline => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

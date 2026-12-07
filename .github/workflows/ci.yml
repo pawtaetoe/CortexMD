@@ -119,7 +119,7 @@ jobs:
       - run: xvfb-run -a yarn e2e
 
   # A debug APK for 64-bit ARM phones (docs/05 §1), kept as a download on the run; signed
-  # release builds come with signing (Phase 6).
+  # builds come with releases (release-android).
   android:
     name: Android build
     runs-on: ubuntu-latest
@@ -149,6 +149,13 @@ jobs:
           name: cortexmd-android-debug
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+      # The release build too, unsigned, so shrinking or packaging trouble shows before a
+      # release does.
+      - run: yarn tauri android build --aab --target aarch64
+      - name: Check the AAB was made
+        run: |
+          shopt -s globstar
+          ls -l src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
 
   # A draft release for this push to main, filled by the builds below, then published.
   release-draft:
@@ -211,9 +218,85 @@ jobs:
           releaseId: ${{ needs.release-draft.outputs.id }}
           tauriScript: yarn tauri
 
+  # A signed APK to install directly and an AAB to upload to Google Play, both signed with
+  # the Play upload key from secrets (docs/05 §1). Skipped, with a warning, until they're set.
+  release-android:
+    name: Release (Android)
+    needs: release-draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      UPLOAD_KEY: ${{ secrets.ANDROID_UPLOAD_KEY }}
+      UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+      UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+    steps:
+      - id: key
+        run: |
+          if [ -z "$UPLOAD_KEY" ]; then
+            echo "::warning::No Android upload key in secrets, so this release has no Android builds (docs/05 §1)."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/checkout@v4
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - if: steps.key.outputs.set == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - if: steps.key.outputs.set == 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+      - if: steps.key.outputs.set == 'true'
+        name: Write the upload key
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "$UPLOAD_KEY" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/upload.jks"
+            echo "keyAlias=$UPLOAD_KEY_ALIAS"
+            echo "password=$UPLOAD_KEY_PASSWORD"
+          } > src-tauri/gen/android/keystore.properties
+      - if: steps.key.outputs.set == 'true'
+        run: yarn install --frozen-lockfile
+      # Play refuses a versionCode it has seen, so each run's number is the next one.
+      - if: steps.key.outputs.set == 'true'
+        run: >-
+          yarn tauri android build --apk --aab --target aarch64
+          --config '{"bundle":{"android":{"versionCode":${{ github.run_number }}}}}'
+      - if: steps.key.outputs.set == 'true'
+        name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s globstar nullglob
+          version=$(node -p "require('./package.json').version")
+          out=src-tauri/gen/android/app/build/outputs
+          apks=($out/apk/**/*release*.apk)
+          aabs=($out/bundle/**/*.aab)
+          if [ ${#apks[@]} -ne 1 ] || [ ${#aabs[@]} -ne 1 ]; then
+            echo "::error::Expected one release APK and one AAB: ${apks[*]} ${aabs[*]}"
+            exit 1
+          fi
+          cp "${apks[0]}" "CortexMD_${version}_android.apk"
+          cp "${aabs[0]}" "CortexMD_${version}_android.aab"
+          tag="v${version}-build.${{ github.run_number }}"
+          gh release upload "$tag" "CortexMD_${version}_android.apk" "CortexMD_${version}_android.aab"
+
   release-publish:
     name: Release (publish)
-    needs: [release-draft, release-desktop]
+    needs: [release-draft, release-desktop, release-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

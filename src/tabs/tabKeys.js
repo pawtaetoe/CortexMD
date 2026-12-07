@@ -8,7 +8,9 @@ import { isModShortcut } from '../ui/keys.js'
 // - `{ kind: 'number', number }`: Ctrl/⌘+1 to 9, by the physical digit key.
 // Alt is never held, so the editor's Ctrl+Alt+1–6 headings and Ctrl+Shift+7–9 lists stay.
 export function tabShortcut(event, apple = IS_APPLE) {
-  if (event.key === 'Tab' && event.ctrlKey && !event.metaKey && !event.altKey) {
+  // By the physical key too: with Shift, WebKitGTK reports GTK's ISO_Left_Tab, not 'Tab'.
+  const tab = event.key === 'Tab' || event.code === 'Tab'
+  if (tab && event.ctrlKey && !event.metaKey && !event.altKey) {
     return { kind: 'step', step: event.shiftKey ? -1 : 1 }
   }
   if (isModShortcut(event, 't', { apple })) return { kind: 'new' }

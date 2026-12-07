@@ -11,6 +11,12 @@ describe('tabShortcut', () => {
     ['Ctrl+W', { key: 'w', ctrlKey: true }, { kind: 'close' }],
     ['Ctrl+Tab', { key: 'Tab', ctrlKey: true }, { kind: 'step', step: 1 }],
     ['Ctrl+Shift+Tab', { key: 'Tab', ctrlKey: true, shiftKey: true }, { kind: 'step', step: -1 }],
+    // WebKitGTK reports Shift+Tab (ISO_Left_Tab) with no usable key name.
+    [
+      'Ctrl+Shift+Tab on WebKitGTK',
+      { key: 'Unidentified', code: 'Tab', ctrlKey: true, shiftKey: true },
+      { kind: 'step', step: -1 },
+    ],
     ['Ctrl+1', { key: '1', code: 'Digit1', ctrlKey: true }, { kind: 'number', number: 1 }],
     ['Ctrl+8', { key: '8', code: 'Digit8', ctrlKey: true }, { kind: 'number', number: 8 }],
     ['Ctrl+9', { key: '9', code: 'Digit9', ctrlKey: true }, { kind: 'number', number: 9 }],

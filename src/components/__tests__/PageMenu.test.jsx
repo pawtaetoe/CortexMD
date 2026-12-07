@@ -122,6 +122,22 @@ describe('PageMenu', () => {
     expect(container.textContent).toContain('open read-only. Update CortexMD to make changes.')
   })
 
+  it('leads with Compare for a conflict copy whose page is listed, and runs it', () => {
+    mount({ copyOf: 'plan.md' })
+    expect(document.activeElement.textContent).toBe('Compare with original…')
+    act(() => document.activeElement.click())
+    expect(onRun).toHaveBeenCalledWith('compare')
+  })
+
+  it('offers no Compare for other pages, or in a read-only vault', () => {
+    const items = () =>
+      [...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)
+    mount()
+    expect(items()).not.toContain('Compare with original…')
+    mount({ copyOf: 'plan.md', readOnly: true })
+    expect(items()).not.toContain('Compare with original…')
+  })
+
   it('has no Add property group when nothing is missing', () => {
     mount()
     expect(container.querySelector('[aria-label="Add property"]')).toBe(null)

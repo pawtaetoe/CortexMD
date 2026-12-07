@@ -130,6 +130,29 @@ describe('NoteEditor, a press below the text with Linked from entries', () => {
   })
 })
 
+describe('NoteEditor, opened from Linked from', () => {
+  const BODY = 'Intro\n\nSee [[plan]] here\n\nMore\n\nAgain [[Plan]]\n'
+  const selection = () => body().editor.state.selection.from
+  const glowing = () => [...body().querySelectorAll('.link-flash')].map((el) => el.textContent)
+
+  it('puts the cursor at the link, its block glowing', async () => {
+    await mount({ path: 'zeta.md', body: BODY, focus: { link: 'plan.md', snippet: 'See' } })
+    // "Intro" fills 0–7; "See " runs 8–12.
+    expect(selection()).toBe(12)
+    expect(body().contains(document.activeElement)).toBe(true)
+    expect(glowing()).toHaveLength(1)
+  })
+
+  it('moves to the link again when asked while open', async () => {
+    const focus = { link: 'plan.md', snippet: 'See [[plan]] here' }
+    await mount({ path: 'zeta.md', body: BODY, focus })
+    // The cursor wandered off to the end.
+    act(() => body().editor.commands.focus('end'))
+    await mount({ path: 'zeta.md', body: BODY, focus: { ...focus } })
+    expect(selection()).toBe(12)
+  })
+})
+
 describe('NoteEditor, a conflict copy', () => {
   const COPY = 'plan.conflict-me.md'
   const parts = (body, rev) => ({ frontmatter: '', body, review: '', properties: {}, rev })
@@ -234,6 +257,70 @@ describe('NoteEditor, a conflict copy', () => {
     await conflict({ status: 'deleted', copy: COPY })
     expect(button('Open copy')).toBeDefined()
     expect(button('Compare')).toBeUndefined()
+  })
+})
+
+describe('NoteEditor, a conflict copy found later', () => {
+  const COPY = 'plan.conflict-other.md'
+  const MINE = { frontmatter: '', body: 'Mine\n', review: '', properties: {}, rev: 'c1' }
+  const BASE = { body: 'Base\n', properties: {}, rev: 'r1' }
+
+  const button = (label) =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === label)
+  const dialog = () => container.querySelector('[role="dialog"]')
+  const notice = () => container.querySelector('article [role="status"].mb-6')
+  const settle = () => act(async () => {})
+
+  beforeEach(() => {
+    readNote.mockResolvedValue(MINE)
+    compareNotes.mockResolvedValue([[{ kind: 'added', text: 'Mine' }]])
+    // A test above leaves it refusing.
+    keepTheirs.mockResolvedValue()
+  })
+
+  it('opens Compare when asked, and Keep theirs bins the copy against both as compared', async () => {
+    const onCopyBinned = vi.fn()
+    await mount({ initialNote: BASE, compareRequest: { copy: COPY }, onCopyBinned })
+    await settle()
+    expect(compareNotes).toHaveBeenCalledExactlyOnceWith('plan.md', COPY)
+    expect(dialog().textContent).toContain('Yours: Mine')
+    act(() => button('Keep theirs').click())
+    await settle()
+    expect(keepTheirs).toHaveBeenCalledExactlyOnceWith('plan.md', BASE, COPY, MINE)
+    expect(onCopyBinned).toHaveBeenCalledExactlyOnceWith(COPY)
+    expect(dialog()).toBeNull()
+  })
+
+  it('opens Compare again for each new request, not on other renders', async () => {
+    const request = { copy: COPY }
+    await mount({ initialNote: BASE, compareRequest: request })
+    act(() => container.querySelector('[aria-label="Close compare"]').click())
+    await mount({ initialNote: BASE, compareRequest: request })
+    expect(dialog()).toBeNull()
+    await mount({ initialNote: BASE, compareRequest: { copy: COPY } })
+    expect(dialog()).not.toBeNull()
+  })
+
+  it('says on the copy which page it was kept from, offering Compare', async () => {
+    const onCompareCopy = vi.fn()
+    await mount({ path: COPY, copyOf: { original: 'plan.md' }, onCompareCopy })
+    expect(notice().textContent).toContain('A copy of “Plan”, kept when edits to it overlapped.')
+    act(() => button('Compare').click())
+    expect(onCompareCopy).toHaveBeenCalledOnce()
+  })
+
+  it('offers no Compare on a copy with no page beside it, or in a read-only vault', async () => {
+    await mount({ path: COPY, copyOf: { original: null }, onCompareCopy: vi.fn() })
+    expect(notice().textContent).toContain('The page it was kept from isn’t beside it anymore.')
+    expect(button('Compare')).toBeUndefined()
+    await mount({ path: COPY, copyOf: { original: 'plan.md' }, readOnly: true })
+    expect(notice().textContent).toContain('A copy of “Plan”')
+    expect(button('Compare')).toBeUndefined()
+  })
+
+  it('shows no copy notice on other pages', async () => {
+    await mount()
+    expect(notice()).toBeNull()
   })
 })
 

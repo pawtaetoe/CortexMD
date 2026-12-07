@@ -69,10 +69,13 @@ describe('LinkedFrom', () => {
     expect(container.innerHTML).toBe('')
   })
 
-  it('opens a linking page with the cursor in its text', async () => {
+  it('opens a linking page at its link to this one', async () => {
     await mount()
     act(() => entries()[1].click())
-    expect(onOpen).toHaveBeenCalledWith({ path: 'zeta.md', title: 'Zeta' }, 'body')
+    expect(onOpen).toHaveBeenCalledWith(
+      { path: 'zeta.md', title: 'Zeta' },
+      { link: 'plan.md', snippet: 'See [[plan|the plan]]' },
+    )
   })
 
   it('collapses and expands from its caret', async () => {
@@ -131,7 +134,10 @@ describe('LinkedFrom', () => {
     await mount('new/plan.md', listing('new/plan.md'))
     expect(entries()).toHaveLength(2)
     act(() => entries()[1].click())
-    expect(onOpen).toHaveBeenCalledWith({ path: 'new/zeta.md', title: 'Zeta' }, 'body')
+    expect(onOpen).toHaveBeenCalledWith(
+      { path: 'new/zeta.md', title: 'Zeta' },
+      { link: 'new/plan.md', snippet: 'See [[plan|the plan]]' },
+    )
     await act(async () => resolve(LINKS.slice(0, 1)))
     expect(entries()).toHaveLength(1)
   })

@@ -4,11 +4,23 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App.jsx'
 import { toggleFold } from '../editor/extensions/headingFolds.js'
-import { listNotes, movePage, saveNote } from '../vault.js'
+import {
+  compareNotes,
+  createNote,
+  keepTheirs,
+  linkedFrom,
+  listNotes,
+  movePage,
+  readNote,
+  saveNote,
+} from '../vault.js'
 
 vi.mock('../vault.js', async (importOriginal) => ({
   ...(await importOriginal()),
   binPage: vi.fn(async () => {}),
+  compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),
+  createNote: vi.fn(),
+  keepTheirs: vi.fn(async () => {}),
   linkedFrom: vi.fn(async () => []),
   listNotes: vi.fn(),
   movePage: vi.fn(),
@@ -19,8 +31,11 @@ vi.mock('../vault.js', async (importOriginal) => ({
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
-// jsdom has no layout.
+// jsdom has no layout; focusing the text scrolls the caret into view.
+const LINE = { left: 0, top: 0, right: 0, bottom: 16, width: 0, height: 16, x: 0, y: 0 }
 Element.prototype.scrollIntoView = () => {}
+Range.prototype.getClientRects = () => [LINE]
+Range.prototype.getBoundingClientRect = () => LINE
 
 const VAULT = '/home/me/Notes'
 const BEFORE = [
@@ -122,10 +137,167 @@ describe('App, page stores across moves and the Bin', () => {
   })
 })
 
+describe('App, New page', () => {
+  it('opens the new page with its title to type in', async () => {
+    const page = { path: 'Untitled.md', title: 'Untitled' }
+    createNote.mockResolvedValue(page)
+    readNote.mockResolvedValueOnce({ body: '', properties: { title: 'Untitled' }, rev: 'r1' })
+    await act(async () =>
+      root.render(
+        <App vault={{ root: VAULT, name: 'Notes' }} initial={{ items: BEFORE, last: null }} />,
+      ),
+    )
+    listNotes.mockResolvedValue([...BEFORE, page])
+    const button = [...container.querySelectorAll('nav button')].find(
+      (each) => each.textContent === '+ New page',
+    )
+    await act(async () => button.click())
+    await settle()
+    // A string's own `link` method once passed for a jump to a link and broke the page.
+    const title = container.querySelector('input[aria-label="Title"]')
+    expect(title.value).toBe('Untitled')
+    expect(document.activeElement).toBe(title)
+  })
+})
+
+describe('App, a Linked from entry', () => {
+  afterEach(() => linkedFrom.mockResolvedValue([]))
+
+  it('opens the linking page with the cursor at its link', async () => {
+    const note = (body) => ({ body, properties: {}, rev: 'r1' })
+    readNote.mockResolvedValueOnce(note('Intro\n\nSee [[A]]\n'))
+    linkedFrom.mockResolvedValue([{ path: 'x.md', title: 'X', snippet: 'See [[A]]' }])
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note: note('A\n') } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+    const entry = container.querySelector('section[aria-label="Linked from"] li button')
+    await act(async () => entry.click())
+    await settle()
+    const { editor } = container.querySelector('.note-content')
+    expect(editor.getText()).toContain('Intro')
+    // "Intro" fills 0–7; "See " runs 8–12.
+    expect(editor.state.selection.from).toBe(12)
+    expect(container.querySelectorAll('.link-flash')).toHaveLength(1)
+  })
+
+  it('opens it with a crossfade, never morphing its sidebar row into the title', async () => {
+    const note = (body) => ({ body, properties: {}, rev: 'r1' })
+    readNote.mockResolvedValueOnce(note('See [[A]]\n'))
+    linkedFrom.mockResolvedValue([{ path: 'x.md', title: 'X', snippet: 'See [[A]]' }])
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note: note('A\n') } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+    expect(container.querySelector('[data-note-link="x.md"]')).not.toBeNull()
+    const morphed = []
+    document.startViewTransition = (update) => {
+      update()
+      morphed.push(document.documentElement.classList.contains('morph-to-title'))
+      return { finished: Promise.resolve() }
+    }
+    window.matchMedia = () => ({ matches: false })
+    try {
+      const entry = container.querySelector('section[aria-label="Linked from"] li button')
+      await act(async () => entry.click())
+      await settle()
+    } finally {
+      delete document.startViewTransition
+      delete window.matchMedia
+    }
+    expect(morphed).toEqual([false])
+  })
+})
+
+describe('App, a conflict copy found later', () => {
+  const COPY = 'a.conflict-other.md'
+  const ITEMS = [...BEFORE, { path: COPY, title: 'A', conflict: { original: 'a.md' } }]
+  const note = (body, rev) => ({ frontmatter: '', body, review: '', properties: {}, rev })
+  const dialog = () => document.querySelector('[role="dialog"][aria-labelledby="compare-heading"]')
+  const button = (label) =>
+    [...container.querySelectorAll('button')].find((each) => each.textContent === label)
+
+  // Opens the copy, its page `a.md` holding `Theirs`.
+  async function openCopy() {
+    listNotes.mockResolvedValue(ITEMS)
+    readNote.mockImplementation(async (path) =>
+      path === COPY ? note('Mine\n', 'c1') : note('Theirs\n', 'r1'),
+    )
+    const initial = { items: ITEMS, last: { entry: ITEMS[2], note: note('Mine\n', 'c1') } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+  }
+
+  afterEach(() =>
+    readNote.mockImplementation(async () => ({
+      body: '## Plan\n\nText\n',
+      properties: {},
+      rev: 'r1',
+    })),
+  )
+
+  it('opens its page with Compare from the ⋯ menu, and Keep theirs bins the copy', async () => {
+    await openCopy()
+    await runPageAction('Compare with original…')
+    expect(container.querySelector('.note-content').editor.getText()).toBe('Theirs')
+    expect(compareNotes).toHaveBeenCalledExactlyOnceWith('a.md', COPY)
+    expect(dialog().textContent).toContain('Yours: Mine')
+    listNotes.mockResolvedValue(BEFORE)
+    act(() =>
+      [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep theirs').click(),
+    )
+    await settle()
+    expect(keepTheirs).toHaveBeenCalledExactlyOnceWith(
+      'a.md',
+      note('Theirs\n', 'r1'),
+      COPY,
+      note('Mine\n', 'c1'),
+    )
+    expect(dialog()).toBeNull()
+    expect(container.querySelector(`[data-note-link="${COPY}"]`)).toBeNull()
+  })
+
+  it('saves what was typed in the copy before comparing from its notice', async () => {
+    saveNote.mockResolvedValue({ status: 'saved', note: note('Mine typed\n', 'c2'), merged: false })
+    await openCopy()
+    expect(button('Compare')).toBeDefined()
+    act(() => container.querySelector('.note-content').editor.commands.insertContent(' typed'))
+    await act(async () => button('Compare').click())
+    await settle()
+    expect(saveNote).toHaveBeenCalledOnce()
+    expect(saveNote.mock.calls[0][0]).toBe(COPY)
+    expect(saveNote.mock.invocationCallOrder[0]).toBeLessThan(
+      compareNotes.mock.invocationCallOrder[0],
+    )
+    expect(dialog()).not.toBeNull()
+  })
+
+  it('keeps the copy open when what was typed in it could not be saved', async () => {
+    saveNote
+      .mockResolvedValue({ status: 'saved', note: note('Mine typed\n', 'c2'), merged: false })
+      .mockRejectedValueOnce(new Error('Disk full'))
+    await openCopy()
+    act(() => container.querySelector('.note-content').editor.commands.insertContent(' typed'))
+    await act(async () => button('Compare').click())
+    await settle()
+    expect(saveNote.mock.calls[0][0]).toBe(COPY)
+    expect(compareNotes).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(container.querySelector('.note-content').editor.getText()).toContain('typed')
+    expect(container.textContent).toContain(
+      'Couldn’t save “A”, so it stays open. Your edits are still here.',
+    )
+  })
+})
+
 describe('App, pages renamed on opening the vault', () => {
   const render = (vault, initial = { items: BEFORE, last: null }) =>
     act(async () => root.render(<App vault={vault} initial={initial} />))
-  const notice = () => container.querySelector('section[aria-label="Renamed pages"]') ?? undefined
+  const labels = ['Renamed pages', 'Pages left out', 'Renamed and left-out pages']
+  const notice = () =>
+    container.querySelector(labels.map((label) => `section[aria-label="${label}"]`).join()) ??
+    undefined
   const news = () => container.querySelector('p[role="status"]').textContent
   const page = (from, to) => ({ from, to, linksUpdated: true })
 
@@ -153,8 +325,61 @@ describe('App, pages renamed on opening the vault', () => {
 
   it('says one page was renamed, and nothing when none were', async () => {
     await render({ root: VAULT, name: 'Notes', renamed: [page('a:b.md', 'a-b.md')] })
+    expect(notice().getAttribute('aria-label')).toBe('Renamed pages')
     expect(notice().textContent).toContain('A page was renamed')
     await render({ root: VAULT, name: 'Notes', renamed: [] })
+    expect(notice()).toBeUndefined()
+  })
+
+  it('lists pages left out as too deep to rename, alone or after the renames', async () => {
+    await render({ root: VAULT, name: 'Notes', renamed: [], tooLong: ['a/b/deep.md'] })
+    expect(notice().getAttribute('aria-label')).toBe('Pages left out')
+    expect(notice().textContent).toContain(
+      'A page is left out because the folders above it have names too long',
+    )
+    expect(notice().textContent).not.toContain('renamed because')
+    expect(news()).toContain('A page is left out')
+    expect([...notice().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'a/b/deep',
+    ])
+    const tooLong = Array.from({ length: 6 }, (_, i) => `a/${i}.md`)
+    await render({ root: VAULT, name: 'Notes', renamed: [page('a:b.md', 'a-b.md')], tooLong })
+    expect(notice().getAttribute('aria-label')).toBe('Renamed and left-out pages')
+    expect(notice().textContent).toContain('A page was renamed')
+    expect(notice().textContent).toContain('6 pages are left out')
+    expect(notice().textContent).toContain('bring them in.')
+    const items = [...notice().querySelectorAll('li')].map((item) => item.textContent)
+    expect(items).toEqual(['a:b →is now a-b', 'a/0', 'a/1', 'a/2', 'a/3', 'a/4', 'and 1 more'])
+    act(() => notice().querySelector('button').click())
+    expect(notice()).toBeUndefined()
+  })
+
+  it('lists pages that kept their names with why, after those too deep', async () => {
+    const kept = [
+      { path: 'n:in-use.md', reason: 'inUse' },
+      { path: 'locked/n:ro.md', reason: 'noPermission' },
+      { path: 'n:full.md', reason: 'noFreeName' },
+      { path: 'caf\\xE9', reason: 'failed' },
+    ]
+    await render({ root: VAULT, name: 'Notes', renamed: [], kept })
+    expect(notice().getAttribute('aria-label')).toBe('Pages left out')
+    expect(notice().textContent).toContain('4 pages keep names some systems don’t allow')
+    expect(news()).toContain('4 pages keep names')
+    expect([...notice().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'n:in-use: open in another app',
+      'locked/n:ro: CortexMD isn’t allowed to change it',
+      'n:full: every other name for it is taken',
+      'caf\\xE9: renaming it didn’t work',
+    ])
+    const one = [{ path: 'n:x.md', reason: 'inUse' }]
+    await render({ root: VAULT, name: 'Notes', renamed: [], tooLong: ['a/deep.md'], kept: one })
+    expect(notice().textContent).toContain('A page keeps a name some systems don’t allow')
+    expect(notice().textContent).toContain('A page is left out because the folders')
+    expect([...notice().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'a/deep',
+      'n:x: open in another app',
+    ])
+    act(() => notice().querySelector('button').click())
     expect(notice()).toBeUndefined()
   })
 
@@ -188,6 +413,29 @@ describe('App, pages renamed on opening the vault', () => {
     expect(stored('folds')).toEqual({ 'idea-2/child.md': [FOLD] })
     expect(localStorage.getItem(`cortexmd.lastNote:${VAULT}`)).toBe('idea-2/child.md')
     expect(container.querySelector('.note-content')).not.toBeNull()
+  })
+
+  const IDEA = [{ path: 'idea-2.md', title: 'Idea' }, ...BEFORE]
+  it.each([
+    ['at launch', null],
+    ['after a vault switch', { items: IDEA, last: null }],
+  ])('shows the pin of a page renamed on opening with the list, %s', async (_, initial) => {
+    const proto = HTMLElement.prototype
+    const { animate } = proto
+    proto.animate = vi.fn(() => ({ cancel() {} }))
+    window.matchMedia = () => ({ matches: false })
+    try {
+      localStorage.setItem(`cortexmd.pins:${VAULT}`, JSON.stringify(['idea.md']))
+      listNotes.mockResolvedValue(IDEA)
+      await render({ root: VAULT, name: 'Notes', renamed: [page('idea.md', 'idea-2.md')] }, initial)
+      await settle()
+      expect(container.querySelector('[data-flip="pinned:idea-2.md"]')).not.toBeNull()
+      // Nothing fades in.
+      expect(proto.animate).not.toHaveBeenCalled()
+    } finally {
+      proto.animate = animate
+      delete window.matchMedia
+    }
   })
 })
 

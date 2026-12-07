@@ -66,6 +66,6 @@ export const Wikilink = Node.create({
   renderMarkdown: (node) => toWikilinkMarkdown(node.attrs),
 })
 
-function toWikilinkMarkdown({ target, alias }) {
+export function toWikilinkMarkdown({ target, alias }) {
   return alias ? `[[${target}|${alias}]]` : `[[${target}]]`
 }

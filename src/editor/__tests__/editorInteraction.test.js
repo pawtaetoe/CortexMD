@@ -89,8 +89,8 @@ describe('Turn into keeps the caret at the same text offset', () => {
     expect(caret()).toEqual({ empty: true, text: TEXT, offset: 6 })
   })
 
-  it.each(['bulletList', 'orderedList', 'taskList'])('from a nested item to %s', (id) => {
-    open(`- outer\n  - ${TEXT}\n`)
+  it.each(kinds)('from a nested item to %s', (id) => {
+    open(`- outer\n  - before\n  - ${TEXT}\n    - nested\n  - after\n`)
     caretIn(TEXT, 2)
     turnBlockInto(editor, currentBlock(editor.state), item(id))
     expect(caret()).toEqual({ empty: true, text: TEXT, offset: 2 })
@@ -190,16 +190,14 @@ describe('Turn into keeps folds', () => {
     expect(isFolded(editor.state, headingPos())).toBe(true)
   })
 
-  it('of headings in each of several blocks turned at once', () => {
+  it('of headings in several blocks wrapped in one', () => {
     open('Intro\n\n> ## Plan\n>\n> a\n\n> ## Next\n>\n> b\n', ['2:0:Plan', '2:0:Next'])
     const { doc } = editor.state
     const last = doc.content.size - doc.lastChild.nodeSize
     const selection = BlockSelection.create(doc, 0, last)
     editor.view.dispatch(editor.state.tr.setSelection(selection))
     turnBlocksInto(editor, { from: selection.from, to: selection.to }, item('callout'))
-    expect(markdown()).toBe(
-      '> [!INFO]\n> Intro\n\n> [!INFO]\n> ## Plan\n>\n> a\n\n> [!INFO]\n> ## Next\n>\n> b\n',
-    )
+    expect(markdown()).toBe('> [!INFO]\n> Intro\n>\n> ## Plan\n>\n> a\n>\n> ## Next\n>\n> b\n')
     expect(folds()).toHaveLength(2)
     editor.state.doc.descendants((node, pos) => {
       if (node.type.name === 'heading') expect(isFolded(editor.state, pos)).toBe(true)

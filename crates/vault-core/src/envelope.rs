@@ -94,7 +94,15 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
                 expected.insert(Value::from(*key), value.clone());
                 let mut entry = Mapping::new();
                 entry.insert(Value::from(*key), value.clone());
-                serde_norway::to_string(&entry).map_err(|_| invalid())?
+                let rendered = serde_norway::to_string(&entry).map_err(|_| invalid())?;
+                let quoted = value
+                    .as_str()
+                    .filter(|text| is_base_sixty(text))
+                    .and_then(|text| {
+                        let name = rendered.strip_suffix(&format!(" {text}\n"))?;
+                        Some(format!("{name} '{text}'\n"))
+                    });
+                quoted.unwrap_or(rendered)
             }
             None => {
                 expected.remove(*key);
@@ -121,6 +129,15 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
         Some(map) if map == expected => Ok(edited),
         _ => Err(invalid()),
     }
+}
+
+// Digits joined by colons (`17:00`), which YAML 1.1 readers such as PyYAML take, unquoted,
+// as a base-60 number.
+fn is_base_sixty(text: &str) -> bool {
+    text.contains(':')
+        && text
+            .split(':')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 // `key:` at the start of a line, followed by a space, a tab, or nothing.
@@ -269,6 +286,19 @@ mod tests {
             let edited = edit_frontmatter("---\ntitle: T\n---\n", &[set("title", value)]).unwrap();
             let map = Envelope::split(&edited).frontmatter_map().unwrap();
             assert_eq!(frontmatter_str(&map, "title"), Some(value), "{edited}");
+        }
+    }
+
+    #[test]
+    fn edit_quotes_times_older_yaml_reads_as_numbers() {
+        let edited = edit_frontmatter("", &[set("end_time", "17:00"), set("ratio", "1:2:30")]);
+        assert_eq!(
+            edited.unwrap(),
+            "---\nend_time: '17:00'\nratio: '1:2:30'\n---\n"
+        );
+        for plain in ["9:3a", "1:2 x", "2026-12-14"] {
+            let edited = edit_frontmatter("", &[set("time", plain)]).unwrap();
+            assert!(!edited.contains('\''), "{edited}");
         }
     }
 

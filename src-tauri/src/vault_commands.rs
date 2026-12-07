@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 use vault_core::{
-    ErrorCode, FolderKind, Renamed, Vault, VaultError, folder_name, inspect_folder, is_vault,
+    ErrorCode, FolderKind, Renames, Vault, VaultError, folder_name, inspect_folder, is_vault,
     on_network_drive, remove_vault_data,
 };
 
@@ -21,7 +21,8 @@ use crate::{AppState, Unavailable, VAULT_FOLDER, attach, lock, open_renaming, va
 // The open vault: `root` to show and to key what the webview keeps per vault, the chosen
 // folder that couldn't open at launch, if any, whether it is in a newer format, so
 // read-only (docs/05 §3), whether it is on a network drive, which isn't supported
-// (docs/03 §5), and the pages renamed on opening it, told once (docs/03 §2).
+// (docs/03 §5), and the pages renamed or left out on opening it, told once
+// (docs/03 §2).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
@@ -30,7 +31,8 @@ pub struct VaultInfo {
     unavailable: Option<UnavailableInfo>,
     read_only: bool,
     network: bool,
-    renamed: Vec<Renamed>,
+    #[serde(flatten)]
+    renames: Renames,
 }
 
 // A folder that couldn't open: `reason` says why and what to do; `missing` if it isn't there,
@@ -51,9 +53,9 @@ pub enum VaultState {
     Failed(UnavailableInfo),
 }
 
-// What the picked folder would be; `notes` counts its Markdown files, `more` if there are
-// more than were counted, `network` if it is on a network drive. `Refused` carries the
-// error's `code` and `message`.
+// What the picked folder would be: `Ready` opens at once (a local vault), `Confirm` asks
+// first, `network` if it is on a network drive. `Refused` carries the error's `code` and
+// `message`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FolderChoice {
@@ -69,10 +71,35 @@ pub enum FolderChoice {
     },
     Confirm {
         name: String,
-        notes: usize,
-        more: bool,
         network: bool,
+        #[serde(flatten)]
+        folder: Picked,
     },
+}
+
+// What a folder to confirm holds; `notes` counts its Markdown files, `more` if there are
+// more than were counted.
+#[derive(Debug, Serialize)]
+#[serde(tag = "folder", rename_all = "camelCase")]
+pub enum Picked {
+    Vault,
+    Empty,
+    Notes { notes: usize, more: bool },
+}
+
+// Whether a checked folder opens at once: only a vault on a local drive does.
+fn choice(name: String, kind: FolderKind, network: bool) -> FolderChoice {
+    let folder = match kind {
+        FolderKind::Vault if !network => return FolderChoice::Ready { name },
+        FolderKind::Vault => Picked::Vault,
+        FolderKind::Empty => Picked::Empty,
+        FolderKind::Notes { count, more } => Picked::Notes { notes: count, more },
+    };
+    FolderChoice::Confirm {
+        name,
+        network,
+        folder,
+    }
 }
 
 // A vault folder opened on this device: `open` if it is the open one, `unavailable` why
@@ -107,14 +134,14 @@ fn unavailable_info(unavailable: &Unavailable) -> UnavailableInfo {
     }
 }
 
-fn info(state: &AppState, (root, read_only): &OpenVault, renamed: Vec<Renamed>) -> VaultInfo {
+fn info(state: &AppState, (root, read_only): &OpenVault, renames: Renames) -> VaultInfo {
     VaultInfo {
         root: shown(root),
         name: folder_name(root),
         unavailable: lock(&state.unavailable).as_ref().map(unavailable_info),
         read_only: *read_only,
         network: on_network_drive(root),
-        renamed,
+        renames,
     }
 }
 
@@ -221,8 +248,8 @@ pub async fn vault_info(state: State<'_, AppState>) -> CommandResult<VaultState>
             })
         })
         .await?;
-    if let Some((open, renamed)) = open {
-        return Ok(VaultState::Open(info(&state, &open, renamed)));
+    if let Some((open, renames)) = open {
+        return Ok(VaultState::Open(info(&state, &open, renames)));
     }
     let unavailable = lock(&state.unavailable).clone();
     Ok(VaultState::Failed(unavailable_info(
@@ -260,15 +287,7 @@ pub async fn choose_vault_folder(
     let name = folder_name(&root);
     let network = on_network_drive(&root);
     *lock(&state.chosen) = Some(root);
-    Ok(Some(match kind {
-        FolderKind::Vault | FolderKind::Empty => FolderChoice::Ready { name },
-        FolderKind::Notes { count, more } => FolderChoice::Confirm {
-            name,
-            network,
-            notes: count,
-            more,
-        },
-    }))
+    Ok(Some(choice(name, kind, network)))
 }
 
 // Opens the folder `choose_vault_folder` kept.
@@ -325,7 +344,8 @@ fn wont_open(lead: &str, root: &Path, reason: &str) -> CommandError {
     CommandError::new(ErrorCode::NotFound, format!("{lead} “{name}”. {reason}"))
 }
 
-// The vault folders opened on this device, most recent first.
+// The vault folders opened on this device, most recent first. With none open, the one that
+// failed at launch is left out unchecked, as it has its own Try again.
 #[tauri::command]
 pub async fn list_vaults(
     app: AppHandle,
@@ -333,14 +353,28 @@ pub async fn list_vaults(
 ) -> CommandResult<Vec<KnownVault>> {
     let dir = data_dir(&app)?;
     let current = open_root(&state).await?;
+    let failed = lock(&state.unavailable).clone().map(|failed| failed.root);
     blocking(move || {
         let roots = vault_place::known_vaults(&dir).map_err(CommandError::internal)?;
-        Ok(roots
+        Ok(shown_vaults(roots, current.as_deref(), failed.as_deref())
             .iter()
             .map(|root| known_vault(root, current.as_deref()))
             .collect())
     })
     .await
+}
+
+// The listed `roots` to show: all, but `failed` while no vault is `current`.
+fn shown_vaults(
+    roots: Vec<PathBuf>,
+    current: Option<&Path>,
+    failed: Option<&Path>,
+) -> Vec<PathBuf> {
+    let failed = failed.filter(|_| current.is_none());
+    roots
+        .into_iter()
+        .filter(|root| Some(root.as_path()) != failed)
+        .collect()
 }
 
 // Checks the folder, so it runs off the async workers.
@@ -483,10 +517,10 @@ async fn switch_to(
     .await?;
     let Some(mut vault) = opened else {
         let open = open_vault(state).await?.ok_or(VaultGone)?;
-        return Ok(info(state, &open, Vec::new()));
+        return Ok(info(state, &open, Renames::default()));
     };
     let open = (vault.root().to_path_buf(), vault.is_read_only());
-    let renamed = vault.take_renamed();
+    let renames = vault.take_renamed();
     // Dropping only signals the watcher's thread; `rescan` skips a vault no longer open.
     drop(lock(&state.watcher).take());
     let old = state
@@ -499,7 +533,7 @@ async fn switch_to(
     // Closing joins the old vault's attachment worker, which may be mid-extraction; that
     // waits on a blocking thread, not on the vault thread or the switch.
     tauri::async_runtime::spawn_blocking(move || drop(old));
-    Ok(info(state, &open, renamed))
+    Ok(info(state, &open, renames))
 }
 
 // Remembers `root` for the next launch, and first in the list of opened vaults; the default
@@ -579,6 +613,42 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn only_a_local_vault_opens_without_asking() {
+        let shape = |kind, network| serde_json::to_value(choice("Notes".into(), kind, network));
+        assert_eq!(
+            shape(FolderKind::Vault, false).unwrap(),
+            serde_json::json!({ "status": "ready", "name": "Notes" }),
+        );
+        assert_eq!(
+            shape(FolderKind::Vault, true).unwrap(),
+            serde_json::json!({
+                "status": "confirm", "name": "Notes", "network": true, "folder": "vault",
+            }),
+        );
+        assert_eq!(
+            shape(FolderKind::Empty, false).unwrap(),
+            serde_json::json!({
+                "status": "confirm", "name": "Notes", "network": false, "folder": "empty",
+            }),
+        );
+        assert_eq!(
+            shape(FolderKind::Empty, true).unwrap()["network"],
+            serde_json::json!(true),
+        );
+        let notes = FolderKind::Notes {
+            count: 3,
+            more: true,
+        };
+        assert_eq!(
+            shape(notes, false).unwrap(),
+            serde_json::json!({
+                "status": "confirm", "name": "Notes", "network": false, "folder": "notes",
+                "notes": 3, "more": true,
+            }),
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_picked_folder_with_a_subfolder_it_cant_read_says_so() {
@@ -636,6 +706,23 @@ mod tests {
         fs::create_dir(&gone).unwrap();
         assert!(still_a_vault(&gone).is_err());
         assert!(!gone.join(".cortex").exists());
+    }
+
+    #[test]
+    fn the_failed_vault_is_left_out_only_while_none_is_open() {
+        let (a, b) = (PathBuf::from("/v/a"), PathBuf::from("/v/b"));
+        let roots = || vec![a.clone(), b.clone()];
+        assert_eq!(
+            shown_vaults(roots(), None, Some(&b)),
+            std::slice::from_ref(&a)
+        );
+        assert_eq!(shown_vaults(roots(), Some(&a), Some(&b)), roots());
+        assert_eq!(shown_vaults(roots(), None, None), roots());
+        assert_eq!(
+            shown_vaults(roots(), None, Some(Path::new("/v/c"))),
+            roots()
+        );
+        assert!(shown_vaults(Vec::new(), None, Some(&b)).is_empty());
     }
 
     #[test]

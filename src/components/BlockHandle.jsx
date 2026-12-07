@@ -343,7 +343,7 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
   // Dry runs for each type: once per menu, not on every render.
   const turnInto = useMemo(() => {
     const targets = menuTargets(state, block)
-    return turnIntoItems(editor, targets).map((item) => ({
+    return turnIntoItems(editor, targets, menuRange(state, block)).map((item) => ({
       id: `turn:${item.id}`,
       label: item.title,
       icon: <BlockIcon id={item.id} />,

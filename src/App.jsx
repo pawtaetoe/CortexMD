@@ -6,10 +6,16 @@ import { linkedFromAfterMoves } from './components/LinkedFrom.jsx'
 import { NoteEditor } from './components/NoteEditor.jsx'
 import { NotePicker } from './components/NotePicker.jsx'
 import { PageMenu } from './components/PageMenu.jsx'
-import { RenamedNotice, renamedSummary } from './components/RenamedNotice.jsx'
+import {
+  RenamedNotice,
+  hasRenames,
+  renamedSummary,
+  renamesOf,
+} from './components/RenamedNotice.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { Sidebar } from './components/Sidebar.jsx'
 import { VaultPanel } from './components/VaultPanel.jsx'
+import { isLinkJump } from './editor/extensions/linkJump.js'
 import { foldsWith } from './folds.js'
 import { noteToReopen, rememberNote, rememberedAfterMoves } from './lastNote.js'
 import { dismissNetworkNotice, networkSummary, showsNetworkNotice } from './networkNotice.js'
@@ -24,6 +30,7 @@ import {
   isWithin,
   movedPath,
   movesFromRenames,
+  pathsAfterMoves,
   relocatePage,
 } from './pageMoves.js'
 import { PALETTE_SHORTCUT, isPaletteShortcut, paletteCommands } from './palette.js'
@@ -122,25 +129,37 @@ export function App({ vault, initial, onSwitched }) {
   }, [listed])
 
   const openPath = useRef(initial?.last?.entry.path ?? null)
-  // `focus` ('title' | 'rename' | 'body') puts the cursor in the note once it shows, 'rename'
-  // selecting the title; `withHistory`
-  // opens its history panel too.
+  // `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`) puts the cursor in the note
+  // once it shows, 'rename' selecting the title and `{ link }` landing on a link (see
+  // NoteEditor); `panel` opens its history panel too ('history'), or Compare with the conflict
+  // copy at `copy` (`{ compare: copy }`).
   // Resolves to whether the note is open.
   const openNote = useCallback(
-    async (entry, focus, withHistory = false) => {
-      // Reopening the open note would start a second saver over a stale base.
-      if (entry.path === openPath.current) return true
+    async (entry, focus, panel) => {
+      const compare = panel?.compare ? { copy: panel.compare } : undefined
+      // Reopening the open note would start a second saver over a stale base; a jump to a
+      // link in it only moves there, and Compare opens over it.
+      if (entry.path === openPath.current) {
+        if (isLinkJump(focus)) setOpen((shown) => shown && { ...shown, focus })
+        if (compare) setOpen((shown) => shown && { ...shown, compare })
+        return true
+      }
       try {
         const note = await readNote(entry.path)
         const left = openPath.current
         openPath.current = entry.path
         setRecents((recent) => recentsAfterVisit(recent, left, entry.path, listedNow.current))
-        showView(() => {
-          setOpenError(null)
-          setCalendarOpen(false)
-          setOpen({ path: entry.path, title: entry.title, note, focus })
-          setHistoryOpen(withHistory)
-        }, noteSource(entry.path))
+        // A jump to a link scrolls the title away before the new view is captured, so it
+        // crossfades with no morph.
+        showView(
+          () => {
+            setOpenError(null)
+            setCalendarOpen(false)
+            setOpen({ path: entry.path, title: entry.title, note, focus, compare })
+            setHistoryOpen(panel === 'history')
+          },
+          isLinkJump(focus) ? null : noteSource(entry.path),
+        )
         return true
       } catch (error) {
         setOpenError({ entry, message: errorMessage(error) })
@@ -167,23 +186,30 @@ export function App({ vault, initial, onSwitched }) {
   // In-app moves under way: their pins, fonts, folds and recents follow them only once each
   // is done.
   const movesUnderWay = useRef(0)
-  // The vault's renames on opening (`vault.renamed`) whose page stores have followed them.
-  const followedRenames = useRef(null)
+  // The vault's renames on opening (`vault.renamed`), and those the page stores followed.
+  const openingRenames = vault?.renamed
+  const [followedRenames, setFollowedRenames] = useState(null)
+  // Their moves while the page stores have yet to follow them, else null.
+  const launchMoves = useMemo(
+    () =>
+      openingRenames?.length && followedRenames !== openingRenames
+        ? movesFromRenames([...listed], openingRenames)
+        : null,
+    [openingRenames, followedRenames, listed],
+  )
   // Pages deleted or moved by another app take their pins, fonts, folds and recents with
   // them, so none lands on a later page at the same path. Pages renamed on opening keep
   // theirs, and the last note, as after a move; before the launch reopen below runs.
   useEffect(() => {
     if (notes.status !== 'ready' || movesUnderWay.current) return
-    const renamed = vault?.renamed ?? []
-    if (renamed.length && followedRenames.current !== renamed) {
-      followedRenames.current = renamed
-      const moves = movesFromRenames([...listed], renamed)
-      afterMoves(moves)
-      linkedFromAfterMoves(moves)
-      rememberedAfterMoves(root, moves)
+    if (launchMoves) {
+      setFollowedRenames(openingRenames)
+      afterMoves(launchMoves)
+      linkedFromAfterMoves(launchMoves)
+      rememberedAfterMoves(root, launchMoves)
     }
     keepListed(listed)
-  }, [notes, listed, keepListed, vault, afterMoves, root])
+  }, [notes, listed, keepListed, launchMoves, openingRenames, afterMoves, root])
 
   // On launch, once the list and the vault are known, the last note opens; a note opened
   // first wins.
@@ -218,7 +244,19 @@ export function App({ vault, initial, onSwitched }) {
     () => new Map(notes.items.filter((item) => item.icon).map((item) => [item.path, item.icon])),
     [notes.items],
   )
-  const pinnedItems = useMemo(() => pinnedNotes(pins, notes.items), [pins, notes.items])
+  // Each listed conflict copy's `{ original }` (see vault.js `listNotes`).
+  const conflicts = useMemo(
+    () =>
+      new Map(
+        notes.items.filter((item) => item.conflict).map((item) => [item.path, item.conflict]),
+      ),
+    [notes.items],
+  )
+  // Pins renamed on opening show at their new paths with the list, so none fades in after.
+  const pinnedItems = useMemo(
+    () => pinnedNotes(launchMoves ? pathsAfterMoves(pins, launchMoves) : pins, notes.items),
+    [pins, launchMoves, notes.items],
+  )
   const recentItems = useMemo(
     () => recentNotes(recents, notes.items, openedPath),
     [recents, notes.items, openedPath],
@@ -344,7 +382,10 @@ export function App({ vault, initial, onSwitched }) {
             : active?.closest('.note-content')
               ? 'body'
               : undefined
-          setOpen((shown) => shown && { ...shown, path: now, note: reopened, focus })
+          // A remount must not open Compare again.
+          setOpen(
+            (shown) => shown && { ...shown, path: now, note: reopened, focus, compare: undefined },
+          )
         }
         movesUnderWay.current -= 1
       }
@@ -375,16 +416,19 @@ export function App({ vault, initial, onSwitched }) {
     [loadNotes, openNote],
   )
 
+  // Says the open note stays open, as what was typed there couldn't be saved.
+  const keepUnsavedOpen = () =>
+    setOpenError({
+      entry: null,
+      message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
+    })
   // Shows the calendar in place of the open note, once what was typed there is saved.
   const showCalendar = async () => {
     const saver = saverRef.current?.saver
     if (saver) {
       await saveAll(saver)
       if (saver.hasUnsaved) {
-        setOpenError({
-          entry: null,
-          message: `Couldn’t save “${open?.title ?? 'the open page'}”, so it stays open. Your edits are still here.`,
-        })
+        keepUnsavedOpen()
         return
       }
     }
@@ -456,12 +500,26 @@ export function App({ vault, initial, onSwitched }) {
     [pageMenu],
   )
   // Saves what was typed in the open note if it is `page` or one of its sub-pages, so a
-  // read of the files has it; waits out a save queued behind one running.
+  // read of the files has it; waits out a save queued behind one running. False when some
+  // of it couldn't be saved.
   const saveOpenWithin = async (page) => {
     const current = openPath.current
     const saver = saverRef.current?.saver
-    if (!current || !saver || !isWithin(current, page)) return
+    if (!current || !saver || !isWithin(current, page)) return true
     await saveAll(saver)
+    return !saver.hasUnsaved
+  }
+  // Opens the page the conflict copy `copy` was kept from with Compare over it, once what was
+  // typed in the copy is saved, so Compare shows it; the copy stays open if that save fails.
+  const compareCopy = async (copy) => {
+    const original = conflicts.get(copy)?.original
+    if (!original) return
+    if (!(await saveOpenWithin(copy))) {
+      keepUnsavedOpen()
+      return
+    }
+    const entry = { path: original, title: titles.get(original) ?? 'Untitled' }
+    await openNote(entry, undefined, { compare: copy })
   }
 
   // The vault panel, from the vault button or the palette: `{ anchor, opener, picks }`,
@@ -578,7 +636,11 @@ export function App({ vault, initial, onSwitched }) {
         // The panel returns focus to whatever was focused when it opened.
         opener.focus()
         if (isOpen) setHistoryOpen(true)
-        else await openNote(entry, undefined, true)
+        else await openNote(entry, undefined, 'history')
+      } else if (id === 'compare') {
+        // Compare returns focus to whatever was focused when it opened.
+        opener.focus()
+        await compareCopy(path)
       } else if (id === 'reveal') {
         await revealPage(path)
         opener.focus()
@@ -616,22 +678,22 @@ export function App({ vault, initial, onSwitched }) {
   }, [initial])
   // The chosen vault couldn't open at launch: `{ message }` once Try again failed too.
   const [notice, setNotice] = useState(vault?.unavailable ? {} : null)
-  // Pages renamed on opening the vault, listed until dismissed.
-  const [renamed, setRenamed] = useState(vault?.renamed ?? [])
+  // Pages renamed or left out on opening the vault, listed until dismissed.
+  const [renames, setRenames] = useState(() => renamesOf(vault))
   // The vault is on a network drive, until dismissed for it on this device.
   const [networkNotice, setNetworkNotice] = useState(() => showsNetworkNotice(vault))
   const [noticeFor, setNoticeFor] = useState(vault)
   if (vault !== noticeFor) {
     setNoticeFor(vault)
     setNotice(vault?.unavailable ? {} : null)
-    setRenamed(vault?.renamed ?? [])
+    setRenames(renamesOf(vault))
     setNetworkNotice(showsNetworkNotice(vault))
   }
   // Read out through the status region already in place, so screen readers hear it.
   useEffect(() => {
     const said = [
       showsNetworkNotice(vault) && networkSummary(vault.name),
-      vault?.renamed?.length && renamedSummary(vault.renamed),
+      renamedSummary(renamesOf(vault)),
     ].filter(Boolean)
     if (said.length) setNews(said.join(' '))
   }, [vault])
@@ -797,12 +859,12 @@ export function App({ vault, initial, onSwitched }) {
                 </button>
               </section>
             )}
-            {renamed.length > 0 && (
+            {hasRenames(renames) && (
               <RenamedNotice
-                renamed={renamed}
+                renames={renames}
                 onDismiss={() => {
                   focusPastNotice()
-                  setRenamed([])
+                  setRenames(renamesOf(null))
                 }}
               />
             )}
@@ -859,6 +921,13 @@ export function App({ vault, initial, onSwitched }) {
                   foldsRef={foldsRef}
                   root={root}
                   readOnly={readOnly}
+                  compareRequest={open.compare}
+                  copyOf={conflicts.get(open.path)}
+                  onCompareCopy={() =>
+                    compareCopy(open.path).catch((error) =>
+                      setOpenError({ entry: null, message: errorMessage(error) }),
+                    )
+                  }
                   onPageMenu={(opener) => openPageMenu(open.path, opener)}
                   pageMenuOpen={Boolean(
                     pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
@@ -898,6 +967,7 @@ export function App({ vault, initial, onSwitched }) {
             font={fonts.fontOf(pageMenu.path)}
             pinned={pins.includes(pageMenu.path)}
             missing={pageMenu.missing}
+            copyOf={conflicts.get(pageMenu.path)?.original}
             readOnly={readOnly}
             onRun={runPageAction}
             onClose={closePageMenu}

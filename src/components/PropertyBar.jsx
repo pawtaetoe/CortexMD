@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { formatDay, formatTime, isDay, isTime } from '../calendarDates.js'
 import { isComposing } from '../keys.js'
 import { pickCoverImage } from './coverImage.js'
 import { IconPicker } from './IconPicker.jsx'
@@ -46,11 +47,22 @@ const AGENT_ACCESS = [
 ]
 
 // Properties a page shows only once it has them or they are added from its ⋯ menu.
+// - `input`: the event dates (docs/01 §7), edited in the platform's own picker.
+// - `requires`: offered only once the page has a value for that key.
 export const OPTIONAL_PROPERTIES = [
   { key: 'status', label: 'Status' },
   { key: 'tags', label: 'Tags' },
   { key: 'write_policy', label: 'Agent access' },
+  { key: 'date', label: 'Date', input: 'date' },
+  { key: 'end', label: 'End date', input: 'date', requires: 'date' },
+  { key: 'time', label: 'Time', input: 'time', requires: 'date' },
+  { key: 'end_time', label: 'End time', input: 'time', requires: 'time' },
 ]
+
+const DATE_PROPERTIES = OPTIONAL_PROPERTIES.filter((property) => property.input)
+
+// The values docs/01 §7 reads; any other is ignored by the Calendar.
+const FITS = { date: isDay, time: isTime }
 
 // Whether the page has a value for `key`.
 export function hasProperty(properties, key) {
@@ -68,7 +80,9 @@ export function presentProperties(properties) {
 // frontmatter can't be read.
 export function missingProperties(properties, shown) {
   if (properties === null) return []
-  return OPTIONAL_PROPERTIES.filter(({ key }) => !shown.includes(key))
+  return OPTIONAL_PROPERTIES.filter(
+    ({ key, requires }) => !shown.includes(key) && (!requires || hasProperty(properties, requires)),
+  )
 }
 
 // A missing or non-list `tags` value reads as no tags.
@@ -215,6 +229,24 @@ export function PropertyBar({
               />
             </Row>
           )}
+          {DATE_PROPERTIES.filter(({ key }) => shown.includes(key)).map(({ key, label, input }) => (
+            <Row
+              key={key}
+              icon={input}
+              label={label}
+              id={`property-${key}`}
+              htmlFor={readOnly ? undefined : `property-${key}-input`}
+            >
+              <DateTimeField
+                id={`property-${key}-input`}
+                type={input}
+                value={scalarText(properties[key])}
+                min={dateMinimum(properties, key)}
+                onChange={(value) => onChange(key, value || null)}
+                readOnly={readOnly}
+              />
+            </Row>
+          ))}
         </dl>
       )}
     </div>
@@ -267,6 +299,82 @@ export const PROPERTY_FIELDS = {
   status: 'button[aria-labelledby="property-status"]',
   tags: '#property-tags-input',
   write_policy: 'button[aria-labelledby="property-agent-access"]',
+  ...Object.fromEntries(DATE_PROPERTIES.map(({ key }) => [key, `#property-${key}-input`])),
+}
+
+// The earliest value `key` may hold for the Calendar to keep it: an end date not before the
+// start, a one-day event's end time after its start time.
+function dateMinimum(properties, key) {
+  const fitting = (name, type) => {
+    const value = scalarText(properties[name])
+    return FITS[type](value) ? value : undefined
+  }
+  const date = fitting('date', 'date')
+  if (key === 'end') return date
+  const end = fitting('end', 'date')
+  if (key === 'end_time' && !(date && end > date)) return fitting('time', 'time')
+  return undefined
+}
+
+// A date (`YYYY-MM-DD`) or time (`HH:MM`) in the platform's own picker; emptied, it gives ''.
+// A value the Calendar ignores is named beside it once the field is left (a year typed digit
+// by digit passes through early ones): one that isn't a real date or time (the picker then
+// shows empty, and a pick replaces it), or one before `min` (or at it, for an end time).
+function DateTimeField({ id, type, value, min, onChange, readOnly }) {
+  const [editing, setEditing] = useState(false)
+  const fits = FITS[type](value)
+  if (readOnly) {
+    return (
+      <span className="flex min-h-7 items-center px-2 py-1">
+        {fits ? (
+          formatDateTime(type, value)
+        ) : (
+          <span className={value ? '' : 'text-stone-400 dark:text-stone-500'}>
+            {value || 'Empty'}
+          </span>
+        )}
+      </span>
+    )
+  }
+  const early = min && value && (type === 'time' ? value <= min : value < min)
+  const problem =
+    editing || !value
+      ? ''
+      : !fits
+        ? `“${value}” isn’t a ${type}, so the Calendar skips it.`
+        : early
+          ? `${type === 'time' ? 'Not after' : 'Before'} the start, so the Calendar skips it.`
+          : ''
+  return (
+    <span className="flex min-h-7 flex-wrap items-center gap-x-2">
+      <input
+        id={id}
+        type={type}
+        value={fits ? value : ''}
+        min={min}
+        // Years past 9999 aren't `YYYY-MM-DD`.
+        max={type === 'date' ? '9999-12-31' : undefined}
+        aria-invalid={Boolean(problem) || undefined}
+        aria-describedby={problem ? `${id}-problem` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+        onFocus={() => setEditing(true)}
+        onBlur={() => setEditing(false)}
+        className="min-h-7 rounded-md bg-transparent px-2 py-1 text-stone-800 outline-none transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:bg-stone-100 focus-visible:ring-2 focus-visible:ring-indigo-200 dark:text-stone-200 dark:hover:bg-stone-800 dark:focus-visible:bg-stone-800 dark:focus-visible:ring-indigo-900"
+      />
+      {problem && (
+        <span id={`${id}-problem`} className="text-xs text-amber-800 dark:text-amber-300">
+          {problem}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function formatDateTime(type, value) {
+  const locale = navigator.language
+  return type === 'date'
+    ? formatDay(value, locale, { dateStyle: 'medium' })
+    : formatTime(value, locale)
 }
 
 // A property's icon and name, then its value. `id` names the label for the value's control;
@@ -314,6 +422,18 @@ function PropertyIcon({ name }) {
       <>
         <rect x="3" y="5" width="10" height="7.5" rx="2" />
         <path d="M8 5V2.75M6 8.5h.01M10 8.5h.01M6.5 10.75h3" />
+      </>
+    ),
+    date: (
+      <>
+        <rect x="2.75" y="3.5" width="10.5" height="9.75" rx="1.75" />
+        <path d="M2.75 6.75h10.5M5.5 2.25v2.5M10.5 2.25v2.5" />
+      </>
+    ),
+    time: (
+      <>
+        <circle cx="8" cy="8" r="5.25" />
+        <path d="M8 5.25V8l1.75 1.25" />
       </>
     ),
   }

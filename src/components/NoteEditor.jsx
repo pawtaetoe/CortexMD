@@ -3,10 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { transferBlocks } from '../editor/blockTransfer.js'
 import { clickBelow } from '../editor/clickBelow.js'
 import { BlockKeys } from '../editor/extensions/blockKeys.js'
+import { BlockMotion } from '../editor/extensions/blockMotion.js'
 import { createExtensions } from '../editor/extensions/index.js'
 import { EmbedView } from '../editor/extensions/embedView.js'
 import { FileImport, setFileImporter } from '../editor/extensions/fileImport.js'
 import { FOLDS_CHANGED, HeadingFolds } from '../editor/extensions/headingFolds.js'
+import { LinkFlash, isLinkJump, showLink } from '../editor/extensions/linkJump.js'
 import { MathEditing } from '../editor/extensions/math.js'
 import { PageLinks, setPageTitles } from '../editor/extensions/pageLinkView.js'
 import { PagePicker } from '../editor/extensions/pagePicker.js'
@@ -69,7 +71,9 @@ const STATUS_TEXT = {
 const headerButton =
   'shrink-0 rounded-md px-2 py-0.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100'
 
-// The buttons on the copy notice.
+// The copy notices, and their buttons.
+const noticeBox =
+  'mb-6 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100'
 const noticeButton =
   'shrink-0 rounded-md px-2 py-0.5 font-medium transition-colors duration-[120ms] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-600 dark:hover:bg-amber-900'
 
@@ -80,8 +84,9 @@ const UNSAVED_BEFORE_RESTORE = {
 
 // Edits one note's properties and body; the review block is kept as loaded.
 // - `onTitleSaved()`: after a save that changed the title or icon, or a restore.
-// - `focus` ('title' | 'rename' | 'body', optional): puts the cursor there when the note
-//   opens; 'rename' selects the title.
+// - `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`, optional): puts the cursor
+//   there when the note opens; 'rename' selects the title. `{ link, snippet }` lands on the
+//   first link to note `link`, briefly glowing, and does so again for each new one.
 // - `historyOpen`, `onHistoryOpenChange(open)`: whether the history panel shows.
 // - `onNoteCreated()`: after the page picker made a new sub-page, or blocks moved out to a
 //   page.
@@ -100,6 +105,10 @@ const UNSAVED_BEFORE_RESTORE = {
 //   page move or Bin takes it along.
 // - `root`: the open vault's folder, for the Linked from list.
 // - `readOnly`: the vault is in a newer format, so the note can be read but not edited.
+// - `compareRequest` (`{ copy }`, optional): opens Compare with the conflict copy at `copy`;
+//   each new request opens it again.
+// - `copyOf` (`{ original }`, optional): the note is a conflict copy of the note at `original`
+//   (null once gone), so a notice says so; `onCompareCopy()` compares the two from it.
 export function NoteEditor({
   path,
   title,
@@ -123,6 +132,9 @@ export function NoteEditor({
   foldsRef,
   root,
   readOnly = false,
+  compareRequest,
+  copyOf,
+  onCompareCopy,
 }) {
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
@@ -145,7 +157,9 @@ export function NoteEditor({
       SlashMenu,
       BlockKeys,
       HeadingFolds.configure({ folded: folds }),
+      BlockMotion,
       MathEditing,
+      LinkFlash,
       PagePicker.configure({
         currentPath: path,
         findNotes: (query) => (query.trim() ? searchNotes(query) : listNotes()),
@@ -184,6 +198,11 @@ export function NoteEditor({
       scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },
     },
   })
+
+  // A jump from Linked from lands on the link, the note open or not.
+  useEffect(() => {
+    if (editor && isLinkJump(focus)) showLink(editor, focus)
+  }, [editor, focus])
 
   // Passed on after a pause, as typing in a folded heading changes its key at each keystroke;
   // leaving the note passes on what is pending.
@@ -321,7 +340,13 @@ export function NoteEditor({
 
   // The conflict copy Compare shows beside the note, and both as compared, so keeping one
   // changes nothing if either moved on since.
-  const [comparing, setComparing] = useState(null)
+  const [comparing, setComparing] = useState(compareRequest?.copy ?? null)
+  // Set during render, so the sheet shows in the same frame as the request.
+  const [askedCompare, setAskedCompare] = useState(compareRequest)
+  if (compareRequest !== askedCompare) {
+    setAskedCompare(compareRequest)
+    if (compareRequest) setComparing(compareRequest.copy)
+  }
   const compared = useRef(null)
   const compareCopy = useCallback(async () => {
     // Compares with the file, so pending edits are saved first.
@@ -496,6 +521,12 @@ export function NoteEditor({
               onCompare={saver && !readOnly ? () => setComparing(status.copy) : null}
             />
           )}
+          {copyOf && (
+            <CopyOfNotice
+              title={copyOf.original && (titles.get(copyOf.original) ?? 'Untitled')}
+              onCompare={copyOf.original && saver && !readOnly ? onCompareCopy : null}
+            />
+          )}
           {/* Read-only, the block handle and table controls, which edit, stay away. */}
           {readOnly ? (
             <EditorContent editor={editor} />
@@ -593,10 +624,7 @@ function CopyNotice({ status, onOpen, onCompare }) {
     ? 'This note changed elsewhere while you were typing, and the changes overlapped. Your version was kept as a copy, and this shows the note as it is now.'
     : 'This note was deleted elsewhere. What you typed was kept as a copy.'
   return (
-    <div
-      role="status"
-      className="mb-6 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
-    >
+    <div role="status" className={noticeBox}>
       <span aria-hidden="true">⚠</span>
       <p className="min-w-0 flex-1">{message}</p>
       {conflict && onCompare && (
@@ -611,6 +639,27 @@ function CopyNotice({ status, onOpen, onCompare }) {
       >
         Open copy
       </button>
+    </div>
+  )
+}
+
+// On a conflict copy: says which page it was kept from (`title`, null once none is beside it),
+// and offers to compare the two (`onCompare`, null when there is nothing to compare or the
+// note can't be written).
+function CopyOfNotice({ title, onCompare }) {
+  return (
+    <div role="status" className={noticeBox}>
+      <span aria-hidden="true">⚠</span>
+      <p className="min-w-0 flex-1">
+        {title === null
+          ? 'A copy kept when edits to a page overlapped. The page it was kept from isn’t beside it anymore.'
+          : `A copy of “${title}”, kept when edits to it overlapped.`}
+      </p>
+      {onCompare && (
+        <button type="button" onClick={onCompare} className={noticeButton}>
+          Compare
+        </button>
+      )}
     </div>
   )
 }

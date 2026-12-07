@@ -1,5 +1,5 @@
 import { Fragment } from '@tiptap/pm/model'
-import { Selection, TextSelection } from '@tiptap/pm/state'
+import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { findWrapping } from '@tiptap/pm/transform'
 import { blockRange, isContainer, isListItem } from './blockCommands.js'
 import { BlockSelection } from './blockSelection.js'
@@ -31,13 +31,22 @@ const NODE_NAMES = { text: 'paragraph', quote: 'blockquote', toggle: 'details' }
 // Each list type with the item type it holds.
 const LIST_ITEMS = { bulletList: 'listItem', orderedList: 'listItem', taskList: 'taskItem' }
 const WRAPPERS = new Set(['blockquote', 'callout', 'details'])
+const nodeName = (id) => NODE_NAMES[id] ?? id
+// Whether a list in `node` lets its items become other blocks: a note, quote, callout or
+// toggle, or the list item it is nested in, where they stay.
+const holdsBlocks = (node) => isContainer(node) || isListItem(node)
 
 // Turn-into items that apply to each of `blocks`, checked by a dry run on one block of each
-// kind.
-export function turnIntoItems(editor, blocks) {
-  const { doc } = editor.state
-  const kinds = [...new Map(blocks.map((block) => [kindOf(doc, block), block])).values()]
-  return TURN_INTO_ITEMS.filter((item) => kinds.every((block) => canTurn(editor, block, item)))
+// kind. Several blocks of `range` go in one quote, callout or toggle, dry-run as a whole.
+export function turnIntoItems(editor, blocks, range) {
+  const { state } = editor
+  const kinds = [...new Map(blocks.map((block) => [kindOf(state.doc, block), block])).values()]
+  const wrapsAll = (item) => range && blocks.length > 1 && WRAPPERS.has(nodeName(item.id))
+  return TURN_INTO_ITEMS.filter((item) =>
+    wrapsAll(item)
+      ? wrapBlocks(state.tr, range, item.id)
+      : kinds.every((block) => canTurn(editor, block, item)),
+  )
 }
 
 // What decides whether `block` can turn: its type, level, callout title and first child,
@@ -85,7 +94,7 @@ export function isBlockType(doc, block, item) {
   if (item.id.startsWith('heading')) {
     return node.type.name === 'heading' && `heading${node.attrs.level}` === item.id
   }
-  return node.type.name === (NODE_NAMES[item.id] ?? item.id)
+  return node.type.name === nodeName(item.id)
 }
 
 export function turnBlockInto(editor, block, item) {
@@ -94,12 +103,22 @@ export function turnBlockInto(editor, block, item) {
 }
 
 // Turns every block in `range` (see `turnTargets`) into `item` as one undo step, then
-// selects the blocks they became.
+// selects the blocks they became. A quote, callout or toggle wraps them all in one,
+// unless every block already is one.
 export function turnBlocksInto(editor, range, item) {
   const { state } = editor
   const folded = foldedIn(state)
+  const targets = turnTargets(state.doc, range)
+  if (WRAPPERS.has(nodeName(item.id))) {
+    if (targets.every((block) => isBlockType(state.doc, block, item))) return true
+    return finishTurn(
+      editor.chain().command(({ tr }) => wrapBlocks(tr, range, item.id, folded)),
+      state,
+      range,
+    )
+  }
   // Last first: each change leaves the positions before it as they were.
-  const chain = turnTargets(state.doc, range)
+  const chain = targets
     .reverse()
     .reduce(
       (chain, block) =>
@@ -111,7 +130,12 @@ export function turnBlocksInto(editor, range, item) {
         ),
       editor.chain(),
     )
-  return chain
+  return finishTurn(chain, state, range)
+}
+
+// Keeps the folds and selects what `range` of `state` became.
+const finishTurn = (chain, state, range) =>
+  chain
     .command(({ tr }) => {
       keepFolds(tr)
       tr.setSelection(turnedSelection(state.doc, tr.doc, range))
@@ -119,6 +143,54 @@ export function turnBlocksInto(editor, range, item) {
     })
     .scrollIntoView()
     .run()
+
+// Wraps the sibling blocks in `range` in one quote, callout or toggle `id`, as one block's
+// parts are wrapped: the first block's text leads, the others follow it. False outside a
+// note, quote, callout or toggle, or a list in one or nested in a list item.
+// - The first block of that type gives its attributes, such as a callout's kind.
+function wrapBlocks(tr, range, id, folded = []) {
+  const $from = tr.doc.resolve(range.from)
+  const inList = LIST_ITEMS[$from.parent.type.name]
+  const holder = inList ? $from.node($from.depth - 1) : $from.parent
+  if (!(inList ? holdsBlocks(holder) : isContainer(holder))) return false
+  const type = nodeName(id)
+  const blocks = []
+  let attrs = null
+  for (let pos = range.from; pos < range.to;) {
+    const node = tr.doc.nodeAt(pos)
+    const first = !blocks.length
+    if (!attrs && node.type.name === type) {
+      attrs = first || type !== 'callout' ? node.attrs : { ...node.attrs, title: '' }
+    }
+    blocks.push(wrapParts({ node, pos }, type, first))
+    pos += node.nodeSize
+  }
+  const joined = blocks.slice(1).reduce(
+    (parts, { lead, leadPos, rest, spans }) => ({
+      ...parts,
+      rest: parts.rest.append(Fragment.from(lead)).append(rest),
+      spans: [...parts.spans, ...(lead ? [{ pos: leadPos, size: lead.nodeSize }] : []), ...spans],
+    }),
+    blocks[0],
+  )
+  const out = rebuild(tr.doc.type.schema, joined, id, attrs)
+  if (!out) return false
+  const turn = (each) => replaceBlocks(each, range.from, range.to, out, folded)
+  return turnKept(tr, range.from, isListItem(holder), turn)
+}
+
+// `block`'s parts in a container of `type`, `first` when it leads:
+// - A leading callout keeps its title as the new callout's.
+// - An empty toggle title after the first block is no line, as an empty callout title.
+function wrapParts(block, type, first) {
+  const { node, pos } = block
+  if (first && type === 'callout' && node.type.name === type && node.attrs.title.trim()) {
+    const rest = withoutEmptyLine(node.content)
+    return { lead: null, leadPos: null, rest, spans: [{ pos: pos + 1, size: rest.size }] }
+  }
+  const parts = partsOf(block)
+  const emptyTitle = !first && node.type.name === 'details' && !parts.lead.content.size
+  return emptyTitle ? { ...parts, lead: null, leadPos: null } : parts
 }
 
 const foldedIn = (state) => HEADING_FOLDS_KEY.getState(state)?.folded ?? []
@@ -198,58 +270,88 @@ function turnNode(tr, block, id, folded = []) {
   const { node } = block
   if (isListItem(node)) return turnListItem(tr, block, id, folded)
   if (!WRAPPERS.has(node.type.name)) return false
-  if (node.type.name === (NODE_NAMES[id] ?? id)) return true
+  if (node.type.name === nodeName(id)) return true
   const out = rebuild(tr.doc.type.schema, partsOf(block), id)
   return Boolean(out) && replaceBlock(tr, block, out, folded)
 }
 
+const replaceBlock = (tr, block, out, folded) =>
+  replaceBlocks(tr, block.pos, block.pos + block.node.nodeSize, out, folded)
+
 // A list type keeps the item and what is nested in it; another type takes it out of its
-// list, which only a list at a note's, quote's, callout's or toggle's top level allows.
+// list, staying in the list item that list is nested in.
 function turnListItem(tr, block, id, folded) {
   const { node, pos } = block
   const $item = tr.doc.resolve(pos)
   if ($item.parent.type.name === id) return true
   const { schema } = tr.doc.type
+  const holder = $item.node($item.depth - 1)
+  const turn = (out) =>
+    turnKept(tr, pos, isListItem(holder), (each) => replaceBlock(each, block, out, folded))
   if (LIST_ITEMS[id]) {
     const itemType = schema.nodes[LIST_ITEMS[id]]
     const item = node.type === itemType ? node : itemType.create(null, node.content)
     const inside = (at) => (at > pos && at < pos + node.nodeSize ? at - pos + 1 : null)
-    const nodes = Fragment.from(schema.nodes[id].create(null, item))
-    return replaceBlock(tr, block, { nodes, map: inside }, folded)
+    return turn({ nodes: Fragment.from(schema.nodes[id].create(null, item)), map: inside })
   }
-  if (!isContainer($item.node($item.depth - 1))) return false
+  if (!holdsBlocks(holder)) return false
   const out = rebuild(schema, partsOf(block), id)
-  return Boolean(out) && replaceBlock(tr, block, out, folded)
+  return Boolean(out) && turn(out)
+}
+
+// Runs `turn` on `tr`; `nested` in a list item, only when Markdown reads the result back the
+// same, as it reads some blocks after a nested list there as part of an item.
+const turnKept = (tr, pos, nested, turn) => (!nested || readsBack(tr, pos, turn)) && turn(tr)
+
+// Whether the note's top-level block holding `pos` reads back from Markdown the same once
+// `turn` runs, tried on a copy of `tr`. A toggle's open state is not kept in Markdown.
+function readsBack(tr, pos, turn) {
+  const trial = EditorState.create({ doc: tr.doc, selection: tr.selection }).tr
+  if (!turn(trial)) return false
+  const top = trial.doc.child(tr.doc.resolve(pos).index(0))
+  const json = (node) =>
+    JSON.stringify(node.toJSON(), (key, value) => (key === 'open' ? undefined : value))
+  try {
+    const markdown = codec.serialize({ type: 'doc', content: [top.toJSON()] })
+    const back = trial.doc.type.schema.nodeFromJSON(codec.parse(markdown))
+    back.check()
+    return back.childCount === 1 && json(back.firstChild) === json(top)
+  } catch {
+    return false
+  }
 }
 
 // `block`'s text (`lead`, a text block, or null when it starts with another block) and
-// the blocks after it (`rest`), each with its position. A callout's title and a toggle's
-// summary are its text; a lone empty line after them is no block.
+// the blocks after it (`rest`), with `spans`, the old positions of the pieces of `rest`.
+// - A callout's title and a toggle's summary are its text; a lone empty line after them is
+//   no block.
+// - A text block is all text; another block, such as a list or table, is all rest.
 function partsOf(block) {
   const { node, pos } = block
   const { paragraph } = node.type.schema.nodes
+  const parts = (lead, leadPos, rest, restPos) => ({
+    lead,
+    leadPos,
+    rest,
+    spans: [{ pos: restPos, size: rest.size }],
+  })
+  if (node.isTextblock) return parts(node, pos, Fragment.empty, pos + node.nodeSize)
+  if (!isListItem(node) && !WRAPPERS.has(node.type.name)) {
+    return parts(null, null, Fragment.from(node), pos)
+  }
   if (node.type.name === 'details') {
     const summary = node.child(0)
-    return {
-      lead: paragraph.create(null, summary.content),
-      leadPos: pos + 1,
-      rest: withoutEmptyLine(node.child(1).content),
-      restPos: pos + summary.nodeSize + 2,
-    }
+    const rest = withoutEmptyLine(node.child(1).content)
+    return parts(paragraph.create(null, summary.content), pos + 1, rest, pos + summary.nodeSize + 2)
   }
   const title = node.type.name === 'callout' ? node.attrs.title.trim() : ''
   if (title) {
     const lead = titleLead(node.type.schema, title)
-    return { lead, leadPos: null, rest: withoutEmptyLine(node.content), restPos: pos + 1 }
+    return parts(lead, null, withoutEmptyLine(node.content), pos + 1)
   }
   const first = node.firstChild
-  if (!first.isTextblock) return { lead: null, leadPos: null, rest: node.content, restPos: pos + 1 }
-  return {
-    lead: first,
-    leadPos: pos + 1,
-    rest: node.content.cut(first.nodeSize),
-    restPos: pos + first.nodeSize + 1,
-  }
+  if (!first.isTextblock) return parts(null, null, node.content, pos + 1)
+  return parts(first, pos + 1, node.content.cut(first.nodeSize), pos + first.nodeSize + 1)
 }
 
 // A callout title, which holds Markdown, as a paragraph; as plain text when it reads as
@@ -270,18 +372,22 @@ const withoutEmptyLine = (blocks) =>
 // Old position `at` as `{ lead }`, an offset into the lead's text, or `{ rest }`, an offset
 // into the blocks after it; null elsewhere.
 function placeOf(parts, at) {
-  const { lead, leadPos, rest, restPos } = parts
+  const { lead, leadPos, spans } = parts
   if (leadPos !== null && at > leadPos && at < leadPos + lead.nodeSize)
     return { lead: at - leadPos - 1 }
-  if (at >= restPos && at <= restPos + rest.size) return { rest: at - restPos }
+  let offset = 0
+  for (const { pos, size } of spans) {
+    if (pos !== null && at >= pos && at <= pos + size) return { rest: offset + at - pos }
+    offset += size
+  }
   return null
 }
 
 // The blocks `parts` become as `id`: `nodes`, `map` from an old position to an offset in
 // them, and `finish`, steps run once they are in place at `start`. Null if it cannot be.
 // - Text, heading, code or list: the lead becomes that block, the rest follows it.
-// - Quote, callout or toggle: wraps the lead and the rest.
-function rebuild(schema, parts, id) {
+// - Quote, callout or toggle: wraps the lead and the rest, with `attrs` when given.
+function rebuild(schema, parts, id, attrs = null) {
   const { lead, rest } = parts
   const nodes = schema.nodes
   const offset = (at, leadAt, restAt) => {
@@ -309,7 +415,11 @@ function rebuild(schema, parts, id) {
   }
   if (id === 'quote' || id === 'callout') {
     const leadSize = lead?.nodeSize ?? 0
-    const wrapper = nodes[NODE_NAMES[id] ?? id].create(null, lead ? rest.addToStart(lead) : rest)
+    const content = lead ? rest.addToStart(lead) : rest
+    const wrapper = nodes[nodeName(id)].create(
+      attrs,
+      content.size ? content : nodes.paragraph.create(),
+    )
     return {
       nodes: Fragment.from(wrapper),
       map: (at) => offset(at, (inLead) => 2 + inLead, 1 + leadSize),
@@ -320,7 +430,7 @@ function rebuild(schema, parts, id) {
     const summary = nodes.detailsSummary.create(null, lead && toggleTitle(lead, 0).title)
     const body = nodes.detailsContent.create(null, rest.size ? rest : nodes.paragraph.create())
     return {
-      nodes: Fragment.from(nodes.details.create({ open: true }, [summary, body])),
+      nodes: Fragment.from(nodes.details.create(attrs ?? { open: true }, [summary, body])),
       map: (at) =>
         offset(at, (inLead) => 2 + toggleTitle(lead, inLead).caret, summary.nodeSize + 2),
     }
@@ -337,14 +447,18 @@ function textType(schema, id) {
   return null
 }
 
-// Puts `out.nodes` where `block` was, a list item's list split around them, then runs
-// `out.finish`, joins lists that now touch and moves the selection along. A selection
-// `out.map` cannot place goes to the start of the new blocks, and a folded heading in it
-// that keeps its type stays folded.
-function replaceBlock(tr, block, out, folded) {
+// Puts `out.nodes` in place of the sibling blocks from `from` to `to`, list items' list
+// split around them, then runs `out.finish`, joins lists that now touch and moves the
+// selection along. A selection `out.map` cannot place goes to the start of the new blocks,
+// and a folded heading in them that keeps its type stays folded.
+function replaceBlocks(tr, from, to, out, folded) {
   const { anchor, head } = tr.selection
-  const { from, to, nodes, start } = splitAround(tr.doc, block, out.nodes)
-  tr.replaceWith(from, to, nodes)
+  const headings = folded
+    .filter((at) => at >= from && at < to)
+    .map((at) => ({ at, node: tr.doc.nodeAt(at) }))
+  const split = splitAround(tr.doc, from, to, out.nodes)
+  const { start } = split
+  tr.replaceWith(split.from, split.to, split.nodes)
   const steps = tr.steps.length
   out.finish?.(tr, start)
   const placed = tr.mapping.slice(steps)
@@ -360,13 +474,11 @@ function replaceBlock(tr, block, out, folded) {
       ? TextSelection.between(tr.doc.resolve(newAnchor), tr.doc.resolve(newHead))
       : Selection.findFrom(tr.doc.resolve(mapping.map(start, -1)), 1)
   if (selection) tr.setSelection(selection)
-  const { node, pos } = block
-  const kept = folded.flatMap((at) => {
-    if (at <= pos || at >= pos + node.nodeSize) return []
+  const kept = headings.flatMap(({ at, node }) => {
     const moved = map(at + 1)
     if (moved === null) return []
     const $moved = tr.doc.resolve(moved)
-    const same = $moved.depth > 0 && $moved.parent.sameMarkup(node.nodeAt(at - pos - 1))
+    const same = $moved.depth > 0 && $moved.parent.sameMarkup(node)
     return same ? [$moved.before()] : []
   })
   keepFolds(tr, kept)
@@ -382,20 +494,19 @@ function keepFolds(tr, kept = []) {
   if (fold.length) tr.setMeta(HEADING_FOLDS_KEY, { fold, steps: tr.steps.length })
 }
 
-// What replaces `block` with `nodes`: a list item's list splits into the items before
-// and after it, a numbered one keeping its numbers. `start` is where `nodes` begin.
-function splitAround(doc, block, nodes) {
-  const { node, pos } = block
-  if (!isListItem(node)) return { from: pos, to: pos + node.nodeSize, nodes, start: pos }
-  const $item = doc.resolve(pos)
-  const list = $item.parent
-  const listPos = $item.before()
-  const offset = pos - listPos - 1
-  const before = list.content.cut(0, offset)
-  const after = list.content.cut(offset + node.nodeSize)
+// What replaces the sibling blocks from `from` to `to` with `nodes`: list items' list
+// splits into the items before and after them, a numbered one keeping its numbers.
+// `start` is where `nodes` begin.
+function splitAround(doc, from, to, nodes) {
+  const $from = doc.resolve(from)
+  const list = $from.parent
+  if (!LIST_ITEMS[list.type.name]) return { from, to, nodes, start: from }
+  const listPos = $from.before()
+  const before = list.content.cut(0, from - listPos - 1)
+  const after = list.content.cut(to - listPos - 1)
   const attrs =
     list.type.name === 'orderedList'
-      ? { ...list.attrs, start: (list.attrs.start ?? 1) + $item.index() + 1 }
+      ? { ...list.attrs, start: (list.attrs.start ?? 1) + doc.resolve(to).index() }
       : list.attrs
   return {
     from: listPos,

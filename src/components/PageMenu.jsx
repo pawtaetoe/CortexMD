@@ -36,6 +36,8 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 //   `font-size-<id>`.
 // - `missing`: `{ key, label }` of properties the open page could show, added as
 //   `property-<key>`; empty for other pages.
+// - `copyOf`: for a conflict copy whose page is listed, that page's path, so the menu leads
+//   with `compare` (docs/03 §2, Overlap).
 // - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
 // - `readOnly`: the vault can't be changed, so only what leaves it as it is shows, and the
 //   footer says why.
@@ -48,6 +50,7 @@ export function PageMenu({
   width,
   font = DEFAULT_FONT,
   missing = [],
+  copyOf = null,
   pinned = false,
   readOnly = false,
   onRun,
@@ -109,8 +112,11 @@ export function PageMenu({
     label: 'Add property',
     items: missing.map(({ key, label }) => ({ id: `property-${key}`, label })),
   }
+  // Keeping one version is what a conflict copy is for.
+  const compare = { items: [{ id: 'compare', label: 'Compare with original…' }] }
   // Actions first, as the first item takes focus; Move to Bin stays last.
   const groups = [
+    ...(copyOf && !readOnly ? [compare] : []),
     copy,
     edit,
     ...(missing.length && !readOnly ? [properties] : []),

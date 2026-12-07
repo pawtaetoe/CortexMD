@@ -78,7 +78,14 @@ describe('VaultPanel', () => {
   })
 
   it('asks before taking in a folder of notes, with how many', async () => {
-    chooseVaultFolder.mockResolvedValue({ status: 'confirm', name: 'Notes', notes: 12, more: true })
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Notes',
+      folder: 'notes',
+      notes: 12,
+      more: true,
+      network: false,
+    })
     await mount()
     await click('Open another folder…')
     expect(container.textContent).toContain('Use “Notes” as your vault?')
@@ -89,24 +96,113 @@ describe('VaultPanel', () => {
     expect(onOpen).toHaveBeenCalled()
   })
 
-  it('warns that a folder of notes is on a network drive, but still opens it', async () => {
+  it('says one Markdown file when there is just one', async () => {
     chooseVaultFolder.mockResolvedValue({
       status: 'confirm',
       name: 'Notes',
-      notes: 3,
+      folder: 'notes',
+      notes: 1,
       more: false,
+      network: false,
+    })
+    await mount()
+    await click('Open another folder…')
+    expect(container.textContent).toContain('its 1 Markdown file as pages')
+  })
+
+  it('asks before making a new vault in an empty folder', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Fresh',
+      folder: 'empty',
+      network: false,
+    })
+    await mount()
+    await click('Open another folder…')
+    expect(container.textContent).toContain('Make a new vault in “Fresh”?')
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(button('Make vault'))
+    await click('Make vault')
+    expect(onOpen).toHaveBeenCalledWith(openChosenVault)
+  })
+
+  it('goes back to the list when a confirm is cancelled', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Fresh',
+      folder: 'empty',
+      network: false,
+    })
+    await mount()
+    await click('Open another folder…')
+    await click('Cancel')
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(button('Open another folder…')).toBeTruthy()
+  })
+
+  it('closes on Cancel when no vault is open, as the list would be empty', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Fresh',
+      folder: 'empty',
+      network: false,
+    })
+    await mount({ vault: null, picking: true })
+    await click('Cancel')
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('warns that a vault is on a network drive, with Cancel focused, but opens it anyway', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Shared',
+      folder: 'vault',
       network: true,
     })
     await mount()
     await click('Open another folder…')
-    expect(container.textContent).toContain('“Notes” is on a network drive.')
-    const use = button('Use this folder')
-    const described = use
+    expect(container.textContent).toContain('Open the vault “Shared”?')
+    expect(container.textContent).toContain('“Shared” is on a network drive.')
+    expect(document.activeElement).toBe(button('Cancel'))
+    // Focused, Cancel reads the warning out too.
+    expect(button('Cancel').getAttribute('aria-describedby')).toBe(
+      button('Open anyway').getAttribute('aria-describedby'),
+    )
+    const described = button('Open anyway')
       .getAttribute('aria-describedby')
       .split(' ')
       .map((id) => document.getElementById(id).textContent)
+    expect(described[0]).toBe('Open the vault “Shared”?')
     expect(described[1]).toContain('edits can be lost')
-    await click('Use this folder')
+    await click('Open anyway')
+    expect(onOpen).toHaveBeenCalledWith(openChosenVault)
+  })
+
+  it('warns that an empty folder or a folder of notes is on a network drive', async () => {
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Fresh',
+      folder: 'empty',
+      network: true,
+    })
+    await mount()
+    await click('Open another folder…')
+    expect(container.textContent).toContain('Make a new vault in “Fresh”?')
+    expect(container.textContent).toContain('“Fresh” is on a network drive.')
+    expect(button('Make vault')).toBeUndefined()
+    await click('Cancel')
+    chooseVaultFolder.mockResolvedValue({
+      status: 'confirm',
+      name: 'Notes',
+      folder: 'notes',
+      notes: 3,
+      more: false,
+      network: true,
+    })
+    await click('Open another folder…')
+    expect(container.textContent).toContain('“Notes” is on a network drive.')
+    await click('Open anyway')
     expect(onOpen).toHaveBeenCalled()
   })
 
@@ -114,6 +210,7 @@ describe('VaultPanel', () => {
     chooseVaultFolder.mockResolvedValue({
       status: 'confirm',
       name: 'Notes',
+      folder: 'notes',
       notes: 3,
       more: false,
       network: false,

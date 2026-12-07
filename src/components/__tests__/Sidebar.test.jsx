@@ -121,6 +121,39 @@ describe('Sidebar', () => {
     expect(expanded).toEqual(['true', 'false'])
   })
 
+  it('marks conflict copies in the tree and Pinned, and only them, opening them as usual', () => {
+    const copy = { path: 'reading.conflict-d.md', title: 'Reading', conflict: { original: null } }
+    render({
+      notes: { status: 'ready', items: [...ITEMS, copy] },
+      pinned: [copy, { path: 'reading.md', title: 'Reading' }],
+    })
+    const titles = [...container.querySelectorAll('[data-note-link]')].map(
+      (link) => link.textContent,
+    )
+    expect(titles).toEqual([
+      'Reading, Conflict copy',
+      'Reading',
+      'Cortex',
+      'Sync',
+      'Merge',
+      'Reading',
+      'Reading, Conflict copy',
+    ])
+    const labels = [...container.querySelectorAll('button[aria-label*="Reading"]')].map((each) =>
+      each.getAttribute('aria-label'),
+    )
+    expect(labels).toEqual([
+      'Options for Reading (conflict copy)',
+      'Options for Reading',
+      'Options for Reading',
+      'Add a page inside Reading',
+      'Options for Reading (conflict copy)',
+      'Add a page inside Reading (conflict copy)',
+    ])
+    act(() => button('Reading, Conflict copy').click())
+    expect(onOpen).toHaveBeenCalledWith({ path: copy.path, title: 'Reading' })
+  })
+
   it('collapses every page at once', () => {
     render()
     act(() => button('Show pages inside Cortex').click())
@@ -381,5 +414,74 @@ describe('Sidebar motion', () => {
     render(listed([{ path: 'a.md', title: 'A' }, ...ITEMS]))
     expect(slid()).not.toContain('cortex/sync/merge.md')
     expect(slid()).toContain('cortex/sync.md')
+  })
+
+  // Rows faded in, by key; slides move by transform.
+  const faded = () =>
+    proto.animate.mock.contexts
+      .filter((_, index) => proto.animate.mock.calls[index][0][0].opacity === 0)
+      .map((element) => element.dataset.flip)
+      .sort()
+
+  it('slides a folder with no page of its own when a move renames it', () => {
+    // Drafts is a folder inside Cortex; Cortex moves inside Reading, taking it along.
+    const idea = { path: 'cortex/drafts/idea.md', title: 'Idea' }
+    render({ activePath: idea.path, ...listed([...ITEMS, idea]) })
+    const into = (path) => (path === 'reading.md' ? path : `reading/${path}`)
+    const moved = [...ITEMS, idea].filter((item) => item.path !== 'reading.md')
+    const moves = moved.map((item) => ({ from: item.path, to: into(item.path) }))
+    const items = [...ITEMS, idea].map((item) => ({ ...item, path: into(item.path) }))
+    render({ activePath: into(idea.path), moves, ...listed(items) })
+    expect(slid()).toContain('reading/cortex/drafts')
+    expect(faded()).toEqual([])
+  })
+
+  it('fades in a new page and a new pin, not sliding them', () => {
+    render()
+    const pin = { path: 'reading.md', title: 'Reading' }
+    render({ pinned: [pin], ...listed([...ITEMS, { path: 'z.md', title: 'Z' }]) })
+    expect(faded()).toEqual(['pinned:reading.md', 'z.md'])
+    // Its fade is its only animation.
+    expect(slid().filter((key) => key === 'z.md')).toEqual(['z.md'])
+  })
+
+  it('keeps a pinned page that moved, fading nothing', () => {
+    const pinned = (path) => [{ path, title: 'Reading' }]
+    render({ pinned: pinned('reading.md') })
+    const moves = [{ from: 'reading.md', to: 'cortex/reading.md' }]
+    const items = ITEMS.map((item) =>
+      item.path === 'reading.md' ? { ...item, path: 'cortex/reading.md' } : item,
+    )
+    render({ pinned: pinned('cortex/reading.md'), moves, ...listed(items) })
+    expect(faded()).toEqual([])
+  })
+
+  it('fades nothing in when a page goes or comes back while its sub-pages stay', () => {
+    render({ activePath: 'cortex/sync.md' })
+    const folder = listed(ITEMS.filter((item) => item.path !== 'cortex.md'))
+    render({ activePath: 'cortex/sync.md', ...folder })
+    expect(container.querySelector('[data-flip="cortex"]')).not.toBeNull()
+    render({ activePath: 'cortex/sync.md' })
+    expect(faded()).toEqual([])
+  })
+
+  it('fades nothing in when the list first loads', () => {
+    render({ notes: { status: 'loading', items: [] } })
+    render()
+    expect(slid()).toEqual([])
+  })
+
+  it('fades nothing in while searching, nor when the search clears', () => {
+    render()
+    const search = container.querySelector('input[type="search"]')
+    const typeIn = (text) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, text)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    typeIn('z')
+    render(listed([...ITEMS, { path: 'z.md', title: 'Z' }]))
+    typeIn('')
+    expect(slid()).toEqual([])
   })
 })

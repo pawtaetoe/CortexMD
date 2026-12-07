@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 use vault_core::{
-    Actor, ActorKind, BlockTarget, DiffLine, EditorSave, Envelope, ErrorCode, MediaSize, NoteDraft,
-    RevHash, Vault, VaultError, VaultPath, YamlMapping, YamlValue, check_frontmatter,
-    edit_frontmatter, is_date, media_size,
+    Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
+    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultPath,
+    YamlMapping, YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date,
+    media_size,
 };
 
 use crate::vault_service::VaultGone;
@@ -98,6 +99,13 @@ pub struct NoteEntry {
     path: String,
     title: String,
     icon: Option<String>,
+    // Set for a conflict copy: `original` is the note it was kept from, `None` once gone.
+    conflict: Option<ConflictCopy>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConflictCopy {
+    original: Option<String>,
 }
 
 // A note split for the editor; joining the three parts gives the file back (docs/03 §3).
@@ -201,14 +209,36 @@ fn note_path(path: &str) -> CommandResult<VaultPath> {
 #[tauri::command]
 pub async fn list_notes(state: State<'_, AppState>) -> CommandResult<Vec<NoteEntry>> {
     let notes = state.vault.run(|vault| vault.notes()).await??;
-    Ok(notes
+    Ok(note_entries(notes))
+}
+
+// Listed notes, each conflict copy with the note it was kept from.
+fn note_entries(notes: Vec<NoteListing>) -> Vec<NoteEntry> {
+    let paths: Vec<_> = notes
+        .iter()
+        .map(|note| VaultPath::parse(&note.path).ok())
+        .collect();
+    let originals = ConflictOriginals::new(paths.iter().flatten());
+    let conflicts: Vec<_> = paths
+        .iter()
+        .map(|path| {
+            let copy = path.as_ref().filter(|path| is_conflict_copy(path))?;
+            let original = originals.of(copy);
+            Some(ConflictCopy {
+                original: original.map(|path| path.as_str().to_owned()),
+            })
+        })
+        .collect();
+    notes
         .into_iter()
-        .map(|note| NoteEntry {
+        .zip(conflicts)
+        .map(|(note, conflict)| NoteEntry {
             path: note.path,
             title: note.title,
             icon: note.icon,
+            conflict,
         })
-        .collect())
+        .collect()
 }
 
 #[tauri::command]
@@ -412,29 +442,48 @@ pub struct TaskEntry {
     done: bool,
 }
 
+impl From<CalendarTask> for TaskEntry {
+    fn from(task: CalendarTask) -> Self {
+        TaskEntry {
+            path: task.path,
+            title: task.title,
+            rev: task.rev_hash.as_str().to_owned(),
+            line: task.task.line,
+            text: task.task.text,
+            date: task.task.date,
+            done: task.task.done,
+        }
+    }
+}
+
+// `overdue`: tasks not done and due before `today`, oldest first.
 #[derive(Debug, Serialize)]
 pub struct CalendarRange {
     events: Vec<EventEntry>,
     tasks: Vec<TaskEntry>,
+    overdue: Vec<TaskEntry>,
 }
 
-// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
-// index; no file is read.
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), and the
+// tasks overdue on the device's `today`, from the index; no file is read.
 #[tauri::command]
 pub async fn calendar(
     state: State<'_, AppState>,
     from: String,
     to: String,
+    today: String,
 ) -> CommandResult<CalendarRange> {
-    if !is_date(&from) || !is_date(&to) || from > to {
+    if !is_date(&from) || !is_date(&to) || !is_date(&today) || from > to {
         return Err(CommandError::new(
             ErrorCode::PathInvalid,
             "The calendar asked for days that aren’t a valid range.",
         ));
     }
-    let (events, tasks) = state
+    let ((events, tasks), overdue) = state
         .vault
-        .run(move |vault| vault.calendar(&from, &to))
+        .run(move |vault| {
+            Ok::<_, VaultError>((vault.calendar(&from, &to)?, vault.overdue_tasks(&today)?))
+        })
         .await??;
     Ok(CalendarRange {
         events: events
@@ -449,18 +498,8 @@ pub async fn calendar(
                 end_time: event.dates.end_time,
             })
             .collect(),
-        tasks: tasks
-            .into_iter()
-            .map(|task| TaskEntry {
-                path: task.path,
-                title: task.title,
-                rev: task.rev_hash.as_str().to_owned(),
-                line: task.task.line,
-                text: task.task.text,
-                date: task.task.date,
-                done: task.task.done,
-            })
-            .collect(),
+        tasks: tasks.into_iter().map(TaskEntry::from).collect(),
+        overdue: overdue.into_iter().map(TaskEntry::from).collect(),
     })
 }
 
@@ -695,6 +734,7 @@ pub async fn create_note(
         path: path.as_str().to_owned(),
         title,
         icon: None,
+        conflict: None,
     })
 }
 
@@ -745,6 +785,7 @@ pub async fn create_sub_page(
         path: path.as_str().to_owned(),
         title,
         icon: None,
+        conflict: None,
     })
 }
 
@@ -926,6 +967,7 @@ pub async fn duplicate_page(state: State<'_, AppState>, path: String) -> Command
             .map_or_else(|| path.clone(), |note| note.title.clone()),
         icon: listed.and_then(|note| note.icon),
         path,
+        conflict: None,
     })
 }
 
@@ -1154,6 +1196,30 @@ mod tests {
     fn parts(text: &str) -> NoteParts {
         let path = VaultPath::parse("projects/a.md").unwrap();
         NoteParts::from_bytes(&path, text.as_bytes().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn listed_conflict_copies_name_the_note_they_were_kept_from() {
+        let listing = |path: &str| NoteListing {
+            path: path.to_owned(),
+            title: "Plan".to_owned(),
+            icon: None,
+        };
+        let entries = note_entries(vec![
+            listing("plan.conflict-d.md"),
+            listing("plan.md"),
+            listing("gone.conflict-d.md"),
+        ]);
+        assert_eq!(
+            json!(entries),
+            json!([
+                { "path": "plan.conflict-d.md", "title": "Plan", "icon": null,
+                  "conflict": { "original": "plan.md" } },
+                { "path": "plan.md", "title": "Plan", "icon": null, "conflict": null },
+                { "path": "gone.conflict-d.md", "title": "Plan", "icon": null,
+                  "conflict": { "original": null } },
+            ]),
+        );
     }
 
     // The webview keys its messages on this list; src/__tests__/vault.test.js checks each has one.

@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
 use crate::calendar::{DatedTask, EventDates};
 use crate::error::Result;
@@ -13,7 +13,7 @@ use crate::hash::RevHash;
 use crate::path::VaultPath;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -57,6 +57,7 @@ const SCHEMA: &str = "
     );
     CREATE INDEX tasks_by_note ON tasks (note_id);
     CREATE INDEX tasks_by_date ON tasks (date);
+    CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
 ";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
@@ -375,19 +376,19 @@ impl IndexDb {
              WHERE t.date BETWEEN ?1 AND ?2
              ORDER BY t.date, n.title, n.path, t.line LIMIT ?3",
         )?;
-        let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
-            Ok(CalendarTask {
-                path: row.get(0)?,
-                title: row.get(1)?,
-                rev_hash: RevHash::from_stored(row.get(2)?),
-                task: DatedTask {
-                    line: row.get::<_, i64>(3)? as usize,
-                    text: row.get(4)?,
-                    date: row.get(5)?,
-                    done: row.get(6)?,
-                },
-            })
-        })?;
+        let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], calendar_task)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Tasks not done and due before `day`, oldest first, then by page title and line.
+    pub fn overdue_tasks(&self, day: &str) -> Result<Vec<CalendarTask>> {
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
+             FROM tasks t JOIN notes n ON n.id = t.note_id
+             WHERE t.done = 0 AND t.date < ?1
+             ORDER BY t.date, n.title, n.path, t.line LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![day, CALENDAR_LIMIT], calendar_task)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -485,6 +486,21 @@ fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
             row.get(0)
         })
         .optional()?)
+}
+
+// A row of path, title, rev_hash, line, text, date and done as a calendar task.
+fn calendar_task(row: &Row) -> rusqlite::Result<CalendarTask> {
+    Ok(CalendarTask {
+        path: row.get(0)?,
+        title: row.get(1)?,
+        rev_hash: RevHash::from_stored(row.get(2)?),
+        task: DatedTask {
+            line: row.get::<_, i64>(3)? as usize,
+            text: row.get(4)?,
+            date: row.get(5)?,
+            done: row.get(6)?,
+        },
+    })
 }
 
 fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
@@ -696,6 +712,52 @@ mod tests {
         assert_eq!(
             db.tasks_between("2026-12-01", "2026-12-07").unwrap(),
             vec![]
+        );
+    }
+
+    #[test]
+    fn lists_overdue_tasks_oldest_first() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "work.md",
+            "- [ ] Today 📅 2026-12-07\n- [ ] Yesterday 📅 2026-12-06\n- [x] Done 📅 2026-12-01\n",
+        );
+        index_note(&mut db, "alpha.md", "- [ ] Old 📅 2025-01-31\n");
+        index_note(&mut db, "beta.md", "- [ ] Same day 📅 2026-12-06\n");
+
+        let overdue: Vec<_> = db
+            .overdue_tasks("2026-12-07")
+            .unwrap()
+            .into_iter()
+            .map(|task| (task.path, task.task.text, task.task.line))
+            .collect();
+        let expected = [
+            ("alpha.md", "Old", 1),
+            ("beta.md", "Same day", 1),
+            ("work.md", "Yesterday", 2),
+        ];
+        assert_eq!(
+            overdue,
+            expected.map(|(path, text, line)| (path.to_owned(), text.to_owned(), line))
+        );
+        assert_eq!(db.overdue_tasks("2025-01-31").unwrap(), vec![]);
+        // Reads only open tasks, however many done ones history holds.
+        let mut statement = db
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT t.line FROM tasks t JOIN notes n ON n.id = t.note_id
+                 WHERE t.done = 0 AND t.date < ?1 ORDER BY t.date, n.title, n.path, t.line",
+            )
+            .unwrap();
+        let plan: Vec<String> = statement
+            .query_map(["2026-12-07"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("tasks_open_by_date")),
+            "{plan:?}"
         );
     }
 

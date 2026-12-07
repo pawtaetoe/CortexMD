@@ -1,6 +1,8 @@
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::num::ParseIntError;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +15,102 @@ pub enum Step {
     Publish { temp: String, target: String },
     Remove { target: String },
     // A file or folder moved whole, never over an existing entry.
-    Rename { from: String, to: String },
+    Rename(Move),
+}
+
+// An entry moved whole, paths from the vault root. `from_name` is `from`'s own name on
+// disk when it isn't valid UTF-8; `from` then shows it lossily.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Move {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_name: Option<OsName>,
+}
+
+impl Move {
+    pub fn new(from: &str, to: &str) -> Self {
+        Self {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            from_name: None,
+        }
+    }
+
+    // Where `from` is on disk.
+    pub fn source(&self, root: &Path) -> PathBuf {
+        let path = root.join(&self.from);
+        match &self.from_name {
+            Some(name) => path.with_file_name(&name.0),
+            None => path,
+        }
+    }
+}
+
+// A file name kept losslessly in the journal as hex: bytes on Unix, UTF-16 units on Windows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct OsName(OsString);
+
+impl OsName {
+    pub fn new(name: &OsStr) -> Self {
+        Self(name.to_owned())
+    }
+}
+
+impl From<OsName> for String {
+    fn from(name: OsName) -> Self {
+        #[cfg(unix)]
+        let hex = {
+            use std::os::unix::ffi::OsStrExt;
+            name.0
+                .as_bytes()
+                .iter()
+                .map(|unit| format!("{unit:02x}"))
+                .collect()
+        };
+        #[cfg(windows)]
+        let hex = {
+            use std::os::windows::ffi::OsStrExt;
+            name.0
+                .encode_wide()
+                .map(|unit| format!("{unit:04x}"))
+                .collect()
+        };
+        hex
+    }
+}
+
+impl TryFrom<String> for OsName {
+    type Error = &'static str;
+
+    fn try_from(hex: String) -> Result<Self, Self::Error> {
+        #[cfg(unix)]
+        let name = {
+            use std::os::unix::ffi::OsStringExt;
+            hex_units(&hex, u8::from_str_radix).map(OsString::from_vec)
+        };
+        #[cfg(windows)]
+        let name = {
+            use std::os::windows::ffi::OsStringExt;
+            hex_units(&hex, u16::from_str_radix).map(|units| OsString::from_wide(&units))
+        };
+        name.map(Self)
+            .ok_or("a file name in the journal isn't whole hex units")
+    }
+}
+
+// Fixed-width hex units, two digits per byte of `T`; never empty.
+fn hex_units<T>(hex: &str, parse: fn(&str, u32) -> Result<T, ParseIntError>) -> Option<Vec<T>> {
+    let width = 2 * size_of::<T>();
+    let whole = !hex.is_empty() && hex.len().is_multiple_of(width);
+    if !whole || !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(width)
+        .map(|at| parse(&hex[at..at + width], 16).ok())
+        .collect()
 }
 
 impl Step {
@@ -21,7 +118,7 @@ impl Step {
     pub fn target(&self) -> &str {
         match self {
             Self::Publish { target, .. } | Self::Remove { target } => target,
-            Self::Rename { to, .. } => to,
+            Self::Rename(moved) => &moved.to,
         }
     }
 
@@ -34,10 +131,10 @@ impl Step {
         match self {
             // Done once `from` is gone by its exact name: a case-insensitive lookup could
             // find the page that kept the name.
-            Self::Rename { from, to } => {
-                let from = root.join(from);
+            Self::Rename(moved) => {
+                let from = moved.source(root);
                 match is_listed(&from)? {
-                    true => rename_new(&from, &root.join(to)),
+                    true => rename_new(&from, &root.join(&moved.to)),
                     false => Ok(()),
                 }
             }
@@ -137,19 +234,13 @@ mod tests {
         fs::write(root.join("Idea.md"), b"kept").unwrap();
         fs::create_dir(root.join("old")).unwrap();
         fs::write(root.join("old/x.md"), b"x").unwrap();
-        let step = Step::Rename {
-            from: "old".to_owned(),
-            to: "new".to_owned(),
-        };
+        let step = Step::Rename(Move::new("old", "new"));
         step.apply(root).unwrap();
         step.apply(root).unwrap();
         assert_eq!(fs::read(root.join("new/x.md")).unwrap(), b"x");
         assert!(!root.join("old").exists());
         // Another case of a kept name is never taken for the entry to move.
-        let other_case = Step::Rename {
-            from: "idea.md".to_owned(),
-            to: "idea-2.md".to_owned(),
-        };
+        let other_case = Step::Rename(Move::new("idea.md", "idea-2.md"));
         other_case.apply(root).unwrap();
         assert_eq!(fs::read(root.join("Idea.md")).unwrap(), b"kept");
         assert!(!is_listed(&root.join("idea-2.md")).unwrap());
@@ -163,5 +254,86 @@ mod tests {
         let json = serde_json::to_string(&step).unwrap();
         assert_eq!(json, r#"{"kind":"remove","target":"a.md"}"#);
         assert_eq!(serde_json::from_str::<Step>(&json).unwrap(), step);
+        // A rename of a UTF-8 name reads as journals before `from_name` wrote it.
+        let step = Step::Rename(Move::new("a:b.md", "a-b.md"));
+        let json = serde_json::to_string(&step).unwrap();
+        assert_eq!(json, r#"{"kind":"rename","from":"a:b.md","to":"a-b.md"}"#);
+        assert_eq!(serde_json::from_str::<Step>(&json).unwrap(), step);
+    }
+
+    // Linux names are bytes, so one that isn't UTF-8 can be made there (APFS refuses it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_rename_keeps_a_name_that_isnt_utf8_byte_for_byte() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("dir")).unwrap();
+        let name = OsStr::from_bytes(b"caf\xe9.md");
+        let twin = OsStr::from_bytes(b"caf\xe8.md");
+        fs::write(root.join("dir").join(name), b"mine").unwrap();
+        fs::write(root.join("dir").join(twin), b"twin").unwrap();
+        let step = Step::Rename(Move {
+            from: "dir/caf\u{fffd}.md".to_owned(),
+            to: "dir/caf\u{fffd}-2.md".to_owned(),
+            from_name: Some(OsName::new(name)),
+        });
+        let json = serde_json::to_string(&step).unwrap();
+        assert!(json.ends_with(r#""from_name":"636166e92e6d64"}"#), "{json}");
+        let step: Step = serde_json::from_str(&json).unwrap();
+        for _ in 0..2 {
+            step.apply(root).unwrap();
+        }
+        let moved = fs::read(root.join("dir/caf\u{fffd}-2.md")).unwrap();
+        assert_eq!(moved, b"mine");
+        assert_eq!(fs::read(root.join("dir").join(twin)).unwrap(), b"twin");
+        assert!(!is_listed(&root.join("dir").join(name)).unwrap());
+    }
+
+    // NTFS names are UTF-16 units, so one with a lone surrogate can be made there.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_keeps_a_wide_name_with_a_lone_surrogate_unit_for_unit() {
+        use std::os::windows::ffi::OsStringExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("dir")).unwrap();
+        let wide =
+            |surrogate: u16| OsString::from_wide(&[0x63, 0x61, 0x66, surrogate, 0x2e, 0x6d, 0x64]);
+        let (name, twin) = (wide(0xd800), wide(0xdc00));
+        fs::write(root.join("dir").join(&name), b"mine").unwrap();
+        fs::write(root.join("dir").join(&twin), b"twin").unwrap();
+        let step = Step::Rename(Move {
+            from: "dir/caf\u{fffd}.md".to_owned(),
+            to: "dir/caf\u{fffd}-2.md".to_owned(),
+            from_name: Some(OsName::new(&name)),
+        });
+        let json = serde_json::to_string(&step).unwrap();
+        assert!(
+            json.ends_with(r#""from_name":"006300610066d800002e006d0064"}"#),
+            "{json}"
+        );
+        let step: Step = serde_json::from_str(&json).unwrap();
+        for _ in 0..2 {
+            step.apply(root).unwrap();
+        }
+        let moved = fs::read(root.join("dir/caf\u{fffd}-2.md")).unwrap();
+        assert_eq!(moved, b"mine");
+        assert_eq!(fs::read(root.join("dir").join(&twin)).unwrap(), b"twin");
+        assert!(!is_listed(&root.join("dir").join(&name)).unwrap());
+    }
+
+    #[test]
+    fn a_name_that_isnt_whole_hex_units_is_refused() {
+        let step = |name: &str| {
+            let json = format!(r#"{{"kind":"rename","from":"a","to":"b","from_name":"{name}"}}"#);
+            serde_json::from_str::<Step>(&json)
+        };
+        for broken in ["", "6", "6g", "+f", "61 "] {
+            assert!(step(broken).is_err(), "{broken}");
+        }
+        assert!(step("61626364").is_ok());
     }
 }

@@ -6,6 +6,7 @@ import {
   keyedAfterMoves,
   keyedListed,
   keyedWithout,
+  keyMover,
   movedPath,
   movesFromRenames,
   parentOf,
@@ -63,6 +64,27 @@ describe('movesFromRenames', () => {
     ])
     expect(movesFromRenames(paths, [])).toEqual([])
   })
+
+  it('leaves a page truly named like a renamed non-UTF-8 name where it is', () => {
+    // vault-core escapes the bytes of an old name that isn't UTF-8.
+    const renamed = [
+      { from: 'caf\\xE8.md', to: 'caf\u{fffd}-2.md' },
+      { from: 'caf\\xE9.md', to: 'caf\u{fffd}-3.md' },
+    ]
+    const paths = [
+      'caf\u{fffd}-2.md',
+      'caf\u{fffd}-3.md',
+      'caf\u{fffd}-3/child.md',
+      'caf\u{fffd}.md',
+    ]
+    const moves = movesFromRenames(paths, renamed)
+    expect(pathsAfterMoves(['caf\u{fffd}.md'], moves)).toEqual(['caf\u{fffd}.md'])
+    expect(moves).toEqual([
+      { from: 'caf\\xE8.md', to: 'caf\u{fffd}-2.md' },
+      { from: 'caf\\xE9.md', to: 'caf\u{fffd}-3.md' },
+      { from: 'caf\\xE9/child.md', to: 'caf\u{fffd}-3/child.md' },
+    ])
+  })
 })
 
 describe('per-page device path lists', () => {
@@ -114,6 +136,20 @@ describe('page move rules', () => {
     ]
     expect(movedPath('a/b.md', moves)).toBe('c/a/b.md')
     expect(movedPath('x.md', moves)).toBe('x.md')
+  })
+
+  it('maps a sidebar row key, a folder with no page by the page holding it', () => {
+    const moves = [
+      { from: 'a.md', to: 'c/a 2.md' },
+      { from: 'a/b/d.md', to: 'c/a 2/b/d.md' },
+    ]
+    const movedKey = keyMover(moves)
+    expect(movedKey('a.md')).toBe('c/a 2.md')
+    expect(movedKey('a/b')).toBe('c/a 2/b')
+    expect(movedKey('a/b/e')).toBe('c/a 2/b/e')
+    // Not inside a moved page: a folder sharing a prefix, or one the page only left.
+    expect(movedKey('ab/x')).toBe('ab/x')
+    expect(keyMover([{ from: 'a/b/d.md', to: 'd.md' }])('a/b')).toBe('a/b')
   })
 })
 

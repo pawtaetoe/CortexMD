@@ -109,9 +109,9 @@ fn is_reserved(segment: &str) -> bool {
 }
 
 // `name` made portable, for a note's stem or a folder: NFC, forbidden and control
-// characters as `-`, no trailing dot or space, `_` after a reserved name, and room left
-// for `-100.md`. Never empty.
-pub(crate) fn portable_stem(name: &str) -> String {
+// characters as `-`, no trailing dot or space, `_` after a reserved name, at most `chars`
+// characters (at least 1), and room left for `-100.md` in the segment. Never empty.
+pub(crate) fn portable_stem(name: &str, chars: usize) -> String {
     let mut stem: String = name
         .nfc()
         .map(|c| match c.is_control() || FORBIDDEN_CHARS.contains(&c) {
@@ -125,17 +125,22 @@ pub(crate) fn portable_stem(name: &str) -> String {
         let at = stem.find('.').unwrap_or(stem.len());
         stem.insert(at, '_');
     }
-    let room = MAX_SEGMENT_BYTES - NUMBERED_NOTE_SUFFIX.len();
-    let cut = (0..=room.min(stem.len()))
-        .rev()
-        .find(|&i| stem.is_char_boundary(i))
-        .unwrap_or(0);
-    stem.truncate(cut);
-    trim_end(&mut stem);
-    match stem.is_empty() {
-        true => "untitled".to_owned(),
-        false => stem,
+    let cut = |stem: &mut String| {
+        let room = stem
+            .char_indices()
+            .nth(chars)
+            .map_or(stem.len(), |(at, _)| at)
+            .min(MAX_SEGMENT_BYTES - NUMBERED_NOTE_SUFFIX.len());
+        let at = (0..=room).rev().find(|&i| stem.is_char_boundary(i));
+        stem.truncate(at.unwrap_or(0));
+        trim_end(stem);
+    };
+    cut(&mut stem);
+    if stem.is_empty() {
+        stem = "untitled".to_owned();
+        cut(&mut stem);
     }
+    stem
 }
 
 // Notes are `.md` files outside hidden folders; attachments sit flat in `.attachments/`.
@@ -226,13 +231,25 @@ mod tests {
             // 140 bytes cut to the 113 that leave room for `-100.md`, on a char boundary.
             (long.as_str(), "é".repeat(56).as_str()),
         ] {
-            let stem = portable_stem(input);
+            let stem = portable_stem(input, MAX_PATH_CHARS);
             assert_eq!(stem, expected, "for {input:?}");
             assert!(
                 is_portable_segment(&format!("{stem}-100.md")),
                 "for {input:?}"
             );
         }
+    }
+
+    #[test]
+    fn portable_stems_are_cut_to_the_characters_given() {
+        // 32 characters, here 64 bytes.
+        let long = "é".repeat(70);
+        assert_eq!(portable_stem(&long, 32), "é".repeat(32));
+        // A cut ending in a dot or space loses it too.
+        assert_eq!(portable_stem("ab. cd", 4), "ab");
+        assert_eq!(portable_stem("...", 4), "unti");
+        assert_eq!(portable_stem("Plan", 1), "P");
+        assert_eq!(portable_stem("x?", 2), "x-");
     }
 
     #[test]

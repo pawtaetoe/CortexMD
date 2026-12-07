@@ -6,6 +6,8 @@ import { READ_ONLY_HINT } from './readOnlyHint.js'
 // Failures reject with `{ code, message }`; `message` is safe to show and may be absent, so
 // show failures through `errorMessage`.
 
+// Every note as `{ path, title, icon, conflict }`; `conflict` is null, or for a conflict copy
+// `{ original }`, the path of the note it was kept from, null once that is gone.
 export const listNotes = () => invoke('list_notes')
 
 // Resolves to `{ frontmatter, body, review, properties }`; `properties` is `null` when the
@@ -38,11 +40,12 @@ export const createNote = (title, properties) => invoke('create_note', { title, 
 // one write that never leaves a conflict copy; resolves to its new rev.
 export const editProperties = (path, edits) => invoke('edit_properties', { path, edits })
 
-// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), from the
-// index (docs/01 §7): `{ events, tasks }`, events as `{ path, title, icon, date, end, time,
-// endTime }` (`end` is `date` for one day, `time` null all day), tasks as `{ path, title, rev,
-// line, text, date, done }` (`title` the page's, `line` 1-based in the file).
-export const calendarRange = (from, to) => invoke('calendar', { from, to })
+// Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), and tasks
+// not done and due before `today`, from the index (docs/01 §7): `{ events, tasks, overdue }`,
+// events as `{ path, title, icon, date, end, time, endTime }` (`end` is `date` for one day,
+// `time` null all day), tasks as `{ path, title, rev, line, text, date, done }` (`title` the
+// page's, `line` 1-based in the file), overdue ones oldest first.
+export const calendarRange = (from, to, today) => invoke('calendar', { from, to, today })
 
 // Ticks (`done`) or unticks the task on `line` of the page at `path`, still at `rev`; resolves
 // to the page's new rev, rejects with STALE_REV if the page changed since.
@@ -159,10 +162,13 @@ function importHeaders(target) {
 export const openAttachment = (src) => invoke('open_attachment', { src })
 
 // What launch opened: `{ status: 'open', root, name, unavailable, readOnly, network,
-// renamed }` for a vault, `root` its folder as shown, `unavailable` the chosen folder that
-// couldn't open (the default opened instead), `readOnly` true for a vault made by a newer
-// CortexMD, `network` true if it is on a network drive, and `renamed` the
-// `{ from, to, linksUpdated }` pages opening it renamed to portable names, given once.
+// renamed, tooLong, kept }` for a vault, `root` its folder as shown, `unavailable` the
+// chosen folder that couldn't open (the default opened instead), `readOnly` true for a
+// vault made by a newer CortexMD, `network` true if it is on a network drive, `renamed` the
+// `{ from, to, linksUpdated }` pages opening it renamed to portable names, `tooLong` the
+// paths of pages left out as their folders leave no room for a name, and `kept` the
+// `{ path, reason }` pages that kept their names for another reason (`inUse`,
+// `noPermission`, `noFreeName`, `failed`), each given once per launch.
 // With no vault open, `{ status: 'failed', root, name, reason, missing }` for the folder that
 // couldn't open: `reason` says why and what to do, `missing` if the folder isn't there.
 // `unavailable` has the same fields. Asked once per window load, as the backend hands
@@ -172,9 +178,9 @@ export const vaultInfo = () => (launchInfo ??= invoke('vault_info'))
 
 // Shows the folder picker and checks the folder picked. Resolves to null if cancelled, else
 // `{ status, ... }`: 'refused' with an error's `code` and `message` (show it through
-// `errorMessage`), 'current' or 'ready' with `name`, or
-// 'confirm' with `name`, `notes` (Markdown files found), `more` (there are more) and
-// `network` (it is on a network drive).
+// `errorMessage`), 'current' or 'ready' (a local vault) with `name`, or 'confirm' with
+// `name`, `network` (it is on a network drive) and `folder`: 'vault', 'empty' or 'notes',
+// the last with `notes` (Markdown files found) and `more` (there are more).
 export const chooseVaultFolder = () => invoke('choose_vault_folder')
 
 // Opens the folder `chooseVaultFolder` kept, in place of the open vault; resolves to the

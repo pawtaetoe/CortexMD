@@ -129,6 +129,17 @@ describe('BlockMenu', () => {
     expect(container.querySelector('[role="status"]').textContent).toBe('No matching actions')
   })
 
+  it('names what it searches in the box’s hint and its no-match note', () => {
+    mount(undefined, { searchable: true, noun: 'pages' })
+    const search = container.querySelector('input[type="search"]')
+    expect(search.placeholder).toBe('Search pages')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'zz')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="status"]').textContent).toBe('No matching pages')
+  })
+
   it('runs an item with Enter or Space, but not a disabled one', () => {
     mount()
     press('End')

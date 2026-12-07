@@ -134,6 +134,38 @@ describe('play', () => {
     expect(moved(MAX_MOVED, 10)).toBe(MAX_MOVED)
   })
 
+  it('fades in added elements that show, whatever the motion setting', () => {
+    for (const setting of [false, true]) {
+      reduced = setting
+      const shown = box(100)
+      const hidden = box(100)
+      hidden.at = null
+      const below = box(1200)
+      const added = new Map([
+        ['shown', shown],
+        ['hidden', hidden],
+        ['below', below],
+      ])
+      play(new Map(), new Map(), origin, new Set(), added)
+      expect(slide(shown)).toEqual([[{ opacity: 0 }, { opacity: 1 }], expect.anything()])
+      expect(hidden.animate).not.toHaveBeenCalled()
+      expect(below.animate).not.toHaveBeenCalled()
+    }
+  })
+
+  it('counts added elements in sight toward the batch limit', () => {
+    const added = (count) => {
+      const elements = Array.from({ length: count }, (_, index) => [index, box(100 + index)])
+      const moved = box(100)
+      const before = measure(new Map([['moved', moved]]), origin)
+      moved.at = { top: 140, left: 0, height: 10 }
+      play(before, new Map([['moved', moved]]), origin, new Set(), new Map(elements))
+      return moved.animate.mock.calls.length
+    }
+    expect(added(MAX_MOVED - 1)).toBe(1)
+    expect(added(MAX_MOVED)).toBe(0)
+  })
+
   it('cancels a running slide and starts from where it shows', () => {
     const a = box(100)
     const first = { cancel: vi.fn() }
@@ -153,5 +185,48 @@ describe('play', () => {
     delete a.animate
     a.at = { top: 300, left: 0, height: 10 }
     expect(() => play(before, new Map([['a', a]]), origin, new Set())).not.toThrow()
+  })
+})
+
+describe('play with added elements', () => {
+  // Plays with `elements` (a list) added and nothing moved.
+  const fadeIn = (elements) =>
+    play(new Map(), new Map(), origin, new Set(), new Map(elements.map((e, i) => [i, e])))
+
+  it('fades them in by opacity, ease-out, with reduced motion too', () => {
+    reduced = true
+    const a = box(100)
+    fadeIn([a])
+    const [frames, options] = slide(a)
+    expect(frames).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    expect(options).toEqual({ duration: 120, easing: 'ease-out' })
+  })
+
+  it('fades up to the batch limit in sight, and nothing past it', () => {
+    const faded = (count, offscreen = 0) => {
+      const elements = Array.from({ length: count + offscreen }, (_, index) =>
+        box(index < count ? 100 + index : 2000 + index),
+      )
+      fadeIn(elements)
+      return elements.filter((element) => element.animate.mock.calls.length).length
+    }
+    expect(faded(MAX_MOVED)).toBe(MAX_MOVED)
+    expect(faded(MAX_MOVED + 1)).toBe(0)
+    expect(faded(MAX_MOVED, 10)).toBe(MAX_MOVED)
+  })
+
+  it('cancels a running slide first', () => {
+    const a = box(100)
+    const first = { cancel: vi.fn() }
+    a.animate.mockReturnValueOnce(first)
+    run(new Map([['a', a]]), (element) => (element.at = { top: 200, left: 0, height: 10 }))
+    fadeIn([a])
+    expect(first.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('does nothing without the Web Animations API', () => {
+    const a = box(100)
+    delete a.animate
+    expect(() => fadeIn([a])).not.toThrow()
   })
 })

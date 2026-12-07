@@ -22,6 +22,12 @@ const LINES = {
       <path d="M12.5 7H20M12.5 17H20" />
     </>
   ),
+  dueDate: (
+    <>
+      <rect x="3.5" y="5" width="17" height="15" rx="2.5" />
+      <path d="M3.5 10h17M8 3v4M16 3v4M8 14.5h2" />
+    </>
+  ),
   toggle: (
     <>
       <path d="M4.5 5.5 8 8l-3.5 2.5Z" fill="currentColor" />

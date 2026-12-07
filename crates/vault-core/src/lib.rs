@@ -44,10 +44,13 @@ pub use merge::{Merge, merge};
 pub use network_drive::on_network_drive;
 pub use path::VaultPath;
 pub use policy::{AgentOp, WritePolicy, authorize};
-pub use portable::Renamed;
+pub use portable::{Kept, KeptReason, Renamed, Renames};
 pub use schema::check_frontmatter;
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
 pub use state_db::{BinEntry, Binned, HistoryEntry};
 pub use text_extractor::TextExtractor;
-pub use vault::{Backlink, BlockTarget, EditorSave, Imported, LocalTime, Moved, NoteDraft, Vault};
+pub use vault::{
+    Backlink, BlockTarget, ConflictOriginals, EditorSave, Imported, LocalTime, Moved, NoteDraft,
+    Vault, is_conflict_copy,
+};
 pub use writer::{Change, VaultWriter};

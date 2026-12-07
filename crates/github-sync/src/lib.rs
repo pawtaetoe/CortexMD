@@ -14,6 +14,7 @@ mod reads;
 mod refresh;
 mod remote;
 mod replay;
+mod repos;
 mod schema;
 mod tables;
 mod writes;
@@ -31,4 +32,5 @@ pub use ops::{
     FieldConflict, FieldEdit, FieldValue, IssueDraft, IssueEdit, IssueField, Keep, OpPayload,
     OpStatus, Origin, OutboxFilter, OutboxOp, Queued, ReplayReport,
 };
+pub use repos::{AvailableRepo, AvailableRepos, available_repos};
 pub use vault_core::{IssueNumber, IssueRef, RepoName};

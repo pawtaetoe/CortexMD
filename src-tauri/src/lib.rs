@@ -569,6 +569,7 @@ pub fn run() {
             github_commands::github_set_token,
             github_commands::github_remove_token,
             github_commands::github_set_repos,
+            github_commands::github_available_repos,
             github_commands::github_status,
             github_commands::github_refresh,
             github_commands::github_projects,

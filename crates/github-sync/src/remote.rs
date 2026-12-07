@@ -289,6 +289,11 @@ impl<'a> Remote<'a> {
         marked.map(|issue| rest_issue(repo, issue)).transpose()
     }
 
+    // A REST GET's answer, decoded.
+    pub fn get<T: DeserializeOwned>(&self, path: String) -> Result<T, ApiError> {
+        decode(self.call(&ApiRequest::get(path))?)
+    }
+
     fn call(&self, request: &ApiRequest) -> Result<Value, ApiError> {
         if let Some(until) = self.blocked_until.get().filter(|until| *until > self.now) {
             return Err(ApiError::RateLimited { until });

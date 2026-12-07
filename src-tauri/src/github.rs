@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use github_sync::{
-    ApiError, Error, GitHubApi, IssueRef, Mirror, NetworkError, RefreshReport, ReplayReport,
-    RepoName,
+    ApiError, AvailableRepos, Error, GitHubApi, IssueRef, Mirror, NetworkError, RefreshReport,
+    ReplayReport, RepoName, available_repos,
 };
 use serde::Serialize;
 use tokio::runtime::Handle;
@@ -282,6 +282,22 @@ impl GitHubWork {
             *settings = next;
         }
         Ok(self.info())
+    }
+
+    // The repositories the token reaches, read from GitHub now, for Settings' picker; needs
+    // no open vault.
+    pub async fn available_repos(&self) -> Result<AvailableRepos, Problem> {
+        let token = lock(&self.token).value.clone().ok_or(Problem::NoToken)?;
+        let connect = Arc::clone(&self.connect);
+        self.runtime
+            .spawn_blocking(move || {
+                let api = connect(&token).map_err(|message| Problem::Failed { message })?;
+                available_repos(api.as_ref(), now()).map_err(|error| problem_from(&error))
+            })
+            .await
+            .map_err(|error| Problem::Failed {
+                message: error.to_string(),
+            })?
     }
 
     async fn load_token(&self) {
@@ -694,6 +710,33 @@ mod tests {
         assert_eq!(status.last_refreshed, None);
         let listed = setup.work.handle().run(|mirror| mirror.repos()).await;
         assert!(listed.unwrap().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_picker_lists_what_the_token_reaches_and_says_why_not_without_one() {
+        let setup = setup();
+        assert_eq!(setup.work.available_repos().await, Err(Problem::NoToken));
+
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        setup.work.load_token().await;
+        let exchange = serde_json::json!([{
+            "method": "GET",
+            "path": "/user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&per_page=100&page=1",
+            "response": { "status": 200, "body": [{ "full_name": "o/r", "private": true }] },
+        }]);
+        setup.api.push_json(&exchange.to_string()).unwrap();
+        let listed = setup.work.available_repos().await.unwrap();
+        assert_eq!(listed.repos.len(), 1);
+        assert_eq!(listed.repos[0].name, repo());
+        assert!(!listed.more);
+
+        let refused = serde_json::json!([{
+            "method": "GET",
+            "path": "/user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&per_page=100&page=1",
+            "response": { "status": 401, "body": { "message": "Bad credentials" } },
+        }]);
+        setup.api.push_json(&refused.to_string()).unwrap();
+        assert_eq!(setup.work.available_repos().await, Err(Problem::BadToken));
     }
 
     #[tokio::test(flavor = "multi_thread")]

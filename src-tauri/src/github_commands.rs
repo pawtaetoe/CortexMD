@@ -3,8 +3,9 @@
 // the next round.
 
 use github_sync::{
-    Board, BoardScope, Error, FieldValue, IssueBrief, IssueDetail, IssueDraft, IssueEdit, IssueRef,
-    IssueState, IssueSummary, Keep, Mirror, Origin, Project, Queued, RepoName, StateFilter,
+    AvailableRepo, Board, BoardScope, Error, FieldValue, IssueBrief, IssueDetail, IssueDraft,
+    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Mirror, Origin, Project, Queued, RepoName,
+    StateFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -12,7 +13,7 @@ use vault_core::{ErrorCode, NoteDraft, YamlMapping};
 
 use crate::AppState;
 use crate::commands::{CommandError, CommandResult, human, page_title};
-use crate::github::{GitHubInfo, GitHubStatus, NoMirror};
+use crate::github::{GitHubInfo, GitHubStatus, NoMirror, Problem};
 use crate::github_settings::parse_repos;
 
 // Most issues a list shows; rows are virtualized, so this is about the mirror's reads.
@@ -86,6 +87,31 @@ pub async fn github_set_repos(
         .github
         .set_repos(repos, agents)
         .map_err(CommandError::internal)
+}
+
+// Settings' picker: the repositories the token reaches, or the problem that kept them back.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoChoices {
+    repos: Vec<AvailableRepo>,
+    more: bool,
+    problem: Option<Problem>,
+}
+
+#[tauri::command]
+pub async fn github_available_repos(state: State<'_, AppState>) -> CommandResult<RepoChoices> {
+    Ok(match state.github.available_repos().await {
+        Ok(found) => RepoChoices {
+            repos: found.repos,
+            more: found.more,
+            problem: None,
+        },
+        Err(problem) => RepoChoices {
+            repos: Vec::new(),
+            more: false,
+            problem: Some(problem),
+        },
+    })
 }
 
 #[tauri::command]

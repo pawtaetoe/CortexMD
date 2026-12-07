@@ -16,7 +16,7 @@ use crate::envelope::Envelope;
 use crate::error::{Result, VaultError};
 use crate::extract::NoteFacts;
 use crate::hash::RevHash;
-use crate::journal::{Step, is_listed};
+use crate::journal::{Move, Step, is_listed};
 use crate::path::{VaultPath, fold};
 use crate::policy::{AgentOp, authorize_change};
 use crate::schema::check_frontmatter;
@@ -211,9 +211,9 @@ impl Locked<'_> {
     }
 
     // Renames entries other apps named (docs/03 §2, Startup renames) as one journaled op,
-    // each `(from, to)` from the root, never replacing. Every note they carry is recorded as
-    // moved by `actor`, as `move_note` records it.
-    pub(crate) fn rename(&mut self, renames: &[(String, String)], actor: &Actor) -> Result<()> {
+    // never replacing. Every note they carry is recorded as moved by `actor`, as `move_note`
+    // records it.
+    pub(crate) fn rename(&mut self, renames: &[Move], actor: &Actor) -> Result<()> {
         self.0.rename(renames, actor)
     }
 }
@@ -281,7 +281,7 @@ impl Store {
     }
 
     // See `Locked::rename`.
-    fn rename(&mut self, renames: &[(String, String)], actor: &Actor) -> Result<()> {
+    fn rename(&mut self, renames: &[Move], actor: &Actor) -> Result<()> {
         let Some(prepared) = self.prepare_rename(renames, actor)? else {
             return Ok(());
         };
@@ -295,24 +295,24 @@ impl Store {
     // the op; its history rows stay, as a move and its undo.
     fn undo_renames(&mut self, prepared: &Prepared) -> Result<()> {
         for step in prepared.steps.iter().rev() {
-            let Step::Rename { from, to } = step else {
+            let Step::Rename(moved) = step else {
                 continue;
             };
-            let (from, to) = (self.root.join(from), self.root.join(to));
+            let (from, to) = (moved.source(&self.root), self.root.join(&moved.to));
             if is_listed(&to)? && !is_listed(&from)? {
                 rename_new(&to, &from)?;
             }
         }
         let mut heads = Vec::new();
-        for (from, to) in rename_pairs(&prepared.steps) {
-            if !is_listed(&self.root.join(&from))? {
+        for moved in rename_pairs(&prepared.steps) {
+            let source = moved.source(&self.root);
+            if !is_listed(&source)? {
                 continue;
             }
-            for inner in notes_in(&self.root.join(&from))? {
-                let (old, new) = (joined(&from, &inner), joined(&to, &inner));
-                let hash = RevHash::of(&fs::read(self.root.join(&old))?);
-                heads.extend(exact(&new).map(|path| (path, None)));
-                heads.extend(exact(&old).map(|path| (path, Some(hash))));
+            for inner in notes_in(&source)? {
+                let hash = RevHash::of(&fs::read(inside(&source, &inner))?);
+                heads.extend(exact(&joined(&moved.to, &inner)).map(|path| (path, None)));
+                heads.extend(old_path(&moved, &inner).map(|path| (path, Some(hash))));
             }
         }
         self.state.undo_op(prepared.op_id, &heads)
@@ -320,40 +320,41 @@ impl Store {
 
     // Checked before the commit point, as a journaled rename that fails would fail again at
     // every open; what slips past (a flag the mode bits don't show, a racing app) is undone.
-    fn prepare_rename(
-        &mut self,
-        renames: &[(String, String)],
-        actor: &Actor,
-    ) -> Result<Option<Prepared>> {
+    fn prepare_rename(&mut self, renames: &[Move], actor: &Actor) -> Result<Option<Prepared>> {
         let mut moved = Vec::new();
-        for (from, to) in renames {
-            let source = self.root.join(from);
+        for rename in renames {
+            let source = rename.source(&self.root);
             check_movable(&source)?;
-            for target in rename_steps(from, to).iter().map(Step::target) {
+            for target in rename_steps(rename).iter().map(Step::target) {
                 if is_taken(&self.root.join(target), &source)? {
                     return Err(VaultError::AlreadyExists(target.to_owned()));
                 }
             }
             for inner in notes_in(&source)? {
-                moved.push((joined(from, &inner), joined(to, &inner)));
+                let file = inside(&source, &inner);
+                moved.push((file, old_path(rename, &inner), joined(&rename.to, &inner)));
             }
         }
-        let olds: Vec<VaultPath> = moved.iter().filter_map(|(old, _)| exact(old)).collect();
+        let olds: Vec<VaultPath> = moved.iter().filter_map(|(_, old, _)| old.clone()).collect();
         self.adopt_first(&olds, actor)?;
         let mut staged = Staged::default();
         let staging = self.stage_moves(&moved, &mut staged);
-        let steps = renames.iter().flat_map(|(from, to)| rename_steps(from, to));
-        staged.steps.extend(steps);
+        staged.steps.extend(renames.iter().flat_map(rename_steps));
         self.journal(staged, staging, &BinChange::None, actor)
     }
 
     // History rows and heads of notes moving from one path to another, as a delete at the
-    // old path and a create at the new; a path `VaultPath` rejects has neither.
-    fn stage_moves(&self, moved: &[(String, String)], staged: &mut Staged) -> Result<()> {
-        for (old, new) in moved {
-            let bytes = fs::read(self.root.join(old))?;
+    // old path and a create at the new; a path `VaultPath` rejects has neither. Each move is
+    // the note's file, its old path and its new.
+    fn stage_moves(
+        &self,
+        moved: &[(PathBuf, Option<VaultPath>, String)],
+        staged: &mut Staged,
+    ) -> Result<()> {
+        for (file, old, new) in moved {
+            let bytes = fs::read(file)?;
             let hash = self.keep_blob(&bytes, &mut staged.created_blobs)?;
-            if let Some(path) = exact(old) {
+            if let Some(path) = old.clone() {
                 staged.archived.push(Archived {
                     path: path.clone(),
                     hash: hash.clone(),
@@ -775,7 +776,8 @@ fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf> {
 }
 
 // Folder listings by folder: each name in NFC to its name on disk and whether it is a
-// symlink; `None` for a folder that is not there.
+// symlink; `None` for a folder that is not there. Names that aren't UTF-8 are left out, so
+// none stands in for a name with U+FFFD.
 type Listings = HashMap<PathBuf, Option<HashMap<String, (std::ffi::OsString, bool)>>>;
 
 fn list_nfc(dir: &Path) -> Result<Option<HashMap<String, (std::ffi::OsString, bool)>>> {
@@ -788,8 +790,11 @@ fn list_nfc(dir: &Path) -> Result<Option<HashMap<String, (std::ffi::OsString, bo
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            continue;
+        };
         let is_link = entry.file_type()?.is_symlink();
-        names.insert(name.to_string_lossy().nfc().collect(), (name, is_link));
+        names.insert(text.nfc().collect(), (name, is_link));
     }
     Ok(Some(names))
 }
@@ -830,11 +835,7 @@ fn reject_case_conflict(root: &Path, path: &VaultPath) -> Result<()> {
 fn check_movable(entry: &Path) -> Result<()> {
     check_folder_writable(entry.parent().unwrap_or(entry))?;
     for file in files_in(entry)? {
-        // Joining "" adds a trailing separator, which Windows refuses for a file.
-        match file.as_os_str().is_empty() {
-            true => check_free(entry)?,
-            false => check_free(&entry.join(file))?,
-        }
+        check_free(&inside(entry, file))?;
     }
     Ok(())
 }
@@ -842,34 +843,54 @@ fn check_movable(entry: &Path) -> Result<()> {
 // The steps moving `from` to `to`. A name differing only in normalization is the same name
 // on APFS, so it moves by way of a visible stop-over name: a crash between leaves nothing
 // hidden.
-fn rename_steps(from: &str, to: &str) -> Vec<Step> {
-    let step = |from: &str, to: &str| Step::Rename {
-        from: from.to_owned(),
-        to: to.to_owned(),
-    };
+fn rename_steps(moved: &Move) -> Vec<Step> {
+    let Move { from, to, .. } = moved;
     if fold(from) != fold(to) {
-        return vec![step(from, to)];
+        return vec![Step::Rename(moved.clone())];
     }
     let stopover = match to.rsplit_once('/') {
         Some((folder, name)) => format!("{folder}/{STOPOVER_PREFIX}{name}"),
         None => format!("{STOPOVER_PREFIX}{to}"),
     };
-    vec![step(from, &stopover), step(&stopover, to)]
+    let first = Move {
+        to: stopover.clone(),
+        ..moved.clone()
+    };
+    vec![Step::Rename(first), Step::Rename(Move::new(&stopover, to))]
 }
 
 // The whole moves of a rename op's steps, stop-overs joined up.
-fn rename_pairs(steps: &[Step]) -> Vec<(String, String)> {
-    let mut pairs: Vec<(String, String)> = Vec::new();
+fn rename_pairs(steps: &[Step]) -> Vec<Move> {
+    let mut pairs: Vec<Move> = Vec::new();
     for step in steps {
-        let Step::Rename { from, to } = step else {
+        let Step::Rename(moved) = step else {
             continue;
         };
         match pairs.last_mut() {
-            Some(last) if &last.1 == from => last.1.clone_from(to),
-            _ => pairs.push((from.clone(), to.clone())),
+            Some(last) if last.to == moved.from => last.to.clone_from(&moved.to),
+            _ => pairs.push(moved.clone()),
         }
     }
     pairs
+}
+
+// A note's old path, `inner` from what `moved` moves, if `VaultPath` takes it as written; a
+// name that isn't UTF-8 never had one.
+fn old_path(moved: &Move, inner: &str) -> Option<VaultPath> {
+    match moved.from_name {
+        Some(_) => None,
+        None => exact(&joined(&moved.from, inner)),
+    }
+}
+
+// The file `inner` from `entry`, `entry` itself when `inner` is empty: joining "" adds a
+// trailing separator, which Windows refuses for a file.
+fn inside(entry: &Path, inner: impl AsRef<Path>) -> PathBuf {
+    let inner = inner.as_ref();
+    match inner.as_os_str().is_empty() {
+        true => entry.to_path_buf(),
+        false => entry.join(inner),
+    }
 }
 
 // Whether an entry beside `target`, other than `source`, has its name in any case or
@@ -1582,11 +1603,8 @@ mod tests {
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
     }
 
-    fn renames(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(from, to)| (from.to_string(), to.to_string()))
-            .collect()
+    fn renames(pairs: &[(&str, &str)]) -> Vec<Move> {
+        pairs.iter().map(|(from, to)| Move::new(from, to)).collect()
     }
 
     // Crash after a rename's journal commit: reopening finishes it, already recorded as moves.
@@ -1618,6 +1636,89 @@ mod tests {
         let heads = writer.heads().unwrap();
         assert_eq!(heads.get("new/child.md"), Some(&child));
         assert!(!heads.contains_key("old/child.md"));
+    }
+
+    // Linux names are bytes, so one that isn't UTF-8 can be made there (APFS refuses it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn crash_after_renaming_names_that_arent_utf8_is_replayed() {
+        use std::os::unix::ffi::OsStrExt;
+
+        use crate::journal::OsName;
+
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        let (page, folder) = (OsStr::from_bytes(b"\xff.md"), OsStr::from_bytes(b"\xff"));
+        fs::write(root.join(page), "Page\n").unwrap();
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("child.md"), "Child\n").unwrap();
+        let moved = |from: &str, to: &str, name: &OsStr| Move {
+            from_name: Some(OsName::new(name)),
+            ..Move::new(from, to)
+        };
+        let moves = [
+            moved("\u{fffd}.md", "\u{fffd}-2.md", page),
+            moved("\u{fffd}", "\u{fffd}-2", folder),
+        ];
+        let prepared = writer.store.prepare_rename(&moves, &human()).unwrap();
+        assert!(prepared.is_some());
+        drop(writer);
+
+        let writer = VaultWriter::open(root).unwrap();
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert_eq!(writer.read(&note("\u{fffd}-2.md")).unwrap().0, b"Page\n");
+        let child = writer.read(&note("\u{fffd}-2/child.md")).unwrap();
+        assert_eq!(child.0, b"Child\n");
+        assert!(!root.join(page).exists() && !root.join(folder).exists());
+        // The old names never had a path to keep history under.
+        assert!(writer.history(&note("\u{fffd}.md")).unwrap().is_empty());
+        let heads = writer.heads().unwrap();
+        assert_eq!(heads.get("\u{fffd}-2/child.md"), Some(&child.1));
+        assert_eq!(heads.len(), 2);
+    }
+
+    // Linux names are bytes, so one that isn't UTF-8 can be made there (APFS refuses it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_rename_moves_a_name_that_isnt_utf8_back_byte_for_byte() {
+        use std::os::unix::ffi::OsStrExt;
+
+        use crate::journal::OsName;
+
+        let (dir, mut writer) = setup();
+        let root = dir.path();
+        let (page, folder) = (OsStr::from_bytes(b"\xff.md"), OsStr::from_bytes(b"\xff"));
+        fs::write(root.join(page), "Page\n").unwrap();
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("child.md"), "Child\n").unwrap();
+        let moved = |from: &str, to: &str, name: &OsStr| Move {
+            from_name: Some(OsName::new(name)),
+            ..Move::new(from, to)
+        };
+        let moves = [
+            moved("\u{fffd}.md", "new.md", page),
+            moved("\u{fffd}", "new", folder),
+        ];
+        assert!(
+            writer
+                .store
+                .prepare_rename(&moves, &human())
+                .unwrap()
+                .is_some()
+        );
+        fs::create_dir(root.join("new")).unwrap();
+        fs::write(root.join("new/x.txt"), "Theirs\n").unwrap();
+        drop(writer);
+
+        let writer = VaultWriter::open(root).unwrap();
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert_eq!(fs::read(root.join(page)).unwrap(), b"Page\n");
+        assert_eq!(
+            fs::read(root.join(folder).join("child.md")).unwrap(),
+            b"Child\n"
+        );
+        assert!(!root.join("new.md").exists());
+        assert!(writer.heads().unwrap().is_empty());
     }
 
     // A step refused after the commit point (another app took the target) is moved back,

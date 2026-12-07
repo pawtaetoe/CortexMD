@@ -63,6 +63,27 @@ describe('movesFromRenames', () => {
     ])
     expect(movesFromRenames(paths, [])).toEqual([])
   })
+
+  it('leaves a page truly named like a renamed non-UTF-8 name where it is', () => {
+    // vault-core escapes the bytes of an old name that isn't UTF-8.
+    const renamed = [
+      { from: 'caf\\xE8.md', to: 'caf\u{fffd}-2.md' },
+      { from: 'caf\\xE9.md', to: 'caf\u{fffd}-3.md' },
+    ]
+    const paths = [
+      'caf\u{fffd}-2.md',
+      'caf\u{fffd}-3.md',
+      'caf\u{fffd}-3/child.md',
+      'caf\u{fffd}.md',
+    ]
+    const moves = movesFromRenames(paths, renamed)
+    expect(pathsAfterMoves(['caf\u{fffd}.md'], moves)).toEqual(['caf\u{fffd}.md'])
+    expect(moves).toEqual([
+      { from: 'caf\\xE8.md', to: 'caf\u{fffd}-2.md' },
+      { from: 'caf\\xE9.md', to: 'caf\u{fffd}-3.md' },
+      { from: 'caf\\xE9/child.md', to: 'caf\u{fffd}-3/child.md' },
+    ])
+  })
 })
 
 describe('per-page device path lists', () => {

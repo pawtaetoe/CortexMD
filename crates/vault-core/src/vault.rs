@@ -19,6 +19,7 @@ use crate::format::is_newer;
 use crate::hash::RevHash;
 use crate::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchHit};
 use crate::indexer::{Indexer, note_files};
+use crate::journal::Move;
 use crate::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::merge::{Merge, merge};
 use crate::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
@@ -186,16 +187,20 @@ impl Vault {
         let writer = writer.as_mut().ok_or(VaultError::ReadOnly)?;
         // One lock for the whole pass, so no other process writes between renames and links.
         writer.locked(|locked| {
-            let rename = &mut |moves: &[(String, String)]| locked.rename(moves, actor);
+            let rename = &mut |moves: &[Move]| locked.rename(moves, actor);
             let mut pass = portable::rename_non_portable(root, rename);
             renamed.too_long.extend(pass.too_long);
-            if pass.slugs.is_empty() {
+            if pass.renamed.is_empty() {
                 return Ok(pass.skipped);
             }
             // Recorded first, so a failure below still shows the renames, links not updated.
             let renamed = &mut renamed.renamed;
             let first = renamed.len();
             renamed.extend(pass.renamed);
+            let (at, slugs): (Vec<usize>, Vec<SlugRename>) = (first..)
+                .zip(pass.slugs)
+                .filter_map(|(at, slug)| Some((at, slug?)))
+                .unzip();
             let mut links = LinkPass {
                 root,
                 index: IndexParts {
@@ -205,9 +210,9 @@ impl Vault {
                 locked,
                 actor,
             };
-            let updated = links.point_links(&pass.slugs, &mut pass.skipped)?;
-            for (renamed, updated) in renamed[first..].iter_mut().zip(updated) {
-                renamed.links_updated = updated;
+            let updated = links.point_links(&slugs, &mut pass.skipped)?;
+            for (at, updated) in at.into_iter().zip(updated) {
+                renamed[at].links_updated = updated;
             }
             Ok(pass.skipped)
         })
@@ -2093,6 +2098,80 @@ mod tests {
         assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
         assert_eq!(vault.take_renamed(), Renames::default());
         assert_eq!(pages(), before);
+    }
+
+    // Linux names are bytes, so one that isn't UTF-8 can be made there (APFS refuses it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_that_arent_utf8_are_renamed_and_leave_links_to_others_alone() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let raw = |name: &[u8]| root.join(OsStr::from_bytes(name));
+        fs::write(raw(b"caf\xe9.md"), "Page\n").unwrap();
+        fs::create_dir(raw(b"caf\xe9")).unwrap();
+        fs::write(raw(b"caf\xe9/child.md"), "Child\n").unwrap();
+        fs::write(raw(b"caf\xe8.md"), "Twin\n").unwrap();
+        // A page truly named with U+FFFD keeps its name and its links.
+        outside(root, "caf\u{fffd}.md", "Kept\n");
+        outside(root, "links.md", "[[caf\u{fffd}]]\n");
+        let mut vault = open(root);
+        // The launch history pass has already taken in every note it can name.
+        let unadopted = vault.unadopted().unwrap();
+        vault.adopt_external(&unadopted, "me").unwrap();
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(
+            files(root),
+            vec![
+                "caf\u{fffd}-2.md",
+                "caf\u{fffd}-3.md",
+                "caf\u{fffd}-3/child.md",
+                "caf\u{fffd}.md",
+                "links.md",
+            ],
+        );
+        assert_eq!(text(&vault, "caf\u{fffd}-2.md"), "Twin\n");
+        assert_eq!(text(&vault, "caf\u{fffd}-3.md"), "Page\n");
+        assert_eq!(text(&vault, "caf\u{fffd}-3/child.md"), "Child\n");
+        assert_eq!(text(&vault, "caf\u{fffd}.md"), "Kept\n");
+        assert_eq!(text(&vault, "links.md"), "[[caf\u{fffd}]]\n");
+        assert_eq!(
+            vault.take_renamed().renamed,
+            vec![
+                renamed("caf\\xE8.md", "caf\u{fffd}-2.md"),
+                renamed("caf\\xE9.md", "caf\u{fffd}-3.md"),
+            ],
+        );
+        let listed: Vec<String> = vault.notes().unwrap().into_iter().map(|n| n.path).collect();
+        assert!(listed.contains(&"caf\u{fffd}-3/child.md".to_owned()));
+        // The new paths take the pages' versions, so history finds nothing changed.
+        vault.rescan().unwrap();
+        assert_eq!(vault.unadopted().unwrap(), Vec::<String>::new());
+        assert!(vault.bin_entries().unwrap().is_empty());
+    }
+
+    // A free lossy form is the new name, reached by way of the stop-over.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_isnt_utf8_takes_its_lossy_form_when_free() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(OsStr::from_bytes(b"caf\xe9.md")), "Page\n").unwrap();
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(files(root), vec!["caf\u{fffd}.md"]);
+        assert_eq!(text(&vault, "caf\u{fffd}.md"), "Page\n");
+        assert_eq!(
+            vault.take_renamed().renamed,
+            vec![renamed("caf\\xE9.md", "caf\u{fffd}.md")],
+        );
     }
 
     #[test]

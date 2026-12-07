@@ -1,7 +1,7 @@
 // Renames pages and folders other apps gave names that break the portable rules
 // (docs/03 §2, Portable Filenames), so every device can hold them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -10,14 +10,15 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::{Result, VaultError};
+use crate::journal::{Move, OsName};
 use crate::path::{MAX_PATH_CHARS, VaultPath, fold, is_portable_segment, portable_stem};
 use crate::vault::MAX_SLUG_SUFFIX;
 
 const NOTE_EXTENSION: &str = "md";
 
 // A page, or a folder without its own page, renamed to a portable name; paths from the
-// vault root, a page's with `.md`. `links_updated` once every link to it was pointed at
-// the new name.
+// vault root, a page's with `.md`, an old name that isn't UTF-8 escaped (`caf\xE9.md`).
+// `links_updated` once every link to it was pointed at the new name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Renamed {
@@ -46,14 +47,14 @@ pub(crate) struct SlugRename {
 
 // What one pass did.
 // - `renamed`, `slugs`: each rename, alike indexed, in the order made, so later ones see
-//   earlier.
+//   earlier; no slug for a name that isn't UTF-8, as no link can spell it.
 // - `skipped`: what kept its name, by path, and why.
 // - `too_long`: pages left out as the folders above leave no room to rename them or the
 //   folder holding them.
 #[derive(Debug, Default)]
 pub(crate) struct Pass {
     pub renamed: Vec<Renamed>,
-    pub slugs: Vec<SlugRename>,
+    pub slugs: Vec<Option<SlugRename>>,
     pub skipped: Vec<(String, VaultError)>,
     pub too_long: Vec<String>,
 }
@@ -65,8 +66,8 @@ struct Pair {
     folder: Option<OsString>,
 }
 
-// Moves a page and its sub-page folder in one go, as `(from, to)` paths from the root.
-pub(crate) type Rename<'a> = dyn FnMut(&[(String, String)]) -> Result<()> + 'a;
+// Moves a page and its sub-page folder in one go.
+pub(crate) type Rename<'a> = dyn FnMut(&[Move]) -> Result<()> + 'a;
 
 // Renames every page and folder under `root` whose name isn't portable, or that takes an
 // earlier one's name in another case, through `rename`. Folders go top-down, so a sub-page
@@ -91,12 +92,14 @@ fn rename_in(
     pass: &mut Pass,
     rename: &mut Rename,
 ) -> io::Result<Vec<String>> {
-    let mut names = HashSet::new();
+    // Names on disk by their folded form; names that aren't UTF-8 may share one.
+    let mut names: HashMap<String, Vec<OsString>> = HashMap::new();
     let mut pairs: BTreeMap<OsString, Pair> = BTreeMap::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        names.insert(fold(&name.to_string_lossy()));
+        let folded = fold(&name.to_string_lossy());
+        names.entry(folded).or_default().push(name.clone());
         let kind = entry.file_type()?;
         if is_hidden(&name) || kind.is_symlink() {
             continue;
@@ -145,15 +148,12 @@ fn rename_in(
     };
     for (stem, pair, mut below) in unfit {
         let old = stem.to_string_lossy();
-        let shown = joined(slug, &pair.note.as_ref().unwrap_or(&stem).to_string_lossy());
-        let own: HashSet<String> = [&pair.note, &pair.folder]
-            .into_iter()
-            .flatten()
-            .map(|name| fold(&name.to_string_lossy()))
-            .collect();
+        let shown = joined(slug, &escaped(pair.note.as_ref().unwrap_or(&stem)));
+        let own: HashSet<&OsString> = [&pair.note, &pair.folder].into_iter().flatten().collect();
         let free = |candidate: &str| {
             let taken = |name: String| {
-                kept.contains(&name) || (names.contains(&name) && !own.contains(&name))
+                let other = |names: &Vec<OsString>| names.iter().any(|name| !own.contains(name));
+                kept.contains(&name) || names.get(&name).is_some_and(other)
             };
             !taken(fold(candidate)) && !taken(fold(&format!("{candidate}.{NOTE_EXTENSION}")))
         };
@@ -199,7 +199,7 @@ fn rename_in(
             skip(pass, shown, "every portable name for it is taken");
             continue;
         };
-        if let Err(error) = pair_renames(slug, &pair, &new).and_then(|moves| rename(&moves)) {
+        if let Err(error) = rename(&pair_renames(slug, &pair, &new)) {
             pass.skipped.push((shown, error));
             continue;
         }
@@ -212,23 +212,24 @@ fn rename_in(
             Some(_) => format!("{}.{NOTE_EXTENSION}", joined(slug, &new)),
             None => joined(slug, &new),
         };
+        let linkable = stem.to_str().is_some();
         pass.renamed.push(Renamed {
             from: shown,
             to,
-            links_updated: false,
+            links_updated: !linkable,
         });
-        pass.slugs.push(SlugRename {
+        pass.slugs.push(linkable.then(|| SlugRename {
             from: joined(slug, &old),
             to: joined(slug, &new),
             exact,
-        });
+        }));
     }
     Ok(folders)
 }
 
-// The page's and its folder's moves to `new`, at `slug`; the journal names them as text, so
-// a name that isn't UTF-8 can't move.
-fn pair_renames(slug: &str, pair: &Pair, new: &str) -> Result<Vec<(String, String)>> {
+// The page's and its folder's moves to `new`, at `slug`; a name that isn't UTF-8 goes in
+// the journal byte for byte.
+fn pair_renames(slug: &str, pair: &Pair, new: &str) -> Vec<Move> {
     let note = pair
         .note
         .as_ref()
@@ -236,12 +237,10 @@ fn pair_renames(slug: &str, pair: &Pair, new: &str) -> Result<Vec<(String, Strin
     let folder = pair.folder.as_ref().map(|old| (old, new.to_owned()));
     note.into_iter()
         .chain(folder)
-        .map(|(old, new)| match old.to_str() {
-            Some(old) => Ok((joined(slug, old), joined(slug, &new))),
-            None => Err(VaultError::PathInvalid {
-                path: joined(slug, &old.to_string_lossy()),
-                reason: "its name isn't valid UTF-8",
-            }),
+        .map(|(old, new)| Move {
+            from: joined(slug, &old.to_string_lossy()),
+            to: joined(slug, &new),
+            from_name: old.to_str().is_none().then(|| OsName::new(old)),
         })
         .collect()
 }
@@ -286,6 +285,33 @@ fn note_stem(name: &OsStr) -> Option<&OsStr> {
     (path.extension() == Some(OsStr::new(NOTE_EXTENSION)))
         .then(|| path.file_stem())
         .flatten()
+}
+
+// `name` as text, each bad byte as `\xE9` (a lone surrogate on Windows as `\u{D800}`), so a
+// name that isn't UTF-8 never shows as a page's path; `\` is never in one.
+fn escaped(name: &OsStr) -> String {
+    #[cfg(unix)]
+    let text = {
+        use std::os::unix::ffi::OsStrExt;
+        name.as_bytes()
+            .utf8_chunks()
+            .flat_map(|chunk| {
+                let bad = chunk.invalid().iter().map(|byte| format!("\\x{byte:02X}"));
+                [chunk.valid().to_owned()].into_iter().chain(bad)
+            })
+            .collect()
+    };
+    #[cfg(windows)]
+    let text = {
+        use std::os::windows::ffi::OsStrExt;
+        char::decode_utf16(name.encode_wide())
+            .map(|unit| match unit {
+                Ok(letter) => letter.to_string(),
+                Err(bad) => format!("\\u{{{:04X}}}", bad.unpaired_surrogate()),
+            })
+            .collect()
+    };
+    text
 }
 
 fn joined(slug: &str, name: &str) -> String {

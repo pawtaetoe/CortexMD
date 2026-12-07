@@ -1,0 +1,159 @@
+// One error body for every route, `{code, message?}`, with `vault-core`'s codes mapped to
+// HTTP statuses per docs/02 §1 (Versioning & Errors). Auth failures and rate limits carry
+// no body, so they say nothing about why.
+
+use std::time::Duration;
+
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use vault_core::{ErrorCode, VaultError};
+
+use crate::domain::directory::DirectoryError;
+use crate::domain::git::GitError;
+
+#[derive(Debug)]
+pub enum ApiError {
+    // A code with words for people, or none.
+    Code(ErrorCode, Option<String>),
+    Vault(VaultError),
+    // Missing, unknown, revoked or wrong-kind token, or a bad pairing code.
+    Unauthorized,
+    RateLimited(Duration),
+    // Logged in full; the client sees only `INTERNAL`.
+    Internal(String),
+}
+
+impl ApiError {
+    pub fn not_found(what: &str) -> Self {
+        Self::Code(ErrorCode::NotFound, Some(format!("{what} does not exist")))
+    }
+}
+
+// The HTTP status for each code. Desktop-only codes never reach the server's routes,
+// so they are server faults here.
+pub fn status_for(code: ErrorCode) -> StatusCode {
+    match code {
+        ErrorCode::NotFound => StatusCode::NOT_FOUND,
+        ErrorCode::PathInvalid => StatusCode::BAD_REQUEST,
+        ErrorCode::AlreadyExists | ErrorCode::StaleRev | ErrorCode::ReadOnly => {
+            StatusCode::CONFLICT
+        }
+        ErrorCode::PolicyDenied => StatusCode::FORBIDDEN,
+        ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        ErrorCode::NotAnImage => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        ErrorCode::FrontmatterInvalid => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::FileInUse => StatusCode::LOCKED,
+        ErrorCode::FormatUnreadable
+        | ErrorCode::Internal
+        | ErrorCode::InAppFolder
+        | ErrorCode::InVault
+        | ErrorCode::HoldsVault
+        | ErrorCode::NotWritable
+        | ErrorCode::NoVault
+        | ErrorCode::NotText
+        | ErrorCode::TooBroad
+        | ErrorCode::Busy
+        | ErrorCode::NotReadable => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+#[derive(Serialize)]
+struct Body {
+    code: ErrorCode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+fn body(code: ErrorCode, message: Option<String>) -> Response {
+    (status_for(code), Json(Body { code, message })).into_response()
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Code(code, message) => body(code, message),
+            Self::Vault(error) => match error.code() {
+                ErrorCode::Internal => Self::Internal(error.to_string()).into_response(),
+                code => body(code, Some(error.to_string())),
+            },
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))],
+            )
+                .into_response(),
+            Self::RateLimited(wait) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, wait.as_secs().max(1).to_string())],
+            )
+                .into_response(),
+            Self::Internal(error) => {
+                tracing::error!(%error, "Request failed");
+                body(ErrorCode::Internal, None)
+            }
+        }
+    }
+}
+
+impl From<VaultError> for ApiError {
+    fn from(error: VaultError) -> Self {
+        Self::Vault(error)
+    }
+}
+
+impl From<GitError> for ApiError {
+    fn from(error: GitError) -> Self {
+        Self::Internal(error.to_string())
+    }
+}
+
+impl From<DirectoryError> for ApiError {
+    fn from(error: DirectoryError) -> Self {
+        match error {
+            DirectoryError::InvalidCode => Self::Unauthorized,
+            DirectoryError::DeviceNameTaken => {
+                Self::Code(ErrorCode::AlreadyExists, Some(error.to_string()))
+            }
+            DirectoryError::Vault(error) => Self::Vault(error),
+            other => Self::Internal(other.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_map_to_the_documented_statuses() {
+        let expected = [
+            (ErrorCode::NotFound, 404),
+            (ErrorCode::PathInvalid, 400),
+            (ErrorCode::AlreadyExists, 409),
+            (ErrorCode::PolicyDenied, 403),
+            (ErrorCode::StaleRev, 409),
+            (ErrorCode::TooLarge, 413),
+            (ErrorCode::NotAnImage, 415),
+            (ErrorCode::FrontmatterInvalid, 422),
+            (ErrorCode::ReadOnly, 409),
+            (ErrorCode::FormatUnreadable, 500),
+            (ErrorCode::FileInUse, 423),
+            (ErrorCode::Internal, 500),
+        ];
+        for (code, status) in expected {
+            assert_eq!(status_for(code).as_u16(), status, "{code:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn internal_errors_never_show_the_raw_error() {
+        let error = VaultError::Io(std::io::Error::other("disk at /data/secret failed"));
+        let response = ApiError::from(error).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], br#"{"code":"INTERNAL"}"#);
+    }
+}

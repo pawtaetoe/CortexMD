@@ -1,0 +1,161 @@
+// The admin CLI, run inside the container (`docker compose exec server cortex-server ...`,
+// docs/05 §2). It parses arguments, calls the directory and prints; tokens and codes are
+// printed once and never logged.
+
+use std::error::Error;
+use std::io::{self, Write};
+
+use clap::{Parser, Subcommand};
+
+use crate::app;
+use crate::config::Config;
+use crate::domain::directory::{Directory, PAIRING_CODE_SECS};
+use crate::domain::vault_host::create_vault;
+
+#[derive(Parser)]
+#[command(name = "cortex-server", version, about = "CortexMD server")]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    #[command(about = "Create the admin user and their personal vault")]
+    Init {
+        #[arg(long)]
+        admin: String,
+        #[arg(long)]
+        email: String,
+    },
+    #[command(about = "Print a one-time pairing code for a new device, valid for 10 minutes")]
+    Pair { user: String },
+    #[command(about = "List or revoke paired devices")]
+    Devices {
+        #[command(subcommand)]
+        command: DevicesCommand,
+    },
+    #[command(about = "Create, list or revoke a user's agent tokens for /mcp")]
+    Tokens {
+        #[command(subcommand)]
+        command: TokensCommand,
+    },
+    #[command(about = "Set a vault's off-site Git backup remote")]
+    Backup {
+        #[command(subcommand)]
+        command: BackupCommand,
+    },
+    #[command(about = "Serve /api/v1 and /mcp")]
+    Serve,
+}
+
+#[derive(Subcommand)]
+enum DevicesCommand {
+    List,
+    Revoke { device_id: String },
+}
+
+#[derive(Subcommand)]
+enum TokensCommand {
+    Create {
+        user: String,
+        #[arg(long, default_value = "agent", help = "A label to tell tokens apart")]
+        name: String,
+    },
+    List {
+        user: String,
+    },
+    Revoke {
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum BackupCommand {
+    #[command(about = "Push the vault to this SSH remote after each commit")]
+    Set { vault_id: String, url: String },
+}
+
+impl Cli {
+    pub async fn run(self, config: Config) -> Result<(), Box<dyn Error>> {
+        if let Command::Serve = self.command {
+            return app::serve(config).await;
+        }
+        let data = config.data;
+        std::fs::create_dir_all(data.root())?;
+        let directory = Directory::open(&data.server_db())?;
+        let mut out = io::stdout().lock();
+        match self.command {
+            Command::Init { admin, email } => {
+                let user = directory
+                    .init_admin(&admin, &email, |vault_id| create_vault(&data, vault_id))?;
+                writeln!(out, "Created {} with vault {}", user.name, user.vault_id)?;
+            }
+            Command::Pair { user } => {
+                let code = directory.create_pairing_code(&user)?;
+                writeln!(
+                    out,
+                    "Pairing code for {user}: {code}\nEnter it in Add Device within {} minutes.",
+                    PAIRING_CODE_SECS / 60,
+                )?;
+            }
+            Command::Devices { command } => match command {
+                DevicesCommand::List => {
+                    for device in directory.devices()? {
+                        let state = if device.revoked { "revoked" } else { "active" };
+                        let seen = device
+                            .last_seen_at
+                            .map_or_else(|| "never".to_owned(), |at| at.to_string());
+                        writeln!(
+                            out,
+                            "{}\t{}\t{}\t{state}\tlast seen {seen}",
+                            device.device_id, device.user, device.name,
+                        )?;
+                    }
+                }
+                DevicesCommand::Revoke { device_id } => {
+                    directory.revoke_device(&device_id)?;
+                    writeln!(out, "Revoked {device_id}")?;
+                }
+            },
+            Command::Tokens { command } => match command {
+                TokensCommand::Create { user, name } => {
+                    let token = directory.create_agent_token(&user, &name)?;
+                    writeln!(
+                        out,
+                        "Agent token {} for {user} (shown once):\n{}",
+                        token.id, token.token,
+                    )?;
+                }
+                TokensCommand::List { user } => {
+                    for token in directory.agent_tokens(&user)? {
+                        let state = if token.revoked { "revoked" } else { "active" };
+                        let used = token
+                            .last_used_at
+                            .map_or_else(|| "never".to_owned(), |at| at.to_string());
+                        writeln!(
+                            out,
+                            "{}\t{}\t{state}\tlast used {used}",
+                            token.id, token.name
+                        )?;
+                    }
+                }
+                TokensCommand::Revoke { id } => {
+                    directory.revoke_agent_token(&id)?;
+                    writeln!(out, "Revoked agent token {id}")?;
+                }
+            },
+            Command::Backup {
+                command: BackupCommand::Set { vault_id, url },
+            } => {
+                directory.set_backup_remote(&vault_id, &url)?;
+                writeln!(
+                    out,
+                    "Vault {vault_id} will push to its backup remote after each commit"
+                )?;
+            }
+            Command::Serve => unreachable!("served above"),
+        }
+        Ok(())
+    }
+}

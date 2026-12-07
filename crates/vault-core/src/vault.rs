@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -127,6 +127,8 @@ pub struct Vault {
     non_portable: bool,
     // What `rename_non_portable` renamed or found too long, until `take_renamed` hands it over.
     renamed: Renames,
+    // Paths committed while `tracking_commits` runs; None otherwise, so nothing builds up.
+    committed: Option<BTreeSet<String>>,
 }
 
 impl Vault {
@@ -166,7 +168,17 @@ impl Vault {
             attachments,
             non_portable: scanned.non_portable,
             renamed: Renames::default(),
+            committed: None,
         })
+    }
+
+    // Runs `work`, returning with its result the paths its commits wrote, moved or deleted,
+    // sorted, so a caller acting for someone else can tell the window what changed.
+    pub fn tracking_commits<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> (T, Vec<String>) {
+        self.committed = Some(BTreeSet::new());
+        let result = work(self);
+        let committed = self.committed.take().unwrap_or_default();
+        (result, committed.into_iter().collect())
     }
 
     // Gives pages and folders whose names break the portable rules (made by other apps)
@@ -1279,6 +1291,9 @@ impl Vault {
     ) -> Result<Vec<Option<RevHash>>> {
         let paths: Vec<VaultPath> = changes.iter().map(|change| change.path().clone()).collect();
         let results = self.writer_mut()?.commit_with_bin(changes, bin, actor)?;
+        if let Some(committed) = &mut self.committed {
+            committed.extend(paths.iter().map(|path| path.as_str().to_owned()));
+        }
         self.index().refresh(paths)?;
         Ok(results)
     }
@@ -2091,6 +2106,21 @@ mod tests {
         let batch = vault.bin_entries().unwrap()[0].batch;
         vault.restore_binned(batch, &human()).unwrap();
         assert!(text(&vault, "gone.md").ends_with("Gone\n"));
+    }
+
+    #[test]
+    fn tracking_commits_lists_only_the_paths_its_work_wrote() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "a.md", "A\n", "hybrid");
+        let (moved, committed) = vault.tracking_commits(|vault| {
+            put(vault, "c.md", "C\n", "hybrid");
+            vault.move_note(&note("a.md"), &note("b.md"), &rev, &agent())
+        });
+        assert_eq!(moved.unwrap().len(), 1);
+        assert_eq!(committed, ["a.md", "b.md", "c.md"]);
+        put(&mut vault, "d.md", "D\n", "hybrid");
+        let ((), committed) = vault.tracking_commits(|_| ());
+        assert!(committed.is_empty());
     }
 
     // Every file under `dir`, with its bytes, by path.

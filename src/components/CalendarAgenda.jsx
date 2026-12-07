@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import {
   eventWhen,
   eventsOn,
@@ -7,7 +8,8 @@ import {
   tasksOn,
 } from '../calendarDates.js'
 
-// The days ahead that hold events or dated tasks, one list each; tasks tick from here.
+// The days ahead that hold events or dated tasks, one list each, led by overdue tasks when
+// they start today; tasks tick from here.
 export function CalendarAgenda({ cal, days, loading }) {
   if (loading) {
     return (
@@ -25,7 +27,9 @@ export function CalendarAgenda({ cal, days, loading }) {
   const filled = days
     .map((day) => ({ day, events: eventsOn(cal.events, day), tasks: tasksOn(cal.tasks, day) }))
     .filter(({ events, tasks }) => events.length || tasks.length)
-  if (!filled.length) {
+  // Only from today, so no overdue task also shows on its own day.
+  const overdue = days[0] === cal.today ? cal.overdue : []
+  if (!filled.length && !overdue.length) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center">
         <p className="font-medium">Nothing planned for these {days.length} days</p>
@@ -41,12 +45,28 @@ export function CalendarAgenda({ cal, days, loading }) {
   }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+      {overdue.length > 0 && (
+        <section aria-labelledby="agenda-overdue" className={agendaDay}>
+          <h3
+            id="agenda-overdue"
+            className="mb-1.5 text-sm font-semibold text-red-800 dark:text-red-300"
+          >
+            Overdue
+          </h3>
+          <ul className="space-y-0.5">
+            {overdue.map((task) => (
+              <TaskRow key={`task:${task.path}:${task.line}`} cal={cal} task={task} overdue />
+            ))}
+          </ul>
+        </section>
+      )}
+      {!filled.length && (
+        <p className="py-3 text-sm text-stone-500 dark:text-stone-400">
+          Nothing planned for these {days.length} days.
+        </p>
+      )}
       {filled.map(({ day, events, tasks }) => (
-        <section
-          key={day}
-          aria-labelledby={`agenda-${day}`}
-          className="border-b border-stone-100 py-3 last:border-b-0 dark:border-stone-800"
-        >
+        <section key={day} aria-labelledby={`agenda-${day}`} className={agendaDay}>
           <h3 id={`agenda-${day}`} className="mb-1.5 flex items-center gap-2 text-sm font-semibold">
             {formatDay(day, cal.locale, { weekday: 'long', day: 'numeric', month: 'long' })}
             {day === cal.today && (
@@ -81,33 +101,7 @@ export function CalendarAgenda({ cal, days, loading }) {
               </li>
             ))}
             {tasks.map((task) => (
-              <li
-                key={`task:${task.path}:${task.line}`}
-                className="flex items-center gap-2 px-2 py-1"
-              >
-                <input
-                  type="checkbox"
-                  id={`task-${task.path}-${task.line}`}
-                  checked={task.done}
-                  disabled={cal.readOnly}
-                  onChange={() => cal.tick(task, !task.done)}
-                  className="size-4 shrink-0 accent-indigo-600"
-                />
-                <label
-                  htmlFor={`task-${task.path}-${task.line}`}
-                  className={`min-w-0 flex-1 truncate text-sm ${task.done ? 'text-stone-500 line-through dark:text-stone-400' : ''}`}
-                >
-                  {task.text}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => cal.open(task)}
-                  aria-label={`Open ${task.title}`}
-                  className="max-w-[40%] shrink-0 truncate rounded px-1.5 text-xs text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800"
-                >
-                  {task.title}
-                </button>
-              </li>
+              <TaskRow key={`task:${task.path}:${task.line}`} cal={cal} task={task} />
             ))}
           </ul>
         </section>
@@ -116,5 +110,44 @@ export function CalendarAgenda({ cal, days, loading }) {
   )
 }
 
+// A dated task to tick, and its page to open; an `overdue` one also says the day it was due.
+function TaskRow({ cal, task, overdue = false }) {
+  // Not from the path, whose spaces would split an IDREF list.
+  const id = useId()
+  return (
+    <li className="flex items-center gap-2 px-2 py-1">
+      <input
+        type="checkbox"
+        id={id}
+        checked={task.done}
+        disabled={cal.readOnly}
+        onChange={() => cal.tick(task, !task.done)}
+        aria-describedby={overdue ? `${id}-due` : undefined}
+        className="size-4 shrink-0 accent-indigo-600"
+      />
+      <label
+        htmlFor={id}
+        className={`min-w-0 flex-1 truncate text-sm ${task.done ? 'text-stone-500 line-through dark:text-stone-400' : ''}`}
+      >
+        {task.text}
+      </label>
+      {overdue && (
+        <span id={`${id}-due`} className="shrink-0 text-xs text-red-800 dark:text-red-300">
+          Due {formatDay(task.date, cal.locale, { dateStyle: 'medium' })}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => cal.open(task)}
+        aria-label={`Open ${task.title}`}
+        className="max-w-[40%] shrink-0 truncate rounded px-1.5 text-xs text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:text-stone-400 dark:hover:bg-stone-800"
+      >
+        {task.title}
+      </button>
+    </li>
+  )
+}
+
+const agendaDay = 'border-b border-stone-100 py-3 last:border-b-0 dark:border-stone-800'
 const agendaRow =
   'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800'

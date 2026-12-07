@@ -9,6 +9,7 @@ import {
   formatDay,
   isDay,
   isTime,
+  keepTicked,
   monthDays,
   timedLayout,
   todayIso,
@@ -139,6 +140,49 @@ describe('timed events in the week', () => {
 
   it('keeps a late event inside the day', () => {
     expect(lanes([at('a', '23:30')])).toEqual([['a', 1410, 1440, 0, 1]])
+  })
+})
+
+describe('overdue tasks ticked here', () => {
+  const task = (path, line, date, done = false) => ({ path, title: path, line, date, done })
+  const keys = (tasks) => tasks.map(({ path, line, done }) => `${path}:${line}${done ? '✓' : ''}`)
+
+  const ticks = (...keys) => new Map(keys.map((key) => [key, true]))
+
+  it('keeps ticked ones the index dropped, in its order', () => {
+    const loaded = [task('b', 9, '2026-12-01'), task('b', 3, '2026-12-05')]
+    const shown = [
+      task('a', 1, '2026-12-05', true),
+      task('b', 9, '2026-12-01'),
+      task('b', 3, '2026-12-05'),
+      task('b', 4, '2026-12-05', true),
+    ]
+    expect(keys(keepTicked(loaded, shown, ticks('a:1', 'b:4'), true))).toEqual([
+      'b:9',
+      'a:1✓',
+      'b:3',
+      'b:4✓',
+    ])
+  })
+
+  it('takes the index’s word for one it still lists', () => {
+    const loaded = [task('a', 1, '2026-12-05')]
+    expect(keepTicked(loaded, [task('a', 1, '2026-12-05', true)], ticks(), true)).toBe(loaded)
+  })
+
+  it('drops ones the index no longer lists, unless their tick here was written', () => {
+    const shown = [task('a', 1, '2026-12-05'), task('a', 2, '2026-12-05', true)]
+    expect(keepTicked([], shown, ticks(), true)).toEqual([])
+  })
+
+  it('keeps every tick here over a load that may predate it', () => {
+    const loaded = [task('a', 1, '2026-12-05')]
+    const shown = [task('a', 1, '2026-12-05', true), task('a', 2, '2026-12-05')]
+    const pending = new Map([
+      ['a:1', true],
+      ['a:2', false],
+    ])
+    expect(keys(keepTicked(loaded, shown, pending, false))).toEqual(['a:1✓', 'a:2'])
   })
 })
 

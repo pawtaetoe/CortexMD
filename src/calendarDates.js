@@ -96,9 +96,18 @@ export function viewDays(view, iso, weekStart) {
   return { from: days[0], to: days.at(-1), days }
 }
 
+// Formatters by locale and options, as building one costs far more than using it.
+const dayFormats = new Map()
+
 // `iso` in words for `locale`, as `Intl.DateTimeFormat` `options` say.
 export function formatDay(iso, locale, options) {
-  return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(toUtc(iso))
+  const key = `${locale}|${JSON.stringify(options)}`
+  let format = dayFormats.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' })
+    dayFormats.set(key, format)
+  }
+  return format.format(toUtc(iso))
 }
 
 // `HH:MM` as `locale` writes a time of day.
@@ -133,6 +142,31 @@ export const eventsOn = (events, iso) =>
   events.filter((event) => event.date <= iso && iso <= event.end)
 
 export const tasksOn = (tasks, iso) => tasks.filter((task) => task.date === iso)
+
+export const taskKey = (task) => `${task.path}:${task.line}`
+
+// Overdue tasks as `loaded`, with `ticks` made here (`taskKey` → done, pending or written):
+// - `fresh` (the load saw every tick): a ticked one `shown` that the index dropped stays in
+//   sight to undo.
+// - Else the load may predate a tick, so every ticked one `shown` keeps its tick.
+// By day, page title, page, then line, as the index orders them.
+export function keepTicked(loaded, shown, ticks, fresh) {
+  const listed = new Set(loaded.map(taskKey))
+  const tick = (task) =>
+    ticks.has(taskKey(task)) ? { ...task, done: ticks.get(taskKey(task)) } : task
+  const ticked = shown
+    .filter((task) => !listed.has(taskKey(task)))
+    .filter((task) => (fresh ? ticks.get(taskKey(task)) === true : ticks.has(taskKey(task))))
+    .map(tick)
+  const kept = fresh ? loaded : loaded.map(tick)
+  if (!ticked.length) return kept
+  const order = (task) => [task.date, task.title, task.path, task.line]
+  return [...kept, ...ticked].sort((a, b) => {
+    const [x, y] = [order(a), order(b)]
+    const at = x.findIndex((value, index) => value !== y[index])
+    return at === -1 ? 0 : x[at] < y[at] ? -1 : 1
+  })
+}
 
 // One day's timed events, placed side by side where they overlap: `{ event, start, end,
 // lane, lanes }` in minutes from midnight.

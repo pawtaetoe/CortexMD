@@ -176,6 +176,10 @@ impl Indexer {
         self.db.tasks_between(from, to)
     }
 
+    pub fn overdue_tasks(&self, day: &str) -> Result<Vec<CalendarTask>> {
+        self.db.overdue_tasks(day)
+    }
+
     pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
         self.db.embedding_note(attachment)
     }

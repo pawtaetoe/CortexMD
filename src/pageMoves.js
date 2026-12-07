@@ -30,6 +30,23 @@ export function movedPath(path, moves) {
   return moves.find((move) => move.from === path)?.to ?? path
 }
 
+// Maps a sidebar row key to where it is after `moves`: a page by its path, a folder with no
+// page of its own (`a/b`) by the nearest moved page holding it. Built once for all rows.
+export function keyMover(moves) {
+  const pages = new Map(moves.map(({ from, to }) => [from, to]))
+  const name = (path) => path.replace(/\.md$/, '')
+  const holders = new Map(moves.map(({ from, to }) => [name(from), name(to)]))
+  return (key) => {
+    const page = pages.get(key)
+    if (page !== undefined) return page
+    for (let end = key.lastIndexOf('/'); end > 0; end = key.lastIndexOf('/', end - 1)) {
+      const holder = holders.get(key.slice(0, end))
+      if (holder !== undefined) return holder + key.slice(end)
+    }
+    return key
+  }
+}
+
 // The `moves` the launch renames made (vault.js `vaultInfo().renamed`: pages with `.md`,
 // folders without, in the order made), found from the listed `paths` after them. Names
 // compare exactly: a renamed page may differ from one that kept its name only in case.

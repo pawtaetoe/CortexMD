@@ -1,5 +1,6 @@
 // FLIP motion (docs/03 §4, Look & Motion): an element that moved slides from where it was
 // to where it is, by transform only; with reduced motion only what the user moved fades in.
+// New elements fade in.
 
 const SLIDE_MS = 180
 const FADE_MS = 120
@@ -8,6 +9,9 @@ export const MAX_MOVED = 50
 
 // Each element's running animation, cancelled by a newer move.
 const running = new WeakMap()
+
+const fade = (element) =>
+  element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' })
 
 // Where each shown element of `elements` (a Map, key to element) sits within `origin`'s
 // content, as a Map of key to `{ x, y, height }`; mid-slide, where it shows. Hidden
@@ -48,10 +52,7 @@ export function play(before, elements, origin, moved) {
   for (const { key, element, from, to } of shifts) {
     if (reduced && !moved.has(key)) continue
     const animation = reduced
-      ? element.animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: FADE_MS,
-          easing: 'ease-out',
-        })
+      ? fade(element)
       : element.animate(
           [
             { transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` },
@@ -60,5 +61,16 @@ export function play(before, elements, origin, moved) {
           { duration: SLIDE_MS, easing: 'ease-out' },
         )
     running.set(element, animation)
+  }
+}
+
+// Fades in each of `elements`, as rows new to a list, reduced motion or not; more than
+// MAX_MOVED at once, as in a big batch, simply appear.
+export function fadeIn(elements) {
+  if (elements.length > MAX_MOVED) return
+  for (const element of elements) {
+    if (typeof element.animate !== 'function') continue
+    running.get(element)?.cancel()
+    running.set(element, fade(element))
   }
 }

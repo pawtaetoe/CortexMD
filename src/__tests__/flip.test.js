@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_MOVED, measure, play } from '../flip.js'
+import { MAX_MOVED, fadeIn, measure, play } from '../flip.js'
 
 let reduced, origin
 
@@ -153,5 +153,41 @@ describe('play', () => {
     delete a.animate
     a.at = { top: 300, left: 0, height: 10 }
     expect(() => play(before, new Map([['a', a]]), origin, new Set())).not.toThrow()
+  })
+})
+
+describe('fadeIn', () => {
+  it('fades elements in by opacity, ease-out, with reduced motion too', () => {
+    reduced = true
+    const a = box(100)
+    fadeIn([a])
+    const [frames, options] = slide(a)
+    expect(frames).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    expect(options).toEqual({ duration: 120, easing: 'ease-out' })
+  })
+
+  it('fades up to the batch limit, and nothing past it', () => {
+    const faded = (count) => {
+      const elements = Array.from({ length: count }, (_, index) => box(100 + index))
+      fadeIn(elements)
+      return elements.filter((element) => element.animate.mock.calls.length).length
+    }
+    expect(faded(MAX_MOVED)).toBe(MAX_MOVED)
+    expect(faded(MAX_MOVED + 1)).toBe(0)
+  })
+
+  it('cancels a running slide first', () => {
+    const a = box(100)
+    const first = { cancel: vi.fn() }
+    a.animate.mockReturnValueOnce(first)
+    run(new Map([['a', a]]), (element) => (element.at = { top: 200, left: 0, height: 10 }))
+    fadeIn([a])
+    expect(first.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('does nothing without the Web Animations API', () => {
+    const a = box(100)
+    delete a.animate
+    expect(() => fadeIn([a])).not.toThrow()
   })
 })

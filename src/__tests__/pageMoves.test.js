@@ -6,6 +6,7 @@ import {
   keyedAfterMoves,
   keyedListed,
   keyedWithout,
+  keyMover,
   movedPath,
   movesFromRenames,
   parentOf,
@@ -114,6 +115,20 @@ describe('page move rules', () => {
     ]
     expect(movedPath('a/b.md', moves)).toBe('c/a/b.md')
     expect(movedPath('x.md', moves)).toBe('x.md')
+  })
+
+  it('maps a sidebar row key, a folder with no page by the page holding it', () => {
+    const moves = [
+      { from: 'a.md', to: 'c/a 2.md' },
+      { from: 'a/b/d.md', to: 'c/a 2/b/d.md' },
+    ]
+    const movedKey = keyMover(moves)
+    expect(movedKey('a.md')).toBe('c/a 2.md')
+    expect(movedKey('a/b')).toBe('c/a 2/b')
+    expect(movedKey('a/b/e')).toBe('c/a 2/b/e')
+    // Not inside a moved page: a folder sharing a prefix, or one the page only left.
+    expect(movedKey('ab/x')).toBe('ab/x')
+    expect(keyMover([{ from: 'a/b/d.md', to: 'd.md' }])('a/b')).toBe('a/b')
   })
 })
 

@@ -109,7 +109,9 @@ async fn device_tokens_open_api_routes_and_nothing_else_does() {
         }] }),
     );
 
-    let tampered = format!("{}0", &device[..device.len() - 1]);
+    // A different last character, whatever the real one is.
+    let last = if device.ends_with('0') { '1' } else { '0' };
+    let tampered = format!("{}{last}", &device[..device.len() - 1]);
     for token in [
         None,
         Some("nonsense"),

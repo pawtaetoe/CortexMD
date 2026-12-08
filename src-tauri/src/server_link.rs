@@ -600,7 +600,19 @@ pub(crate) mod tests {
         pub(crate) url: String,
         pub(crate) directory: Arc<Directory>,
         pub(crate) vaults: Arc<VaultHost>,
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
+    }
+
+    impl Running {
+        // Makes a full user named `name`, with a personal vault; returns their user name.
+        pub(crate) fn add_user(&self, name: &str, email: &str) -> String {
+            let data = DataDir::new(self.dir.path());
+            let added = self
+                .directory
+                .add_person(name, email, |id| create_vault(&data, id))
+                .unwrap();
+            added.user.name
+        }
     }
 
     pub(crate) async fn serve() -> Running {
@@ -649,7 +661,7 @@ pub(crate) mod tests {
             url,
             directory,
             vaults,
-            _dir: dir,
+            dir,
         }
     }
 

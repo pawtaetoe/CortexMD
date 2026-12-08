@@ -43,6 +43,8 @@ mod space_links;
 mod space_moves;
 mod space_sync;
 mod spaces;
+#[cfg(test)]
+mod spaces_e2e_tests;
 mod sync_runner;
 mod templates;
 mod vault_commands;

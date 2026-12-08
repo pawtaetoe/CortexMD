@@ -298,18 +298,34 @@ class EventChip extends StatelessWidget {
     final words = [if (showTime && !allDay) event.time!, event.title].join(' ');
     final style = TextStyle(fontSize: Font.small, height: _lineHeight, color: palette.text);
     Widget oneLine() => Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
-    // As many lines as the block's height holds; the time alone on the first when two fit.
+    // As many lines as the block's height holds; the time alone on the first when two fit. A
+    // lane too narrow for the time gives every line to the title (the tooltip has both).
     Widget wrapped() => LayoutBuilder(
       builder: (context, size) {
-        final line = MediaQuery.textScalerOf(context).scale(Font.small) * _lineHeight;
-        final lines = ((size.maxHeight - 4) / line).floor();
-        if (lines < 2 || allDay || !showTime) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final line = scaler.scale(Font.small) * _lineHeight;
+        final lines = ((size.maxHeight - 4) / line).floor().clamp(1, 99);
+        final timed = showTime && !allDay;
+        var timeFits = timed;
+        if (timed) {
+          final time = TextPainter(
+            text: TextSpan(text: event.time, style: style),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+          )..layout();
+          timeFits = time.width <= size.maxWidth;
+          time.dispose();
+        }
+        if (timed && !timeFits) {
           return Text(
-            words,
-            maxLines: lines.clamp(1, 99),
+            event.title,
+            maxLines: lines,
             overflow: TextOverflow.ellipsis,
-            style: style,
+            style: style.copyWith(fontWeight: FontWeight.w500),
           );
+        }
+        if (lines < 2 || !timed) {
+          return Text(words, maxLines: lines, overflow: TextOverflow.ellipsis, style: style);
         }
         return Text.rich(
           TextSpan(

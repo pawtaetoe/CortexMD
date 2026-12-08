@@ -220,17 +220,20 @@ void main() {
     await tester.tap(find.text('Week'));
     await tester.pumpAndSettle();
 
-    // Three lanes in a seventh of the view: the title wraps under the time, cut with an
-    // ellipsis only where the block ends.
-    final title = find.text('10:00\n$long');
+    // Three lanes in a seventh of the view, too narrow for the time: the title takes every
+    // line the block holds, cut with an ellipsis only where the block ends.
+    final title = find.descendant(of: find.byType(EventChip), matching: find.text(long));
     expect(title, findsOneWidget);
     final text = tester.widget<Text>(title);
     expect(text.overflow, TextOverflow.ellipsis);
     final block = tester.getRect(find.ancestor(of: title, matching: find.byType(Positioned)).first);
     expect(text.maxLines, ((block.height - 8) / (12 * 1.3)).floor());
     expect(text.maxLines, greaterThan(2));
-    // A half-hour block keeps one line, time first.
-    expect(find.text('10:00 Standup'), findsOneWidget);
+    // A half-hour block keeps its one line for the title too.
+    expect(
+      find.descendant(of: find.byType(EventChip), matching: find.text('Standup')),
+      findsOneWidget,
+    );
 
     expect(find.byTooltip('10:00 $long'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('^10:00 $long, ')), findsOneWidget);

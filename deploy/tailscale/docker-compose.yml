@@ -43,18 +43,30 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       # With a backup deploy key (see below):
       # CORTEX_BACKUP_KEY: /run/secrets/backup_key
+      # Email for invites and sign-in links, over TLS (465, or STARTTLS on any other port).
+      # Put the password in ./secrets/smtp_password and uncomment its secret below too.
+      # CORTEX_SERVER_URL is where apps reach this server; emailed links point there.
+      # CORTEX_SERVER_URL: http://cortex:8080
+      # SMTP_HOST: smtp.example.com
+      # SMTP_PORT: '587'
+      # SMTP_USER: notes@example.com
+      # SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # SMTP_FROM: CortexMD <notes@example.com>
     volumes:
       - cortex-data:/data
     # Off-site Git backup: put a deploy key, readable by uid 10001 and mode 600, in
-    # ./secrets/backup_key, then uncomment this and the secret below.
+    # ./secrets/backup_key. Uncomment this and the secrets below for the ones you use.
     # secrets:
     #   - backup_key
+    #   - smtp_password
 
 secrets:
   ts_authkey:
     file: ./secrets/ts_authkey
   # backup_key:
   #   file: ./secrets/backup_key
+  # smtp_password:
+  #   file: ./secrets/smtp_password
 
 volumes:
   cortex-data:

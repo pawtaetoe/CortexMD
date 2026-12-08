@@ -2,9 +2,12 @@
 // owner's routes, and what a guest reaches through a share root, at each level.
 mod common;
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, TestServer, bytes, idle_worker, json};
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
 
@@ -850,6 +853,93 @@ async fn a_guest_move_mends_links_in_pages_the_guest_cannot_see() {
     );
     // A page the guest sees is mended by the guest's own client, as for any sync move.
     assert_eq!(owner_text(&s.server, visible), visible_text);
+}
+
+// The next SSE event's data, waiting at most a few seconds.
+async fn next_event(body: &mut Body) -> Value {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("an event in time")
+            .unwrap()
+            .unwrap();
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        let text = String::from_utf8(data.to_vec()).unwrap();
+        if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) {
+            return serde_json::from_str(data).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_open_event_stream_follows_shares_added_and_ended() {
+    let s = setup().await;
+    let mut body = s
+        .server
+        .get("/api/v1/events", Some(&s.bob))
+        .await
+        .into_body();
+    let root = share_acme(&s, "view").await;
+    s.server
+        .write(
+            "work/hr/salary.md",
+            b"# Salary\n\nMore.\n",
+            ActorKind::Human,
+        )
+        .await;
+    s.server
+        .write(
+            "work/clients/acme/notes.md",
+            b"# Notes\n\nNew.\n",
+            ActorKind::Human,
+        )
+        .await;
+    // Only the root's visible, root-relative paths come, never the owner's vault or paths.
+    loop {
+        let event = next_event(&mut body).await;
+        assert_eq!(event["type"], "change", "{event}");
+        assert_eq!(event["vault_id"], root.as_str(), "{event}");
+        let paths: Vec<&str> = event["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().unwrap())
+            .collect();
+        assert!(
+            paths
+                .iter()
+                .all(|path| *path == "acme.md" || path.starts_with("acme/")),
+            "{event}"
+        );
+        if paths == ["acme/notes.md"] {
+            break;
+        }
+    }
+    // Once the share ends, the owner's changes no longer reach the stream.
+    let uri = format!("{VAULTS}/{}/shares?path={ACME}&user=bob", s.vault);
+    let (status, _) = call(&s.server, Method::DELETE, &uri, &s.alice, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    s.server
+        .write(
+            "work/clients/acme/notes.md",
+            b"# Notes\n\nNewer.\n",
+            ActorKind::Human,
+        )
+        .await;
+    let bob = s.server.directory.user("bob").unwrap();
+    let bobs = s.server.vaults.get(bob.vault().unwrap()).unwrap();
+    bobs.service
+        .run(|vault| {
+            let actor = Actor::new("bob", ActorKind::Human);
+            vault.save(&path("mine.md"), b"Mine\n", None, &actor)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let event = next_event(&mut body).await;
+    assert_eq!(event["vault_id"], bob.vault().unwrap(), "{event}");
 }
 
 #[tokio::test]

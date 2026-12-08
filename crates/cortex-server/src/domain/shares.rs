@@ -130,8 +130,22 @@ impl Directory {
 
     // A grant for each share made to `user`, by vault and page.
     pub fn grants_of(&self, user: &UserRow) -> DirectoryResult<Vec<Grant>> {
+        self.grants_where(user, |_| true)
+    }
+
+    // A grant for each share made to `user` from personal vault `vault_id`.
+    pub fn grants_in(&self, user: &UserRow, vault_id: &str) -> DirectoryResult<Vec<Grant>> {
+        self.grants_where(user, |share| share.vault_id == vault_id)
+    }
+
+    fn grants_where(
+        &self,
+        user: &UserRow,
+        keep: impl Fn(&ShareRow) -> bool,
+    ) -> DirectoryResult<Vec<Grant>> {
         let page_ids: Vec<String> = shares::of_user(self.db().conn(), user.id)?
             .into_iter()
+            .filter(keep)
             .map(|share| format!("{SHARE_VAULT_PREFIX}{}", share.page_id))
             .collect();
         let mut grants = Vec::new();

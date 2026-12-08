@@ -552,8 +552,8 @@ pub async fn translate(state: &AppState, user: &UserRow, event: &ServerEvent) ->
         return Vec::new();
     }
     let directory = Arc::clone(&state.directory);
-    let asking = user.clone();
-    let grants = match blocking(move || Ok(directory.grants_of(&asking)?)).await {
+    let (asking, owner) = (user.clone(), vault_id.clone());
+    let grants = match blocking(move || Ok(directory.grants_in(&asking, &owner)?)).await {
         Ok(grants) => grants,
         Err(error) => {
             tracing::error!(?error, "Couldn't read a guest's shares");
@@ -561,10 +561,7 @@ pub async fn translate(state: &AppState, user: &UserRow, event: &ServerEvent) ->
         }
     };
     let mut events = Vec::new();
-    for grant in grants
-        .into_iter()
-        .filter(|grant| grant.vault_id == *vault_id)
-    {
+    for grant in grants {
         let Some(hosted) = state.vaults.get_or_open(vault_id).await else {
             continue;
         };

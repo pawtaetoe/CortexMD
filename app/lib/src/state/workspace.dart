@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../core/pick_zip.dart';
+import '../editor/widgets/embed_block.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
 import '../rust/api/people.dart';
@@ -133,6 +134,7 @@ class Workspace {
       case 'vault-changed':
         final paths = _paths(event.payload).toList();
         pages.changed(paths);
+        EmbedLookups.vaultChanged();
         _vaultChanges.add(paths);
         calendar.changed();
       case 'make-space-progress':

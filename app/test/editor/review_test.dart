@@ -7,6 +7,7 @@ import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:flutter/gestures.dart';
@@ -201,6 +202,47 @@ void main() {
       expect(counts.of(LineBody), 0);
       expect(counts.of(PageBody), 0);
       expect(counts.of(ThreadsPanel), 0);
+    });
+  });
+
+  group('embeds', () {
+    Map<String, Object?> embedded(String src) => {
+      'type': 'doc',
+      'content': [
+        {
+          'type': 'fileEmbed',
+          'attrs': {'src': src, 'name': null},
+        },
+      ],
+    };
+
+    testWidgets('a missing file is looked up again once the vault changes', (tester) async {
+      final backend = FakeBackend();
+      await openPage(tester, embedded('late.txt'), backend: backend);
+      expect(find.text('File not found'), findsOneWidget);
+
+      backend.attachments['late.txt'] = Attachment(
+        path: '/vault/late.txt',
+        size: BigInt.from(2048),
+      );
+      backend.eventSink.add(const AppEvent(name: 'vault-changed', payload: '["late.txt"]'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('File not found'), findsNothing);
+      expect(find.text('2 KB'), findsOneWidget);
+    });
+
+    testWidgets('a PDF shows its first page over its name and size', (tester) async {
+      final backend = FakeBackend();
+      backend.attachments['paper.pdf'] = Attachment(
+        path: '/vault/paper.pdf',
+        size: BigInt.from(4096),
+      );
+      await openPage(tester, embedded('paper.pdf'), backend: backend);
+
+      expect(backend.pdfReads, ['/vault/paper.pdf']);
+      expect(find.bySemanticsLabel(RegExp('^First page of paper.pdf')), findsOneWidget);
+      expect(find.text('PDF · 4 KB'), findsOneWidget);
     });
   });
 

@@ -139,6 +139,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "app-core"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "cortex-mcp",
+ "cortex-server",
+ "cortex-sync-client",
+ "dunce",
+ "getrandom 0.4.4",
+ "github-sync",
+ "http-body-util",
+ "keyring",
+ "notify-debouncer-mini",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "url",
+ "uuid",
+ "vault-core",
+ "zip",
+]
+
+[[package]]
 name = "apple-native-keyring-store"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

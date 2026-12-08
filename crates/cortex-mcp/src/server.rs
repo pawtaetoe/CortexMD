@@ -76,9 +76,9 @@ impl CortexMcp {
         let max_tokens = params.max_tokens;
         let result = self
             .on_project_side(move |vault, _, side| {
-                let briefing = vault.briefing(&params.project, params.max_tokens, side.prefix)?;
+                let briefing = vault.briefing(&params.project, params.max_tokens, &side.prefix)?;
                 // The briefing read the note, so the project name makes a valid path.
-                let project = VaultPath::parse(&format!("{PROJECTS_DIR}/{}.md", params.project))?;
+                let project = project_note(&params.project)?;
                 Ok::<_, VaultError>((briefing, vault.gh_refs_in(&project)?))
             })
             .await;
@@ -90,12 +90,16 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "Full-text search with optional type and status filters. Returns path, title, type, write_policy, open_reviews, rev_hash and a 2-line snippet per hit."
+        description = "Full-text search with optional type, status and space filters. Returns path, title, type, write_policy, open_reviews, rev_hash and a 2-line snippet per hit."
     )]
     async fn kb_search(&self, Parameters(params): Parameters<SearchParams>) -> CallToolResult {
         let limit = params.limit.min(MAX_SEARCH_LIMIT);
+        let sides = match self.searched_sides(params.space.as_deref()).await {
+            Ok(sides) => sides,
+            Err(error) => return reply::json::<Value>(Err(error)),
+        };
         let result = self
-            .on_every_side(move |vault, side| {
+            .on_sides(sides, move |vault, side| {
                 let filter = SearchFilter {
                     note_type: params.note_type.as_deref(),
                     status: params.status.as_deref(),
@@ -124,7 +128,7 @@ impl CortexMcp {
     )]
     async fn kb_outline(&self, Parameters(params): Parameters<PathParams>) -> CallToolResult {
         let result = self
-            .on_parsed(&params.path, move |vault, _, side, path| {
+            .on_parsed(&params.path, Access::Read, move |vault, _, side, path| {
                 let outline = vault.outline(&path)?;
                 Ok(json!({
                     "path": side.name(path.as_str()),
@@ -151,7 +155,7 @@ impl CortexMcp {
     )]
     async fn kb_read(&self, Parameters(params): Parameters<ReadParams>) -> CallToolResult {
         let result = self
-            .on_parsed(&params.path, move |vault, _, side, path| {
+            .on_parsed(&params.path, Access::Read, move |vault, _, side, path| {
                 let slice = vault.read_lines(&path, params.start_line, params.end_line)?;
                 Ok(json!({
                     "path": side.name(path.as_str()),
@@ -176,7 +180,7 @@ impl CortexMcp {
     ) -> CallToolResult {
         let path = params.path.clone();
         let result = self
-            .on_addressed(&path, move |vault, actor, side, path| {
+            .on_addressed(&path, Access::Write, move |vault, actor, side, path| {
                 let draft = NoteDraft {
                     title: params.title,
                     note_type: params.note_type,
@@ -196,15 +200,16 @@ impl CortexMcp {
     )]
     async fn kb_capture(&self, Parameters(params): Parameters<CaptureParams>) -> CallToolResult {
         let now = self.clock.now();
-        let side = self.host.sides().await.first().copied();
+        let side = self.host.sides().await.into_iter().next();
         let side = side.unwrap_or(Side::ONLY);
+        let named = side.clone();
         let result = self
-            .on_side(side, move |vault, actor| {
+            .on_side(side, Access::Write, move |vault, actor| {
                 let source = params.source_url.as_deref();
                 vault.capture(&params.text, source, now.local_time(), actor)
             })
             .await;
-        reply::json(result.map(|path| json!({ "path": side.name(path.as_str()) })))
+        reply::json(result.map(|path| json!({ "path": named.name(path.as_str()) })))
     }
 
     #[tool(
@@ -216,21 +221,25 @@ impl CortexMcp {
     ) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, side, path| {
-                let mode = match params.mode {
-                    PatchMode::Replace => SectionMode::Replace,
-                    PatchMode::Append => SectionMode::Append,
-                };
-                let rev = vault.patch_section(
-                    &path,
-                    &params.heading,
-                    &params.content,
-                    mode,
-                    &expected?,
-                    actor,
-                )?;
-                Ok(written(side, &path, &rev))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, path| {
+                    let mode = match params.mode {
+                        PatchMode::Replace => SectionMode::Replace,
+                        PatchMode::Append => SectionMode::Append,
+                    };
+                    let rev = vault.patch_section(
+                        &path,
+                        &params.heading,
+                        &params.content,
+                        mode,
+                        &expected?,
+                        actor,
+                    )?;
+                    Ok(written(side, &path, &rev))
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -241,27 +250,32 @@ impl CortexMcp {
     async fn kb_review_note(&self, Parameters(params): Parameters<ReviewParams>) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, side, path| {
-                let mode = match params.mode {
-                    ReviewModeParam::CommentOnly => ReviewMode::CommentOnly,
-                    ReviewModeParam::Suggest => ReviewMode::Suggest,
-                };
-                let annotations: Vec<Annotation> = params
-                    .annotations
-                    .into_iter()
-                    .map(|annotation| Annotation {
-                        quote: annotation.quote,
-                        comment: annotation.comment,
-                        suggestion: annotation.suggestion,
-                    })
-                    .collect();
-                let (rev, ids) = vault.review_note(&path, &expected?, mode, &annotations, actor)?;
-                Ok(json!({
-                    "path": side.name(path.as_str()),
-                    "rev_hash": rev.as_str(),
-                    "comments": ids,
-                }))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, path| {
+                    let mode = match params.mode {
+                        ReviewModeParam::CommentOnly => ReviewMode::CommentOnly,
+                        ReviewModeParam::Suggest => ReviewMode::Suggest,
+                    };
+                    let annotations: Vec<Annotation> = params
+                        .annotations
+                        .into_iter()
+                        .map(|annotation| Annotation {
+                            quote: annotation.quote,
+                            comment: annotation.comment,
+                            suggestion: annotation.suggestion,
+                        })
+                        .collect();
+                    let (rev, ids) =
+                        vault.review_note(&path, &expected?, mode, &annotations, actor)?;
+                    Ok(json!({
+                        "path": side.name(path.as_str()),
+                        "rev_hash": rev.as_str(),
+                        "comments": ids,
+                    }))
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -274,21 +288,25 @@ impl CortexMcp {
         let sides = self.host.sides().await;
         let to = resolve(&sides, &params.new_path).map(|(side, to)| (side, note_path(to)));
         let result = self
-            .on_parsed(&params.path, move |vault, actor, side, from| {
-                let (to_side, to) = to?;
-                if to_side != side {
-                    let message =
-                        "a note moves within its own side; new_path must name the same one";
-                    return Err(ToolError::Invalid(message.to_owned()));
-                }
-                let moved = vault.move_note(&from, &to?, &expected?, actor)?;
-                Ok(json!({
-                    "moved": moved.iter().map(|page| json!({
-                        "from": side.name(page.from.as_str()),
-                        "to": side.name(page.to.as_str()),
-                    })).collect::<Vec<Value>>(),
-                }))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, from| {
+                    let (to_side, to) = to?;
+                    if &to_side != side {
+                        let message =
+                            "a note moves within its own side; new_path must name the same one";
+                        return Err(ToolError::Invalid(message.to_owned()));
+                    }
+                    let moved = vault.move_note(&from, &to?, &expected?, actor)?;
+                    Ok(json!({
+                        "moved": moved.iter().map(|page| json!({
+                            "from": side.name(page.from.as_str()),
+                            "to": side.name(page.to.as_str()),
+                        })).collect::<Vec<Value>>(),
+                    }))
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -312,8 +330,13 @@ impl CortexMcp {
         };
         let result = self
             .on_project_side(move |vault, actor, side| {
+                if !side.writable {
+                    // A side without the project hands on; one holding it refuses.
+                    vault.read(&project_note(&log.project)?)?;
+                    return Err(ToolError::ReadOnlySide(side.prefix.clone()));
+                }
                 let logged = vault.log_session(&log, now.local_time(), &device, actor)?;
-                Ok::<_, VaultError>(json!({
+                Ok::<_, ToolError>(json!({
                     "handoff": side.name(logged.handoff.as_str()),
                     "project": side.name(logged.project.as_str()),
                     "project_rev_hash": logged.project_rev.as_str(),
@@ -373,7 +396,7 @@ impl CortexMcp {
     ) -> CallToolResult {
         let path = params.path.clone();
         let result = self
-            .on_addressed(&path, move |vault, actor, side, path| {
+            .on_addressed(&path, Access::Write, move |vault, actor, side, path| {
                 let dates = EventDates {
                     end: params.end.unwrap_or_else(|| params.date.clone()),
                     date: params.date,
@@ -397,10 +420,14 @@ impl CortexMcp {
     ) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, side, path| {
-                let rev = vault.move_event(&path, &params.date, &expected?, actor)?;
-                Ok(written(side, &path, &rev))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, path| {
+                    let rev = vault.move_event(&path, &params.date, &expected?, actor)?;
+                    Ok(written(side, &path, &rev))
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -414,39 +441,54 @@ impl CortexMcp {
     ) -> CallToolResult {
         let expected = rev_hash(&params.rev_hash);
         let result = self
-            .on_parsed(&params.path, move |vault, actor, side, path| {
-                let rev =
-                    vault.set_task_done(&path, params.line, &expected?, params.done, actor)?;
-                Ok(written(side, &path, &rev))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, path| {
+                    let rev =
+                        vault.set_task_done(&path, params.line, &expected?, params.done, actor)?;
+                    Ok(written(side, &path, &rev))
+                },
+            )
             .await;
         reply::json(result)
     }
 }
 
+// Whether a tool call only reads its side or may change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    Read,
+    Write,
+}
+
 impl CortexMcp {
     // Runs `work` on `side`'s vault as this endpoint's agent, after the calls queued before
-    // it.
+    // it. A write to a side agents may only read never reaches the vault.
     async fn on_side<T, E>(
         &self,
         side: Side,
+        access: Access,
         work: impl FnOnce(&mut Vault, &Actor) -> Result<T, E> + Send + 'static,
     ) -> ToolResult<T>
     where
         T: Send + 'static,
         E: Into<ToolError> + Send + 'static,
     {
+        if access == Access::Write && !side.writable {
+            return Err(ToolError::ReadOnlySide(side.prefix));
+        }
         let actor = Actor::new(self.identity.user.clone(), ActorKind::Agent);
         let (reply, result) = oneshot::channel();
         let task: VaultTask = Box::new(move |vault| {
             let _ = reply.send(work(vault, &actor).map_err(Into::into));
         });
         self.host
-            .run(side, task)
+            .run(side.clone(), task)
             .await
             .map_err(|_| ToolError::Unavailable)?;
         let result = result.await.map_err(|_| ToolError::Unavailable)?;
-        result.map_err(|error| error.on_side(side))
+        result.map_err(|error| error.on_side(&side))
     }
 
     // `on_side` for a tool addressing a page by `path`, on the side its prefix names, with
@@ -454,52 +496,91 @@ impl CortexMcp {
     async fn on_addressed<T: Send + 'static>(
         &self,
         path: &str,
-        work: impl FnOnce(&mut Vault, &Actor, Side, &str) -> ToolResult<T> + Send + 'static,
+        access: Access,
+        work: impl FnOnce(&mut Vault, &Actor, &Side, &str) -> ToolResult<T> + Send + 'static,
     ) -> ToolResult<T> {
         let sides = self.host.sides().await;
         let (side, path) = resolve(&sides, path)?;
         let path = path.to_owned();
-        self.on_side(side, move |vault, actor| work(vault, actor, side, &path))
-            .await
+        let named = side.clone();
+        self.on_side(side, access, move |vault, actor| {
+            work(vault, actor, &named, &path)
+        })
+        .await
     }
 
     // `on_addressed` with the path parsed as a note or attachment.
     async fn on_parsed<T: Send + 'static>(
         &self,
         path: &str,
-        work: impl FnOnce(&mut Vault, &Actor, Side, VaultPath) -> ToolResult<T> + Send + 'static,
+        access: Access,
+        work: impl FnOnce(&mut Vault, &Actor, &Side, VaultPath) -> ToolResult<T> + Send + 'static,
     ) -> ToolResult<T> {
-        self.on_addressed(path, move |vault, actor, side, path| {
+        self.on_addressed(path, access, move |vault, actor, side, path| {
             work(vault, actor, side, note_path(path)?)
         })
         .await
     }
 
-    // Runs `work` on each side's vault in turn; one side failing fails the call.
-    async fn on_every_side<T, E>(
+    // Runs read-only `work` on each of `sides` in turn; one side failing fails the call.
+    async fn on_sides<T, E>(
         &self,
-        work: impl FnOnce(&mut Vault, Side) -> Result<T, E> + Clone + Send + 'static,
+        sides: Vec<Side>,
+        work: impl FnOnce(&mut Vault, &Side) -> Result<T, E> + Clone + Send + 'static,
     ) -> ToolResult<Vec<T>>
     where
         T: Send + 'static,
         E: Into<ToolError> + Send + 'static,
     {
         let mut results = Vec::new();
-        for side in self.host.sides().await {
+        for side in sides {
             let work = work.clone();
+            let named = side.clone();
             results.push(
-                self.on_side(side, move |vault, _| work(vault, side))
+                self.on_side(side, Access::Read, move |vault, _| work(vault, &named))
                     .await?,
             );
         }
         Ok(results)
     }
 
+    // The sides a search covers: every one, or only the space `space` names.
+    async fn searched_sides(&self, space: Option<&str>) -> ToolResult<Vec<Side>> {
+        let sides = self.host.sides().await;
+        let Some(space) = space.map(str::trim) else {
+            return Ok(sides);
+        };
+        let prefix = format!("@{}/", space.trim_start_matches('@').trim_end_matches('/'));
+        let chosen: Vec<Side> = sides
+            .into_iter()
+            .filter(|side| side.prefix == prefix)
+            .collect();
+        if chosen.is_empty() {
+            return Err(ToolError::Invalid(format!(
+                "{space} names no space this endpoint serves"
+            )));
+        }
+        Ok(chosen)
+    }
+
+    // `on_sides` over every side served.
+    async fn on_every_side<T, E>(
+        &self,
+        work: impl FnOnce(&mut Vault, &Side) -> Result<T, E> + Clone + Send + 'static,
+    ) -> ToolResult<Vec<T>>
+    where
+        T: Send + 'static,
+        E: Into<ToolError> + Send + 'static,
+    {
+        self.on_sides(self.host.sides().await, work).await
+    }
+
     // Runs `work` on the first side, in the host's order, whose vault holds what it needs:
-    // a side answering NOT_FOUND hands on to the next.
+    // a side answering NOT_FOUND hands on to the next. `work` checks `writable` itself, so
+    // a side without the project still hands on.
     async fn on_project_side<T, E>(
         &self,
-        work: impl FnOnce(&mut Vault, &Actor, Side) -> Result<T, E> + Clone + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Actor, &Side) -> Result<T, E> + Clone + Send + 'static,
     ) -> ToolResult<T>
     where
         T: Send + 'static,
@@ -508,8 +589,11 @@ impl CortexMcp {
         let mut result = Err(ToolError::Unavailable);
         for side in self.host.sides().await {
             let work = work.clone();
+            let named = side.clone();
             result = self
-                .on_side(side, move |vault, actor| work(vault, actor, side))
+                .on_side(side, Access::Read, move |vault, actor| {
+                    work(vault, actor, &named)
+                })
                 .await;
             if !matches!(result, Err(ToolError::Vault(VaultError::NotFound(_)))) {
                 break;
@@ -540,6 +624,11 @@ fn note_path(input: &str) -> ToolResult<VaultPath> {
     Ok(VaultPath::parse(&path)?)
 }
 
+// A project's note, `projects/<project>.md`.
+fn project_note(project: &str) -> Result<VaultPath, VaultError> {
+    VaultPath::parse(&format!("{PROJECTS_DIR}/{project}.md"))
+}
+
 // A create path as `create_note` takes it: the slug, without `.md`.
 fn slug_path(input: &str) -> &str {
     let input = input.trim();
@@ -554,7 +643,7 @@ fn rev_hash(input: &str) -> ToolResult<RevHash> {
     })
 }
 
-fn written(side: Side, path: &VaultPath, rev: &RevHash) -> Value {
+fn written(side: &Side, path: &VaultPath, rev: &RevHash) -> Value {
     json!({ "path": side.name(path.as_str()), "rev_hash": rev.as_str() })
 }
 

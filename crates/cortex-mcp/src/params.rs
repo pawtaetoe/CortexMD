@@ -41,6 +41,11 @@ pub(crate) struct SearchParams {
     #[schemars(description = "Most hits to return (at most 50)")]
     #[serde(default = "default_search_limit")]
     pub limit: usize,
+    #[schemars(
+        description = "Only this space's notes: its slug, as in `@<slug>/` paths; omit to search everything"
+    )]
+    #[serde(default)]
+    pub space: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

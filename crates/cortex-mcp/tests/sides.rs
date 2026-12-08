@@ -16,11 +16,8 @@ use tempfile::TempDir;
 use vault_core::{Actor, ActorKind, RevHash, TextExtractor, Vault, VaultPath};
 
 const DUPLEX_BYTES: usize = 64 * 1024;
-const SERVER: Side = Side { prefix: "", key: 0 };
-const LOCAL: Side = Side {
-    prefix: "@local/",
-    key: 1,
-};
+const SERVER_KEY: u8 = 0;
+const LOCAL_KEY: u8 = 1;
 
 struct FixedClock;
 
@@ -33,19 +30,30 @@ impl Clock for FixedClock {
     }
 }
 
-// Two vaults, the Server one first.
+// Two vaults, the Server one first; agents may write to Local only if `local_writable`.
 struct TwoSides {
     server: SharedVault,
     local: SharedVault,
+    local_writable: bool,
 }
 
 impl VaultHost for TwoSides {
     fn sides(&self) -> SidesFuture<'_> {
-        Box::pin(async { vec![SERVER, LOCAL] })
+        let server = Side {
+            prefix: String::new(),
+            key: SERVER_KEY,
+            writable: true,
+        };
+        let local = Side {
+            prefix: "@local/".to_owned(),
+            key: LOCAL_KEY,
+            writable: self.local_writable,
+        };
+        Box::pin(async { vec![server, local] })
     }
 
     fn run(&self, side: Side, task: VaultTask) -> HostFuture<'_> {
-        let vault = if side == LOCAL {
+        let vault = if side.key == LOCAL_KEY {
             &self.local
         } else {
             &self.server
@@ -76,12 +84,21 @@ fn seeded(dir: &Path, name: &str, notes: &[(&str, &str)]) -> (PathBuf, SharedVau
 }
 
 async fn connect(server_notes: &[(&str, &str)], local_notes: &[(&str, &str)]) -> Harness {
+    connect_with(server_notes, local_notes, true).await
+}
+
+async fn connect_with(
+    server_notes: &[(&str, &str)],
+    local_notes: &[(&str, &str)],
+    local_writable: bool,
+) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let (server, server_vault) = seeded(dir.path(), "server", server_notes);
     let (local, local_vault) = seeded(dir.path(), "local", local_notes);
     let host = TwoSides {
         server: server_vault,
         local: local_vault,
+        local_writable,
     };
     let identity = AgentIdentity {
         user: "me".to_owned(),
@@ -384,4 +401,94 @@ async fn the_calendar_spans_both_sides() {
         .map(|event| event["path"].as_str().unwrap())
         .collect();
     assert_eq!(paths, ["launch.md", "@local/dentist.md"]);
+}
+
+#[tokio::test]
+async fn search_keeps_to_the_space_it_names() {
+    let harness = connect(
+        &[("alpha.md", "comet tail\n")],
+        &[("gamma.md", "comet ice\n")],
+    )
+    .await;
+    let hits = harness
+        .ok("kb_search", json!({ "query": "comet", "space": "local" }))
+        .await;
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["path"], "@local/gamma.md");
+    assert_eq!(
+        harness
+            .error_code("kb_search", json!({ "query": "comet", "space": "team" }))
+            .await,
+        "PATH_INVALID",
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_side_is_read_but_every_write_is_refused() {
+    let page = "---\ntitle: Diary\nwrite_policy: hybrid\n---\n## Today\n\nRain.\n";
+    let project = "---\ntitle: Garden\nwrite_policy: hybrid\n---\n- [decision] Raised beds\n";
+    let harness = connect_with(
+        &[],
+        &[("diary.md", page), ("projects/garden.md", project)],
+        false,
+    )
+    .await;
+    let read = harness
+        .ok("kb_read", json!({ "path": "@local/diary" }))
+        .await;
+    assert_eq!(read["text"], page);
+    let hits = harness.ok("kb_search", json!({ "query": "rain" })).await;
+    assert_eq!(hits[0]["path"], "@local/diary.md");
+
+    let diary_rev = rev(&harness.local, "diary.md");
+    let writes = [
+        (
+            "kb_create_note",
+            json!({ "path": "@local/ideas", "title": "Ideas", "body": "" }),
+        ),
+        (
+            "kb_patch_section",
+            json!({
+                "path": "@local/diary",
+                "heading": "Today",
+                "content": "Sun.\n",
+                "rev_hash": diary_rev,
+                "mode": "append",
+            }),
+        ),
+        (
+            "kb_move_note",
+            json!({ "path": "@local/diary", "new_path": "@local/journal", "rev_hash": diary_rev }),
+        ),
+        (
+            "cal_create_event",
+            json!({ "path": "@local/launch", "title": "Launch", "date": "2026-12-08" }),
+        ),
+        (
+            "kb_log_session",
+            json!({ "project": "garden", "summary": "Planted." }),
+        ),
+    ];
+    for (tool, arguments) in writes {
+        let (failed, text) = harness.call(tool, arguments).await;
+        assert!(failed, "{tool}: {text}");
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["code"], "POLICY_DENIED", "{tool}");
+        assert_eq!(body["side"], "@local/", "{tool}");
+    }
+    assert_eq!(
+        fs::read_to_string(harness.local.join("diary.md")).unwrap(),
+        page
+    );
+    assert!(!harness.local.join("ideas.md").exists());
+    assert!(!harness.local.join("handoffs").exists());
+
+    // The writable side still takes writes.
+    let created = harness
+        .ok(
+            "kb_create_note",
+            json!({ "path": "ideas", "title": "Ideas", "body": "" }),
+        )
+        .await;
+    assert_eq!(created["path"], "ideas.md");
 }

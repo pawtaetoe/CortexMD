@@ -37,11 +37,16 @@ impl VaultHost for AppVaultHost {
     // Server first while open, so writes no path addresses go where they sync.
     fn sides(&self) -> SidesFuture<'_> {
         Box::pin(async move {
-            let local = |prefix| Side { prefix, key: LOCAL };
+            let local = |prefix: &str| Side {
+                prefix: prefix.to_owned(),
+                key: LOCAL,
+                writable: true,
+            };
             if self.server.run(|_| ()).await.is_ok() {
                 let server = Side {
-                    prefix: "",
+                    prefix: String::new(),
                     key: SERVER,
+                    writable: true,
                 };
                 vec![server, local(LOCAL_PREFIX)]
             } else {

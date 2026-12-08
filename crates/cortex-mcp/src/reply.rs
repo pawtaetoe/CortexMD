@@ -12,6 +12,8 @@ pub(crate) enum ToolError {
     // An argument no vault call could take; the message says which.
     Invalid(String),
     Unavailable,
+    // A write to a side agents may only read; holds its prefix.
+    ReadOnlySide(String),
     // The mirror's own failure, from a gh_* tool or the briefing.
     GitHub(github_sync::Error),
     // A write to a repository outside the endpoint's allowlist.
@@ -36,7 +38,7 @@ impl From<github_sync::Error> for ToolError {
 
 impl ToolError {
     // The error as an agent on `side` reads it: the paths it names carry the side's prefix.
-    pub(crate) fn on_side(self, side: Side) -> Self {
+    pub(crate) fn on_side(self, side: &Side) -> Self {
         match self {
             Self::Vault(VaultError::StaleRev { path, current }) => {
                 Self::Vault(VaultError::StaleRev {
@@ -106,6 +108,14 @@ fn error_body(error: &ToolError) -> Value {
             "No vault is open to act on.".to_owned(),
             Map::new(),
         ),
+        ToolError::ReadOnlySide(prefix) => {
+            let mut details = Map::new();
+            details.insert("side".to_owned(), json!(prefix));
+            let message = format!(
+                "agents can only read {prefix} here; do not retry, ask the user to make the change"
+            );
+            (ErrorCode::PolicyDenied, message, details)
+        }
         ToolError::GitHub(error) => github_body(error),
         ToolError::RepoNotAllowed(repo) => {
             let mut details = Map::new();

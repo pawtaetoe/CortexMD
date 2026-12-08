@@ -21,6 +21,22 @@ pub enum ConfigError {
     Listen,
     #[error("GITHUB_AGENT_REPOS must list owner/repo names separated by commas; {0:?} isn't one")]
     AgentRepos(String),
+    #[error("with any SMTP_ setting, SMTP_HOST and SMTP_FROM are needed too")]
+    SmtpIncomplete,
+    #[error("SMTP_PORT must be a port number, like 465 or 587")]
+    SmtpPort,
+    #[error("SMTP_USER and SMTP_PASSWORD go together; set both or neither")]
+    SmtpCredentials,
+    #[error("set SMTP_PASSWORD or SMTP_PASSWORD_FILE, not both")]
+    SmtpPasswordTwice,
+    #[error("can't read SMTP_PASSWORD_FILE: {0}")]
+    SmtpPasswordFile(std::io::Error),
+    #[error("CORTEX_SERVER_URL is needed with SMTP, as emailed links point to it")]
+    ServerUrlMissing,
+    #[error(
+        "CORTEX_SERVER_URL must be an http:// or https:// address, like https://notes.example.com"
+    )]
+    ServerUrl,
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +48,116 @@ pub struct Config {
     // The backup deploy key, mounted read-only (docs/02 §5, Off-Site Backup).
     pub backup_key: Option<PathBuf>,
     pub github: Option<GitHubConfig>,
+    // CORTEX_SERVER_URL: the main listener as clients reach it, put in emailed links.
+    pub server_url: Option<String>,
+    pub smtp: Option<SmtpConfig>,
+}
+
+// The mail server for invites and sign-in links (docs/06 §3), over TLS only: implicit on
+// port 465, STARTTLS on any other.
+#[derive(Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    // SMTP_USER and SMTP_PASSWORD; the password is never logged, so `Debug` leaves it out.
+    pub credentials: Option<(String, String)>,
+    // SMTP_FROM: an address, or `Name <address>`.
+    pub from: String,
+}
+
+impl fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field(
+                "credentials",
+                &self
+                    .credentials
+                    .as_ref()
+                    .map(|(user, _)| (user, "<redacted>")),
+            )
+            .field("from", &self.from)
+            .finish()
+    }
+}
+
+// SMTP's submission port, with STARTTLS, when SMTP_PORT is unset.
+const DEFAULT_SMTP_PORT: u16 = 587;
+
+impl SmtpConfig {
+    // From the SMTP_ variables (`var` reads one, blank as unset); none if none is set.
+    // The password comes from SMTP_PASSWORD or the file SMTP_PASSWORD_FILE names, as
+    // Docker secrets are mounted.
+    pub fn parse(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+        let password = match (var("SMTP_PASSWORD"), var("SMTP_PASSWORD_FILE")) {
+            (Some(_), Some(_)) => return Err(ConfigError::SmtpPasswordTwice),
+            (Some(password), None) => Some(password),
+            (None, Some(path)) => Some(
+                std::fs::read_to_string(path.trim())
+                    .map_err(ConfigError::SmtpPasswordFile)?
+                    .trim_end_matches(['\r', '\n'])
+                    .to_owned(),
+            ),
+            (None, None) => None,
+        };
+        let host = var("SMTP_HOST").map(|host| host.trim().to_owned());
+        let port = var("SMTP_PORT");
+        let user = var("SMTP_USER").map(|user| user.trim().to_owned());
+        let from = var("SMTP_FROM").map(|from| from.trim().to_owned());
+        if host.is_none()
+            && port.is_none()
+            && user.is_none()
+            && from.is_none()
+            && password.is_none()
+        {
+            return Ok(None);
+        }
+        let (Some(host), Some(from)) = (host, from) else {
+            return Err(ConfigError::SmtpIncomplete);
+        };
+        let port = match port {
+            Some(port) => port.trim().parse().map_err(|_| ConfigError::SmtpPort)?,
+            None => DEFAULT_SMTP_PORT,
+        };
+        let credentials = match (user, password) {
+            (Some(user), Some(password)) => Some((user, password)),
+            (None, None) => None,
+            _ => return Err(ConfigError::SmtpCredentials),
+        };
+        Ok(Some(Self {
+            host,
+            port,
+            credentials,
+            from,
+        }))
+    }
+}
+
+// CORTEX_SERVER_URL as links carry it: an http(s) address without a trailing `/`. Needed
+// when SMTP is set.
+fn parse_server_url(url: Option<&str>, smtp: bool) -> Result<Option<String>, ConfigError> {
+    let Some(url) = url.map(str::trim) else {
+        return if smtp {
+            Err(ConfigError::ServerUrlMissing)
+        } else {
+            Ok(None)
+        };
+    };
+    let host = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or(ConfigError::ServerUrl)?;
+    let valid = !host.is_empty()
+        && !host.starts_with('/')
+        && !url
+            .chars()
+            .any(|char| char.is_whitespace() || char.is_control());
+    if valid {
+        Ok(Some(url.trim_end_matches('/').to_owned()))
+    } else {
+        Err(ConfigError::ServerUrl)
+    }
 }
 
 // The admin's GitHub mirror for their agents (docs/04 §2, §4), on with a token.
@@ -79,7 +205,10 @@ fn parse_repos(list: &str) -> Result<Vec<RepoName>, ConfigError> {
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         let var = |name: &str| env::var(name).ok().filter(|value| !value.trim().is_empty());
+        let smtp = SmtpConfig::parse(var)?;
         Ok(Self {
+            server_url: parse_server_url(var("CORTEX_SERVER_URL").as_deref(), smtp.is_some())?,
+            smtp,
             data: DataDir::new(var("CORTEX_DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.into())),
             listen: var("CORTEX_LISTEN")
                 .unwrap_or_else(|| DEFAULT_LISTEN.to_owned())
@@ -185,9 +314,149 @@ mod tests {
             trusted_proxy: TrustedProxy::None,
             backup_key: None,
             github,
+            server_url: None,
+            smtp: SmtpConfig::parse(vars(&FULL_SMTP)).unwrap(),
         };
         let printed = format!("{config:?}");
         assert!(!printed.contains(TOKEN), "{printed}");
+        assert!(!printed.contains("smtp-secret"), "{printed}");
         assert!(printed.contains("o/r"), "{printed}");
+        assert!(printed.contains("mailer"), "{printed}");
+    }
+
+    const FULL_SMTP: [(&str, &str); 5] = [
+        ("SMTP_HOST", "smtp.example.com"),
+        ("SMTP_PORT", "465"),
+        ("SMTP_USER", "mailer"),
+        ("SMTP_PASSWORD", "smtp-secret"),
+        ("SMTP_FROM", "CortexMD <notes@example.com>"),
+    ];
+
+    fn vars<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        |name| {
+            set.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn no_smtp_setting_means_no_mail() {
+        assert!(SmtpConfig::parse(vars(&[])).unwrap().is_none());
+    }
+
+    #[test]
+    fn full_smtp_settings_parse() {
+        let smtp = SmtpConfig::parse(vars(&FULL_SMTP)).unwrap().unwrap();
+        assert_eq!(smtp.host, "smtp.example.com");
+        assert_eq!(smtp.port, 465);
+        assert_eq!(
+            smtp.credentials,
+            Some(("mailer".to_owned(), "smtp-secret".to_owned())),
+        );
+        assert_eq!(smtp.from, "CortexMD <notes@example.com>");
+    }
+
+    #[test]
+    fn host_and_from_alone_use_starttls_without_login() {
+        let smtp = SmtpConfig::parse(vars(&[
+            ("SMTP_HOST", "smtp.example.com"),
+            ("SMTP_FROM", "notes@example.com"),
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(smtp.port, 587);
+        assert!(smtp.credentials.is_none());
+    }
+
+    #[test]
+    fn any_smtp_setting_needs_host_and_from() {
+        for missing in ["SMTP_HOST", "SMTP_FROM"] {
+            let set: Vec<_> = FULL_SMTP
+                .into_iter()
+                .filter(|(key, _)| *key != missing)
+                .collect();
+            assert!(
+                matches!(
+                    SmtpConfig::parse(vars(&set)),
+                    Err(ConfigError::SmtpIncomplete)
+                ),
+                "{missing}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_user_without_a_password_is_refused() {
+        let set: Vec<_> = FULL_SMTP
+            .into_iter()
+            .filter(|(key, _)| *key != "SMTP_PASSWORD")
+            .collect();
+        assert!(matches!(
+            SmtpConfig::parse(vars(&set)),
+            Err(ConfigError::SmtpCredentials)
+        ));
+    }
+
+    #[test]
+    fn a_bad_port_is_refused() {
+        let mut set = FULL_SMTP;
+        set[1] = ("SMTP_PORT", "smtps");
+        assert!(matches!(
+            SmtpConfig::parse(vars(&set)),
+            Err(ConfigError::SmtpPort)
+        ));
+    }
+
+    #[test]
+    fn the_password_can_come_from_a_secret_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("smtp_password");
+        std::fs::write(&file, "from-file\n").unwrap();
+        let path = file.to_str().unwrap();
+        let mut set: Vec<_> = FULL_SMTP
+            .into_iter()
+            .filter(|(key, _)| *key != "SMTP_PASSWORD")
+            .collect();
+        set.push(("SMTP_PASSWORD_FILE", path));
+        let smtp = SmtpConfig::parse(vars(&set)).unwrap().unwrap();
+        assert_eq!(smtp.credentials.unwrap().1, "from-file");
+
+        set.push(("SMTP_PASSWORD", "too"));
+        assert!(matches!(
+            SmtpConfig::parse(vars(&set)),
+            Err(ConfigError::SmtpPasswordTwice)
+        ));
+    }
+
+    #[test]
+    fn the_server_url_is_needed_with_smtp_and_must_be_http() {
+        assert_eq!(parse_server_url(None, false).unwrap(), None);
+        assert!(matches!(
+            parse_server_url(None, true),
+            Err(ConfigError::ServerUrlMissing)
+        ));
+        assert_eq!(
+            parse_server_url(Some(" https://notes.example.com/ "), true).unwrap(),
+            Some("https://notes.example.com".to_owned()),
+        );
+        assert_eq!(
+            parse_server_url(Some("http://100.64.0.1:8080"), false).unwrap(),
+            Some("http://100.64.0.1:8080".to_owned()),
+        );
+        for bad in [
+            "notes.example.com",
+            "https://",
+            "ftp://x.y",
+            "https://a b.c",
+        ] {
+            assert!(
+                matches!(
+                    parse_server_url(Some(bad), false),
+                    Err(ConfigError::ServerUrl)
+                ),
+                "{bad}"
+            );
+        }
     }
 }

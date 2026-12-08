@@ -11,6 +11,7 @@ cortex-mcp = { path = "../cortex-mcp" }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 github-sync = { path = "../github-sync" }
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls-tls"] }
 notify-debouncer-mini = "0.8.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

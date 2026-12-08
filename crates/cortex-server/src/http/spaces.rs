@@ -14,6 +14,8 @@ use vault_core::VaultPath;
 use crate::domain::directory::DeviceSession;
 use crate::domain::git::is_commit_id;
 use crate::domain::history;
+use crate::domain::shares::is_share_root;
+use crate::http::share_root;
 use crate::http::vaults::accessible;
 use crate::http::{ApiError, AppState, blocking};
 
@@ -147,11 +149,15 @@ pub async fn presence(
     Path(vault_id): Path<String>,
     Json(heartbeat): Json<Heartbeat>,
 ) -> Result<StatusCode, ApiError> {
-    accessible(&state, &session, &vault_id).await?;
     let path = heartbeat
         .path
         .map(|path| VaultPath::parse(&path))
         .transpose()?;
+    if is_share_root(&vault_id) {
+        share_root::presence(&state, &session.user, &vault_id, path).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    accessible(&state, &session, &vault_id).await?;
     state.presence.heartbeat(
         &vault_id,
         &session.user,

@@ -3,6 +3,7 @@
 
 mod agent_tokens;
 mod auth;
+mod comments;
 mod devices;
 mod error;
 mod events;
@@ -13,6 +14,8 @@ mod members;
 mod pair;
 mod peers;
 mod people;
+mod share_root;
+mod shares;
 mod sign_in;
 mod spaces;
 mod sync;
@@ -154,6 +157,14 @@ pub fn router(state: AppState) -> Router {
             "/vaults/{vault_id}/members/{user}",
             patch(members::set_role).delete(members::remove),
         )
+        .route(
+            "/vaults/{vault_id}/shares",
+            get(shares::list).put(shares::put).delete(shares::remove),
+        )
+        .route("/vaults/{vault_id}/shares/impact", get(shares::impact))
+        .route("/vaults/{vault_id}/shares/end", post(shares::end))
+        .route("/vaults/{vault_id}/shared-pages", get(shares::shared_pages))
+        .route("/vaults/{vault_id}/comments", post(comments::post))
         .route("/vaults/{vault_id}/presence", post(spaces::presence))
         .route("/vaults/{vault_id}/changes", get(spaces::changes))
         .route("/events", get(events::stream))

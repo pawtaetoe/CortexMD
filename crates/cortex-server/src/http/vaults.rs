@@ -6,9 +6,13 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
 
-use crate::domain::directory::{DeviceSession, Role, VaultAccess};
+use crate::domain::directory::{AgentAccess, DeviceSession, Role, VaultAccess};
+use crate::domain::shares::{self, Level};
 use crate::domain::vault_host::HostedVault;
 use crate::http::{ApiError, AppState, blocking};
+
+// The kind `/vaults` gives a page shared with the caller.
+const SHARED_KIND: &str = "shared";
 
 #[derive(Serialize)]
 pub struct VaultsResponse {
@@ -26,6 +30,9 @@ struct VaultEntry {
     role: &'static str,
     agent_access: &'static str,
     archived: bool,
+    // Who shared a share root, by the name people see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sharer: Option<String>,
 }
 
 pub async fn list(
@@ -33,7 +40,7 @@ pub async fn list(
     Extension(session): Extension<DeviceSession>,
 ) -> Result<Json<VaultsResponse>, ApiError> {
     let vaults = vaults_of(&state, &session).await?;
-    let vaults = vaults
+    let mut vaults: Vec<VaultEntry> = vaults
         .into_iter()
         .map(|access| VaultEntry {
             vault_id: access.vault_id,
@@ -43,8 +50,23 @@ pub async fn list(
             role: access.role.as_str(),
             agent_access: access.agent_access.as_str(),
             archived: access.archived,
+            sharer: None,
         })
         .collect();
+    let roots = shares::roots_of(&state.directory, &state.vaults, &session.user).await?;
+    vaults.extend(roots.into_iter().map(|root| VaultEntry {
+        vault_id: root.grant.share_vault_id(),
+        kind: SHARED_KIND,
+        name: root.title,
+        slug: Some(root.slug),
+        role: root.level.as_str(),
+        agent_access: match root.level {
+            Level::Edit => AgentAccess::ReadWrite.as_str(),
+            Level::View | Level::Comment => AgentAccess::ReadOnly.as_str(),
+        },
+        archived: false,
+        sharer: Some(root.grant.owner.display_name),
+    }));
     Ok(Json(VaultsResponse { vaults }))
 }
 

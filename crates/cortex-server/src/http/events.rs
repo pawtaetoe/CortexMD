@@ -3,6 +3,7 @@
 // who else is editing a page (docs/06 §8). Standing warnings and presence are sent first. A listener that fell behind gets a `change` with no paths per
 // vault, meaning "pull everything". The stream ends within 30 s of the device's revocation.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -13,6 +14,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::domain::directory::DeviceSession;
 use crate::domain::events::ServerEvent;
+use crate::domain::shares;
+use crate::http::share_root;
 use crate::http::vaults::vaults_of;
 use crate::http::{ApiError, AppState, blocking};
 
@@ -20,11 +23,18 @@ pub async fn stream(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let vault_ids: Vec<String> = vaults_of(&state, &session)
+    let mut vault_ids: Vec<String> = vaults_of(&state, &session)
         .await?
         .into_iter()
         .map(|access| access.vault_id)
         .collect();
+    // Share roots, and the owners' vaults whose changes are translated for them.
+    let roots = shares::roots_of(&state.directory, &state.vaults, &session.user).await?;
+    let owners: HashSet<String> = roots
+        .iter()
+        .map(|root| root.grant.vault_id.clone())
+        .collect();
+    vault_ids.extend(roots.iter().map(|root| root.grant.share_vault_id()));
     // Subscribed before the standing events are read, so none falls between them.
     let receiver = state.events.subscribe();
     let mut standing = state.events.warnings_for(&vault_ids);
@@ -48,6 +58,21 @@ pub async fn stream(
         }
     })
     .flat_map(stream::iter);
+    let (translating, listener) = (state.clone(), session.user.clone());
+    let live = live
+        .then(move |event| {
+            let (state, listener) = (translating.clone(), listener.clone());
+            let owned = owners.contains(event.vault_id());
+            async move {
+                let mut events = match owned {
+                    true => share_root::translate(&state, &listener, &event).await,
+                    false => Vec::new(),
+                };
+                events.insert(0, event);
+                events
+            }
+        })
+        .flat_map(stream::iter);
     let events = stream::iter(standing)
         .chain(live)
         .filter(move |event| {

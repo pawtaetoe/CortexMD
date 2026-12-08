@@ -90,6 +90,168 @@ pub fn add_review(
     mode: ReviewMode,
     annotations: &[Annotation],
 ) -> Result<(String, Vec<String>)> {
+    add_entries(path, text, mode, annotations, AGENT_SAYS)
+}
+
+// A comment in a thread: who wrote it (`Agent`, `User` or a person's user name) and what.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadComment {
+    pub writer: String,
+    pub text: String,
+}
+
+// A review thread as people comment on it (docs/06 §10, comments).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thread {
+    pub id: String,
+    pub title: String,
+    pub comments: Vec<ThreadComment>,
+}
+
+// Starts a thread on `quote` with `writer`'s comment; the file and the thread's id.
+pub fn start_thread(
+    path: &str,
+    text: &str,
+    quote: &str,
+    writer: &str,
+    comment: &str,
+) -> Result<(String, String)> {
+    let annotation = Annotation {
+        quote: quote.to_owned(),
+        comment: comment.to_owned(),
+        suggestion: None,
+    };
+    let says = says(path, writer)?;
+    let (file, ids) = add_entries(path, text, ReviewMode::CommentOnly, &[annotation], &says)?;
+    let id = ids.into_iter().next().unwrap_or_default();
+    Ok((file, id))
+}
+
+// `writer`'s reply at the end of thread `id`.
+pub fn reply_as(path: &str, text: &str, id: &str, writer: &str, reply: &str) -> Result<String> {
+    append_reply(path, text, id, &says(path, writer)?, reply)
+}
+
+// Thread `id` of a file, if it is still open.
+pub fn thread(text: &str, id: &str) -> Option<Thread> {
+    let review = Envelope::split(text).review?;
+    let span = entry_spans(review).into_iter().find(|span| span.id == id)?;
+    let entry = &review[span.range];
+    let title = entry.lines().next().and_then(parse_heading)?.1.to_owned();
+    Some(Thread {
+        id: id.to_owned(),
+        title,
+        comments: thread_comments(entry)
+            .into_iter()
+            .map(|(comment, _)| comment)
+            .collect(),
+    })
+}
+
+// Removes comment `index` of thread `id`, which must be `writer`'s (`Ok(None)` when it
+// isn't): a later reply becomes the first comment, and the last one takes the thread too.
+pub fn delete_comment(
+    path: &str,
+    text: &str,
+    id: &str,
+    index: usize,
+    writer: &str,
+) -> Result<Option<String>> {
+    let envelope = Envelope::split(text);
+    let review = envelope.review.unwrap_or_default();
+    let span = find_entry(path, review, id)?;
+    let comments = thread_comments(&review[span.range.clone()]);
+    let Some((comment, lines)) = comments.get(index) else {
+        return Err(VaultError::NotFound(format!(
+            "comment {index} of {id} in {path}"
+        )));
+    };
+    if comment.writer != writer {
+        return Ok(None);
+    }
+    if comments.len() == 1 {
+        return dismiss_comment(path, text, id).map(Some);
+    }
+    let start = span.range.start + lines.start;
+    let end = span.range.start + lines.end;
+    let review = [&review[..start], &review[end..]].concat();
+    Ok(Some(
+        [
+            envelope.frontmatter.unwrap_or_default(),
+            envelope.body,
+            &review,
+        ]
+        .concat(),
+    ))
+}
+
+// `> **writer:** `, for a writer whose name can't break the entry's format.
+fn says(path: &str, writer: &str) -> Result<String> {
+    let fits = !writer.is_empty()
+        && writer
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    match fits {
+        true => Ok(format!("> **{writer}:** ")),
+        false => Err(invalid(path, "a comment's writer must be a user name")),
+    }
+}
+
+// An entry's comments in order, each with the byte range of its lines in `entry`.
+fn thread_comments(entry: &str) -> Vec<(ThreadComment, Range<usize>)> {
+    let mut comments: Vec<(ThreadComment, Range<usize>)> = Vec::new();
+    let mut speaking = false;
+    let mut in_diff = false;
+    let mut offset = 0;
+    for (index, raw) in entry.split_inclusive('\n').enumerate() {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let range = offset..offset + raw.len();
+        offset += raw.len();
+        if index == 0 {
+            continue;
+        }
+        if in_diff || line.trim_end() == DIFF_OPEN {
+            // The fence's own lines open and close it.
+            in_diff = !in_diff || line.trim_end() != DIFF_CLOSE;
+            speaking = false;
+            continue;
+        }
+        if let Some((writer, text)) = speaker_line(line) {
+            comments.push((
+                ThreadComment {
+                    writer: writer.to_owned(),
+                    text: text.to_owned(),
+                },
+                range,
+            ));
+            speaking = true;
+        } else if let Some(text) = line.strip_prefix("> ").or((line == ">").then_some(""))
+            && speaking
+            && let Some((comment, lines)) = comments.last_mut()
+        {
+            comment.text.push('\n');
+            comment.text.push_str(text);
+            lines.end = range.end;
+        } else {
+            speaking = false;
+        }
+    }
+    comments
+}
+
+// `> **writer:** text` as its writer and text.
+fn speaker_line(line: &str) -> Option<(&str, &str)> {
+    let (writer, text) = line.strip_prefix("> **")?.split_once(":** ")?;
+    (!writer.is_empty() && !writer.contains('*')).then_some((writer, text))
+}
+
+fn add_entries(
+    path: &str,
+    text: &str,
+    mode: ReviewMode,
+    annotations: &[Annotation],
+    says: &str,
+) -> Result<(String, Vec<String>)> {
     if annotations.is_empty() {
         return Err(invalid(path, "a review needs at least one annotation"));
     }
@@ -108,7 +270,7 @@ pub fn add_review(
             annotation.quote
         );
         body.replace_range(at..at + annotation.quote.len(), &marked);
-        entries.push_str(&entry_text(&id, annotation));
+        entries.push_str(&entry_text(&id, annotation, says));
         ids.push(id);
     }
     let block = match envelope.review {
@@ -172,6 +334,10 @@ pub fn dismiss_comment(path: &str, text: &str, id: &str) -> Result<String> {
 
 // Reply: `> **User:** <reply>` at the end of entry `id`, for the agent's next pass.
 pub fn reply_to_comment(path: &str, text: &str, id: &str, reply: &str) -> Result<String> {
+    append_reply(path, text, id, USER_SAYS, reply)
+}
+
+fn append_reply(path: &str, text: &str, id: &str, says: &str, reply: &str) -> Result<String> {
     if reply.trim().is_empty() {
         return Err(invalid(path, "a reply needs some text"));
     }
@@ -186,7 +352,7 @@ pub fn reply_to_comment(path: &str, text: &str, id: &str, reply: &str) -> Result
     let span = find_entry(path, review, id)?;
     let at = span.range.start + review[span.range].trim_end().len();
     let mut lines = String::new();
-    push_quoted(&mut lines, USER_SAYS, reply);
+    push_quoted(&mut lines, says, reply);
     let review = [
         &review[..at],
         "\n",
@@ -349,7 +515,7 @@ fn next_id(body: &str, review: &str) -> u32 {
         .map_or(1, |high| high.saturating_add(1))
 }
 
-fn entry_text(id: &str, annotation: &Annotation) -> String {
+fn entry_text(id: &str, annotation: &Annotation, says: &str) -> String {
     let mode = match annotation.suggestion {
         Some(_) => ReviewMode::Suggest,
         None => ReviewMode::CommentOnly,
@@ -359,7 +525,7 @@ fn entry_text(id: &str, annotation: &Annotation) -> String {
         title(&annotation.quote),
         mode.as_str()
     );
-    push_quoted(&mut text, AGENT_SAYS, &annotation.comment);
+    push_quoted(&mut text, says, &annotation.comment);
     if let Some(suggestion) = &annotation.suggestion {
         let added = if suggestion.is_empty() {
             "+".to_owned()

@@ -227,6 +227,18 @@ impl Indexer {
         self.db.embedding_note(attachment)
     }
 
+    pub(crate) fn pages_with_id(&self, id: &str) -> Result<Vec<String>> {
+        self.db.pages_with_id(id)
+    }
+
+    pub(crate) fn notes_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        self.db.notes_with_prefix(prefix)
+    }
+
+    pub(crate) fn embeds_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        self.db.embeds_with_prefix(prefix)
+    }
+
     // Returns false when the file no longer exists.
     fn index(&mut self, path: &VaultPath, file: &Path) -> Result<bool> {
         // Stat before reading: a write in between leaves a stamp that no longer matches,

@@ -169,6 +169,7 @@ impl Worker {
             event: None,
             tasks: Vec::new(),
             properties: "{}".to_owned(),
+            page_id: None,
         };
         self.db.upsert(path, &facts, &stamp)
     }

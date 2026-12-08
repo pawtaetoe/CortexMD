@@ -15,7 +15,7 @@ use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 // `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 const SCHEMA: &str = "
     CREATE TABLE notes (
@@ -32,8 +32,10 @@ const SCHEMA: &str = "
         rev_hash TEXT NOT NULL,
         mtime INTEGER NOT NULL,
         size INTEGER NOT NULL,
-        properties TEXT NOT NULL
+        properties TEXT NOT NULL,
+        page_id TEXT
     );
+    CREATE INDEX notes_by_page_id ON notes (page_id) WHERE page_id IS NOT NULL;
     CREATE VIRTUAL TABLE notes_fts USING fts5(title, tags, body, tokenize = 'porter unicode61');
     CREATE VIRTUAL TABLE notes_cjk USING fts5(title, body, tokenize = 'trigram');
     CREATE TABLE observations (note_id INTEGER NOT NULL, tag TEXT NOT NULL, content TEXT NOT NULL);
@@ -189,8 +191,8 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties, page_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 path.as_str(),
                 facts.title,
@@ -205,6 +207,7 @@ impl IndexDb {
                 stamp.mtime,
                 stamp.size,
                 facts.properties,
+                facts.page_id,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -598,6 +601,37 @@ impl IndexDb {
         Ok(note)
     }
 
+    // Notes holding page id `id`, by path.
+    pub fn pages_with_id(&self, id: &str) -> Result<Vec<String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT path FROM notes WHERE page_id = ?1 ORDER BY path")?;
+        let rows = statement.query_map([id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes whose path starts with `prefix`, by path; a range over `path`'s unique index.
+    pub fn notes_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path FROM notes WHERE path >= ?1 AND path < ?2
+               AND type IS NOT 'attachment' ORDER BY path",
+        )?;
+        let rows = statement.query_map(params![prefix, prefix_end(prefix)], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // `(note, attachment)` for each embed in a note whose path starts with `prefix`.
+    pub fn embeds_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path, e.attachment_path FROM embeds e JOIN notes n ON n.id = e.note_id
+             WHERE n.path >= ?1 AND n.path < ?2",
+        )?;
+        let rows = statement.query_map(params![prefix, prefix_end(prefix)], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // Renames an indexed entry, leaving its text alone; a no-op when unchanged.
     pub fn retitle(&mut self, path: &str, title: &str) -> Result<()> {
         let stale: Option<i64> = self
@@ -680,6 +714,11 @@ fn recreate(file: &Path) -> Result<Connection> {
     conn.execute_batch(SCHEMA)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(conn)
+}
+
+// Above every string starting with `prefix`.
+fn prefix_end(prefix: &str) -> String {
+    format!("{prefix}\u{10FFFF}")
 }
 
 fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {

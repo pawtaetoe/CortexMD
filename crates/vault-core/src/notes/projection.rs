@@ -1,0 +1,411 @@
+// Link projection for page shares (docs/06 §10, Link Projection): a share root's pages reach
+// a guest at root-relative paths, and every link outside what the guest can see becomes an
+// opaque `[[?<token>]]`, keyed per guest, so a hidden page and a missing one look the same.
+use std::collections::HashMap;
+use std::ops::Range;
+
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
+
+use crate::index::links::{code_free_lines, inline_code_ranges};
+
+const OPEN: &str = "[[";
+const CLOSE: &str = "]]";
+const NOTE_EXT: &str = ".md";
+const CONFLICT_MARK: &str = ".conflict-";
+// Starts every token; never in a page name (docs/03 §2).
+const TOKEN_MARK: char = '?';
+// Hex digits of every token.
+pub const TOKEN_LEN: usize = 16;
+
+// Where a share root sits in its owner's vault: the folder above it and its file stem. The
+// root's namespace is the page, its sub-page folder and their conflict copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareScope {
+    // `work/clients/`, or empty at the top level.
+    parent: String,
+    stem: String,
+}
+
+impl ShareScope {
+    // The scope of the share root at owner path `root` (a note).
+    pub fn new(root: &str) -> Self {
+        let slug = root.strip_suffix(NOTE_EXT).unwrap_or(root);
+        let (parent, stem) = match slug.rsplit_once('/') {
+            Some((parent, stem)) => (format!("{parent}/"), stem),
+            None => (String::new(), slug),
+        };
+        Self {
+            parent,
+            stem: stem.to_owned(),
+        }
+    }
+
+    // The root's file stem, which names it to guests.
+    pub fn stem(&self) -> &str {
+        &self.stem
+    }
+
+    // The root page's owner path.
+    pub fn root(&self) -> String {
+        format!("{}{}{NOTE_EXT}", self.parent, self.stem)
+    }
+
+    // The root page's guest path.
+    pub fn guest_root(&self) -> String {
+        format!("{}{NOTE_EXT}", self.stem)
+    }
+
+    // What every owner path in the namespace starts with, to scan the index by.
+    pub fn owner_prefix(&self) -> String {
+        format!("{}{}", self.parent, self.stem)
+    }
+
+    // The guest path of owner note `owner`, when it is in the namespace.
+    pub fn to_guest(&self, owner: &str) -> Option<String> {
+        let slug = owner.strip_suffix(NOTE_EXT)?;
+        let relative = slug.strip_prefix(self.parent.as_str())?;
+        self.covers(relative, false)
+            .then(|| format!("{relative}{NOTE_EXT}"))
+    }
+
+    // The owner path of guest note `guest`, when it is in the namespace.
+    pub fn to_owner(&self, guest: &str) -> Option<String> {
+        let slug = guest.strip_suffix(NOTE_EXT)?;
+        self.covers(slug, false)
+            .then(|| format!("{}{slug}{NOTE_EXT}", self.parent))
+    }
+
+    // Whether root-relative `slug` is the root, below it, or a conflict copy of it; links
+    // match ASCII case-insensitively (`fold`), as the index resolves them.
+    fn covers(&self, slug: &str, fold: bool) -> bool {
+        let Some(head) = slug.get(..self.stem.len()) else {
+            return false;
+        };
+        let same = match fold {
+            true => head.eq_ignore_ascii_case(&self.stem),
+            false => head == self.stem,
+        };
+        let rest = &slug[self.stem.len()..];
+        same && (rest.is_empty()
+            || (rest.starts_with('/') && rest.len() > 1)
+            || rest.starts_with(CONFLICT_MARK))
+    }
+
+    // An owner link slug as the guest's, keeping the root's stem and the rest as typed.
+    fn guest_slug(&self, slug: &str) -> Option<String> {
+        let head = slug.get(..self.parent.len())?;
+        let relative = &slug[self.parent.len()..];
+        (head.eq_ignore_ascii_case(&self.parent) && self.covers(relative, true))
+            .then(|| format!("{}{}", self.stem, &relative[self.stem.len()..]))
+    }
+
+    // A guest link slug as the owner's.
+    fn owner_slug(&self, slug: &str) -> Option<String> {
+        self.covers(slug, true)
+            .then(|| format!("{}{}{}", self.parent, self.stem, &slug[self.stem.len()..]))
+    }
+}
+
+// How one guest's text is projected: the scope, the guest's key, and the attachments the
+// guest can see, by owner file name (`<id>.<ext>`) to the name the guest knows them by.
+pub struct Projection<'a> {
+    pub scope: &'a ShareScope,
+    pub key: &'a [u8],
+    pub attachments: &'a HashMap<String, String>,
+}
+
+impl Projection<'_> {
+    // `text` as the guest sees it.
+    pub fn project(&self, text: &str) -> String {
+        let targets = wikilinks(text).into_iter().filter_map(|link| {
+            let projected = self.project_inner(&text[link.inner.clone()], link.embed)?;
+            Some((link.inner, projected))
+        });
+        splice(text, targets)
+    }
+
+    // A guest's `pushed` text as the owner's: tokens and guest paths mapped back through
+    // `known` (the owner's current text, then the base), the k-th use of a token to the k-th
+    // link it stands for; an embed of an attachment the guest can't see becomes a token.
+    pub fn unproject(&self, pushed: &str, known: &[&str]) -> String {
+        let mut originals: HashMap<(bool, String), Vec<&str>> = HashMap::new();
+        for text in known {
+            for link in wikilinks(text) {
+                let raw = &text[link.inner];
+                let projected = self
+                    .project_inner(raw, link.embed)
+                    .unwrap_or_else(|| raw.to_owned());
+                originals
+                    .entry((link.embed, projected))
+                    .or_default()
+                    .push(raw);
+            }
+        }
+        let by_guest_name: HashMap<&str, &str> = self
+            .attachments
+            .iter()
+            .map(|(owner, guest)| (guest.as_str(), owner.as_str()))
+            .collect();
+        let mut used: HashMap<(bool, String), usize> = HashMap::new();
+        let targets = wikilinks(pushed).into_iter().filter_map(|link| {
+            let inner = &pushed[link.inner.clone()];
+            let key = (link.embed, inner.to_owned());
+            if let Some(raws) = originals.get(&key) {
+                let count = used.entry(key).or_default();
+                let raw = raws[(*count).min(raws.len() - 1)];
+                *count += 1;
+                return (raw != inner).then(|| (link.inner, raw.to_owned()));
+            }
+            let mapped = match link.embed {
+                true => self.owner_embed(inner, &by_guest_name),
+                false => self.owner_link(inner),
+            };
+            Some((link.inner, mapped?))
+        });
+        splice(pushed, targets)
+    }
+
+    // A link's or embed's inner text as the guest sees it; `None` when unchanged.
+    fn project_inner(&self, inner: &str, embed: bool) -> Option<String> {
+        let (target, rest) = split_target(inner, embed);
+        let name = target.trim();
+        if name.is_empty() || is_token(name) {
+            return None;
+        }
+        if embed {
+            return match self.attachments.get(name) {
+                Some(guest) if guest == name => None,
+                Some(guest) => Some(format!("{guest}{rest}")),
+                None => Some(self.token(name, true)),
+            };
+        }
+        match self.scope.guest_slug(name) {
+            Some(guest) if guest == target => None,
+            Some(guest) => Some(format!("{guest}{rest}")),
+            None => Some(self.token(name, false)),
+        }
+    }
+
+    // A guest's new embed: an attachment the guest can see, by its owner name, or a token.
+    fn owner_embed(&self, inner: &str, by_guest_name: &HashMap<&str, &str>) -> Option<String> {
+        let (target, rest) = split_target(inner, true);
+        let name = target.trim();
+        if name.is_empty() || is_token(name) {
+            return None;
+        }
+        match by_guest_name.get(name) {
+            Some(owner) if *owner == name => None,
+            Some(owner) => Some(format!("{owner}{rest}")),
+            None => Some(self.token(name, true)),
+        }
+    }
+
+    // A guest's new link: a path in the namespace becomes the owner's; any other is kept.
+    fn owner_link(&self, inner: &str) -> Option<String> {
+        let (target, rest) = split_target(inner, false);
+        let owner = self.scope.owner_slug(target.trim())?;
+        Some(format!("{owner}{rest}"))
+    }
+
+    // `?` and TOKEN_LEN hex digits of the guest's key over the lowercased target.
+    fn token(&self, target: &str, embed: bool) -> String {
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(self.key)
+            .expect("HMAC takes a key of any length");
+        mac.update(if embed { b"embed:" } else { b"link:" });
+        mac.update(target.to_ascii_lowercase().as_bytes());
+        let digest = mac.finalize().into_bytes();
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{TOKEN_MARK}{}", &hex[..TOKEN_LEN])
+    }
+}
+
+// Whether `name` is a token as projection writes them.
+fn is_token(name: &str) -> bool {
+    name.strip_prefix(TOKEN_MARK)
+        .is_some_and(|hex| hex.len() == TOKEN_LEN && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+// A link's target and what follows it: `#heading|alias` for a link, `|name` for an embed.
+fn split_target(inner: &str, embed: bool) -> (&str, &str) {
+    let end = match embed {
+        true => inner.find('|'),
+        false => inner.find(['|', '#']),
+    };
+    inner.split_at(end.unwrap_or(inner.len()))
+}
+
+struct Wikilink {
+    inner: Range<usize>,
+    embed: bool,
+}
+
+// `[[...]]` and `![[...]]` outside fenced and inline code, leaving out escaped `\[[`.
+fn wikilinks(text: &str) -> Vec<Wikilink> {
+    let mut links = Vec::new();
+    for (offset, line) in code_free_lines(text) {
+        let code = inline_code_ranges(line);
+        let mut from = 0;
+        while let Some(found) = line[from..].find(OPEN) {
+            let open = from + found;
+            let inner_start = open + OPEN.len();
+            let Some(close) = line[inner_start..].find(CLOSE) else {
+                break;
+            };
+            let inner_end = inner_start + close;
+            from = inner_end + CLOSE.len();
+            let before = line[..open].chars().last();
+            if before == Some('\\') || code.iter().any(|span| span.contains(&open)) {
+                continue;
+            }
+            links.push(Wikilink {
+                inner: offset + inner_start..offset + inner_end,
+                embed: before == Some('!'),
+            });
+        }
+    }
+    links
+}
+
+// `text` with each range, in order, replaced.
+fn splice(text: &str, targets: impl Iterator<Item = (Range<usize>, String)>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (range, replacement) in targets {
+        out.push_str(&text[copied..range.start]);
+        out.push_str(&replacement);
+        copied = range.end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &[u8] = b"guest key";
+
+    fn projection<'a>(
+        scope: &'a ShareScope,
+        attachments: &'a HashMap<String, String>,
+    ) -> Projection<'a> {
+        Projection {
+            scope,
+            key: KEY,
+            attachments,
+        }
+    }
+
+    #[test]
+    fn paths_map_only_inside_the_namespace() {
+        let scope = ShareScope::new("work/clients/acme.md");
+        assert_eq!(scope.to_guest("work/clients/acme.md").unwrap(), "acme.md");
+        assert_eq!(
+            scope.to_guest("work/clients/acme/a/b.md").unwrap(),
+            "acme/a/b.md"
+        );
+        assert_eq!(
+            scope.to_guest("work/clients/acme.conflict-d1.md").unwrap(),
+            "acme.conflict-d1.md",
+        );
+        for outside in [
+            "work/clients/acme2.md",
+            "work/clients/acme-x.md",
+            "work/clients.md",
+            "acme.md",
+            "work/clients/Acme.md",
+            "work/clients/acme/pic.png",
+        ] {
+            assert_eq!(scope.to_guest(outside), None, "{outside}");
+        }
+        assert_eq!(
+            scope.to_owner("acme/x.md").unwrap(),
+            "work/clients/acme/x.md"
+        );
+        assert_eq!(scope.to_owner("other.md"), None);
+        assert_eq!(scope.to_owner("acme/"), None);
+        let top = ShareScope::new("acme.md");
+        assert_eq!(top.to_guest("acme/x.md").unwrap(), "acme/x.md");
+        assert_eq!(top.to_owner("acme.md").unwrap(), "acme.md");
+    }
+
+    #[test]
+    fn links_outside_become_tokens_that_hide_whether_a_page_exists() {
+        let scope = ShareScope::new("work/clients/acme.md");
+        let none = HashMap::new();
+        let text = "[[work/clients/acme/notes#Plan|the plan]] and [[Work/Salary Review#Q3|pay]] \
+                    and [[Salary Review]] and [[gh:o/r#1]] and `[[code]]`\n";
+        let projected = projection(&scope, &none).project(text);
+        assert!(projected.starts_with("[[acme/notes#Plan|the plan]] and [[?"));
+        assert!(!projected.contains("Salary") && !projected.contains("pay"));
+        assert!(!projected.contains("gh:") && projected.contains("`[[code]]`"));
+        // Same target, same token, whatever its heading or alias or case.
+        let hidden = projection(&scope, &none).project("[[work/salary review]]");
+        assert!(projected.contains(&hidden));
+        // A missing page projects as a hidden one: only the typed text matters.
+        let a = projection(&scope, &none).project("[[no such page]]");
+        assert_eq!(a.len(), "[[?]]".len() + TOKEN_LEN);
+        // Another guest's key gives another token.
+        let other = Projection {
+            key: b"other",
+            ..projection(&scope, &none)
+        };
+        assert_ne!(other.project("[[no such page]]"), a);
+    }
+
+    #[test]
+    fn embeds_show_only_visible_attachments() {
+        let scope = ShareScope::new("acme.md");
+        let visible = HashMap::from([
+            ("aaa.png".to_owned(), "aaa.png".to_owned()),
+            ("fresh01.png".to_owned(), "mine.png".to_owned()),
+        ]);
+        let text = "![[aaa.png|Logo]]\n![[bbb.pdf|Salary.pdf]]\n![[fresh01.png]]\n";
+        let projected = projection(&scope, &visible).project(text);
+        let lines: Vec<&str> = projected.lines().collect();
+        assert_eq!(lines[0], "![[aaa.png|Logo]]");
+        assert!(lines[1].starts_with("![[?") && !lines[1].contains("Salary"));
+        assert_eq!(lines[2], "![[mine.png]]");
+    }
+
+    #[test]
+    fn a_push_maps_tokens_and_guest_paths_back() {
+        let scope = ShareScope::new("work/clients/acme.md");
+        let none = HashMap::new();
+        let p = projection(&scope, &none);
+        let raw = "A [[work/hr/salary#Q3|pay]] B [[work/hr/salary]] C [[work/clients/acme/x]]\n";
+        let projected = p.project(raw);
+        let edited = format!(
+            "{projected}New [[acme/y|why]] and [[Salary Review]] and [[?0123456789abcdef]]\n"
+        );
+        let back = p.unproject(&edited, &[raw]);
+        assert_eq!(
+            back,
+            format!(
+                "{raw}New [[work/clients/acme/y|why]] and [[Salary Review]] and [[?0123456789abcdef]]\n"
+            ),
+        );
+        // A typed link to a hidden page projects as one the owner wrote.
+        let typed = p.project("[[Work/HR/Salary]]");
+        assert!(projected.contains(&typed[2..typed.len() - 2]));
+    }
+
+    #[test]
+    fn a_guest_typed_embed_never_reaches_a_hidden_file() {
+        let scope = ShareScope::new("acme.md");
+        let visible = HashMap::from([("aaa.png".to_owned(), "aaa.png".to_owned())]);
+        let p = projection(&scope, &visible);
+        let raw = "![[secret.pdf]]\n[[hidden]]\n";
+        let projected = p.project(raw);
+        // Turning a hidden link's token into an embed doesn't make an embed of it.
+        let link_token = projected.lines().nth(1).unwrap().trim_matches(['[', ']']);
+        let pushed = format!("{projected}![[secret.pdf]]\n![[aaa.png]]\n![[{link_token}]]\n");
+        let back = p.unproject(&pushed, &[raw]);
+        let lines: Vec<&str> = back.lines().collect();
+        assert_eq!(&lines[..2], ["![[secret.pdf]]", "[[hidden]]"]);
+        assert!(lines[2].starts_with("![[?"), "{}", lines[2]);
+        assert_eq!(lines[3], "![[aaa.png]]");
+        assert_eq!(lines[4], format!("![[{link_token}]]"));
+    }
+}

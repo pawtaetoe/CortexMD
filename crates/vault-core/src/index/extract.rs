@@ -6,6 +6,7 @@ use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
+use crate::vault::is_conflict_copy;
 
 const EMBED_OPEN: &str = "![[";
 const EMBED_CLOSE: &str = "]]";
@@ -37,6 +38,8 @@ pub struct NoteFacts {
     pub tasks: Vec<DatedTask>,
     // The frontmatter as a JSON object, for folder views (docs/03 §4 item 3).
     pub properties: String,
+    // The frontmatter `id`; a conflict copy's is ignored (docs/01 §2, Page Id).
+    pub page_id: Option<String>,
 }
 
 // A link's space slug and the page path inside the space, as written.
@@ -106,6 +109,7 @@ impl NoteFacts {
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
             tasks: dated_tasks(envelope.body, envelope.body_line()),
             properties: json_properties(frontmatter.as_ref()),
+            page_id: field(PAGE_ID_KEY).filter(|_| !is_conflict_copy(path)),
         }
     }
 }

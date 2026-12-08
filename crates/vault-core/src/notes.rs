@@ -10,6 +10,7 @@ pub(crate) mod network_drive;
 pub(crate) mod path;
 pub(crate) mod policy;
 pub(crate) mod portable;
+pub(crate) mod projection;
 pub(crate) mod review;
 pub(crate) mod schema;
 pub(crate) mod section;

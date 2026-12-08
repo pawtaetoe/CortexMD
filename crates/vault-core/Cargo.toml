@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 diffy = "0.5.2"
 fd-lock = "4.0.4"
+hmac = "0.13.0"
 imagesize = "0.15"
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"

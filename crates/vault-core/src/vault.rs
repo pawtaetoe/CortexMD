@@ -16,7 +16,7 @@ use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::calendar::set_task_done;
 use crate::notes::diff::{DiffLine, line_diff};
-use crate::notes::envelope::{Envelope, edit_frontmatter};
+use crate::notes::envelope::{Envelope, edit_frontmatter, without_page_id};
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
@@ -39,11 +39,13 @@ mod folder_view;
 mod gh_refs;
 mod notion_import;
 mod review;
+mod shared;
 mod space_links;
 mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
 pub use folder_view::{FOLDER_VIEW_LIMIT, FolderListing};
+pub use shared::{CommentOp, Commented, SharedFile};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -584,7 +586,12 @@ impl Vault {
             Err(VaultError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
-        self.save(&copy, bytes, existing.as_ref(), actor)?;
+        // A copy never keeps the page id (docs/01 §2, Page Id).
+        let bytes = match std::str::from_utf8(bytes) {
+            Ok(text) => without_page_id(text).into_bytes(),
+            Err(_) => bytes.to_vec(),
+        };
+        self.save(&copy, &bytes, existing.as_ref(), actor)?;
         Ok(copy)
     }
 
@@ -1099,7 +1106,7 @@ impl Vault {
         let mut changes = Vec::new();
         for page in self.moved_pages(&from_slug, &to_slug)? {
             let (text, _) = self.read_text(&page.from)?;
-            let mut text = rewrite_body(&text, rename).unwrap_or(text);
+            let mut text = without_page_id(&rewrite_body(&text, rename).unwrap_or(text));
             if page.from == *path {
                 text = retitled(&text, &format!("{title} (copy)"))?;
             }

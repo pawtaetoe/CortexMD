@@ -166,12 +166,18 @@ class MenuEntry {
   final bool destructive;
 }
 
-// A menu under (or over, near the bottom) the widget at `context`; its entry's action runs
-// after it closes. A null entry draws a divider.
-Future<void> showMenuFrom(BuildContext context, List<MenuEntry?> entries) async {
-  final box = context.findRenderObject()! as RenderBox;
+// A menu under (or over, near the bottom) the widget at `context`, or from the window point
+// `at` (a right-click's); its entry's action runs after it closes. A null entry draws a
+// divider. A menu taller than the room it has scrolls.
+Future<void> showMenuFrom(BuildContext context, List<MenuEntry?> entries, {Offset? at}) async {
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  final Rect anchor;
+  if (at != null) {
+    anchor = overlay.globalToLocal(at) & Size.zero;
+  } else {
+    final box = context.findRenderObject()! as RenderBox;
+    anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  }
   final chosen = await showGeneralDialog<MenuEntry>(
     context: context,
     barrierDismissible: true,
@@ -179,16 +185,18 @@ Future<void> showMenuFrom(BuildContext context, List<MenuEntry?> entries) async 
     barrierColor: const Color(0x00000000),
     transitionDuration: Motion.overlay,
     transitionBuilder: (context, animation, _, child) =>
-        _grow(context, animation, child, Alignment.topCenter),
-    pageBuilder: (context, _, _) => _Menu(anchor: anchor, entries: entries),
+        _grow(context, animation, child, at != null ? Alignment.topLeft : Alignment.topCenter),
+    pageBuilder: (context, _, _) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
   );
   chosen?.action();
 }
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.anchor, required this.entries});
+  const _Menu({required this.anchor, required this.fromPoint, required this.entries});
 
   final Rect anchor;
+  // Opened at a point, so it hangs right of it rather than under a button's right edge.
+  final bool fromPoint;
   final List<MenuEntry?> entries;
 
   static const _width = 220.0;
@@ -197,8 +205,19 @@ class _Menu extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final size = MediaQuery.sizeOf(context);
-    final left = (anchor.right - _width).clamp(Space.sm, size.width - _width - Space.sm);
+    final padding = MediaQuery.paddingOf(context);
+    final left = (fromPoint ? anchor.left : anchor.right - _width).clamp(
+      Space.sm,
+      size.width - _width - Space.sm,
+    );
     final below = anchor.bottom + 4 < size.height * 0.6;
+    // The height its entries have: the gap to the window's edge, less the card's padding
+    // and border.
+    final room =
+        (below ? size.height - anchor.bottom - padding.bottom : anchor.top - padding.top) -
+        4 -
+        Space.sm -
+        10;
     return Stack(
       children: [
         Positioned(
@@ -226,16 +245,21 @@ class _Menu extends StatelessWidget {
                 // to the debug style (yellow underlines).
                 child: Material(
                   type: MaterialType.transparency,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (at, entry) in entries.indexed)
-                        if (entry == null)
-                          Divider(height: 9, thickness: 1, color: palette.border)
-                        else
-                          _MenuRow(entry: entry, autofocus: at == 0),
-                    ],
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: room),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (at, entry) in entries.indexed)
+                            if (entry == null)
+                              Divider(height: 9, thickness: 1, color: palette.border)
+                            else
+                              _MenuRow(entry: entry, autofocus: at == 0),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

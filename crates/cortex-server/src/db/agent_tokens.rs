@@ -52,15 +52,20 @@ pub fn credential(conn: &Connection, id: &str) -> DbResult<Option<AgentCredentia
     .optional()
 }
 
-pub fn of_user(conn: &Connection, user_id: i64) -> DbResult<Vec<AgentTokenRow>> {
+// `user_id`'s tokens, the revoked ones too if `with_revoked`.
+pub fn of_user(
+    conn: &Connection,
+    user_id: i64,
+    with_revoked: bool,
+) -> DbResult<Vec<AgentTokenRow>> {
     let mut statement = conn.prepare(
         "SELECT id, name, created_at, last_used_at, revoked
         FROM agent_tokens
-        WHERE user_id = ?1
+        WHERE user_id = ?1 AND (?2 OR revoked = 0)
         ORDER BY created_at, id",
     )?;
     statement
-        .query_map([user_id], |row| {
+        .query_map(params![user_id, with_revoked], |row| {
             Ok(AgentTokenRow {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -72,11 +77,12 @@ pub fn of_user(conn: &Connection, user_id: i64) -> DbResult<Vec<AgentTokenRow>> 
         .collect()
 }
 
-// Whether a live token by that id is now revoked.
-pub fn revoke(conn: &Connection, id: &str) -> DbResult<bool> {
+// Whether a live token by that id, of `user_id` if given, is now revoked.
+pub fn revoke(conn: &Connection, id: &str, user_id: Option<i64>) -> DbResult<bool> {
     let changed = conn.execute(
-        "UPDATE agent_tokens SET revoked = 1 WHERE id = ?1 AND revoked = 0",
-        [id],
+        "UPDATE agent_tokens SET revoked = 1
+        WHERE id = ?1 AND revoked = 0 AND (?2 IS NULL OR user_id = ?2)",
+        params![id, user_id],
     )?;
     Ok(changed == 1)
 }

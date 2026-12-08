@@ -1,4 +1,4 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::db::DbResult;
 
@@ -45,14 +45,72 @@ const MIGRATIONS: &[&str] = &[
         vault_id TEXT PRIMARY KEY,
         url TEXT NOT NULL
     ) WITHOUT ROWID;",
+    // Phase 7a: guests (no vault), display names, email sign-in and invite codes, Peers.
+    // - `users` is rebuilt to make `vault_id` nullable, keeping ids so references hold.
+    // - Emails are unique case-insensitively; new ones are stored lower-cased.
+    "CREATE TABLE users_v2 (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        vault_id TEXT UNIQUE,
+        admin INTEGER NOT NULL CHECK (admin IN (0, 1)),
+        guest INTEGER NOT NULL DEFAULT 0 CHECK (guest IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        CHECK ((guest = 1) = (vault_id IS NULL)),
+        CHECK (NOT (guest = 1 AND admin = 1))
+    );
+    INSERT INTO users_v2 (id, name, display_name, email, vault_id, admin, guest, created_at)
+    SELECT id, name, name, email, vault_id, admin, 0, created_at
+    FROM users;
+    DROP TABLE users;
+    ALTER TABLE users_v2 RENAME TO users;
+    CREATE UNIQUE INDEX users_by_email ON users (lower(email));
+    CREATE TABLE login_codes (
+        code_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('invite', 'signin')),
+        expires_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX login_codes_by_user ON login_codes (user_id, kind);
+    CREATE TABLE peers (
+        id TEXT PRIMARY KEY,
+        owner INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        github_login TEXT,
+        created_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE UNIQUE INDEX peers_by_owner_email ON peers (owner, lower(email));",
 ];
 
+// Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its
+// deletion to the rows that reference it; they are checked before committing.
 pub fn migrate(conn: &mut Connection) -> DbResult<()> {
-    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let tx = conn.transaction()?;
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
+    let migrated = migrate_unchecked(conn);
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    migrated
+}
+
+fn migrate_unchecked(conn: &mut Connection) -> DbResult<()> {
+    // Immediate, so the CLI and the server never both migrate from the same version.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     for (version, sql) in (1_i64..).zip(MIGRATIONS).skip(current as usize) {
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", version)?;
+    }
+    let broken: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)",
+        [],
+        |row| row.get(0),
+    )?;
+    if broken {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+            Some("a migration left rows referencing missing ones".to_owned()),
+        ));
     }
     tx.commit()
 }
@@ -70,5 +128,107 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn a_v1_database_keeps_its_users_devices_and_tokens() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, name, email, vault_id, admin, created_at)
+            VALUES (7, 'alice', 'Alice@Example.com', '00000000000000aa', 1, 100);
+            INSERT INTO devices (device_id, user_id, name, selector, token_hash, created_at)
+            VALUES ('alice-laptop', 7, 'Laptop', 'sel', 'hash', 101);
+            INSERT INTO agent_tokens (id, user_id, name, token_hash, created_at)
+            VALUES ('tok', 7, 'claude', 'hash', 102);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let user: (String, String, String, Option<String>, bool, bool, i64) = conn
+            .query_row(
+                "SELECT name, display_name, email, vault_id, admin, guest, created_at
+                FROM users WHERE id = 7",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            user,
+            (
+                "alice".to_owned(),
+                "alice".to_owned(),
+                "Alice@Example.com".to_owned(),
+                Some("00000000000000aa".to_owned()),
+                true,
+                false,
+                100,
+            ),
+        );
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count("devices"), 1);
+        assert_eq!(count("agent_tokens"), 1);
+
+        // References still point at the rebuilt table and cascade from it.
+        let enforced: bool = conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert!(enforced);
+        conn.execute("DELETE FROM users WHERE id = 7", []).unwrap();
+        assert_eq!(count("devices"), 0);
+        assert_eq!(count("agent_tokens"), 0);
+    }
+
+    #[test]
+    fn emails_are_unique_whatever_their_case() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO users (name, display_name, email, vault_id, admin, created_at)
+            VALUES ('alice', 'Alice', 'Alice@Example.com', 'v1', 1, 0)",
+            [],
+        )
+        .unwrap();
+        let clash = conn.execute(
+            "INSERT INTO users (name, display_name, email, guest, admin, created_at)
+            VALUES ('alice-2', 'Alice', 'alice@example.com', 1, 0, 0)",
+            [],
+        );
+        assert!(clash.is_err());
+    }
+
+    #[test]
+    fn a_guest_has_no_vault_and_a_full_user_has_one() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        let insert = |name: &str, vault_id: Option<&str>, guest: bool| {
+            conn.execute(
+                "INSERT INTO users (name, display_name, email, vault_id, admin, guest, created_at)
+                VALUES (?1, ?1, ?1 || '@example.com', ?2, 0, ?3, 0)",
+                rusqlite::params![name, vault_id, guest],
+            )
+        };
+        assert!(insert("guest", None, true).is_ok());
+        assert!(insert("full", Some("v1"), false).is_ok());
+        assert!(insert("guest-with-vault", Some("v2"), true).is_err());
+        assert!(insert("full-without-vault", None, false).is_err());
     }
 }

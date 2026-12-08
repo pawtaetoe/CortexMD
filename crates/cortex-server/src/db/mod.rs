@@ -5,8 +5,10 @@
 pub mod agent_tokens;
 pub mod backup_remotes;
 pub mod devices;
+pub mod login_codes;
 mod migrations;
 pub mod pairing_codes;
+pub mod peers;
 pub mod users;
 
 use std::path::Path;

@@ -2,24 +2,57 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::db::{DbResult, now};
 
+// A user: `name` is the slug that names their devices and handoffs, `display_name` the
+// name people see. A guest has no vault: their `vault_id` is empty, so read it through
+// `vault()`. (It stays a `String` for the app's tests, which pair against this crate.)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserRow {
     pub id: i64,
     pub name: String,
+    pub display_name: String,
     pub email: String,
     pub vault_id: String,
     pub admin: bool,
+    pub guest: bool,
+    pub created_at: i64,
 }
 
-const COLUMNS: &str = "id, name, email, vault_id, admin";
+impl UserRow {
+    // Their personal vault; none for a guest.
+    pub fn vault(&self) -> Option<&str> {
+        (!self.guest).then_some(self.vault_id.as_str())
+    }
+}
+
+// A user as the admin's People list shows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonRow {
+    pub user: UserRow,
+    // Live devices.
+    pub devices: i64,
+    pub invite_pending: bool,
+}
+
+pub struct NewUser<'a> {
+    pub name: &'a str,
+    pub display_name: &'a str,
+    pub email: &'a str,
+    pub vault_id: Option<&'a str>,
+    pub admin: bool,
+}
+
+const COLUMNS: &str = "id, name, display_name, email, vault_id, admin, guest, created_at";
 
 fn user(row: &Row) -> DbResult<UserRow> {
     Ok(UserRow {
         id: row.get(0)?,
         name: row.get(1)?,
-        email: row.get(2)?,
-        vault_id: row.get(3)?,
-        admin: row.get(4)?,
+        display_name: row.get(2)?,
+        email: row.get(3)?,
+        vault_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        admin: row.get(5)?,
+        guest: row.get(6)?,
+        created_at: row.get(7)?,
     })
 }
 
@@ -30,6 +63,28 @@ pub fn any(conn: &Connection) -> DbResult<bool> {
 pub fn all(conn: &Connection) -> DbResult<Vec<UserRow>> {
     let mut statement = conn.prepare(&format!("SELECT {COLUMNS} FROM users ORDER BY id"))?;
     statement.query_map([], user)?.collect()
+}
+
+pub fn people(conn: &Connection) -> DbResult<Vec<PersonRow>> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {COLUMNS},
+            (SELECT count(*) FROM devices d WHERE d.user_id = users.id AND d.revoked = 0),
+            EXISTS (
+                SELECT 1 FROM login_codes c
+                WHERE c.user_id = users.id AND c.kind = 'invite' AND c.expires_at > ?1
+            )
+        FROM users
+        ORDER BY id"
+    ))?;
+    statement
+        .query_map([now()], |row| {
+            Ok(PersonRow {
+                user: user(row)?,
+                devices: row.get(8)?,
+                invite_pending: row.get(9)?,
+            })
+        })?
+        .collect()
 }
 
 pub fn by_name(conn: &Connection, name: &str) -> DbResult<Option<UserRow>> {
@@ -59,17 +114,53 @@ pub fn by_vault(conn: &Connection, vault_id: &str) -> DbResult<Option<UserRow>> 
     .optional()
 }
 
-pub fn insert(
-    conn: &Connection,
-    name: &str,
-    email: &str,
-    vault_id: &str,
-    admin: bool,
-) -> DbResult<i64> {
+// `email` must already be lower-cased, as the unique index compares `lower(email)`.
+pub fn by_email(conn: &Connection, email: &str) -> DbResult<Option<UserRow>> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM users WHERE lower(email) = ?1"),
+        [email],
+        user,
+    )
+    .optional()
+}
+
+pub fn name_taken(conn: &Connection, name: &str) -> DbResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
+}
+
+// A guest is a user without a vault.
+pub fn insert(conn: &Connection, new: &NewUser) -> DbResult<i64> {
     conn.execute(
-        "INSERT INTO users (name, email, vault_id, admin, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![name, email, vault_id, admin, now()],
+        "INSERT INTO users (name, display_name, email, vault_id, admin, guest, created_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            new.name,
+            new.display_name,
+            new.email,
+            new.vault_id,
+            new.admin,
+            new.vault_id.is_none(),
+            now(),
+        ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+// Gives a guest the vault `vault_id`; whether they were a guest.
+pub fn promote(conn: &Connection, id: i64, vault_id: &str) -> DbResult<bool> {
+    let changed = conn.execute(
+        "UPDATE users SET guest = 0, vault_id = ?2 WHERE id = ?1 AND guest = 1",
+        params![id, vault_id],
+    )?;
+    Ok(changed == 1)
+}
+
+// Deletes the user and, by cascade, their devices, agent tokens, codes and peers.
+pub fn delete(conn: &Connection, id: i64) -> DbResult<()> {
+    conn.execute("DELETE FROM users WHERE id = ?1", [id])?;
+    Ok(())
 }

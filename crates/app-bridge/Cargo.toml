@@ -34,11 +34,16 @@ merman = { version = "0.12.2", default-features = false, features = [
   "native-compact",
 ] }
 usvg = { version = "0.51.0", default-features = false, features = ["fontdb"] }
+# A PDF's first page drawn in pure Rust (MIT/Apache-2.0), so previews need no PDFium.
+hayro = "0.10.0"
+# Pasted images and preview pages handed to Flutter as PNG.
+png = "0.18"
 
 # The agent endpoint, the watcher and the OS credential store on desktop; files on mobile
-# (docs/03 §5).
+# (docs/03 §5). The desktop clipboard's images through arboard, as Flutter reads text only.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 app-core = { path = "../app-core", features = ["desktop", "keyring"] }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 app-core = { path = "../app-core" }

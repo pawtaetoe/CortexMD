@@ -6,7 +6,7 @@ use flutter_rust_bridge::frb;
 
 use crate::api::app::BridgeError;
 use crate::api::views::{PropertyEdit, edits_of};
-use crate::core_calls::typed;
+use crate::core_calls::{NoteBody, base_of, typed};
 
 // The note as loaded or last saved; a save starts from it (rev compare-and-swap in app-core).
 // `properties` is its frontmatter as a JSON object, None when the YAML can't be read.
@@ -58,6 +58,22 @@ pub struct PageDoc {
     pub title: Option<String>,
     pub note: NoteBase,
     pub doc_json: String,
+}
+
+// The page at `path` as app-core read it, its body as md-codec's document.
+pub(crate) fn page_doc(path: String, note: NoteBody) -> PageDoc {
+    let title = note
+        .properties
+        .as_ref()
+        .and_then(|properties| properties.get("title"))
+        .and_then(|title| title.as_str())
+        .map(str::to_owned);
+    PageDoc {
+        path,
+        title,
+        doc_json: md_codec::parse_to_json(&note.body),
+        note: base_of(note),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

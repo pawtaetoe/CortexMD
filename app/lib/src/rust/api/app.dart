@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'files.dart';
 import 'github.dart';
 import 'github_admin.dart';
 import 'import.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'page.dart';
 import 'people.dart';
+import 'review.dart';
 import 'settings.dart';
 import 'sharing.dart';
 import 'spaces.dart';
@@ -22,6 +24,8 @@ import 'views.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>>
 abstract class CortexApp implements RustOpaqueInterface {
+  Future<PageDoc> acceptChange({required String path, required String rev, required String id});
+
   Future<Account> account();
 
   Future<Peer> addPeer({required String name, required String email, String? githubLogin});
@@ -64,6 +68,12 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<String> createPage({required String side});
 
   Future<SpaceInfo> createSpace({required String name});
+
+  Future<ThreadAnswer> deleteThreadComment({
+    required String path,
+    required String id,
+    required int index,
+  });
 
   Future<DeviceCode> deviceCode();
 
@@ -273,6 +283,14 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<PageVersion>> history({required String path});
 
+  Future<ImportedEmbed> importFile({
+    required String path,
+    required String rev,
+    int? at,
+    String? name,
+    required List<int> bytes,
+  });
+
   Future<NotionImportDone> importNotion({required String zip});
 
   Future<PersonInvite> invitePerson({required String name, required String email});
@@ -297,6 +315,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<PageLinkList> pageLinks({required String path});
 
+  PageRights pageRights({required String path});
+
   Future<List<SideTree>> pageTrees();
 
   Future<ServerState> pairServer({required String code, required String deviceName});
@@ -318,6 +338,15 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<void> removePerson({required String user});
 
   Future<void> removeSpaceMember({required String slug, required String user});
+
+  Future<PageDoc> replyThread({
+    required String path,
+    required String rev,
+    required String id,
+    required String text,
+  });
+
+  Future<PageDoc> resolveThread({required String path, required String rev, required String id});
 
   Future<String> restoreBinned({required String side, required PlatformInt64 id});
 
@@ -379,6 +408,12 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   static Future<CortexApp> start({required StartPaths paths}) =>
       RustLib.instance.api.crateApiAppCortexAppStart(paths: paths);
+
+  Future<ThreadAnswer> startThread({
+    required String path,
+    required String anchor,
+    required String text,
+  });
 
   JoinLink? takeJoinLink();
 

@@ -8,7 +8,7 @@ use app_core::sides::Side;
 use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
-use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus};
+use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus, page_doc};
 use crate::api::tree::SideTree;
 use crate::core_calls::{
     AttachmentInfo, Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved,
@@ -176,18 +176,7 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
             let note: NoteBody = typed(app.read_note(path.clone()).await?)?;
-            let title = note
-                .properties
-                .as_ref()
-                .and_then(|properties| properties.get("title"))
-                .and_then(|title| title.as_str())
-                .map(str::to_owned);
-            Ok(PageDoc {
-                path,
-                title,
-                doc_json: md_codec::parse_to_json(&note.body),
-                note: base_of(note),
-            })
+            Ok(page_doc(path, note))
         })
         .await
     }

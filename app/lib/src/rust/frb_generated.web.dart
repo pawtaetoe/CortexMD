@@ -8,12 +8,14 @@
 
 import 'api/app.dart';
 import 'api/diagram.dart';
+import 'api/files.dart';
 import 'api/github.dart';
 import 'api/github_admin.dart';
 import 'api/import.dart';
 import 'api/math.dart';
 import 'api/page.dart';
 import 'api/people.dart';
+import 'api/review.dart';
 import 'api/settings.dart';
 import 'api/sharing.dart';
 import 'api/spaces.dart';
@@ -131,6 +133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoteBase dco_decode_box_autoadd_note_base(dynamic raw);
 
   @protected
+  ProposedChange dco_decode_box_autoadd_proposed_change(dynamic raw);
+
+  @protected
   RepoSettingsChange dco_decode_box_autoadd_repo_settings_change(dynamic raw);
 
   @protected
@@ -182,6 +187,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DispatchInput dco_decode_dispatch_input(dynamic raw);
 
   @protected
+  EditAccess dco_decode_edit_access(dynamic raw);
+
+  @protected
   EditedProperties dco_decode_edited_properties(dynamic raw);
 
   @protected
@@ -213,6 +221,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImportedEmbed dco_decode_imported_embed(dynamic raw);
 
   @protected
   InheritedAccess dco_decode_inherited_access(dynamic raw);
@@ -335,6 +346,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
 
   @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -371,6 +385,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RepoWorkflow> dco_decode_list_repo_workflow(dynamic raw);
 
   @protected
+  List<ReviewThread> dco_decode_list_review_thread(dynamic raw);
+
+  @protected
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
 
   @protected
@@ -396,6 +413,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SubIssue> dco_decode_list_sub_issue(dynamic raw);
+
+  @protected
+  List<ThreadComment> dco_decode_list_thread_comment(dynamic raw);
 
   @protected
   List<TreeRow> dco_decode_list_tree_row(dynamic raw);
@@ -449,6 +469,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoteBase? dco_decode_opt_box_autoadd_note_base(dynamic raw);
 
   @protected
+  ProposedChange? dco_decode_opt_box_autoadd_proposed_change(dynamic raw);
+
+  @protected
   SentInvite? dco_decode_opt_box_autoadd_sent_invite(dynamic raw);
 
   @protected
@@ -459,6 +482,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   PageAccess dco_decode_page_access(dynamic raw);
@@ -473,7 +499,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageMoves dco_decode_page_moves(dynamic raw);
 
   @protected
+  PageRights dco_decode_page_rights(dynamic raw);
+
+  @protected
   PageVersion dco_decode_page_version(dynamic raw);
+
+  @protected
+  PdfPage dco_decode_pdf_page(dynamic raw);
 
   @protected
   Peer dco_decode_peer(dynamic raw);
@@ -489,6 +521,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PropertyEdit dco_decode_property_edit(dynamic raw);
+
+  @protected
+  ProposedChange dco_decode_proposed_change(dynamic raw);
 
   @protected
   PublicLink dco_decode_public_link(dynamic raw);
@@ -531,6 +566,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepoWorkflow dco_decode_repo_workflow(dynamic raw);
+
+  @protected
+  ReviewThread dco_decode_review_thread(dynamic raw);
 
   @protected
   RulesetView dco_decode_ruleset_view(dynamic raw);
@@ -585,6 +623,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SubIssue dco_decode_sub_issue(dynamic raw);
+
+  @protected
+  ThreadAnswer dco_decode_thread_answer(dynamic raw);
+
+  @protected
+  ThreadComment dco_decode_thread_comment(dynamic raw);
 
   @protected
   TreeRow dco_decode_tree_row(dynamic raw);
@@ -703,6 +747,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoteBase sse_decode_box_autoadd_note_base(SseDeserializer deserializer);
 
   @protected
+  ProposedChange sse_decode_box_autoadd_proposed_change(SseDeserializer deserializer);
+
+  @protected
   RepoSettingsChange sse_decode_box_autoadd_repo_settings_change(SseDeserializer deserializer);
 
   @protected
@@ -754,6 +801,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DispatchInput sse_decode_dispatch_input(SseDeserializer deserializer);
 
   @protected
+  EditAccess sse_decode_edit_access(SseDeserializer deserializer);
+
+  @protected
   EditedProperties sse_decode_edited_properties(SseDeserializer deserializer);
 
   @protected
@@ -785,6 +835,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImportedEmbed sse_decode_imported_embed(SseDeserializer deserializer);
 
   @protected
   InheritedAccess sse_decode_inherited_access(SseDeserializer deserializer);
@@ -907,6 +960,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
 
   @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -943,6 +999,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RepoWorkflow> sse_decode_list_repo_workflow(SseDeserializer deserializer);
 
   @protected
+  List<ReviewThread> sse_decode_list_review_thread(SseDeserializer deserializer);
+
+  @protected
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
 
   @protected
@@ -968,6 +1027,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SubIssue> sse_decode_list_sub_issue(SseDeserializer deserializer);
+
+  @protected
+  List<ThreadComment> sse_decode_list_thread_comment(SseDeserializer deserializer);
 
   @protected
   List<TreeRow> sse_decode_list_tree_row(SseDeserializer deserializer);
@@ -1021,6 +1083,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoteBase? sse_decode_opt_box_autoadd_note_base(SseDeserializer deserializer);
 
   @protected
+  ProposedChange? sse_decode_opt_box_autoadd_proposed_change(SseDeserializer deserializer);
+
+  @protected
   SentInvite? sse_decode_opt_box_autoadd_sent_invite(SseDeserializer deserializer);
 
   @protected
@@ -1031,6 +1096,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   PageAccess sse_decode_page_access(SseDeserializer deserializer);
@@ -1045,7 +1113,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageMoves sse_decode_page_moves(SseDeserializer deserializer);
 
   @protected
+  PageRights sse_decode_page_rights(SseDeserializer deserializer);
+
+  @protected
   PageVersion sse_decode_page_version(SseDeserializer deserializer);
+
+  @protected
+  PdfPage sse_decode_pdf_page(SseDeserializer deserializer);
 
   @protected
   Peer sse_decode_peer(SseDeserializer deserializer);
@@ -1061,6 +1135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PropertyEdit sse_decode_property_edit(SseDeserializer deserializer);
+
+  @protected
+  ProposedChange sse_decode_proposed_change(SseDeserializer deserializer);
 
   @protected
   PublicLink sse_decode_public_link(SseDeserializer deserializer);
@@ -1103,6 +1180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepoWorkflow sse_decode_repo_workflow(SseDeserializer deserializer);
+
+  @protected
+  ReviewThread sse_decode_review_thread(SseDeserializer deserializer);
 
   @protected
   RulesetView sse_decode_ruleset_view(SseDeserializer deserializer);
@@ -1157,6 +1237,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SubIssue sse_decode_sub_issue(SseDeserializer deserializer);
+
+  @protected
+  ThreadAnswer sse_decode_thread_answer(SseDeserializer deserializer);
+
+  @protected
+  ThreadComment sse_decode_thread_comment(SseDeserializer deserializer);
 
   @protected
   TreeRow sse_decode_tree_row(SseDeserializer deserializer);
@@ -1277,6 +1363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_note_base(NoteBase self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_proposed_change(ProposedChange self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_repo_settings_change(
     RepoSettingsChange self,
     SseSerializer serializer,
@@ -1331,6 +1420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_dispatch_input(DispatchInput self, SseSerializer serializer);
 
   @protected
+  void sse_encode_edit_access(EditAccess self, SseSerializer serializer);
+
+  @protected
   void sse_encode_edited_properties(EditedProperties self, SseSerializer serializer);
 
   @protected
@@ -1362,6 +1454,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_imported_embed(ImportedEmbed self, SseSerializer serializer);
 
   @protected
   void sse_encode_inherited_access(InheritedAccess self, SseSerializer serializer);
@@ -1484,6 +1579,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_prim_f_32_strict(Float32List self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
 
   @protected
@@ -1520,6 +1618,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_repo_workflow(List<RepoWorkflow> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_review_thread(List<ReviewThread> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_search_hit(List<SearchHit> self, SseSerializer serializer);
 
   @protected
@@ -1545,6 +1646,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_sub_issue(List<SubIssue> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_thread_comment(List<ThreadComment> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_tree_row(List<TreeRow> self, SseSerializer serializer);
@@ -1598,6 +1702,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_note_base(NoteBase? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_proposed_change(ProposedChange? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_sent_invite(SentInvite? self, SseSerializer serializer);
 
   @protected
@@ -1608,6 +1715,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(Uint8List? self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_access(PageAccess self, SseSerializer serializer);
@@ -1622,7 +1732,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_page_moves(PageMoves self, SseSerializer serializer);
 
   @protected
+  void sse_encode_page_rights(PageRights self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_version(PageVersion self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_page(PdfPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_peer(Peer self, SseSerializer serializer);
@@ -1638,6 +1754,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_property_edit(PropertyEdit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_proposed_change(ProposedChange self, SseSerializer serializer);
 
   @protected
   void sse_encode_public_link(PublicLink self, SseSerializer serializer);
@@ -1680,6 +1799,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_repo_workflow(RepoWorkflow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_review_thread(ReviewThread self, SseSerializer serializer);
 
   @protected
   void sse_encode_ruleset_view(RulesetView self, SseSerializer serializer);
@@ -1734,6 +1856,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sub_issue(SubIssue self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_thread_answer(ThreadAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_thread_comment(ThreadComment self, SseSerializer serializer);
 
   @protected
   void sse_encode_tree_row(TreeRow self, SseSerializer serializer);

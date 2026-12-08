@@ -108,8 +108,9 @@ pub(crate) fn decode_entities(text: &str) -> String {
 
 // Only these schemes become links (docs/03 §3, Untrusted Markdown).
 fn is_safe_href(href: &str) -> bool {
+    // Relative hrefs name no scheme and stay links.
     let Ok(Some(scheme)) = SCHEME.find(href) else {
-        return false;
+        return true;
     };
     let scheme = scheme.as_str().to_ascii_lowercase();
     matches!(scheme.as_str(), "http:" | "https:" | "mailto:")

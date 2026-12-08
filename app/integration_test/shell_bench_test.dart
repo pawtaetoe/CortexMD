@@ -1,0 +1,132 @@
+// Times the shell's interactions on a generated 10,000-page vault against docs/05 §6's
+// budgets, 20 rounds each, through the real app-core in a throwaway home folder. Run in
+// profile mode (README); BENCH_BUDGET_FACTOR=3 allows 3× the budgets on noisy machines.
+import 'dart:io';
+
+import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+import 'support/bench_vault.dart';
+import 'support/frame_timer.dart';
+import 'support/real_app.dart';
+
+const _pages = 10000;
+const _rounds = 20;
+const _settle = Duration(milliseconds: 300);
+
+const _budgets = {
+  'Page switch': 100.0,
+  'Tab switch': 50.0,
+  'Palette open': 50.0,
+  'Palette selection change': 16.0,
+  'Sidebar expand/collapse': 50.0,
+};
+
+double _budgetFactor() {
+  final value = Platform.environment['BENCH_BUDGET_FACTOR'];
+  if (value == null) return 1;
+  final factor = double.tryParse(value);
+  if (factor == null || factor < 1) {
+    throw ArgumentError('BENCH_BUDGET_FACTOR must be a number of at least 1, not "$value"');
+  }
+  return factor;
+}
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+
+  testWidgets('shell interactions stay within budget on 10,000 pages', (tester) async {
+    final factor = _budgetFactor();
+    final home = throwawayHome();
+    final pages = vaultPages(_pages);
+    writeVault(Directory('${home.path}/CortexMD'), pages);
+    final workspace = await startRealApp(tester, home);
+    final timer = FrameTimer();
+    final tabs = workspace.tabs;
+    final sidebar = workspace.sidebar;
+    final palette = workspace.palette;
+    Future<void> rest() => tester.pump(_settle);
+
+    // Page switch: a different top-level page each round, read through app-core.
+    final top = sidebar.rowsOf(SideKind.local).value;
+    for (var round = 0; round < _rounds; round++) {
+      final row = top[round].row;
+      await timer.time(
+        'Page switch',
+        () => workspace.openPage(row.path!, row.title),
+        () => tabs.currentPath.value == row.path,
+      );
+      await rest();
+    }
+
+    // Tab switch: back and forth between two tabs holding pages.
+    tabs.open(PageTarget(top[0].row.path!, top[0].row.title));
+    await rest();
+    final ids = [for (final tab in tabs.tabs.value) tab.id];
+    for (var round = 0; round < _rounds; round++) {
+      final id = ids[round % 2];
+      await timer.time('Tab switch', () => tabs.select(id), () => tabs.activeId.value == id);
+      await rest();
+    }
+
+    // Palette open, closed again between rounds.
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time('Palette open', palette.show, () => palette.open.value);
+      await rest();
+      palette.hide();
+      await rest();
+    }
+
+    // Selection change among the results of a search.
+    palette.show();
+    await palette.search('sync');
+    await rest();
+    for (var round = 0; round < _rounds; round++) {
+      final expected = (palette.selected.value + 1) % palette.results.value.hits.length;
+      await timer.time(
+        'Palette selection change',
+        () => palette.move(1),
+        () => palette.selected.value == expected,
+      );
+      await rest();
+    }
+    palette.hide();
+    await rest();
+
+    // Expand, then collapse, a top-level page with sub-pages.
+    final parent = top.firstWhere((shown) => shown.row.descendants > 0).row;
+    for (var round = 0; round < _rounds; round++) {
+      final before = sidebar.rowsOf(SideKind.local).value.length;
+      await timer.time(
+        'Sidebar expand/collapse',
+        () => sidebar.toggle(parent.key),
+        () => sidebar.rowsOf(SideKind.local).value.length != before,
+      );
+      await rest();
+    }
+
+    final samples = await timer.collect();
+    final over = <String>[];
+    final table = StringBuffer()
+      ..writeln('Shell interactions on $_pages pages, $_rounds rounds, ms (budget ×$factor):')
+      ..writeln('| Interaction | p50 | p95 | Budget (p95) | |')
+      ..writeln('| :--- | ---: | ---: | ---: | :--- |');
+    for (final MapEntry(key: label, value: budget) in _budgets.entries) {
+      final times = samples[label]!;
+      final p50 = percentile(times, 0.5);
+      final p95 = percentile(times, 0.95);
+      final ok = p95 <= budget * factor;
+      if (!ok) over.add(label);
+      table.writeln(
+        '| $label | ${p50.toStringAsFixed(1)} | ${p95.toStringAsFixed(1)} '
+        '| < ${budget.toStringAsFixed(0)} | ${ok ? 'within' : 'OVER'} |',
+      );
+    }
+    // ignore: avoid_print
+    print(table);
+    expect(over, isEmpty, reason: 'p95 over budget: ${over.join(', ')}');
+  }, timeout: const Timeout(Duration(minutes: 10)));
+}

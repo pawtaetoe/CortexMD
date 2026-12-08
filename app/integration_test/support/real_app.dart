@@ -1,0 +1,49 @@
+// Starts the real app over app-core in a throwaway home folder, so the real vault
+// (~/CortexMD) and the app's own data are never touched.
+import 'dart:io';
+
+import 'package:cortexmd/main.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/frb_generated.dart';
+import 'package:cortexmd/src/state/sidebar_state.dart';
+import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/app.dart';
+import 'package:cortexmd/src/ui/shell.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+// A temp home holding an empty `CortexMD` vault folder, removed after the test.
+Directory throwawayHome() {
+  final home = Directory.systemTemp.createTempSync('cortexmd-app-');
+  Directory('${home.path}/CortexMD').createSync();
+  addTearDown(() => home.deleteSync(recursive: true));
+  return home;
+}
+
+// Pumps the app over `home`, wrapped in `boundary` for screenshots, and waits until the
+// sidebar lists the vault (the first open indexes it all).
+Future<Workspace> startRealApp(WidgetTester tester, Directory home, {Key? boundary}) async {
+  if (!RustLib.instance.initialized) await RustLib.init();
+  final paths = StartPaths(
+    dataDir: '${home.path}/data',
+    cacheDir: '${home.path}/cache',
+    home: home.path,
+    defaultVault: '${home.path}/CortexMD',
+  );
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: boundary,
+      child: CortexMdApp(start: () => startRust(paths)),
+    ),
+  );
+  final deadline = DateTime.now().add(const Duration(minutes: 3));
+  while (true) {
+    await tester.pump(const Duration(milliseconds: 100));
+    final shell = find.byType(Shell);
+    if (shell.evaluate().isNotEmpty) {
+      final workspace = tester.widget<Shell>(shell).workspace;
+      if (workspace.sidebar.status.value == TreesStatus.ready) return workspace;
+    }
+    if (DateTime.now().isAfter(deadline)) throw StateError('The vault did not open in time.');
+  }
+}

@@ -1,0 +1,56 @@
+// Pages' paths as app-core names them (`a/b.md`, `server:a.md`, `space:team:a.md`,
+// `shared:plan:a.md`): their side, parent and where a move may take them (docs/01 §1,
+// docs/03 §4, Moving Across). Paths compare case-insensitively, as the vault does.
+import '../rust/api/app.dart';
+
+const _sidePrefixes = ['space:', 'shared:'];
+
+// The side `path` (or a row key) is on, as app-core's commands name it.
+String sideOf(String path) {
+  if (path.startsWith('server:')) return 'server';
+  for (final prefix in _sidePrefixes) {
+    if (!path.startsWith(prefix)) continue;
+    final end = path.indexOf(':', prefix.length);
+    if (end > prefix.length) return path.substring(0, end);
+  }
+  return 'local';
+}
+
+bool _standsApart(String side) => side.startsWith('space:') || side.startsWith('shared:');
+
+String _slug(String path) => path.replaceFirst(RegExp(r'\.md$'), '').toLowerCase();
+
+// Whether `path` is `page` or one of its sub-pages, at any depth.
+bool isWithin(String path, String page) {
+  final inner = _slug(path);
+  final outer = _slug(page);
+  return inner == outer || inner.startsWith('$outer/');
+}
+
+// The page holding `path` (`a/b.md` gives `a.md`), or null at its side's top level.
+String? parentOf(String path) {
+  final name = path.replaceFirst(RegExp(r'\.md$'), '');
+  final slash = name.lastIndexOf('/');
+  return slash < 0 ? null : '${name.substring(0, slash)}.md';
+}
+
+// Whether `page` may move inside `parent` (null: the top level of `side`, the page's own when
+// null): never into itself or its sub-pages, not where it already is, and never into or out
+// of a space or a shared page (docs/03 §4, Moves).
+bool canMoveTo(String page, String? parent, [String? side]) {
+  final from = sideOf(page);
+  final to = parent == null ? side ?? from : sideOf(parent);
+  if (from != to && (_standsApart(from) || _standsApart(to))) return false;
+  if (parent != null && isWithin(parent, page)) return false;
+  if (parent == null && to != from) return true;
+  final current = parentOf(page);
+  return (current == null ? null : _slug(current)) != (parent == null ? null : _slug(parent));
+}
+
+// Where `path` is after `moves`: `path` itself if it did not move.
+String movedPath(String path, List<MovedPage> moves) {
+  for (final move in moves) {
+    if (move.from == path) return move.to;
+  }
+  return path;
+}

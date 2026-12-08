@@ -6,6 +6,7 @@ import { searchDetail, useNoteSearch } from '../panels/search.js'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
 import { openOnClick } from '../tabs/openIntent.js'
 import { sideLabel, sideOf, spaceSide } from '../vault/sides.js'
+import { useSyncStatus } from '../vault/syncStatus.js'
 import { ROLE_LABELS, spaceReadOnly, spaceReadOnlyHint } from '../spaces/spaceRoles.js'
 import { editingText } from '../spaces/useSpaces.js'
 import { badge } from '../ui/badge.js'
@@ -27,8 +28,8 @@ const NO_PRESENCE = new Map()
 // - `onBin(button, side?)`: opens the Bin, or `side`'s while both sides show.
 // - `serverActive`: the Server side is open, so Server and Local show as two sections,
 //   Server first, each with its pages, New page and Bin (docs/03 §4), and search results
-//   say which side each is on. `syncStatus` (vault.js `serverStatus`) marks the Server
-//   heading with what sync is doing.
+//   say which side each is on. The Server heading shows what sync is doing, followed here
+//   so its updates render the sidebar alone.
 // - `vault`: `{ name, root }` of the open vault, null until known; `onVault(button)` opens
 //   its panel, which shows while `vaultOpen`.
 // - `pinned`: listed notes pinned to the top, in pin order.
@@ -69,7 +70,6 @@ export const Sidebar = memo(function Sidebar({
   pinnedMenuPath,
   onBin,
   serverActive = false,
-  syncStatus = null,
   spaces = NO_SPACES,
   presence = NO_PRESENCE,
   onSpaceMenu,
@@ -78,6 +78,7 @@ export const Sidebar = memo(function Sidebar({
 }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
+  const syncStatus = useSyncStatus(serverActive)
   // One tree, or one per side while the Server side shows: Server, each space, Local.
   const built = useMemo(() => {
     if (!serverActive) return new Map([[undefined, buildNoteTree(notes.items)]])
@@ -120,7 +121,8 @@ export const Sidebar = memo(function Sidebar({
       setDrag={setDrag}
       onBin={onBin}
       syncStatus={side === 'server' ? syncStatus : undefined}
-      presence={presence}
+      // Only spaces' pages have others editing them.
+      presence={space ? presence : NO_PRESENCE}
       onSpaceMenu={onSpaceMenu}
       spaceMenuOpen={Boolean(space) && space.slug === spaceMenuSlug}
     />
@@ -444,7 +446,7 @@ function BinIcon() {
 // - `space`: for a space's section, the space: its name, role badge and ⋯ menu
 //   (`onSpaceMenu`, open while `spaceMenuOpen`) head it.
 // - `presence`: as for Sidebar.
-function PageTree({
+const PageTree = memo(function PageTree({
   tree,
   notes,
   readOnly,
@@ -711,7 +713,7 @@ function PageTree({
       </div>
     </section>
   )
-}
+})
 
 // The shared spaces under Server (docs/03 §4): a heading, each space's section, and New
 // space at its foot (left out for guests, who can't make one). A guest with no spaces sees

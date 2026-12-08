@@ -4,9 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sidebar } from '../Sidebar.jsx'
 
-const { searchNotes } = vi.hoisted(() => ({ searchNotes: vi.fn(async () => []) }))
+const { searchNotes, serverStatus } = vi.hoisted(() => ({
+  searchNotes: vi.fn(async () => []),
+  serverStatus: vi.fn(async () => null),
+}))
 vi.mock('../../vault/vault.js', () => ({
   searchNotes,
+  serverStatus,
+  onSyncStatus: async () => () => {},
   errorMessage: (error) => error.message,
 }))
 
@@ -379,8 +384,10 @@ describe('Sidebar with a Server side', () => {
     expect(reachable()).toEqual(['Plan', 'Cortex', 'Reading'])
   })
 
-  it('marks the Server heading alone with what sync is doing, apart from its button', () => {
-    both({ syncStatus: { reach: 'online', state: 'syncing', lastSynced: null } })
+  it('marks the Server heading alone with what sync is doing, apart from its button', async () => {
+    serverStatus.mockResolvedValueOnce({ reach: 'online', state: 'syncing', lastSynced: null })
+    both()
+    await act(async () => {})
     const mark = section('server').querySelector('h2 [role="img"]')
     expect(mark.getAttribute('aria-label')).toBe('Syncing…')
     // The heading's button keeps its plain name.

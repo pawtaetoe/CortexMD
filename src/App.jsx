@@ -112,7 +112,6 @@ import {
 } from './vault/sides.js'
 import { onSpaceRemoved, setEditing, setSpaceAgents } from './vault/spaces.js'
 import { switchVault } from './vault/vaultSwitch.js'
-import { useSyncStatus } from './vault/syncStatus.js'
 import { ChangesView } from './spaces/ChangesView.jsx'
 import { SpaceDialogs } from './spaces/SpaceDialogs.jsx'
 import { SpaceMenu } from './spaces/SpaceMenu.jsx'
@@ -183,7 +182,6 @@ export function App({ vault, initial, onSwitched }) {
   // The Server side is open beside Local (docs/02 §4), so both show and lists say which
   // side each page is on.
   const [serverActive, setServerActive] = useState(false)
-  const syncStatus = useSyncStatus(serverActive)
   // The shared spaces beside it (docs/06), who else is editing their pages, and who this
   // device is signed in as.
   const { spaces, reload: reloadSpaces } = useSpaces(serverActive)
@@ -1463,7 +1461,6 @@ export function App({ vault, initial, onSwitched }) {
       pinnedMenuPath={menuFrom === 'pinned' ? pageMenu.path : null}
       onBin={toggleBin}
       serverActive={serverActive}
-      syncStatus={syncStatus}
       spaces={spaces}
       presence={presence}
       onSpaceMenu={openSpaceMenu}

@@ -12,5 +12,6 @@ pub mod settings;
 pub mod share;
 pub mod sharing;
 pub mod spaces;
+pub mod spell;
 pub mod tree;
 pub mod views;

@@ -17,6 +17,7 @@ import 'api/settings.dart';
 import 'api/share.dart';
 import 'api/sharing.dart';
 import 'api/spaces.dart';
+import 'api/spell.dart';
 import 'api/tree.dart';
 import 'api/views.dart';
 
@@ -79,7 +80,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 236981837;
+  int get rustContentHash => 1484663886;
 
   static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
     stem: 'app_bridge',
@@ -788,6 +789,30 @@ abstract class RustLibApi extends BaseApi {
 
   Future<String?> crateApiAppCortexAppVaultRoot({required CortexApp that});
 
+  Future<void> crateApiSpellSpellCheckerAddWord({required SpellChecker that, required String word});
+
+  Future<List<LineMisspellings>> crateApiSpellSpellCheckerCheckLines({
+    required SpellChecker that,
+    required List<SpellLine> lines,
+  });
+
+  void crateApiSpellSpellCheckerIgnoreWord({required SpellChecker that, required String word});
+
+  String? crateApiSpellSpellCheckerLanguage({required SpellChecker that});
+
+  Future<SpellChecker> crateApiSpellSpellCheckerOpen({
+    required String dataDir,
+    String? home,
+    required String language,
+  });
+
+  Future<SpellChecker> crateApiSpellSpellCheckerPlatform({required String dataDir});
+
+  Future<List<String>> crateApiSpellSpellCheckerSuggest({
+    required SpellChecker that,
+    required String word,
+  });
+
   Future<Uint8List?> crateApiFilesClipboardImage();
 
   String crateApiPageDocOf({required String markdown});
@@ -810,11 +835,23 @@ abstract class RustLibApi extends BaseApi {
     required List<PropertyEdit> edits,
   });
 
+  Future<SpellLanguages> crateApiSpellSpellLanguages({
+    required String dataDir,
+    String? home,
+    required String locale,
+  });
+
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_CortexApp;
 
   RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_CortexApp;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_CortexAppPtr;
+
+  RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_SpellChecker;
+
+  RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_SpellChecker;
+
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_SpellCheckerPtr;
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -5172,12 +5209,202 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_vault_root", argNames: ["that"]);
 
   @override
+  Future<void> crateApiSpellSpellCheckerAddWord({
+    required SpellChecker that,
+    required String word,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+            that,
+            serializer,
+          );
+          sse_encode_String(word, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 138, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiSpellSpellCheckerAddWordConstMeta,
+        argValues: [that, word],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerAddWordConstMeta =>
+      const TaskConstMeta(debugName: "SpellChecker_add_word", argNames: ["that", "word"]);
+
+  @override
+  Future<List<LineMisspellings>> crateApiSpellSpellCheckerCheckLines({
+    required SpellChecker that,
+    required List<SpellLine> lines,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+            that,
+            serializer,
+          );
+          sse_encode_list_spell_line(lines, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 139, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_line_misspellings,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSpellSpellCheckerCheckLinesConstMeta,
+        argValues: [that, lines],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerCheckLinesConstMeta =>
+      const TaskConstMeta(debugName: "SpellChecker_check_lines", argNames: ["that", "lines"]);
+
+  @override
+  void crateApiSpellSpellCheckerIgnoreWord({required SpellChecker that, required String word}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+            that,
+            serializer,
+          );
+          sse_encode_String(word, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 140)!;
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: null),
+        constMeta: kCrateApiSpellSpellCheckerIgnoreWordConstMeta,
+        argValues: [that, word],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerIgnoreWordConstMeta =>
+      const TaskConstMeta(debugName: "SpellChecker_ignore_word", argNames: ["that", "word"]);
+
+  @override
+  String? crateApiSpellSpellCheckerLanguage({required SpellChecker that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 141)!;
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_opt_String, decodeErrorData: null),
+        constMeta: kCrateApiSpellSpellCheckerLanguageConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerLanguageConstMeta =>
+      const TaskConstMeta(debugName: "SpellChecker_language", argNames: ["that"]);
+
+  @override
+  Future<SpellChecker> crateApiSpellSpellCheckerOpen({
+    required String dataDir,
+    String? home,
+    required String language,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_opt_String(home, serializer);
+          sse_encode_String(language, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 142, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiSpellSpellCheckerOpenConstMeta,
+        argValues: [dataDir, home, language],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerOpenConstMeta => const TaskConstMeta(
+    debugName: "SpellChecker_open",
+    argNames: ["dataDir", "home", "language"],
+  );
+
+  @override
+  Future<SpellChecker> crateApiSpellSpellCheckerPlatform({required String dataDir}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 143, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiSpellSpellCheckerPlatformConstMeta,
+        argValues: [dataDir],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerPlatformConstMeta =>
+      const TaskConstMeta(debugName: "SpellChecker_platform", argNames: ["dataDir"]);
+
+  @override
+  Future<List<String>> crateApiSpellSpellCheckerSuggest({
+    required SpellChecker that,
+    required String word,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+            that,
+            serializer,
+          );
+          sse_encode_String(word, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 144, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_list_String, decodeErrorData: null),
+        constMeta: kCrateApiSpellSpellCheckerSuggestConstMeta,
+        argValues: [that, word],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellCheckerSuggestConstMeta =>
+      const TaskConstMeta(debugName: "SpellChecker_suggest", argNames: ["that", "word"]);
+
+  @override
   Future<Uint8List?> crateApiFilesClipboardImage() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 138, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 145, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_list_prim_u_8_strict,
@@ -5200,7 +5427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(markdown, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 139)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 146)!;
         },
         codec: SseCodec(decodeSuccessData: sse_decode_String, decodeErrorData: null),
         constMeta: kCrateApiPageDocOfConstMeta,
@@ -5220,7 +5447,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(docJson, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 140)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 147)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -5244,7 +5471,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(tex, serializer);
           sse_encode_bool(display, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 141)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 148)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_math_layout,
@@ -5267,7 +5494,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(docJson, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 142, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 149, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -5291,7 +5518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(file, serializer);
           sse_encode_u_32(width, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 143, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 150, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_pdf_page,
@@ -5315,7 +5542,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(source, serializer);
           sse_encode_bool(dark, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 144, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 151, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -5338,7 +5565,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(review, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 145)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 152)!;
         },
         codec: SseCodec(decodeSuccessData: sse_decode_list_review_thread, decodeErrorData: null),
         constMeta: kCrateApiReviewReviewThreadsConstMeta,
@@ -5364,7 +5591,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(path, serializer);
           sse_encode_String(frontmatter, serializer);
           sse_encode_list_property_edit(edits, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 146)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 153)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_edited_properties,
@@ -5380,11 +5607,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPageSetPropertiesConstMeta =>
       const TaskConstMeta(debugName: "set_properties", argNames: ["path", "frontmatter", "edits"]);
 
+  @override
+  Future<SpellLanguages> crateApiSpellSpellLanguages({
+    required String dataDir,
+    String? home,
+    required String locale,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_opt_String(home, serializer);
+          sse_encode_String(locale, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 154, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_spell_languages, decodeErrorData: null),
+        constMeta: kCrateApiSpellSpellLanguagesConstMeta,
+        argValues: [dataDir, home, locale],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpellSpellLanguagesConstMeta =>
+      const TaskConstMeta(debugName: "spell_languages", argNames: ["dataDir", "home", "locale"]);
+
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_CortexApp => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp;
 
   RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_CortexApp => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp;
+
+  RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_SpellChecker => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker;
+
+  RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_SpellChecker => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker;
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
@@ -5402,6 +5661,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpellChecker
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SpellCheckerImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   CortexApp
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     dynamic raw,
@@ -5411,11 +5679,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpellChecker
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SpellCheckerImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   CortexApp dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CortexAppImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  SpellChecker
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SpellCheckerImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
@@ -6070,6 +6356,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LineMisspellings dco_decode_line_misspellings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return LineMisspellings(
+      id: dco_decode_i_64(arr[0]),
+      ranges: dco_decode_list_spell_range(arr[1]),
+    );
+  }
+
+  @protected
   LinkChange dco_decode_link_change(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -6214,6 +6511,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<IssueSummary> dco_decode_list_issue_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_issue_summary).toList();
+  }
+
+  @protected
+  List<LineMisspellings> dco_decode_list_line_misspellings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_line_misspellings).toList();
   }
 
   @protected
@@ -6388,6 +6691,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<SpaceMember> dco_decode_list_space_member(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_space_member).toList();
+  }
+
+  @protected
+  List<SpellLine> dco_decode_list_spell_line(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spell_line).toList();
+  }
+
+  @protected
+  List<SpellRange> dco_decode_list_spell_range(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spell_range).toList();
   }
 
   @protected
@@ -6582,6 +6897,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
+  }
+
+  @protected
+  List<SpellRange>? dco_decode_opt_list_spell_range(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_spell_range(raw);
   }
 
   @protected
@@ -7141,6 +7462,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpellLanguages dco_decode_spell_languages(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SpellLanguages(
+      available: dco_decode_list_String(arr[0]),
+      system: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  SpellLine dco_decode_spell_line(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4) throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SpellLine(
+      id: dco_decode_i_64(arr[0]),
+      text: dco_decode_String(arr[1]),
+      skip: dco_decode_list_spell_range(arr[2]),
+      flagged: dco_decode_opt_list_spell_range(arr[3]),
+    );
+  }
+
+  @protected
+  SpellRange dco_decode_spell_range(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SpellRange(start: dco_decode_u_32(arr[0]), end: dco_decode_u_32(arr[1]));
+  }
+
+  @protected
   StartPaths dco_decode_start_paths(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -7272,6 +7625,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpellChecker
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return SpellCheckerImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   CortexApp
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     SseDeserializer deserializer,
@@ -7284,11 +7649,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpellChecker
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return SpellCheckerImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   CortexApp sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CortexAppImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  SpellChecker
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return SpellCheckerImpl.frbInternalSseDecode(
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
@@ -7958,6 +8347,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LineMisspellings sse_decode_line_misspellings(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_ranges = sse_decode_list_spell_range(deserializer);
+    return LineMisspellings(id: var_id, ranges: var_ranges);
+  }
+
+  @protected
   LinkChange sse_decode_link_change(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_level = sse_decode_opt_String(deserializer);
@@ -8228,6 +8625,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <IssueSummary>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_issue_summary(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LineMisspellings> sse_decode_list_line_misspellings(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LineMisspellings>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_line_misspellings(deserializer));
     }
     return ans_;
   }
@@ -8566,6 +8975,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SpellLine> sse_decode_list_spell_line(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpellLine>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spell_line(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SpellRange> sse_decode_list_spell_range(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpellRange>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spell_range(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<SubIssue> sse_decode_list_sub_issue(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8847,6 +9280,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_list_prim_u_8_strict(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  List<SpellRange>? sse_decode_opt_list_spell_range(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_spell_range(deserializer));
     } else {
       return null;
     }
@@ -9428,6 +9872,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpellLanguages sse_decode_spell_languages(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_available = sse_decode_list_String(deserializer);
+    var var_system = sse_decode_String(deserializer);
+    return SpellLanguages(available: var_available, system: var_system);
+  }
+
+  @protected
+  SpellLine sse_decode_spell_line(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    var var_skip = sse_decode_list_spell_range(deserializer);
+    var var_flagged = sse_decode_opt_list_spell_range(deserializer);
+    return SpellLine(id: var_id, text: var_text, skip: var_skip, flagged: var_flagged);
+  }
+
+  @protected
+  SpellRange sse_decode_spell_range(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_start = sse_decode_u_32(deserializer);
+    var var_end = sse_decode_u_32(deserializer);
+    return SpellRange(start: var_start, end: var_end);
+  }
+
+  @protected
   StartPaths sse_decode_start_paths(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_dataDir = sse_decode_String(deserializer);
@@ -9565,6 +10035,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SpellChecker self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize((self as SpellCheckerImpl).frbInternalSseEncode(move: true), serializer);
+  }
+
+  @protected
   void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     CortexApp self,
     SseSerializer serializer,
@@ -9574,12 +10054,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SpellChecker self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize((self as SpellCheckerImpl).frbInternalSseEncode(move: false), serializer);
+  }
+
+  @protected
   void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     CortexApp self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize((self as CortexAppImpl).frbInternalSseEncode(move: null), serializer);
+  }
+
+  @protected
+  void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SpellChecker self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize((self as SpellCheckerImpl).frbInternalSseEncode(move: null), serializer);
   }
 
   @protected
@@ -10106,6 +10605,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_line_misspellings(LineMisspellings self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_list_spell_range(self.ranges, serializer);
+  }
+
+  @protected
   void sse_encode_link_change(LinkChange self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.level, serializer);
@@ -10304,6 +10810,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_issue_summary(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_line_misspellings(List<LineMisspellings> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_line_misspellings(item, serializer);
     }
   }
 
@@ -10563,6 +11078,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_spell_line(List<SpellLine> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spell_line(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_spell_range(List<SpellRange> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spell_range(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_sub_issue(List<SubIssue> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -10796,6 +11329,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_list_prim_u_8_strict(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_spell_range(List<SpellRange>? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_spell_range(self, serializer);
     }
   }
 
@@ -11206,6 +11749,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.email, serializer);
     sse_encode_String(self.role, serializer);
     sse_encode_bool(self.guest, serializer);
+  }
+
+  @protected
+  void sse_encode_spell_languages(SpellLanguages self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_String(self.available, serializer);
+    sse_encode_String(self.system, serializer);
+  }
+
+  @protected
+  void sse_encode_spell_line(SpellLine self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_String(self.text, serializer);
+    sse_encode_list_spell_range(self.skip, serializer);
+    sse_encode_opt_list_spell_range(self.flagged, serializer);
+  }
+
+  @protected
+  void sse_encode_spell_range(SpellRange self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.start, serializer);
+    sse_encode_u_32(self.end, serializer);
   }
 
   @protected
@@ -12066,4 +12632,36 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
   );
 
   Future<String?> vaultRoot() => RustLib.instance.api.crateApiAppCortexAppVaultRoot(that: this);
+}
+
+@sealed
+class SpellCheckerImpl extends RustOpaque implements SpellChecker {
+  // Not to be used by end users
+  SpellCheckerImpl.frbInternalDcoDecode(List<dynamic> wire)
+    : super.frbInternalDcoDecode(wire, _kStaticData);
+
+  // Not to be used by end users
+  SpellCheckerImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+
+  static final _kStaticData = RustArcStaticData(
+    rustArcIncrementStrongCount: RustLib.instance.api.rust_arc_increment_strong_count_SpellChecker,
+    rustArcDecrementStrongCount: RustLib.instance.api.rust_arc_decrement_strong_count_SpellChecker,
+    rustArcDecrementStrongCountPtr:
+        RustLib.instance.api.rust_arc_decrement_strong_count_SpellCheckerPtr,
+  );
+
+  Future<void> addWord({required String word}) =>
+      RustLib.instance.api.crateApiSpellSpellCheckerAddWord(that: this, word: word);
+
+  Future<List<LineMisspellings>> checkLines({required List<SpellLine> lines}) =>
+      RustLib.instance.api.crateApiSpellSpellCheckerCheckLines(that: this, lines: lines);
+
+  void ignoreWord({required String word}) =>
+      RustLib.instance.api.crateApiSpellSpellCheckerIgnoreWord(that: this, word: word);
+
+  String? language() => RustLib.instance.api.crateApiSpellSpellCheckerLanguage(that: this);
+
+  Future<List<String>> suggest({required String word}) =>
+      RustLib.instance.api.crateApiSpellSpellCheckerSuggest(that: this, word: word);
 }

@@ -20,6 +20,7 @@ import 'api/settings.dart';
 import 'api/share.dart';
 import 'api/sharing.dart';
 import 'api/spaces.dart';
+import 'api/spell.dart';
 import 'api/tree.dart';
 import 'api/views.dart';
 
@@ -41,6 +42,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_CortexAppPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp;
 
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_SpellCheckerPtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker;
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
@@ -51,13 +55,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpellChecker
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    dynamic raw,
+  );
+
+  @protected
   CortexApp
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     dynamic raw,
   );
 
   @protected
+  SpellChecker
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    dynamic raw,
+  );
+
+  @protected
   CortexApp dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+    dynamic raw,
+  );
+
+  @protected
+  SpellChecker
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
     dynamic raw,
   );
 
@@ -260,6 +282,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinLink dco_decode_join_link(dynamic raw);
 
   @protected
+  LineMisspellings dco_decode_line_misspellings(dynamic raw);
+
+  @protected
   LinkChange dco_decode_link_change(dynamic raw);
 
   @protected
@@ -324,6 +349,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IssueSummary> dco_decode_list_issue_summary(dynamic raw);
+
+  @protected
+  List<LineMisspellings> dco_decode_list_line_misspellings(dynamic raw);
 
   @protected
   List<List<DiffLine>> dco_decode_list_list_diff_line(dynamic raw);
@@ -413,6 +441,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SpaceMember> dco_decode_list_space_member(dynamic raw);
 
   @protected
+  List<SpellLine> dco_decode_list_spell_line(dynamic raw);
+
+  @protected
+  List<SpellRange> dco_decode_list_spell_range(dynamic raw);
+
+  @protected
   List<SubIssue> dco_decode_list_sub_issue(dynamic raw);
 
   @protected
@@ -486,6 +520,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<SpellRange>? dco_decode_opt_list_spell_range(dynamic raw);
 
   @protected
   PageAccess dco_decode_page_access(dynamic raw);
@@ -623,6 +660,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpaceMember dco_decode_space_member(dynamic raw);
 
   @protected
+  SpellLanguages dco_decode_spell_languages(dynamic raw);
+
+  @protected
+  SpellLine dco_decode_spell_line(dynamic raw);
+
+  @protected
+  SpellRange dco_decode_spell_range(dynamic raw);
+
+  @protected
   StartPaths dco_decode_start_paths(dynamic raw);
 
   @protected
@@ -668,13 +714,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpellChecker
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CortexApp
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     SseDeserializer deserializer,
   );
 
   @protected
+  SpellChecker
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CortexApp sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SpellChecker
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
     SseDeserializer deserializer,
   );
 
@@ -877,6 +941,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinLink sse_decode_join_link(SseDeserializer deserializer);
 
   @protected
+  LineMisspellings sse_decode_line_misspellings(SseDeserializer deserializer);
+
+  @protected
   LinkChange sse_decode_link_change(SseDeserializer deserializer);
 
   @protected
@@ -941,6 +1008,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IssueSummary> sse_decode_list_issue_summary(SseDeserializer deserializer);
+
+  @protected
+  List<LineMisspellings> sse_decode_list_line_misspellings(SseDeserializer deserializer);
 
   @protected
   List<List<DiffLine>> sse_decode_list_list_diff_line(SseDeserializer deserializer);
@@ -1030,6 +1100,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SpaceMember> sse_decode_list_space_member(SseDeserializer deserializer);
 
   @protected
+  List<SpellLine> sse_decode_list_spell_line(SseDeserializer deserializer);
+
+  @protected
+  List<SpellRange> sse_decode_list_spell_range(SseDeserializer deserializer);
+
+  @protected
   List<SubIssue> sse_decode_list_sub_issue(SseDeserializer deserializer);
 
   @protected
@@ -1103,6 +1179,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<SpellRange>? sse_decode_opt_list_spell_range(SseDeserializer deserializer);
 
   @protected
   PageAccess sse_decode_page_access(SseDeserializer deserializer);
@@ -1240,6 +1319,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpaceMember sse_decode_space_member(SseDeserializer deserializer);
 
   @protected
+  SpellLanguages sse_decode_spell_languages(SseDeserializer deserializer);
+
+  @protected
+  SpellLine sse_decode_spell_line(SseDeserializer deserializer);
+
+  @protected
+  SpellRange sse_decode_spell_range(SseDeserializer deserializer);
+
+  @protected
   StartPaths sse_decode_start_paths(SseDeserializer deserializer);
 
   @protected
@@ -1286,14 +1374,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SpellChecker self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     CortexApp self,
     SseSerializer serializer,
   );
 
   @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SpellChecker self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
     CortexApp self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    SpellChecker self,
     SseSerializer serializer,
   );
 
@@ -1499,6 +1607,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_join_link(JoinLink self, SseSerializer serializer);
 
   @protected
+  void sse_encode_line_misspellings(LineMisspellings self, SseSerializer serializer);
+
+  @protected
   void sse_encode_link_change(LinkChange self, SseSerializer serializer);
 
   @protected
@@ -1563,6 +1674,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_issue_summary(List<IssueSummary> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_line_misspellings(List<LineMisspellings> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_list_diff_line(List<List<DiffLine>> self, SseSerializer serializer);
@@ -1652,6 +1766,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_space_member(List<SpaceMember> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_spell_line(List<SpellLine> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_spell_range(List<SpellRange> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_sub_issue(List<SubIssue> self, SseSerializer serializer);
 
   @protected
@@ -1725,6 +1845,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_list_prim_u_8_strict(Uint8List? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_spell_range(List<SpellRange>? self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_access(PageAccess self, SseSerializer serializer);
@@ -1862,6 +1985,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_space_member(SpaceMember self, SseSerializer serializer);
 
   @protected
+  void sse_encode_spell_languages(SpellLanguages self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_spell_line(SpellLine self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_spell_range(SpellRange self, SseSerializer serializer);
+
+  @protected
   void sse_encode_start_paths(StartPaths self, SseSerializer serializer);
 
   @protected
@@ -1918,6 +2050,22 @@ class RustLibWire implements BaseWire {
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
         ptr,
       );
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+        ptr,
+      );
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+        ptr,
+      );
 }
 
 @JS('wasm_bindgen')
@@ -1933,6 +2081,16 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external void
   rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+    int ptr,
+  );
+
+  external void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
+    int ptr,
+  );
+
+  external void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSpellChecker(
     int ptr,
   );
 }

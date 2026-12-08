@@ -43,12 +43,15 @@ Future<String> _refusal(_FakeAuth auth) async {
 }
 
 void main() {
-  test('passing the prompt confirms, and the screen lock counts as well as a fingerprint', () async {
-    final auth = _FakeAuth();
-    expect(await confirmPresenceOnPhone(auth: auth), isTrue);
-    expect(auth.reason, 'Confirm it’s you to manage repositories.');
-    expect(auth.biometricOnly, isFalse);
-  });
+  test(
+    'passing the prompt confirms, and the screen lock counts as well as a fingerprint',
+    () async {
+      final auth = _FakeAuth();
+      expect(await confirmPresenceOnPhone(auth: auth), isTrue);
+      expect(auth.reason, 'Confirm it’s you to manage repositories.');
+      expect(auth.biometricOnly, isFalse);
+    },
+  );
 
   test('a failed or cancelled prompt is a plain no', () async {
     expect(await confirmPresenceOnPhone(auth: _FakeAuth(passed: false)), isFalse);

@@ -51,6 +51,15 @@ class Recents {
     _save();
   }
 
+  // Drops `page` and its sub-pages, as they went to the Bin.
+  void forget(String page) {
+    pages = [
+      for (final each in pages)
+        if (!isWithin(each.path, page)) each,
+    ];
+    _save();
+  }
+
   void _save() => _store.write(_key, [
     for (final page in pages) {'path': page.path, 'title': page.title},
   ]);

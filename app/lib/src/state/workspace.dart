@@ -95,6 +95,12 @@ class Workspace {
   final _vaultChanges = StreamController<List<String>>.broadcast();
   // Asks before something that can't be undone, as the shell shows it.
   Future<bool> Function(String title, String body, String action)? askFirst;
+  // Asks where a page moves to (Move to…), as the shell shows it.
+  Future<void> Function(String path)? pickMoveTarget;
+  // Whether the user signed in on the server is a guest, who can't make spaces; read once
+  // the Server side shows.
+  var guest = false;
+  var _guestRead = false;
   StreamSubscription<AppEvent>? _events;
   Timer? _treesSoon;
   String? _root;
@@ -147,7 +153,21 @@ class Workspace {
     spaces.value = backend.spaces();
     final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
     if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
+    if (!_guestRead && sidebar.section('server') != null) await _readGuest();
   }
+
+  Future<void> _readGuest() async {
+    try {
+      guest = (await backend.account()).guest;
+      _guestRead = true;
+    } on Object catch (error) {
+      // Read again with the trees; the server checks again when a space is made.
+      debugPrint('Couldn’t read the account: ${failureWords(error)}');
+    }
+  }
+
+  // Whether pages may be made, moved or binned on the side of `path`.
+  bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
 
   void _heard(AppEvent event) {
     switch (event.name) {
@@ -543,6 +563,14 @@ class Workspace {
       PaletteCommand('bin', 'Open Bin', () async => openBin(), keywords: const ['trash']),
       if (tabs.currentPath.value != null)
         PaletteCommand('history', 'Open history', () async => openHistory()),
+      if (tabs.currentPath.value case final open?
+          when writable(open) && !isSharedRoot(open) && pickMoveTarget != null)
+        PaletteCommand(
+          'move',
+          'Move page to…',
+          () => pickMoveTarget!(open),
+          keywords: const ['parent', 'nest', 'organize', 'organise'],
+        ),
       if (sides.length > 1)
         for (final section in sides)
           PaletteCommand(

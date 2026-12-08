@@ -16,6 +16,16 @@ String sideOf(String path) {
   return 'local';
 }
 
+// The path inside its own side's vault, as links and files name it (`server:a.md` gives
+// `a.md`).
+String plainPath(String path) {
+  final side = sideOf(path);
+  return side == 'local' ? path : path.substring(side.length + 1);
+}
+
+// Whether `path` is a page shared with the user, which can't be moved, renamed or binned.
+bool isSharedRoot(String path) => sideOf(path).startsWith('shared:') && parentOf(path) == null;
+
 bool _standsApart(String side) => side.startsWith('space:') || side.startsWith('shared:');
 
 String _slug(String path) => path.replaceFirst(RegExp(r'\.md$'), '').toLowerCase();

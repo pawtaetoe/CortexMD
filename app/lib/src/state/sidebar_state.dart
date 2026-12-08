@@ -213,6 +213,11 @@ class SidebarState {
     _refresh(sideOf(key));
   }
 
+  // Unfolds the page at `path`, so a sub-page just made shows under it.
+  void unfold(String path) {
+    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), ''))) _refresh(sideOf(path));
+  }
+
   // Folds or unfolds a whole section, kept on the device; folding is instant.
   void toggleSection(String id) => _setFolded(id, !_folded.contains(id));
 

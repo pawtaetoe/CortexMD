@@ -62,6 +62,12 @@ abstract interface class Backend implements EditorBackend {
   // A new Untitled page at the top of `side`; its path.
   Future<String> createPage(String side);
 
+  // A new Untitled page inside `parent`; its path.
+  Future<String> createSubPage(String parent);
+
+  // Copies `path` and its sub-pages beside it, titled "<title> (copy)"; the copy's path.
+  Future<String> duplicatePage(String path);
+
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
 
@@ -284,6 +290,12 @@ class RustBackend implements Backend {
 
   @override
   Future<String> createPage(String side) => _app.createPage(side: side);
+
+  @override
+  Future<String> createSubPage(String parent) => _app.createSubPage(parent: parent);
+
+  @override
+  Future<String> duplicatePage(String path) => _app.duplicatePage(path: path);
 
   @override
   Future<String> openToday() => _app.openToday();

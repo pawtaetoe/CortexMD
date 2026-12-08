@@ -1,0 +1,125 @@
+// What a page's ⋯ menu does (docs/03 §4, Page Header; the React app's PageMenu): open it in
+// a new tab, copy its path or its Markdown, duplicate it, rename it, add a sub-page, show its
+// history, and move it to the Bin with Undo. Each saves what was typed in the page first,
+// so the files it reads or moves hold it.
+import 'package:flutter/services.dart';
+
+import '../core/backend.dart';
+import 'page_paths.dart';
+import 'tabs_state.dart';
+import 'workspace.dart';
+
+extension PageActions on Workspace {
+  String _titleOf(String path) => sidebar.titleOf(path) ?? 'the page';
+
+  // Saves what was typed in `page` or its sub-pages; says so and returns false when it can't.
+  Future<bool> _savedFirst(String page) async {
+    if (await pages.saveWithin(page)) return true;
+    notices.error(
+      'Couldn’t save what you typed in ${_titleOf(page)}, so nothing changed. Your edits are '
+      'still there.',
+    );
+    return false;
+  }
+
+  // Opens the page in a new tab after the current one, and shows it.
+  Future<void> openInNewTab(String path, String title) async {
+    await pages.load(path);
+    tabs.open(PageTarget(path, title));
+    recents.opened(path, title);
+  }
+
+  // The page's path inside its side's vault, as links and files name it.
+  Future<void> copyPath(String path) async {
+    await Clipboard.setData(ClipboardData(text: plainPath(path)));
+    notices.say('Copied the file path.');
+  }
+
+  // The page's body as Markdown, as saved.
+  Future<void> copyContents(String path) async {
+    if (!await _savedFirst(path)) return;
+    try {
+      final page = await backend.readPage(path);
+      await Clipboard.setData(ClipboardData(text: page.note.body));
+      notices.say('Copied the page.');
+    } on Object catch (error) {
+      notices.error('Couldn’t copy ${_titleOf(path)}. ${failureWords(error)}');
+    }
+  }
+
+  // A copy of the page and its sub-pages beside it, opened with its title selected.
+  Future<void> duplicatePage(String path) async {
+    final title = _titleOf(path);
+    if (!await _savedFirst(path)) return;
+    try {
+      final copy = await backend.duplicatePage(path);
+      await refreshTrees();
+      notices.say('Duplicated $title.');
+      await openPage(copy, sidebar.titleOf(copy) ?? '$title (copy)');
+      pages.rename(copy);
+    } on Object catch (error) {
+      notices.error('Couldn’t duplicate $title. ${failureWords(error)}');
+    }
+  }
+
+  // Opens the page with the cursor in its title, selected, so typing renames it.
+  Future<void> renamePage(String path) async {
+    if (tabs.currentPath.value != path) await openPage(path, _titleOf(path));
+    pages.rename(path);
+  }
+
+  // A new Untitled page inside `parent`, which unfolds; opened to be named.
+  Future<void> newSubPage(String parent) async {
+    try {
+      final path = await backend.createSubPage(parent);
+      sidebar.unfold(parent);
+      await refreshTrees();
+      await openPage(path, 'Untitled');
+      pages.rename(path);
+    } on Object catch (error) {
+      notices.error('Couldn’t make a page inside ${_titleOf(parent)}. ${failureWords(error)}');
+    }
+  }
+
+  // The page's history beside it, opened first if another shows.
+  Future<void> showHistory(String path) async {
+    if (tabs.currentPath.value != path) await openPage(path, _titleOf(path));
+    history.value = path;
+  }
+
+  // Moves the page and its sub-pages to their side's Bin: their tabs close, and the notice
+  // offers Undo, which puts them back.
+  Future<void> binPage(String path) async {
+    final title = _titleOf(path);
+    if (!await _savedFirst(path)) return;
+    try {
+      await backend.binPage(path);
+    } on Object catch (error) {
+      notices.error('Couldn’t move $title to the Bin. ${failureWords(error)}');
+      return;
+    }
+    final shown = history.value;
+    if (shown != null && isWithin(shown, path)) history.value = null;
+    tabs.closeWithin(path);
+    recents.forget(path);
+    views.forget(path);
+    await refreshTrees();
+    notices.say('Moved $title to the Bin.', actionLabel: 'Undo', action: () => _unbin(path, title));
+  }
+
+  Future<void> _unbin(String path, String title) async {
+    final side = sideOf(path);
+    try {
+      final item = (await backend.bin(side)).where((each) => each.path == path).firstOrNull;
+      if (item == null) {
+        notices.error('Couldn’t put $title back: it isn’t in the Bin any more.');
+        return;
+      }
+      final back = await backend.restoreBinned(side, item.id);
+      await refreshTrees();
+      notices.say('Put $title back.', actionLabel: 'Open', action: () => openPage(back, title));
+    } on Object catch (error) {
+      notices.error('Couldn’t put $title back. ${failureWords(error)}');
+    }
+  }
+}

@@ -18,6 +18,7 @@ import 'join_sheet.dart';
 import 'layout.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
+import 'page/move_picker.dart';
 import 'page/note_view.dart';
 import 'page/page_menu.dart';
 import 'palette/command_palette.dart';
@@ -56,6 +57,7 @@ class Shell extends StatelessWidget {
     final tabs = workspace.tabs;
     workspace.askFirst = (title, body, action) =>
         confirm(context, title: title, body: body, action: action);
+    workspace.pickMoveTarget = (path) => showMovePicker(context, workspace, path);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): _togglePalette,

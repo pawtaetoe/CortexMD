@@ -1,11 +1,13 @@
 // Pages as the window last read them, one listenable per page, so a page another app
-// changed updates in place and a page opened again shows at once.
+// changed updates in place and a page opened again shows at once; and the edits of pages open
+// in an editor, saved before the page menu reads or moves their files.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../rust/api/page.dart';
+import 'page_paths.dart';
 
 @immutable
 sealed class PageState {
@@ -31,12 +33,46 @@ class PageFailed extends PageState {
 // Pages kept in memory; the least recently opened go first.
 const _kept = 32;
 
+// An open page's edits: saves them now, and whether some still aren't saved after.
+typedef OpenEdits = ({Future<void> Function() flush, bool Function() unsaved});
+
 class PageStore {
   PageStore(this._backend);
 
   final Backend _backend;
   // In the order last watched, so the first is the least recent.
   final _pages = <String, ValueNotifier<PageState>>{};
+  // The edits of each page open in an editor, by path.
+  final _open = <String, OpenEdits>{};
+  // The page whose title should take the cursor, selected, once it shows (Rename).
+  final renaming = ValueNotifier<String?>(null);
+
+  // An editor opened the page at `path`.
+  void editing(String path, OpenEdits edits) => _open[path] = edits;
+
+  // The editor holding `edits` closed; another editor of the same page may have opened since.
+  void closed(String path, OpenEdits edits) {
+    if (_open[path] == edits) _open.remove(path);
+  }
+
+  // Saves what was typed in `page` or its sub-pages, so a read of their files has it; false
+  // when some of it couldn't be saved.
+  Future<bool> saveWithin(String page) async {
+    final open = [
+      for (final MapEntry(key: path, value: edits) in _open.entries)
+        if (isWithin(path, page)) edits,
+    ];
+    for (final edits in open) {
+      await edits.flush();
+    }
+    return !open.any((edits) => edits.unsaved());
+  }
+
+  // Puts the cursor in the title of the page at `path`, selected, once it shows.
+  void rename(String path) {
+    renaming.value = null;
+    renaming.value = path;
+  }
 
   // The page at `path`, read now if not kept.
   ValueListenable<PageState> watch(String path) {

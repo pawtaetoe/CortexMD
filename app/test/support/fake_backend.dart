@@ -168,10 +168,22 @@ class FakeBackend implements Backend {
         badge: space.role,
         archived: space.archived,
         writable: space.role != 'viewer',
-        rows: const [],
+        rows: rowsOf(pages['space:${space.slug}'] ?? const {}, 'space:${space.slug}:'),
+      ),
+    for (final MapEntry(key: id, value: writable) in sharedRoots.entries)
+      SideTree(
+        id: id,
+        kind: SideKind.shared,
+        name: 'Shared',
+        archived: false,
+        writable: writable,
+        rows: rowsOf(pages[id] ?? const {}, '$id:'),
       ),
     tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '')),
   ];
+
+  // Pages shared with the user, by side (`shared:<slug>`), and whether they take changes.
+  final sharedRoots = <String, bool>{};
 
   @override
   Future<PageDoc> readPage(String path) async {
@@ -292,6 +304,28 @@ class FakeBackend implements Backend {
     final path = '${_prefix(side)}Untitled $created.md';
     _side(side)[path] = 'Untitled';
     return path;
+  }
+
+  @override
+  Future<String> createSubPage(String parent) async {
+    created++;
+    final path = '${_key(parent)}/Untitled $created.md';
+    _side(sideOf(parent))[path] = 'Untitled';
+    return path;
+  }
+
+  @override
+  Future<String> duplicatePage(String path) async {
+    final side = _side(sideOf(path));
+    final copy = '${_key(path)}-copy';
+    final inside = side.keys.where((each) => isWithin(each, path)).toList();
+    for (final each in inside) {
+      final title = side[each]!;
+      side['$copy${_key(each).substring(_key(path).length)}.md'] = each == path
+          ? '$title (copy)'
+          : title;
+    }
+    return '$copy.md';
   }
 
   @override
@@ -422,10 +456,13 @@ class FakeBackend implements Backend {
   Future<Account> account() async => Account(
     name: accountName,
     email: 'ada@example.com',
-    admin: true,
-    guest: false,
+    admin: !guest,
+    guest: guest,
     canEmail: canEmail,
   );
+
+  // The signed-in user is a guest, who sees only what's shared with them.
+  var guest = false;
 
   var accountName = 'Ada';
   // Names sent to the server, in order.

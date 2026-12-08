@@ -56,6 +56,17 @@ class PageViews {
     if (changed) _keep();
   }
 
+  // Drops the views of `page` and its sub-pages, as they went to the Bin.
+  void forget(String page) {
+    final gone = [
+      for (final path in _views.keys)
+        if (isWithin(path, page)) path,
+    ];
+    for (final path in gone) {
+      set(path, PageMode.document);
+    }
+  }
+
   void _keep() =>
       _store.write(_key, {for (final MapEntry(:key, :value) in _views.entries) key: value.name});
 }

@@ -346,6 +346,7 @@ IconData _commandIcon(String id) => switch (id) {
   'settings' => Icons.settings_outlined,
   'bin' => Icons.delete_outline,
   'history' => Icons.history,
+  'move' => Icons.drive_file_move_outline,
   _ => Icons.swap_vert,
 };
 

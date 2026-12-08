@@ -184,6 +184,16 @@ class TabsState {
     if (closing == _active) _activate(list[at < list.length ? at : list.length - 1]);
   }
 
+  // Closes the tabs of `page` and its sub-pages, as they went to the Bin, and drops them
+  // from the reopen list; the active one gives way as `close` says.
+  void closeWithin(String page) {
+    bool gone(TabTarget target) => target is PageTarget && isWithin(target.path, page);
+    for (final tab in [...tabs.value]) {
+      if (gone(tab.target.value)) close(tab.id);
+    }
+    _closed.removeWhere((closed) => gone(closed.$2));
+  }
+
   // Reopens the last closed tab where it was; false when none is left.
   bool reopen() {
     if (_closed.isEmpty) return false;

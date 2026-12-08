@@ -125,6 +125,9 @@ class _PageBodyState extends State<PageBody> {
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final Widget _view;
+  late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
+
+  bool _unsaved() => _saver.hasUnsaved;
 
   @override
   void initState() {
@@ -165,12 +168,14 @@ class _PageBodyState extends State<PageBody> {
       ..pasteFile = _files?.paste
       ..insertContent = _files?.inserted;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
+    widget.pages.editing(doc.path, _edits);
     _view = EditorView(
       editor: _editor,
       files: _files,
       header: _Header(
         path: doc.path,
         title: _title,
+        renaming: widget.pages.renaming,
         saving: _saver.state,
         editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
@@ -202,6 +207,7 @@ class _PageBodyState extends State<PageBody> {
 
   @override
   void dispose() {
+    widget.pages.closed(widget.doc.path, _edits);
     _saver.leave();
     _editor.dispose();
     _review.dispose();
@@ -218,6 +224,7 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.path,
     required this.title,
+    required this.renaming,
     required this.saving,
     required this.editable,
     required this.onTitle,
@@ -228,6 +235,7 @@ class _Header extends StatelessWidget {
   // The sidebar or palette title morphs into this page's.
   final String path;
   final ValueListenable<String> title;
+  final ValueNotifier<String?> renaming;
   final ValueListenable<SaveState> saving;
   final bool editable;
   final ValueChanged<String> onTitle;
@@ -242,6 +250,7 @@ class _Header extends StatelessWidget {
         _SaveLine(saving: saving),
         _TitleField(
           title: title,
+          renaming: renaming,
           path: path,
           readOnly: !editable,
           onChanged: onTitle,
@@ -254,10 +263,11 @@ class _Header extends StatelessWidget {
 }
 
 // The title, edited in place as the page's `title` property; the sidebar or palette title
-// morphs into it.
+// morphs into it. Rename puts the cursor in it with the title selected, so typing replaces it.
 class _TitleField extends StatefulWidget {
   const _TitleField({
     required this.title,
+    required this.renaming,
     required this.path,
     required this.readOnly,
     required this.onChanged,
@@ -265,6 +275,7 @@ class _TitleField extends StatefulWidget {
   });
 
   final ValueListenable<String> title;
+  final ValueNotifier<String?> renaming;
   final String path;
   final bool readOnly;
   final ValueChanged<String> onChanged;
@@ -282,6 +293,9 @@ class _TitleFieldState extends State<_TitleField> {
   void initState() {
     super.initState();
     widget.title.addListener(_shown);
+    widget.renaming.addListener(_rename);
+    // Asked for before the page showed.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _rename());
   }
 
   // Another app's change shows unless the title is being typed in.
@@ -289,8 +303,16 @@ class _TitleFieldState extends State<_TitleField> {
     if (!_focus.hasFocus && _text.text != widget.title.value) _text.text = widget.title.value;
   }
 
+  void _rename() {
+    if (!mounted || widget.readOnly || widget.renaming.value != widget.path) return;
+    widget.renaming.value = null;
+    _focus.requestFocus();
+    _text.selection = TextSelection(baseOffset: 0, extentOffset: _text.text.length);
+  }
+
   @override
   void dispose() {
+    widget.renaming.removeListener(_rename);
     widget.title.removeListener(_shown);
     _text.dispose();
     _focus.dispose();

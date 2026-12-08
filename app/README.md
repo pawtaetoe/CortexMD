@@ -48,3 +48,5 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 `screenshot_test.dart` writes `shell-<theme>.png`, `palette-<theme>.png` and `settings-<theme>.png`, light and dark, of the app over a copy of a vault: set `SHOT_VAULT` (the vault), `SHOT_DIR` (where to write), `SHOT_PAGE` (the page to open, as a vault path) and optionally `SHOT_QUERY` (what to search).
 
 `views_screenshot_test.dart` writes `calendar-<theme>.png`, `table-<theme>.png` and `kanban-<theme>.png` over a generated vault, and `share-<theme>.png` over the test `FakeBackend` (the real app here has no server), into `SHOT_DIR`.
+
+`phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,issues,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`.

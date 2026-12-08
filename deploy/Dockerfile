@@ -64,15 +64,16 @@ COPY crates/github-sync/Cargo.toml crates/github-sync/
 COPY crates/md-codec/Cargo.toml crates/md-codec/
 COPY crates/app-core/Cargo.toml crates/app-core/
 COPY crates/app-bridge/Cargo.toml crates/app-bridge/
+COPY crates/spell-check/Cargo.toml crates/spell-check/
 COPY src-tauri/Cargo.toml src-tauri/
 # Every workspace member needs a manifest and a stub here, or cargo can't load the workspace.
 RUN mkdir -p crates/vault-core/src/bin crates/cortex-mcp/src crates/cortex-server/src src-tauri/src \
         crates/cortex-sync-client/src crates/github-sync/src crates/md-codec/src crates/app-core/src \
-        crates/app-bridge/src \
+        crates/app-bridge/src crates/spell-check/src \
     && touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs src-tauri/src/lib.rs \
         crates/cortex-server/src/lib.rs crates/cortex-sync-client/src/lib.rs \
         crates/github-sync/src/lib.rs crates/md-codec/src/lib.rs crates/app-core/src/lib.rs \
-        crates/app-bridge/src/lib.rs \
+        crates/app-bridge/src/lib.rs crates/spell-check/src/lib.rs \
     && echo 'fn main() {}' > crates/vault-core/src/bin/cortex-extract.rs \
     && echo 'fn main() {}' > crates/cortex-server/src/main.rs
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

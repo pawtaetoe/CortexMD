@@ -1,0 +1,15 @@
+# Spell checking for the Flutter editor on desktop (docs/agent/phase8-native-ui-plan.md,
+# Spell check): Hunspell dictionaries through spellbook, the words of a line worth checking,
+# and the personal dictionary.
+[package]
+name = "spell-check"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Hunspell-compatible checking and suggestions in pure Rust (MPL-2.0; used unmodified).
+spellbook = "0.4.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

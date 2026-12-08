@@ -38,6 +38,8 @@ usvg = { version = "0.51.0", default-features = false, features = ["fontdb"] }
 hayro = "0.10.0"
 # Pasted images and preview pages handed to Flutter as PNG.
 png = "0.18"
+# The editor's spell checking (Hunspell dictionaries through spellbook).
+spell-check = { path = "../spell-check" }
 
 # The agent endpoint, the watcher and the OS credential store on desktop; files on mobile
 # (docs/03 §5). The desktop clipboard's images through arboard, as Flutter reads text only.

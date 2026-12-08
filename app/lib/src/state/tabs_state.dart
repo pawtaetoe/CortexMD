@@ -209,6 +209,16 @@ class TabsState {
     _activate(list[(at + by) % list.length]);
   }
 
+  // Shows the `number`th tab (1 first), or the last for 9, as Ctrl+1 to 9 do.
+  void showNumbered(int number) {
+    final list = tabs.value;
+    if (number == 9) {
+      _activate(list.last);
+    } else if (number <= list.length) {
+      _activate(list[number - 1]);
+    }
+  }
+
   // Moves the tab `id` to position `to` among the tabs (0 first).
   void move(int id, int to) {
     final list = [...tabs.value];

@@ -40,6 +40,19 @@ double sidebarWidth(double window) => window >= _wideWindow
     ? Space.sidebarMax
     : (window * 0.3).clamp(Space.sidebarMin, Space.sidebarMax);
 
+// Ctrl+1 to 8 show that tab, Ctrl+9 the last.
+const _digits = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+];
+
 class Shell extends StatelessWidget {
   const Shell({super.key, required this.workspace});
 
@@ -71,6 +84,8 @@ class Shell extends StatelessWidget {
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => tabs.step(1),
         const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true): () =>
             tabs.step(-1),
+        for (final (index, digit) in _digits.indexed)
+          SingleActivator(digit, control: true): () => tabs.showNumbered(index + 1),
         // Closes the history sheet wherever the focus is in the window.
         const SingleActivator(LogicalKeyboardKey.escape): () => workspace.history.value = null,
       },

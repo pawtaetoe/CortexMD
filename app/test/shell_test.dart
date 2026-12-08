@@ -159,6 +159,27 @@ void main() {
     expect(find.text('Body of Journal.'), findsOneWidget);
   });
 
+  testWidgets('Ctrl+1 to 8 show that tab, Ctrl+9 the last', (tester) async {
+    await pumpShell(tester);
+    final tabs = shellWorkspace(tester).tabs;
+    for (final title in ['Journal', 'Projects', 'Reading list']) {
+      await tester.tap(sidebarRow(title));
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.keyT);
+    }
+    await press(tester, LogicalKeyboardKey.keyW);
+
+    await press(tester, LogicalKeyboardKey.digit1);
+    expect(tabs.currentPath.value, 'Journal.md');
+    await press(tester, LogicalKeyboardKey.digit9);
+    expect(tabs.currentPath.value, 'Reading list.md');
+    await press(tester, LogicalKeyboardKey.digit2);
+    expect(tabs.currentPath.value, 'Projects.md');
+    // No fourth tab: nothing changes.
+    await press(tester, LogicalKeyboardKey.digit4);
+    expect(tabs.currentPath.value, 'Projects.md');
+  });
+
   testWidgets('a page dragged onto another moves inside it, and Undo moves it back', (
     tester,
   ) async {

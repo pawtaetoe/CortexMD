@@ -207,7 +207,8 @@ class _SaveLine extends StatelessWidget {
             liveRegion: problem,
             child: Text(
               words,
-              textAlign: TextAlign.right,
+              // Left, clear of the History button at the page's top right.
+              textAlign: TextAlign.left,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

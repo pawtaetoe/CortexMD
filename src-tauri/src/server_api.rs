@@ -84,6 +84,28 @@ impl ServerApi {
             .map(drop)
     }
 
+    // `POST <path>` with `body`; any answer body is ignored.
+    pub async fn post_done_with<B: Serialize>(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &B,
+    ) -> ApiResult<()> {
+        let request = self.request(session, Method::POST, path).json(body);
+        self.send(request).await.map(drop)
+    }
+
+    // `PATCH <path>` with `body`; any answer body is ignored.
+    pub async fn patch_done<B: Serialize>(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &B,
+    ) -> ApiResult<()> {
+        let request = self.request(session, Method::PATCH, path).json(body);
+        self.send(request).await.map(drop)
+    }
+
     // `PATCH <path>` with `body`, read as `T`.
     pub async fn patch<B: Serialize, T: DeserializeOwned>(
         &self,

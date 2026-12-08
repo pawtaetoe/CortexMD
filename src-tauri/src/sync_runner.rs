@@ -1,11 +1,13 @@
-// Runs sync for the Server side (docs/02 §4): one round at a time, with every request made
-// during a round coalesced into one more. The round itself is vault-core's `sync_once`; here
-// it is scheduled, its vault steps queued to the Server side's thread, and its results told
-// to the window. Triggers: the Server side opening, focus, saves there (settled), Sync now,
-// moves across sides, and the server's `change` events.
+// Runs sync for the Server side and each space (docs/02 §4, docs/06 §7): one round at a
+// time per root, with every request made during a round coalesced into one more. The round
+// itself is vault-core's `sync_once`; here it is scheduled, its vault steps queued to the
+// root's thread, and its results told to the window. Triggers: the root opening, focus,
+// saves there (settled), Sync now, moves across sides, and the server's `change` events
+// (`server_events`).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,12 +24,10 @@ use vault_core::{
 use crate::lock;
 use crate::server_link::{Reach, ServerLink, SyncTarget};
 use crate::sides::Side;
+use crate::space_sync::SpaceSync;
 
 // A save starts a round once saves have paused this long.
 const SAVE_SETTLE: Duration = Duration::from_secs(2);
-// The event stream reconnects after this, doubling to the most.
-const RECONNECT_FIRST: Duration = Duration::from_secs(2);
-const RECONNECT_MOST: Duration = Duration::from_secs(300);
 
 // What sync is doing. Offline and refused are in `reach`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -68,8 +68,10 @@ pub enum RunOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncEvent {
     Status(SyncStatus),
-    // Server-side paths a round wrote, as the webview names them.
+    // Paths a round wrote, as the webview names them.
     Changed(Vec<String>),
+    // A round ended so.
+    Finished(RunOutcome),
 }
 
 pub type SyncNotify = Arc<dyn Fn(SyncEvent) + Send + Sync>;
@@ -89,16 +91,20 @@ pub struct Syncer {
     device_id: String,
     notify: SyncNotify,
     runtime: Handle,
+    // The space this syncs, None for the Server side.
+    space: Option<SpaceSync>,
     runs: Mutex<Runs>,
     // The last request number a finished round covers.
     finished: watch::Sender<u64>,
     status: Mutex<SyncStatus>,
     saved: Notify,
-    relink: Notify,
+    // Commits made here other than sync's own, so a round can tell whether any landed.
+    edits: Arc<AtomicU64>,
     stop: CancellationToken,
 }
 
 impl Syncer {
+    // Syncs the Server side.
     pub fn new(
         link: Arc<ServerLink>,
         vault: VaultQueue,
@@ -106,12 +112,36 @@ impl Syncer {
         notify: SyncNotify,
         runtime: Handle,
     ) -> Arc<Self> {
+        Self::with_root(link, vault, device_id, notify, runtime, None)
+    }
+
+    // Syncs a space.
+    pub fn for_space(
+        link: Arc<ServerLink>,
+        vault: VaultQueue,
+        device_id: String,
+        notify: SyncNotify,
+        runtime: Handle,
+        space: SpaceSync,
+    ) -> Arc<Self> {
+        Self::with_root(link, vault, device_id, notify, runtime, Some(space))
+    }
+
+    fn with_root(
+        link: Arc<ServerLink>,
+        vault: VaultQueue,
+        device_id: String,
+        notify: SyncNotify,
+        runtime: Handle,
+        space: Option<SpaceSync>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             link,
             vault,
             device_id,
             notify,
             runtime,
+            space,
             runs: Mutex::new(Runs::default()),
             finished: watch::Sender::new(0),
             status: Mutex::new(SyncStatus {
@@ -120,19 +150,17 @@ impl Syncer {
                 last_synced: None,
             }),
             saved: Notify::new(),
-            relink: Notify::new(),
+            edits: Arc::default(),
             stop: CancellationToken::new(),
         })
     }
 
-    // Starts the settled-save trigger and the server's event stream.
+    // Starts the settled-save trigger.
     pub fn start(self: &Arc<Self>) {
         self.runtime.spawn(Arc::clone(self).after_saves());
-        self.runtime.spawn(Arc::clone(self).follow_events());
     }
 
     // Stops what `start` started; a running round finishes.
-    #[cfg(test)]
     pub fn stop(&self) {
         self.stop.cancel();
     }
@@ -164,20 +192,14 @@ impl Syncer {
         self.wait(ticket).await
     }
 
-    // The Server side just opened (or changed): its saves now start rounds, and one runs now.
+    // The root just opened (or changed): its saves now start rounds, and one runs now.
     pub async fn opened(self: &Arc<Self>) {
         let listener = self.listener();
         let _ = self
             .vault
             .run(move |vault| vault.set_commit_listener(listener))
             .await;
-        self.relink.notify_one();
         self.request();
-    }
-
-    // The server was turned on or off, or paired again: the event stream reconnects.
-    pub fn relinked(&self) {
-        self.relink.notify_one();
     }
 
     // The server's answer from a status check, so the window shows it at once.
@@ -185,13 +207,14 @@ impl Syncer {
         self.update(|status| status.reach = reach);
     }
 
-    // Hears the Server side's commits; any but sync's own start the settled-save wait.
+    // Hears the root's commits; any but sync's own start the settled-save wait.
     fn listener(self: &Arc<Self>) -> CommitListener {
         let syncer: Weak<Self> = Arc::downgrade(self);
         Box::new(move |committed| {
             if committed.actor.kind != ActorKind::Sync
                 && let Some(syncer) = syncer.upgrade()
             {
+                syncer.edits.fetch_add(1, Ordering::Relaxed);
                 syncer.saved.notify_one();
             }
         })
@@ -208,15 +231,29 @@ impl Syncer {
                 runs.running
             };
             self.finished.send_replace(covers);
+            (self.notify)(SyncEvent::Finished(outcome));
             if !again {
                 return;
             }
         }
     }
 
+    // The side this syncs, as the webview names it.
+    fn side(&self) -> Side {
+        self.space.as_ref().map_or(Side::Server, SpaceSync::side)
+    }
+
+    // What this round syncs with: the user's own vault, or the space's.
+    async fn target(&self) -> Result<Option<SyncTarget>, Reach> {
+        match &self.space {
+            None => self.link.sync_target().await,
+            Some(space) => self.link.space_target(&space.vault_id).await,
+        }
+    }
+
     // One round with the paired server, its result kept in the status.
     async fn round(&self) -> RunOutcome {
-        let target = match self.link.sync_target().await {
+        let target = match self.target().await {
             Ok(Some(target)) => target,
             Ok(None) => return self.settle(RunOutcome::NotPaired),
             Err(Reach::Refused) => return self.settle(RunOutcome::Refused),
@@ -226,25 +263,35 @@ impl Syncer {
         let Ok(root) = self.vault.run(|vault| vault.root().to_path_buf()).await else {
             return self.settle(RunOutcome::NotPaired);
         };
+        let edits_at_start = self.edits.load(Ordering::Relaxed);
         let mut copy = QueuedVault {
             queue: self.vault.clone(),
             runtime: self.runtime.clone(),
-            root,
+            root: root.clone(),
             changed: BTreeSet::new(),
         };
         let device_id = self.device_id.clone();
+        let sending = target.clone();
         let ran = self
             .runtime
             .spawn_blocking(move || {
-                let result = run_sync(&mut copy, &target, &device_id);
+                let result = run_sync(&mut copy, &sending, &device_id);
                 (result, copy.changed)
             })
             .await;
-        let Ok((result, changed)) = ran else {
+        let Ok((result, mut changed)) = ran else {
             return self.settle(RunOutcome::Failed);
         };
+        if let (Some(space), Ok(report)) = (&self.space, &result) {
+            let edits = &self.edits;
+            let put_back = space
+                .after_round(&self.vault, &root, report, &target, edits, edits_at_start)
+                .await;
+            changed.extend(put_back);
+        }
         if !changed.is_empty() {
-            let paths = changed.iter().map(|path| Side::Server.qualify(path));
+            let side = self.side();
+            let paths = changed.iter().map(|path| side.qualify(path));
             (self.notify)(SyncEvent::Changed(paths.collect()));
         }
         let outcome = match result {
@@ -319,40 +366,6 @@ impl Syncer {
             self.request();
         }
     }
-
-    // Listens to the server's events, best effort: a `change` to this user's vault starts a
-    // round, as does each connect, for what was missed meanwhile. Reconnects with backoff.
-    async fn follow_events(self: Arc<Self>) {
-        let mut wait = RECONNECT_FIRST;
-        loop {
-            if let Ok(Some(target)) = self.link.sync_target().await
-                && let Ok(response) = self.link.events(&target).await
-            {
-                wait = RECONNECT_FIRST;
-                self.request();
-                tokio::select! {
-                    () = self.stop.cancelled() => return,
-                    () = self.relink.notified() => continue,
-                    () = self.read_events(response, &target) => {}
-                }
-            }
-            tokio::select! {
-                () = self.stop.cancelled() => return,
-                () = self.relink.notified() => wait = RECONNECT_FIRST,
-                () = tokio::time::sleep(wait) => wait = (wait * 2).min(RECONNECT_MOST),
-            }
-        }
-    }
-
-    async fn read_events(self: &Arc<Self>, mut response: reqwest::Response, target: &SyncTarget) {
-        let mut buffer = Vec::new();
-        while let Ok(Some(chunk)) = response.chunk().await {
-            buffer.extend_from_slice(&chunk);
-            if take_changes(&mut buffer, &target.vault_id) {
-                self.request();
-            }
-        }
-    }
 }
 
 fn run_sync(
@@ -368,7 +381,7 @@ fn run_sync(
     sync_once(copy, &transport, device)
 }
 
-// The Server side's copy as a round reaches it: each step queued to its vault thread, so
+// The root's copy as a round reaches it: each step queued to its vault thread, so
 // UI writes wait at most a step, never the network. Steps note what they committed.
 struct QueuedVault {
     queue: VaultQueue,
@@ -395,32 +408,6 @@ impl SyncVault for QueuedVault {
     }
 }
 
-// Takes the whole events from `buffer` (Server-Sent Events, blank-line separated), leaving a
-// partial one; whether any was a `change` to `vault_id` (or one it can't read, to be safe).
-fn take_changes(buffer: &mut Vec<u8>, vault_id: &str) -> bool {
-    let mut changed = false;
-    while let Some(end) = buffer.windows(2).position(|pair| pair == b"\n\n") {
-        let block: Vec<u8> = buffer.drain(..end + 2).collect();
-        let text = String::from_utf8_lossy(&block);
-        let mut event = "message";
-        let mut data = String::new();
-        for line in text.lines() {
-            if let Some(name) = line.strip_prefix("event:") {
-                event = name.trim();
-            } else if let Some(more) = line.strip_prefix("data:") {
-                data.push_str(more.trim());
-            }
-        }
-        if event == "change" {
-            changed |= serde_json::from_str::<serde_json::Value>(&data)
-                .ok()
-                .and_then(|value| value.get("vault_id")?.as_str().map(|id| id == vault_id))
-                .unwrap_or(true);
-        }
-    }
-    changed
-}
-
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -428,30 +415,38 @@ fn now() -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use vault_core::{Actor, VaultPath, VaultService};
 
     use super::*;
     use crate::agent_token::tests::MemoryStore;
     use crate::server_commands::open_copy;
     use crate::server_link::ServerSettings;
-    use crate::server_link::tests::{Running, serve};
+    use std::sync::atomic::AtomicBool;
+
+    use crate::orphans::Orphans;
+    use crate::server_link::tests::{Running, serve, serve_with};
+    use crate::space_sync::unsynced;
 
     const DEVICE: &str = "dev1";
 
     // A cortex-server, this device paired with it as alice, its Server-side copy and syncer.
-    struct Paired {
-        server: Running,
-        vault_id: String,
+    pub(crate) struct Paired {
+        pub(crate) server: Running,
+        pub(crate) vault_id: String,
         store: Arc<MemoryStore>,
-        dir: tempfile::TempDir,
-        copy: VaultService,
-        syncer: Arc<Syncer>,
+        pub(crate) dir: tempfile::TempDir,
+        pub(crate) link: Arc<ServerLink>,
+        pub(crate) copy: VaultService,
+        pub(crate) syncer: Arc<Syncer>,
         heard: Arc<Mutex<Vec<SyncEvent>>>,
     }
 
-    async fn paired() -> Paired {
-        let server = serve().await;
+    pub(crate) async fn paired() -> Paired {
+        paired_with(serve().await).await
+    }
+
+    async fn paired_with(server: Running) -> Paired {
         let vault_id = server.directory.user("alice").unwrap().vault_id;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(MemoryStore::new(true));
@@ -461,12 +456,14 @@ mod tests {
         link.pair(&code, "Laptop").await.unwrap();
         let copy = open_copy(&dir.path().join("copy"), &dir.path().join("cache")).unwrap();
         let copy = VaultService::start(Some(copy)).unwrap();
-        let (syncer, heard) = syncer_for(Arc::new(link), &copy);
+        let link = Arc::new(link);
+        let (syncer, heard) = syncer_for(Arc::clone(&link), &copy);
         Paired {
             server,
             vault_id,
             store,
             dir,
+            link,
             copy,
             syncer,
             heard,
@@ -494,7 +491,7 @@ mod tests {
         Actor::new("alice", ActorKind::Human)
     }
 
-    async fn put(service: &VaultService, at: &str, text: &str) {
+    pub(crate) async fn put(service: &VaultService, at: &str, text: &str) {
         let (path, text) = (VaultPath::parse(at).unwrap(), text.to_owned());
         service
             .run(move |vault| {
@@ -506,7 +503,7 @@ mod tests {
             .unwrap();
     }
 
-    async fn text(service: &VaultService, at: &str) -> Option<String> {
+    pub(crate) async fn text(service: &VaultService, at: &str) -> Option<String> {
         let path = VaultPath::parse(at).unwrap();
         let read = service.run(move |vault| vault.read(&path)).await.unwrap();
         read.ok()
@@ -514,7 +511,7 @@ mod tests {
     }
 
     impl Paired {
-        fn on_server(&self) -> &VaultService {
+        pub(crate) fn on_server(&self) -> &VaultService {
             &self.server.vaults.get(&self.vault_id).unwrap().service
         }
 
@@ -523,7 +520,7 @@ mod tests {
                 .iter()
                 .filter_map(|event| match event {
                     SyncEvent::Changed(paths) => Some(paths.clone()),
-                    SyncEvent::Status(_) => None,
+                    SyncEvent::Status(_) | SyncEvent::Finished(_) => None,
                 })
                 .flatten()
                 .collect()
@@ -549,7 +546,7 @@ mod tests {
         }
     }
 
-    async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
+    pub(crate) async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
         for _ in 0..100 {
             if check().await {
                 return;
@@ -692,36 +689,144 @@ mod tests {
         paired.syncer.stop();
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_change_on_the_server_reaches_the_copy_through_its_events() {
-        let paired = paired().await;
-        tokio::spawn(Arc::clone(&paired.syncer).follow_events());
-        // The stream's first connect syncs once; then only its events do.
-        eventually("the first round", async || {
-            paired.syncer.status().last_synced.is_some()
-        })
-        .await;
-        put(paired.on_server(), "trip.md", "# Trip\n").await;
-        eventually("the change reaching the copy", async || {
-            text(&paired.copy, "trip.md").await.is_some()
-        })
-        .await;
-        paired.syncer.stop();
+    // A space's copy and syncer, alice's own vault standing in for the space `team`; its
+    // orphans go to the Server-side copy.
+    struct SpaceCopy {
+        copy: VaultService,
+        root: std::path::PathBuf,
+        synced: std::path::PathBuf,
+        syncer: Arc<Syncer>,
+        heard: Arc<Mutex<Vec<SyncEvent>>>,
     }
 
-    #[test]
-    fn only_whole_change_events_for_this_vault_start_a_round() {
-        let mut buffer = b"event: change\ndata: {\"type\":\"change\",\"vault_id\":\"v1\",\"paths\":[]}\n\nevent: chan"
-            .to_vec();
-        assert!(take_changes(&mut buffer, "v1"));
-        assert_eq!(buffer, b"event: chan");
-        let mut other = b"event: change\ndata: {\"vault_id\":\"v2\"}\n\n:keep-alive\n\n".to_vec();
-        assert!(!take_changes(&mut other, "v1"));
-        assert!(other.is_empty());
-        let mut warning = b"event: backup_failing\ndata: {\"vault_id\":\"v1\"}\n\n".to_vec();
-        assert!(!take_changes(&mut warning, "v1"));
-        // An unreadable change might be ours: sync, to be safe.
-        let mut odd = b"event: change\ndata: ?\n\n".to_vec();
-        assert!(take_changes(&mut odd, "v1"));
+    fn space_copy(paired: &Paired, writable: bool) -> SpaceCopy {
+        let root = paired.dir.path().join("server-vaults/s-team");
+        let copy = open_copy(&root, &paired.dir.path().join("cache")).unwrap();
+        let copy = VaultService::start(Some(copy)).unwrap();
+        let synced = paired.dir.path().join("space-sync/team.json");
+        let space = SpaceSync {
+            slug: "team".to_owned(),
+            vault_id: paired.vault_id.clone(),
+            writable: Arc::new(AtomicBool::new(writable)),
+            synced: synced.clone(),
+            orphans: Arc::new(Orphans::new(
+                paired.copy.queue(),
+                paired.dir.path().to_path_buf(),
+            )),
+        };
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&heard);
+        let notify: SyncNotify = Arc::new(move |event| lock(&into).push(event));
+        let syncer = Syncer::for_space(
+            Arc::clone(&paired.link),
+            copy.queue(),
+            DEVICE.to_owned(),
+            notify,
+            Handle::current(),
+            space,
+        );
+        SpaceCopy {
+            copy,
+            root,
+            synced,
+            syncer,
+            heard,
+        }
+    }
+
+    impl SpaceCopy {
+        fn changed(&self) -> Vec<String> {
+            let heard = lock(&self.heard);
+            let paths = heard.iter().filter_map(|event| match event {
+                SyncEvent::Changed(paths) => Some(paths.clone()),
+                _ => None,
+            });
+            paths.flatten().collect()
+        }
+
+        // Writes `text` at `at` as another app would, then has the vault look.
+        async fn edit_outside(&self, at: &str, text: &str) {
+            std::fs::write(self.root.join(at), text).unwrap();
+            self.copy
+                .run(|vault| vault.rescan().map(drop))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_space_round_names_its_paths_and_keeps_what_synced() {
+        let paired = paired().await;
+        let space = space_copy(&paired, true);
+        put(paired.on_server(), "trip.md", "# Trip\n").await;
+        let outcome = space.syncer.sync_and_wait().await;
+        assert_eq!(outcome, RunOutcome::Synced { settled: true });
+        assert_eq!(space.changed(), ["space:team:trip.md"]);
+        assert!(unsynced(&space.root, &space.synced).unwrap().is_empty());
+
+        put(&space.copy, "trip.md", "# Trip, edited\n").await;
+        put(&space.copy, "new.md", "New\n").await;
+        let mut left: Vec<String> = unsynced(&space.root, &space.synced)
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().to_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["new.md", "trip.md"]);
+        space.syncer.sync_and_wait().await;
+        assert!(unsynced(&space.root, &space.synced).unwrap().is_empty());
+    }
+
+    // Refuses every sync write, as the server does for a viewer.
+    async fn refuse_writes(
+        request: axum::extract::Request,
+        next: axum::middleware::Next,
+    ) -> axum::response::Response {
+        use axum::http::Method;
+        use axum::response::IntoResponse;
+        let path = request.uri().path();
+        let method = request.method();
+        let file = path.ends_with("/file") && (method == Method::PUT || method == Method::DELETE);
+        if file || (path.ends_with("/move") && method == Method::POST) {
+            let body =
+                serde_json::json!({ "code": "POLICY_DENIED", "message": "Viewers only read." });
+            return (axum::http::StatusCode::FORBIDDEN, axum::Json(body)).into_response();
+        }
+        next.run(request).await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_viewers_outside_edits_are_kept_aside_and_the_servers_copy_put_back() {
+        let server =
+            serve_with(|router| router.layer(axum::middleware::from_fn(refuse_writes))).await;
+        let paired = paired_with(server).await;
+        let space = space_copy(&paired, false);
+        put(paired.on_server(), "plan.md", "As on the server\n").await;
+        space.syncer.sync_and_wait().await;
+        assert_eq!(
+            text(&space.copy, "plan.md").await.unwrap(),
+            "As on the server\n"
+        );
+
+        space.edit_outside("plan.md", "My edit\n").await;
+        space.edit_outside("mine.md", "Never allowed\n").await;
+        space.syncer.sync_and_wait().await;
+        assert_eq!(
+            text(&space.copy, "plan.md").await.unwrap(),
+            "As on the server\n"
+        );
+        assert_eq!(text(&space.copy, "mine.md").await, None);
+        let kept = text(&paired.copy, "orphaned/team/plan.md").await;
+        assert_eq!(kept.as_deref(), Some("My edit\n"));
+        let kept = text(&paired.copy, "orphaned/team/mine.md").await;
+        assert_eq!(kept.as_deref(), Some("Never allowed\n"));
+        let changed = space.changed();
+        assert!(changed.contains(&"space:team:plan.md".to_owned()));
+        assert!(changed.contains(&"space:team:mine.md".to_owned()));
+        // Nothing reached the server.
+        let server_copy = text(paired.on_server(), "plan.md").await;
+        assert_eq!(server_copy.as_deref(), Some("As on the server\n"));
+        assert_eq!(text(paired.on_server(), "mine.md").await, None);
     }
 }

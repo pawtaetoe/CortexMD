@@ -146,10 +146,22 @@ struct VaultList {
     vaults: Vec<VaultEntry>,
 }
 
+// `kind` is `personal` or `space` from servers with spaces; older ones list only the user's
+// own vault, as its owner.
 #[derive(Deserialize)]
 struct VaultEntry {
     vault_id: String,
     role: String,
+    kind: Option<String>,
+}
+
+impl VaultEntry {
+    fn is_personal(&self) -> bool {
+        match self.kind.as_deref() {
+            Some(kind) => kind == "personal",
+            None => self.role == "owner",
+        }
+    }
 }
 
 pub struct ServerClient {
@@ -226,7 +238,8 @@ impl ServerClient {
                 eprintln!("The server's vault list didn't read: {error}");
                 Reach::Offline
             })?;
-        let owned = list.vaults.into_iter().find(|vault| vault.role == "owner");
+        // A space the user owns is listed as theirs too, so its kind decides.
+        let owned = list.vaults.into_iter().find(VaultEntry::is_personal);
         owned.map(|vault| vault.vault_id).ok_or_else(|| {
             eprintln!("The server has no vault of this user's own to sync with.");
             Reach::Offline
@@ -448,9 +461,24 @@ impl ServerLink {
         }))
     }
 
-    // Opens the server's event stream for `target`.
-    pub async fn events(&self, target: &SyncTarget) -> Result<reqwest::Response, Reach> {
-        self.client.events(&target.url, &target.token).await
+    // What sync needs for the space `vault_id`; None while the server is off or this device
+    // isn't paired.
+    pub async fn space_target(&self, vault_id: &str) -> Result<Option<SyncTarget>, Reach> {
+        match self.session().await {
+            None => Ok(None),
+            Some(Err(reach)) => Err(reach),
+            Some(Ok(session)) => Ok(Some(SyncTarget {
+                url: session.url,
+                token: session.token,
+                user: session.user,
+                vault_id: vault_id.to_owned(),
+            })),
+        }
+    }
+
+    // Opens the server's event stream for `session`.
+    pub async fn events(&self, session: &Session) -> Result<reqwest::Response, Reach> {
+        self.client.events(&session.url, &session.token).await
     }
 
     // The server and device token for an account call; None while the server is off or
@@ -576,6 +604,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn serve() -> Running {
+        serve_with(|router| router).await
+    }
+
+    // As `serve`, its router changed by `wrap` first.
+    pub(crate) async fn serve_with(wrap: impl FnOnce(axum::Router) -> axum::Router) -> Running {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
@@ -608,7 +641,7 @@ pub(crate) mod tests {
             CancellationToken::new(),
         );
         let app: IntoMakeServiceWithConnectInfo<_, SocketAddr> =
-            router(state).into_make_service_with_connect_info();
+            wrap(router(state)).into_make_service_with_connect_info();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

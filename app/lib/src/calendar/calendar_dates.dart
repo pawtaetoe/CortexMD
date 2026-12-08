@@ -90,6 +90,69 @@ List<CalendarEvent> eventsOn(List<CalendarEvent> events, String day) => [
     if (event.date.compareTo(day) <= 0 && day.compareTo(event.end) <= 0) event,
 ]..sort((a, b) => (a.time ?? '').compareTo(b.time ?? ''));
 
+// Minutes after midnight of "HH:MM", or null.
+int? minutesOf(String? time) {
+  final parts = time?.split(':');
+  if (parts == null || parts.length < 2) return null;
+  final hours = int.tryParse(parts[0]);
+  final minutes = int.tryParse(parts[1]);
+  if (hours == null || minutes == null) return null;
+  return (hours * 60 + minutes).clamp(0, 24 * 60);
+}
+
+// A timed event's place in a Week day column: its minutes, and which of `lanes` side-by-side
+// lanes it takes among the events it overlaps.
+class TimedSlot {
+  const TimedSlot(this.event, this.start, this.end, this.lane, this.lanes);
+
+  final CalendarEvent event;
+  final int start;
+  final int end;
+  final int lane;
+  final int lanes;
+}
+
+// Lays out one day's timed, single-day events: an hour long without an end time, at least
+// 20 minutes tall, overlapping ones side by side.
+List<TimedSlot> timedSlots(List<CalendarEvent> dayEvents) {
+  final timed = <(CalendarEvent, int, int)>[
+    for (final event in dayEvents)
+      if (!isMultiDay(event) && minutesOf(event.time) != null)
+        () {
+          final start = minutesOf(event.time)!;
+          final end = minutesOf(event.endTime) ?? start + 60;
+          return (event, start, (end > start ? end : start + 60).clamp(start + 20, 24 * 60));
+        }(),
+  ]..sort((a, b) => a.$2 != b.$2 ? a.$2.compareTo(b.$2) : b.$3.compareTo(a.$3));
+  final slots = <TimedSlot>[];
+  // A cluster is a run of events each overlapping the run so far; its lanes are shared.
+  var cluster = <(CalendarEvent, int, int, int)>[];
+  var clusterEnd = -1;
+  void close() {
+    final lanes = cluster.fold(0, (most, each) => each.$4 + 1 > most ? each.$4 + 1 : most);
+    slots.addAll([
+      for (final each in cluster) TimedSlot(each.$1, each.$2, each.$3, each.$4, lanes),
+    ]);
+    cluster = [];
+  }
+
+  for (final (event, start, end) in timed) {
+    if (start >= clusterEnd && cluster.isNotEmpty) close();
+    final laneEnds = <int, int>{};
+    for (final each in cluster) {
+      laneEnds[each.$4] = (laneEnds[each.$4] ?? 0) > each.$3 ? laneEnds[each.$4]! : each.$3;
+    }
+    var lane = 0;
+    while ((laneEnds[lane] ?? 0) > start) {
+      lane++;
+    }
+    cluster.add((event, start, end, lane));
+    if (end > clusterEnd) clusterEnd = end;
+  }
+  if (cluster.isNotEmpty) close();
+  return slots;
+}
+
 List<CalendarTask> tasksOn(List<CalendarTask> tasks, String day) => [
   for (final task in tasks)
     if (task.date == day) task,

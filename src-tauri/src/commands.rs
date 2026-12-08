@@ -12,7 +12,8 @@ use vault_core::{
     is_conflict_copy, is_date, media_size, review_entries,
 };
 
-use crate::page_comments::{self, CommentOp};
+use crate::comment_queue::{CommentOp, Sent};
+use crate::page_comments;
 use crate::server_commands::{after_move_across, server_answers};
 use crate::share_commands::end_page_shares;
 use crate::sides::{ReadOnlyRoot, Side, SideVault, Sides};
@@ -917,8 +918,8 @@ pub async fn dismiss_review(
 ) -> CommandResult<NoteParts> {
     let (side, page) = side_note(&path)?;
     if side.stands_apart() {
-        let op = CommentOp::Resolve { thread: &id };
-        return comment_on_server(&state, &side, page, op).await;
+        let op = CommentOp::Resolve { thread: id };
+        return Ok(comment_on_server(&state, &side, page, op).await?.note);
     }
     answer_review(&state, &path, &rev, move |vault, path, expected| {
         vault.dismiss_review(path, expected, &id, &human())
@@ -939,10 +940,10 @@ pub async fn reply_review(
     let (side, page) = side_note(&path)?;
     if side.stands_apart() {
         let op = CommentOp::Reply {
-            thread: &id,
-            text: &reply,
+            thread: id,
+            text: reply,
         };
-        return comment_on_server(&state, &side, page, op).await;
+        return Ok(comment_on_server(&state, &side, page, op).await?.note);
     }
     answer_review(&state, &path, &rev, move |vault, path, expected| {
         vault.reply_review(path, expected, &id, &reply, &human())
@@ -950,22 +951,62 @@ pub async fn reply_review(
     .await
 }
 
-// Sends `op` on `page` through the server's comments route, then reads the note back as
-// its root's sync left it.
+// A comment operation's outcome: `queued` while the server hasn't answered it, and the note
+// as this device has it now.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentSent {
+    queued: bool,
+    note: NoteParts,
+}
+
+// Starts a thread with `text` on the passage `anchor` of the space or shared page at `path`.
+// Allowed wherever the user may comment, read-only pages too; offline it is queued.
+#[tauri::command]
+pub async fn start_comment(
+    state: State<'_, AppState>,
+    path: String,
+    anchor: String,
+    text: String,
+) -> CommandResult<CommentSent> {
+    let (side, page) = side_note(&path)?;
+    let op = CommentOp::Start { anchor, text };
+    comment_on_server(&state, &side, page, op).await
+}
+
+// Deletes the user's own comment `comment` (its index, from 0) of thread `thread` on the
+// space or shared page at `path`; the server refuses anyone else's. Offline it is queued.
+#[tauri::command]
+pub async fn delete_comment(
+    state: State<'_, AppState>,
+    path: String,
+    thread: String,
+    comment: usize,
+) -> CommandResult<CommentSent> {
+    let (side, page) = side_note(&path)?;
+    let op = CommentOp::Delete { thread, comment };
+    comment_on_server(&state, &side, page, op).await
+}
+
+// Sends `op` on `page` through the server's comments route, or queues it, then reads the
+// note back as its root's sync left it.
 async fn comment_on_server(
     state: &AppState,
     side: &Side,
     page: VaultPath,
-    op: CommentOp<'_>,
-) -> CommandResult<NoteParts> {
-    page_comments::answer(state, side, &page, op).await?;
+    op: CommentOp,
+) -> CommandResult<CommentSent> {
+    let sent = page_comments::answer(state, side, &page, op).await?;
     let at = page.clone();
     let (bytes, _) = state
         .sides
         .get(side)
         .run(move |vault| vault.read(&at))
         .await??;
-    NoteParts::from_bytes(&page, bytes)
+    Ok(CommentSent {
+        queued: sent == Sent::Queued,
+        note: NoteParts::from_bytes(&page, bytes)?,
+    })
 }
 
 // Runs `answer` on the page at `path` read at `rev`, on its side, and reads the note back.

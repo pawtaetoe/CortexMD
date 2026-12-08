@@ -1,7 +1,7 @@
 // The server's event stream (docs/02 §1, docs/06 §8), followed best effort while this device
 // is paired: a `change` starts a round on the vault it names, the Server side's or a space's,
-// and each connect starts one on every root, for what was missed meanwhile; `presence`
-// events go to `Presence`. Reconnects with backoff.
+// and each connect starts one on every root, for what was missed meanwhile, and sends the
+// comments queued offline; `presence` events go to `Presence`. Reconnects with backoff.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::comment_queue::CommentQueue;
 use crate::presence::{Presence, PresenceEvent};
 use crate::server_link::ServerLink;
 use crate::spaces::SpaceManager;
@@ -37,6 +38,7 @@ pub struct ServerEvents {
     personal: Arc<Syncer>,
     spaces: Arc<SpaceManager>,
     presence: Arc<Presence>,
+    comments: Arc<CommentQueue>,
     relink: Notify,
     stop: CancellationToken,
 }
@@ -47,12 +49,14 @@ impl ServerEvents {
         personal: Arc<Syncer>,
         spaces: Arc<SpaceManager>,
         presence: Arc<Presence>,
+        comments: Arc<CommentQueue>,
     ) -> Arc<Self> {
         Arc::new(Self {
             link,
             personal,
             spaces,
             presence,
+            comments,
             relink: Notify::new(),
             stop: CancellationToken::new(),
         })
@@ -80,10 +84,14 @@ impl ServerEvents {
             {
                 wait = RECONNECT_FIRST;
                 self.catch_up();
+                // Comments queued while offline go while the stream is read.
+                let following = async {
+                    tokio::join!(self.comments.replay(&session), self.read(response));
+                };
                 tokio::select! {
                     () = self.stop.cancelled() => return,
                     () = self.relink.notified() => continue,
-                    () = self.read(response) => {}
+                    () = following => {}
                 }
             }
             tokio::select! {
@@ -193,11 +201,13 @@ mod tests {
             Arc::clone(&spaces),
             Arc::new(|_| {}),
         );
+        let comments = Arc::new(CommentQueue::new(paired.dir.path().to_path_buf()));
         let events = ServerEvents::new(
             Arc::clone(&paired.link),
             Arc::clone(&paired.syncer),
             spaces,
             presence,
+            comments,
         );
         events.start(&runtime);
         // The stream's first connect syncs once; then only its events do.

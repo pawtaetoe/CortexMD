@@ -15,6 +15,7 @@ mod agent_host;
 mod agent_token;
 mod capture;
 mod commands;
+mod comment_queue;
 mod github;
 mod github_admin;
 mod github_admin_commands;
@@ -71,6 +72,7 @@ use crate::agent_endpoint::AgentAccess;
 use crate::agent_github::AppGitHubHost;
 #[cfg(desktop)]
 use crate::agent_host::AppVaultHost;
+use crate::comment_queue::CommentQueue;
 use crate::github::{GitHubEvent, GitHubWork};
 use crate::github_admin::GitHubAdmin;
 use crate::github_admin_gate::UnlockGate;
@@ -131,6 +133,8 @@ pub struct AppState {
     events: Arc<ServerEvents>,
     // Who is editing which space or shared page.
     presence: Arc<Presence>,
+    // Comment operations on space and shared pages, in order, kept while offline.
+    comments: Arc<CommentQueue>,
     // Where the Server side's copy keeps its index if it ever opens read-only, apart from
     // the Local side's, as opening one vault clears the others' there.
     server_index_cache: PathBuf,
@@ -622,6 +626,7 @@ pub fn run() {
                 &server_index_cache,
                 &device_id,
             );
+            let comments = Arc::new(CommentQueue::new(data_dir.clone()));
             #[cfg(desktop)]
             let agents = Arc::new(agent_access(
                 app.handle(),
@@ -644,6 +649,7 @@ pub fn run() {
                 Arc::clone(&syncer),
                 Arc::clone(&spaces),
                 Arc::clone(&presence),
+                Arc::clone(&comments),
             );
             app.manage(AppState {
                 sides,
@@ -652,6 +658,7 @@ pub fn run() {
                 spaces: Arc::clone(&spaces),
                 events: Arc::clone(&events),
                 presence: Arc::clone(&presence),
+                comments,
                 server_index_cache,
                 device_id,
                 #[cfg(desktop)]
@@ -744,6 +751,8 @@ pub fn run() {
             commands::accept_review,
             commands::dismiss_review,
             commands::reply_review,
+            commands::start_comment,
+            commands::delete_comment,
             commands::attachment_info,
             commands::import_attachment,
             commands::set_cover,

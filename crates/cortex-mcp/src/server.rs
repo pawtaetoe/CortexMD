@@ -7,7 +7,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
-    Actor, ActorKind, Annotation, EventDates, NoteDraft, RevHash, ReviewMode, SearchFilter,
+    Actor, ActorKind, Annotation, EventDates, Moved, NoteDraft, RevHash, ReviewMode, SearchFilter,
     SectionMode, SessionLog, Vault, VaultError, VaultPath, YamlMapping, is_date,
 };
 
@@ -299,15 +299,23 @@ impl CortexMcp {
                         return Err(ToolError::Invalid(message.to_owned()));
                     }
                     let moved = vault.move_note(&from, &to?, &expected?, actor)?;
-                    Ok(json!({
+                    let reply = json!({
                         "moved": moved.iter().map(|page| json!({
                             "from": side.name(page.from.as_str()),
                             "to": side.name(page.to.as_str()),
                         })).collect::<Vec<Value>>(),
-                    }))
+                    });
+                    Ok((reply, side.clone(), moved))
                 },
             )
             .await;
+        let result = match result {
+            Ok((reply, side, moved)) => {
+                self.follow_space_moves(&side, moved).await;
+                Ok(reply)
+            }
+            Err(error) => Err(error),
+        };
         reply::json(result)
     }
 
@@ -520,6 +528,36 @@ impl CortexMcp {
             work(vault, actor, side, note_path(path)?)
         })
         .await
+    }
+
+    // After pages moved in the space `side` serves (`@<slug>/`), the unprefixed (personal)
+    // vault's `[[@<slug>/...]]` links follow them, as the mover's own (docs/06 §5). A link
+    // left as it was fails nothing: the pages moved either way.
+    async fn follow_space_moves(&self, side: &Side, moved: Vec<Moved>) {
+        let slug = side
+            .prefix
+            .strip_prefix('@')
+            .and_then(|p| p.strip_suffix('/'));
+        let Some(slug) = slug.filter(|slug| !slug.is_empty()).map(str::to_owned) else {
+            return;
+        };
+        let sides = self.host.sides().await;
+        let Some(personal) = sides.into_iter().find(|side| side.prefix.is_empty()) else {
+            return;
+        };
+        let followed = self
+            .on_side(personal, Access::Write, move |vault, actor| {
+                vault.rewrite_space_links(&slug, &moved, actor)
+            })
+            .await;
+        match followed {
+            Ok(skipped) => {
+                for (path, error) in skipped {
+                    tracing::warn!(%path, %error, "Left a note's space links as they were");
+                }
+            }
+            Err(error) => tracing::warn!(?error, "Couldn't follow a space's moves"),
+        }
     }
 
     // Runs read-only `work` on each of `sides` in turn; one side failing fails the call.

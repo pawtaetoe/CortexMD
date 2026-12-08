@@ -35,6 +35,8 @@ struct TwoSides {
     server: SharedVault,
     local: SharedVault,
     local_writable: bool,
+    // `@local/`, or a space's `@<slug>/`.
+    prefix: &'static str,
 }
 
 impl VaultHost for TwoSides {
@@ -45,7 +47,7 @@ impl VaultHost for TwoSides {
             writable: true,
         };
         let local = Side {
-            prefix: "@local/".to_owned(),
+            prefix: self.prefix.to_owned(),
             key: LOCAL_KEY,
             writable: self.local_writable,
         };
@@ -92,6 +94,20 @@ async fn connect_with(
     local_notes: &[(&str, &str)],
     local_writable: bool,
 ) -> Harness {
+    serve(server_notes, local_notes, local_writable, "@local/").await
+}
+
+// The second vault served as the space `team`, as the server's endpoint serves one.
+async fn connect_space(server_notes: &[(&str, &str)], space_notes: &[(&str, &str)]) -> Harness {
+    serve(server_notes, space_notes, true, "@team/").await
+}
+
+async fn serve(
+    server_notes: &[(&str, &str)],
+    local_notes: &[(&str, &str)],
+    local_writable: bool,
+    prefix: &'static str,
+) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let (server, server_vault) = seeded(dir.path(), "server", server_notes);
     let (local, local_vault) = seeded(dir.path(), "local", local_notes);
@@ -99,6 +115,7 @@ async fn connect_with(
         server: server_vault,
         local: local_vault,
         local_writable,
+        prefix,
     };
     let identity = AgentIdentity {
         user: "me".to_owned(),
@@ -420,6 +437,43 @@ async fn search_keeps_to_the_space_it_names() {
             .error_code("kb_search", json!({ "query": "comet", "space": "team" }))
             .await,
         "PATH_INVALID",
+    );
+}
+
+#[tokio::test]
+async fn a_move_in_a_space_is_followed_by_links_into_it_from_the_personal_vault() {
+    // Agents may move and relink only notes that allow it.
+    let open = |body: &str| format!("---\nwrite_policy: hybrid\n---\n{body}");
+    let log = open("[[@team/plan]] [[@team/plan/step|Step]] [[plan]]\n");
+    let (plan, step) = (open("Plan\n"), open("Step\n"));
+    let harness = connect_space(
+        &[("log.md", &log)],
+        &[("plan.md", &plan), ("plan/step.md", &step)],
+    )
+    .await;
+    let moved = json!({
+        "path": "@team/plan",
+        "new_path": "@team/done/plan",
+        "rev_hash": rev(&harness.local, "plan.md"),
+    });
+    harness.ok("kb_move_note", moved).await;
+    assert!(harness.local.join("done/plan/step.md").exists());
+    let linked = open("[[@team/done/plan]] [[@team/done/plan/step|Step]] [[plan]]\n");
+    assert_eq!(
+        fs::read_to_string(harness.server.join("log.md")).unwrap(),
+        linked
+    );
+
+    // A move in the personal vault leaves links into the space as they are.
+    let moved = json!({
+        "path": "log",
+        "new_path": "notes/log",
+        "rev_hash": rev(&harness.server, "log.md"),
+    });
+    harness.ok("kb_move_note", moved).await;
+    assert_eq!(
+        fs::read_to_string(harness.server.join("notes/log.md")).unwrap(),
+        linked
     );
 }
 

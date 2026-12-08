@@ -143,7 +143,12 @@ class MainArea extends StatelessWidget {
         Positioned.fill(
           child: _PageFont(
             appearance: workspace.appearance,
-            child: NoteView(path: path, title: title, pages: workspace.pages),
+            child: NoteView(
+              path: path,
+              title: title,
+              pages: workspace.pages,
+              backend: workspace.backend,
+            ),
           ),
         ),
         Positioned(

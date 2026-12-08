@@ -62,6 +62,12 @@ class PageStore {
     }
   }
 
+  // Keeps `page` as the editor just saved it, so the page opened again shows the edits.
+  void saved(PageDoc page) {
+    final kept = _pages[page.path];
+    if (kept != null) kept.value = PageLoaded(page);
+  }
+
   Future<void> retry(String path) {
     final page = watch(path) as ValueNotifier<PageState>;
     page.value = const PageLoading();

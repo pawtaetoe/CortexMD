@@ -1,0 +1,219 @@
+// Debounced, one-at-a-time saves of the editor's body through app-core (docs/03 §2,
+// "Editor Saves"), as the React app's noteSaver does:
+// - Saves only after a real edit, so opening a note never rewrites it.
+// - Each save starts from the note as loaded or last saved (rev compare-and-swap); app-core
+//   merges writes made since, and a clean merge is shown when nothing changed meanwhile,
+//   or else saved over again.
+// - A conflict keeps the edits in a copy and shows the file as it is; a deleted note stops
+//   saving.
+// - Another app's change shows at once unless edits wait to be saved, which then merge it.
+// - A note another app holds open (FILE_IN_USE) is tried again every few seconds.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/backend.dart';
+import '../rust/api/app.dart';
+import '../rust/api/page.dart';
+import 'editor_controller.dart';
+import 'model/document.dart';
+
+const saveDelay = Duration(milliseconds: 800);
+const inUseRetry = Duration(seconds: 5);
+
+sealed class SaveState {
+  const SaveState();
+}
+
+class SaveIdle extends SaveState {
+  const SaveIdle();
+}
+
+class SaveRunning extends SaveState {
+  const SaveRunning();
+}
+
+class SaveDone extends SaveState {
+  const SaveDone({required this.merged});
+
+  final bool merged;
+}
+
+// The edits went to `copy`, as another writer's overlapped them.
+class SaveConflict extends SaveState {
+  const SaveConflict(this.copy);
+
+  final String copy;
+}
+
+// The note was deleted meanwhile; the edits went to `copy`.
+class SaveDeleted extends SaveState {
+  const SaveDeleted(this.copy);
+
+  final String copy;
+}
+
+class SaveFailed extends SaveState {
+  const SaveFailed(this.words);
+
+  final String words;
+}
+
+class NoteSaver {
+  NoteSaver({
+    required this.path,
+    required PageDoc page,
+    required this.backend,
+    required this.editor,
+    required this.onSaved,
+    this.delay = saveDelay,
+  }) : _base = page.note,
+       _title = page.title,
+       _loadedJson = page.docJson,
+       _savedVersion = editor.version;
+
+  final String path;
+  final Backend backend;
+  final EditorController editor;
+  // The page as just saved, for the pages kept in memory.
+  final void Function(PageDoc page) onSaved;
+  final Duration delay;
+  final state = ValueNotifier<SaveState>(const SaveIdle());
+
+  NoteBase _base;
+  final String? _title;
+  // The document as read, whose Markdown is the body shown until the first save.
+  String? _loadedJson;
+  String? _shownBody;
+  int _savedVersion;
+  Timer? _timer;
+  Future<void>? _running;
+  var _again = false;
+  var _closed = false;
+  var _retrying = false;
+
+  bool get _dirty => editor.version != _savedVersion;
+
+  // Edits wait to be saved, or a save failed.
+  bool get hasUnsaved => !_closed && _dirty;
+
+  // Saves after a pause in edits.
+  void schedule() {
+    if (_closed || _retrying) return;
+    _timer?.cancel();
+    _timer = Timer(delay, flush);
+  }
+
+  // Saves now, or right after the save running.
+  Future<void> flush() async {
+    _timer?.cancel();
+    if (_closed) return;
+    final running = _running;
+    if (running != null) {
+      _again = true;
+      return running;
+    }
+    if (!_dirty) return;
+    final run = _run();
+    _running = run;
+    try {
+      await run;
+    } finally {
+      _running = null;
+    }
+    if (_again) {
+      _again = false;
+      await flush();
+    }
+  }
+
+  // Saves what is left as the editor closes, without trying again after.
+  Future<void> leave() {
+    _retrying = false;
+    return flush().whenComplete(() {
+      _timer?.cancel();
+      _closed = true;
+      state.dispose();
+    });
+  }
+
+  // Shows `page`, read again after another app changed it, unless edits wait to be saved
+  // (the next save merges it then); true when it showed it.
+  bool adoptExternal(PageDoc page) {
+    if (_closed || _running != null || _dirty || page.note.rev == _base.rev) return false;
+    _base = page.note;
+    _show(page.docJson);
+    _loadedJson = page.docJson;
+    _shownBody = null;
+    return true;
+  }
+
+  void _show(String docJson) {
+    editor.replaceDocument(
+      EditorDocument.fromJson((jsonDecode(docJson) as Map).cast<String, Object?>()),
+    );
+    _savedVersion = editor.version;
+  }
+
+  String _bodyShown() => _shownBody ??= backend.markdownOf(_loadedJson!);
+
+  Future<void> _run() async {
+    final version = editor.version;
+    final json = editor.toJsonString();
+    final body = backend.markdownOf(json);
+    if (body == _bodyShown()) {
+      _savedVersion = version;
+      return;
+    }
+    _retrying = false;
+    state.value = const SaveRunning();
+    final SaveOutcome outcome;
+    try {
+      outcome = await backend.savePage(path, _base, body);
+    } on Object catch (error) {
+      _failed(error);
+      return;
+    }
+    if (_closed) return;
+    final note = outcome.note;
+    switch (outcome.status) {
+      case SaveStatus.saved:
+        _base = note!;
+        _shownBody = body;
+        _savedVersion = version;
+        state.value = const SaveDone(merged: false);
+        onSaved(PageDoc(path: path, title: _title, note: note, docJson: json));
+      case SaveStatus.merged when editor.version == version:
+        _base = note!;
+        _shownBody = backend.markdownOf(outcome.docJson!);
+        _show(outcome.docJson!);
+        state.value = const SaveDone(merged: true);
+        onSaved(PageDoc(path: path, title: _title, note: note, docJson: outcome.docJson!));
+      case SaveStatus.merged:
+        // Typed meanwhile: keep the old base, so the next save merges against disk again.
+        _again = true;
+      case SaveStatus.conflict:
+        _base = note!;
+        _shownBody = backend.markdownOf(outcome.docJson!);
+        _show(outcome.docJson!);
+        state.value = SaveConflict(outcome.copy!);
+        onSaved(PageDoc(path: path, title: _title, note: note, docJson: outcome.docJson!));
+      case SaveStatus.deleted:
+        _closed = true;
+        state.value = SaveDeleted(outcome.copy!);
+    }
+  }
+
+  void _failed(Object error) {
+    state.value = SaveFailed(failureWords(error));
+    if (error is BridgeError && error.code == 'FILE_IN_USE' && !_closed) {
+      _retrying = true;
+      _timer?.cancel();
+      _timer = Timer(inUseRetry, () {
+        _retrying = false;
+        flush();
+      });
+    }
+  }
+}

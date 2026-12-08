@@ -27,7 +27,7 @@ const TO_LOCAL: &str = "local";
 
 // A failed share call in words for the user: the server's own, when it says which rule
 // refused, else ours.
-fn share_failed(error: ApiError) -> CommandError {
+pub(crate) fn share_failed(error: ApiError) -> CommandError {
     match error {
         ApiError::Code(ErrorCode::PolicyDenied, Some(said)) => {
             CommandError::new(ErrorCode::PolicyDenied, said)
@@ -42,7 +42,7 @@ fn share_failed(error: ApiError) -> CommandError {
 
 // The user's own Server page the webview's `path` names; nothing else is shared page by
 // page (docs/06 §10, Decided Defaults 17).
-fn own_page(path: &str) -> CommandResult<VaultPath> {
+pub(crate) fn own_page(path: &str) -> CommandResult<VaultPath> {
     match Side::of(path) {
         (Side::Server, page) => Ok(VaultPath::parse(page)?),
         (Side::Local, _) => Err(CommandError::new(ErrorCode::PathInvalid, NOT_SERVER)),
@@ -72,7 +72,7 @@ pub struct DirectShare {
 // The page a share is inherited from.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Via {
-    path: String,
+    pub(crate) path: String,
     title: String,
 }
 
@@ -179,13 +179,18 @@ impl OwnShares<'_> {
     }
 }
 
-async fn own_shares(state: &AppState) -> CommandResult<OwnShares<'_>> {
+// This device's session and the user's own vault id on the server.
+pub(crate) async fn own_vault(state: &AppState) -> CommandResult<(Session, String)> {
     let session = session(&state.server).await?;
-    let vault_id = match state.server.sync_target().await {
-        Ok(Some(target)) => target.vault_id,
-        Err(Reach::Refused) => return Err(failed(ApiError::Refused)),
-        Ok(None) | Err(_) => return Err(failed(ApiError::Offline)),
-    };
+    match state.server.sync_target().await {
+        Ok(Some(target)) => Ok((session, target.vault_id)),
+        Err(Reach::Refused) => Err(failed(ApiError::Refused)),
+        Ok(None) | Err(_) => Err(failed(ApiError::Offline)),
+    }
+}
+
+async fn own_shares(state: &AppState) -> CommandResult<OwnShares<'_>> {
+    let (session, vault_id) = own_vault(state).await?;
     Ok(OwnShares {
         api: state.server.api(),
         session,

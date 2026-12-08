@@ -23,17 +23,17 @@ fn acme() -> Side {
     Side::Shared("acme".to_owned())
 }
 
-fn owner() -> Actor {
+pub(crate) fn owner() -> Actor {
     Actor::new("alice", ActorKind::Human)
 }
 
 // Alice's personal vault id on the server.
-fn owner_vault(server: &Running) -> String {
+pub(crate) fn owner_vault(server: &Running) -> String {
     let alice = server.directory.user("alice").unwrap();
     alice.vault().unwrap().to_owned()
 }
 
-async fn on_owner<T: Send + 'static>(
+pub(crate) async fn on_owner<T: Send + 'static>(
     server: &Running,
     work: impl FnOnce(&mut vault_core::Vault) -> T + Send + 'static,
 ) -> T {

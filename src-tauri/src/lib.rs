@@ -24,6 +24,9 @@ mod github_commands;
 mod github_settings;
 mod invitee;
 mod join_link;
+mod link_commands;
+#[cfg(test)]
+mod links_e2e_tests;
 // Desktop only: Import from Notion (docs/03 §6).
 #[cfg(desktop)]
 mod notion_import;
@@ -32,6 +35,7 @@ mod page_comments;
 mod peer_commands;
 mod peers;
 mod presence;
+mod public_links;
 mod secret_store;
 mod server_api;
 mod server_commands;
@@ -82,6 +86,7 @@ use crate::join_link::PendingJoin;
 use crate::orphans::Orphans;
 use crate::peers::PeerBook;
 use crate::presence::{Editing, Presence};
+use crate::public_links::LinkAddresses;
 use crate::secret_store::SecretStore;
 use crate::server_events::ServerEvents;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
@@ -176,6 +181,8 @@ pub struct AppState {
     peers: PeerBook,
     // A `cortexmd://join` link opened from another app, until the webview takes it.
     join: PendingJoin,
+    // The full addresses of the public links this device made (docs/06 §10, Code).
+    links: Arc<dyn LinkAddresses>,
 }
 
 // Why a vault folder couldn't open at launch.
@@ -451,6 +458,19 @@ fn github_admin_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
     ))
 }
 
+// Where public links' addresses are kept, as the device token.
+#[cfg(desktop)]
+fn link_address_store(_data_dir: &Path) -> Arc<dyn LinkAddresses> {
+    Arc::new(public_links::KeyringAddresses)
+}
+
+#[cfg(mobile)]
+fn link_address_store(data_dir: &Path) -> Arc<dyn LinkAddresses> {
+    Arc::new(public_links::FileAddresses {
+        data_dir: data_dir.to_path_buf(),
+    })
+}
+
 // GitHub over HTTPS with the token given.
 fn github_https() -> github::ApiFactory {
     Arc::new(|token: &str| {
@@ -613,6 +633,7 @@ pub fn run() {
             let device_id = device_id(&data_dir)?;
             let token_store = device_token_store(&data_dir);
             let server = Arc::new(ServerLink::new(data_dir.clone(), token_store));
+            let links = link_address_store(&data_dir);
             let server_index_cache = paths.app_cache_dir()?.join("server-read-only-indexes");
             let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
             let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
@@ -681,6 +702,7 @@ pub fn run() {
                 github_admin: Arc::clone(&github_admin),
                 peers,
                 join: PendingJoin::default(),
+                links,
             });
             join_link::listen(app.handle());
             github.launch();
@@ -833,6 +855,12 @@ pub fn run() {
             share_commands::unshare_page,
             share_commands::share_impact,
             share_commands::end_shares,
+            link_commands::page_links,
+            link_commands::create_link,
+            link_commands::copy_link,
+            link_commands::update_link,
+            link_commands::new_link_code,
+            link_commands::revoke_link,
             peer_commands::peers_list,
             peer_commands::peer_add,
             peer_commands::peer_edit,

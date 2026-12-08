@@ -3,6 +3,7 @@
 // on the next refresh. Each part listens only to what it shows (docs/05 §6).
 import 'package:flutter/material.dart';
 
+import '../../core/backend.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
@@ -384,7 +385,7 @@ class IssuesListing extends StatelessWidget {
               itemCount: list.length,
               itemBuilder: (context, at) => IssueRow(issues: issues, issue: list[at]),
             ),
-            IssuesBoard(:final board) => _BoardColumns(issues: issues, board: board),
+            IssuesBoard(:final board) => _BoardColumns(workspace: workspace, board: board),
           },
         ),
       ),
@@ -392,56 +393,149 @@ class IssuesListing extends StatelessWidget {
   }
 }
 
+// The Board. When the project's Status can change here, cards drag between columns: the
+// card moves at once and goes back, saying why, if the move can't be queued. The issue's
+// pane keeps its Status menu for the keyboard.
 class _BoardColumns extends StatelessWidget {
-  const _BoardColumns({required this.issues, required this.board});
+  const _BoardColumns({required this.workspace, required this.board});
 
-  final IssuesState issues;
+  final Workspace workspace;
   final IssueBoard board;
+
+  static const _width = 280.0;
+
+  Future<void> _drop(IssueSummary card, String? to) async {
+    final number = issueNumber(card.issue);
+    final where = to ?? 'No status';
+    try {
+      await workspace.issues.moveCard(card, to);
+      workspace.notices.say('Moving $number to $where. It reaches GitHub on the next refresh.');
+    } on Object catch (error) {
+      workspace.notices.error('Couldn’t move $number to $where. ${failureWords(error)}');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
+    final issues = workspace.issues;
+    final movable = issues.movableProject != null;
     return ListView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.only(bottom: Space.lg),
       children: [
         for (final column in board.columns)
-          Container(
-            width: 280,
-            margin: const EdgeInsets.only(right: Space.md),
-            padding: const EdgeInsets.all(Space.sm),
-            decoration: BoxDecoration(
-              color: palette.codeFill,
-              borderRadius: BorderRadius.circular(Space.radius + 2),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(Space.xs, Space.xs, Space.xs, Space.sm),
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      '${column.name ?? 'No status'}  ${column.issues.length}',
-                      style: TextStyle(
-                        fontSize: Font.ui,
-                        fontWeight: FontWeight.w600,
-                        color: palette.text,
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final issue in column.issues) IssueCard(issues: issues, issue: issue),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          _BoardColumn(
+            key: ValueKey(column.name),
+            column: column,
+            width: _width,
+            onDrop: movable ? (card) => _drop(card, column.name) : null,
+            cards: [
+              for (final issue in column.issues)
+                movable
+                    ? _DraggableCard(
+                        key: ValueKey(issue.issue),
+                        issues: issues,
+                        issue: issue,
+                        width: _width - 2 * Space.sm,
+                      )
+                    : IssueCard(key: ValueKey(issue.issue), issues: issues, issue: issue),
+            ],
           ),
       ],
+    );
+  }
+}
+
+// A column that takes a dragged card from another column, tinted while one is over it.
+class _BoardColumn extends StatelessWidget {
+  const _BoardColumn({
+    super.key,
+    required this.column,
+    required this.width,
+    required this.cards,
+    required this.onDrop,
+  });
+
+  final IssueColumn column;
+  final double width;
+  final List<Widget> cards;
+  final ValueChanged<IssueSummary>? onDrop;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    // Built once, so hovering a card over the column repaints its tint alone.
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xs, Space.xs, Space.xs, Space.sm),
+          child: Semantics(
+            header: true,
+            child: Text(
+              '${column.name ?? 'No status'}  ${column.issues.length}',
+              style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
+            ),
+          ),
+        ),
+        Expanded(child: ListView(children: cards)),
+      ],
+    );
+    Widget box({required bool hovered}) => AnimatedContainer(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
+      curve: Motion.curve,
+      width: width,
+      margin: const EdgeInsets.only(right: Space.md),
+      padding: const EdgeInsets.all(Space.sm),
+      decoration: BoxDecoration(
+        color: hovered
+            ? Color.alphaBlend(palette.accent.withAlpha(28), palette.codeFill)
+            : palette.codeFill,
+        borderRadius: BorderRadius.circular(Space.radius + 2),
+        border: Border.all(color: hovered ? palette.accent : Colors.transparent),
+      ),
+      child: content,
+    );
+    final drop = onDrop;
+    if (drop == null) return box(hovered: false);
+    return DragTarget<IssueSummary>(
+      onWillAcceptWithDetails: (details) =>
+          !column.issues.any((each) => each.issue == details.data.issue),
+      onAcceptWithDetails: (details) => drop(details.data),
+      builder: (context, candidates, _) => box(hovered: candidates.isNotEmpty),
+    );
+  }
+}
+
+// A Board card that drags to another column; it stays dimmed in place while it moves.
+class _DraggableCard extends StatelessWidget {
+  const _DraggableCard({super.key, required this.issues, required this.issue, required this.width});
+
+  final IssuesState issues;
+  final IssueSummary issue;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final card = IssueCard(issues: issues, issue: issue);
+    return Draggable<IssueSummary>(
+      data: issue,
+      feedback: Material(
+        type: MaterialType.transparency,
+        child: Container(
+          width: width,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Space.radius),
+            boxShadow: [
+              BoxShadow(color: palette.backdrop, blurRadius: 12, offset: const Offset(0, 4)),
+            ],
+          ),
+          child: card,
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.4, child: card),
+      child: card,
     );
   }
 }

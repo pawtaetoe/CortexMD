@@ -150,6 +150,52 @@ class IssuesState {
     reload();
   }
 
+  // The Board's project, when its Status can be changed from here.
+  IssueProject? get movableProject {
+    final project = projects.value.firstOrNull;
+    return project != null && project.canUpdate ? project : null;
+  }
+
+  // Moves a Board card to the column `to` (null for No status) at once, queuing the Status
+  // change. If it can't be queued, the Board goes back as it was and the error is rethrown.
+  Future<void> moveCard(IssueSummary card, String? to) async {
+    final project = movableProject;
+    final before = shown.value;
+    if (project == null || before is! IssuesBoard) return;
+    final moved = IssueSummary(
+      issue: card.issue,
+      title: card.title,
+      state: card.state,
+      labels: card.labels,
+      assignees: card.assignees,
+      updatedAt: card.updatedAt,
+      pending: true,
+    );
+    final optimistic = IssuesBoard(
+      IssueBoard(
+        columns: [
+          for (final column in before.board.columns)
+            IssueColumn(
+              name: column.name,
+              issues: [
+                if (column.name == to) moved,
+                for (final each in column.issues)
+                  if (each.issue != card.issue) each,
+              ],
+            ),
+        ],
+      ),
+    );
+    shown.value = optimistic;
+    try {
+      await _github.setStatus(card.issue, project.id, to);
+    } on Object {
+      // A Board read since then already shows what the mirror holds.
+      if (identical(shown.value, optimistic)) shown.value = before;
+      rethrow;
+    }
+  }
+
   // Sends queued edits and refreshes now.
   Future<void> refresh() async {
     try {

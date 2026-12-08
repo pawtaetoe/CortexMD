@@ -189,8 +189,16 @@ class FakeGitHub implements GitHubCalls {
     return QueuedWrite(opId: 'op-comment', status: 'pending', target: issue);
   }
 
+  // Refuses the next Status move with these words.
+  String? failStatus;
+
   @override
   Future<QueuedWrite> setStatus(String issue, String project, String? status) async {
+    final failure = failStatus;
+    if (failure != null) {
+      failStatus = null;
+      throw BridgeError(code: 'POLICY_DENIED', message: failure);
+    }
     statusMoves.add((issue, status));
     return QueuedWrite(opId: 'op-status', status: 'pending', target: issue);
   }

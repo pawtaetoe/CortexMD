@@ -82,6 +82,76 @@ void main() {
       expect(counts.of(MainArea), 0);
     });
 
+    testWidgets('a Board card dragged to another column moves there at once', (tester) async {
+      final fake = await _openIssues(tester);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+
+      final card = find.text('Calendar week view drops all-day events');
+      final gesture = await tester.startGesture(tester.getCenter(card));
+      await tester.pump(const Duration(milliseconds: 50));
+      final done = tester.getCenter(find.text('Done  1'));
+      await gesture.moveTo(done.translate(0, 40));
+      await tester.pump();
+      // Hovering tints the column alone: no card, row or listing redraws.
+      final counts = BuildCounts()..start();
+      await gesture.moveTo(done.translate(10, 60));
+      await tester.pump();
+      counts.stop();
+      expect(counts.of(IssueCard), 0);
+      expect(counts.of(IssuesListing), 0);
+
+      final dropping = BuildCounts()..start();
+      await gesture.up();
+      await tester.pump();
+      dropping.stop();
+      // The Board's columns redraw with the card in its new place, marked as waiting; the
+      // view around them doesn't.
+      expect(find.text('Done  2'), findsOneWidget);
+      expect(find.text('Todo  1'), findsOneWidget);
+      expect(dropping.of(IssueCard), 5);
+      expect(dropping.of(IssuesListing), 0);
+      expect(dropping.of(IssuesView), 0);
+      expect(dropping.of(Sidebar), 0);
+      expect(dropping.of(TabStrip), 0);
+      await tester.pumpAndSettle();
+      expect(fake.github.statusMoves, [('octo/notes#12', 'Done')]);
+      expect(
+        find.text('Moving #12 to Done. It reaches GitHub on the next refresh.'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.ancestor(of: card, matching: find.byType(IssueCard)),
+          matching: find.byType(PendingMark),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a card that can’t move goes back and says why', (tester) async {
+      final fake = FakeBackend();
+      fake.github.failStatus = 'The project can’t be changed with this token.';
+      await _openIssues(tester, backend: fake);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+
+      await tester.drag(
+        find.text('Calendar week view drops all-day events'),
+        tester.getCenter(find.text('Done  1')) -
+            tester.getCenter(find.text('Calendar week view drops all-day events')) +
+            const Offset(0, 40),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.github.statusMoves, isEmpty);
+      expect(find.text('Todo  2'), findsOneWidget);
+      expect(find.text('Done  1'), findsOneWidget);
+      expect(
+        find.text('Couldn’t move #12 to Done. The project can’t be changed with this token.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('selecting an issue redraws its row and opens it beside the list', (tester) async {
       await _openIssues(tester);
 

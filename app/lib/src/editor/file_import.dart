@@ -5,8 +5,8 @@
 // words while it runs.
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../core/backend.dart';
@@ -19,6 +19,15 @@ import 'review.dart';
 const maxAttachmentBytes = 100 * 1024 * 1024;
 
 final _imageFile = RegExp(r'\.(png|jpe?g|gif|webp|svg|bmp|avif)$', caseSensitive: false);
+
+// The images a phone's keyboard may insert, by their file extension.
+const _insertable = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+};
+final insertableImages = _insertable.keys.toList();
 
 sealed class ImportStatus {
   const ImportStatus();
@@ -75,6 +84,19 @@ class FileImport {
     if (!file.isAbsolute || !await file.exists()) return false;
     unawaited(put([(name: file.uri.pathSegments.last, size: file.length, read: file.readAsBytes)]));
     return true;
+  }
+
+  // An image a phone's keyboard inserted, as its clipboard paste or a GIF; it goes in after
+  // the caret's block, named for its kind so the vault keeps its format.
+  void inserted(KeyboardInsertedContent content) {
+    final bytes = content.data;
+    final extension = _insertable[content.mimeType];
+    if (!editor.editable || bytes == null || extension == null) return;
+    unawaited(
+      put([
+        (name: 'Pasted image.$extension', size: () async => bytes.length, read: () async => bytes),
+      ]),
+    );
   }
 
   // Files dropped at `global`: the caret goes there, then each goes in after its block.

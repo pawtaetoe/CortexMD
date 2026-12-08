@@ -265,6 +265,31 @@ void main() {
       expect(backend.imports, [(editorPage, 'rev-0', null, null, 3)]);
     });
 
+    testWidgets('an image a phone keyboard inserts is stored in its own format', (tester) async {
+      final backend = FakeBackend();
+      final (editor, _) = await openPage(tester, _body, backend: backend);
+      await caret(tester, editor, 0, 3);
+
+      final line = tester.widget<EditableText>(
+        find.descendant(of: find.byType(LineRow).first, matching: find.byType(EditableText)),
+      );
+      final insert = line.contentInsertionConfiguration!;
+      expect(insert.allowedMimeTypes, contains('image/gif'));
+      insert.onContentInserted(
+        KeyboardInsertedContent(
+          mimeType: 'image/gif',
+          uri: 'content://keyboard/1',
+          data: Uint8List.fromList([7, 8]),
+        ),
+      );
+      // Anything else a keyboard sends is left out.
+      insert.onContentInserted(
+        const KeyboardInsertedContent(mimeType: 'video/mp4', uri: 'content://keyboard/2'),
+      );
+      await tester.pumpAndSettle();
+      expect(backend.imports, [(editorPage, 'rev-0', null, 'Pasted image.gif', 2)]);
+    });
+
     testWidgets('a failed import says why and can be dismissed', (tester) async {
       FakeClipboard(tester);
       final backend = FakeBackend()

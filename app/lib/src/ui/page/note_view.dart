@@ -154,7 +154,8 @@ class _PageBodyState extends State<PageBody> {
     _editor
       ..onEdited = _saver.schedule
       ..review = _review
-      ..pasteFile = _files?.paste;
+      ..pasteFile = _files?.paste
+      ..insertContent = _files?.inserted;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     _view = EditorView(
       editor: _editor,

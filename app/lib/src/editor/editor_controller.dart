@@ -56,6 +56,9 @@ class EditorController {
   // Takes a paste that is a file (the clipboard's image, or an image file's path as
   // `text`); true when it did. Set by the page.
   Future<bool> Function(String? text)? pasteFile;
+  // Takes an image a phone's keyboard inserts (pasted from its clipboard, or a GIF or
+  // sticker); set by the page where it can be edited.
+  void Function(KeyboardInsertedContent content)? insertContent;
   PageReview? _review;
   String? _hoveredThread;
 

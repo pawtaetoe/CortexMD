@@ -11,6 +11,7 @@ import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
+import '../file_import.dart';
 import '../inline_menu.dart';
 import '../line_handle.dart';
 import '../line_shape.dart';
@@ -220,6 +221,12 @@ class LineBody extends StatelessWidget {
           showSelectionHandles: false,
           autocorrect: false,
           enableSuggestions: false,
+          contentInsertionConfiguration: editor.insertContent == null
+              ? null
+              : ContentInsertionConfiguration(
+                  onContentInserted: editor.insertContent!,
+                  allowedMimeTypes: insertableImages,
+                ),
           onTapOutside: (_) {},
         ),
       ),

@@ -9,15 +9,19 @@ import {
   syncNow,
 } from '../vault/vault.js'
 import { lastSyncedText, syncView } from '../vault/syncStatus.js'
+import { readJoinLink, signIn } from '../server/account.js'
+import { JoinSheet } from '../server/JoinSheet.jsx'
 import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 import { SettingsSection } from './SettingsSection.jsx'
 import { SWITCH, field, smallButton } from './settingsControls.js'
 
-// Settings → Server (docs/03 §4): the switch, the server's address, pairing this device with
-// a code from `cortex-server pair`, whether the server answers, and Sync now.
+// Settings → Server (docs/03 §4): the switch, the server's address (or a pasted invite link,
+// which opens the Join sheet), pairing this device with a code from `cortex-server pair` or
+// a sign-in email, whether the server answers, and Sync now.
 // - `onChange(info)`: the server was turned on or off or paired, as vault.js `serverInfo`
 //   gives it, so the sidebar can show or hide the Server side.
-export function ServerSettings({ onChange }) {
+// - `onInfo(info)`: the settings shown, each time they are read or change.
+export function ServerSettings({ onChange, onInfo }) {
   // `{ info, status }` as serverInfo and serverStatus give them, or `{ error }`; null until
   // loaded.
   const [loaded, setLoaded] = useState(null)
@@ -28,6 +32,17 @@ export function ServerSettings({ onChange }) {
   const [busy, setBusy] = useState(false)
   // `{ kind: 'done' | 'error', text }` after an action.
   const [note, setNote] = useState(null)
+  // A pasted invite link being confirmed, as `readJoinLink` gives it.
+  const [joining, setJoining] = useState(null)
+  // The sign-in email form: closed (null), or the address as typed.
+  const [email, setEmail] = useState(null)
+  // The address of a server that said it can't send email, so Sign in hides for it.
+  const [noEmail, setNoEmail] = useState(null)
+
+  const info = loaded?.info
+  useEffect(() => {
+    if (info) onInfo?.(info)
+  }, [info, onInfo])
 
   const load = useCallback(async () => setLoaded(await fetchServer()), [])
   useEffect(() => {
@@ -83,18 +98,61 @@ export function ServerSettings({ onChange }) {
     )
   }
 
-  const { info, status } = loaded
+  const { status } = loaded
   const url = typedUrl ?? info.url ?? ''
   const urlChanged = url.trim() !== (info.url ?? '')
+  // An invite or sign-in link pasted where the address goes.
+  const pastedLink = url.trim().toLowerCase().startsWith('cortexmd:')
   const paired = Boolean(info.deviceId)
   const refused = status?.reach === 'refused'
+  const unpaired = info.enabled && info.url && (!paired || refused)
   const toggle = (id) => {
     const on = id === 'on'
-    if (on !== info.enabled) run(() => setServer(on, url.trim() || null))
+    if (on !== info.enabled && !pastedLink) run(() => setServer(on, url.trim() || null))
   }
-  const saveUrl = (event) => {
+  const saveUrl = async (event) => {
     event.preventDefault()
-    if (urlChanged) run(() => setServer(info.enabled, url.trim() || null), 'Saved the address.')
+    if (pastedLink) {
+      setNote(null)
+      try {
+        setJoining(await readJoinLink(url))
+      } catch (error) {
+        setNote({ kind: 'error', text: errorMessage(error) })
+      }
+    } else if (urlChanged) {
+      run(() => setServer(info.enabled, url.trim() || null), 'Saved the address.')
+    }
+  }
+  const joined = async (next) => {
+    const host = joining.host
+    setLoaded({ info: next, status: await serverStatus().catch(() => null) })
+    setTypedUrl(null)
+    onChange?.(next)
+    setNote({ kind: 'done', text: `Joined ${host}. Its pages show under Server.` })
+  }
+  const sendSignIn = (event) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setNote(null)
+    signIn(info.url, email)
+      .then(
+        () => {
+          setEmail(null)
+          setNote({
+            kind: 'done',
+            text: 'Check your email for a sign-in link. It works for 15 minutes.',
+          })
+        },
+        (error) => {
+          if (error?.code === 'POLICY_DENIED') {
+            setNoEmail(info.url)
+            setEmail(null)
+          }
+          setNote({ kind: 'error', text: errorMessage(error) })
+        },
+      )
+      .finally(() => setBusy(false))
   }
   const pair = (event) => {
     event.preventDefault()
@@ -125,19 +183,23 @@ export function ServerSettings({ onChange }) {
             type="url"
             value={url}
             placeholder="https://notes.example.com"
+            aria-describedby="server-address-hint"
             onChange={(event) => setTypedUrl(event.target.value)}
             className={field}
           />
         </label>
         <button type="submit" disabled={busy || !urlChanged} className={smallButton}>
-          Save
+          {pastedLink ? 'Join…' : 'Save'}
         </button>
       </form>
-      {info.enabled && info.url && (!paired || refused) && (
+      <p id="server-address-hint" className="text-xs text-stone-500 dark:text-stone-400">
+        Got an invite link? Paste it here to join that server.
+      </p>
+      {unpaired && (
         <form onSubmit={pair} className="space-y-2">
           <p className="text-xs text-stone-500 dark:text-stone-400">
             On the server, run <code>cortex-server pair</code> with your user name, then enter the
-            code it prints.
+            code it prints. Or add this device from Settings → Devices on one already paired.
           </p>
           <label className="block space-y-1 text-xs text-stone-600 dark:text-stone-300">
             <span className="block">Pairing code</span>
@@ -167,6 +229,34 @@ export function ServerSettings({ onChange }) {
           >
             {busy ? 'Pairing…' : 'Pair'}
           </button>
+        </form>
+      )}
+      {unpaired && noEmail !== info.url && email === null && (
+        <button type="button" disabled={busy} onClick={() => setEmail('')} className={smallButton}>
+          Sign in with email
+        </button>
+      )}
+      {unpaired && noEmail !== info.url && email !== null && (
+        <form onSubmit={sendSignIn} className="space-y-2">
+          <label className="block space-y-1 text-xs text-stone-600 dark:text-stone-300">
+            <span className="block">Your email on this server</span>
+            <input
+              type="email"
+              autoComplete="email"
+              autoFocus
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              className={field}
+            />
+          </label>
+          <div className="flex gap-2">
+            <button type="submit" disabled={busy || !email.trim()} className={smallButton}>
+              {busy ? 'Sending…' : 'Send sign-in link'}
+            </button>
+            <button type="button" onClick={() => setEmail(null)} className={smallButton}>
+              Cancel
+            </button>
+          </div>
         </form>
       )}
       {info.enabled && paired && (
@@ -201,6 +291,14 @@ export function ServerSettings({ onChange }) {
       >
         {note?.text}
       </p>
+      {joining && (
+        <JoinSheet
+          link={joining}
+          current={info}
+          onJoined={joined}
+          onClose={() => setJoining(null)}
+        />
+      )}
     </Section>
   )
 }

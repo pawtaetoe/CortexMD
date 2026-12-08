@@ -11,6 +11,7 @@ import { NotePicker } from './editor/components/NotePicker.jsx'
 import { PageMenu } from './sidebar/PageMenu.jsx'
 import { RenamedNotice, hasRenames, renamedSummary, renamesOf } from './panels/RenamedNotice.jsx'
 import { SettingsView } from './panels/SettingsView.jsx'
+import { JoinPrompt } from './server/JoinPrompt.jsx'
 import { Sidebar } from './sidebar/Sidebar.jsx'
 import { VaultPanel } from './vault/VaultPanel.jsx'
 import { isLinkJump } from './editor/extensions/linkJump.js'
@@ -159,6 +160,8 @@ export function App({ vault, initial, onSwitched }) {
   // side each page is on.
   const [serverActive, setServerActive] = useState(false)
   const syncStatus = useSyncStatus(serverActive)
+  // Goes up each time a join link paired this device, so Settings reads the server again.
+  const [joins, setJoins] = useState(0)
   useEffect(() => {
     serverInfo().then(
       (info) => setServerActive(Boolean(info?.active)),
@@ -692,6 +695,14 @@ export function App({ vault, initial, onSwitched }) {
     showTabs((state) =>
       tabsOn ? focusOrOpen(state, SETTINGS_TAB) : showInActive(state, SETTINGS_TAB),
     )
+  // The server was turned on or off, paired or signed out (vault.js `serverInfo`).
+  const serverChanged = (info) => {
+    setServerActive(Boolean(info.active))
+    // The Server side's pages close with it, their tabs too.
+    if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
+    loadNotes()
+  }
+  const reportProblem = useCallback((message) => setOpenError({ entry: null, message }), [])
   const chooseAdminRepo = (repo) => {
     writeAdminRepo(repo)
     setAdminRepo(repo)
@@ -1429,12 +1440,8 @@ export function App({ vault, initial, onSwitched }) {
                     onWidth={chooseWidth}
                     font={fonts.defaults}
                     onFont={fonts.chooseDefault}
-                    onServerChange={(info) => {
-                      setServerActive(Boolean(info.active))
-                      // The Server side's pages close with it, their tabs too.
-                      if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
-                      loadNotes()
-                    }}
+                    onServerChange={serverChanged}
+                    serverVersion={joins}
                     onManageRepos={() => showAdmin()}
                     onImportNotion={importFromNotion}
                     importing={Boolean(importing)}
@@ -1545,6 +1552,14 @@ export function App({ vault, initial, onSwitched }) {
             }
           />
         )}
+        <JoinPrompt
+          onJoined={(info) => {
+            serverChanged(info)
+            setJoins((count) => count + 1)
+          }}
+          onNews={setNews}
+          onProblem={reportProblem}
+        />
         {captureOpen && (
           <CaptureSheet
             onSaved={(path) => {

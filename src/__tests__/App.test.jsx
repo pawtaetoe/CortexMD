@@ -39,6 +39,12 @@ vi.mock('../vault/vault.js', async (importOriginal) => ({
   saveNote: vi.fn(),
 }))
 
+vi.mock('../server/account.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  onJoinLink: vi.fn(async () => () => {}),
+  takeJoinLink: vi.fn(async () => null),
+}))
+
 vi.mock('../github/github.js', async (importOriginal) => ({
   ...(await importOriginal()),
   githubInfo: vi.fn(async () => ({ token: 'none', repos: [], agentRepos: [] })),

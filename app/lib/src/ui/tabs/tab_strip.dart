@@ -81,8 +81,9 @@ class _TabStripState extends State<TabStrip> {
     final at = _tabs.tabs.value.indexWhere((tab) => tab.id == _tabs.activeId.value);
     if (at < 0) return;
     final position = _scroll.position;
-    final start = at * _width;
-    final end = start + _width;
+    // Clear of the fades, so its title and × show whole.
+    final start = at * _width - _fadeWidth;
+    final end = (at + 1) * _width + _fadeWidth;
     final double to;
     if (start < position.pixels) {
       to = start;

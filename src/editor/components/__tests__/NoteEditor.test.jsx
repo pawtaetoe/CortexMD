@@ -4,11 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toggleFold } from '../../extensions/headingFolds.js'
 import {
+  acceptReview,
   compareNotes,
+  dismissReview,
   keepCopy,
   keepTheirs,
   linkedFrom,
   readNote,
+  replyReview,
   saveNote,
 } from '../../../vault/vault.js'
 import { NoteEditor } from '../NoteEditor.jsx'
@@ -21,6 +24,9 @@ vi.mock('../../../vault/vault.js', async (importOriginal) => ({
   compareNotes: vi.fn(),
   keepCopy: vi.fn(),
   keepTheirs: vi.fn(async () => {}),
+  acceptReview: vi.fn(),
+  dismissReview: vi.fn(),
+  replyReview: vi.fn(),
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -328,6 +334,178 @@ describe('NoteEditor, a conflict copy found later', () => {
   it('shows no copy notice on other pages', async () => {
     await mount()
     expect(notice()).toBeNull()
+  })
+})
+
+describe('NoteEditor, agent review', () => {
+  const BODY = 'Keep <mark data-c="c1">this</mark> and <mark data-c="c2">that</mark>.\n'
+  const CARDS = [
+    {
+      id: 'c1',
+      title: '“this”',
+      mode: 'suggest',
+      comment: 'Sharper.',
+      suggestion: { old: 'this', new: 'these' },
+      replies: [],
+    },
+    {
+      id: 'c2',
+      title: '“that”',
+      mode: 'comment_only',
+      comment: 'Why?',
+      suggestion: null,
+      replies: [],
+    },
+  ]
+  const withReviews = (body, reviews, rev) => ({
+    frontmatter: '',
+    body,
+    review: '',
+    properties: {},
+    rev,
+    reviews,
+  })
+
+  const drawer = () => container.querySelector('[role="dialog"][aria-labelledby="review-heading"]')
+  const card = (id) => container.querySelector(`[data-review-card="${id}"]`)
+  const button = (within, label) =>
+    [...within.querySelectorAll('button')].find((b) => b.textContent === label)
+  const settle = () => act(async () => {})
+  const clickPassage = (id) =>
+    act(() => {
+      const view = body().editor.view
+      const pos = view.posAtDOM(container.querySelector(`mark[data-c="${id}"]`), 0) + 1
+      view.someProp('handleClick', (f) => f(view, pos, new MouseEvent('click')))
+    })
+
+  beforeEach(() => {
+    // jsdom has no layout, so scrolling is a no-op.
+    Element.prototype.scrollIntoView = () => {}
+    window.scrollBy = () => {}
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  })
+
+  it('shows a passage’s card when it is clicked, and closes back to the text', async () => {
+    await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
+    expect(drawer()).toBeNull()
+    const comments = () => container.querySelector('[aria-label="2 open comments"]')
+    expect(comments().title).toBe('Show review comments')
+    clickPassage('c2')
+    expect(document.activeElement).toBe(card('c2'))
+    expect(card('c1').textContent).toContain('Sharper.')
+    // The drawer covers the button, so its tooltip goes.
+    expect(comments().hasAttribute('title')).toBe(false)
+    act(() => container.querySelector('[aria-label="Close review"]').click())
+    expect(drawer()).toBeNull()
+    // The editor focuses on the next frame.
+    await act(() => new Promise(requestAnimationFrame))
+    expect(body().contains(document.activeElement)).toBe(true)
+    expect(body().editor.state.selection.empty).toBe(true)
+  })
+
+  it('accepts a change from the saved note and moves on to the next card', async () => {
+    acceptReview.mockResolvedValue(
+      withReviews('Keep these and <mark data-c="c2">that</mark>.\n', [CARDS[1]], 'r2'),
+    )
+    await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
+    clickPassage('c1')
+    act(() => button(card('c1'), 'Accept Change').click())
+    await settle()
+    expect(acceptReview).toHaveBeenCalledExactlyOnceWith('plan.md', 'r1', 'c1')
+    expect(body().textContent).toContain('Keep these and that')
+    expect(card('c1')).toBeNull()
+    expect(document.activeElement).toBe(card('c2'))
+  })
+
+  it('closes after dismissing the last comment', async () => {
+    dismissReview.mockResolvedValue(withReviews('Keep this.\n', [], 'r2'))
+    await mount({
+      initialNote: withReviews('Keep <mark data-c="c2">this</mark>.\n', [CARDS[1]], 'r1'),
+    })
+    clickPassage('c2')
+    act(() => button(card('c2'), 'Dismiss').click())
+    await settle()
+    expect(dismissReview).toHaveBeenCalledExactlyOnceWith('plan.md', 'r1', 'c2')
+    expect(drawer()).toBeNull()
+    expect(body().querySelector('mark')).toBeNull()
+    // No selection is left behind for the formatting toolbar.
+    expect(body().editor.state.selection.empty).toBe(true)
+  })
+
+  it('sends a reply against the note as saved', async () => {
+    const replied = { ...CARDS[1], replies: ['Because.'] }
+    replyReview.mockResolvedValue(withReviews(BODY, [CARDS[0], replied], 'r2'))
+    await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
+    clickPassage('c2')
+    const input = card('c2').querySelector('input')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(
+        input,
+        'Because.',
+      )
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => button(card('c2'), 'Reply').click())
+    await settle()
+    expect(replyReview).toHaveBeenCalledExactlyOnceWith('plan.md', 'r1', 'c2', 'Because.')
+    expect(card('c2').textContent).toContain('You: Because.')
+  })
+
+  it('shows the newer note when it changed under an accept', async () => {
+    acceptReview.mockRejectedValue({ code: 'STALE_REV', message: 'stale' })
+    readNote.mockResolvedValue(withReviews('Rewritten.\n', [], 'r5'))
+    await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
+    clickPassage('c1')
+    act(() => button(card('c1'), 'Accept Change').click())
+    await settle()
+    expect(body().textContent).toBe('Rewritten.')
+    expect(drawer()).toBeNull()
+  })
+
+  // The page bar's comments button, while it can be pressed (not fading out).
+  const commentsButton = () =>
+    [
+      ...container.querySelectorAll(
+        'button[aria-label$="open comments"], button[aria-label$="open comment"]',
+      ),
+    ].find((each) => !each.hasAttribute('aria-hidden'))
+
+  it('shows no comments button on a page without open comments', async () => {
+    await mount({ initialNote: withReviews('Plain.\n', [], 'r1') })
+    expect(commentsButton()).toBeUndefined()
+    expect(container.textContent).not.toContain('💬')
+  })
+
+  it('counts the open comments before History and opens the drawer on the first', async () => {
+    await mount({ initialNote: withReviews(BODY, CARDS, 'r1') })
+    const shown = commentsButton()
+    expect(shown.getAttribute('aria-label')).toBe('2 open comments')
+    expect(shown.textContent).toBe('💬 2')
+    expect(shown.nextElementSibling.textContent).toBe('History')
+    act(() => shown.click())
+    expect(drawer()).not.toBeNull()
+    // The first in page order.
+    expect(document.activeElement).toBe(card('c1'))
+  })
+
+  it('fades the button out once the last comment is dismissed', async () => {
+    dismissReview.mockResolvedValue(withReviews('Keep this.\n', [], 'r2'))
+    await mount({
+      initialNote: withReviews('Keep <mark data-c="c2">this</mark>.\n', [CARDS[1]], 'r1'),
+    })
+    expect(commentsButton().getAttribute('aria-label')).toBe('1 open comment')
+    act(() => commentsButton().click())
+    act(() => button(card('c2'), 'Dismiss').click())
+    await settle()
+    // Out of reach while it fades, then gone.
+    const leaving = container.querySelector('button[aria-label="1 open comment"]')
+    expect(leaving.getAttribute('aria-hidden')).toBe('true')
+    expect(leaving.hasAttribute('inert')).toBe(true)
+    expect(leaving.className).toContain('fade-leave')
+    expect(commentsButton()).toBeUndefined()
+    // jsdom lacks CSS animations, so React listens for the prefixed name.
+    act(() => leaving.dispatchEvent(new Event('webkitAnimationEnd', { bubbles: true })))
+    expect(container.querySelector('button[aria-label="1 open comment"]')).toBeNull()
   })
 })
 

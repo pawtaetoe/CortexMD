@@ -1,7 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["crates/cortex-mcp", "crates/cortex-server", "crates/cortex-sync-client", "crates/vault-core", "src-tauri"]
+members = ["crates/app-bridge", "crates/app-core","crates/cortex-mcp", "crates/cortex-server", "crates/cortex-sync-client", "crates/github-sync", "crates/md-codec", "crates/vault-core", "src-tauri"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
+
+# Debug builds keep file and line numbers for our crates and no debug info for
+# dependencies, so each build is a fraction of the size; backtraces still show lines.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

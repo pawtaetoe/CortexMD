@@ -1,0 +1,11 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - linux/**
+    - rust_builder/cargokit/**
+
+# As wide as rustfmt's lines in the crates.
+formatter:
+  page_width: 100

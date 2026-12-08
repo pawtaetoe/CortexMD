@@ -5,6 +5,10 @@ import { flushSync } from 'react-dom'
 const isWebKitGtk = () =>
   /Linux.*AppleWebKit.*Safari\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent)
 
+// Whether the user asked for less motion.
+export const reducesMotion = () =>
+  Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+
 // Shows a view change with motion (docs/03 §4, Look & Motion): the old view crossfades into
 // the new one with a slight slide, and `from`, the element that was clicked, if any, morphs
 // into the opened note's title (`.note-title`). `update` changes React state.
@@ -16,7 +20,7 @@ export function showView(update, from = null) {
     return
   }
   const root = document.documentElement
-  const morph = from !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const morph = from !== null && !reducesMotion()
   // Only the old view's source and the new view's title carry the shared name, never both.
   if (morph) from.setAttribute('data-morph-from', '')
   root.classList.add('view-transition')

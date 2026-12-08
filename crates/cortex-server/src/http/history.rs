@@ -14,6 +14,8 @@ use vault_core::VaultPath;
 use crate::domain::directory::DeviceSession;
 use crate::domain::git::{Git, is_commit_id};
 use crate::domain::history;
+use crate::domain::shares::{ShareView, is_share_root};
+use crate::http::share_root;
 use crate::http::vaults::accessible;
 use crate::http::{ApiError, AppState, blocking};
 
@@ -44,16 +46,33 @@ struct Entry {
     hash: Option<String>,
 }
 
-// What both routes check first: access to the vault, and a valid note path.
-fn target(
+// What both routes check first: access to the vault, and a valid note path. On a share
+// root, the owner's repository and path, and the view versions are projected through.
+async fn target(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
     path: &str,
-) -> Result<(Arc<Git>, PathBuf, VaultPath), ApiError> {
-    let vault = accessible(state, session, vault_id)?;
+) -> Result<(Arc<Git>, PathBuf, VaultPath, Option<ShareView>), ApiError> {
     let path = VaultPath::parse(path)?;
-    Ok((Arc::clone(&state.git), vault.root.clone(), path))
+    if is_share_root(vault_id) {
+        let (git, root, owner, view) =
+            share_root::history_target(state, &session.user, vault_id, path).await?;
+        return Ok((git, root, owner, Some(view)));
+    }
+    let (vault, _) = accessible(state, session, vault_id).await?;
+    Ok((Arc::clone(&state.git), vault.root.clone(), path, None))
+}
+
+// `bytes` as `view` shows them, or as they are without one.
+fn seen(view: Option<&ShareView>, bytes: Vec<u8>) -> Vec<u8> {
+    match view {
+        Some(view) => view
+            .projection()
+            .project(&String::from_utf8_lossy(&bytes))
+            .into_bytes(),
+        None => bytes,
+    }
 }
 
 pub async fn page(
@@ -62,14 +81,18 @@ pub async fn page(
     Path(vault_id): Path<String>,
     Query(query): Query<PageQuery>,
 ) -> Result<Json<PageResponse>, ApiError> {
-    let (git, root, path) = target(&state, &session, &vault_id, &query.path)?;
+    let (git, root, path, view) = target(&state, &session, &vault_id, &query.path).await?;
     if let Some(before) = &query.before
         && !is_commit_id(before)
     {
         return Err(ApiError::not_found("commit"));
     }
-    let page =
-        blocking(move || Ok(history::page(&git, &root, &path, query.before.as_deref())?)).await?;
+    let page = blocking(move || {
+        let before = query.before.as_deref();
+        let seen = |bytes| seen(view.as_ref(), bytes);
+        Ok(history::page_seen(&git, &root, &path, before, seen)?)
+    })
+    .await?;
     Ok(Json(PageResponse {
         entries: page
             .entries
@@ -91,7 +114,7 @@ pub async fn blob(
     Path(vault_id): Path<String>,
     Query(query): Query<BlobQuery>,
 ) -> Result<Response, ApiError> {
-    let (git, root, path) = target(&state, &session, &vault_id, &query.path)?;
+    let (git, root, path, view) = target(&state, &session, &vault_id, &query.path).await?;
     if !is_commit_id(&query.commit) {
         return Err(ApiError::not_found("commit"));
     }
@@ -99,6 +122,7 @@ pub async fn blob(
     let bytes = blocking(move || Ok(history::version(&git, &root, &path, &query.commit)?))
         .await?
         .ok_or_else(|| ApiError::not_found("that version"))?;
+    let bytes = seen(view.as_ref(), bytes);
     let content_type = if is_note {
         "text/markdown; charset=utf-8"
     } else {

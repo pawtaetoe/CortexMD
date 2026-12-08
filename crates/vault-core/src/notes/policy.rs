@@ -116,8 +116,12 @@ pub(crate) fn authorize_change(
 // Notes an agent may never change, so it can never plant persistent instructions.
 // Folded, so a case variant can't reach them on a case-insensitive filesystem.
 fn always_locked(path: &VaultPath) -> bool {
-    let key = path.fold_key();
-    key == "agents.md" || key.starts_with("templates/")
+    is_template(path) || path.fold_key() == "agents.md"
+}
+
+// Under the root `templates/` folder, ignoring case (docs/01 §1).
+pub(crate) fn is_template(path: &VaultPath) -> bool {
+    path.fold_key().starts_with("templates/")
 }
 
 fn agent_allowed(op: AgentOp, policy: WritePolicy) -> bool {

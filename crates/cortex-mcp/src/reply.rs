@@ -1,7 +1,7 @@
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use vault_core::{ErrorCode, VaultError};
+use vault_core::{ErrorCode, RepoName, VaultError};
 
 use crate::host::Side;
 
@@ -12,6 +12,16 @@ pub(crate) enum ToolError {
     // An argument no vault call could take; the message says which.
     Invalid(String),
     Unavailable,
+    // A write to a side agents may only read; holds its prefix.
+    ReadOnlySide(String),
+    // The mirror's own failure, from a gh_* tool or the briefing.
+    GitHub(github_sync::Error),
+    // A write to a repository outside the endpoint's allowlist.
+    RepoNotAllowed(RepoName),
+    // No mirror serves this endpoint (or this token's user on the server).
+    NoMirror,
+    // The token can't move project items, so gh_set_status is off.
+    StatusMovesOff,
 }
 
 impl From<VaultError> for ToolError {
@@ -20,9 +30,15 @@ impl From<VaultError> for ToolError {
     }
 }
 
+impl From<github_sync::Error> for ToolError {
+    fn from(error: github_sync::Error) -> Self {
+        Self::GitHub(error)
+    }
+}
+
 impl ToolError {
     // The error as an agent on `side` reads it: the paths it names carry the side's prefix.
-    pub(crate) fn on_side(self, side: Side) -> Self {
+    pub(crate) fn on_side(self, side: &Side) -> Self {
         match self {
             Self::Vault(VaultError::StaleRev { path, current }) => {
                 Self::Vault(VaultError::StaleRev {
@@ -36,6 +52,15 @@ impl ToolError {
                     policy,
                 })
             }
+            Self::Vault(VaultError::AmbiguousQuote {
+                path,
+                quote,
+                matches,
+            }) => Self::Vault(VaultError::AmbiguousQuote {
+                path: side.name(&path),
+                quote,
+                matches,
+            }),
             other => other,
         }
     }
@@ -83,6 +108,33 @@ fn error_body(error: &ToolError) -> Value {
             "No vault is open to act on.".to_owned(),
             Map::new(),
         ),
+        ToolError::ReadOnlySide(prefix) => {
+            let mut details = Map::new();
+            details.insert("side".to_owned(), json!(prefix));
+            let message = format!(
+                "agents can only read {prefix} here; do not retry, ask the user to make the change"
+            );
+            (ErrorCode::PolicyDenied, message, details)
+        }
+        ToolError::GitHub(error) => github_body(error),
+        ToolError::RepoNotAllowed(repo) => {
+            let mut details = Map::new();
+            details.insert("repo".to_owned(), json!(repo));
+            let message = format!(
+                "{repo} isn't in this endpoint's agent allowlist, so agents can't write to it; ask the user to add it"
+            );
+            (ErrorCode::RepoNotAllowed, message, details)
+        }
+        ToolError::NoMirror => (
+            ErrorCode::NotFound,
+            "No GitHub mirror serves this endpoint, so the gh_* tools are off here.".to_owned(),
+            Map::new(),
+        ),
+        ToolError::StatusMovesOff => (
+            ErrorCode::PolicyDenied,
+            "This endpoint's GitHub token can't move project items, so gh_set_status is off; ask the user to change the Status".to_owned(),
+            Map::new(),
+        ),
     };
     let mut body = json!({ "code": code, "message": message });
     if let Some(object) = body.as_object_mut() {
@@ -91,7 +143,32 @@ fn error_body(error: &ToolError) -> Value {
     body
 }
 
-// What an agent branches on besides the code: the current rev to retry with, and who blocked.
+// A mirror error as an agent reads it: a stale base carries the issue's `updated_at` now.
+fn github_body(error: &github_sync::Error) -> (ErrorCode, String, Map<String, Value>) {
+    let mut details = Map::new();
+    match error {
+        github_sync::Error::NotFound(_) => (ErrorCode::NotFound, error.to_string(), details),
+        github_sync::Error::Invalid(message) => (ErrorCode::PathInvalid, message.clone(), details),
+        github_sync::Error::Stale { current } => {
+            details.insert("current_updated_at".to_owned(), json!(current));
+            let message = format!(
+                "the issue changed since you read it (updated_at is now {current}); call gh_read_issue again and resubmit with its updated_at as base_updated_at"
+            );
+            (ErrorCode::StaleRev, message, details)
+        }
+        github_sync::Error::Db(_)
+        | github_sync::Error::Corrupt(_)
+        | github_sync::Error::Api(_)
+        | github_sync::Error::NoToken => {
+            tracing::error!(%error, "GitHub mirror failure during a tool call");
+            let message = "The GitHub mirror could not be read or written; the log has the cause.";
+            (ErrorCode::Internal, message.to_owned(), details)
+        }
+    }
+}
+
+// What an agent branches on besides the code: the current rev to retry with, who blocked,
+// and which review quote to lengthen.
 fn details(error: &VaultError) -> Map<String, Value> {
     let mut details = Map::new();
     match error {
@@ -102,6 +179,10 @@ fn details(error: &VaultError) -> Map<String, Value> {
         VaultError::PolicyDenied { path, policy } => {
             details.insert("path".to_owned(), json!(path));
             details.insert("write_policy".to_owned(), json!(policy.as_str()));
+        }
+        VaultError::AmbiguousQuote { quote, matches, .. } => {
+            details.insert("quote".to_owned(), json!(quote));
+            details.insert("matches".to_owned(), json!(matches));
         }
         _ => {}
     }

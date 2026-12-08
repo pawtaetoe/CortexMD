@@ -16,11 +16,8 @@ use tempfile::TempDir;
 use vault_core::{Actor, ActorKind, RevHash, TextExtractor, Vault, VaultPath};
 
 const DUPLEX_BYTES: usize = 64 * 1024;
-const SERVER: Side = Side { prefix: "", key: 0 };
-const LOCAL: Side = Side {
-    prefix: "@local/",
-    key: 1,
-};
+const SERVER_KEY: u8 = 0;
+const LOCAL_KEY: u8 = 1;
 
 struct FixedClock;
 
@@ -33,19 +30,32 @@ impl Clock for FixedClock {
     }
 }
 
-// Two vaults, the Server one first.
+// Two vaults, the Server one first; agents may write to Local only if `local_writable`.
 struct TwoSides {
     server: SharedVault,
     local: SharedVault,
+    local_writable: bool,
+    // `@local/`, or a space's `@<slug>/`.
+    prefix: &'static str,
 }
 
 impl VaultHost for TwoSides {
     fn sides(&self) -> SidesFuture<'_> {
-        Box::pin(async { vec![SERVER, LOCAL] })
+        let server = Side {
+            prefix: String::new(),
+            key: SERVER_KEY,
+            writable: true,
+        };
+        let local = Side {
+            prefix: self.prefix.to_owned(),
+            key: LOCAL_KEY,
+            writable: self.local_writable,
+        };
+        Box::pin(async { vec![server, local] })
     }
 
     fn run(&self, side: Side, task: VaultTask) -> HostFuture<'_> {
-        let vault = if side == LOCAL {
+        let vault = if side.key == LOCAL_KEY {
             &self.local
         } else {
             &self.server
@@ -76,12 +86,36 @@ fn seeded(dir: &Path, name: &str, notes: &[(&str, &str)]) -> (PathBuf, SharedVau
 }
 
 async fn connect(server_notes: &[(&str, &str)], local_notes: &[(&str, &str)]) -> Harness {
+    connect_with(server_notes, local_notes, true).await
+}
+
+async fn connect_with(
+    server_notes: &[(&str, &str)],
+    local_notes: &[(&str, &str)],
+    local_writable: bool,
+) -> Harness {
+    serve(server_notes, local_notes, local_writable, "@local/").await
+}
+
+// The second vault served as the space `team`, as the server's endpoint serves one.
+async fn connect_space(server_notes: &[(&str, &str)], space_notes: &[(&str, &str)]) -> Harness {
+    serve(server_notes, space_notes, true, "@team/").await
+}
+
+async fn serve(
+    server_notes: &[(&str, &str)],
+    local_notes: &[(&str, &str)],
+    local_writable: bool,
+    prefix: &'static str,
+) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let (server, server_vault) = seeded(dir.path(), "server", server_notes);
     let (local, local_vault) = seeded(dir.path(), "local", local_notes);
     let host = TwoSides {
         server: server_vault,
         local: local_vault,
+        local_writable,
+        prefix,
     };
     let identity = AgentIdentity {
         user: "me".to_owned(),
@@ -255,6 +289,49 @@ async fn a_stale_local_edit_names_the_prefixed_path() {
 }
 
 #[tokio::test]
+async fn a_review_lands_on_its_sides_note_and_names_it_prefixed() {
+    let essay = "---\ntitle: Essay\nwrite_policy: review_only\n---\nRain falls. Rain stops.\n";
+    let harness = connect(&[("essay.md", essay)], &[("essay.md", essay)]).await;
+    let review = |rev: String, quote: &str| {
+        json!({
+            "path": "@local/essay",
+            "rev_hash": rev,
+            "mode": "comment_only",
+            "annotations": [{ "quote": quote, "comment": "Why?" }],
+        })
+    };
+    let reviewed = harness
+        .ok(
+            "kb_review_note",
+            review(rev(&harness.local, "essay.md"), "falls"),
+        )
+        .await;
+    assert_eq!(reviewed["path"], "@local/essay.md");
+    let local = fs::read_to_string(harness.local.join("essay.md")).unwrap();
+    assert!(local.contains("Rain <mark data-c=\"c1\">falls</mark>."));
+    assert_eq!(
+        fs::read_to_string(harness.server.join("essay.md")).unwrap(),
+        essay
+    );
+
+    let (failed, text) = harness
+        .call(
+            "kb_review_note",
+            review(rev(&harness.local, "essay.md"), "Rain"),
+        )
+        .await;
+    assert!(failed);
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["code"], "AMBIGUOUS_QUOTE");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("@local/essay.md")
+    );
+}
+
+#[tokio::test]
 async fn a_bad_prefix_or_a_move_across_sides_is_path_invalid() {
     let page = "---\ntitle: Diary\nwrite_policy: hybrid\n---\nRain.\n";
     let harness = connect(&[], &[("diary.md", page)]).await;
@@ -341,4 +418,131 @@ async fn the_calendar_spans_both_sides() {
         .map(|event| event["path"].as_str().unwrap())
         .collect();
     assert_eq!(paths, ["launch.md", "@local/dentist.md"]);
+}
+
+#[tokio::test]
+async fn search_keeps_to_the_space_it_names() {
+    let harness = connect(
+        &[("alpha.md", "comet tail\n")],
+        &[("gamma.md", "comet ice\n")],
+    )
+    .await;
+    let hits = harness
+        .ok("kb_search", json!({ "query": "comet", "space": "local" }))
+        .await;
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["path"], "@local/gamma.md");
+    assert_eq!(
+        harness
+            .error_code("kb_search", json!({ "query": "comet", "space": "team" }))
+            .await,
+        "PATH_INVALID",
+    );
+}
+
+#[tokio::test]
+async fn a_move_in_a_space_is_followed_by_links_into_it_from_the_personal_vault() {
+    // Agents may move and relink only notes that allow it.
+    let open = |body: &str| format!("---\nwrite_policy: hybrid\n---\n{body}");
+    let log = open("[[@team/plan]] [[@team/plan/step|Step]] [[plan]]\n");
+    let (plan, step) = (open("Plan\n"), open("Step\n"));
+    let harness = connect_space(
+        &[("log.md", &log)],
+        &[("plan.md", &plan), ("plan/step.md", &step)],
+    )
+    .await;
+    let moved = json!({
+        "path": "@team/plan",
+        "new_path": "@team/done/plan",
+        "rev_hash": rev(&harness.local, "plan.md"),
+    });
+    harness.ok("kb_move_note", moved).await;
+    assert!(harness.local.join("done/plan/step.md").exists());
+    let linked = open("[[@team/done/plan]] [[@team/done/plan/step|Step]] [[plan]]\n");
+    assert_eq!(
+        fs::read_to_string(harness.server.join("log.md")).unwrap(),
+        linked
+    );
+
+    // A move in the personal vault leaves links into the space as they are.
+    let moved = json!({
+        "path": "log",
+        "new_path": "notes/log",
+        "rev_hash": rev(&harness.server, "log.md"),
+    });
+    harness.ok("kb_move_note", moved).await;
+    assert_eq!(
+        fs::read_to_string(harness.server.join("notes/log.md")).unwrap(),
+        linked
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_side_is_read_but_every_write_is_refused() {
+    let page = "---\ntitle: Diary\nwrite_policy: hybrid\n---\n## Today\n\nRain.\n";
+    let project = "---\ntitle: Garden\nwrite_policy: hybrid\n---\n- [decision] Raised beds\n";
+    let harness = connect_with(
+        &[],
+        &[("diary.md", page), ("projects/garden.md", project)],
+        false,
+    )
+    .await;
+    let read = harness
+        .ok("kb_read", json!({ "path": "@local/diary" }))
+        .await;
+    assert_eq!(read["text"], page);
+    let hits = harness.ok("kb_search", json!({ "query": "rain" })).await;
+    assert_eq!(hits[0]["path"], "@local/diary.md");
+
+    let diary_rev = rev(&harness.local, "diary.md");
+    let writes = [
+        (
+            "kb_create_note",
+            json!({ "path": "@local/ideas", "title": "Ideas", "body": "" }),
+        ),
+        (
+            "kb_patch_section",
+            json!({
+                "path": "@local/diary",
+                "heading": "Today",
+                "content": "Sun.\n",
+                "rev_hash": diary_rev,
+                "mode": "append",
+            }),
+        ),
+        (
+            "kb_move_note",
+            json!({ "path": "@local/diary", "new_path": "@local/journal", "rev_hash": diary_rev }),
+        ),
+        (
+            "cal_create_event",
+            json!({ "path": "@local/launch", "title": "Launch", "date": "2026-12-08" }),
+        ),
+        (
+            "kb_log_session",
+            json!({ "project": "garden", "summary": "Planted." }),
+        ),
+    ];
+    for (tool, arguments) in writes {
+        let (failed, text) = harness.call(tool, arguments).await;
+        assert!(failed, "{tool}: {text}");
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["code"], "POLICY_DENIED", "{tool}");
+        assert_eq!(body["side"], "@local/", "{tool}");
+    }
+    assert_eq!(
+        fs::read_to_string(harness.local.join("diary.md")).unwrap(),
+        page
+    );
+    assert!(!harness.local.join("ideas.md").exists());
+    assert!(!harness.local.join("handoffs").exists());
+
+    // The writable side still takes writes.
+    let created = harness
+        .ok(
+            "kb_create_note",
+            json!({ "path": "ideas", "title": "Ideas", "body": "" }),
+        )
+        .await;
+    assert_eq!(created["path"], "ideas.md");
 }

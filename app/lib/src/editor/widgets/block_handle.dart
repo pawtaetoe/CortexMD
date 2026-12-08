@@ -1,0 +1,147 @@
+// The handle in a row's left gutter: shown while the pointer is over the row, dragged to
+// move the block, clicked for the block menu. Rows are drop targets with a line where the
+// block would land. Hover and drop marks rebuild only the two rows they move between.
+import 'package:flutter/material.dart';
+
+import '../../ui/motion.dart';
+import '../../ui/selector.dart';
+import '../../ui/tokens.dart';
+import '../editor_controller.dart';
+import '../inline_menu.dart';
+
+const handleGutter = 28.0;
+
+class BlockHandle extends StatelessWidget {
+  const BlockHandle({super.key, required this.editor, required this.lineId});
+
+  final EditorController editor;
+  final int lineId;
+
+  void _openMenu(BuildContext context) {
+    final box = context.findRenderObject()! as RenderBox;
+    editor.openPanel(BlockMenuPanel(box.localToGlobal(Offset.zero) & box.size, lineId));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueSelector<int?, bool>(
+      listenable: editor.hoveredLine,
+      select: (hovered) => hovered == lineId,
+      builder: (context, shown, child) =>
+          AnimatedOpacity(opacity: shown ? 1 : 0, duration: Motion.colour, child: child),
+      child: Draggable<int>(
+        data: lineId,
+        // Vertical drags only, so a click still opens the menu.
+        affinity: Axis.vertical,
+        onDragEnd: (_) => editor.dropAt.value = null,
+        feedback: Material(
+          color: palette.raised,
+          elevation: 4,
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+            child: Text(
+              _preview(),
+              style: TextStyle(fontSize: Font.ui, color: palette.text),
+            ),
+          ),
+        ),
+        child: Builder(
+          builder: (context) => Tooltip(
+            message: 'Drag to move, click for the block menu',
+            child: Semantics(
+              button: true,
+              label: 'Block menu',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.grab,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _openMenu(context),
+                  child: SizedBox(
+                    width: handleGutter,
+                    height: Font.body * Font.bodyHeight,
+                    child: Icon(Icons.drag_indicator, size: 18, color: palette.faint),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _preview() {
+    final line = editor.document.byId(lineId);
+    if (line == null) return '';
+    final text = line.isText ? line.text : (line.node?['type'] as String? ?? 'Block');
+    return text.length > 40 ? '${text.substring(0, 40)}…' : (text.isEmpty ? 'Empty line' : text);
+  }
+}
+
+// A row as a drop target for dragged blocks, with the pointer's hover for its handle.
+class BlockDropTarget extends StatelessWidget {
+  const BlockDropTarget({
+    super.key,
+    required this.editor,
+    required this.lineId,
+    required this.child,
+  });
+
+  final EditorController editor;
+  final int lineId;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return MouseRegion(
+      onEnter: (_) => editor.hoveredLine.value = lineId,
+      onExit: (_) {
+        if (editor.hoveredLine.value == lineId) editor.hoveredLine.value = null;
+      },
+      child: DragTarget<int>(
+        onWillAcceptWithDetails: (details) => details.data != lineId,
+        onMove: (details) {
+          final box = context.findRenderObject()! as RenderBox;
+          final y = box.globalToLocal(details.offset).dy;
+          final at = (lineId, y > box.size.height / 2);
+          if (editor.dropAt.value != at) editor.dropAt.value = at;
+        },
+        onLeave: (_) {
+          if (editor.dropAt.value?.$1 == lineId) editor.dropAt.value = null;
+        },
+        onAcceptWithDetails: (details) {
+          final after = editor.dropAt.value?.$2 ?? true;
+          editor.dropAt.value = null;
+          editor.moveBlockTo(details.data, lineId, after: after);
+        },
+        builder: (context, _, _) => Stack(
+          clipBehavior: Clip.none,
+          children: [
+            child,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ValueSelector<(int, bool)?, bool?>(
+                  listenable: editor.dropAt,
+                  select: (at) => at?.$1 == lineId ? at!.$2 : null,
+                  builder: (context, after, _) => after == null
+                      ? const SizedBox.shrink()
+                      : Align(
+                          alignment: after ? Alignment.bottomCenter : Alignment.topCenter,
+                          child: Container(
+                            height: 2,
+                            margin: const EdgeInsets.only(left: handleGutter),
+                            color: palette.accent,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

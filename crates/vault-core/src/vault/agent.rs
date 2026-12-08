@@ -292,22 +292,7 @@ impl Vault {
         actor: &Actor,
     ) -> Result<RevHash> {
         let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
-        let frontmatter = Envelope::split(&text).frontmatter_map().unwrap_or_default();
-        let current = EventDates::from_frontmatter(&frontmatter)
-            .ok_or_else(|| VaultError::NotFound(format!("an event date on {}", path.as_str())))?;
-        let rejected = |problem: &str| VaultError::FrontmatterRejected {
-            path: path.as_str().to_owned(),
-            problem: problem.to_owned(),
-        };
-        let shift = days_between(&current.date, date)
-            .ok_or_else(|| rejected("would set date to something other than a YYYY-MM-DD day"))?;
-        let mut edits = vec![("date", Some(Value::from(date)))];
-        if frontmatter.contains_key("end") {
-            let end = shifted_date(&current.end, shift)
-                .ok_or_else(|| rejected("would set end past the year 9999"))?;
-            edits.push(("end", Some(Value::from(end))));
-        }
-        let edited = with_properties(path, &text, &edits)?;
+        let edited = moved_event(path, &text, date)?;
         self.save(path, edited.as_bytes(), Some(expected), actor)
     }
 
@@ -358,6 +343,26 @@ impl Vault {
         pages.dedup_by(|a, b| a.path == b.path);
         Ok(pages)
     }
+}
+
+// Event note `text` moved to start on `date`, its `end` shifted by as many days.
+pub(super) fn moved_event(path: &VaultPath, text: &str, date: &str) -> Result<String> {
+    let frontmatter = Envelope::split(text).frontmatter_map().unwrap_or_default();
+    let current = EventDates::from_frontmatter(&frontmatter)
+        .ok_or_else(|| VaultError::NotFound(format!("an event date on {}", path.as_str())))?;
+    let rejected = |problem: &str| VaultError::FrontmatterRejected {
+        path: path.as_str().to_owned(),
+        problem: problem.to_owned(),
+    };
+    let shift = days_between(&current.date, date)
+        .ok_or_else(|| rejected("would set date to something other than a YYYY-MM-DD day"))?;
+    let mut edits = vec![("date", Some(Value::from(date)))];
+    if frontmatter.contains_key("end") {
+        let end = shifted_date(&current.end, shift)
+            .ok_or_else(|| rejected("would set end past the year 9999"))?;
+        edits.push(("end", Some(Value::from(end))));
+    }
+    with_properties(path, text, &edits)
 }
 
 // `projects/<project>.md` for a kebab-case project name.
@@ -719,6 +724,25 @@ mod tests {
         assert!(prefixed.contains("path: @local/projects/cortexmd.md · "));
         assert!(prefixed.contains("### @local/handoffs/2026-12-07-1100-cortexmd-laptop.md\n"));
         assert!(prefixed.contains("- sync.md (@local/sync.md)\n"));
+    }
+
+    #[test]
+    fn briefing_and_outline_leave_out_templates() {
+        let (_dir, mut vault) = setup();
+        let body = "Uses [[templates/kickoff]] and [[sync]].\n";
+        put(&mut vault, "projects/cortexmd.md", body, "hybrid");
+        put(&mut vault, "sync.md", "Sync\n", "hybrid");
+        put(&mut vault, "templates/kickoff.md", "Kickoff\n", "hybrid");
+        let linking = "For [[projects/cortexmd]]\n";
+        put(&mut vault, "templates/project.md", linking, "hybrid");
+
+        let briefing = vault.briefing("cortexmd", 2500, "").unwrap();
+        assert!(
+            briefing.contains("## Linked Pages\n- sync.md (sync.md)\n\n"),
+            "{briefing}"
+        );
+        let outline = vault.outline(&note("projects/cortexmd.md")).unwrap();
+        assert!(outline.backlinks.is_empty(), "{:?}", outline.backlinks);
     }
 
     fn dates(date: &str, end: &str, time: Option<&str>) -> EventDates {

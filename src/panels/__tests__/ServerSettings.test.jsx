@@ -10,7 +10,14 @@ import {
   setServer,
   syncNow,
 } from '../../vault/vault.js'
+import { joinServer, readJoinLink, signIn } from '../../server/account.js'
 import { ServerSettings } from '../ServerSettings.jsx'
+
+vi.mock('../../server/account.js', () => ({
+  joinServer: vi.fn(),
+  readJoinLink: vi.fn(),
+  signIn: vi.fn(),
+}))
 
 vi.mock('../../vault/vault.js', () => ({
   onSyncStatus: vi.fn(async () => () => {}),
@@ -181,5 +188,62 @@ describe('ServerSettings', () => {
     serverStatus.mockResolvedValue(NO_STATUS)
     await click(button('Retry'))
     expect(radios()).toHaveLength(2)
+  })
+
+  it('joins from an invite link pasted as the address, once confirmed', async () => {
+    const link = 'cortexmd://join?server=https%3A%2F%2Fteam.example.com&code=C0DE'
+    readJoinLink.mockResolvedValue({
+      server: 'https://team.example.com',
+      host: 'team.example.com',
+      code: 'C0DE',
+    })
+    const joined = { ...PAIRED, url: 'https://team.example.com' }
+    joinServer.mockResolvedValue(joined)
+    await mount(OFF)
+    await type(input('Address'), link)
+    expect(button('Join…')).toBeDefined()
+    await act(async () => input('Address').closest('form').requestSubmit())
+    expect(readJoinLink).toHaveBeenCalledWith(link)
+    const sheet = document.querySelector('[role="alertdialog"]')
+    expect(sheet.textContent).toContain('Join team.example.com?')
+    expect(joinServer).not.toHaveBeenCalled()
+    await type(input('This device’s name'), 'Laptop')
+    await act(async () => sheet.requestSubmit())
+    expect(joinServer).toHaveBeenCalledWith('https://team.example.com', 'C0DE', 'Laptop')
+    expect(onChange).toHaveBeenCalledWith(joined)
+    expect(note()).toContain('Joined team.example.com')
+  })
+
+  it('says why a pasted link can’t be used', async () => {
+    readJoinLink.mockRejectedValue({ message: 'Use an HTTPS address.' })
+    await mount(OFF)
+    await type(input('Address'), 'cortexmd://join?server=http%3A%2F%2Fx.com&code=A')
+    await act(async () => input('Address').closest('form').requestSubmit())
+    expect(note()).toBe('Use an HTTPS address.')
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+
+  it('emails a sign-in link, and stops offering it where the server can’t email', async () => {
+    signIn.mockResolvedValueOnce(null)
+    await mount(UNPAIRED)
+    await click(button('Sign in with email'))
+    await type(input('Your email'), 'me@example.com')
+    await click(button('Send sign-in link'))
+    expect(signIn).toHaveBeenCalledWith(URL, 'me@example.com')
+    expect(note()).toContain('Check your email')
+    signIn.mockRejectedValueOnce({
+      code: 'POLICY_DENIED',
+      message: 'This server can’t send email.',
+    })
+    await click(button('Sign in with email'))
+    await type(input('Your email'), 'me@example.com')
+    await click(button('Send sign-in link'))
+    expect(note()).toBe('This server can’t send email.')
+    expect(button('Sign in with email')).toBeUndefined()
+  })
+
+  it('offers no email sign-in once paired', async () => {
+    await mount(PAIRED, { reach: 'online', lastSynced: null })
+    expect(button('Sign in with email')).toBeUndefined()
   })
 })

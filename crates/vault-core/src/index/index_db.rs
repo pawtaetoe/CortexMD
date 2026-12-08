@@ -9,12 +9,14 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::notes::calendar::{DatedTask, EventDates};
+use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::VaultPath;
-use crate::notes::policy::WritePolicy;
+use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 10;
+// `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -26,10 +28,14 @@ const SCHEMA: &str = "
         author TEXT,
         write_policy TEXT NOT NULL,
         open_reviews INTEGER NOT NULL,
+        template INTEGER NOT NULL,
         rev_hash TEXT NOT NULL,
         mtime INTEGER NOT NULL,
-        size INTEGER NOT NULL
+        size INTEGER NOT NULL,
+        properties TEXT NOT NULL,
+        page_id TEXT
     );
+    CREATE INDEX notes_by_page_id ON notes (page_id) WHERE page_id IS NOT NULL;
     CREATE VIRTUAL TABLE notes_fts USING fts5(title, tags, body, tokenize = 'porter unicode61');
     CREATE VIRTUAL TABLE notes_cjk USING fts5(title, body, tokenize = 'trigram');
     CREATE TABLE observations (note_id INTEGER NOT NULL, tag TEXT NOT NULL, content TEXT NOT NULL);
@@ -38,6 +44,16 @@ const SCHEMA: &str = "
     CREATE TABLE links (note_id INTEGER NOT NULL, dst_slug TEXT NOT NULL COLLATE NOCASE);
     CREATE INDEX links_by_note ON links (note_id);
     CREATE INDEX links_by_dst ON links (dst_slug);
+    CREATE TABLE gh_refs (
+        note_id INTEGER NOT NULL,
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number TEXT NOT NULL
+    );
+    CREATE INDEX gh_refs_by_note ON gh_refs (note_id);
+    CREATE INDEX gh_refs_by_issue ON gh_refs (repo, number);
+    CREATE TABLE space_links (note_id INTEGER NOT NULL, space TEXT NOT NULL, path TEXT NOT NULL);
+    CREATE INDEX space_links_by_note ON space_links (note_id);
+    CREATE INDEX space_links_by_space ON space_links (space);
     CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL, alias TEXT);
     CREATE INDEX embeds_by_note ON embeds (note_id);
     CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
@@ -60,12 +76,12 @@ const SCHEMA: &str = "
     CREATE INDEX tasks_by_date ON tasks (date);
     CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
 ";
-// What every search query selects, before its snippet, and the filter it applies. Notes
-// under `templates/` (any case, as LIKE folds ASCII) are never hits (docs/01 §1).
+// What every search query selects, before its snippet, and the filter it applies. Templates
+// are never hits (docs/01 §1).
 const HIT_COLUMNS: &str =
     "n.path, n.title, n.type, n.status, n.write_policy, n.open_reviews, n.rev_hash";
 const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)
-    AND n.path NOT LIKE 'templates/%'";
+    AND (?5 IS NULL OR n.path LIKE ?5 ESCAPE '\\') AND NOT n.template";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
 // Trigram matching needs at least three characters.
@@ -86,6 +102,17 @@ pub struct NoteListing {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+}
+
+// A note as a folder's Table and Kanban views show it (docs/03 §4 item 3), with its hash
+// for property edits and its frontmatter as a JSON object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderNote {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub rev_hash: RevHash,
+    pub properties: String,
 }
 
 // A note linking to another, with its body as last indexed.
@@ -128,11 +155,13 @@ pub struct SearchHit {
     pub rev_hash: RevHash,
 }
 
-// Frontmatter values a search keeps to; `None` matches any.
+// Frontmatter values a search keeps to, and the path prefix it keeps under; `None` matches
+// any.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SearchFilter<'a> {
     pub note_type: Option<&'a str>,
     pub status: Option<&'a str>,
+    pub under: Option<&'a str>,
 }
 
 // Disposable search and link index in `.cortex/index.db` (docs/02 §2).
@@ -164,8 +193,8 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, rev_hash, mtime, size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties, page_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 path.as_str(),
                 facts.title,
@@ -175,9 +204,12 @@ impl IndexDb {
                 facts.author,
                 facts.write_policy.as_str(),
                 facts.open_reviews as i64,
+                is_template(path),
                 stamp.rev_hash.as_str(),
                 stamp.mtime,
                 stamp.size,
+                facts.properties,
+                facts.page_id,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -193,6 +225,18 @@ impl IndexDb {
             tx.execute(
                 "INSERT INTO links (note_id, dst_slug) VALUES (?1, ?2)",
                 params![id, link],
+            )?;
+        }
+        for issue in &facts.gh_refs {
+            tx.execute(
+                "INSERT INTO gh_refs (note_id, repo, number) VALUES (?1, ?2, ?3)",
+                params![id, issue.repo.as_str(), issue.number.to_string()],
+            )?;
+        }
+        for link in &facts.space_links {
+            tx.execute(
+                "INSERT INTO space_links (note_id, space, path) VALUES (?1, ?2, ?3)",
+                params![id, link.space, link.path],
             )?;
         }
         for embed in &facts.embeds {
@@ -261,6 +305,9 @@ impl IndexDb {
     ) -> Result<Vec<SearchHit>> {
         let limit = limit as i64;
         let (note_type, status) = (filter.note_type, filter.status);
+        let under = filter
+            .under
+            .map(|prefix| format!("{}%", escape_like(prefix)));
         if !query.chars().any(is_cjk) {
             return match fts_query(query) {
                 Some(fts) => self.hits(
@@ -270,7 +317,7 @@ impl IndexDb {
                          WHERE notes_fts MATCH ?1 AND {HIT_FILTER}
                          ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2"
                     ),
-                    params![fts, limit, note_type, status],
+                    params![fts, limit, note_type, status, under],
                 ),
                 None => Ok(Vec::new()),
             };
@@ -283,7 +330,7 @@ impl IndexDb {
                      FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
                      WHERE notes_cjk MATCH ?1 AND {HIT_FILTER} ORDER BY rank LIMIT ?2"
                 ),
-                params![quote_phrase(query), limit, note_type, status],
+                params![quote_phrase(query), limit, note_type, status, under],
             );
         }
         self.hits(
@@ -292,7 +339,7 @@ impl IndexDb {
                  WHERE n.title LIKE '%' || ?1 || '%' ESCAPE '\\' AND {HIT_FILTER}
                  ORDER BY n.title LIMIT ?2"
             ),
-            params![escape_like(query), limit, note_type, status],
+            params![escape_like(query), limit, note_type, status, under],
         )
     }
 
@@ -318,12 +365,14 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // As `backlinks`, with each note's title and indexed body, so no file is read.
+    // As `backlinks` without templates, with each note's title and indexed body, so no file is
+    // read. `backlinks` keeps templates, as moves rewrite links in them too.
     pub fn linking_notes(&self, path: &VaultPath) -> Result<Vec<LinkingNote>> {
         let slug = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, f.body FROM notes n JOIN notes_fts f ON f.rowid = n.id
-             WHERE n.id IN (SELECT note_id FROM links WHERE dst_slug = ?1) ORDER BY n.path",
+             WHERE n.id IN (SELECT note_id FROM links WHERE dst_slug = ?1) AND NOT n.template
+             ORDER BY n.path",
         )?;
         let rows = statement.query_map([slug], |row| {
             Ok(LinkingNote {
@@ -335,15 +384,72 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // Notes that `path` links to and that exist, by path; links match ASCII case-insensitively.
+    // Notes that `path` links to and that exist, by path, templates left out; links match
+    // ASCII case-insensitively.
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
             "SELECT DISTINCT n.path, n.title, n.icon
              FROM notes src JOIN links l ON l.note_id = src.id
              JOIN notes n ON n.path = (l.dst_slug || '.md') COLLATE NOCASE
-             WHERE src.path = ?1 ORDER BY n.path",
+             WHERE src.path = ?1 AND NOT n.template ORDER BY n.path",
         )?;
         let rows = statement.query_map([path.as_str()], listing)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // The issues the note at `path` references, each once, in the order first written.
+    pub fn gh_refs_in(&self, path: &str) -> Result<Vec<IssueRef>> {
+        let mut statement = self.conn.prepare(
+            "SELECT g.repo, g.number FROM gh_refs g JOIN notes n ON n.id = g.note_id
+             WHERE n.path = ?1 ORDER BY g.rowid",
+        )?;
+        let rows = statement.query_map([path], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut issues: Vec<IssueRef> = Vec::new();
+        for row in rows {
+            let (repo, number) = row?;
+            let issue = IssueRef::parse(&format!("{repo}#{number}"));
+            if let Some(issue) = issue.filter(|issue| !issues.contains(issue)) {
+                issues.push(issue);
+            }
+        }
+        Ok(issues)
+    }
+
+    // Repositories any note references, each once ignoring case, by name.
+    pub fn gh_repos(&self) -> Result<Vec<RepoName>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT DISTINCT repo FROM gh_refs ORDER BY repo")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut repos = Vec::new();
+        for row in rows {
+            repos.extend(RepoName::parse(&row?));
+        }
+        Ok(repos)
+    }
+
+    // Notes referencing `issue`, templates included, by path.
+    pub fn notes_referencing(&self, issue: &IssueRef) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM gh_refs g JOIN notes n ON n.id = g.note_id
+             WHERE g.repo = ?1 AND g.number = ?2 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map(
+            params![issue.repo.as_str(), issue.number.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes linking into the space `space`, templates included, by path.
+    pub fn notes_linking_space(&self, space: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM space_links s JOIN notes n ON n.id = s.note_id
+             WHERE s.space = ?1 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([space], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -398,13 +504,42 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // The notes directly in `folder` ('' for the top level), by title, at most `limit`;
+    // templates and attachments are left out. A range over `path`'s unique index, so a
+    // folder costs its own notes, not the vault's.
+    pub fn folder_notes(&self, folder: &str, limit: usize) -> Result<Vec<FolderNote>> {
+        let (from, to) = match folder {
+            "" => (String::new(), None),
+            // '0' sorts right after '/', so the range holds exactly the paths under it.
+            folder => (format!("{folder}/"), Some(format!("{folder}0"))),
+        };
+        let mut statement = self.conn.prepare(
+            "SELECT path, title, icon, rev_hash, properties FROM notes
+             WHERE path >= ?1 AND (?2 IS NULL OR path < ?2)
+               AND instr(substr(path, ?3), '/') = 0
+               AND NOT template AND type IS NOT 'attachment'
+             ORDER BY title COLLATE NOCASE, path LIMIT ?4",
+        )?;
+        let start = from.chars().count() as i64 + 1;
+        let rows = statement.query_map(params![from, to, start, limit as i64], |row| {
+            Ok(FolderNote {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                icon: row.get(2)?,
+                rev_hash: RevHash::from_stored(row.get(3)?),
+                properties: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // Events on any day from `from` to `to` (`YYYY-MM-DD`, inclusive), by start day, all-day
-    // first, then by time and title.
+    // first, then by time and title. Templates hold no events or tasks.
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.icon, e.date, e.end_date, e.time, e.end_time
              FROM events e JOIN notes n ON n.id = e.note_id
-             WHERE e.date <= ?2 AND e.end_date >= ?1
+             WHERE e.date <= ?2 AND e.end_date >= ?1 AND NOT n.template
              ORDER BY e.date, e.time, n.title LIMIT ?3",
         )?;
         let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
@@ -428,7 +563,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
              FROM tasks t JOIN notes n ON n.id = t.note_id
-             WHERE t.date BETWEEN ?1 AND ?2
+             WHERE t.date BETWEEN ?1 AND ?2 AND NOT n.template
              ORDER BY t.date, n.title, n.path, t.line LIMIT ?3",
         )?;
         let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], calendar_task)?;
@@ -440,7 +575,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
              FROM tasks t JOIN notes n ON n.id = t.note_id
-             WHERE t.done = 0 AND t.date < ?1
+             WHERE t.done = 0 AND t.date < ?1 AND NOT n.template
              ORDER BY t.date, n.title, n.path, t.line LIMIT ?2",
         )?;
         let rows = statement.query_map(params![day, CALENDAR_LIMIT], calendar_task)?;
@@ -469,6 +604,37 @@ impl IndexDb {
             )
             .optional()?;
         Ok(note)
+    }
+
+    // Notes holding page id `id`, by path.
+    pub fn pages_with_id(&self, id: &str) -> Result<Vec<String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT path FROM notes WHERE page_id = ?1 ORDER BY path")?;
+        let rows = statement.query_map([id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes whose path starts with `prefix`, by path; a range over `path`'s unique index.
+    pub fn notes_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path FROM notes WHERE path >= ?1 AND path < ?2
+               AND type IS NOT 'attachment' ORDER BY path",
+        )?;
+        let rows = statement.query_map(params![prefix, prefix_end(prefix)], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // `(note, attachment)` for each embed in a note whose path starts with `prefix`.
+    pub fn embeds_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path, e.attachment_path FROM embeds e JOIN notes n ON n.id = e.note_id
+             WHERE n.path >= ?1 AND n.path < ?2",
+        )?;
+        let rows = statement.query_map(params![prefix, prefix_end(prefix)], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // Renames an indexed entry, leaving its text alone; a no-op when unchanged.
@@ -555,6 +721,11 @@ fn recreate(file: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+// Above every string starting with `prefix`.
+fn prefix_end(prefix: &str) -> String {
+    format!("{prefix}\u{10FFFF}")
+}
+
 fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
     Ok(tx
         .query_row("SELECT id FROM notes WHERE path = ?1", [path], |row| {
@@ -592,6 +763,8 @@ fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
         "DELETE FROM notes_fts WHERE rowid = ?1",
         "DELETE FROM notes_cjk WHERE rowid = ?1",
         "DELETE FROM links WHERE note_id = ?1",
+        "DELETE FROM gh_refs WHERE note_id = ?1",
+        "DELETE FROM space_links WHERE note_id = ?1",
         "DELETE FROM embeds WHERE note_id = ?1",
         "DELETE FROM observations WHERE note_id = ?1",
         "DELETE FROM events WHERE note_id = ?1",
@@ -622,7 +795,7 @@ fn escape_like(text: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x3040..=0x30FF // Hiragana, Katakana.
         | 0x3400..=0x4DBF // CJK Extension A.
@@ -692,7 +865,11 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 3);
         let filtered = |note_type, status| {
-            let filter = SearchFilter { note_type, status };
+            let filter = SearchFilter {
+                note_type,
+                status,
+                under: None,
+            };
             paths(db.search_filtered("consensus", &filter, 10).unwrap())
         };
         assert_eq!(filtered(Some("essay"), None), vec!["essay.md"]);
@@ -701,6 +878,16 @@ mod tests {
             filtered(Some("essay"), Some("active")),
             Vec::<String>::new()
         );
+        // A prefix keeps to paths starting with it, `_` and `%` matching only themselves.
+        let under = |prefix| {
+            let filter = SearchFilter {
+                under: Some(prefix),
+                ..SearchFilter::default()
+            };
+            paths(db.search_filtered("consensus", &filter, 10).unwrap())
+        };
+        assert_eq!(under("pla"), vec!["plan.md"]);
+        assert_eq!(under("p_an"), Vec::<String>::new());
 
         let hit = &db
             .search_filtered("raft", &SearchFilter::default(), 10)
@@ -732,6 +919,81 @@ mod tests {
         assert_eq!(found, kept);
         let filter = SearchFilter::default();
         assert_eq!(db.search_filtered("agenda", &filter, 10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn folder_notes_are_the_folders_own_pages_by_title() {
+        let (_dir, mut db) = open();
+        for (path, title) in [
+            ("tasks.md", "Tasks"),
+            ("tasks/b.md", "beta"),
+            ("tasks/a.md", "Alpha"),
+            ("tasks/a/deeper.md", "Deeper"),
+            ("tasks0.md", "Beside"),
+            ("tasks-x/c.md", "Other folder"),
+            ("Templates/daily.md", "Daily"),
+        ] {
+            index_note(
+                &mut db,
+                path,
+                &format!("---\ntitle: {title}\nstatus: done\n---\n"),
+            );
+        }
+        let listed = |folder: &str, limit| -> Vec<String> {
+            let notes = db.folder_notes(folder, limit).unwrap();
+            notes.into_iter().map(|note| note.title).collect()
+        };
+        assert_eq!(listed("tasks", 10), ["Alpha", "beta"]);
+        assert_eq!(listed("tasks", 1), ["Alpha"]);
+        assert_eq!(listed("", 10), ["Beside", "Tasks"]);
+        assert!(listed("Templates", 10).is_empty());
+        let note = &db.folder_notes("tasks", 1).unwrap()[0];
+        assert_eq!(note.path, "tasks/a.md");
+        let properties: serde_json::Value = serde_json::from_str(&note.properties).unwrap();
+        assert_eq!(
+            properties,
+            serde_json::json!({ "title": "Alpha", "status": "done" })
+        );
+    }
+
+    #[test]
+    fn links_and_calendar_leave_out_templates_but_backlinks_keep_them() {
+        let (_dir, mut db) = open();
+        let text = "---\ndate: 2026-12-07\n---\nSee [[plan]] and [[Templates/daily]].\n- [ ] Pay 📅 2026-12-01\n";
+        index_note(&mut db, "Templates/daily.md", text);
+        index_note(&mut db, "notes/templates/daily.md", text);
+        index_note(&mut db, "plan.md", "See [[templates/daily]].\n");
+        let plan = VaultPath::parse("plan.md").unwrap();
+        let kept = "notes/templates/daily.md";
+
+        let linking: Vec<String> = db
+            .linking_notes(&plan)
+            .unwrap()
+            .into_iter()
+            .map(|note| note.path)
+            .collect();
+        assert_eq!(linking, vec![kept]);
+        assert_eq!(
+            db.backlinks(&plan).unwrap(),
+            vec!["Templates/daily.md", kept]
+        );
+        assert!(db.linked_notes(&plan).unwrap().is_empty());
+
+        let events = db.events_between("2026-12-07", "2026-12-07").unwrap();
+        assert_eq!(
+            events.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            vec![kept]
+        );
+        let tasks = db.tasks_between("2026-12-01", "2026-12-01").unwrap();
+        assert_eq!(
+            tasks.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+            vec![kept]
+        );
+        let overdue = db.overdue_tasks("2026-12-07").unwrap();
+        assert_eq!(
+            overdue.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+            vec![kept]
+        );
     }
 
     #[test]
@@ -796,6 +1058,39 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn indexes_gh_refs_apart_from_note_links() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "plan.md",
+            "- [[gh:o/r#2]]\n- [[gh:o/r#1]] then [[gh:O/R#2|again]]\n`[[gh:o/r#3]]`\n",
+        );
+        index_note(&mut db, "other.md", "See [[gh:o/r#1]] and [[plan]].\n");
+        let issue = |text| IssueRef::parse(text).unwrap();
+
+        assert_eq!(
+            db.gh_refs_in("plan.md").unwrap(),
+            vec![issue("o/r#2"), issue("o/r#1")],
+        );
+        assert!(db.gh_refs_in("missing.md").unwrap().is_empty());
+        assert_eq!(
+            db.notes_referencing(&issue("O/r#1")).unwrap(),
+            vec!["other.md", "plan.md"],
+        );
+        assert!(db.notes_referencing(&issue("o/r#3")).unwrap().is_empty());
+        let plan = VaultPath::parse("plan.md").unwrap();
+        assert_eq!(db.backlinks(&plan).unwrap(), vec!["other.md"]);
+
+        index_note(&mut db, "plan.md", "No refs now.\n");
+        assert_eq!(
+            db.notes_referencing(&issue("o/r#1")).unwrap(),
+            vec!["other.md"],
+        );
+        db.remove("other.md").unwrap();
+        assert!(db.notes_referencing(&issue("o/r#1")).unwrap().is_empty());
     }
 
     #[test]

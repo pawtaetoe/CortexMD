@@ -5,7 +5,16 @@ import { ancestorPages, buildNoteTree } from '../../pages/noteTree.js'
 import { canMoveTo } from '../../pages/pageMoves.js'
 import { paletteOptions } from '../../panels/palette.js'
 import { searchDetail } from '../../panels/search.js'
-import { attachmentOf, onSide, plainPath, sideOf } from '../sides.js'
+import { agentPath } from '../../review/reviewPrompt.js'
+import {
+  attachmentOf,
+  onSide,
+  plainPath,
+  rememberSpaceNames,
+  sideLabel,
+  sideOf,
+  spaceOf,
+} from '../sides.js'
 
 // Pages on two sides (docs/02 §4): Server pages are named `server:` + their vault path.
 
@@ -79,9 +88,95 @@ describe('trees and moves across sides', () => {
   })
 })
 
-describe('labelled results', () => {
-  const hit = (path) => ({ path, title: 'Plan', snippet: 'the plan', attachment: null })
+// Pages in a shared space are named `space:<slug>:` + their path (docs/06 §5).
+describe('space pages', () => {
+  it('reads and names a space page’s side', () => {
+    expect(sideOf('space:team:a/b.md')).toBe('space:team')
+    expect(spaceOf('space:team:a/b.md')).toBe('team')
+    expect(spaceOf('server:a.md')).toBeNull()
+    expect(spaceOf('space:broken')).toBeNull()
+    expect(plainPath('space:team:a/b.md')).toBe('a/b.md')
+    expect(onSide('space:team', 'a.md')).toBe('space:team:a.md')
+    expect(attachmentOf('space:team:a.md', 'x.png')).toBe('space:team:x.png')
+  })
 
+  it('labels a space by its listed name, else its slug', () => {
+    rememberSpaceNames([{ slug: 'team', name: 'Team Alpha' }])
+    expect(sideLabel('space:team')).toBe('Team Alpha')
+    expect(sideLabel('space:other')).toBe('other')
+    expect(sideLabel('server')).toBe('Server')
+    expect(searchDetail(hit('space:team:plan.md'), true)).toBe('Team Alpha · the plan')
+  })
+
+  it('links into a space with @slug from outside it, plainly from inside', () => {
+    expect(linkTarget('space:team:a/plan.md', 'server:x.md')).toBe('@team/a/plan')
+    expect(linkTarget('space:team:a/plan.md', 'x.md')).toBe('@team/a/plan')
+    expect(linkTarget('space:team:a/plan.md', 'space:team:x.md')).toBe('a/plan')
+    expect(linkTarget('space:team:a/plan.md')).toBe('a/plan')
+  })
+
+  it('opens an @slug link in its space, and a space’s own links only inside it', () => {
+    const titles = new Map([
+      ['space:team:plan.md', 'Team plan'],
+      ['server:plan.md', 'Server plan'],
+      ['server:only.md', 'Only on Server'],
+    ])
+    expect(linkedPath('@team/plan', titles, 'server:x.md')).toBe('space:team:plan.md')
+    expect(linkedPath('@team/plan#Goals', titles, 'x.md')).toBe('space:team:plan.md')
+    expect(linkTitle('@team/plan', titles, 'x.md')).toBe('Team plan')
+    // A space that isn't open: missing, titled by its last part.
+    expect(linkedPath('@gone/a/notes', titles, 'x.md')).toBe('space:gone:a/notes.md')
+    expect(linkTitle('@gone/a/notes', titles, 'x.md')).toBe('notes')
+    expect(linkedPath('plan', titles, 'space:team:x.md')).toBe('space:team:plan.md')
+    // Never out of the space to someone's own pages.
+    expect(linkedPath('only', titles, 'space:team:x.md')).toBe('space:team:only.md')
+  })
+
+  it('offers a space page only its own space’s pages in the picker', () => {
+    rememberSpaceNames([{ slug: 'team', name: 'Team Alpha' }])
+    const notes = [
+      { path: 'space:team:plan.md', title: 'Plan' },
+      { path: 'server:notes.md', title: 'Notes' },
+      { path: 'space:other:x.md', title: 'X' },
+    ]
+    expect(pagePickerItems('', notes, 'space:team:a.md').map((item) => item.path)).toEqual([
+      'space:team:plan.md',
+    ])
+    const fromServer = pagePickerItems('', notes, 'server:a.md')
+    expect(fromServer.map((item) => item.hint)).toEqual([
+      'Team Alpha · plan',
+      'Server · notes',
+      'other · x',
+    ])
+  })
+
+  it('finds an @slug link to a space page for a jump', () => {
+    const doc = {
+      descendants: (visit) =>
+        visit({ type: { name: 'wikilink' }, attrs: { target: '@team/plan' } }, 3),
+      resolve: () => ({ before: () => 2 }),
+    }
+    expect(linkSpot(doc, 'space:team:plan.md', '')).toEqual({ caret: 3, block: 2 })
+  })
+
+  it('never moves a page between a space and anything else', () => {
+    expect(canMoveTo('space:team:a.md', null, 'server')).toBe(false)
+    expect(canMoveTo('server:a.md', null, 'space:team')).toBe(false)
+    expect(canMoveTo('server:a.md', 'space:team:b.md')).toBe(false)
+    expect(canMoveTo('space:team:a.md', 'space:other:b.md')).toBe(false)
+    expect(canMoveTo('space:team:a.md', 'space:team:b.md')).toBe(true)
+    expect(canMoveTo('space:team:a/b.md', null)).toBe(true)
+    expect(canMoveTo('space:team:a.md', null)).toBe(false)
+  })
+
+  it('names a space page for agents with @slug', () => {
+    expect(agentPath('space:team:a/plan.md', true)).toBe('@team/a/plan.md')
+  })
+})
+
+const hit = (path) => ({ path, title: 'Plan', snippet: 'the plan', attachment: null })
+
+describe('labelled results', () => {
   it('labels search results with their side only while there are two', () => {
     expect(searchDetail(hit('server:plan.md'), true)).toBe('Server · the plan')
     expect(searchDetail(hit('plan.md'), true)).toBe('Local · the plan')

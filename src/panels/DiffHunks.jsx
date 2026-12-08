@@ -5,6 +5,8 @@ const DIFF_STYLES = {
   added: 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100',
   same: 'text-stone-500 dark:text-stone-400',
 }
+// Never colour alone (docs/03 §4 item 8).
+const DIFF_TEXT = { removed: 'line-through', added: 'underline', same: '' }
 
 // Placeholder lines while a diff loads.
 export function DiffSkeleton() {
@@ -38,7 +40,7 @@ export function DiffHunks({ hunks, labels = DIFF_LABELS }) {
               </span>
               <span className="min-w-0 whitespace-pre-wrap break-words">
                 <span className="sr-only">{labels[line.kind]}</span>
-                {line.text || ' '}
+                <span className={DIFF_TEXT[line.kind]}>{line.text || ' '}</span>
               </span>
             </div>
           ))}

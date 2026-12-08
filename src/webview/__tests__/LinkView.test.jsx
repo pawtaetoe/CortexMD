@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LinkApi } from '../linkApi.js'
+import { LinkIdentity } from '../linkIdentity.js'
+import { LinkView } from '../LinkView.jsx'
+
+// The web view runs in a plain browser: reaching Tauri from it fails the whole file.
+vi.mock('@tauri-apps/api/core', () => {
+  throw new Error('The web view imported @tauri-apps/api/core')
+})
+vi.mock('@tauri-apps/api/event', () => {
+  throw new Error('The web view imported @tauri-apps/api/event')
+})
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+const LINK = 'q4-plan-k7Hq2mXa9P'
+const REVIEW = [
+  '<!-- cortex-review:start -->',
+  '## Agent Review',
+  '',
+  '### [c1] “the plan” (`mode: comment_only` · `status: open`)',
+  '> **alice:** Is this final?',
+  '> **Guest via link:** Not yet.',
+  '<!-- cortex-review:end -->',
+  '',
+].join('\n')
+const PAGES = {
+  'plan.md': `---\ntitle: Q4 plan\n---\nThis is <mark data-c="c1">the plan</mark>.\n\nSee [[plan/budget]] and [[?Zk3q9TfLm2xa|Salary review]].\n\n${REVIEW}`,
+  'plan/budget.md': 'Numbers.\n',
+}
+const TREE = {
+  owner: 'Alice Moreau',
+  rootPath: 'plan.md',
+  pages: [
+    { path: 'plan.md', title: 'Q4 plan', icon: null, parent: null },
+    { path: 'plan/budget.md', title: 'Budget', icon: '💰', parent: 'plan.md' },
+  ],
+}
+
+const json = (status, body) =>
+  new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+let root, container, calls, routes
+
+// Answers each request from `routes`, `'METHOD path'` to a function of the request's URL and
+// init; anything else is a 404.
+function fetcher(url, init = {}) {
+  const parsed = new URL(url, 'https://notes.example.com')
+  calls.push({ method: init.method, path: parsed.pathname, query: parsed.searchParams, init })
+  const route = routes[`${init.method} ${parsed.pathname.replace(`/s/${LINK}/`, '')}`]
+  return Promise.resolve(route ? route(parsed, init) : json(404, { code: 'NOT_FOUND' }))
+}
+
+function serve({ level = 'read', locked = false } = {}) {
+  let unlocked = !locked
+  routes = {
+    'POST unlock': (_url, init) => {
+      if (JSON.parse(init.body).password !== 'correct horse battery') return json(401)
+      unlocked = true
+      return json(204)
+    },
+    'GET api/tree': () => (unlocked ? json(200, { ...TREE, level }) : json(401)),
+    'GET api/page': (url) => {
+      const path = url.searchParams.get('path')
+      return PAGES[path] ? json(200, { path, text: PAGES[path], rev: `rev-${path}` }) : json(404)
+    },
+    'GET api/linked-from': () => json(200, []),
+    'POST api/comments': () => json(200, null),
+  }
+}
+
+async function render() {
+  const api = new LinkApi(LINK, fetcher)
+  const identity = new LinkIdentity(LINK, window.localStorage)
+  await act(async () => root.render(<LinkView api={api} identity={identity} />))
+  await settle()
+}
+
+// Lets fetches and the effects after them finish.
+async function settle() {
+  for (let i = 0; i < 5; i += 1) await act(async () => {})
+}
+
+const text = () => container.textContent
+const button = (name) =>
+  [...container.querySelectorAll('button')].find((each) => each.textContent.trim() === name)
+const type = (input, value) => {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set
+  setter.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+beforeEach(() => {
+  calls = []
+  window.localStorage.clear()
+  window.location.hash = ''
+  container = document.body.appendChild(document.createElement('div'))
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+describe('LinkView', () => {
+  it('says only that a link no longer works', async () => {
+    routes = {}
+    await render()
+    expect(text()).toBe('This link no longer worksAsk whoever sent it for a new one.')
+  })
+
+  it('shows a locked link’s password form with no title or owner, then the view', async () => {
+    serve({ locked: true })
+    await render()
+    expect(text()).toContain('Enter the password')
+    expect(text()).not.toMatch(/Alice|Q4 plan/)
+
+    const field = container.querySelector('input[type="password"]')
+    await act(async () => type(field, 'wrong one'))
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    expect(text()).toContain('That password isn’t right.')
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+
+    await act(async () => type(field, 'correct horse battery'))
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    expect(text()).toContain('Shared by Alice Moreau from CortexMD')
+    expect(text()).toContain('Read only')
+  })
+
+  it('shows the shared page with its tree, links it shows, and No access for the rest', async () => {
+    serve()
+    await render()
+    expect(container.querySelector('h1').textContent).toBe('Q4 plan')
+    const links = [...container.querySelectorAll('.note-content a.wikilink')]
+    expect(links.map((link) => link.textContent)).toEqual(['Budget', 'No access'])
+    expect(text()).not.toContain('Salary')
+    expect(container.querySelector('nav[aria-label="Pages"]').textContent).toContain('Budget')
+  })
+
+  it('reads only on a read link: nothing to edit, make or bin', async () => {
+    serve()
+    await render()
+    expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('false')
+    expect(button('New page')).toBeUndefined()
+    expect(button('Move to Bin')).toBeUndefined()
+  })
+
+  it('edits on a write link, and bins any page but the shared one', async () => {
+    serve({ level: 'write' })
+    await render()
+    expect(container.querySelector('.note-content').getAttribute('contenteditable')).toBe('true')
+    expect(button('New page')).toBeDefined()
+    expect(button('Move to Bin')).toBeUndefined()
+
+    await act(async () => {
+      window.location.hash = encodeURIComponent('plan/budget.md')
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await settle()
+    expect(container.querySelector('h1').textContent).toContain('Budget')
+    expect(button('Move to Bin')).toBeDefined()
+  })
+
+  it('opens a page from the tree, in the address so Back returns', async () => {
+    serve()
+    await render()
+    const tree = container.querySelector('aside nav[aria-label="Pages"]')
+    const budget = [...tree.querySelectorAll('button')].find((each) =>
+      each.textContent.includes('Budget'),
+    )
+    await act(async () => budget.click())
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    await settle()
+    expect(decodeURIComponent(window.location.hash)).toBe('#plan/budget.md')
+    expect(container.querySelector('h1').textContent).toContain('Budget')
+    expect(tree.querySelector('[aria-current="page"]').textContent).toContain('Budget')
+  })
+
+  it('lists the comment threads and replies with this browser’s key and name', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const panel = container.querySelector('aside[aria-label="Comments"]')
+    expect(panel.textContent).toContain('Is this final?')
+    expect(panel.textContent).toContain('Not yet.')
+
+    await act(async () => type(panel.querySelector('input[autocomplete="name"]'), 'Bob'))
+    await act(async () => type(panel.querySelector('textarea'), 'Final now.'))
+    await act(async () => panel.querySelector('textarea').form.requestSubmit())
+    await settle()
+
+    const sent = calls.find((call) => call.method === 'POST' && call.path.endsWith('/api/comments'))
+    expect(sent.query.get('path')).toBe('plan.md')
+    const body = JSON.parse(sent.init.body)
+    expect(body).toMatchObject({
+      op: 'reply',
+      thread: 'c1',
+      text: 'Final now.',
+      displayName: 'Bob',
+    })
+    expect(body.authorKey).toMatch(/^[0-9a-f]{32}$/)
+    expect(JSON.parse(window.localStorage.getItem(`cortexmd-link:${LINK}`))).toEqual({
+      displayName: 'Bob',
+      authorKey: body.authorKey,
+    })
+  })
+
+  it('offers Delete only on comments made through a link', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const deletes = [...container.querySelectorAll('aside button')].filter(
+      (each) => each.textContent === 'Delete',
+    )
+    expect(deletes.map((each) => each.getAttribute('aria-label'))).toEqual([
+      'Delete comment by Guest via link',
+    ])
+  })
+
+  it('shows a page gone from the link as gone, keeping the view', async () => {
+    serve()
+    window.location.hash = encodeURIComponent('plan/budget.md')
+    PAGES['plan/budget.md'] = undefined
+    await render()
+    expect(text()).toContain('This page isn’t here anymore')
+    expect(text()).toContain('Shared by Alice Moreau')
+    PAGES['plan/budget.md'] = 'Numbers.\n'
+  })
+})

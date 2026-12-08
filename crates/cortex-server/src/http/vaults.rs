@@ -1,52 +1,120 @@
-// `GET /api/v1/vaults`, and the access check every vault-scoped route makes.
+// `GET /api/v1/vaults`, and the access checks every vault-scoped route makes.
+
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
 
-use crate::domain::directory::DeviceSession;
+use crate::domain::directory::{AgentAccess, DeviceSession, Role, VaultAccess};
+use crate::domain::shares::{self, Level};
 use crate::domain::vault_host::HostedVault;
-use crate::http::{ApiError, AppState};
+use crate::http::{ApiError, AppState, blocking};
+
+// The kind `/vaults` gives a page shared with the caller.
+const SHARED_KIND: &str = "shared";
 
 #[derive(Serialize)]
 pub struct VaultsResponse {
     vaults: Vec<VaultEntry>,
 }
 
+// Snake_case like the rest of `/vaults` and sync.
 #[derive(Serialize)]
 struct VaultEntry {
     vault_id: String,
+    kind: &'static str,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slug: Option<String>,
     role: &'static str,
     agent_access: &'static str,
+    archived: bool,
+    // Who shared a share root, by the name people see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sharer: Option<String>,
 }
 
 pub async fn list(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
-) -> Json<VaultsResponse> {
-    let vaults = state
-        .directory
-        .vaults_of(&session.user)
+) -> Result<Json<VaultsResponse>, ApiError> {
+    let vaults = vaults_of(&state, &session).await?;
+    let mut vaults: Vec<VaultEntry> = vaults
         .into_iter()
         .map(|access| VaultEntry {
             vault_id: access.vault_id,
+            kind: access.kind.as_str(),
+            name: access.name,
+            slug: access.slug,
             role: access.role.as_str(),
             agent_access: access.agent_access.as_str(),
+            archived: access.archived,
+            sharer: None,
         })
         .collect();
-    Json(VaultsResponse { vaults })
+    let roots = shares::roots_of(&state.directory, &state.vaults, &session.user).await?;
+    vaults.extend(roots.into_iter().map(|root| VaultEntry {
+        vault_id: root.grant.share_vault_id(),
+        kind: SHARED_KIND,
+        name: root.title,
+        slug: Some(root.slug),
+        role: root.level.as_str(),
+        agent_access: match root.level {
+            Level::Edit => AgentAccess::ReadWrite.as_str(),
+            Level::View | Level::Comment => AgentAccess::ReadOnly.as_str(),
+        },
+        archived: false,
+        sharer: Some(root.grant.owner.display_name),
+    }));
+    Ok(Json(VaultsResponse { vaults }))
 }
 
-// The hosted vault `vault_id` if the session's user may open it. Any other vault answers
-// `NOT_FOUND`, the same as one that doesn't exist.
-pub fn accessible<'a>(
-    state: &'a AppState,
+// Every vault the session's user can open.
+pub async fn vaults_of(
+    state: &AppState,
+    session: &DeviceSession,
+) -> Result<Vec<VaultAccess>, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let user = session.user.clone();
+    blocking(move || Ok(directory.vaults_of(&user)?)).await
+}
+
+// The hosted vault `vault_id` and the session user's access, if they may open it. Any
+// other vault answers `NOT_FOUND`, the same as one that doesn't exist.
+pub async fn accessible(
+    state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
-) -> Result<&'a HostedVault, ApiError> {
-    state
-        .directory
-        .access(&session.user, vault_id)
-        .and_then(|_| state.vaults.get(vault_id))
-        .ok_or_else(|| ApiError::not_found("vault"))
+) -> Result<(Arc<HostedVault>, VaultAccess), ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let user = session.user.clone();
+    let id = vault_id.to_owned();
+    let access = blocking(move || Ok(directory.access(&user, &id)?))
+        .await?
+        .ok_or_else(|| ApiError::not_found("vault"))?;
+    let vault = state
+        .vaults
+        .get_or_open(vault_id)
+        .await
+        .ok_or_else(|| ApiError::not_found("vault"))?;
+    Ok((vault, access))
+}
+
+// `accessible`, for a change to the vault: refused to a viewer and in an archived space.
+pub async fn writable(
+    state: &AppState,
+    session: &DeviceSession,
+    vault_id: &str,
+) -> Result<Arc<HostedVault>, ApiError> {
+    let (vault, access) = accessible(state, session, vault_id).await?;
+    if access.archived {
+        return Err(ApiError::denied(
+            "This space is archived, so it's read-only.",
+        ));
+    }
+    if access.role == Role::Viewer {
+        return Err(ApiError::denied("You can only view this space."));
+    }
+    Ok(vault)
 }

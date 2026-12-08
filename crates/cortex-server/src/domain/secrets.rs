@@ -99,9 +99,14 @@ pub fn hash(secret: &str) -> String {
     RevHash::of(secret.as_bytes()).as_str().to_owned()
 }
 
-pub fn random_hex(bytes: usize) -> io::Result<String> {
+pub fn random_bytes(bytes: usize) -> io::Result<Vec<u8>> {
     let mut buffer = vec![0_u8; bytes];
     getrandom::fill(&mut buffer).map_err(io::Error::other)?;
+    Ok(buffer)
+}
+
+pub fn random_hex(bytes: usize) -> io::Result<String> {
+    let buffer = random_bytes(bytes)?;
     let mut hex = String::with_capacity(bytes * 2);
     for byte in buffer {
         let _ = write!(hex, "{byte:02x}");

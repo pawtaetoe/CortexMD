@@ -1,0 +1,205 @@
+// The literal cases of `src/editor/__tests__/markdownCodec.test.js`.
+
+use md_codec::{Document, Node, NodeKind, parse, serialize};
+use serde_json::{Value, json};
+
+fn round_trip(markdown: &str) -> String {
+    serialize(&parse(markdown))
+}
+
+fn to_json(doc: &Document) -> Value {
+    serde_json::to_value(doc).expect("document JSON")
+}
+
+// Node types depth-first, as the JS test's `types` helper lists them.
+fn types(value: &Value) -> Vec<String> {
+    let mut out = vec![value["type"].as_str().unwrap_or_default().to_string()];
+    for child in value["content"].as_array().into_iter().flatten() {
+        out.extend(types(child));
+    }
+    out
+}
+
+fn text_of(value: &Value) -> String {
+    match value["text"].as_str() {
+        Some(text) => text.to_string(),
+        None => value["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text_of)
+            .collect(),
+    }
+}
+
+fn paragraph_doc(text: &str) -> Document {
+    Document {
+        content: vec![Node::from(NodeKind::Paragraph {
+            content: Some(vec![Node::from(NodeKind::Text {
+                text: text.to_string(),
+                marks: None,
+            })]),
+        })],
+    }
+}
+
+#[test]
+fn non_canonical_input_normalizes_then_stays_stable() {
+    let cases = [
+        ("_em_ and __strong__\n", "*em* and **strong**\n"),
+        ("> [!info] Note\n> Body\n", "> [!INFO] Note\n> Body\n"),
+        ("Text", "Text\n"),
+        ("Text\n\n\n", "Text\n"),
+        (
+            "| a | bb |\n| --- | --- |\n| ccc | d |\n",
+            "| a   | bb  |\n| --- | --- |\n| ccc | d   |\n",
+        ),
+    ];
+    for (input, canonical) in cases {
+        assert_eq!(round_trip(input), canonical, "input {input:?}");
+        assert_eq!(round_trip(canonical), canonical, "canonical {canonical:?}");
+    }
+}
+
+#[test]
+fn prose_is_never_misread_as_syntax() {
+    for markdown in ["It costs $5 and $10 per seat.\n", ""] {
+        assert_eq!(round_trip(markdown), markdown);
+    }
+}
+
+#[test]
+fn toggles_parse_into_a_summary_and_a_body() {
+    let doc = to_json(&parse(
+        "<details>\n<summary>Title *here*</summary>\n\nBody\n\n<details>\n<summary>Inner</summary>\n\n</details>\n\n</details>\n",
+    ));
+    let content = doc["content"].as_array().expect("content");
+    assert_eq!(content.len(), 1);
+    let summary = &content[0]["content"][0];
+    assert_eq!(summary["type"], "detailsSummary");
+    assert_eq!(summary["content"][0]["text"], "Title ");
+    assert_eq!(summary["content"].as_array().map(Vec::len), Some(2));
+    let body: Vec<&Value> = content[0]["content"][1]["content"]
+        .as_array()
+        .expect("body")
+        .iter()
+        .collect();
+    assert_eq!(
+        body.iter()
+            .map(|b| b["type"].as_str().unwrap_or(""))
+            .collect::<Vec<_>>(),
+        ["paragraph", "details"]
+    );
+}
+
+#[test]
+fn toggles_stay_text_when_never_closed() {
+    let doc = to_json(&parse("<details>\n<summary>Open</summary>\n\nNo end\n"));
+    assert!(!types(&doc).contains(&"details".to_string()));
+}
+
+#[test]
+fn toggles_and_callouts_keep_paragraphs_in_a_list_item() {
+    for markdown in [
+        "- a\n  <details>\n  <summary>x</summary>\n  \n  y\n  \n  </details>\n",
+        "- a\n  > [!INFO]\n  > y\n",
+    ] {
+        let doc = to_json(&parse(markdown));
+        let body = &doc["content"][0]["content"][0]["content"][1];
+        let listed = types(body);
+        assert_eq!(
+            listed[listed.len() - 2..],
+            ["paragraph", "text"],
+            "{markdown:?}"
+        );
+        assert_eq!(round_trip(markdown), markdown);
+    }
+}
+
+#[test]
+fn toggles_ignore_the_upstream_colon_syntax() {
+    let doc = to_json(&parse(":::detailsSummary\nText\n:::\n"));
+    assert!(!types(&doc).contains(&"detailsSummary".to_string()));
+}
+
+#[test]
+fn literal_text_survives_serialize_then_parse() {
+    let literals = [
+        "# not a heading",
+        "1. not a list",
+        "1) not a list",
+        "- not a list",
+        "+ not a list",
+        "> not a quote",
+        "---",
+        "===",
+        "$$ not block math",
+        "$$x$$ typed literally",
+        "a $$ b mid-line",
+        "It costs $5 and $10 per seat.",
+        "Formula $x$ typed literally",
+        "snake_case_name and _leading underscore",
+        "array[0] and dict[\"k\"]",
+        "[decision] tagged text",
+        "[link text](not-a-link)",
+        "[ ] fake checkbox",
+        "[[not a wikilink]]",
+        "![[not-an-embed.png]]",
+        "C:\\Users\\me and \\* star",
+        "about ~5 minutes",
+        "~~not struck~~",
+        "a * b * c",
+        "`not code`",
+        "<mark data-c=\"c1\">fake</mark>",
+        "<b>not html</b> & &amp; literal",
+        "<details>",
+        "</details>",
+    ];
+    for text in literals {
+        let markdown = serialize(&paragraph_doc(text));
+        let reparsed = to_json(&parse(&markdown));
+        let content = reparsed["content"].as_array().expect("content");
+        assert_eq!(content.len(), 1, "{text:?} as {markdown:?}");
+        assert_eq!(content[0]["type"], "paragraph", "{text:?}");
+        assert_eq!(text_of(&reparsed), text, "{text:?} as {markdown:?}");
+        assert_eq!(round_trip(&markdown), markdown, "{text:?}");
+    }
+}
+
+// docs/agent/03 §3: only http, https, mailto and relative hrefs become links.
+#[test]
+fn links_with_other_schemes_stay_text() {
+    for (markdown, link) in [
+        ("[a](https://x.y)\n", true),
+        ("[a](MAILTO:me@x.y)\n", true),
+        ("[a](notes/b.md)\n", true),
+        ("[a](javascript:alert(1))\n", false),
+        ("[a](data:text/html,x)\n", false),
+        ("[a](file:///etc/passwd)\n", false),
+    ] {
+        let doc = to_json(&parse(markdown));
+        let marks = &doc["content"][0]["content"][0]["marks"];
+        assert_eq!(marks.is_array(), link, "{markdown:?}");
+        if !link {
+            assert_eq!(text_of(&doc), markdown.trim_end(), "{markdown:?}");
+            assert_eq!(round_trip(markdown), format!("\\{markdown}"));
+        }
+    }
+}
+
+#[test]
+fn block_lookalike_after_a_hard_break() {
+    let doc = json!({
+        "type": "doc",
+        "content": [{
+            "type": "paragraph",
+            "content": [
+                { "type": "text", "text": "First line" },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "# second line" },
+            ],
+        }],
+    });
+    let markdown = md_codec::serialize_json(&doc.to_string()).expect("valid JSON");
+    assert_eq!(to_json(&parse(&markdown)), doc);
+}

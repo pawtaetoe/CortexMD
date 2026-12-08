@@ -1,0 +1,1189 @@
+// Public page links (docs/06 §10, Public Links and Web View; docs/02 §1, Public Link
+// Surface; docs/05 §5, the `/s/` rows of the access matrix): the owner's routes, and what
+// anyone holding a link reaches on the public listener.
+mod common;
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use common::{ADMIN, ASSET, PUBLIC_URL, SHELL, TestServer, bytes};
+use cortex_server::db::ServerDb;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use vault_core::{ActorKind, RevHash, VaultPath};
+
+const VAULTS: &str = "/api/v1/vaults";
+const ACME: &str = "work/acme.md";
+const ACME_TEXT: &str = "# Acme\n\nThe plan is ready.\n\nPay: [[work/hr/salary|see pay]]\n\nNotes: [[work/acme/notes]]\n";
+const IP: &str = "203.0.113.9";
+const STRONG: &str = "correct horse battery staple";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsame bytes";
+
+struct Setup {
+    server: TestServer,
+    alice: String,
+    vault: String,
+}
+
+// Alice's vault with a client page, a sub-page and a page outside it.
+async fn setup() -> Setup {
+    let server = TestServer::with_links(&[], None).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let vault = server.admin.vault_id.clone();
+    for (path, text) in [
+        (ACME, ACME_TEXT),
+        ("work/acme/notes.md", "# Notes\n\nBack to [[work/acme]].\n"),
+        ("work/hr/salary.md", "# Salary\n\nSecret numbers.\n"),
+    ] {
+        server.write(path, text.as_bytes(), ActorKind::Human).await;
+    }
+    Setup {
+        server,
+        alice,
+        vault,
+    }
+}
+
+async fn owner(s: &Setup, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let response = s.server.call(method, uri, Some(&s.alice), body).await;
+    let status = response.status();
+    let body = bytes(response).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn links_uri(s: &Setup, path: &str) -> String {
+    format!("{VAULTS}/{}/links?path={path}", s.vault)
+}
+
+// A new link on ACME made with `settings`: the link and its `<link>` segment.
+async fn make_link(s: &Setup, settings: Value) -> (Value, String) {
+    let (status, body) = owner(s, Method::POST, &links_uri(s, ACME), Some(settings)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let url = body["url"].as_str().unwrap();
+    let segment = url
+        .strip_prefix(&format!("{PUBLIC_URL}/s/"))
+        .unwrap()
+        .to_owned();
+    (body["link"].clone(), segment)
+}
+
+async fn change_link(s: &Setup, id: &Value, settings: Value) -> (StatusCode, Value) {
+    let uri = format!("{}&id={}", links_uri(s, ACME), id.as_str().unwrap());
+    owner(s, Method::PATCH, &uri, Some(settings)).await
+}
+
+fn request(
+    method: Method,
+    uri: &str,
+    ip: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> Request<Body> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("cf-connecting-ip", ip);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    let body = match body {
+        Some(body) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    request.body(body).unwrap()
+}
+
+// A public request's status, headers and body.
+async fn public(
+    s: &Setup,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    public_from(s, IP, method, uri, cookie, body).await
+}
+
+async fn public_from(
+    s: &Setup,
+    ip: &str,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let response = s
+        .server
+        .send_public(request(method, uri, ip, cookie, body))
+        .await;
+    let (status, headers) = (response.status(), response.headers().clone());
+    (status, headers, bytes(response).await)
+}
+
+async fn get_json(s: &Setup, uri: &str, cookie: Option<&str>) -> (StatusCode, Value) {
+    let (status, _, body) = public(s, Method::GET, uri, cookie, None).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn send_json(s: &Setup, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+    let (status, _, body) = public(s, method, uri, None, Some(body)).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn owner_text(s: &Setup, path: &str) -> String {
+    std::fs::read_to_string(s.server.data.vault_root(&s.vault).join(path)).unwrap()
+}
+
+#[tokio::test]
+async fn the_owner_makes_lists_changes_and_revokes_links() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read" })).await;
+    assert!(segment.starts_with("acme-") && segment.len() == "acme-".len() + 10);
+    assert_eq!(link["level"], "read");
+    assert_eq!(link["password"], false);
+    // The full address is never listed again, and a page below shows the link inherited.
+    let (_, listed) = owner(&s, Method::GET, &links_uri(&s, ACME), None).await;
+    assert_eq!(listed["available"], true);
+    assert_eq!(listed["links"][0]["id"], link["id"]);
+    assert!(!listed.to_string().contains(&segment[5..]), "{listed}");
+    let (_, below) = owner(&s, Method::GET, &links_uri(&s, "work/acme/notes.md"), None).await;
+    assert_eq!(below["links"][0]["via"]["path"], ACME);
+    // Counts in Shared pages and in a move's impact.
+    let (_, pages) = owner(
+        &s,
+        Method::GET,
+        &format!("{VAULTS}/{}/shared-pages", s.vault),
+        None,
+    )
+    .await;
+    assert_eq!(pages, json!([{ "path": ACME, "people": 0, "links": 1 }]));
+    let impact = format!(
+        "{VAULTS}/{}/shares/impact?path=work/acme/notes.md&to=work/hr/salary.md",
+        s.vault
+    );
+    let (_, impact) = owner(&s, Method::GET, &impact, None).await;
+    assert_eq!(impact["links"], 1);
+    let impact = format!("{VAULTS}/{}/shares/impact?path={ACME}&to=local", s.vault);
+    let (_, impact) = owner(&s, Method::GET, &impact, None).await;
+    assert_eq!(impact["links"], 1);
+
+    // A custom name needs a strong password (or invited people) and can't look like a code.
+    let (status, _) = change_link(&s, &link["id"], json!({ "name": "acme-plan" })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = change_link(
+        &s,
+        &link["id"],
+        json!({ "name": "acme-plan", "password": "password1" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = change_link(
+        &s,
+        &link["id"],
+        json!({ "name": "abcdefghij", "password": STRONG }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, changed) = change_link(
+        &s,
+        &link["id"],
+        json!({ "name": "acme-plan", "password": STRONG }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["link"]["name"], "acme-plan");
+    assert!(changed.get("url").is_none());
+
+    // A new code ends the old address.
+    let (status, renewed) = change_link(&s, &link["id"], json!({ "newCode": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    let fresh = renewed["url"].as_str().unwrap();
+    assert!(!fresh.ends_with(&segment));
+    let (status, _, _) = public(
+        &s,
+        Method::GET,
+        &format!("/s/{segment}/api/tree"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let uri = format!(
+        "{}&id={}",
+        links_uri(&s, ACME),
+        link["id"].as_str().unwrap()
+    );
+    let (status, _) = owner(&s, Method::DELETE, &uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, listed) = owner(&s, Method::GET, &links_uri(&s, ACME), None).await;
+    assert_eq!(listed["links"], json!([]));
+}
+
+#[tokio::test]
+async fn links_stay_off_until_the_admin_turns_them_on() {
+    let server = TestServer::start(&[], common::idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    server
+        .write(ACME, ACME_TEXT.as_bytes(), ActorKind::Human)
+        .await;
+    let uri = format!("{VAULTS}/{}/links?path={ACME}", server.admin.vault_id);
+    let response = server
+        .call(
+            Method::POST,
+            &uri,
+            Some(&alice),
+            Some(json!({ "level": "read" })),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let listed = common::json(server.get(&uri, Some(&alice)).await).await;
+    assert_eq!(listed, json!({ "available": false, "links": [] }));
+}
+
+#[tokio::test]
+async fn the_shell_is_content_free_and_carries_the_public_headers() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read" })).await;
+    for uri in [format!("/s/{segment}"), format!("/s/{segment}/")] {
+        let (status, headers, body) = public(&s, Method::GET, &uri, None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(String::from_utf8(body).unwrap(), SHELL);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(
+            csp.contains("script-src 'self';") && !csp.contains("unsafe-eval"),
+            "{csp}"
+        );
+        assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+    }
+    // Assets are the only cacheable answers; nothing else in the folder is reachable.
+    let (status, headers, body) =
+        public(&s, Method::GET, &format!("/s/_assets/{ASSET}"), None, None).await;
+    assert_eq!(
+        (status, body.as_slice()),
+        (StatusCode::OK, b"export {};".as_slice())
+    );
+    assert_eq!(
+        headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/javascript")
+    );
+    for asked in ["webview.html", "..%2Fserver.db", ".hidden", "nope.js"] {
+        let (status, _, _) =
+            public(&s, Method::GET, &format!("/s/_assets/{asked}"), None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{asked}");
+    }
+    let (status, _, body) = public(&s, Method::GET, "/robots.txt", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8(body).unwrap().contains("Disallow: /"));
+}
+
+#[tokio::test]
+async fn the_public_listener_mounts_no_api_or_mcp() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read" })).await;
+    for uri in [
+        "/api/v1/vaults".to_owned(),
+        "/api/v1/me".to_owned(),
+        "/mcp".to_owned(),
+        "/healthz".to_owned(),
+        format!("/s/{segment}/../../api/v1/vaults"),
+        format!("/s/{segment}/api/../../api/v1/me"),
+    ] {
+        let response = s
+            .server
+            .send_public(
+                Request::get(&uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {}", s.alice))
+                    .header("cf-connecting-ip", IP)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn revoked_expired_and_unknown_links_answer_byte_for_byte_alike() {
+    let s = setup().await;
+    let (revoked, revoked_segment) = make_link(&s, json!({ "level": "read" })).await;
+    let (expired, expired_segment) = make_link(&s, json!({ "level": "read" })).await;
+    let uri = format!(
+        "{}&id={}",
+        links_uri(&s, ACME),
+        revoked["id"].as_str().unwrap()
+    );
+    owner(&s, Method::DELETE, &uri, None).await;
+    let (status, _) = change_link(&s, &expired["id"], json!({ "expiresAt": 1 })).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut answers = Vec::new();
+    // From one address each, as ten failed lookups a minute lock an address out.
+    for (n, segment) in [
+        revoked_segment.as_str(),
+        expired_segment.as_str(),
+        "acme-AAAAAAAAAA",
+        "AAAAAAAAAA",
+        "no-such-name",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ip = format!("192.0.2.{n}");
+        for route in ["/api/tree", "/api/page?path=acme.md", ""] {
+            let uri = format!("/s/{segment}{route}");
+            let (status, headers, body) = public_from(&s, &ip, Method::GET, &uri, None, None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{segment}{route}");
+            answers.push((route, headers.get(header::CONTENT_TYPE).cloned(), body));
+        }
+        let (status, _, body) = public_from(
+            &s,
+            &ip,
+            Method::POST,
+            &format!("/s/{segment}/unlock"),
+            None,
+            Some(json!({ "password": STRONG })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        answers.push(("unlock", None, body));
+    }
+    for route in ["/api/tree", "/api/page?path=acme.md", "", "unlock"] {
+        let bodies: Vec<_> = answers.iter().filter(|(r, _, _)| *r == route).collect();
+        assert!(
+            bodies.windows(2).all(|pair| pair[0].2 == pair[1].2),
+            "{route}"
+        );
+    }
+    assert_eq!(answers[0].2, br#"{"code":"NOT_FOUND"}"#);
+    // The shell of a link that no longer works is the plain shell, which then says so.
+    assert_eq!(answers[2].2, SHELL.as_bytes());
+}
+
+#[tokio::test]
+async fn a_wrong_slug_redirects_and_a_custom_name_does_not() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read" })).await;
+    let code = &segment[segment.len() - 10..];
+    for asked in [format!("old-title-{code}"), code.to_owned()] {
+        let (status, headers, _) = public(
+            &s,
+            Method::GET,
+            &format!("/s/{asked}/api/tree?x=1"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::PERMANENT_REDIRECT, "{asked}");
+        assert_eq!(
+            headers[header::LOCATION],
+            format!("/s/{segment}/api/tree?x=1")
+        );
+    }
+    change_link(
+        &s,
+        &link["id"],
+        json!({ "name": "acme-plan", "password": STRONG }),
+    )
+    .await;
+    let (status, _, _) = public(&s, Method::GET, "/s/acme-plan/api/tree", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = public(&s, Method::GET, "/s/Acme-Plan/api/tree", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn show_preview_puts_only_the_title_and_opening_words_in_the_shell() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read", "showPreview": true })).await;
+    let (_, _, body) = public(&s, Method::GET, &format!("/s/{segment}"), None, None).await;
+    let page = String::from_utf8(body).unwrap();
+    assert!(page.contains("<title>Acme</title>"), "{page}");
+    assert!(
+        page.contains(r#"content="Acme The plan is ready. Pay: Notes: notes""#),
+        "{page}"
+    );
+    for never in ["salary", "see pay", "Secret", ADMIN, "Back to"] {
+        assert!(!page.contains(never), "{never}: {page}");
+    }
+    // A password turns the preview off.
+    let (status, changed) = change_link(&s, &link["id"], json!({ "password": STRONG })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["link"]["showPreview"], false);
+    let (_, _, body) = public(&s, Method::GET, &format!("/s/{segment}"), None, None).await;
+    assert_eq!(String::from_utf8(body).unwrap(), SHELL);
+}
+
+// The session cookie `unlock` sets, as a `Cookie` header value.
+async fn unlock(s: &Setup, segment: &str, password: &str) -> (StatusCode, Option<String>) {
+    let (status, headers, _) = public(
+        s,
+        Method::POST,
+        &format!("/s/{segment}/unlock"),
+        None,
+        Some(json!({ "password": password })),
+    )
+    .await;
+    let cookie = headers.get(header::SET_COOKIE).map(|value| {
+        let value = value.to_str().unwrap();
+        for attribute in [
+            "Path=/s/",
+            "HttpOnly",
+            "Secure",
+            "SameSite=Strict",
+            "Max-Age=43200",
+        ] {
+            assert!(value.contains(attribute), "{value}");
+        }
+        value.split(';').next().unwrap().to_owned()
+    });
+    (status, cookie)
+}
+
+#[tokio::test]
+async fn a_password_link_shows_only_the_shell_until_unlocked() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read", "password": STRONG })).await;
+    let tree = format!("/s/{segment}/api/tree");
+    let (status, _, body) = public(&s, Method::GET, &tree, None, None).await;
+    assert_eq!((status, body.len()), (StatusCode::UNAUTHORIZED, 0));
+    let (status, _, body) = public(&s, Method::GET, &format!("/s/{segment}"), None, None).await;
+    assert_eq!(
+        (status, String::from_utf8(body).unwrap()),
+        (StatusCode::OK, SHELL.to_owned())
+    );
+    assert_eq!(
+        unlock(&s, &segment, "wrong").await,
+        (StatusCode::UNAUTHORIZED, None)
+    );
+    let (status, cookie) = unlock(&s, &segment, STRONG).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cookie = cookie.unwrap();
+    let (status, body) = get_json(&s, &tree, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A cookie for another link opens nothing.
+    let (_, other) = make_link(&s, json!({ "level": "read", "password": STRONG })).await;
+    let (status, _) = get_json(&s, &format!("/s/{other}/api/tree"), Some(&cookie)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // A password change ends every session.
+    change_link(
+        &s,
+        &link["id"],
+        json!({ "password": "another long passphrase here" }),
+    )
+    .await;
+    let (status, _) = get_json(&s, &tree, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, cookie) = unlock(&s, &segment, "another long passphrase here").await;
+    let cookie = cookie.unwrap();
+    // Revoking ends it too, and the link answers as gone.
+    let uri = format!(
+        "{}&id={}",
+        links_uri(&s, ACME),
+        link["id"].as_str().unwrap()
+    );
+    owner(&s, Method::DELETE, &uri, None).await;
+    let (status, body) = get_json(&s, &tree, Some(&cookie)).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::NOT_FOUND, json!({ "code": "NOT_FOUND" }))
+    );
+}
+
+#[tokio::test]
+async fn wrong_passwords_wait_longer_each_time() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read", "password": STRONG })).await;
+    for _ in 0..5 {
+        assert_eq!(
+            unlock(&s, &segment, "wrong").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let (status, headers, _) = public(
+        &s,
+        Method::POST,
+        &format!("/s/{segment}/unlock"),
+        None,
+        Some(json!({ "password": STRONG })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers[header::RETRY_AFTER], "1");
+    s.server.clock.advance(Duration::from_secs(1));
+    let (status, _) = unlock(&s, &segment, STRONG).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn guessing_codes_locks_an_ip_out_but_never_from_a_link_it_opened() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read" })).await;
+    let (_, later) = make_link(&s, json!({ "level": "read" })).await;
+    let guess = |n: usize| format!("/s/acme-{n:0>10}/api/tree");
+    // One host's addresses in a /64 count as one.
+    let office = |n: usize| format!("2001:db8:1:2::{n:x}");
+    let (status, _, _) = public_from(
+        &s,
+        &office(1),
+        Method::GET,
+        &format!("/s/{segment}/api/tree"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for n in 0..10 {
+        let (status, _, _) =
+            public_from(&s, &office(n + 2), Method::GET, &guess(n), None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, headers, _) =
+        public_from(&s, &office(99), Method::GET, &guess(11), None, None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers[header::RETRY_AFTER], "600");
+    // The link it had open still works; one it hadn't, and every guess, wait.
+    let (status, _, _) = public_from(
+        &s,
+        &office(3),
+        Method::GET,
+        &format!("/s/{segment}/api/tree"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = public_from(
+        &s,
+        &office(3),
+        Method::GET,
+        &format!("/s/{later}/api/tree"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Another network isn't touched, and the lockout ends.
+    let (status, _, _) =
+        public_from(&s, "2001:db8:1:3::1", Method::GET, &guess(12), None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    s.server.clock.advance(Duration::from_secs(600));
+    let (status, _, _) = public_from(
+        &s,
+        &office(3),
+        Method::GET,
+        &format!("/s/{later}/api/tree"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn requests_are_limited_per_ip() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read" })).await;
+    let tree = format!("/s/{segment}/api/tree");
+    for _ in 0..300 {
+        let (status, _, _) = public(&s, Method::GET, &tree, None, None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _, _) = public(&s, Method::GET, &tree, None, None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (status, _, _) = public_from(&s, "198.51.100.1", Method::GET, &tree, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_link_reads_only_its_subtree_on_projected_text() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read" })).await;
+    let api = format!("/s/{segment}/api");
+    let (status, tree) = get_json(&s, &format!("{api}/tree"), None).await;
+    assert_eq!(status, StatusCode::OK, "{tree}");
+    assert_eq!(
+        tree,
+        json!({
+            "owner": ADMIN,
+            "level": "read",
+            "rootPath": "acme.md",
+            "pages": [
+                { "path": "acme.md", "title": "Acme", "icon": null, "parent": null },
+                { "path": "acme/notes.md", "title": "Notes", "icon": null, "parent": "acme.md" },
+            ],
+        })
+    );
+    let (status, page) = get_json(&s, &format!("{api}/page?path=acme.md"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = page["text"].as_str().unwrap();
+    assert!(
+        text.contains("Pay: [[?") && !text.contains("salary") && !text.contains("see pay"),
+        "{text}"
+    );
+    assert!(text.contains("[[acme/notes]]"), "{text}");
+    assert_eq!(page["rev"].as_str().unwrap().len(), 64);
+    // Hidden and missing pages answer alike.
+    let mut answers = Vec::new();
+    for asked in [
+        "hr/salary.md",
+        "../hr/salary.md",
+        "acme/nope.md",
+        "work/hr/salary.md",
+    ] {
+        let (status, _, body) = public(
+            &s,
+            Method::GET,
+            &format!("{api}/page?path={asked}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{asked}");
+        answers.push(body);
+    }
+    assert!(answers.windows(2).all(|pair| pair[0] == pair[1]));
+    let (_, hits) = get_json(&s, &format!("{api}/search?q=salary"), None).await;
+    assert_eq!(hits, json!([]));
+    let (_, hits) = get_json(&s, &format!("{api}/search?q=plan%20is%20ready"), None).await;
+    assert_eq!(
+        hits,
+        json!([{ "path": "acme.md", "title": "Acme", "snippet": "The plan is ready." }])
+    );
+    let (_, linked) = get_json(&s, &format!("{api}/linked-from?path=acme.md"), None).await;
+    assert_eq!(linked[0]["path"], "acme/notes.md");
+    assert_eq!(linked.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn read_and_comment_links_cannot_write() {
+    let s = setup().await;
+    for level in ["read", "comment"] {
+        let (_, segment) = make_link(&s, json!({ "level": level })).await;
+        let api = format!("/s/{segment}/api");
+        let (_, page) = get_json(&s, &format!("{api}/page?path=acme.md"), None).await;
+        let save = json!({ "text": "Gone.\n", "rev": page["rev"] });
+        for (method, uri, body) in [
+            (Method::PUT, format!("{api}/page?path=acme.md"), save),
+            (
+                Method::POST,
+                format!("{api}/page/create"),
+                json!({ "parent": "acme.md", "title": "X" }),
+            ),
+            (
+                Method::POST,
+                format!("{api}/page/bin"),
+                json!({ "path": "acme/notes.md" }),
+            ),
+            (
+                Method::POST,
+                format!("{api}/comments?path=acme.md"),
+                json!({ "op": "resolve", "thread": "x" }),
+            ),
+        ] {
+            let (status, body) = send_json(&s, method, &uri, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{level} {uri}: {body}");
+            assert_eq!(body["code"], "POLICY_DENIED");
+        }
+        let start =
+            json!({ "op": "start", "anchor": "plan", "text": "?", "authorKey": "ab".repeat(16) });
+        let (status, _) = send_json(
+            &s,
+            Method::POST,
+            &format!("{api}/comments?path=acme.md"),
+            start,
+        )
+        .await;
+        let expected = match level {
+            "read" => StatusCode::FORBIDDEN,
+            _ => StatusCode::OK,
+        };
+        assert_eq!(status, expected, "{level}");
+    }
+    let stored = owner_text(&s, ACME);
+    assert!(
+        !stored.contains("Gone.") && stored.contains("[[work/acme/notes]]"),
+        "{stored}"
+    );
+    assert!(
+        s.server
+            .data
+            .vault_root(&s.vault)
+            .join("work/acme/notes.md")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn a_write_link_saves_merges_and_marks_the_page_external() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let page_uri = format!("/s/{segment}/api/page?path=acme.md");
+    let (_, page) = get_json(&s, &page_uri, None).await;
+    let text = page["text"].as_str().unwrap();
+    let edited = text.replace(
+        "The plan is ready.",
+        "The plan is ready, see [[acme/notes]].",
+    );
+    let save = json!({ "text": edited, "rev": page["rev"], "displayName": "Ann" });
+    let (status, saved) = send_json(&s, Method::PUT, &page_uri, save).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let stored = owner_text(&s, ACME);
+    assert!(stored.contains("see [[work/acme/notes]]."), "{stored}");
+    assert!(stored.contains("[[work/hr/salary|see pay]]"), "{stored}");
+    let external = s
+        .server
+        .vaults
+        .get(&s.vault)
+        .unwrap()
+        .service
+        .run(|vault| vault.is_external(&VaultPath::parse(ACME).unwrap()))
+        .await
+        .unwrap();
+    assert!(external.unwrap());
+
+    // The owner edits another line meanwhile: the save merges.
+    let base = saved["rev"].clone();
+    let current = owner_text(&s, ACME);
+    s.server
+        .write(
+            ACME,
+            current.replace("# Acme", "# Acme Co").as_bytes(),
+            ActorKind::Human,
+        )
+        .await;
+    let merged = saved["text"]
+        .as_str()
+        .unwrap()
+        .replace("Notes:", "Notes here:");
+    let (status, body) = send_json(
+        &s,
+        Method::PUT,
+        &page_uri,
+        json!({ "text": merged, "rev": base }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = body["text"].as_str().unwrap();
+    assert!(
+        text.contains("# Acme Co") && text.contains("Notes here:"),
+        "{text}"
+    );
+    // The same line both ways can't settle: 409 with the server's text.
+    let current = owner_text(&s, ACME);
+    s.server
+        .write(
+            ACME,
+            current.replace("Notes here:", "Owner notes:").as_bytes(),
+            ActorKind::Human,
+        )
+        .await;
+    let clash = text.replace("Notes here:", "Guest notes:");
+    let (status, body) = send_json(
+        &s,
+        Method::PUT,
+        &page_uri,
+        json!({ "text": clash, "rev": body["rev"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "CONFLICT");
+    assert!(body["text"].as_str().unwrap().contains("Owner notes:"));
+    assert!(!body["text"].as_str().unwrap().contains("salary"));
+}
+
+#[tokio::test]
+async fn a_write_link_creates_and_bins_below_the_root_only() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let api = format!("/s/{segment}/api");
+    let (status, made) = send_json(
+        &s,
+        Method::POST,
+        &format!("{api}/page/create"),
+        json!({ "parent": "acme.md", "title": "Plan" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made, json!({ "path": "acme/plan.md" }));
+    let (status, _) = send_json(
+        &s,
+        Method::POST,
+        &format!("{api}/page/create"),
+        json!({ "parent": "hr/salary.md", "title": "X" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send_json(
+        &s,
+        Method::POST,
+        &format!("{api}/page/bin"),
+        json!({ "path": "acme.md" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send_json(
+        &s,
+        Method::POST,
+        &format!("{api}/page/bin"),
+        json!({ "path": "acme/plan.md" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        !s.server
+            .data
+            .vault_root(&s.vault)
+            .join("work/acme/plan.md")
+            .exists()
+    );
+
+    // Past the pages a link may make in a day, creating is refused.
+    let link_id = link["id"].as_str().unwrap();
+    while s.server.directory.count_link_page(link_id).unwrap() {}
+    let (status, body) = send_json(
+        &s,
+        Method::POST,
+        &format!("{api}/page/create"),
+        json!({ "parent": "acme.md", "title": "More" }),
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("POLICY_DENIED"))
+    );
+}
+
+async fn upload(s: &Setup, segment: &str, name: Option<&str>, body: &[u8]) -> (StatusCode, Value) {
+    let mut request = Request::post(format!("/s/{segment}/api/attachment?page=acme.md"))
+        .header("cf-connecting-ip", IP);
+    if let Some(name) = name {
+        request = request.header("x-file-name", name);
+    }
+    let response = s
+        .server
+        .send_public(request.body(Body::from(body.to_vec())).unwrap())
+        .await;
+    let status = response.status();
+    (
+        status,
+        serde_json::from_slice(&bytes(response).await).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn uploads_never_dedupe_and_files_go_out_safely() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let (status, first) = upload(&s, &segment, Some("My%20pic.png"), PNG).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (_, second) = upload(&s, &segment, None, PNG).await;
+    let first = first["embed"].as_str().unwrap();
+    let second = second["embed"].as_str().unwrap();
+    assert!(
+        first.starts_with("![[") && first.ends_with(".png|My pic.png]]"),
+        "{first}"
+    );
+    assert!(
+        second.ends_with(".png") && !second.starts_with("!"),
+        "{second}"
+    );
+    let first_name = &first[3..first.find('|').unwrap()];
+    assert_ne!(first_name, second);
+    let file = |name: &str| format!("/s/{segment}/api/file?path=.attachments/{name}");
+    let (status, headers, body) = public(&s, Method::GET, &file(first_name), None, None).await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::CONTENT_DISPOSITION], "inline");
+    assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "sandbox");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let (status, headers, body) = public(&s, Method::HEAD, &file(first_name), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_empty());
+    assert_eq!(headers[header::CONTENT_LENGTH], PNG.len().to_string());
+    // An SVG or anything else downloads rather than renders.
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
+    let (_, made) = upload(&s, &segment, Some("x.svg"), svg).await;
+    let svg_name = made["embed"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("![[")
+        .split('|')
+        .next()
+        .unwrap()
+        .to_owned();
+    let (_, headers, _) = public(&s, Method::GET, &file(&svg_name), None, None).await;
+    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    // The owner's other files and missing ones answer alike.
+    let secret: &[u8] = b"%PDF secret";
+    let pushed = s
+        .server
+        .send(
+            Request::put(format!(
+                "{VAULTS}/{}/sync/file?path=.attachments/secret.pdf",
+                s.vault
+            ))
+            .header(header::AUTHORIZATION, format!("Bearer {}", s.alice))
+            .header("x-content-sha256", RevHash::of(secret).as_str())
+            .body(Body::from(secret.to_vec()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(pushed.status(), StatusCode::OK);
+    let (status, _, hidden) = public(&s, Method::GET, &file("secret.pdf"), None, None).await;
+    let (_, _, missing) = public(&s, Method::GET, &file("nope.pdf"), None, None).await;
+    assert_eq!((status, hidden), (StatusCode::NOT_FOUND, missing));
+    // Past the link's upload limit, nothing more goes in.
+    let db = ServerDb::open(&s.server.data.server_db()).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE share_links SET upload_bytes = 500000000 WHERE link_id = ?1",
+            [link["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let (status, body) = upload(&s, &segment, None, PNG).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("POLICY_DENIED"))
+    );
+}
+
+#[tokio::test]
+async fn only_the_author_key_deletes_a_link_comment() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let (mine, theirs) = ("ab".repeat(16), "cd".repeat(16));
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "authorKey": mine, "displayName": "Ann" });
+    let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(
+        thread["comments"],
+        json!([{ "writer": "Ann (guest via link)", "text": "Which plan?" }])
+    );
+    let id = thread["id"].clone();
+    let reply = json!({ "op": "reply", "thread": id, "text": "Q3?", "authorKey": theirs });
+    let (_, thread) = send_json(&s, Method::POST, &uri, reply).await;
+    assert_eq!(thread["comments"][1]["writer"], "Guest via link");
+    let delete = |index: usize, key: &str| json!({ "op": "delete", "thread": id, "comment": index, "authorKey": key });
+    let (status, body) = send_json(&s, Method::POST, &uri, delete(0, &theirs)).await;
+    assert_eq!(
+        (status, body["message"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("You can only delete your own comments.")
+        )
+    );
+    let (status, _) = send_json(
+        &s,
+        Method::POST,
+        &uri,
+        json!({ "op": "delete", "thread": id, "comment": 0 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, thread) = send_json(&s, Method::POST, &uri, delete(0, &mine)).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(
+        thread["comments"],
+        json!([{ "writer": "Guest via link", "text": "Q3?" }])
+    );
+    // The owner's own comment is never a link holder's to delete.
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    owner(
+        &s,
+        Method::POST,
+        &owners,
+        Some(json!({ "op": "reply", "thread": id, "text": "Mine." })),
+    )
+    .await;
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &theirs)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send_json(
+        &s,
+        Method::POST,
+        &uri,
+        json!({ "op": "resolve", "thread": id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_invited_people_link_opens_only_in_the_app() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read", "scope": "invited" })).await;
+    let (status, _, body) = public(&s, Method::GET, &format!("/s/{segment}"), None, None).await;
+    assert_eq!((status, body), (StatusCode::OK, SHELL.as_bytes().to_vec()));
+    let (status, body) = get_json(&s, &format!("/s/{segment}/api/tree"), None).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("POLICY_DENIED"))
+    );
+}
+
+// The next SSE event's data, waiting a few seconds at most; `None` once the stream ends.
+async fn next_event(body: &mut Body) -> Option<Value> {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("an event or the end in time")?
+            .unwrap();
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        let text = String::from_utf8(data.to_vec()).unwrap();
+        if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) {
+            return Some(serde_json::from_str(data).unwrap());
+        }
+    }
+}
+
+#[tokio::test]
+async fn live_updates_name_visible_pages_and_end_with_the_link() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read" })).await;
+    let response = s
+        .server
+        .send_public(request(
+            Method::GET,
+            &format!("/s/{segment}/api/events"),
+            IP,
+            None,
+            None,
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    s.server
+        .write(
+            "work/hr/salary.md",
+            b"# Salary\n\nMore.\n",
+            ActorKind::Human,
+        )
+        .await;
+    s.server
+        .write("work/acme/notes.md", b"# Notes\n\nNew.\n", ActorKind::Human)
+        .await;
+    let event = next_event(&mut body).await.unwrap();
+    assert_eq!(event, json!({ "paths": ["acme/notes.md"] }));
+    let uri = format!(
+        "{}&id={}",
+        links_uri(&s, ACME),
+        link["id"].as_str().unwrap()
+    );
+    owner(&s, Method::DELETE, &uri, None).await;
+    assert_eq!(next_event(&mut body).await, None);
+}
+
+#[tokio::test]
+async fn codes_are_kept_only_as_hmacs_with_a_key_outside_server_db() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "read", "password": STRONG })).await;
+    let code = segment[segment.len() - 10..].to_owned();
+    let key = s.server.data.link_key();
+    assert_eq!(std::fs::read(&key).unwrap().len(), 32);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let db_dir = s.server.data.server_db();
+    let folder = db_dir.parent().unwrap();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("server.db") {
+            let stored = std::fs::read(&path).unwrap();
+            let found = stored
+                .windows(code.len())
+                .any(|window| window == code.as_bytes());
+            assert!(!found, "the code is in {name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_built_web_view_is_served_when_present() {
+    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist-webview");
+    if !built.join("webview.html").exists() {
+        eprintln!("dist-webview isn't built (yarn build); skipping");
+        return;
+    }
+    let server = TestServer::with_links(&[], Some(built.clone())).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    server
+        .write(ACME, ACME_TEXT.as_bytes(), ActorKind::Human)
+        .await;
+    let uri = format!("{VAULTS}/{}/links?path={ACME}", server.admin.vault_id);
+    let made = common::json(
+        server
+            .call(
+                Method::POST,
+                &uri,
+                Some(&alice),
+                Some(json!({ "level": "read" })),
+            )
+            .await,
+    )
+    .await;
+    let segment = made["url"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_owned();
+    let response = server
+        .send_public(request(
+            Method::GET,
+            &format!("/s/{segment}"),
+            IP,
+            None,
+            None,
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let shell = String::from_utf8(bytes(response).await).unwrap();
+    assert!(!shell.contains("The plan is ready"));
+    // Every asset the shell names is served from `/s/_assets/`.
+    let mut named = 0;
+    for part in shell.split("/s/_assets/").skip(1) {
+        let file: String = part
+            .chars()
+            .take_while(|c| !matches!(c, '"' | '\'' | ')' | ' '))
+            .collect();
+        let response = server
+            .send_public(request(
+                Method::GET,
+                &format!("/s/_assets/{file}"),
+                IP,
+                None,
+                None,
+            ))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "{file}");
+        named += 1;
+    }
+    assert!(named > 0, "{shell}");
+}

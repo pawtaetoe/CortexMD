@@ -1,7 +1,8 @@
-# The server image needs only the Rust workspace (deploy/Dockerfile).
+# The server image needs the Rust workspace and the web view's sources (deploy/Dockerfile).
 target
 node_modules
 dist
+dist-webview
 src-tauri/binaries
 src-tauri/gen
 .git

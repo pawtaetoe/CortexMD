@@ -1,19 +1,20 @@
-// A fixed-window limit per client IP key, kept in this process's memory: the server is one
-// process, and a restart only resets the windows.
+// A fixed-window limit per key (a client IP, or an email address), kept in this process's
+// memory: the server is one process, and a restart only resets the windows.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::domain::client_ip::IpKey;
 
-// Windows kept before expired ones are dropped, so a flood of addresses stays bounded.
+// Windows kept before expired ones are dropped, so a flood of keys stays bounded.
 const PRUNE_AT: usize = 10_000;
 
-pub struct RateLimiter {
+pub struct RateLimiter<K = IpKey> {
     max: u32,
     window: Duration,
-    windows: Mutex<HashMap<IpKey, Window>>,
+    windows: Mutex<HashMap<K, Window>>,
 }
 
 #[derive(Clone, Copy)]
@@ -22,7 +23,7 @@ struct Window {
     count: u32,
 }
 
-impl RateLimiter {
+impl<K: Eq + Hash> RateLimiter<K> {
     pub fn new(max: u32, window: Duration) -> Self {
         Self {
             max,
@@ -32,7 +33,7 @@ impl RateLimiter {
     }
 
     // Counts one attempt by `key` at `now`; past the limit, how long until its window ends.
-    pub fn check(&self, key: IpKey, now: Instant) -> Result<(), Duration> {
+    pub fn check(&self, key: K, now: Instant) -> Result<(), Duration> {
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         if windows.len() >= PRUNE_AT {
             windows.retain(|_, window| now.duration_since(window.started) < self.window);

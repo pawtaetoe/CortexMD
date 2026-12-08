@@ -1,0 +1,97 @@
+// Pages as the window last read them, one listenable per page, so a page another app
+// changed updates in place and a page opened again shows at once.
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/backend.dart';
+import '../rust/api/page.dart';
+
+@immutable
+sealed class PageState {
+  const PageState();
+}
+
+class PageLoading extends PageState {
+  const PageLoading();
+}
+
+class PageLoaded extends PageState {
+  const PageLoaded(this.doc);
+
+  final PageDoc doc;
+}
+
+class PageFailed extends PageState {
+  const PageFailed(this.words);
+
+  final String words;
+}
+
+// Pages kept in memory; the least recently opened go first.
+const _kept = 32;
+
+class PageStore {
+  PageStore(this._backend);
+
+  final Backend _backend;
+  // In the order last watched, so the first is the least recent.
+  final _pages = <String, ValueNotifier<PageState>>{};
+
+  // The page at `path`, read now if not kept.
+  ValueListenable<PageState> watch(String path) {
+    final kept = _pages.remove(path);
+    final page = kept ?? ValueNotifier<PageState>(const PageLoading());
+    _pages[path] = page;
+    if (_pages.length > _kept) _pages.remove(_pages.keys.first);
+    if (kept == null) _read(path, page);
+    return page;
+  }
+
+  // Reads the page at `path` into the store; done once it shows or failed.
+  Future<void> load(String path) async {
+    final page = watch(path) as ValueNotifier<PageState>;
+    if (page.value is PageLoading) await _settled(page);
+  }
+
+  // Reads again the pages at `paths` that are kept, as another app changed them.
+  void changed(Iterable<String> paths) {
+    for (final path in paths) {
+      final page = _pages[path];
+      if (page != null) _read(path, page);
+    }
+  }
+
+  // Keeps `page` as the editor just saved it, so the page opened again shows the edits.
+  void saved(PageDoc page) {
+    final kept = _pages[page.path];
+    if (kept != null) kept.value = PageLoaded(page);
+  }
+
+  Future<void> retry(String path) {
+    final page = watch(path) as ValueNotifier<PageState>;
+    page.value = const PageLoading();
+    return _read(path, page);
+  }
+
+  Future<void> _read(String path, ValueNotifier<PageState> page) async {
+    try {
+      page.value = PageLoaded(await _backend.readPage(path));
+    } on Object catch (error) {
+      page.value = PageFailed(failureWords(error));
+    }
+  }
+
+  Future<void> _settled(ValueNotifier<PageState> page) {
+    if (page.value is! PageLoading) return Future.value();
+    final done = Completer<void>();
+    void settle() {
+      if (page.value is PageLoading) return;
+      page.removeListener(settle);
+      done.complete();
+    }
+
+    page.addListener(settle);
+    return done.future;
+  }
+}

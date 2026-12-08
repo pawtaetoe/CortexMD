@@ -1,25 +1,18 @@
 import { ancestorPages } from '../pages/noteTree.js'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { IS_APPLE, isModShortcut } from '../ui/keys.js'
+import { plainPath, sideLabel, sideOf } from '../vault/sides.js'
 import { searchDetail } from './search.js'
+
+export { IS_APPLE }
 
 // What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
 // notes from search, then commands.
-// Commands that need features not built yet (templates, capture, Today, history, agent
-// review) join this list with those features.
 
-export const IS_APPLE =
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const PALETTE_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K'
 
 // ⌘K on Apple platforms, Ctrl+K elsewhere, so macOS keeps Ctrl+K for its text editing.
-// Non-Latin layouts fall back to the physical K key; held keys do not repeat it.
 export function isPaletteShortcut(event, apple = IS_APPLE) {
-  const modifier = apple
-    ? Boolean(event.metaKey) && !event.ctrlKey
-    : Boolean(event.ctrlKey) && !event.metaKey
-  const latin = /^[a-z]$/i.test(event.key)
-  const isK = latin ? event.key.toLowerCase() === 'k' : event.code === 'KeyK'
-  return modifier && isK && !event.altKey && !event.shiftKey && !event.repeat
+  return isModShortcut(event, 'k', { apple })
 }
 
 // Starts an untitled page at the top of the vault.
@@ -49,6 +42,25 @@ export const MOVE_PAGE_COMMAND = {
   action: { kind: 'move' },
 }
 
+// Request agent review, in each mode: sets the open page's `review_mode` and copies a
+// prompt for the user's agent (docs/03 §4 item 1).
+export const REVIEW_COMMANDS = [
+  {
+    id: 'review-comments',
+    title: 'Request agent review: comments only',
+    hint: 'Copy a prompt asking your agent to comment on this page',
+    keywords: ['review', 'agent', 'comment', 'feedback', 'ai'],
+    action: { kind: 'review', mode: 'comment_only' },
+  },
+  {
+    id: 'review-suggest',
+    title: 'Request agent review: comments and changes',
+    hint: 'Copy a prompt asking your agent to comment and propose changes',
+    keywords: ['review', 'agent', 'suggest', 'changes', 'edit', 'feedback', 'ai'],
+    action: { kind: 'review', mode: 'suggest' },
+  },
+]
+
 // Opens another folder as the vault.
 export const OPEN_VAULT_COMMAND = {
   id: 'vault',
@@ -58,15 +70,108 @@ export const OPEN_VAULT_COMMAND = {
   action: { kind: 'vault' },
 }
 
-// The commands to offer: History and Move only with a page open, nothing that changes a
-// read-only vault or needs its history, and no folder to open on a phone, whose vault is
-// the app's own (`mobile`).
-export function paletteCommands({ noteIsOpen, readOnly, mobile = false }) {
+// Imports a Notion export zip under a new import page (docs/03 §6); desktop only.
+export const NOTION_IMPORT_COMMAND = {
+  id: 'notion',
+  title: 'Import from Notion…',
+  hint: 'Bring in pages from a Notion Markdown & CSV export',
+  keywords: ['import', 'notion', 'export', 'zip', 'migrate', 'bring'],
+  action: { kind: 'notion' },
+}
+
+// Opens today's inbox page, made from templates/daily.md when there is one (docs/03 §4 item 7).
+export const TODAY_COMMAND = {
+  id: 'today',
+  title: 'Open Today',
+  hint: 'Today’s inbox page, where captures go',
+  keywords: ['today', 'daily', 'journal', 'inbox', 'date'],
+  action: { kind: 'today' },
+}
+
+// Shows the mirrored GitHub issues (docs/04 §3).
+export const ISSUES_COMMAND = {
+  id: 'issues',
+  title: 'Show GitHub issues',
+  hint: 'Issues from the repositories brought in, as a list or board',
+  keywords: ['issues', 'github', 'board', 'tasks', 'tickets', 'work'],
+  action: { kind: 'issues' },
+}
+
+// Opens Repository admin (docs/04 §5); offered only while an admin token is set.
+export const ADMIN_COMMAND = {
+  id: 'admin',
+  title: 'Manage GitHub repository',
+  hint: 'Settings, people, secrets and automation of a repository',
+  keywords: ['manage', 'github', 'repository', 'repo', 'admin', 'secrets', 'collaborators'],
+  action: { kind: 'admin' },
+}
+
+const VIEW_HINTS = {
+  table: 'Show the pages inside this one as a table',
+  kanban: 'Show the pages inside this one as a board by status',
+  document: 'Show this page as a document again',
+}
+
+// Steps the open page through Document, Table and Kanban; `next` is the view it goes to.
+export function viewCommand(next) {
+  return {
+    id: 'view',
+    title: 'Toggle Table/Kanban',
+    hint: VIEW_HINTS[next],
+    keywords: ['table', 'kanban', 'board', 'view', 'document', 'database', 'toggle'],
+    action: { kind: 'view', view: next },
+  }
+}
+
+// Whether `path` is a template: under the root `templates/` folder, in any case (docs/01 §1).
+export function isTemplate(path) {
+  return plainPath(path).toLowerCase().startsWith('templates/')
+}
+
+// "New from template" for each template (`{ path, title }`), by title; `labelSides` names
+// the side each is on.
+export function templateCommands(templates, labelSides = false) {
+  return [...templates]
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map((template) => ({
+      id: `template:${encodeURIComponent(template.path)}`,
+      title: `New from template: ${template.title}`,
+      hint: labelSides
+        ? `A new page from this ${sideLabel(sideOf(template.path))} template`
+        : 'A new page from this template, its placeholders filled',
+      keywords: ['new', 'template', 'create', 'page'],
+      action: { kind: 'template', path: template.path, title: template.title },
+    }))
+}
+
+// The commands to offer: History, Move and review only with a page open, nothing that
+// changes a read-only vault or needs its history, and no folder to open or Notion import on a
+// phone, whose vault is the app's own (`mobile`).
+// - `nextView`: the view Toggle Table/Kanban goes to, given only for a page with sub-pages.
+// - `templates`: template commands, from `templateCommands`.
+// - `admin`: an admin token is set, so repositories can be managed.
+export function paletteCommands({
+  noteIsOpen,
+  readOnly,
+  mobile = false,
+  nextView = null,
+  templates = [],
+  admin = false,
+}) {
   const openVault = mobile ? [] : [OPEN_VAULT_COMMAND]
-  if (readOnly) return openVault
+  const notionImport = mobile ? [] : [NOTION_IMPORT_COMMAND]
+  const toggleView = nextView ? [viewCommand(nextView)] : []
+  const manage = admin ? [ADMIN_COMMAND] : []
+  if (readOnly) return [...toggleView, ISSUES_COMMAND, ...manage, ...openVault]
   return [
-    ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND] : []),
+    ...(noteIsOpen ? [HISTORY_COMMAND, MOVE_PAGE_COMMAND, ...REVIEW_COMMANDS] : []),
+    ...toggleView,
     NEW_PAGE_COMMAND,
+    TODAY_COMMAND,
+    ISSUES_COMMAND,
+    ...manage,
+    ...templates,
+    ...notionImport,
     ...openVault,
   ]
 }
@@ -99,7 +204,7 @@ export function paletteOptions(noteResults, recent, commands, titles, labelSides
     id,
     group,
     title: note.title,
-    side: labelSides ? SIDE_LABELS[sideOf(note.path)] : null,
+    side: labelSides ? sideLabel(sideOf(note.path)) : null,
     parent: parentPath(note.path, titles),
     hint,
     action: { kind: 'open', path: note.path, title: note.title },

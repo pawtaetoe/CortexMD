@@ -33,7 +33,7 @@ export const PagePicker = Extension.create({
   },
 
   addCommands() {
-    const { createPage, openPage, onError } = this.options
+    const { currentPath, createPage, openPage, onError } = this.options
     return {
       // A new untitled sub-page, linked on its own line at the caret, then opened (the
       // slash menu's "Page"). Creating takes a moment, so the link goes in afterwards.
@@ -44,7 +44,10 @@ export const PagePicker = Extension.create({
           createPage('')
             .then((page) => {
               const { from, to } = editor.state.selection
-              insertPageLink(editor, { from, to }, page.path, { trailingSpace: false })
+              insertPageLink(editor, { from, to }, page.path, {
+                from: currentPath,
+                trailingSpace: false,
+              })
               openPage(page.path)
             })
             .catch(onError)
@@ -73,7 +76,7 @@ export const PagePicker = Extension.create({
         },
         command: async ({ editor, range, props }) => {
           if (props.kind === 'note') {
-            insertPageLink(editor, range, props.path)
+            insertPageLink(editor, range, props.path, { from: currentPath })
             return
           }
           // Creating takes a moment: link at the typed text only if nothing changed meanwhile.
@@ -81,7 +84,7 @@ export const PagePicker = Extension.create({
           try {
             const page = await createPage(props.name)
             const at = editor.state.doc === doc ? range : editor.state.selection
-            insertPageLink(editor, { from: at.from, to: at.to }, page.path)
+            insertPageLink(editor, { from: at.from, to: at.to }, page.path, { from: currentPath })
           } catch (error) {
             onError(error)
           }

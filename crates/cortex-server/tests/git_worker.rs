@@ -13,6 +13,7 @@ use vault_core::ActorKind;
 fn quick() -> WorkerSettings {
     WorkerSettings {
         debounce: Duration::from_millis(300),
+        max_wait: Duration::from_secs(3600),
         retry_first: Duration::from_millis(200),
         retry_max: Duration::from_millis(400),
         push_timeout: Duration::from_secs(20),
@@ -74,6 +75,31 @@ async fn writes_are_committed_after_the_quiet_time_as_their_author() {
     assert_eq!(tracked, "from-agent.md\nmine.md\n");
     let email = git(&root, &["log", "-1", "--format=%ae"]);
     assert_eq!(email.trim(), "alice@example.com");
+    server.vaults.shutdown().await;
+}
+
+#[tokio::test]
+async fn steady_writes_are_committed_by_the_max_wait() {
+    let mut settings = quick();
+    settings.debounce = Duration::from_secs(3600);
+    settings.max_wait = Duration::from_millis(500);
+    let server = TestServer::start(&[], settings).await;
+    let root = server.data.vault_root(&server.admin.vault_id);
+    // A write every 100 ms never leaves the hour of quiet the debounce waits for.
+    for n in 0..50 {
+        server
+            .write(
+                "busy.md",
+                format!("Edit {n}\n").as_bytes(),
+                ActorKind::Human,
+            )
+            .await;
+        if !log(&root).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(log(&root), vec!["alice|Update busy.md".to_owned()]);
     server.vaults.shutdown().await;
 }
 

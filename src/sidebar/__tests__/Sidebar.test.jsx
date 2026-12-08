@@ -4,9 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sidebar } from '../Sidebar.jsx'
 
-const { searchNotes } = vi.hoisted(() => ({ searchNotes: vi.fn(async () => []) }))
+const { searchNotes, serverStatus } = vi.hoisted(() => ({
+  searchNotes: vi.fn(async () => []),
+  serverStatus: vi.fn(async () => null),
+}))
 vi.mock('../../vault/vault.js', () => ({
   searchNotes,
+  serverStatus,
+  onSyncStatus: async () => () => {},
   errorMessage: (error) => error.message,
 }))
 
@@ -75,13 +80,16 @@ describe('Sidebar page menus and Bin', () => {
     expect(onBin).toHaveBeenCalledWith(bin)
   })
 
-  it('opens Settings from its button below the Bin', () => {
+  it('shows Settings from its button below the Bin, marked current while it shows', () => {
     const onSettings = vi.fn()
     render({ onSettings })
     const settings = button('Settings')
     expect(button('Bin').compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     act(() => settings.click())
-    expect(onSettings).toHaveBeenCalledWith(settings)
+    expect(onSettings).toHaveBeenCalledOnce()
+    expect(settings.hasAttribute('aria-current')).toBe(false)
+    render({ onSettings, settingsOpen: true })
+    expect(button('Settings').getAttribute('aria-current')).toBe('page')
   })
 
   it('shows the calendar from its entry, marked current while it shows', () => {
@@ -376,8 +384,10 @@ describe('Sidebar with a Server side', () => {
     expect(reachable()).toEqual(['Plan', 'Cortex', 'Reading'])
   })
 
-  it('marks the Server heading alone with what sync is doing, apart from its button', () => {
-    both({ syncStatus: { reach: 'online', state: 'syncing', lastSynced: null } })
+  it('marks the Server heading alone with what sync is doing, apart from its button', async () => {
+    serverStatus.mockResolvedValueOnce({ reach: 'online', state: 'syncing', lastSynced: null })
+    both()
+    await act(async () => {})
     const mark = section('server').querySelector('h2 [role="img"]')
     expect(mark.getAttribute('aria-label')).toBe('Syncing…')
     // The heading's button keeps its plain name.
@@ -444,6 +454,65 @@ describe('Sidebar with a Server side', () => {
     expect(section('local').className).not.toContain('outline-indigo-300')
     drag('drop', heading('server'))
     expect(onMove).toHaveBeenLastCalledWith('reading.md', null, 'server')
+  })
+
+  describe('with spaces', () => {
+    const TEAM = { slug: 'team', name: 'Team', role: 'owner', archived: false, members: 2 }
+    const DOCS = { slug: 'docs', name: 'Docs', role: 'viewer', archived: false, members: 3 }
+    const SPACE_ITEMS = [
+      ...BOTH,
+      { path: 'space:team:goals.md', title: 'Goals' },
+      { path: 'space:docs:guide.md', title: 'Guide' },
+    ]
+    const spaced = (props) =>
+      both({ notes: { status: 'ready', items: SPACE_ITEMS }, spaces: [TEAM, DOCS], ...props })
+
+    it('shows each space’s pages in a Spaces group, with its role', () => {
+      spaced()
+      const headings = [...container.querySelectorAll('h2')].map((each) =>
+        each.textContent.replace('▶', ''),
+      )
+      expect(headings[0]).toBe('Server')
+      expect(headings).toContain('Spaces')
+      expect(headings.at(-1)).toBe('Local')
+      expect(section('space:team').textContent).toContain('Goals')
+      expect(section('space:team').textContent).not.toContain('Guide')
+      expect(section('space:docs').textContent).toContain('Viewer')
+    })
+
+    it('opens a space’s ⋯ menu and makes a page in it', () => {
+      const onSpaceMenu = vi.fn()
+      spaced({ onSpaceMenu })
+      const options = button('Options for the space Team')
+      act(() => options.click())
+      expect(onSpaceMenu).toHaveBeenCalledWith('team', options)
+      act(() => button('New page on Team').click())
+      expect(onCreate).toHaveBeenLastCalledWith(undefined, 'space:team')
+    })
+
+    it('turns off changes in a space its user only views, saying why', () => {
+      spaced()
+      const make = button('New page on Docs')
+      expect(make.disabled || make.getAttribute('aria-disabled') === 'true').toBe(true)
+      expect(make.title).toContain('You’re a viewer in “Docs”')
+    })
+
+    it('offers New space only when it is given, with a line when there are none', () => {
+      const onNewSpace = vi.fn()
+      both({ spaces: [], onNewSpace })
+      expect(container.textContent).toContain('Spaces hold pages you work on with others.')
+      // Its + is hidden from screen readers.
+      act(() => button('+New space').click())
+      expect(onNewSpace).toHaveBeenCalled()
+      both({ spaces: [] })
+      expect(button('+New space')).toBeUndefined()
+    })
+
+    it('marks a page someone else is editing', () => {
+      const presence = new Map([['space:team:goals.md', [{ user: 'bob', name: 'Bob' }]]])
+      spaced({ presence })
+      expect(section('space:team').textContent).toContain('Bob is editing')
+    })
   })
 
   it('says which side each search result is on', async () => {

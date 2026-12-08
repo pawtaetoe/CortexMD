@@ -1,0 +1,183 @@
+// Port of marked v17's lexer as the JS codec configures it: GFM, plus the
+// CortexMD and Tiptap tokenizer extensions in the order marked runs them.
+
+mod block;
+mod extensions;
+mod inline;
+pub(crate) mod rules;
+
+pub(crate) use extensions::to_roman;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+// A token list shared by reference, as JS arrays are: inline tokens fill in later.
+pub(crate) type Shared = Rc<RefCell<Vec<Token>>>;
+
+pub(crate) fn shared(tokens: Vec<Token>) -> Shared {
+    Rc::new(RefCell::new(tokens))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    #[default]
+    Space,
+    Code,
+    Heading,
+    Hr,
+    Blockquote,
+    List,
+    ListItem,
+    Html,
+    Def,
+    Table,
+    Paragraph,
+    Text,
+    Escape,
+    Link,
+    Image,
+    Strong,
+    Em,
+    Codespan,
+    Br,
+    Del,
+    Checkbox,
+    // Extension tokens.
+    FileEmbed,
+    Details,
+    Callout,
+    BlockMath,
+    TaskList,
+    TaskItem,
+    ReviewHighlight,
+    Wikilink,
+    InlineMath,
+    Underline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Cell {
+    pub tokens: Shared,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Token {
+    pub kind: Kind,
+    pub raw: String,
+    pub text: String,
+    pub tokens: Shared,
+    // Lists.
+    pub items: Vec<Token>,
+    pub ordered: bool,
+    pub start: Option<i64>,
+    pub loose: bool,
+    pub task: bool,
+    pub checked: Option<bool>,
+    pub type_marker: Option<String>,
+    // Headings.
+    pub depth: usize,
+    // Code.
+    pub lang: Option<String>,
+    pub indented: bool,
+    // HTML.
+    pub block: bool,
+    // Links.
+    pub href: String,
+    pub title: Option<String>,
+    // Tables.
+    pub header: Vec<Cell>,
+    pub align: Vec<Option<Align>>,
+    pub rows: Vec<Vec<Cell>>,
+    pub widths: Option<Vec<Option<f64>>>,
+    // Extension attributes.
+    pub callout_kind: String,
+    pub latex: String,
+    pub target: String,
+    pub alias: Option<String>,
+    pub src: String,
+    pub name: Option<String>,
+    pub comment_id: String,
+    pub summary: Shared,
+    pub nested_tokens: Option<Vec<Token>>,
+}
+
+impl Token {
+    pub(crate) fn new(kind: Kind, raw: impl Into<String>) -> Self {
+        Self {
+            kind,
+            raw: raw.into(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct LinkDef {
+    pub href: String,
+    pub title: Option<String>,
+}
+
+// Lexer state, one per parse, as marked keeps it.
+pub(crate) struct Lexer {
+    pub top: bool,
+    in_link: bool,
+    use_extensions: bool,
+    queue: Vec<(String, Shared)>,
+    links: HashMap<String, LinkDef>,
+}
+
+impl Lexer {
+    pub(crate) fn new() -> Self {
+        Self::with_extensions(true)
+    }
+
+    fn with_extensions(use_extensions: bool) -> Self {
+        Self {
+            top: true,
+            in_link: false,
+            use_extensions,
+            queue: Vec::new(),
+            links: HashMap::new(),
+        }
+    }
+
+    // `lexer.lex`: block tokens, then the queued inline tokens.
+    pub(crate) fn lex(&mut self, src: &str) -> Vec<Token> {
+        let src = src.replace("\r\n", "\n").replace('\r', "\n");
+        let mut tokens = Vec::new();
+        self.block_tokens(&src, &mut tokens, false);
+        let mut index = 0;
+        while index < self.queue.len() {
+            let (text, target) = self.queue[index].clone();
+            let lexed = self.inline_tokens(&text);
+            target.borrow_mut().extend(lexed);
+            index += 1;
+        }
+        self.queue.clear();
+        tokens
+    }
+
+    // `lexer.inline`: queues `src` to fill `tokens` after the block pass.
+    fn queue_inline(&mut self, src: &str) -> Shared {
+        let tokens = shared(Vec::new());
+        self.queue.push((src.to_string(), tokens.clone()));
+        tokens
+    }
+
+    // The block helper extensions get: keeps `top` as it was.
+    fn helper_block_tokens(&mut self, src: &str) -> Vec<Token> {
+        let was_top = self.top;
+        let mut tokens = Vec::new();
+        self.block_tokens(src, &mut tokens, false);
+        self.top = was_top;
+        tokens
+    }
+}

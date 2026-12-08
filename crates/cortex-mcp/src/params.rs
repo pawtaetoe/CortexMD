@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 pub(crate) const DEFAULT_BRIEFING_TOKENS: usize = 2500;
 pub(crate) const DEFAULT_SEARCH_LIMIT: usize = 8;
+pub(crate) const DEFAULT_ISSUE_LIMIT: usize = 20;
 
 fn default_briefing_tokens() -> usize {
     DEFAULT_BRIEFING_TOKENS
@@ -11,6 +12,10 @@ fn default_briefing_tokens() -> usize {
 
 fn default_search_limit() -> usize {
     DEFAULT_SEARCH_LIMIT
+}
+
+fn default_issue_limit() -> usize {
+    DEFAULT_ISSUE_LIMIT
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -36,6 +41,11 @@ pub(crate) struct SearchParams {
     #[schemars(description = "Most hits to return (at most 50)")]
     #[serde(default = "default_search_limit")]
     pub limit: usize,
+    #[schemars(
+        description = "Only this space's notes: its slug, as in `@<slug>/` paths; omit to search everything"
+    )]
+    #[serde(default)]
+    pub space: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -96,6 +106,36 @@ pub(crate) struct PatchSectionParams {
     pub mode: PatchMode,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReviewModeParam {
+    CommentOnly,
+    Suggest,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct AnnotationParams {
+    #[schemars(
+        description = "Exact text of one passage on one line, unique outside existing marks and code; add 3–5 words of context if it repeats"
+    )]
+    pub quote: String,
+    pub comment: String,
+    #[schemars(
+        description = "Replacement text for the quote, one line; suggest mode only (comment_only refuses it)"
+    )]
+    #[serde(default)]
+    pub suggestion: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ReviewParams {
+    pub path: String,
+    #[schemars(description = "rev_hash from kb_read or kb_outline")]
+    pub rev_hash: String,
+    pub mode: ReviewModeParam,
+    pub annotations: Vec<AnnotationParams>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct MoveNoteParams {
     pub path: String,
@@ -150,6 +190,99 @@ pub(crate) struct MoveEventParams {
     #[schemars(description = "New first day, YYYY-MM-DD; `end` moves by as many days")]
     pub date: String,
     pub rev_hash: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StateFilterParam {
+    #[default]
+    Open,
+    Closed,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum IssueStateParam {
+    Open,
+    Closed,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ListIssuesParams {
+    #[schemars(description = "owner/repo")]
+    pub repo: String,
+    #[serde(default)]
+    pub state: StateFilterParam,
+    #[schemars(description = "Only issues with this label, ignoring case")]
+    #[serde(default)]
+    pub label: Option<String>,
+    #[schemars(description = "Most issues to return (at most 100)")]
+    #[serde(default = "default_issue_limit")]
+    pub limit: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct IssueParams {
+    #[schemars(description = "owner/repo#n, or owner/repo#local-<uuid> for one not yet sent")]
+    #[serde(rename = "ref")]
+    pub issue: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CreateIssueParams {
+    #[schemars(description = "owner/repo, in the agent allowlist")]
+    pub repo: String,
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[schemars(description = "GitHub usernames")]
+    #[serde(default)]
+    pub assignees: Vec<String>,
+    #[schemars(description = "An issue type's name, as the repository's owner defines them")]
+    #[serde(rename = "type", default)]
+    pub issue_type: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct UpdateIssueParams {
+    #[schemars(description = "owner/repo#n")]
+    #[serde(rename = "ref")]
+    pub issue: String,
+    #[schemars(description = "The updated_at gh_read_issue gave")]
+    pub base_updated_at: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub state: Option<IssueStateParam>,
+    #[schemars(description = "The full new label list")]
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
+    #[schemars(description = "The full new assignee list")]
+    #[serde(default)]
+    pub assignees: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CommentParams {
+    #[schemars(description = "owner/repo#n")]
+    #[serde(rename = "ref")]
+    pub issue: String,
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SetStatusParams {
+    #[schemars(description = "owner/repo#n, already an item of the project")]
+    #[serde(rename = "ref")]
+    pub issue: String,
+    #[schemars(description = "The project's title or id, as gh_read_issue lists it")]
+    pub project: String,
+    #[schemars(description = "One of the project's Status options")]
+    pub status: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

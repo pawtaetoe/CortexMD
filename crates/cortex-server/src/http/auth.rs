@@ -7,8 +7,8 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use vault_core::{Actor, ActorKind};
 
+use crate::domain::directory::DeviceSession;
 use crate::http::mcp::AgentContext;
 use crate::http::{ApiError, AppState, blocking};
 
@@ -41,6 +41,19 @@ pub async fn require_device(
     }
 }
 
+// Lets an admin's request through; anyone else is denied. Runs inside `require_device`.
+pub async fn require_admin(request: Request, next: Next) -> Response {
+    let admin = request
+        .extensions()
+        .get::<DeviceSession>()
+        .is_some_and(|session| session.user.admin);
+    if admin {
+        next.run(request).await
+    } else {
+        ApiError::denied("Only the server's admin can manage people.").into_response()
+    }
+}
+
 // Lets a request through with its `AgentContext`, or answers 401.
 pub async fn require_agent(
     State(state): State<AppState>,
@@ -56,20 +69,21 @@ pub async fn require_agent(
         Ok(None) => return ApiError::Unauthorized.into_response(),
         Err(error) => return error.into_response(),
     };
-    // An agent token reaches its user's personal vault (docs/02 §4, Agents).
-    let Some(vault) = state.vaults.get(&session.user.vault_id) else {
-        return ApiError::Internal(format!(
-            "vault {} of an agent token's user isn't open",
-            session.user.vault_id,
-        ))
-        .into_response();
-    };
-    request.extensions_mut().insert(AgentContext {
-        actor: Actor::new(&session.user.name, ActorKind::Agent),
-        user: session.user.name,
-        vault_id: vault.vault_id.clone(),
-        vault: Arc::clone(&vault.service),
-    });
+    // An agent token reaches its user's personal vault and spaces (docs/06 §4); a guest
+    // with no space has nothing to reach.
+    let directory = Arc::clone(&state.directory);
+    let user = session.user.clone();
+    match blocking(move || Ok(directory.vaults_of(&user)?)).await {
+        Ok(vaults) if vaults.is_empty() => {
+            return ApiError::denied("This account's agents have no vault to reach yet.")
+                .into_response();
+        }
+        Ok(_) => {}
+        Err(error) => return error.into_response(),
+    }
+    request
+        .extensions_mut()
+        .insert(AgentContext { user: session.user });
     next.run(request).await
 }
 

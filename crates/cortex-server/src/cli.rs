@@ -9,7 +9,9 @@ use clap::{Parser, Subcommand};
 
 use crate::app;
 use crate::config::Config;
-use crate::domain::directory::{Directory, PAIRING_CODE_SECS};
+use crate::domain::directory::{Directory, INVITE_CODE_SECS, PAIRING_CODE_SECS};
+use crate::domain::links::LinkKey;
+use crate::domain::mail::join_link;
 use crate::domain::vault_host::create_vault;
 
 #[derive(Parser)]
@@ -30,6 +32,13 @@ enum Command {
     },
     #[command(about = "Print a one-time pairing code for a new device, valid for 10 minutes")]
     Pair { user: String },
+    #[command(about = "Add a full user with a personal vault and print their invite, valid 7 days")]
+    Invite { name: String, email: String },
+    #[command(about = "List or remove users")]
+    Users {
+        #[command(subcommand)]
+        command: UsersCommand,
+    },
     #[command(about = "List or revoke paired devices")]
     Devices {
         #[command(subcommand)]
@@ -45,8 +54,33 @@ enum Command {
         #[command(subcommand)]
         command: BackupCommand,
     },
+    #[command(about = "List shared spaces, or restore a deleted one")]
+    Spaces {
+        #[command(subcommand)]
+        command: SpacesCommand,
+    },
     #[command(about = "Serve /api/v1 and /mcp")]
     Serve,
+}
+
+#[derive(Subcommand)]
+enum SpacesCommand {
+    List,
+    #[command(about = "Bring back a space deleted within the last 30 days")]
+    Restore {
+        slug: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum UsersCommand {
+    List,
+    #[command(
+        about = "Remove a user with their devices, agent tokens, codes and peers; their vault folder is kept"
+    )]
+    Remove {
+        user: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -89,6 +123,7 @@ impl Cli {
             Command::Init { admin, email } => {
                 let user = directory
                     .init_admin(&admin, &email, |vault_id| create_vault(&data, vault_id))?;
+                LinkKey::load_or_create(&data.link_key())?;
                 writeln!(out, "Created {} with vault {}", user.name, user.vault_id)?;
             }
             Command::Pair { user } => {
@@ -99,6 +134,46 @@ impl Cli {
                     PAIRING_CODE_SECS / 60,
                 )?;
             }
+            Command::Invite { name, email } => {
+                let login = directory
+                    .add_person(&name, &email, |vault_id| create_vault(&data, vault_id))?;
+                writeln!(
+                    out,
+                    "Invited {} as {}. Invite code (works once, within {} days): {}",
+                    login.user.email,
+                    login.user.name,
+                    INVITE_CODE_SECS / (24 * 60 * 60),
+                    login.code,
+                )?;
+                if let Some(server_url) = &config.server_url {
+                    writeln!(out, "Link: {}", join_link(server_url, &login.code))?;
+                }
+            }
+            Command::Users { command } => match command {
+                UsersCommand::List => {
+                    for user in directory.users()? {
+                        let kind = if user.admin {
+                            "admin"
+                        } else if user.guest {
+                            "guest"
+                        } else {
+                            "user"
+                        };
+                        writeln!(
+                            out,
+                            "{}\t{}\t{}\t{kind}",
+                            user.name, user.display_name, user.email,
+                        )?;
+                    }
+                }
+                UsersCommand::Remove { user } => {
+                    let removed = directory.remove_user(&user)?;
+                    let kept = removed.vault().map_or_else(String::new, |vault_id| {
+                        format!("; their vault folder vaults/{vault_id} is kept")
+                    });
+                    writeln!(out, "Removed {}{kept}", removed.name)?;
+                }
+            },
             Command::Devices { command } => match command {
                 DevicesCommand::List => {
                     for device in directory.devices()? {
@@ -154,6 +229,31 @@ impl Cli {
                     "Vault {vault_id} will push to its backup remote after each commit"
                 )?;
             }
+            Command::Spaces { command } => match command {
+                SpacesCommand::List => {
+                    for summary in directory.space_summaries()? {
+                        let space = &summary.space;
+                        let state = match (space.deleted_at, space.archived) {
+                            (Some(at), _) => format!("deleted {at}"),
+                            (None, true) => "archived".to_owned(),
+                            (None, false) => "active".to_owned(),
+                        };
+                        writeln!(
+                            out,
+                            "{}\t{}\t{}\towner {}\t{} members\t{state}",
+                            space.slug,
+                            space.vault_id,
+                            space.name,
+                            summary.owner.as_deref().unwrap_or("-"),
+                            summary.members,
+                        )?;
+                    }
+                }
+                SpacesCommand::Restore { slug } => {
+                    let space = directory.restore_space(&slug)?;
+                    writeln!(out, "Restored {} ({})", space.name, space.vault_id)?;
+                }
+            },
             Command::Serve => unreachable!("served above"),
         }
         Ok(())

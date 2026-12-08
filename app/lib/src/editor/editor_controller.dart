@@ -1,0 +1,1219 @@
+// The editor's state and its changes: the document's lines, the selection across them,
+// and the undo log. Every change goes through `_commit`, which records it, brings the
+// mounted rows' text and selection up to date, and rebuilds only rows whose shape changed.
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'line_handle.dart';
+import 'line_shape.dart';
+import 'line_text_controller.dart';
+import '../rust/api/app.dart';
+import 'editor_backend.dart';
+import 'inline_menu.dart';
+import 'model/blocks.dart';
+import 'model/table_ops.dart';
+import 'model/document.dart';
+import 'model/edits.dart';
+import 'model/history.dart';
+import 'model/inline.dart';
+import 'model/line.dart';
+import 'model/selection.dart';
+
+const _noSelection = TextSelection.collapsed(offset: -1);
+
+class EditorController {
+  EditorController({
+    required EditorDocument document,
+    required this.backend,
+    required this.look,
+    this.pagePath = '',
+    this.onOpenPage,
+  }) : _doc = document,
+       _shapes = shapesOf(document, const {});
+
+  final EditorBackend backend;
+  final InlineLook look;
+  // The page edited, whose side page links and embeds resolve on.
+  final String pagePath;
+  // Opens a linked page.
+  final void Function(String path, String title)? onOpenPage;
+  // Told after every change to the document, for saving.
+  VoidCallback? onEdited;
+  // Scrolls line `index` into view when its row isn't built; set by the view.
+  void Function(int index)? revealIndex;
+
+  EditorDocument _doc;
+  List<LineShape> _shapes;
+  final _history = History();
+  final _handles = <int, LineHandle>{};
+  // Bumped when lines come, go or move, so the list rebuilds; and when the whole document
+  // is replaced, so every row starts again.
+  final layout = ValueNotifier(0);
+  int generation = 0;
+  DocSelection? _current;
+  // The selection, and a count of changes, for the formatting toolbar; rows never listen.
+  final selectionNotifier = ValueNotifier<DocSelection?>(null);
+  final revision = ValueNotifier(0);
+  // The row under the pointer, whose block handle shows.
+  final hoveredLine = ValueNotifier<int?>(null);
+  // Where a dragged block would land: before or after (`true`) a line.
+  final dropAt = ValueNotifier<(int, bool)?>(null);
+  // The slash or page-link menu open at the caret.
+  final inlineMenu = ValueNotifier<InlineMenu?>(null);
+  // The block menu, or another menu or editor floating over the page.
+  final panel = ValueNotifier<EditorPanel?>(null);
+  // Toggles shown open; closed as read (md-codec keeps no open state).
+  final _open = Set<Frame>.identity();
+  // A block just put in that opens for editing once its row is built.
+  int? _editOnMount;
+  int _version = 0;
+
+  DocSelection? get _selection => _current;
+
+  set _selection(DocSelection? next) {
+    _current = next;
+    selectionNotifier.value = next;
+  }
+
+  // The x the caret keeps over up and down moves between lines.
+  double? _goalX;
+  // Text typed next joins the deletion of the selection it replaced, as one undo step.
+  bool _joinNextTyping = false;
+  // Marks toggled with no text selected, for what is typed there next.
+  ({DocPosition at, List<Mark> marks})? _pendingMarks;
+  // Where a drag across lines started.
+  DocPosition? _dragAnchor;
+  int? _focusOnMount;
+
+  EditorDocument get document => _doc;
+
+  DocSelection? get selection => _selection;
+
+  // Counts changes, so a save knows whether more came while it ran.
+  int get version => _version;
+
+  bool get canUndo => _history.canUndo;
+
+  String toJsonString() => jsonEncode(_doc.toJson());
+
+  int get lineCount => _doc.length;
+
+  int idAt(int index) => _doc[index].id;
+
+  Line lineAt(int index) => _doc[index];
+
+  LineHandle? handleOf(int id) => _handles[id];
+
+  // ---- Rows ----
+
+  // The row of line `id` is being built.
+  LineHandle mount(int id) {
+    final index = _doc.indexOf(id);
+    final line = _doc[index];
+    final handle = LineHandle(
+      lineId: id,
+      shape: _shapes[index],
+      controller: line.isText
+          ? LineTextController(
+              lineId: id,
+              inline: line.inline,
+              look: look,
+              onChanged: _lineChanged,
+              selection: _sliceFor(index),
+            )
+          : null,
+    );
+    handle.focusNode?.onKeyEvent = (_, event) =>
+        keyHandler?.call(handle, event) ?? KeyEventResult.ignored;
+    handle.selected.value = !line.isText && (_range()?.contains(index) ?? false);
+    _handles[id] = handle;
+    if (_focusOnMount == id) {
+      _focusOnMount = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (identical(_handles[id], handle)) handle.focusNode?.requestFocus();
+      });
+    }
+    return handle;
+  }
+
+  // Key handling, set by the view (editor_keys.dart).
+  KeyEventResult Function(LineHandle handle, KeyEvent event)? keyHandler;
+
+  void unmount(LineHandle handle) {
+    if (identical(_handles[handle.lineId], handle)) _handles.remove(handle.lineId);
+    handle.dispose();
+  }
+
+  // ---- Selection ----
+
+  OrderedRange? _range() => _selection == null ? null : OrderedRange.of(_doc, _selection!);
+
+  TextSelection _sliceFor(int index) =>
+      _range()?.sliceOf(index, _doc[index].length) ?? _noSelection;
+
+  // Selects `next` and shows it: each row its slice, the focus in its first line.
+  void setSelection(DocSelection next, {bool focus = true}) {
+    _selection = next;
+    _joinNextTyping = false;
+    _menuFollowsCaret();
+    _applySelection(focus: focus);
+  }
+
+  void _applySelection({required bool focus}) {
+    final range = _range();
+    for (final handle in _handles.values) {
+      final index = _doc.indexOf(handle.lineId);
+      if (index < 0) continue;
+      final controller = handle.controller;
+      if (controller == null) {
+        handle.selected.value =
+            range != null && range.startLine != range.endLine && range.contains(index);
+      } else if (!controller.composing) {
+        controller.showSelection(range?.sliceOf(index, _doc[index].length) ?? _noSelection);
+      }
+    }
+    if (!focus || range == null) return;
+    _focus(_doc[range.startLine].id);
+    if (_selection!.isCrossLine) reveal(_selection!.extent.line);
+  }
+
+  void _focus(int id) {
+    final node = _handles[id]?.focusNode;
+    if (node != null) {
+      if (!node.hasFocus) node.requestFocus();
+      return;
+    }
+    _focusOnMount = id;
+    revealIndex?.call(_doc.indexOf(id));
+  }
+
+  // Scrolls line `id` into view.
+  void reveal(int id) {
+    final context = _handles[id]?.editableKey.currentContext;
+    if (context == null) {
+      revealIndex?.call(_doc.indexOf(id));
+      return;
+    }
+    Scrollable.ensureVisible(
+      context,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    );
+    Scrollable.ensureVisible(
+      context,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    );
+  }
+
+  // Moves the selection's moving end to `to`, keeping where it started.
+  void extendTo(DocPosition to) {
+    final base = _selection?.base ?? to;
+    setSelection(DocSelection(base, to));
+  }
+
+  // Ctrl+A: the first press selects the line's text (left to EditableText), the next the
+  // whole page. True when it selected the page.
+  bool selectAll() {
+    final first = _doc.textLineFrom(0, 1);
+    final last = _doc.textLineFrom(_doc.length - 1, -1);
+    final range = _range();
+    if (first < 0 || range == null) return false;
+    final wholeLine =
+        range.startLine == range.endLine &&
+        range.startOffset == 0 &&
+        range.endOffset == _doc[range.startLine].length;
+    if (range.startLine == range.endLine && !wholeLine) return false;
+    setSelection(
+      DocSelection(DocPosition(_doc[first].id, 0), DocPosition(_doc[last].id, _doc[last].length)),
+    );
+    return true;
+  }
+
+  // ---- Typing ----
+
+  void _lineChanged(LineTextController line, TextEditingValue before) {
+    final index = _doc.indexOf(line.lineId);
+    if (index < 0) return;
+    final next = line.value;
+    if (next.text != line.committed.text) {
+      if (line.composing) return;
+      if (_selection?.isCrossLine ?? false) {
+        _typeOverLines(line, next);
+      } else {
+        _typed(line, index, before, next);
+      }
+      return;
+    }
+    if (!next.selection.isValid) return;
+    final now = DocSelection.inLine(line.lineId, next.selection);
+    if (now == _selection) return;
+    final wasCrossLine = _selection?.isCrossLine ?? false;
+    _selection = now;
+    _goalX = null;
+    _joinNextTyping = false;
+    _menuFollowsCaret();
+    // Back in one line (a click, or a drag returning): the other slices go, and this line
+    // takes the focus.
+    if (wasCrossLine) _applySelection(focus: true);
+  }
+
+  // Text EditableText changed in one line: recorded as typing.
+  void _typed(LineTextController line, int index, TextEditingValue before, TextEditingValue next) {
+    final old = line.committed.text;
+    final now = next.text;
+    var prefix = 0;
+    final shortest = old.length < now.length ? old.length : now.length;
+    while (prefix < shortest && old.codeUnitAt(prefix) == now.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < shortest - prefix &&
+        old.codeUnitAt(old.length - 1 - suffix) == now.codeUnitAt(now.length - 1 - suffix)) {
+      suffix++;
+    }
+    final inserted = now.substring(prefix, now.length - suffix);
+    final at = DocPosition(line.lineId, prefix);
+    final pending = _pendingMarks;
+    final marks = pending != null && pending.at == at
+        ? pending.marks
+        : line.committed.marksAt(prefix);
+    _pendingMarks = null;
+    final edit = Edit(_doc);
+    replaceText(edit, index, prefix, old.length - suffix, inserted, marks);
+    final changed = _doc[index].inline;
+    if (changed.text == now) {
+      line.commit(changed);
+    } else {
+      // Stray atom characters were dropped: the caret follows what was kept.
+      line.show(changed, TextSelection.collapsed(offset: changed.length - suffix));
+    }
+    final after = DocSelection.inLine(line.lineId, line.selection);
+    final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
+    _commit(edit, EditKind.typing, from, after, typed: line);
+    if (inserted.endsWith(' ') && line.selection.isCollapsed && inlineMenu.value == null) {
+      final shortcut = Edit(_doc);
+      final caret = markdownShortcut(shortcut, index, line.selection.extentOffset);
+      if (caret != null) _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
+    }
+    _trackMenu(line.lineId, prefix, inserted);
+  }
+
+  // Text arrived in the focused first line of a selection across lines before its keys
+  // could take the selection out (an input method that filters keys first): the selection
+  // is deleted, and what was typed over the line's slice is put back at its start.
+  void _typeOverLines(LineTextController line, TextEditingValue next) {
+    final range = _range()!;
+    final first = _doc[range.startLine];
+    if (first.id != line.lineId || next.text.length < range.startOffset) {
+      line.show(line.committed, _sliceFor(_doc.indexOf(line.lineId)));
+      return;
+    }
+    final typed = next.text.substring(range.startOffset);
+    final edit = Edit(_doc);
+    final caret = deleteRange(edit, range);
+    _commit(edit, EditKind.other, _selection!, DocSelection.collapsed(caret), typed: line);
+    final merged = _doc.byId(line.lineId)!.inline;
+    line.commit(merged);
+    final at = range.startOffset;
+    final shown = TextEditingValue(
+      text: merged.text.substring(0, at) + typed + merged.text.substring(at),
+      selection: TextSelection.collapsed(offset: at + typed.length),
+      composing: next.composing,
+    );
+    line.showValue(shown);
+    _joinNextTyping = true;
+    if (!line.composing) {
+      _typed(
+        line,
+        _doc.indexOf(line.lineId),
+        TextEditingValue(
+          text: merged.text,
+          selection: TextSelection.collapsed(offset: at),
+        ),
+        shown,
+      );
+    }
+  }
+
+  // ---- Changes ----
+
+  void _commit(
+    Edit edit,
+    EditKind kind,
+    DocSelection before,
+    DocSelection after, {
+    LineTextController? typed,
+    bool focus = true,
+  }) {
+    if (edit.isEmpty) return;
+    final done = Transaction(edit.steps, before, after, kind, DateTime.now());
+    if (_joinNextTyping && kind == EditKind.typing) {
+      _history.extendLast(done);
+    } else {
+      _history.record(done);
+    }
+    _joinNextTyping = false;
+    _changed(edit.steps, after, typed: typed, focus: focus);
+  }
+
+  // After steps were applied (or taken back): the rows they touched show their lines, the
+  // shapes are worked out again if any line's type, place or containers changed, and
+  // `selection` is shown (and focused, unless a block's own editor takes the focus).
+  void _changed(
+    List<Step> steps,
+    DocSelection selection, {
+    LineTextController? typed,
+    bool focus = true,
+  }) {
+    _version++;
+    revision.value = _version;
+    _selection = selection;
+    var reshaped = false;
+    var relisted = false;
+    final touched = <int>{};
+    for (final step in steps) {
+      touched
+        ..addAll(step.inserted.map((line) => line.id))
+        ..addAll(step.removed.map((line) => line.id));
+      if (step.removed.length != step.inserted.length) {
+        reshaped = relisted = true;
+        continue;
+      }
+      for (var at = 0; at < step.removed.length; at++) {
+        final (was, now) = (step.removed[at], step.inserted[at]);
+        if (was.id != now.id) {
+          reshaped = relisted = true;
+        } else if (was.kind != now.kind ||
+            !listEquals(was.path, now.path) ||
+            !mapEquals(was.attrs, now.attrs) ||
+            !identical(was.node, now.node)) {
+          reshaped = true;
+        }
+      }
+    }
+    if (reshaped) _reshape();
+    for (final id in touched) {
+      final controller = _handles[id]?.controller;
+      final index = _doc.indexOf(id);
+      if (controller == null || index < 0 || identical(controller, typed)) continue;
+      controller.show(_doc[index].inline, _sliceFor(index));
+    }
+    if (relisted) layout.value++;
+    _applySelection(focus: focus);
+    onEdited?.call();
+  }
+
+  // Works the shapes out again and hands each built row its own, for a change that
+  // isn't to the document (a toggle opened or closed).
+  void _reshape() {
+    _shapes = shapesOf(_doc, _open);
+    for (final handle in _handles.values) {
+      final index = _doc.indexOf(handle.lineId);
+      if (index >= 0) handle.shape.value = _shapes[index];
+    }
+  }
+
+  void undo() {
+    final done = _history.undo(_doc);
+    if (done != null) _changed(done.steps, done.before);
+  }
+
+  void redo() {
+    final done = _history.redo(_doc);
+    if (done != null) _changed(done.steps, done.after);
+  }
+
+  // Runs `change` on a new edit at the selection and records it; `change` returns where
+  // the caret goes, or null when it changed nothing.
+  bool _edit(
+    DocPosition? Function(Edit edit, OrderedRange range) change, {
+    bool keepSelection = false,
+  }) {
+    final range = _range();
+    final before = _selection;
+    if (range == null || before == null) return false;
+    final edit = Edit(_doc);
+    final caret = change(edit, range);
+    if (caret == null) {
+      assert(edit.isEmpty, 'A change that applies must say where the caret goes.');
+      return false;
+    }
+    _commit(edit, EditKind.other, before, keepSelection ? before : DocSelection.collapsed(caret));
+    return true;
+  }
+
+  static bool _collapsed(OrderedRange range) =>
+      range.startLine == range.endLine && range.startOffset == range.endOffset;
+
+  // The next text typed joins the last change in one undo step (typing over a selection).
+  void joinNextTyping() => _joinNextTyping = true;
+
+  // Deletes the selected text, joining the lines it spans.
+  bool deleteSelection() =>
+      _edit((edit, range) => _collapsed(range) ? null : deleteRange(edit, range));
+
+  // Enter: the selection goes, then the line splits at the caret.
+  bool splitLineAtCaret() => _edit((edit, range) {
+    final caret = _collapsed(range) ? null : deleteRange(edit, range);
+    final at = caret == null ? range.startLine : _doc.indexOf(caret.line);
+    final line = _doc[at];
+    final offset = caret?.offset ?? range.startOffset;
+    final depth = line.itemDepth;
+    // Enter on an empty list item takes it out a level; in an empty last line of a quote
+    // or callout, out of it.
+    if (line.text.isEmpty && depth >= 0 && startsFrame(_doc, at, depth)) {
+      return outdentItem(edit, at) || liftItem(edit, at) ? DocPosition(line.id, 0) : null;
+    }
+    if (line.text.isEmpty &&
+        line.path.isNotEmpty &&
+        line.path.last.isQuote &&
+        !startsFrame(_doc, at, line.path.length - 1) &&
+        frameEnd(_doc, at, line.path.length - 1) == at + 1) {
+      edit.set(at, line.withPath(line.path.sublist(0, line.path.length - 1)));
+      return DocPosition(line.id, 0);
+    }
+    // In an empty last line of a toggle's body, out of the toggle, if the body keeps a line.
+    final body = line.path.length - 1;
+    if (line.text.isEmpty &&
+        body >= 1 &&
+        line.path[body].isToggleBody &&
+        !startsFrame(_doc, at, body) &&
+        frameEnd(_doc, at, body) == at + 1) {
+      edit.set(at, line.withPath(line.path.sublist(0, body - 1)));
+      return DocPosition(line.id, 0);
+    }
+    // Enter in a summary goes into the toggle's body, so it opens.
+    if (line.isSummary) _open.add(line.path.last);
+    return splitLine(edit, at, offset);
+  });
+
+  // Backspace at the start of a line (see `joinBackward`).
+  bool joinLineBackward() => _edit((edit, range) => joinBackward(edit, range.startLine));
+
+  // Delete at the end of a line.
+  bool joinLineForward() => _edit((edit, range) => joinForward(edit, range.startLine));
+
+  // Tab and Shift+Tab: each list item the selection touches moves in or out a level.
+  bool indent({required bool outward}) => _edit((edit, range) {
+    var changed = false;
+    final ids = [for (var at = range.startLine; at <= range.endLine; at++) _doc[at].id];
+    final seen = <Frame>{};
+    for (final id in outward ? ids.reversed : ids) {
+      final at = _doc.indexOf(id);
+      final depth = _doc[at].itemDepth;
+      if (depth < 0 || !seen.add(_doc[at].path[depth])) continue;
+      changed = (outward ? outdentItem(edit, at) : indentItem(edit, at)) || changed;
+    }
+    return changed ? _selection!.extent : null;
+  }, keepSelection: true);
+
+  // Inserts `text` at the caret, replacing the selection.
+  bool insertText(String text) => _edit((edit, range) {
+    final caret = _collapsed(range) ? null : deleteRange(edit, range);
+    final at = caret == null ? range.startLine : _doc.indexOf(caret.line);
+    final offset = caret?.offset ?? range.startOffset;
+    return replaceText(edit, at, offset, offset, text, _doc[at].inline.marksAt(offset));
+  });
+
+  // Bold, italic, code or strike on the selection; with none, on what is typed next.
+  void toggleMark(Mark mark) {
+    final range = _range();
+    final selection = _selection;
+    if (range == null || selection == null) return;
+    if (_collapsed(range)) {
+      final at = selection.extent;
+      final pending = _pendingMarks;
+      final current = pending != null && pending.at == at
+          ? pending.marks
+          : _doc[range.startLine].inline.marksAt(at.offset);
+      final has = current.any((one) => one.type == mark.type);
+      _pendingMarks = (
+        at: at,
+        marks: has
+            ? [
+                for (final m in current)
+                  if (m.type != mark.type) m,
+              ]
+            : [...current, mark],
+      );
+      return;
+    }
+    final edit = Edit(_doc);
+    if (markRange(edit, range, mark)) _commit(edit, EditKind.other, selection, selection);
+  }
+
+  DocSelection get _here => _selection ?? DocSelection.collapsed(DocPosition(_doc[0].id, 0));
+
+  // Ticks or unticks the task whose item is `item`.
+  void toggleTask(Frame item) {
+    final edit = Edit(_doc);
+    setChecked(edit, item, item.attrs?['checked'] != true);
+    _commit(edit, EditKind.other, _here, _here);
+  }
+
+  // Gives container `frame` (a callout's kind and title) new attributes, as a new frame
+  // in its lines' paths; that frame, or null when no line holds `frame`.
+  Frame? setFrameAttrs(Frame frame, Map<String, Object?> attrs) {
+    final edit = Edit(_doc);
+    final replaced = replaceFrame(edit, frame, Frame(frame.type, attrs));
+    _commit(edit, EditKind.other, _here, _here, focus: false);
+    return replaced;
+  }
+
+  // ---- Toggles ----
+
+  bool isOpen(Frame toggle) => _open.contains(toggle);
+
+  // Opens or closes a toggle; its body's rows show or hide, nothing else rebuilds.
+  void toggleOpen(Frame toggle) {
+    if (!_open.remove(toggle)) _open.add(toggle);
+    _reshape();
+  }
+
+  // ---- Blocks kept whole ----
+
+  // Puts `node` in place of atom line `lineId`'s; typed changes join in one undo step per
+  // pause in typing.
+  void replaceAtom(int lineId, Map<String, Object?> node, {bool typed = true}) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0 || _doc[index].isText) return;
+    final edit = Edit(_doc)..set(index, _doc[index].withNode(node));
+    _commit(edit, typed ? EditKind.typing : EditKind.other, _here, _here, focus: false);
+  }
+
+  // Whether atom `lineId` was just put in and opens for editing; asked once, on mount.
+  bool takeEditOnMount(int lineId) {
+    if (_editOnMount != lineId) return false;
+    _editOnMount = null;
+    return true;
+  }
+
+  // Sets code line `lineId`'s language; null for none.
+  void setLanguage(int lineId, String? language) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0 || _doc[index].kind != LineKind.code) return;
+    final edit = Edit(_doc)..set(index, _doc[index].copyWith(attrs: {'language': language}));
+    _commit(edit, EditKind.other, _here, _here);
+  }
+
+  // ---- Whole blocks ----
+
+  DocSelection _at(int lineId) {
+    final line = _doc.byId(lineId);
+    if (line != null && line.isText) return DocSelection.collapsed(DocPosition(lineId, 0));
+    return _here;
+  }
+
+  // Turns the block at text line `lineId` into `type`.
+  void turnBlockInto(int lineId, BlockType type) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0) return;
+    final edit = Edit(_doc);
+    final caret = turnInto(
+      edit,
+      index,
+      type,
+      _here.extent.line == lineId ? _here.extent.offset : 0,
+    );
+    if (caret == null) return;
+    if (type == BlockType.toggle) _open.add(_doc[index].path.last);
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
+  }
+
+  // Drops the block dragged from line `from` before or after the block at line `to`.
+  void moveBlockTo(int from, int to, {required bool after}) {
+    final edit = Edit(_doc);
+    final moved = moveBlock(edit, _doc.indexOf(from), _doc.indexOf(to), after: after);
+    if (moved != null) _commit(edit, EditKind.other, _here, _at(moved));
+  }
+
+  // Ctrl+Shift+Up and Down: the block at line `lineId` past the block before or after.
+  void moveBlockStep(int lineId, int step) {
+    final edit = Edit(_doc);
+    final moved = moveBlockBy(edit, _doc.indexOf(lineId), step);
+    if (moved == null) return;
+    final keep = _selection?.extent.line == lineId ? _selection! : _at(moved);
+    _commit(edit, EditKind.other, _here, keep);
+  }
+
+  void duplicate(int lineId) {
+    final edit = Edit(_doc);
+    final copy = duplicateBlock(edit, _doc.indexOf(lineId));
+    _commit(edit, EditKind.other, _here, _at(copy));
+  }
+
+  void deleteBlockAt(int lineId) {
+    final edit = Edit(_doc);
+    final caret = deleteBlock(edit, _doc.indexOf(lineId));
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
+  }
+
+  // The block at line `lineId` as Markdown, through md-codec.
+  String blockMarkdown(int lineId) => backend.markdownOf(
+    jsonEncode({'type': 'doc', 'content': nodesOf(blockLines(_doc, _doc.indexOf(lineId)))}),
+  );
+
+  // ---- Inline atoms ----
+
+  // Sets the TeX of the inline math at `offset` in line `lineId`; empty TeX removes it.
+  void setInlineMath(int lineId, int offset, String latex) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0) return;
+    final line = _doc[index];
+    final run = line.inline.atoms[offset];
+    if (run == null || run.atom?['type'] != 'inlineMath') return;
+    final math = latex.isEmpty
+        ? Inline.empty
+        : Inline([
+            InlineRun(atomChar, run.marks, {
+              ...run.atom!,
+              'attrs': {'latex': latex},
+            }),
+          ]);
+    final edit = Edit(_doc)
+      ..set(index, line.copyWith(inline: line.inline.splice(offset, offset + 1, math)));
+    _commit(edit, EditKind.typing, _here, _here, focus: false);
+  }
+
+  // The selected text in one line made inline math, its text the TeX.
+  bool selectionToMath() => _edit((edit, range) {
+    final line = _doc[range.startLine];
+    if (range.startLine != range.endLine || _collapsed(range) || line.kind == LineKind.code) {
+      return null;
+    }
+    final tex = line.inline.slice(range.startOffset, range.endOffset).text.replaceAll(atomChar, '');
+    final math = Inline([
+      InlineRun(atomChar, const [], {
+        'type': 'inlineMath',
+        'attrs': {'latex': tex},
+      }),
+    ]);
+    edit.set(
+      range.startLine,
+      line.copyWith(inline: line.inline.splice(range.startOffset, range.endOffset, math)),
+    );
+    return DocPosition(line.id, range.startOffset + 1);
+  });
+
+  // A link to `href` on the selected text, or none when `href` is empty; only web and mail
+  // links are taken.
+  bool setLink(String href) {
+    final range = _range();
+    final selection = _selection;
+    if (range == null || selection == null || _collapsed(range)) return false;
+    final url = href.trim();
+    final scheme = Uri.tryParse(url)?.scheme.toLowerCase();
+    if (url.isNotEmpty && !const {'http', 'https', 'mailto'}.contains(scheme)) return false;
+    final edit = Edit(_doc);
+    // Any link on it goes first (markRange takes a mark off text that all has it).
+    if (_hasMark(range, 'link')) markRange(edit, range, const Mark('link'));
+    if (url.isNotEmpty) markRange(edit, range, Mark('link', {'href': url}));
+    _commit(edit, EditKind.other, selection, selection);
+    return true;
+  }
+
+  bool _hasMark(OrderedRange range, String type) {
+    for (var at = range.startLine; at <= range.endLine; at++) {
+      final line = _doc[at];
+      if (!line.isText) continue;
+      final from = at == range.startLine ? range.startOffset : 0;
+      final to = at == range.endLine ? range.endOffset : line.length;
+      if (from < to && !line.inline.hasMark(from, to, type)) return false;
+    }
+    return true;
+  }
+
+  // Whether all the selected text has a mark of `type`, for the toolbar to show it on.
+  bool selectionHasMark(String type) {
+    final range = _range();
+    return range != null && !_collapsed(range) && _hasMark(range, type);
+  }
+
+  // The selection's first line's part of it on screen, in global coordinates; null when
+  // nothing is selected or that line isn't built.
+  Rect? selectionRect() {
+    final range = _range();
+    if (range == null || _collapsed(range)) return null;
+    final line = _doc[range.startLine];
+    final render = _handles[line.id]?.render;
+    if (render == null) return null;
+    final end = range.startLine == range.endLine ? range.endOffset : line.length;
+    final boxes = render.getBoxesForSelection(
+      TextSelection(baseOffset: range.startOffset, extentOffset: end),
+    );
+    final first = boxes.isEmpty
+        ? render.getLocalRectForCaret(TextPosition(offset: range.startOffset))
+        : boxes.first.toRect();
+    return render.localToGlobal(first.topLeft) & first.size;
+  }
+
+  // The caret's place on screen, in global coordinates.
+  Rect? caretRect() {
+    final at = _selection?.extent;
+    final render = at == null ? null : _handles[at.line]?.render;
+    if (render == null) return null;
+    final caret = render.getLocalRectForCaret(TextPosition(offset: at!.offset));
+    return render.localToGlobal(caret.topLeft) & caret.size;
+  }
+
+  // Opens page link `attrs` (a wikilink's) on this page's side; a link this device has
+  // no access to (`[[?token]]`) does nothing.
+  void openLink(Map<Object?, Object?> attrs) {
+    final target = (attrs['target'] as String? ?? '').split('#').first.trim();
+    if (target.isEmpty || target.startsWith('?')) return;
+    final side = RegExp(r'^[a-z]+:(?:[^/:]+:)?').firstMatch(pagePath)?.group(0) ?? '';
+    final title = attrs['alias'] as String? ?? target.split('/').last;
+    onOpenPage?.call('$side$target.md', title);
+  }
+
+  // ---- Floating menus ----
+
+  void openPanel(EditorPanel next) {
+    closeMenu();
+    panel.value = next;
+  }
+
+  // Closes the panel open and gives the caret its focus back.
+  void closePanel() {
+    if (panel.value == null) return;
+    panel.value = null;
+    final at = _selection?.extent;
+    if (at != null) _focus(at.line);
+  }
+
+  void closeMenu() => inlineMenu.value = null;
+
+  // After typing `inserted` at `prefix` in line `lineId`: a `/` at a line's start or after
+  // a space opens the slash menu, `[[` or `@` the page-link menu; an open menu follows
+  // what is typed after its trigger.
+  void _trackMenu(int lineId, int prefix, String inserted) {
+    final line = _doc.byId(lineId);
+    if (line == null) return;
+    final text = line.text;
+    if (inlineMenu.value != null) {
+      _menuFollowsCaret();
+      return;
+    }
+    if (line.kind == LineKind.code || inserted.length != 1) return;
+    final spaced = prefix == 0 || text.codeUnitAt(prefix - 1) == 0x20;
+    InlineMenu open(MenuKind kind, int start, String trigger) =>
+        InlineMenu(kind: kind, lineId: lineId, start: start, trigger: trigger);
+    final menu = switch (inserted) {
+      '/' when spaced => open(MenuKind.slash, prefix, '/'),
+      '@' when spaced => open(MenuKind.link, prefix, '@'),
+      '[' when prefix > 0 && text.codeUnitAt(prefix - 1) == 0x5B => open(
+        MenuKind.link,
+        prefix - 1,
+        '[[',
+      ),
+      _ => null,
+    };
+    if (menu == null) return;
+    inlineMenu.value = menu;
+    if (menu.kind == MenuKind.link) _searchLinks(menu);
+  }
+
+  // The open menu takes the text from its trigger to the caret as its query, and closes
+  // when the caret leaves it or the trigger is gone.
+  void _menuFollowsCaret() {
+    final menu = inlineMenu.value;
+    if (menu == null) return;
+    final selection = _selection;
+    final line = _doc.byId(menu.lineId);
+    final open = menu.start + menu.trigger.length;
+    if (line == null ||
+        selection == null ||
+        !selection.isCollapsed ||
+        selection.extent.line != menu.lineId ||
+        selection.extent.offset < open ||
+        line.text.length < open ||
+        line.text.substring(menu.start, open) != menu.trigger) {
+      closeMenu();
+      return;
+    }
+    final query = line.text.substring(open, selection.extent.offset);
+    if (query.contains('\n') || query.length > 48 || query.startsWith(' ')) {
+      closeMenu();
+      return;
+    }
+    if (query == menu.query) return;
+    final next = menu.copyWith(query: query, index: 0);
+    inlineMenu.value = next;
+    if (next.kind == MenuKind.link) _searchLinks(next);
+  }
+
+  Future<void> _searchLinks(InlineMenu menu) async {
+    final query = menu.query.trim();
+    final hits = query.isEmpty ? const <SearchHit>[] : await backend.search(query);
+    final now = inlineMenu.value;
+    if (now == null || now.lineId != menu.lineId || now.query != menu.query) return;
+    inlineMenu.value = now.copyWith(
+      hits: [
+        for (final hit in hits)
+          if (hit.path != pagePath) hit,
+      ].take(8).toList(),
+    );
+  }
+
+  // Arrow keys in an open menu.
+  void moveMenu(int step) {
+    final menu = inlineMenu.value;
+    if (menu == null || menu.count == 0) return;
+    inlineMenu.value = menu.copyWith(index: (menu.index + step) % menu.count);
+  }
+
+  void highlightMenu(int index) {
+    final menu = inlineMenu.value;
+    if (menu != null && index != menu.index) inlineMenu.value = menu.copyWith(index: index);
+  }
+
+  // Enter in an open menu: runs its highlighted entry; false when it has none.
+  bool runMenu([int? index]) {
+    final menu = inlineMenu.value;
+    if (menu == null) return false;
+    final at = index ?? menu.index;
+    if (at >= menu.count) return false;
+    closeMenu();
+    return switch (menu.kind) {
+      MenuKind.slash => _runSlash(menu, menu.items[at]),
+      MenuKind.link => _linkPage(menu, menu.hits[at]),
+    };
+  }
+
+  // The trigger and query typed are taken out, then the item's block goes in.
+  bool _runSlash(InlineMenu menu, SlashItem item) {
+    final index = _doc.indexOf(menu.lineId);
+    if (index < 0) return false;
+    final before = _here;
+    final edit = Edit(_doc);
+    final line = _doc[index];
+    replaceText(edit, index, menu.start, menu.end.clamp(menu.start, line.length), '', const []);
+    var focus = true;
+    DocPosition caret = DocPosition(line.id, menu.start);
+    int atom(Map<String, Object?> node, {bool editing = true}) {
+      final id = insertAtom(edit, index, node);
+      final after = _doc.indexOf(id) + 1;
+      caret = DocPosition(_doc[after].id, 0);
+      if (editing) {
+        _editOnMount = id;
+        focus = false;
+      }
+      return id;
+    }
+
+    switch (item.action) {
+      case SlashAction.turnInto:
+        caret = turnInto(edit, index, item.type!, menu.start) ?? caret;
+        if (item.type == BlockType.toggle) _open.add(_doc[index].path.last);
+      case SlashAction.divider:
+        atom(const {'type': 'horizontalRule'}, editing: false);
+      case SlashAction.math:
+        atom(const {
+          'type': 'blockMath',
+          'attrs': {'latex': ''},
+        });
+      case SlashAction.mermaid:
+        atom(const {
+          'type': 'codeBlock',
+          'attrs': {'language': 'mermaid'},
+          'content': [
+            {'type': 'text', 'text': 'flowchart TD\n  A[Start] --> B[End]'},
+          ],
+        });
+      case SlashAction.table:
+        atom(newTable(3, 3));
+      case SlashAction.pageLink:
+        replaceText(
+          edit,
+          index,
+          menu.start,
+          menu.start,
+          '[[',
+          _doc[index].inline.marksAt(menu.start),
+        );
+        caret = DocPosition(line.id, menu.start + 2);
+    }
+    _commit(edit, EditKind.other, before, DocSelection.collapsed(caret), focus: focus);
+    if (item.action == SlashAction.pageLink) {
+      final open = InlineMenu(
+        kind: MenuKind.link,
+        lineId: line.id,
+        start: menu.start,
+        trigger: '[[',
+      );
+      inlineMenu.value = open;
+    }
+    return true;
+  }
+
+  // The trigger and query typed become a link to `hit`.
+  bool _linkPage(InlineMenu menu, SearchHit hit) {
+    final index = _doc.indexOf(menu.lineId);
+    if (index < 0) return false;
+    final line = _doc[index];
+    final target = hit.path
+        .replaceFirst(RegExp(r'^[a-z]+:(?:[^/:]+:)?'), '')
+        .replaceFirst(RegExp(r'\.md$'), '');
+    final link = Inline([
+      InlineRun(atomChar, const [], {
+        'type': 'wikilink',
+        'attrs': {'target': target, 'alias': null},
+      }),
+    ]);
+    final end = menu.end.clamp(menu.start, line.length);
+    final edit = Edit(_doc)
+      ..set(index, line.copyWith(inline: line.inline.splice(menu.start, end, link)));
+    _commit(
+      edit,
+      EditKind.other,
+      _here,
+      DocSelection.collapsed(DocPosition(line.id, menu.start + 1)),
+    );
+    return true;
+  }
+
+  // Shows `next` (the note as another app or a merge left it) in place of the document,
+  // the caret kept at the same line and offset as far as they still exist. Not undoable.
+  void replaceDocument(EditorDocument next) {
+    final range = _range();
+    _doc = next;
+    _open.clear();
+    closeMenu();
+    panel.value = null;
+    _shapes = shapesOf(next, _open);
+    _history.clear();
+    _version++;
+    generation++;
+    _pendingMarks = null;
+    if (range != null) {
+      final at = range.startLine.clamp(0, next.length - 1);
+      final line = next.textLineFrom(at, 1) >= 0
+          ? next.textLineFrom(at, 1)
+          : next.textLineFrom(at, -1);
+      _selection = line < 0
+          ? null
+          : DocSelection.collapsed(
+              DocPosition(next[line].id, range.startOffset.clamp(0, next[line].length)),
+            );
+      if (_selection != null) _focusOnMount = _selection!.base.line;
+    }
+    layout.value++;
+  }
+
+  // ---- Clipboard ----
+
+  // The selection as Markdown through md-codec: one line's text as inline Markdown (a code
+  // line's as plain text), several lines with their blocks.
+  String? selectionMarkdown() {
+    final range = _range();
+    if (range == null || _collapsed(range)) return null;
+    if (range.startLine == range.endLine) {
+      final line = _doc[range.startLine];
+      final slice = line.inline.slice(range.startOffset, range.endOffset);
+      if (line.kind == LineKind.code) return slice.text;
+      final markdown = backend.markdownOf(
+        jsonEncode({
+          'type': 'doc',
+          'content': [
+            {'type': 'paragraph', 'content': slice.toJson()},
+          ],
+        }),
+      );
+      return markdown.endsWith('\n') ? markdown.substring(0, markdown.length - 1) : markdown;
+    }
+    final lines = [
+      for (var at = range.startLine; at <= range.endLine; at++)
+        _doc[at].isText
+            ? _doc[at].copyWith(
+                inline: _doc[at].inline.slice(
+                  at == range.startLine ? range.startOffset : 0,
+                  at == range.endLine ? range.endOffset : null,
+                ),
+              )
+            : _doc[at],
+    ];
+    return backend.markdownOf(jsonEncode({'type': 'doc', 'content': nodesOf(lines)}));
+  }
+
+  Future<void> copy() async {
+    final markdown = selectionMarkdown();
+    if (markdown != null) await Clipboard.setData(ClipboardData(text: markdown));
+  }
+
+  Future<void> cut() async {
+    await copy();
+    deleteSelection();
+  }
+
+  // Pastes the clipboard's Markdown, read through md-codec: one paragraph goes into the
+  // line at the caret; more blocks split the line around them, inside its containers.
+  Future<void> paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (text == null || text.isEmpty) return;
+    _edit((edit, range) {
+      final caret = _collapsed(range) ? null : deleteRange(edit, range);
+      final at = caret == null ? range.startLine : _doc.indexOf(caret.line);
+      final offset = caret?.offset ?? range.startOffset;
+      final line = _doc[at];
+      if (line.kind == LineKind.code) return replaceText(edit, at, offset, offset, text, const []);
+      final pasted = EditorDocument.fromJson(
+        (jsonDecode(backend.docOf(text)) as Map).cast<String, Object?>(),
+      ).lines;
+      bool plain(Line pasted) => pasted.kind == LineKind.paragraph && pasted.path.isEmpty;
+      if (pasted.length == 1 && plain(pasted.single)) {
+        edit.set(
+          at,
+          line.copyWith(inline: line.inline.splice(offset, offset, pasted.single.inline)),
+        );
+        return DocPosition(line.id, offset + pasted.single.inline.length);
+      }
+      final head = line.inline.slice(0, offset);
+      final tail = line.inline.slice(offset);
+      final leading = plain(pasted.first);
+      final rest = [
+        for (final one in leading ? pasted.skip(1) : pasted) _doc.adopt(one, line.path),
+      ];
+      final lines = [line.copyWith(inline: leading ? head + pasted.first.inline : head), ...rest];
+      final last = lines.last;
+      if (rest.isNotEmpty && last.kind == LineKind.paragraph && listEquals(last.path, line.path)) {
+        lines.last = last.copyWith(inline: last.inline + tail);
+        edit.splice(at, 1, lines);
+        return DocPosition(last.id, last.length);
+      }
+      final after = _doc.newLine(LineKind.paragraph, line.path, inline: tail);
+      edit.splice(at, 1, [...lines, after]);
+      return DocPosition(after.id, 0);
+    });
+  }
+
+  // ---- Pointer ----
+
+  // The text position under `global`, in the nearest built text line.
+  DocPosition? positionAt(Offset global) {
+    LineHandle? nearest;
+    var distance = double.infinity;
+    for (final handle in _handles.values) {
+      final render = handle.render;
+      if (render == null) continue;
+      final top = render.localToGlobal(Offset.zero).dy;
+      final bottom = top + render.size.height;
+      final away = global.dy < top
+          ? top - global.dy
+          : (global.dy > bottom ? global.dy - bottom : 0.0);
+      if (away < distance) {
+        distance = away;
+        nearest = handle;
+      }
+    }
+    if (nearest == null) return null;
+    return DocPosition(nearest.lineId, nearest.render!.getPositionForPoint(global).offset);
+  }
+
+  void dragStarted(DocPosition at) => _dragAnchor = at;
+
+  // A drag from one line reaching `global`; true when it reached another line, which this
+  // then selects across.
+  bool dragged(Offset global) {
+    final anchor = _dragAnchor;
+    final to = anchor == null ? null : positionAt(global);
+    if (anchor == null || to == null || to.line == anchor.line) return false;
+    setSelection(DocSelection(anchor, to));
+    return true;
+  }
+
+  // ---- Caret motion ----
+
+  // `from` moved by one character (`step` -1 or 1), into the next text line at an edge.
+  DocPosition? stepped(DocPosition from, int step) {
+    final index = _doc.indexOf(from.line);
+    final text = _doc[index].text;
+    if (step < 0 && from.offset > 0) {
+      final wide = from.offset > 1 && _isLowSurrogate(text.codeUnitAt(from.offset - 1));
+      return DocPosition(from.line, from.offset - (wide ? 2 : 1));
+    }
+    if (step > 0 && from.offset < text.length) {
+      final wide = from.offset < text.length - 1 && _isHighSurrogate(text.codeUnitAt(from.offset));
+      return DocPosition(from.line, from.offset + (wide ? 2 : 1));
+    }
+    final next = _shownTextLineFrom(index + step, step);
+    if (next < 0) return null;
+    return DocPosition(_doc[next].id, step < 0 ? _doc[next].length : 0);
+  }
+
+  // The nearest text line from `index` going `step`, past those in closed toggles.
+  int _shownTextLineFrom(int index, int step) {
+    for (
+      var at = _doc.textLineFrom(index, step);
+      at >= 0;
+      at = _doc.textLineFrom(at + step, step)
+    ) {
+      if (!_shapes[at].hidden) return at;
+    }
+    return -1;
+  }
+
+  static bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
+
+  static bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
+
+  // Whether the caret at `offset` of line `id` has another visual line above (`step` -1)
+  // or below (1) it in the same line.
+  bool hasVisualLine(int id, int offset, int step) {
+    final render = _handles[id]?.render;
+    if (render == null) return false;
+    final caret = render.getLocalRectForCaret(TextPosition(offset: offset));
+    final half = render.preferredLineHeight / 2;
+    return step < 0 ? caret.top > half : caret.bottom < render.size.height - half;
+  }
+
+  // `from` moved a visual line up (`step` -1) or down, keeping its x: within its line, or
+  // into the nearest text line that way; null at the page's first or last line.
+  DocPosition? vertical(DocPosition from, int step) {
+    final render = _handles[from.line]?.render;
+    if (render != null) {
+      final caret = render.getLocalRectForCaret(TextPosition(offset: from.offset));
+      final x = _goalX ??= render.localToGlobal(caret.center).dx;
+      if (hasVisualLine(from.line, from.offset, step)) {
+        final y = step < 0
+            ? caret.top - render.preferredLineHeight / 2
+            : caret.bottom + render.preferredLineHeight / 2;
+        final position = render.getPositionForPoint(
+          Offset(x, render.localToGlobal(Offset(0, y)).dy),
+        );
+        return DocPosition(from.line, position.offset);
+      }
+    }
+    final index = _doc.indexOf(from.line);
+    final next = _shownTextLineFrom(index + step, step);
+    if (next < 0) return null;
+    final line = _doc[next];
+    final target = _handles[line.id]?.render;
+    final x = _goalX;
+    if (target == null || x == null) return DocPosition(line.id, step < 0 ? line.length : 0);
+    final edge = target.getLocalRectForCaret(TextPosition(offset: step < 0 ? line.length : 0));
+    final position = target.getPositionForPoint(Offset(x, target.localToGlobal(edge.center).dy));
+    return DocPosition(line.id, position.offset);
+  }
+
+  // Moves the caret to `to` keeping the x for further up and down moves.
+  void moveCaret(DocPosition to) {
+    final goal = _goalX;
+    setSelection(DocSelection.collapsed(to));
+    _goalX = goal;
+    reveal(to.line);
+  }
+
+  void forgetGoal() => _goalX = null;
+
+  void dispose() {
+    for (final handle in _handles.values) {
+      handle.dispose();
+    }
+    _handles.clear();
+    for (final notifier in [selectionNotifier, revision, hoveredLine, dropAt, inlineMenu, panel]) {
+      notifier.dispose();
+    }
+  }
+}

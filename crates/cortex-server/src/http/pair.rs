@@ -1,5 +1,5 @@
-// `POST /api/v1/pair`: a one-time pairing code and a device name for a device token
-// (docs/02 §1, Device Tokens). Rate-limited per client IP.
+// `POST /api/v1/pair`: a one-time pairing, invite or sign-in code and a device name for a
+// device token (docs/02 §1, Device Tokens). Rate-limited per client IP.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,6 +16,8 @@ use crate::http::{ApiError, AppState, blocking};
 #[derive(Deserialize)]
 pub struct PairRequest {
     code: String,
+    // Also taken as `deviceName`, the camelCase the Phase 7 routes use.
+    #[serde(alias = "deviceName")]
     device_name: String,
 }
 

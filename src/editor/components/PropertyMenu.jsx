@@ -11,15 +11,9 @@ import { placePopover } from '../../ui/placePopover.js'
 // - `readOnly`: shows the value as plain text.
 export function PropertyMenu({ value, options, renderValue, onChange, labelledBy, readOnly }) {
   const [trigger, setTrigger] = useState(null)
-  const known = options.find((option) => option.value === value)
-  const current = known ?? (value ? { value, label: value } : null)
+  const current = currentOption(options, value)
   const shown = current ? renderValue(current) : <span className={emptyValue}>Empty</span>
   if (readOnly) return <span className="flex min-h-7 items-center px-2 py-1">{shown}</span>
-  const choices = known || !current ? options : [current, ...options]
-  const close = () => {
-    trigger?.focus()
-    setTrigger(null)
-  }
   return (
     <>
       <button
@@ -39,21 +33,63 @@ export function PropertyMenu({ value, options, renderValue, onChange, labelledBy
         {shown}
       </button>
       {trigger && (
-        <OptionList
+        <PropertyPicker
           trigger={trigger}
-          options={choices}
-          value={current?.value ?? ''}
+          value={value}
+          options={options}
           renderValue={renderValue}
           labelledBy={labelledBy}
-          onPick={(next) => {
-            close()
-            if (next !== (current?.value ?? '')) onChange(next)
-          }}
-          onClose={close}
-          onDismiss={() => setTrigger(null)}
+          onChange={onChange}
+          onDone={() => setTrigger(null)}
         />
       )}
     </>
+  )
+}
+
+// The value's option, or one made for a value not among `options`; null without a value.
+function currentOption(options, value) {
+  return (
+    options.find((option) => option.value === value) ?? (value ? { value, label: value } : null)
+  )
+}
+
+// The open list of `options` beside `trigger`, for PropertyMenu or the page's ⋯ menu. Takes
+// `value`, `options`, `renderValue` and `onChange` as PropertyMenu does; named by
+// `labelledBy` or `label`. `onDone()` once it closes; a pick or Escape returns focus to
+// `trigger`.
+export function PropertyPicker({
+  trigger,
+  value,
+  options,
+  renderValue,
+  labelledBy,
+  label,
+  onChange,
+  onDone,
+}) {
+  const current = currentOption(options, value)
+  const known = options.includes(current)
+  const choices = known || !current ? options : [current, ...options]
+  const close = () => {
+    trigger.focus()
+    onDone()
+  }
+  return (
+    <OptionList
+      trigger={trigger}
+      options={choices}
+      value={current?.value ?? ''}
+      renderValue={renderValue}
+      labelledBy={labelledBy}
+      label={label}
+      onPick={(next) => {
+        close()
+        if (next !== (current?.value ?? '')) onChange(next)
+      }}
+      onClose={close}
+      onDismiss={onDone}
+    />
   )
 }
 
@@ -64,6 +100,7 @@ function OptionList({
   value,
   renderValue,
   labelledBy,
+  label,
   onPick,
   onClose,
   onDismiss,
@@ -124,6 +161,7 @@ function OptionList({
         role="listbox"
         tabIndex={-1}
         aria-labelledby={labelledBy}
+        aria-label={label}
         aria-activedescendant={`${id}-${active}`}
         onKeyDown={onKeyDown}
         className="outline-none"

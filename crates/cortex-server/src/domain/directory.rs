@@ -1,30 +1,38 @@
 // People, devices, agent tokens and backup remotes over `server.db` (docs/02 §1,
-// Authentication). Every call is blocking; async callers run it on a blocking thread.
+// Authentication; docs/06 §3). Every call is blocking; async callers run it on a blocking
+// thread.
 
 use std::io;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use rusqlite::Transaction;
 use thiserror::Error;
 use vault_core::VaultError;
 
 use crate::db::agent_tokens::{self, AgentTokenRow};
 use crate::db::devices::{self, DeviceRow, NewDevice};
-use crate::db::users::{self, UserRow};
-use crate::db::{ServerDb, backup_remotes, now, pairing_codes};
-use crate::domain::names::{device_id, device_slug, is_valid_user_name};
+use crate::db::login_codes::{self, LoginKind};
+use crate::db::spaces::{self, SpaceRow};
+use crate::db::users::{self, NewUser, PersonRow, UserRow};
+use crate::db::{ServerDb, backup_remotes, links, now, pairing_codes};
+use crate::domain::names::{device_id, device_slug, is_valid_user_name, user_name_candidate};
 use crate::domain::secrets::{
     IssuedToken, PresentedToken, TokenKind, hash, new_pairing_code, normalize_code, random_hex,
 };
 
 // A pairing code works this long (docs/02 §1, Pairing).
 pub const PAIRING_CODE_SECS: i64 = 10 * 60;
+// Invite and sign-in links work this long (docs/06 §3).
+pub const INVITE_CODE_SECS: i64 = 7 * 24 * 60 * 60;
+pub const SIGN_IN_CODE_SECS: i64 = 15 * 60;
 // Random bytes in a vault id: 16 hex characters.
 const VAULT_ID_BYTES: usize = 8;
 // Device and token names are labels for people; longer ones are cut.
 const MAX_LABEL_CHARS: usize = 64;
-// Device-id suffixes tried before giving up (`alice-laptop-99`).
+// Device-id and user-name suffixes tried before giving up (`alice-laptop-99`).
 const MAX_DEVICE_SUFFIX: u32 = 99;
+const MAX_USER_SUFFIX: u32 = 99;
 
 #[derive(Debug, Error)]
 pub enum DirectoryError {
@@ -34,14 +42,79 @@ pub enum DirectoryError {
     InvalidUserName,
     #[error("that email address doesn't look right")]
     InvalidEmail,
+    #[error("a name can't be empty")]
+    EmptyName,
+    #[error("a GitHub username is 1-39 letters, digits and inner dashes")]
+    InvalidGitHubLogin,
+    #[error("someone on this server already has that email address")]
+    EmailTaken,
+    #[error("too many people named like this one")]
+    UserNameTaken,
     #[error("no user named {0}")]
     UnknownUser(String),
+    #[error("the admin can't be removed")]
+    RemovingAdmin,
     #[error("no live device {0}")]
     UnknownDevice(String),
     #[error("no live agent token {0}")]
     UnknownToken(String),
+    #[error("no peer {0}")]
+    UnknownPeer(String),
+    #[error("a peer already has that email address")]
+    PeerEmailTaken,
+    #[error("at most {0} peers can be imported at once")]
+    TooManyPeers(usize),
     #[error("no vault {0}")]
     UnknownVault(String),
+    // Missing, deleted, or not one the caller is a member of: one answer for all.
+    #[error("no space {0}")]
+    UnknownSpace(String),
+    #[error("only the space's owner can do that")]
+    NotSpaceOwner,
+    #[error("guests can't create spaces")]
+    GuestCreatingSpace,
+    #[error("a guest can't own a space")]
+    GuestOwner,
+    #[error("too many spaces named like this one")]
+    SpaceSlugTaken,
+    #[error("{0} is already a member")]
+    AlreadyMember(String),
+    #[error("{0} isn't a member")]
+    UnknownMember(String),
+    #[error("the owner's role changes only by transferring ownership")]
+    OwnerRole,
+    #[error("a member's role is editor or viewer")]
+    InvalidRole,
+    #[error("agent access is read_write, read_only or none")]
+    InvalidAgentAccess,
+    #[error("no one to add: give a user or an email address")]
+    NoMemberGiven,
+    #[error("a share's level is view, comment or edit")]
+    InvalidLevel,
+    #[error("guests can't share pages")]
+    GuestSharing,
+    #[error("a page isn't shared with its owner")]
+    SharingWithOwner,
+    #[error("the page id is shared from another vault")]
+    PageIdTaken,
+    #[error("{0} has no share of this page")]
+    UnknownShare(String),
+    #[error("no link {0} on this page")]
+    UnknownLink(String),
+    #[error("a link's level is read, comment or write")]
+    InvalidLinkLevel,
+    #[error("a link is for anyone or invited people")]
+    InvalidLinkScope,
+    #[error("a link name is lowercase letters, digits and inner hyphens")]
+    InvalidLinkName,
+    #[error("a named link needs a password or to be for invited people only")]
+    NameNeedsSecret,
+    #[error("a named link's password needs 10 or more characters and to be hard to guess")]
+    WeakLinkPassword,
+    #[error("that link name is taken")]
+    LinkNameTaken,
+    #[error("space {0} has no owner left to restore it to")]
+    NoOwner(String),
     #[error("a backup remote is an SSH URL, like git@host:me/notes.git or ssh://host/notes.git")]
     InvalidRemote,
     // Unknown, expired or used: one answer, so a guess learns nothing.
@@ -85,26 +158,87 @@ pub struct Paired {
 #[derive(Debug)]
 pub struct NewAgentToken {
     pub id: String,
+    pub name: String,
     pub token: String,
+}
+
+// A one-time code as issued, shown this once.
+#[derive(Debug)]
+pub struct IssuedCode {
+    pub code: String,
+    pub expires_at: i64,
+}
+
+// A user with a fresh invite or sign-in code for them.
+#[derive(Debug)]
+pub struct LoginCode {
+    pub user: UserRow,
+    pub code: String,
 }
 
 // A vault a user can open, with their role and their agents' access (docs/06 §2, §4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultAccess {
     pub vault_id: String,
+    pub kind: VaultKind,
+    // The user's display name for their personal vault, else the space's name.
+    pub name: String,
+    // A space's slug, which its `@<slug>/` paths and `[[@<slug>/...]]` links use.
+    pub slug: Option<String>,
     pub role: Role,
     pub agent_access: AgentAccess,
+    pub archived: bool,
+}
+
+impl VaultAccess {
+    // Whether the user's devices may change the vault: not as a viewer, nor once archived.
+    pub fn writable(&self) -> bool {
+        self.role != Role::Viewer && !self.archived
+    }
+
+    // Whether the user's agents may change it, as far as the space allows.
+    pub fn agents_write(&self) -> bool {
+        self.writable() && self.agent_access == AgentAccess::ReadWrite
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultKind {
+    Personal,
+    Space,
+}
+
+impl VaultKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Personal => "personal",
+            Self::Space => "space",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Owner,
+    Editor,
+    Viewer,
 }
 
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Owner => "owner",
+            Self::Editor => "editor",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "owner" => Some(Self::Owner),
+            "editor" => Some(Self::Editor),
+            "viewer" => Some(Self::Viewer),
+            _ => None,
         }
     }
 }
@@ -112,12 +246,25 @@ impl Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentAccess {
     ReadWrite,
+    ReadOnly,
+    None,
 }
 
 impl AgentAccess {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ReadWrite => "read_write",
+            Self::ReadOnly => "read_only",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "read_write" => Some(Self::ReadWrite),
+            "read_only" => Some(Self::ReadOnly),
+            "none" => Some(Self::None),
+            _ => None,
         }
     }
 }
@@ -133,7 +280,7 @@ impl Directory {
         })
     }
 
-    fn db(&self) -> MutexGuard<'_, ServerDb> {
+    pub(super) fn db(&self) -> MutexGuard<'_, ServerDb> {
         self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -148,24 +295,24 @@ impl Directory {
         if !is_valid_user_name(name) {
             return Err(DirectoryError::InvalidUserName);
         }
-        let email = email.trim();
-        if !is_plausible_email(email) {
-            return Err(DirectoryError::InvalidEmail);
-        }
+        let email = normalize_email(email)?;
         self.db().in_transaction(|tx| {
             if users::any(tx)? {
                 return Err(DirectoryError::AlreadyInitialized);
             }
             let vault_id = random_hex(VAULT_ID_BYTES)?;
-            let id = users::insert(tx, name, email, &vault_id, true)?;
+            let id = users::insert(
+                tx,
+                &NewUser {
+                    name,
+                    display_name: name,
+                    email: &email,
+                    vault_id: Some(&vault_id),
+                    admin: true,
+                },
+            )?;
             create_vault(&vault_id)?;
-            Ok(UserRow {
-                id,
-                name: name.to_owned(),
-                email: email.to_owned(),
-                vault_id,
-                admin: true,
-            })
+            stored_user(tx, id)
         })
     }
 
@@ -178,9 +325,140 @@ impl Directory {
             .ok_or_else(|| DirectoryError::UnknownUser(name.to_owned()))
     }
 
+    // Every user with their live devices and whether an invite is open, for People.
+    pub fn people(&self) -> DirectoryResult<Vec<PersonRow>> {
+        Ok(users::people(self.db().conn())?)
+    }
+
+    // Makes a full user called `name` at `email`, with a personal vault that `create_vault`
+    // makes and an invite code. Their user name is `name` as a slug, made unique.
+    pub fn add_person(
+        &self,
+        name: &str,
+        email: &str,
+        create_vault: impl FnOnce(&str) -> Result<(), VaultError>,
+    ) -> DirectoryResult<LoginCode> {
+        let display_name = label(name);
+        if display_name.is_empty() {
+            return Err(DirectoryError::EmptyName);
+        }
+        let email = normalize_email(email)?;
+        let code = new_pairing_code()?;
+        self.db().in_transaction(|tx| {
+            if users::by_email(tx, &email)?.is_some() {
+                return Err(DirectoryError::EmailTaken);
+            }
+            let name = free_user_name(tx, &display_name, &email)?;
+            let vault_id = random_hex(VAULT_ID_BYTES)?;
+            let id = users::insert(
+                tx,
+                &NewUser {
+                    name: &name,
+                    display_name: &display_name,
+                    email: &email,
+                    vault_id: Some(&vault_id),
+                    admin: false,
+                },
+            )?;
+            replace_invite(tx, id, &code)?;
+            create_vault(&vault_id)?;
+            Ok(LoginCode {
+                user: stored_user(tx, id)?,
+                code,
+            })
+        })
+    }
+
+    // A fresh invite for `user`, replacing any open one (docs/06 §3, Recovery).
+    pub fn invite(&self, user: &str) -> DirectoryResult<LoginCode> {
+        let code = new_pairing_code()?;
+        self.db().in_transaction(|tx| {
+            let user = users::by_name(tx, user)?
+                .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
+            replace_invite(tx, user.id, &code)?;
+            Ok(LoginCode { user, code })
+        })
+    }
+
+    // Makes guest `user` a full user with a personal vault; a full user stays as they are.
+    pub fn promote(
+        &self,
+        user: &str,
+        create_vault: impl FnOnce(&str) -> Result<(), VaultError>,
+    ) -> DirectoryResult<UserRow> {
+        self.db().in_transaction(|tx| {
+            let user = users::by_name(tx, user)?
+                .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
+            if !user.guest {
+                return Ok(user);
+            }
+            let vault_id = random_hex(VAULT_ID_BYTES)?;
+            users::promote(tx, user.id, &vault_id)?;
+            create_vault(&vault_id)?;
+            stored_user(tx, user.id)
+        })
+    }
+
+    // Removes `user` with their devices, agent tokens, codes, peers and memberships. Their
+    // vault folder is left on disk. Each space they own passes to another member (a full
+    // user, editors first), or is deleted if it has none. The admin can't be removed.
+    pub fn remove_user(&self, user: &str) -> DirectoryResult<UserRow> {
+        self.db().in_transaction(|tx| {
+            let user = users::by_name(tx, user)?
+                .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
+            if user.admin {
+                return Err(DirectoryError::RemovingAdmin);
+            }
+            for space in spaces::owned_by(tx, user.id)? {
+                match spaces::successor(tx, &space.vault_id, user.id)? {
+                    Some(heir) => {
+                        spaces::remove_member(tx, &space.vault_id, user.id)?;
+                        spaces::set_role(tx, &space.vault_id, heir, Role::Owner.as_str())?;
+                    }
+                    None if space.deleted_at.is_none() => {
+                        spaces::set_deleted(tx, &space.vault_id, Some(now()))?;
+                    }
+                    None => {}
+                }
+            }
+            // Their public links end with them; no one is left to own them.
+            if let Some(vault_id) = user.vault() {
+                links::delete_vault(tx, vault_id)?;
+            }
+            users::delete(tx, user.id)?;
+            Ok(user)
+        })
+    }
+
+    // A sign-in code for the account at `email`, or `None` if there is none.
+    pub fn sign_in_code(&self, email: &str) -> DirectoryResult<Option<LoginCode>> {
+        let Ok(email) = normalize_email(email) else {
+            return Ok(None);
+        };
+        let code = new_pairing_code()?;
+        let db = self.db();
+        let Some(user) = users::by_email(db.conn(), &email)? else {
+            return Ok(None);
+        };
+        login_codes::insert(
+            db.conn(),
+            &hash(&normalize_code(&code)),
+            user.id,
+            LoginKind::SignIn,
+            now() + SIGN_IN_CODE_SECS,
+        )?;
+        Ok(Some(LoginCode { user, code }))
+    }
+
     // A one-time code that pairs a device for `user` within 10 minutes; stored hashed.
     pub fn create_pairing_code(&self, user: &str) -> DirectoryResult<String> {
+        Ok(self.issue_pairing_code(user)?.code)
+    }
+
+    // `create_pairing_code`, with when the code expires.
+    pub fn issue_pairing_code(&self, user: &str) -> DirectoryResult<IssuedCode> {
         let code = new_pairing_code()?;
+        let expires_at = now() + PAIRING_CODE_SECS;
         let db = self.db();
         let user = users::by_name(db.conn(), user)?
             .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
@@ -188,20 +466,23 @@ impl Directory {
             db.conn(),
             &hash(&normalize_code(&code)),
             user.id,
-            now() + PAIRING_CODE_SECS,
+            expires_at,
         )?;
-        Ok(code)
+        Ok(IssuedCode { code, expires_at })
     }
 
-    // Uses up `code` and pairs a device named `device_name`, with a new token and a
-    // `<user>-<device-slug>` id unique on the server.
+    // Uses up a pairing, invite or sign-in `code` and pairs a device named `device_name`,
+    // with a new token and a `<user>-<device-slug>` id unique on the server.
     pub fn pair(&self, code: &str, device_name: &str) -> DirectoryResult<Paired> {
         let issued = IssuedToken::new(TokenKind::Device)?;
         let name = label(device_name);
         let slug = device_slug(&name);
+        let code_hash = hash(&normalize_code(code));
         self.db().in_transaction(|tx| {
-            let user_id = pairing_codes::consume(tx, &hash(&normalize_code(code)))?
-                .ok_or(DirectoryError::InvalidCode)?;
+            let user_id = match pairing_codes::consume(tx, &code_hash)? {
+                Some(user_id) => user_id,
+                None => login_codes::consume(tx, &code_hash)?.ok_or(DirectoryError::InvalidCode)?,
+            };
             let user = users::by_id(tx, user_id)?.ok_or(DirectoryError::InvalidCode)?;
             let mut candidates = (1..=MAX_DEVICE_SUFFIX).map(|n| device_id(&user.name, &slug, n));
             let device_id = loop {
@@ -230,16 +511,36 @@ impl Directory {
         })
     }
 
+    // Every device, revoked ones too.
     pub fn devices(&self) -> DirectoryResult<Vec<DeviceRow>> {
-        Ok(devices::all(self.db().conn())?)
+        Ok(devices::all(self.db().conn(), None)?)
+    }
+
+    // `user_id`'s live devices.
+    pub fn devices_of(&self, user_id: i64) -> DirectoryResult<Vec<DeviceRow>> {
+        Ok(devices::all(self.db().conn(), Some(user_id))?)
     }
 
     pub fn revoke_device(&self, device_id: &str) -> DirectoryResult<()> {
-        if devices::revoke(self.db().conn(), device_id)? {
+        self.revoke_device_of(device_id, None)
+    }
+
+    // Revokes `device_id` only if it is one of `user_id`'s.
+    pub fn revoke_own_device(&self, user_id: i64, device_id: &str) -> DirectoryResult<()> {
+        self.revoke_device_of(device_id, Some(user_id))
+    }
+
+    fn revoke_device_of(&self, device_id: &str, user_id: Option<i64>) -> DirectoryResult<()> {
+        if devices::revoke(self.db().conn(), device_id, user_id)? {
             Ok(())
         } else {
             Err(DirectoryError::UnknownDevice(device_id.to_owned()))
         }
+    }
+
+    // Whether `device_id` is still paired; open event streams poll it.
+    pub fn device_is_live(&self, device_id: &str) -> DirectoryResult<bool> {
+        Ok(devices::is_live(self.db().conn(), device_id)?)
     }
 
     // The live device holding `token`, or `None` for any token that isn't one.
@@ -264,6 +565,10 @@ impl Directory {
     }
 
     pub fn create_agent_token(&self, user: &str, name: &str) -> DirectoryResult<NewAgentToken> {
+        let name = label(name);
+        if name.is_empty() {
+            return Err(DirectoryError::EmptyName);
+        }
         let issued = IssuedToken::new(TokenKind::Agent)?;
         let db = self.db();
         let user = users::by_name(db.conn(), user)?
@@ -272,24 +577,40 @@ impl Directory {
             db.conn(),
             &issued.selector,
             user.id,
-            &label(name),
+            &name,
             &issued.secret_hash,
         )?;
         Ok(NewAgentToken {
             id: issued.selector,
+            name,
             token: issued.token,
         })
     }
 
+    // `user`'s agent tokens, revoked ones too.
     pub fn agent_tokens(&self, user: &str) -> DirectoryResult<Vec<AgentTokenRow>> {
         let db = self.db();
         let user = users::by_name(db.conn(), user)?
             .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
-        Ok(agent_tokens::of_user(db.conn(), user.id)?)
+        Ok(agent_tokens::of_user(db.conn(), user.id, true)?)
+    }
+
+    // `user_id`'s live agent tokens.
+    pub fn live_agent_tokens(&self, user_id: i64) -> DirectoryResult<Vec<AgentTokenRow>> {
+        Ok(agent_tokens::of_user(self.db().conn(), user_id, false)?)
     }
 
     pub fn revoke_agent_token(&self, id: &str) -> DirectoryResult<()> {
-        if agent_tokens::revoke(self.db().conn(), id)? {
+        self.revoke_agent_token_of(id, None)
+    }
+
+    // Revokes agent token `id` only if it is one of `user_id`'s.
+    pub fn revoke_own_agent_token(&self, user_id: i64, id: &str) -> DirectoryResult<()> {
+        self.revoke_agent_token_of(id, Some(user_id))
+    }
+
+    fn revoke_agent_token_of(&self, id: &str, user_id: Option<i64>) -> DirectoryResult<()> {
+        if agent_tokens::revoke(self.db().conn(), id, user_id)? {
             Ok(())
         } else {
             Err(DirectoryError::UnknownToken(id.to_owned()))
@@ -317,25 +638,59 @@ impl Directory {
         )
     }
 
-    // The vaults `user` can open: their personal vault until spaces arrive (Phase 7).
-    pub fn vaults_of(&self, user: &UserRow) -> Vec<VaultAccess> {
-        vec![VaultAccess {
-            vault_id: user.vault_id.clone(),
+    // The vaults `user` can open: their personal vault (a guest has none), then each space
+    // they are a member of that isn't deleted, by name.
+    pub fn vaults_of(&self, user: &UserRow) -> DirectoryResult<Vec<VaultAccess>> {
+        let personal = user.vault().map(|vault_id| VaultAccess {
+            vault_id: vault_id.to_owned(),
+            kind: VaultKind::Personal,
+            name: user.display_name.clone(),
+            slug: None,
             role: Role::Owner,
             agent_access: AgentAccess::ReadWrite,
-        }]
+            archived: false,
+        });
+        let spaces = spaces::of_user(self.db().conn(), user.id)?;
+        let spaces = spaces
+            .into_iter()
+            .map(|(space, role)| space_access(space, &role));
+        personal.into_iter().map(Ok).chain(spaces).collect()
     }
 
     // `user`'s access to `vault_id`, if any.
-    pub fn access(&self, user: &UserRow, vault_id: &str) -> Option<VaultAccess> {
-        self.vaults_of(user)
-            .into_iter()
-            .find(|access| access.vault_id == vault_id)
+    pub fn access(&self, user: &UserRow, vault_id: &str) -> DirectoryResult<Option<VaultAccess>> {
+        if user.vault() == Some(vault_id) {
+            return Ok(self.vaults_of(user)?.into_iter().next());
+        }
+        let db = self.db();
+        let Some(space) = spaces::get(db.conn(), vault_id)? else {
+            return Ok(None);
+        };
+        let role = spaces::role_of(db.conn(), vault_id, user.id)?;
+        match role {
+            Some(role) if space.deleted_at.is_none() => space_access(space, &role).map(Some),
+            _ => Ok(None),
+        }
     }
 
+    // Whom a hosted vault's outside edits and unattributed commits count as: a personal
+    // vault's user, or a space's owner. Deleted spaces have none.
     pub fn vault_owner(&self, vault_id: &str) -> DirectoryResult<UserRow> {
-        users::by_vault(self.db().conn(), vault_id)?
-            .ok_or_else(|| DirectoryError::UnknownVault(vault_id.to_owned()))
+        let db = self.db();
+        if let Some(user) = users::by_vault(db.conn(), vault_id)? {
+            return Ok(user);
+        }
+        let live =
+            spaces::get(db.conn(), vault_id)?.is_some_and(|space| space.deleted_at.is_none());
+        let owner = match live {
+            true => spaces::owner_id(db.conn(), vault_id)?,
+            false => None,
+        };
+        match owner {
+            Some(id) => users::by_id(db.conn(), id)?,
+            None => None,
+        }
+        .ok_or_else(|| DirectoryError::UnknownVault(vault_id.to_owned()))
     }
 
     // Sets where `vault_id` is pushed after each commit (docs/02 §5, Off-Site Backup).
@@ -357,13 +712,76 @@ impl Directory {
     }
 }
 
+// A member's access to a space as stored.
+pub(super) fn space_access(space: SpaceRow, role: &str) -> DirectoryResult<VaultAccess> {
+    let unreadable = |what: &str| {
+        DirectoryError::Db(rusqlite::Error::InvalidColumnName(format!(
+            "{what} of space {}",
+            space.vault_id
+        )))
+    };
+    Ok(VaultAccess {
+        role: Role::parse(role).ok_or_else(|| unreadable("role"))?,
+        agent_access: AgentAccess::parse(&space.agent_access)
+            .ok_or_else(|| unreadable("agent access"))?,
+        kind: VaultKind::Space,
+        vault_id: space.vault_id,
+        name: space.name,
+        slug: Some(space.slug),
+        archived: space.archived,
+    })
+}
+
+pub(super) fn stored_user(tx: &Transaction, id: i64) -> DirectoryResult<UserRow> {
+    users::by_id(tx, id)?.ok_or(DirectoryError::Db(rusqlite::Error::QueryReturnedNoRows))
+}
+
+// The first free user name for a person called `display_name` at `email`.
+pub(super) fn free_user_name(
+    tx: &Transaction,
+    display_name: &str,
+    email: &str,
+) -> DirectoryResult<String> {
+    for n in 1..=MAX_USER_SUFFIX {
+        let candidate = user_name_candidate(display_name, email, n);
+        if !users::name_taken(tx, &candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Err(DirectoryError::UserNameTaken)
+}
+
+// Stores `code` as `user_id`'s only open invite.
+pub(super) fn replace_invite(tx: &Transaction, user_id: i64, code: &str) -> DirectoryResult<()> {
+    login_codes::delete_of_user(tx, user_id, LoginKind::Invite)?;
+    login_codes::insert(
+        tx,
+        &hash(&normalize_code(code)),
+        user_id,
+        LoginKind::Invite,
+        now() + INVITE_CODE_SECS,
+    )?;
+    Ok(())
+}
+
 // A label as kept: trimmed, control characters dropped, at most 64 characters.
-fn label(name: &str) -> String {
+pub(super) fn label(name: &str) -> String {
     name.trim()
         .chars()
         .filter(|char| !char.is_control())
         .take(MAX_LABEL_CHARS)
         .collect()
+}
+
+// An email address as stored and compared: trimmed and ASCII lower-cased, as SQLite's
+// `lower()` is.
+pub(super) fn normalize_email(email: &str) -> DirectoryResult<String> {
+    let email = email.trim();
+    if is_plausible_email(email) {
+        Ok(email.to_ascii_lowercase())
+    } else {
+        Err(DirectoryError::InvalidEmail)
+    }
 }
 
 fn is_plausible_email(email: &str) -> bool {
@@ -453,6 +871,18 @@ mod tests {
         ] {
             assert!(!is_plausible_email(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn emails_are_trimmed_and_lower_cased() {
+        assert_eq!(
+            normalize_email("  Bob@Example.COM ").unwrap(),
+            "bob@example.com"
+        );
+        assert!(matches!(
+            normalize_email("bob"),
+            Err(DirectoryError::InvalidEmail)
+        ));
     }
 
     #[test]

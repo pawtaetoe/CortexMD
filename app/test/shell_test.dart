@@ -1,0 +1,329 @@
+// The shell end to end over an in-memory app-core.
+import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/ui/palette/command_palette.dart';
+import 'package:cortexmd/src/ui/settings/settings_parts.dart';
+import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+Future<void> press(WidgetTester tester, LogicalKeyboardKey key, {bool shift = false}) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyEvent(key);
+  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pumpAndSettle();
+}
+
+Future<void> openPalette(WidgetTester tester) => press(tester, LogicalKeyboardKey.keyK);
+
+Finder sidebarRow(String title) =>
+    find.descendant(of: find.byType(RowBody), matching: find.text(title));
+
+// The text field under the label `label` in Settings.
+Finder field(String label) => find.descendant(
+  of: find.ancestor(of: find.text(label), matching: find.byType(SettingsField)),
+  matching: find.byType(TextField),
+);
+
+Future<void> drag(WidgetTester tester, Finder from, Finder to) async {
+  final gesture = await tester.startGesture(tester.getCenter(from));
+  await gesture.moveBy(const Offset(0, 4));
+  await tester.pump();
+  await gesture.moveTo(tester.getCenter(to));
+  await tester.pump();
+  await gesture.up();
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('opens a page from the sidebar with its title and body', (tester) async {
+    await pumpShell(tester);
+    expect(find.text('New tab'), findsWidgets);
+
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Body of Journal.'), findsOneWidget);
+    expect(find.text('Journal'), findsNWidgets(3));
+  });
+
+  testWidgets('the search box keeps the matching titles', (tester) async {
+    await pumpShell(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Search pages'), 'spike');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Editor spike'), findsOneWidget);
+    expect(find.text('Projects'), findsOneWidget);
+    expect(find.text('Journal'), findsNothing);
+  });
+
+  testWidgets('the palette finds a page and Enter opens it', (tester) async {
+    await pumpShell(tester);
+    await openPalette(tester);
+    await tester.enterText(find.byType(CommandPalette), 'reading');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CommandPalette), findsNothing);
+    expect(find.text('Body of Reading list.'), findsOneWidget);
+  });
+
+  testWidgets('the palette lists recent pages and runs commands', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reading list'));
+    await tester.pumpAndSettle();
+
+    await openPalette(tester);
+    final palette = find.byType(CommandPalette);
+    expect(find.descendant(of: palette, matching: find.text('Journal')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Recent')), findsOneWidget);
+
+    await tester.enterText(palette, 'settings');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Appearance'), findsOneWidget);
+  });
+
+  testWidgets('the palette says when nothing matches, and Esc closes it', (tester) async {
+    await pumpShell(tester);
+    await openPalette(tester);
+    await tester.enterText(find.byType(CommandPalette), 'zebra');
+    await tester.pumpAndSettle();
+    expect(find.text('No pages match “zebra”.'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(CommandPalette), findsNothing);
+  });
+
+  testWidgets('New page adds an Untitled page and opens it', (tester) async {
+    final backend = await pumpShell(tester);
+    await tester.tap(find.text('New page'));
+    await tester.pumpAndSettle();
+
+    expect(backend.created, 1);
+    // The sidebar row, the tab, the title field and its hidden hint.
+    expect(find.text('Untitled'), findsNWidgets(4));
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is EditableText && widget.controller.text == 'Untitled',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Bin and Settings open in their own tabs', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Bin'));
+    await tester.pumpAndSettle();
+    expect(find.text('The Bin is empty. Pages you delete wait here.'), findsOneWidget);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('CortexMD 0.0.0-test'), findsOneWidget);
+    // The foot button and the Bin tab, beside the Settings tab.
+    expect(find.text('Bin'), findsNWidgets(2));
+  });
+
+  testWidgets('Ctrl+W closes the tab, and Ctrl+Shift+T brings it back', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    await press(tester, LogicalKeyboardKey.keyW);
+
+    expect(find.text('Body of Journal.'), findsNothing);
+    expect(find.text('New tab'), findsWidgets);
+
+    await press(tester, LogicalKeyboardKey.keyT, shift: true);
+    expect(find.text('Body of Journal.'), findsOneWidget);
+  });
+
+  testWidgets('a page dragged onto another moves inside it, and Undo moves it back', (
+    tester,
+  ) async {
+    final backend = await pumpShell(tester);
+    await drag(tester, sidebarRow('Journal'), sidebarRow('Reading list'));
+
+    expect(backend.pages['local'], contains('Reading list/Journal.md'));
+    expect(find.text('Moved Journal inside Reading list.'), findsOneWidget);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(backend.pages['local'], contains('Journal.md'));
+    expect(find.text('Moved Journal back.'), findsOneWidget);
+  });
+
+  testWidgets('with a server, sections fold and a page drags across to Server', (tester) async {
+    final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+    expect(find.text('Server'), findsOneWidget);
+    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Spaces hold pages you work on with others.'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Fold Server'));
+    await tester.pumpAndSettle();
+    expect(sidebarRow('Roadmap'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Unfold Server'));
+    await tester.pumpAndSettle();
+
+    await drag(tester, sidebarRow('Journal'), find.text('Server'));
+    expect(backend.pages['server'], contains('server:Journal.md'));
+    expect(find.text('Moved Journal to Server.'), findsOneWidget);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(backend.pages['local'], contains('Journal.md'));
+    expect(backend.pages['server'], isNot(contains('server:Journal.md')));
+  });
+
+  testWidgets('a tab dragged onto another takes its place', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    await press(tester, LogicalKeyboardKey.keyT);
+    await tester.tap(find.text('Reading list'));
+    await tester.pumpAndSettle();
+
+    String order() =>
+        [for (final face in tester.widgetList<TabFace>(find.byType(TabFace))) tabTitle(face.target)]
+            .join(',');
+    expect(order(), 'Journal,Reading list');
+
+    final last = find.byType(TabFace).last;
+    final first = find.byType(TabFace).first;
+    final gesture = await tester.startGesture(tester.getCenter(last));
+    await gesture.moveBy(const Offset(-20, 0));
+    await tester.pump();
+    await gesture.moveTo(tester.getTopLeft(first) + const Offset(10, 10));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(order(), 'Reading list,Journal');
+  });
+
+  testWidgets('open tabs come back on the next launch', (tester) async {
+    final device = MemoryDeviceStore();
+    await pumpShell(tester, backend: FakeBackend(device: device));
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpShell(tester, backend: FakeBackend(device: device));
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.byType(TabFace), findsNWidgets(2));
+  });
+
+  testWidgets('the Bin restores a page, and deletes forever after asking', (tester) async {
+    final backend = FakeBackend();
+    await backend.binPage('Journal.md');
+    await backend.binPage('Reading list.md');
+    await pumpShell(tester, backend: backend);
+
+    await tester.tap(find.text('Bin'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore').last);
+    await tester.pumpAndSettle();
+    expect(backend.pages['local'], contains('Journal.md'));
+    expect(find.text('Restored Journal.'), findsOneWidget);
+
+    await tester.tap(find.text('Delete forever…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Reading list forever?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.binned['local'], hasLength(1));
+
+    await tester.tap(find.text('Delete forever…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete forever'));
+    await tester.pumpAndSettle();
+    expect(backend.binned['local'], isEmpty);
+    expect(find.text('The Bin is empty. Pages you delete wait here.'), findsOneWidget);
+  });
+
+  testWidgets('History lists versions and restores one', (tester) async {
+    final backend = FakeBackend();
+    backend.versions['Journal.md'] = [
+      const PageVersion(hash: 'abc', replacedAt: 1765180800, actor: 'you on Laptop'),
+    ];
+    await pumpShell(tester, backend: backend);
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Replaced by you on Laptop'), findsOneWidget);
+    await tester.tap(find.text('Restore'));
+    await tester.pumpAndSettle();
+    expect(backend.restoredVersions, [('Journal.md', 'abc')]);
+    expect(find.textContaining('Restored the version from'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Replaced by you on Laptop'), findsNothing);
+  });
+
+  testWidgets('Settings pairs with a server and shows a new token once', (tester) async {
+    final backend = FakeBackend()..serverUrl = 'https://cortex.example.com';
+    await pumpShell(tester, backend: backend);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(field('Pairing code'), 'WRONG');
+    await tester.tap(find.text('Pair'));
+    await tester.pumpAndSettle();
+    expect(find.text('That pairing code isn’t valid.'), findsOneWidget);
+
+    await tester.enterText(field('Pairing code'), 'ABCD-1234');
+    await tester.tap(find.text('Pair'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connected as ada'), findsOneWidget);
+    expect(sidebarRow('Roadmap'), findsOneWidget);
+    expect(find.text('ada@example.com'), findsOneWidget);
+    expect(find.text('Laptop (this device)'), findsOneWidget);
+
+    await tester.enterText(field('New token’s name'), 'Helper');
+    await tester.drag(
+      find.ancestor(of: find.text('Account'), matching: find.byType(Scrollable)).first,
+      const Offset(0, -600),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create token'));
+    await tester.pumpAndSettle();
+    expect(find.text('cmd_agent_secret_token-1'), findsOneWidget);
+    await tester.ensureVisible(find.text('Done'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('cmd_agent_secret_token-1'), findsNothing);
+    expect(find.text('Helper'), findsOneWidget);
+  });
+
+  testWidgets('the theme chosen in Settings applies at once', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.text('Appearance'));
+    expect(Palette.of(context), same(Palette.dark));
+
+    await tester.tap(find.text('Light'));
+    await tester.pumpAndSettle();
+    expect(Palette.of(tester.element(find.text('Appearance'))), same(Palette.light));
+  });
+}

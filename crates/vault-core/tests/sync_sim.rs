@@ -183,6 +183,36 @@ proptest! {
         prop_assert_eq!(server.keys().collect::<Vec<_>>(), vec![&target]);
     }
 
+    // Two devices renaming one note, with edits on either: one note, at the first move the
+    // server took, holding every edit.
+    #[test]
+    fn two_renames_of_one_note_never_duplicate_it(
+        targets in (1..NOTES, 1..NOTES),
+        appends in prop::collection::vec(0..2usize, 0..4),
+        order in prop::collection::vec(0..2usize, 0..6),
+    ) {
+        let mut cluster = Cluster::new(2);
+        put(cluster.device(0), "n0.md", "# n0\n");
+        cluster.settle();
+        let mut ledger = Ledger::default();
+        ledger.apply(&mut cluster, &Op::Move { device: 0, from: 0, to: targets.0 });
+        ledger.apply(&mut cluster, &Op::Move { device: 1, from: 0, to: targets.1 });
+        for device in appends {
+            let to = [targets.0, targets.1][device];
+            ledger.apply(&mut cluster, &Op::Append { device, note: to });
+        }
+        for device in order {
+            ledger.apply(&mut cluster, &Op::Sync { device });
+        }
+        cluster.settle();
+        cluster.assert_converged();
+        ledger.assert_kept(&cluster);
+        let server = cluster.server_files();
+        prop_assert_eq!(server.len(), 1, "{:?}", server.keys().collect::<Vec<_>>());
+        let kept = server.keys().next().unwrap();
+        prop_assert!(*kept == note(targets.0) || *kept == note(targets.1), "{}", kept);
+    }
+
     // A delete on one device and edits on another: the edits win, in either order.
     #[test]
     fn an_edit_beats_a_concurrent_delete(

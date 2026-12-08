@@ -2,12 +2,26 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use vault_core::{Vault, VaultQueue};
+use vault_core::{Projection, Vault, VaultQueue};
 
 use crate::reply::{ToolError, ToolResult};
 
 // Work for the vault a tool call acts on.
 pub type VaultTask = Box<dyn FnOnce(&mut Vault) + Send>;
+
+// Work for a side that may be seen through a guest's lens.
+pub type LensTask = Box<dyn for<'a> FnOnce(&mut Vault, Option<&GuestLens<'a>>) + Send>;
+
+// A side seen as one invitee sees a page shared with them (docs/06 §10, Agents): only the
+// root's pages and visible attachments, at root-relative paths, with links projected.
+pub struct GuestLens<'a> {
+    pub projection: Projection<'a>,
+    // Whether the invitee may edit owner note path `owner` (Can edit there).
+    pub may_edit: &'a (dyn Fn(&str) -> bool + Sync),
+    // Whether the invitee may comment on owner note path `owner` (Can comment or more), so
+    // their agents may add review comments there.
+    pub may_comment: &'a (dyn Fn(&str) -> bool + Sync),
+}
 
 pub type HostFuture<'a> = Pin<Box<dyn Future<Output = Result<(), VaultUnavailable>> + Send + 'a>>;
 
@@ -17,22 +31,28 @@ pub type SidesFuture<'a> = Pin<Box<dyn Future<Output = Vec<Side>> + Send + 'a>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaultUnavailable;
 
-// One vault a host serves (docs/02 §6, Sides Served).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// One vault a host serves (docs/02 §6, Sides Served; docs/06 §4, Tool Paths).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Side {
     // Starts the side's paths in tool calls and replies: "" for the unprefixed side, else
     // `@<name>/`.
-    pub prefix: &'static str,
+    pub prefix: String,
     // The host's own name for the vault, handed back to `run`.
     pub key: u8,
+    // Whether agents may write here; writes to a side that isn't fail with POLICY_DENIED.
+    pub writable: bool,
 }
 
 impl Side {
     // A host's one vault, its paths as they are.
-    pub const ONLY: Side = Side { prefix: "", key: 0 };
+    pub const ONLY: Side = Side {
+        prefix: String::new(),
+        key: 0,
+        writable: true,
+    };
 
     // `path` on this side as tool replies name it.
-    pub fn name(self, path: &str) -> String {
+    pub fn name(&self, path: &str) -> String {
         format!("{}{path}", self.prefix)
     }
 }
@@ -49,6 +69,12 @@ pub trait VaultHost: Send + Sync + 'static {
 
     // Resolves once `task` has run on `side`, or with VaultUnavailable if it never will.
     fn run(&self, side: Side, task: VaultTask) -> HostFuture<'_>;
+
+    // As `run`, handing the task the guest's lens when `side` is a page shared with the
+    // user. Default: no side is, so the vault is seen as it is.
+    fn run_lensed(&self, side: Side, task: LensTask) -> HostFuture<'_> {
+        self.run(side, Box::new(move |vault| task(vault, None)))
+    }
 }
 
 // The side a tool's `path` is on, among `sides`, and the path inside it:
@@ -58,16 +84,19 @@ pub trait VaultHost: Send + Sync + 'static {
 pub(crate) fn resolve<'p>(sides: &[Side], path: &'p str) -> ToolResult<(Side, &'p str)> {
     let path = path.trim();
     let prefixed = sides.iter().filter(|side| !side.prefix.is_empty());
-    if let Some(side) = prefixed.clone().find(|side| path.starts_with(side.prefix)) {
-        return Ok((*side, &path[side.prefix.len()..]));
+    if let Some(side) = prefixed
+        .clone()
+        .find(|side| path.starts_with(side.prefix.as_str()))
+    {
+        return Ok((side.clone(), &path[side.prefix.len()..]));
     }
     let unprefixed = sides.iter().find(|side| side.prefix.is_empty());
     match unprefixed {
         Some(side) if !(path.starts_with('@') && prefixed.clone().next().is_some()) => {
-            Ok((*side, path))
+            Ok((side.clone(), path))
         }
         _ => {
-            let served: Vec<&str> = prefixed.map(|side| side.prefix).collect();
+            let served: Vec<&str> = prefixed.map(|side| side.prefix.as_str()).collect();
             Err(ToolError::Invalid(format!(
                 "{path} names no vault this endpoint serves; prefix a path with one of {} or none",
                 served.join(", "),

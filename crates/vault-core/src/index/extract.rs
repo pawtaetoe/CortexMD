@@ -1,10 +1,12 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::{code_free_lines, note_links};
+use crate::index::links::{code_free_lines, gh_links, note_links, space_links};
 use crate::notes::calendar::{DatedTask, EventDates, dated_tasks};
-use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
+use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
+use crate::vault::is_conflict_copy;
 
 const EMBED_OPEN: &str = "![[";
 const EMBED_CLOSE: &str = "]]";
@@ -25,11 +27,26 @@ pub struct NoteFacts {
     pub open_reviews: usize,
     pub body: String,
     pub links: Vec<String>,
+    // `[[gh:…]]` issue references, a scheme apart from note links (docs/02 §2).
+    pub gh_refs: Vec<IssueRef>,
+    // `[[@space/path]]` links, a scheme never resolved in this vault (docs/06 §5).
+    pub space_links: Vec<SpaceRef>,
     pub embeds: Vec<Embed>,
     pub observations: Vec<Observation>,
     // Set when the frontmatter has a `date` (docs/01 §7).
     pub event: Option<EventDates>,
     pub tasks: Vec<DatedTask>,
+    // The frontmatter as a JSON object, for folder views (docs/03 §4 item 3).
+    pub properties: String,
+    // The frontmatter `id`; a conflict copy's is ignored (docs/01 §2, Page Id).
+    pub page_id: Option<String>,
+}
+
+// A link's space slug and the page path inside the space, as written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SpaceRef {
+    pub space: String,
+    pub path: String,
 }
 
 // An embedded attachment and the display name the note gives it.
@@ -73,6 +90,17 @@ impl NoteFacts {
                 .into_iter()
                 .map(|link| link.slug.to_owned())
                 .collect(),
+            gh_refs: gh_links(envelope.body)
+                .into_iter()
+                .map(|link| link.issue)
+                .collect(),
+            space_links: space_links(envelope.body)
+                .into_iter()
+                .map(|link| SpaceRef {
+                    space: link.space.to_owned(),
+                    path: link.path.to_owned(),
+                })
+                .collect(),
             embeds: lines.iter().filter_map(|(_, line)| embed(line)).collect(),
             observations: lines
                 .iter()
@@ -80,8 +108,24 @@ impl NoteFacts {
                 .collect(),
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
             tasks: dated_tasks(envelope.body, envelope.body_line()),
+            properties: json_properties(frontmatter.as_ref()),
+            page_id: field(PAGE_ID_KEY).filter(|_| !is_conflict_copy(path)),
         }
     }
+}
+
+// Text-keyed frontmatter values as a JSON object; the hidden page `id` and values JSON
+// can't hold (a YAML tag) are left out.
+fn json_properties(frontmatter: Option<&Mapping>) -> String {
+    let object: serde_json::Map<String, serde_json::Value> = frontmatter
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            let key = key.as_str().filter(|key| *key != PAGE_ID_KEY)?;
+            Some((key.to_owned(), serde_json::to_value(value).ok()?))
+        })
+        .collect();
+    serde_json::Value::Object(object).to_string()
 }
 
 // An `icon` value fit to show beside a title: trimmed, non-empty and short, as an emoji is
@@ -201,6 +245,17 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         assert_eq!(facts.open_reviews, 1);
         assert_eq!(facts.links, vec!["entities/sqlite", "projects/sync"]);
         assert_eq!(
+            facts.gh_refs,
+            vec![IssueRef::parse("pawtaetoe/cortexmd#42").unwrap()],
+        );
+        assert_eq!(
+            facts.space_links,
+            vec![SpaceRef {
+                space: "team".to_owned(),
+                path: "notes/x".to_owned(),
+            }],
+        );
+        assert_eq!(
             facts.embeds,
             vec![Embed {
                 path: ".attachments/9f86d081884c.pdf".to_owned(),
@@ -215,6 +270,20 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
             }],
         );
         assert!(!facts.body.contains("cortex-review"));
+    }
+
+    #[test]
+    fn properties_hold_the_frontmatter_but_the_page_id() {
+        let path = VaultPath::parse("tasks/a.md").unwrap();
+        let text =
+            "---\ntitle: A\nid: 7c1e9a2b4f30\nstatus: done\ntags: [x]\npoints: 3\n---\nBody\n";
+        let properties: serde_json::Value =
+            serde_json::from_str(&NoteFacts::extract(&path, text).properties).unwrap();
+        assert_eq!(
+            properties,
+            serde_json::json!({ "title": "A", "status": "done", "tags": ["x"], "points": 3 }),
+        );
+        assert_eq!(NoteFacts::extract(&path, "Body\n").properties, "{}");
     }
 
     #[test]

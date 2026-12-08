@@ -1,0 +1,190 @@
+// The editor's keys, seen by the focused line before its EditableText: what crosses lines,
+// the undo log, open menus and whole blocks (Ctrl+Shift+Up/Down moves, Ctrl+D copies,
+// Ctrl+/ opens the block menu) is handled here; the rest (typing, moves within a line) is
+// left to it. Nothing is handled while an input method composes.
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'editor_controller.dart';
+import 'inline_menu.dart';
+import 'line_handle.dart';
+import 'model/inline.dart';
+import 'model/line.dart';
+import 'model/selection.dart';
+
+KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent event) {
+  if (event is KeyUpEvent) return KeyEventResult.ignored;
+  final line = handle.controller;
+  if (line == null || line.composing) return KeyEventResult.ignored;
+  final keys = HardwareKeyboard.instance;
+  final command = keys.isControlPressed || keys.isMetaPressed;
+  final shift = keys.isShiftPressed;
+  final key = event.logicalKey;
+  final acrossLines = editor.selection?.isCrossLine ?? false;
+  KeyEventResult done(bool handled) => handled ? KeyEventResult.handled : KeyEventResult.ignored;
+
+  // An open slash or page-link menu takes the arrows, Enter, Tab and Esc.
+  if (editor.inlineMenu.value != null && !command) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowDown:
+        editor.moveMenu(1);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        editor.moveMenu(-1);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.tab:
+        return done(editor.runMenu());
+      case LogicalKeyboardKey.escape:
+        editor.closeMenu();
+        return KeyEventResult.handled;
+    }
+  }
+
+  if (command && shift && !keys.isAltPressed) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown:
+        editor.moveBlockStep(handle.lineId, key == LogicalKeyboardKey.arrowUp ? -1 : 1);
+        return KeyEventResult.handled;
+    }
+  }
+
+  if (command && !keys.isAltPressed) {
+    switch (key) {
+      case LogicalKeyboardKey.keyD when !shift:
+        editor.duplicate(handle.lineId);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.slash:
+        final caret = editor.caretRect();
+        if (caret != null) editor.openPanel(BlockMenuPanel(caret, handle.lineId));
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyZ:
+        shift ? editor.redo() : editor.undo();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyY:
+        editor.redo();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyC:
+        editor.copy();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyX:
+        editor.cut();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyV:
+        editor.paste();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyA:
+        return done(editor.selectAll());
+      case LogicalKeyboardKey.keyB:
+        editor.toggleMark(Mark.bold);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyI:
+        editor.toggleMark(Mark.italic);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyE:
+        editor.toggleMark(Mark.code);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyS when shift:
+        editor.toggleMark(Mark.strike);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.backspace || LogicalKeyboardKey.delete when acrossLines:
+        return done(editor.deleteSelection());
+    }
+    // Word moves and the like stay in the line; across lines they would act on one slice.
+    return done(acrossLines);
+  }
+
+  switch (key) {
+    case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
+      if (shift) {
+        // A line break in the line, typed over a selection across lines.
+        if (acrossLines) editor.deleteSelection();
+        return KeyEventResult.ignored;
+      }
+      if (!acrossLines && editor.document.byId(handle.lineId)?.kind == LineKind.code) {
+        return KeyEventResult.ignored;
+      }
+      editor.splitLineAtCaret();
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.backspace || LogicalKeyboardKey.delete:
+      if (acrossLines) return done(editor.deleteSelection());
+      final selection = line.selection;
+      if (!selection.isCollapsed) return KeyEventResult.ignored;
+      if (key == LogicalKeyboardKey.backspace && selection.baseOffset == 0) {
+        return done(editor.joinLineBackward());
+      }
+      if (key == LogicalKeyboardKey.delete && selection.baseOffset == line.text.length) {
+        return done(editor.joinLineForward());
+      }
+      return KeyEventResult.ignored;
+    case LogicalKeyboardKey.tab:
+      final code = editor.document.byId(handle.lineId)?.kind == LineKind.code;
+      if (code && !shift && !acrossLines) {
+        editor.insertText('\t');
+      } else {
+        editor.indent(outward: shift);
+      }
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.arrowLeft ||
+        LogicalKeyboardKey.arrowRight ||
+        LogicalKeyboardKey.arrowUp ||
+        LogicalKeyboardKey.arrowDown:
+      return _arrow(editor, handle, key, shift: shift, acrossLines: acrossLines);
+  }
+  // A character typed over a selection across lines: the selection goes first, and the
+  // character then lands at the caret through the text input as usual.
+  final character = event.character;
+  if (acrossLines && character != null && character.isNotEmpty && character.codeUnitAt(0) >= 0x20) {
+    editor.deleteSelection();
+    editor.joinNextTyping();
+  }
+  return KeyEventResult.ignored;
+}
+
+KeyEventResult _arrow(
+  EditorController editor,
+  LineHandle handle,
+  LogicalKeyboardKey key, {
+  required bool shift,
+  required bool acrossLines,
+}) {
+  final line = handle.controller!;
+  final selection = line.selection;
+  final id = handle.lineId;
+  final step = key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowUp ? -1 : 1;
+  final vertical = key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown;
+  // Within the line, EditableText moves the caret; at its edges the move crosses lines.
+  bool withinLine(int offset) => vertical
+      ? editor.hasVisualLine(id, offset, step)
+      : (step < 0 ? offset > 0 : offset < line.text.length);
+
+  if (shift) {
+    if (!acrossLines && withinLine(selection.extentOffset)) {
+      editor.forgetGoal();
+      return KeyEventResult.ignored;
+    }
+    final extent = editor.selection?.extent ?? DocPosition(id, selection.extentOffset);
+    final to = vertical ? editor.vertical(extent, step) : editor.stepped(extent, step);
+    if (to != null) {
+      if (!vertical) editor.forgetGoal();
+      editor.extendTo(to);
+    }
+    return KeyEventResult.handled;
+  }
+  if (acrossLines) {
+    final range = OrderedRange.of(editor.document, editor.selection!)!;
+    final end = step < 0
+        ? DocPosition(editor.document[range.startLine].id, range.startOffset)
+        : DocPosition(editor.document[range.endLine].id, range.endOffset);
+    editor.setSelection(DocSelection.collapsed(end));
+    return KeyEventResult.handled;
+  }
+  if (!selection.isCollapsed || withinLine(selection.extentOffset)) {
+    if (!vertical) editor.forgetGoal();
+    return KeyEventResult.ignored;
+  }
+  final here = DocPosition(id, selection.extentOffset);
+  final to = vertical ? editor.vertical(here, step) : editor.stepped(here, step);
+  if (to == null) return KeyEventResult.ignored;
+  editor.moveCaret(to);
+  return KeyEventResult.handled;
+}

@@ -1,0 +1,45 @@
+// The sidebar's page trees (`crate::page_tree` builds them), flattened in tree order so the
+// window shows the rows of unfolded pages in a lazy list.
+
+// One page or folder row.
+// - `key`: its path without `.md`, side prefix included; unique within the trees.
+// - `path`: the page to open, None for a folder with no page of its own.
+// - `descendants`: how many rows follow it inside it, so folding skips them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeRow {
+    pub key: String,
+    pub path: Option<String>,
+    pub title: String,
+    pub icon: Option<String>,
+    pub depth: u32,
+    pub descendants: u32,
+}
+
+// Which kind of root a tree is (docs/03 §4, docs/06 §1, §10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideKind {
+    Local,
+    Server,
+    Space,
+    Shared,
+}
+
+// One side's tree and what its heading shows.
+// - `id`: the side as app-core's commands take it: `local`, `server`, `space:<slug>` or
+//   `shared:<root-slug>`.
+// - `name`: Local, Server, the space's name or the shared page's title.
+// - `badge`: a space's role (`owner`, `editor`, `viewer`) or a shared page's level (`view`,
+//   `comment`, `edit`).
+// - `sharer`: who shared a shared page.
+// - `writable`: whether pages may be made, moved or binned here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SideTree {
+    pub id: String,
+    pub kind: SideKind,
+    pub name: String,
+    pub badge: Option<String>,
+    pub archived: bool,
+    pub sharer: Option<String>,
+    pub writable: bool,
+    pub rows: Vec<TreeRow>,
+}

@@ -1,0 +1,46 @@
+import { useState } from 'react'
+import { QUIET_BUTTON } from './styles.js'
+
+// A save the server's merge couldn't settle (docs/06 §10, Editing): the page now shows the
+// server's text, and this browser's version sits beside it to copy back what is still wanted.
+export function ConflictNotice({ mine, onDismiss }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(mine)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <section
+      role="status"
+      aria-labelledby="conflict-title"
+      className="mb-8 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+    >
+      <h2 id="conflict-title" className="font-semibold">
+        <span aria-hidden="true">⚠ </span>
+        Someone else changed this page at the same time
+      </h2>
+      <p className="mt-1 text-sm">
+        Your changes overlapped theirs, so the page now shows their version. Yours is below, to copy
+        back what you still want.
+      </p>
+      <details className="mt-3" open>
+        <summary className="cursor-pointer text-sm font-medium">Your version</summary>
+        <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-white/70 p-3 font-mono text-sm break-words whitespace-pre-wrap text-stone-800 dark:bg-stone-900/70 dark:text-stone-100">
+          {mine}
+        </pre>
+      </details>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" onClick={copy} className={`${QUIET_BUTTON} -ml-3`}>
+          {copied ? 'Copied' : 'Copy your version'}
+        </button>
+        <button type="button" onClick={onDismiss} className={QUIET_BUTTON}>
+          Dismiss
+        </button>
+      </div>
+    </section>
+  )
+}

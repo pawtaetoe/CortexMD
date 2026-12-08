@@ -1,0 +1,1206 @@
+// Invite-only page shares (docs/06 §10, docs/05 §5 Access Control, phase7-plan 7c): the
+// owner's routes, and what a guest reaches through a share root, at each level.
+mod common;
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
+
+const VAULTS: &str = "/api/v1/vaults";
+const ACME: &str = "work/clients/acme.md";
+const ACME_TEXT: &str = "# Acme\n\nThe plan is ready.\n\nPay: [[work/hr/salary|see pay]]\n\nNotes: [[work/clients/acme/notes]]\n\n![[aaa.png|Logo]]\n";
+const SALARY_TEXT: &str = "# Salary Review\n\nSecret numbers.\n\n![[secret.pdf]]\n";
+const LOGO: &[u8] = b"\x89PNG logo bytes";
+const SECRET: &[u8] = b"%PDF secret bytes";
+
+struct Setup {
+    server: TestServer,
+    alice: String,
+    bob: String,
+    vault: String,
+}
+
+// Alice's vault with a client page, its sub-pages, a hidden salary page and attachments.
+async fn setup() -> Setup {
+    let server = TestServer::start(&["bob"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let bob = server.paired_token("bob", "Phone").await;
+    let vault = server.admin.vault_id.clone();
+    server
+        .write(ACME, ACME_TEXT.as_bytes(), ActorKind::Human)
+        .await;
+    for (path, text) in [
+        (
+            "work/clients/acme/notes.md",
+            "# Notes\n\nBack to [[work/clients/acme]].\n",
+        ),
+        ("work/clients/acme/deep.md", "# Deep\n"),
+        ("work/hr/salary.md", SALARY_TEXT),
+        ("work/clients/acme2.md", "# Acme Two\n"),
+    ] {
+        server.write(path, text.as_bytes(), ActorKind::Human).await;
+    }
+    for (path, file) in [
+        (".attachments/aaa.png", LOGO),
+        (".attachments/secret.pdf", SECRET),
+    ] {
+        let (status, _) = push(&server, &alice, &vault, path, file, None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    Setup {
+        server,
+        alice,
+        bob,
+        vault,
+    }
+}
+
+async fn call(
+    server: &TestServer,
+    method: Method,
+    uri: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let response = server.call(method, uri, Some(token), body).await;
+    let status = response.status();
+    let body = bytes(response).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn share(s: &Setup, path: &str, body: Value) -> Value {
+    let uri = format!("{VAULTS}/{}/shares?path={path}", s.vault);
+    let (status, body) = call(&s.server, Method::PUT, &uri, &s.alice, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+async fn page_id(s: &Setup, path: &str) -> String {
+    let uri = format!("{VAULTS}/{}/shares?path={path}", s.vault);
+    let (_, body) = call(&s.server, Method::GET, &uri, &s.alice, None).await;
+    body["pageId"].as_str().unwrap().to_owned()
+}
+
+// Shares ACME with bob at `level`; the share root's vault id.
+async fn share_acme(s: &Setup, level: &str) -> String {
+    share(s, ACME, json!({ "user": "bob", "level": level })).await;
+    format!("p-{}", page_id(s, ACME).await)
+}
+
+async fn push(
+    server: &TestServer,
+    token: &str,
+    vault_id: &str,
+    path: &str,
+    bytes_sent: &[u8],
+    base: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut request = Request::put(format!("{VAULTS}/{vault_id}/sync/file?path={path}"))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-content-sha256", RevHash::of(bytes_sent).as_str());
+    if let Some(base) = base {
+        request = request.header("x-base-hash", base);
+    }
+    let response = server
+        .send(request.body(Body::from(bytes_sent.to_vec())).unwrap())
+        .await;
+    let status = response.status();
+    let body = bytes(response).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+// A file's status, body and hash header.
+async fn fetch(
+    server: &TestServer,
+    token: &str,
+    vault_id: &str,
+    path: &str,
+) -> (StatusCode, Vec<u8>, Option<String>) {
+    let uri = format!("{VAULTS}/{vault_id}/sync/file?path={path}");
+    let response = server.get(&uri, Some(token)).await;
+    let status = response.status();
+    let hash = response
+        .headers()
+        .get("x-content-sha256")
+        .map(|value| value.to_str().unwrap().to_owned());
+    (status, bytes(response).await, hash)
+}
+
+async fn fetch_text(
+    server: &TestServer,
+    token: &str,
+    vault_id: &str,
+    path: &str,
+) -> (String, String) {
+    let (status, body, hash) = fetch(server, token, vault_id, path).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    (String::from_utf8(body).unwrap(), hash.unwrap())
+}
+
+async fn manifest_paths(server: &TestServer, token: &str, vault_id: &str) -> Vec<String> {
+    let uri = format!("{VAULTS}/{vault_id}/sync/manifest?since=0");
+    let (status, body) = call(server, Method::GET, &uri, token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["full"], true);
+    let mut paths: Vec<String> = body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn owner_text(server: &TestServer, path: &str) -> String {
+    std::fs::read_to_string(server.data.vault_root(&server.admin.vault_id).join(path)).unwrap()
+}
+
+// Runs `work` on alice's vault thread.
+async fn on_alice<T: Send + 'static>(
+    server: &TestServer,
+    work: impl FnOnce(&mut vault_core::Vault) -> T + Send + 'static,
+) -> T {
+    let vault = server.vaults.get(&server.admin.vault_id).unwrap();
+    vault.service.run(work).await.unwrap()
+}
+
+fn path(path: &str) -> VaultPath {
+    VaultPath::parse(path).unwrap()
+}
+
+#[tokio::test]
+async fn the_owner_shares_lists_and_ends_shares() {
+    let s = setup().await;
+    let added = share(&s, ACME, json!({ "user": "bob", "level": "view" })).await;
+    assert_eq!(
+        added,
+        json!({
+            "share": { "user": "bob", "name": "bob", "email": "bob@example.com", "level": "view", "guest": false },
+            "invite": null,
+        }),
+    );
+    // A new address becomes a guest with an invite.
+    let gina = share(
+        &s,
+        ACME,
+        json!({ "email": "gina@example.com", "name": "Gina", "level": "comment" }),
+    )
+    .await;
+    assert_eq!(gina["share"]["guest"], true);
+    assert!(gina["invite"]["code"].is_string());
+    // The first share gave the page an id, as an owner commit.
+    let id = page_id(&s, ACME).await;
+    assert!(owner_text(&s.server, ACME).contains(&format!("id: {id}")));
+
+    let below = format!(
+        "{VAULTS}/{}/shares?path=work/clients/acme/notes.md",
+        s.vault
+    );
+    let (status, body) = call(&s.server, Method::GET, &below, &s.alice, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["pageId"], Value::Null);
+    assert_eq!(body["direct"], json!([]));
+    let inherited = body["inherited"].as_array().unwrap();
+    assert_eq!(inherited.len(), 2);
+    assert_eq!(
+        inherited[0]["via"],
+        json!({ "path": ACME, "title": "Acme" })
+    );
+
+    let pages = format!("{VAULTS}/{}/shared-pages", s.vault);
+    let (_, body) = call(&s.server, Method::GET, &pages, &s.alice, None).await;
+    assert_eq!(body, json!([{ "path": ACME, "people": 2, "links": 0 }]));
+
+    let impact = format!(
+        "{VAULTS}/{}/shares/impact?path=work/clients/acme/notes.md&to=work/notes.md",
+        s.vault
+    );
+    let (_, body) = call(&s.server, Method::GET, &impact, &s.alice, None).await;
+    assert_eq!(body["losing"], json!(["Gina", "bob"]));
+    assert_eq!(body["gaining"], json!([]));
+    let local = format!("{VAULTS}/{}/shares/impact?path={ACME}&to=local", s.vault);
+    let (_, body) = call(&s.server, Method::GET, &local, &s.alice, None).await;
+    assert_eq!(body["losing"], json!(["Gina", "bob"]));
+
+    let remove = format!("{VAULTS}/{}/shares?path={ACME}&user=bob", s.vault);
+    let response = s
+        .server
+        .call(Method::DELETE, &remove, Some(&s.alice), None)
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let root = format!("p-{id}");
+    assert_eq!(
+        manifest_status(&s, &s.bob, &root).await,
+        StatusCode::NOT_FOUND
+    );
+
+    let end = format!("{VAULTS}/{}/shares/end?path={ACME}", s.vault);
+    let response = s
+        .server
+        .call(Method::POST, &end, Some(&s.alice), None)
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let (_, body) = call(&s.server, Method::GET, &pages, &s.alice, None).await;
+    assert_eq!(body, json!([]));
+}
+
+async fn manifest_status(s: &Setup, token: &str, vault_id: &str) -> StatusCode {
+    let uri = format!("{VAULTS}/{vault_id}/sync/manifest?since=0");
+    s.server.get(&uri, Some(token)).await.status()
+}
+
+#[tokio::test]
+async fn only_the_owner_shares_and_space_pages_go_through_members() {
+    let s = setup().await;
+    let bobs = format!("{VAULTS}/{}/shares?path={ACME}", s.vault);
+    for method in [Method::GET, Method::PUT] {
+        let body = (method == Method::PUT).then(|| json!({ "user": "bob", "level": "view" }));
+        let (status, body) = call(&s.server, method, &bobs, &s.bob, body).await;
+        assert_eq!(
+            (status, body["message"].as_str()),
+            (StatusCode::NOT_FOUND, Some("vault does not exist"))
+        );
+    }
+    let (status, body) = call(
+        &s.server,
+        Method::POST,
+        "/api/v1/spaces",
+        &s.alice,
+        Some(json!({ "name": "Team" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let space = body["vaultId"].as_str().unwrap().to_owned();
+    let uri = format!("{VAULTS}/{space}/shares?path=a.md");
+    let (status, body) = call(
+        &s.server,
+        Method::PUT,
+        &uri,
+        &s.alice,
+        Some(json!({ "user": "bob", "level": "view" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["message"],
+        "Pages in a space are shared through the space's members."
+    );
+}
+
+#[tokio::test]
+async fn a_guest_sees_only_the_visible_set_with_links_projected() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    assert_eq!(
+        manifest_paths(&s.server, &s.bob, &root).await,
+        [
+            ".attachments/aaa.png",
+            "acme.md",
+            "acme/deep.md",
+            "acme/notes.md"
+        ],
+    );
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    assert_eq!(hash, RevHash::of(text.as_bytes()).as_str());
+    assert!(text.contains("Notes: [[acme/notes]]"), "{text}");
+    assert!(text.contains("![[aaa.png|Logo]]"));
+    for hidden in ["salary", "hr", "see pay", "work/"] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+    let token_at = text.find("Pay: [[?").unwrap() + "Pay: [[?".len();
+    assert_eq!(text[token_at..].find("]]"), Some(TOKEN_LEN));
+    let (logo, _, _) = fetch(&s.server, &s.bob, &root, ".attachments/aaa.png").await;
+    assert_eq!(logo, StatusCode::OK);
+
+    // Hidden and missing answer alike, whatever the route.
+    let (missing_status, missing_body, _) = fetch(&s.server, &s.bob, &root, "nothing.md").await;
+    assert_eq!(missing_status, StatusCode::NOT_FOUND);
+    for hidden in [
+        "work/hr/salary.md",
+        "work/clients/acme.md",
+        "acme2.md",
+        ".attachments/secret.pdf",
+        ".attachments/none.pdf",
+    ] {
+        let (status, body, _) = fetch(&s.server, &s.bob, &root, hidden).await;
+        assert_eq!((status, &body), (missing_status, &missing_body), "{hidden}");
+    }
+    let history = format!("{VAULTS}/{root}/history?path=work/hr/salary.md");
+    let (status, _) = call(&s.server, Method::GET, &history, &s.bob, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A stranger, and the bare page id as a vault, get nothing.
+    let carol = s.server.paired_token(ADMIN, "Other").await;
+    let (status, _) = call(
+        &s.server,
+        Method::GET,
+        &format!("{VAULTS}/p-nothing/sync/manifest?since=0"),
+        &carol,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn levels_gate_edits_and_comments() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    let edited = format!("{text}More.\n");
+    let (status, body) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(
+        (status, body["message"].as_str()),
+        (StatusCode::FORBIDDEN, Some("You can only view this page."))
+    );
+    let comments = format!("{VAULTS}/{root}/comments?path=acme.md");
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?" });
+    let (status, _) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(start.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    share(&s, ACME, json!({ "user": "bob", "level": "comment" })).await;
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(
+        thread["comments"],
+        json!([{ "writer": "bob", "text": "Which plan?" }])
+    );
+    let id = thread["id"].as_str().unwrap();
+    let resolve = json!({ "op": "resolve", "thread": id });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.bob, Some(resolve)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // The owner replies on their own vault; bob can't delete that reply.
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let reply = json!({ "op": "reply", "thread": id, "text": "Q3." });
+    let (status, thread) = call(&s.server, Method::POST, &owners, &s.alice, Some(reply)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(thread["comments"][1]["writer"], ADMIN);
+    let delete = |index: usize| json!({ "op": "delete", "thread": id, "comment": index });
+    let (status, body) = call(&s.server, Method::POST, &comments, &s.bob, Some(delete(1))).await;
+    assert_eq!(
+        (status, body["message"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("You can only delete your own comments.")
+        )
+    );
+    let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(delete(0))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        thread["comments"],
+        json!([{ "writer": ADMIN, "text": "Q3." }])
+    );
+    // A quote can't find text only a hidden link holds, and errors name guest paths.
+    let probe = json!({ "op": "start", "anchor": "salary", "text": "?" });
+    let (status, body) = call(&s.server, Method::POST, &comments, &s.bob, Some(probe)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let message = body["message"].as_str().unwrap();
+    assert!(!message.contains("work/"), "{message}");
+
+    share(&s, ACME, json!({ "user": "bob", "level": "edit" })).await;
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    let edited = format!("{text}More.\n");
+    let (status, body) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["merged"], false);
+    assert!(owner_text(&s.server, ACME).contains("[[work/hr/salary|see pay]]"));
+}
+
+#[tokio::test]
+async fn a_push_maps_links_back_and_typed_links_stay_projected() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    let edited = format!("{text}New [[acme/new|sub]], [[work/hr/salary]] and [[no such page]].\n");
+    let (status, body) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The typed links come back as tokens, so the guest is told to fetch the merge.
+    assert_eq!(body["merged"], true);
+    let stored = owner_text(&s.server, ACME);
+    assert!(stored.contains("Pay: [[work/hr/salary|see pay]]"));
+    assert!(
+        stored.contains(
+            "New [[work/clients/acme/new|sub]], [[work/hr/salary]] and [[no such page]]."
+        )
+    );
+    let (seen, seen_hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    assert_eq!(body["hash"], seen_hash.as_str());
+    let line = seen.lines().last().unwrap();
+    assert!(line.starts_with("New [[acme/new|sub]], [[?"), "{line}");
+    // A typed hidden page and a missing one look the same: same shape, nothing named.
+    let tokens: Vec<&str> = line
+        .split("[[?")
+        .skip(1)
+        .map(|rest| &rest[..rest.find("]]").unwrap()])
+        .collect();
+    assert_eq!(tokens.len(), 2);
+    assert!(tokens.iter().all(|token| token.len() == TOKEN_LEN));
+
+    // An edit on an older base merges in projected text.
+    let older = format!("{text}Appended by bob.\n");
+    let (status, body) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme.md",
+        older.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = owner_text(&s.server, ACME);
+    assert!(
+        stored.contains("Appended by bob.") && stored.contains("[[work/clients/acme/new|sub]]"),
+        "{stored}"
+    );
+}
+
+#[tokio::test]
+async fn embeds_and_uploads_never_reveal_hidden_files() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    let edited = format!("{text}\n![[secret.pdf]]\n");
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = owner_text(&s.server, ACME);
+    assert!(
+        stored.contains("![[?") && !stored.ends_with("![[secret.pdf]]\n"),
+        "{stored}"
+    );
+    assert!(
+        !manifest_paths(&s.server, &s.bob, &root)
+            .await
+            .contains(&".attachments/secret.pdf".to_owned())
+    );
+
+    // Uploading the secret's bytes under its name stores a fresh file, answering as any new one.
+    let (status, reply) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        ".attachments/secret.pdf",
+        SECRET,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, other) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        ".attachments/fresh.pdf",
+        b"new bytes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["merged"], other["merged"]);
+    assert_eq!(
+        std::fs::read(
+            s.server
+                .data
+                .vault_root(&s.vault)
+                .join(".attachments/secret.pdf")
+        )
+        .unwrap(),
+        SECRET
+    );
+    let attachments: Vec<String> =
+        std::fs::read_dir(s.server.data.vault_root(&s.vault).join(".attachments"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+    assert_eq!(attachments.len(), 4, "{attachments:?}");
+    // The uploader sees their file under the name they gave.
+    let (status, body, _) = fetch(&s.server, &s.bob, &root, ".attachments/secret.pdf").await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, SECRET));
+}
+
+#[tokio::test]
+async fn covers_follow_visible_attachments() {
+    let s = setup().await;
+    let (status, _) = push(
+        &s.server,
+        &s.alice,
+        &s.vault,
+        ".attachments/cover.png",
+        b"cover bytes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    s.server
+        .write(
+            "work/clients/acme/deep.md",
+            b"---\ncover: cover.png\n---\n# Deep\n",
+            ActorKind::Human,
+        )
+        .await;
+    let root = share_acme(&s, "edit").await;
+    let paths = manifest_paths(&s.server, &s.bob, &root).await;
+    assert!(
+        paths.contains(&".attachments/cover.png".to_owned()),
+        "{paths:?}"
+    );
+    assert!(!paths.contains(&".attachments/secret.pdf".to_owned()));
+    let (deep, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    assert!(deep.starts_with("---\ncover: cover.png\n"), "{deep}");
+    // A cover the guest types for a hidden id is stored as a token and shows nothing.
+    let typed = deep.replace("cover: cover.png", "cover: secret.pdf");
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme/deep.md",
+        typed.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = owner_text(&s.server, "work/clients/acme/deep.md");
+    assert!(stored.starts_with("---\ncover: ?"), "{stored}");
+    let (status, _, _) = fetch(&s.server, &s.bob, &root, ".attachments/secret.pdf").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The same typed for a missing id reads the same, a token of one length.
+    let (shown, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    let cover_line = |text: &str| text.lines().nth(1).unwrap().to_owned();
+    let missing = shown.replacen(&cover_line(&shown), "cover: nothing.pdf", 1);
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme/deep.md",
+        missing.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (again, _) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    assert_eq!(cover_line(&again).len(), cover_line(&shown).len());
+    assert!(
+        !again.contains("nothing") && !again.contains("secret"),
+        "{again}"
+    );
+}
+
+#[tokio::test]
+async fn an_upload_is_seen_only_through_the_root_it_came_through() {
+    let s = setup().await;
+    let first = share_acme(&s, "edit").await;
+    share(
+        &s,
+        "work/clients/acme2.md",
+        json!({ "user": "bob", "level": "edit" }),
+    )
+    .await;
+    let second = format!("p-{}", page_id(&s, "work/clients/acme2.md").await);
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &first,
+        ".attachments/mine.png",
+        b"guest bytes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upload = ".attachments/mine.png".to_owned();
+    assert!(
+        manifest_paths(&s.server, &s.bob, &first)
+            .await
+            .contains(&upload)
+    );
+    assert!(
+        !manifest_paths(&s.server, &s.bob, &second)
+            .await
+            .contains(&upload)
+    );
+    let (status, _, _) = fetch(&s.server, &s.bob, &second, ".attachments/mine.png").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Embedding it in the other root makes no embed of it there.
+    let (text, hash) = fetch_text(&s.server, &s.bob, &second, "acme2.md").await;
+    let edited = format!("{text}![[mine.png]]\n");
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &second,
+        "acme2.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = owner_text(&s.server, "work/clients/acme2.md");
+    assert!(
+        stored.contains("![[?") && !stored.contains("mine.png"),
+        "{stored}"
+    );
+}
+
+#[tokio::test]
+async fn nested_shares_raise_the_level_below_them() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    share(
+        &s,
+        "work/clients/acme/deep.md",
+        json!({ "user": "bob", "level": "edit" }),
+    )
+    .await;
+    let vaults = json(s.server.get(VAULTS, Some(&s.bob)).await).await;
+    let shared: Vec<&Value> = vaults["vaults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|vault| vault["kind"] == "shared")
+        .collect();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(
+        shared[0],
+        &json!({
+            "vault_id": root, "kind": "shared", "name": "Acme", "slug": "acme", "role": "edit",
+            "agent_access": "read_write", "archived": false, "sharer": ADMIN,
+        }),
+    );
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme/deep.md",
+        format!("{text}x\n").as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme/notes.md").await;
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme/notes.md",
+        format!("{text}x\n").as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // The nested page's own id is no root of its own.
+    let nested = format!("p-{}", page_id(&s, "work/clients/acme/deep.md").await);
+    assert_eq!(
+        manifest_status(&s, &s.bob, &nested).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn moves_in_and_out_change_what_is_seen() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let actor = Actor::new(ADMIN, ActorKind::Human);
+    let moved = actor.clone();
+    on_alice(&s.server, move |vault| {
+        let from = path("work/clients/acme/notes.md");
+        let rev = vault.read(&from).unwrap().1;
+        vault
+            .move_note(&from, &path("work/notes.md"), &rev, &moved)
+            .unwrap();
+        let salary = path("work/hr/salary.md");
+        let rev = vault.read(&salary).unwrap().1;
+        vault
+            .move_note(&salary, &path("work/clients/acme/salary.md"), &rev, &moved)
+            .unwrap();
+    })
+    .await;
+    let paths = manifest_paths(&s.server, &s.bob, &root).await;
+    assert!(!paths.contains(&"acme/notes.md".to_owned()));
+    assert!(paths.contains(&"acme/salary.md".to_owned()));
+    // The guest can't move the root, delete it, or move a page out of it.
+    let move_uri = format!("{VAULTS}/{root}/sync/move");
+    for (from, to) in [("acme.md", "acme-x.md"), ("acme/deep.md", "outside.md")] {
+        let (status, _) = call(
+            &s.server,
+            Method::POST,
+            &move_uri,
+            &s.bob,
+            Some(json!({ "from": from, "to": to })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{from} to {to}");
+    }
+    let (_, _, hash) = fetch(&s.server, &s.bob, &root, "acme.md").await;
+    let request = Request::delete(format!("{VAULTS}/{root}/sync/file?path=acme.md"))
+        .header(header::AUTHORIZATION, format!("Bearer {}", s.bob))
+        .header("x-base-hash", hash.unwrap())
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(s.server.send(request).await.status(), StatusCode::NOT_FOUND);
+    let (status, body) = call(
+        &s.server,
+        Method::POST,
+        &move_uri,
+        &s.bob,
+        Some(json!({ "from": "acme/deep.md", "to": "acme/deeper.md" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        s.server
+            .data
+            .vault_root(&s.vault)
+            .join("work/clients/acme/deeper.md")
+            .is_file()
+    );
+    // The owner renaming the root keeps the share; its paths follow the new name.
+    on_alice(&s.server, move |vault| {
+        let from = path(ACME);
+        let rev = vault.read(&from).unwrap().1;
+        vault
+            .move_note(&from, &path("work/clients/acme-co.md"), &rev, &actor)
+            .unwrap();
+    })
+    .await;
+    assert!(
+        manifest_paths(&s.server, &s.bob, &root)
+            .await
+            .contains(&"acme-co.md".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_guest_move_mends_links_in_pages_the_guest_cannot_see() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let hidden = "work/index.md";
+    let visible = "work/clients/acme/notes.md";
+    let visible_text = "# Notes\n\nSee [[work/clients/acme/deep]].\n";
+    s.server
+        .write(
+            hidden,
+            b"# Index\n\n[[work/clients/acme/deep|Deep]] and [[Work/Clients/Acme/Deep#Plan]]\n",
+            ActorKind::Human,
+        )
+        .await;
+    s.server
+        .write(visible, visible_text.as_bytes(), ActorKind::Human)
+        .await;
+    let (status, body) = call(
+        &s.server,
+        Method::POST,
+        &format!("{VAULTS}/{root}/sync/move"),
+        &s.bob,
+        Some(json!({ "from": "acme/deep.md", "to": "acme/deeper.md" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        owner_text(&s.server, hidden),
+        "# Index\n\n[[work/clients/acme/deeper|Deep]] and [[work/clients/acme/deeper#Plan]]\n",
+    );
+    // A page the guest sees is mended by the guest's own client, as for any sync move.
+    assert_eq!(owner_text(&s.server, visible), visible_text);
+}
+
+// The next SSE event's data, waiting at most a few seconds.
+async fn next_event(body: &mut Body) -> Value {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("an event in time")
+            .unwrap()
+            .unwrap();
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        let text = String::from_utf8(data.to_vec()).unwrap();
+        if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) {
+            return serde_json::from_str(data).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_open_event_stream_follows_shares_added_and_ended() {
+    let s = setup().await;
+    let mut body = s
+        .server
+        .get("/api/v1/events", Some(&s.bob))
+        .await
+        .into_body();
+    let root = share_acme(&s, "view").await;
+    s.server
+        .write(
+            "work/hr/salary.md",
+            b"# Salary\n\nMore.\n",
+            ActorKind::Human,
+        )
+        .await;
+    s.server
+        .write(
+            "work/clients/acme/notes.md",
+            b"# Notes\n\nNew.\n",
+            ActorKind::Human,
+        )
+        .await;
+    // Only the root's visible, root-relative paths come, never the owner's vault or paths.
+    loop {
+        let event = next_event(&mut body).await;
+        assert_eq!(event["type"], "change", "{event}");
+        assert_eq!(event["vault_id"], root.as_str(), "{event}");
+        let paths: Vec<&str> = event["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().unwrap())
+            .collect();
+        assert!(
+            paths
+                .iter()
+                .all(|path| *path == "acme.md" || path.starts_with("acme/")),
+            "{event}"
+        );
+        if paths == ["acme/notes.md"] {
+            break;
+        }
+    }
+    // Once the share ends, the owner's changes no longer reach the stream.
+    let uri = format!("{VAULTS}/{}/shares?path={ACME}&user=bob", s.vault);
+    let (status, _) = call(&s.server, Method::DELETE, &uri, &s.alice, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    s.server
+        .write(
+            "work/clients/acme/notes.md",
+            b"# Notes\n\nNewer.\n",
+            ActorKind::Human,
+        )
+        .await;
+    let bob = s.server.directory.user("bob").unwrap();
+    let bobs = s.server.vaults.get(bob.vault().unwrap()).unwrap();
+    bobs.service
+        .run(|vault| {
+            let actor = Actor::new("bob", ActorKind::Human);
+            vault.save(&path("mine.md"), b"Mine\n", None, &actor)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let event = next_event(&mut body).await;
+    assert_eq!(event["vault_id"], bob.vault().unwrap(), "{event}");
+}
+
+#[tokio::test]
+async fn bin_suspends_a_share_and_restore_resumes_it() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    let actor = Actor::new(ADMIN, ActorKind::Human);
+    let binning = actor.clone();
+    on_alice(&s.server, move |vault| {
+        let page = path(ACME);
+        let rev = vault.read(&page).unwrap().1;
+        vault.bin_page(&page, &rev, &binning).unwrap();
+    })
+    .await;
+    assert_eq!(
+        manifest_status(&s, &s.bob, &root).await,
+        StatusCode::NOT_FOUND
+    );
+    let vaults = json(s.server.get(VAULTS, Some(&s.bob)).await).await;
+    assert!(
+        !vaults["vaults"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|vault| vault["vault_id"] == root)
+    );
+    let shares = s.server.directory.vault_shares(&s.vault).unwrap();
+    assert!(!shares[0].active);
+    on_alice(&s.server, move |vault| {
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        vault.restore_binned(batch, &actor).unwrap();
+    })
+    .await;
+    assert_eq!(manifest_status(&s, &s.bob, &root).await, StatusCode::OK);
+    assert!(s.server.directory.vault_shares(&s.vault).unwrap()[0].active);
+}
+
+#[tokio::test]
+async fn deleting_forever_ends_a_binned_page_shares_at_once() {
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let acme = page_id(&s, ACME).await;
+    share(
+        &s,
+        "work/clients/acme2.md",
+        json!({ "user": "bob", "level": "view" }),
+    )
+    .await;
+    let live = page_id(&s, "work/clients/acme2.md").await;
+    let binning = Actor::new(ADMIN, ActorKind::Human);
+    on_alice(&s.server, move |vault| {
+        let page = path(ACME);
+        let rev = vault.read(&page).unwrap().1;
+        vault.bin_page(&page, &rev, &binning).unwrap();
+    })
+    .await;
+    let uri = format!("{VAULTS}/{}/shares/forget", s.vault);
+    let body = json!({ "pageIds": [acme, live] });
+    // Only the owner may; anyone else is told the vault doesn't exist.
+    let (status, _) = call(&s.server, Method::POST, &uri, &s.bob, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&s.server, Method::POST, &uri, &s.alice, Some(body)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // The binned page's share is gone at once; a page still in the vault keeps its own.
+    let left: Vec<String> = s
+        .server
+        .directory
+        .vault_shares(&s.vault)
+        .unwrap()
+        .into_iter()
+        .map(|share| share.page_id)
+        .collect();
+    assert_eq!(left, [live]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitees_agent_sees_the_shared_page_as_they_do() {
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let plan = "---\nwrite_policy: hybrid\n---\n# Plan\n\nAsk [[work/hr/salary|pay]].\n\n## Steps\n\nOne.\n";
+    s.server
+        .write(
+            "work/clients/acme/plan.md",
+            plan.as_bytes(),
+            ActorKind::Human,
+        )
+        .await;
+    let token = s
+        .server
+        .directory
+        .create_agent_token("bob", "claude")
+        .unwrap();
+    let mut agent = McpClient::connect(&s.server, token.token).await;
+
+    // Reads come projected, at `@shared/<slug>/` paths.
+    let (failed, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme" }))
+        .await;
+    assert!(!failed, "{read}");
+    assert_eq!(read["path"], "@shared/acme/acme.md");
+    let text = read["text"].as_str().unwrap();
+    assert!(
+        text.contains("Pay: [[?") && !text.contains("salary"),
+        "{text}"
+    );
+    assert!(text.contains("[[acme/notes]]"), "{text}");
+    let (_, outline) = agent
+        .call("kb_outline", json!({ "path": "@shared/acme/acme" }))
+        .await;
+    assert_eq!(outline["rev_hash"], read["rev_hash"]);
+    let referrers: Vec<&str> = outline["backlinks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| link["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(referrers, ["@shared/acme/acme/notes.md"]);
+
+    // Search matches only the projected text: a hidden link target or alias is no hit.
+    let search = |query: &str| json!({ "query": query, "limit": 20 });
+    let (_, hits) = agent.call("kb_search", search("salary")).await;
+    assert_eq!(hits, json!([]));
+    let (_, hits) = agent.call("kb_search", search("plan is ready")).await;
+    assert_eq!(hits[0]["path"], "@shared/acme/acme.md");
+    assert!(!hits.to_string().contains("salary"), "{hits}");
+
+    // A hidden page answers as a missing one does.
+    for (asked, named) in [
+        ("@shared/acme/hr/salary", "hr/salary.md"),
+        ("@shared/acme/acme/nope", "acme/nope.md"),
+    ] {
+        let (failed, body) = agent.call("kb_read", json!({ "path": asked })).await;
+        assert!(failed);
+        assert_eq!(body["code"], "NOT_FOUND");
+        assert_eq!(body["message"], format!("{named} does not exist"));
+    }
+
+    // View and Comment are read-only to agents.
+    let patch = |rev: &Value| {
+        json!({
+            "path": "@shared/acme/acme/plan",
+            "heading": "Steps",
+            "content": "Two, see [[acme/notes]].",
+            "mode": "replace",
+            "rev_hash": rev,
+        })
+    };
+    let (_, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme/plan" }))
+        .await;
+    for level in ["view", "comment"] {
+        share(&s, ACME, json!({ "user": "bob", "level": level })).await;
+        let (failed, body) = agent
+            .call("kb_patch_section", patch(&read["rev_hash"]))
+            .await;
+        assert!(failed && body["code"] == "POLICY_DENIED", "{level}: {body}");
+    }
+
+    // At Can comment an agent may add review comments, never edits; at View not even those.
+    let review = |rev: &Value| {
+        json!({
+            "path": "@shared/acme/acme/plan",
+            "rev_hash": rev,
+            "mode": "comment_only",
+            "annotations": [{ "quote": "One.", "comment": "Only one?" }],
+        })
+    };
+    share(&s, ACME, json!({ "user": "bob", "level": "view" })).await;
+    let (failed, body) = agent
+        .call("kb_review_note", review(&read["rev_hash"]))
+        .await;
+    assert!(failed && body["code"] == "POLICY_DENIED", "{body}");
+    share(&s, ACME, json!({ "user": "bob", "level": "comment" })).await;
+    let (failed, body) = agent
+        .call("kb_review_note", review(&read["rev_hash"]))
+        .await;
+    assert!(!failed, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/plan.md");
+    assert!(stored.contains("Only one?"), "{stored}");
+    assert!(stored.contains("[[work/hr/salary|pay]]"), "{stored}");
+    let (_, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme/plan" }))
+        .await;
+    assert!(read.get("external").is_none(), "{read}");
+
+    // At Can edit, edits are made on the projected text and keep the owner's hidden links.
+    share(&s, ACME, json!({ "user": "bob", "level": "edit" })).await;
+    let (failed, body) = agent
+        .call("kb_patch_section", patch(&read["rev_hash"]))
+        .await;
+    assert!(!failed, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/plan.md");
+    assert!(stored.contains("[[work/hr/salary|pay]]"), "{stored}");
+    assert!(
+        stored.contains("see [[work/clients/acme/notes]]."),
+        "{stored}"
+    );
+    let note =
+        json!({ "path": "@shared/acme/acme/fresh", "title": "Fresh", "body": "Up: [[acme]]" });
+    let (failed, body) = agent.call("kb_create_note", note).await;
+    assert!(!failed, "{body}");
+    assert_eq!(body["path"], "@shared/acme/acme/fresh.md");
+    let fresh = owner_text(&s.server, "work/clients/acme/fresh.md");
+    assert!(fresh.contains("Up: [[work/clients/acme]]"), "{fresh}");
+    let outside = json!({ "path": "@shared/acme/elsewhere", "title": "No", "body": "" });
+    let (failed, body) = agent.call("kb_create_note", outside).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+}
+
+#[tokio::test]
+async fn removing_a_person_ends_their_shares() {
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let response = s
+        .server
+        .call(
+            Method::DELETE,
+            "/api/v1/admin/people/bob",
+            Some(&s.alice),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        s.server
+            .directory
+            .vault_shares(&s.vault)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_comment_operation_sent_again_is_applied_once() {
+    let s = setup().await;
+    let root = share_acme(&s, "comment").await;
+    let comments = format!("{VAULTS}/{root}/comments?path=acme.md");
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "opId": "op-1" });
+    let (status, first) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(start.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, again) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, first);
+    assert_eq!(
+        owner_text(&s.server, ACME).matches("Which plan?").count(),
+        1
+    );
+    // Another id is another operation, and the same id from someone else is theirs.
+    let other = json!({ "op": "reply", "thread": first["id"], "text": "Q3.", "opId": "op-1" });
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let (status, thread) = call(&s.server, Method::POST, &owners, &s.alice, Some(other)).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(thread["comments"][1]["text"], "Q3.");
+    let long = json!({ "op": "reply", "thread": first["id"], "text": "x", "opId": "x".repeat(65) });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.bob, Some(long)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

@@ -203,6 +203,102 @@ fn an_edit_and_a_rename_made_elsewhere_meet_in_one_note() {
     assert_eq!(server["final.md"], b"# Draft\nline\nedited\n");
 }
 
+// Moves `from` to `to` on device `n` as the user would.
+fn rename(cluster: &mut Cluster, n: usize, from: &str, to: &str) {
+    let device = cluster.device(n);
+    let current = rev(device, from);
+    device
+        .move_note(&path(from), &path(to), &current, &human())
+        .unwrap();
+}
+
+#[test]
+fn two_renames_of_one_note_keep_the_first_and_the_losers_edits() {
+    // Each device renames x.md and the loser appends; whichever syncs first wins.
+    for (first, second, kept) in [(0, 1, "a.md"), (1, 0, "b.md")] {
+        let mut cluster = Cluster::new(2);
+        put(cluster.device(0), "x.md", "# X\nline\n");
+        cluster.settle();
+        rename(&mut cluster, 0, "x.md", "a.md");
+        rename(&mut cluster, 1, "x.md", "b.md");
+        let lost = ["a.md", "b.md"][second];
+        put(cluster.device(second), lost, "# X\nline\nmine\n");
+        cluster.sync(first);
+        let report = cluster.sync(second);
+        assert!(report.moves_sent.is_empty());
+        assert_eq!(report.moved_here, [(lost.to_owned(), kept.to_owned())]);
+        assert_eq!(report.pushed, [kept]);
+        cluster.settle();
+        cluster.assert_converged();
+        let server = cluster.server_files();
+        assert_eq!(server.keys().collect::<Vec<_>>(), [kept]);
+        assert_eq!(server[kept], b"# X\nline\nmine\n");
+    }
+}
+
+#[test]
+fn two_renames_with_edits_on_both_sides_merge_in_the_winner() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "x.md", "# X\na\nb\nc\n");
+    cluster.settle();
+    rename(&mut cluster, 0, "x.md", "a.md");
+    put(cluster.device(0), "a.md", "# X\nA\nb\nc\n");
+    rename(&mut cluster, 1, "x.md", "b.md");
+    put(cluster.device(1), "b.md", "# X\na\nb\nC\n");
+    cluster.sync(1);
+    let report = cluster.sync(0);
+    assert_eq!(report.moved_here, [("a.md".to_owned(), "b.md".to_owned())]);
+    assert_eq!(report.merged, ["b.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server.keys().collect::<Vec<_>>(), ["b.md"]);
+    assert_eq!(server["b.md"], b"# X\nA\nb\nC\n");
+}
+
+#[test]
+fn two_renames_with_overlapping_edits_keep_a_conflict_copy_at_the_winner() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "x.md", "# X\nship friday\n");
+    cluster.settle();
+    rename(&mut cluster, 0, "x.md", "a.md");
+    put(cluster.device(0), "a.md", "# X\nship monday\n");
+    rename(&mut cluster, 1, "x.md", "b.md");
+    put(cluster.device(1), "b.md", "# X\nship tuesday\n");
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert_eq!(report.conflict_copies, ["a.conflict-alice-d1.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(
+        server.keys().collect::<Vec<_>>(),
+        ["a.conflict-alice-d1.md", "a.md"]
+    );
+    assert_eq!(server["a.md"], b"# X\nship monday\n");
+    assert_eq!(server["a.conflict-alice-d1.md"], b"# X\nship tuesday\n");
+}
+
+#[test]
+fn two_renames_to_the_same_path_merge_as_one_note() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "x.md", "# X\na\nb\nc\n");
+    cluster.settle();
+    rename(&mut cluster, 0, "x.md", "a.md");
+    put(cluster.device(0), "a.md", "# X\nA\nb\nc\n");
+    rename(&mut cluster, 1, "x.md", "a.md");
+    put(cluster.device(1), "a.md", "# X\na\nb\nC\n");
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert_eq!(report.merged, ["a.md"]);
+    assert!(report.conflict_copies.is_empty());
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server.keys().collect::<Vec<_>>(), ["a.md"]);
+    assert_eq!(server["a.md"], b"# X\nA\nb\nC\n");
+}
+
 #[test]
 fn a_move_with_sub_pages_and_links_syncs_as_moves_and_edits() {
     let mut cluster = Cluster::new(2);

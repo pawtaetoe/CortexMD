@@ -20,6 +20,15 @@ pub enum VaultError {
     PolicyDenied { path: String, policy: WritePolicy },
     #[error("{path} changed since it was read; re-read it and retry")]
     StaleRev { path: String, current: RevHash },
+    // A review quote that matched no passage, or more than one (docs/02 §3, kb_review_note).
+    #[error(
+        "the quote “{quote}” matched {matches} places in {path} outside existing review marks and code; quote one passage on one line exactly, with 3–5 words of context if it repeats"
+    )]
+    AmbiguousQuote {
+        path: String,
+        quote: String,
+        matches: usize,
+    },
     // A sync push that could not merge; the server keeps `current` (docs/02 §4).
     #[error("{path} changed on the server in a way that doesn't merge with this version")]
     Conflict { path: String, current: RevHash },
@@ -58,6 +67,9 @@ pub enum VaultError {
     // A Windows read-only file, which no retry can replace or delete.
     #[error("“{0}” is read-only. Turn off Read-only in its Properties, then try again.")]
     ReadOnlyFile(String),
+    // A Notion export that can't be imported, worded for the user (docs/03 §6).
+    #[error("{0}")]
+    ImportRefused(String),
     #[error("storage error: {0}")]
     Io(io::Error),
     #[error("state database error: {0}")]
@@ -92,6 +104,7 @@ error_codes! {
     AlreadyExists => "ALREADY_EXISTS",
     PolicyDenied => "POLICY_DENIED",
     StaleRev => "STALE_REV",
+    AmbiguousQuote => "AMBIGUOUS_QUOTE",
     Conflict => "CONFLICT",
     ResyncRequired => "RESYNC_REQUIRED",
     TooLarge => "TOO_LARGE",
@@ -104,6 +117,8 @@ error_codes! {
     FormatUnreadable => "FORMAT_UNREADABLE",
     FileInUse => "FILE_IN_USE",
     NotWritable => "NOT_WRITABLE",
+    // An agent's GitHub write outside the endpoint's allowlist (docs/04 §4); no `VaultError`.
+    RepoNotAllowed => "REPO_NOT_ALLOWED",
     Internal => "INTERNAL",
     NoVault => "NO_VAULT",
     NotText => "NOT_TEXT",
@@ -137,13 +152,43 @@ impl<'de> serde::Deserialize<'de> for ErrorCode {
 }
 
 impl VaultError {
+    // The error naming `path` wherever it names a file, so a guest never reads the owner's
+    // paths (docs/06 §10). Errors naming no file stay as they are.
+    pub fn naming(self, path: &str) -> Self {
+        let path = path.to_owned();
+        match self {
+            Self::NotFound(_) => Self::NotFound(path),
+            Self::PathInvalid { reason, .. } => Self::PathInvalid { path, reason },
+            Self::AlreadyExists(_) => Self::AlreadyExists(path),
+            Self::PolicyDenied { policy, .. } => Self::PolicyDenied { path, policy },
+            Self::StaleRev { current, .. } => Self::StaleRev { path, current },
+            Self::AmbiguousQuote { quote, matches, .. } => Self::AmbiguousQuote {
+                path,
+                quote,
+                matches,
+            },
+            Self::Conflict { current, .. } => Self::Conflict { path, current },
+            Self::NotAnImage(_) => Self::NotAnImage(path),
+            Self::FrontmatterRejected { problem, .. } => {
+                Self::FrontmatterRejected { path, problem }
+            }
+            Self::FileInUse(_) => Self::FileInUse(path),
+            Self::ReadOnlyFile(_) => Self::ReadOnlyFile(path),
+            Self::InsideVault(_) | Self::HoldsVault(_) | Self::ImportRefused(_) => {
+                Self::NotFound(path)
+            }
+            error => error,
+        }
+    }
+
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::NotFound(_) => ErrorCode::NotFound,
-            Self::PathInvalid { .. } => ErrorCode::PathInvalid,
+            Self::PathInvalid { .. } | Self::ImportRefused(_) => ErrorCode::PathInvalid,
             Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
             Self::PolicyDenied { .. } => ErrorCode::PolicyDenied,
             Self::StaleRev { .. } => ErrorCode::StaleRev,
+            Self::AmbiguousQuote { .. } => ErrorCode::AmbiguousQuote,
             Self::Conflict { .. } => ErrorCode::Conflict,
             Self::ResyncRequired => ErrorCode::ResyncRequired,
             Self::TooLarge { .. } => ErrorCode::TooLarge,

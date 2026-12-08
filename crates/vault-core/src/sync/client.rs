@@ -171,6 +171,8 @@ pub fn sync_once(
         actor: Actor::new(device.user, ActorKind::Sync),
         report: SyncReport::default(),
         recheck: BTreeSet::new(),
+        to_rebase: Vec::new(),
+        held: BTreeSet::new(),
     };
     round.send_moves()?;
     let cursor =
@@ -184,6 +186,9 @@ pub fn sync_once(
     }
     for moved in &manifest.moves {
         round.apply_move(moved)?;
+    }
+    for moved in std::mem::take(&mut round.to_rebase) {
+        round.settle_move(moved, MoveOutcome::FromGone)?;
     }
     round.reconcile_all(&manifest)?;
     let clean = round.report.skipped.is_empty() && round.report.failed.is_empty();
@@ -231,6 +236,11 @@ struct Round<'a> {
     report: SyncReport,
     // Both ends of moves the server refused: compared with the server directly this round.
     recheck: BTreeSet<String>,
+    // Queued moves refused as `from` gone, still queued: rebased onto a server move of
+    // `from` in this manifest, else settled as creates (docs/02 §4, Rename vs. Rename).
+    to_rebase: Vec<PendingMove>,
+    // Paths whose rebase was skipped: left alone this round, their moves still queued.
+    held: BTreeSet<String>,
 }
 
 impl Round<'_> {
@@ -286,6 +296,11 @@ impl Round<'_> {
                 self.recheck.insert(moved.from.clone());
                 self.recheck.insert(moved.to.clone());
             }
+            // Another device may have moved `from` first: settled once the manifest says.
+            if matches!(outcome, MoveOutcome::FromGone) {
+                self.to_rebase.push(moved);
+                continue;
+            }
             self.settle_move(moved, outcome)?;
         }
         Ok(())
@@ -322,10 +337,17 @@ impl Round<'_> {
 
     // A server move made here, keeping the base, so an edit here merges at the new path
     // (docs/02 §4, Applying a Remote Move). Only for a note whose base predates the move,
-    // with nothing at the new path here.
+    // with nothing at the new path here. A note this device moved from the same `from`
+    // follows the server's move instead of its own.
     fn apply_move(&mut self, moved: &ManifestMove) -> Result<(), SyncError> {
-        let (Ok(from), Ok(to)) = (VaultPath::parse(&moved.from), VaultPath::parse(&moved.to))
-        else {
+        let chain = self.take_rebase_chain(&moved.from);
+        let here = chain.last().map_or(&moved.from, |mine| &mine.to).clone();
+        if !chain.is_empty() && here == moved.to {
+            // Both moved it to the same place: nothing to do but drop the queued moves.
+            return self.settle_rebased(chain);
+        }
+        let (Ok(from), Ok(to)) = (VaultPath::parse(&here), VaultPath::parse(&moved.to)) else {
+            self.to_rebase.extend(chain);
             return Ok(());
         };
         let (seq, actor) = (moved.seq, self.actor.clone());
@@ -361,12 +383,35 @@ impl Round<'_> {
             Ok(commit(vault, changes, bases, &actor)?.then_some(true))
         })?;
         match applied {
-            Some(true) => self
-                .report
-                .moved_here
-                .push((moved.from.clone(), moved.to.clone())),
-            Some(false) => {}
-            None => self.report.skipped.push(to_report.as_str().to_owned()),
+            Some(true) => {
+                self.report.moved_here.push((here, moved.to.clone()));
+                self.settle_rebased(chain)?;
+            }
+            Some(false) => self.to_rebase.extend(chain),
+            None => {
+                self.report.skipped.push(to_report.as_str().to_owned());
+                self.held.extend(chain.into_iter().map(|mine| mine.to));
+            }
+        }
+        Ok(())
+    }
+
+    // The queued moves refused as gone that carried `from` here, in order: `from` → b → c.
+    fn take_rebase_chain(&mut self, from: &str) -> Vec<PendingMove> {
+        let mut chain = Vec::new();
+        let mut at = from.to_owned();
+        while let Some(index) = self.to_rebase.iter().position(|mine| mine.from == at) {
+            let mine = self.to_rebase.remove(index);
+            at = mine.to.clone();
+            chain.push(mine);
+        }
+        chain
+    }
+
+    // Drops queued moves now following the server's; the base already went with the note.
+    fn settle_rebased(&mut self, chain: Vec<PendingMove>) -> Result<(), SyncError> {
+        for mine in chain {
+            self.settle_move(mine, MoveOutcome::Taken)?;
         }
         Ok(())
     }
@@ -397,6 +442,9 @@ impl Round<'_> {
             let Ok(parsed) = VaultPath::parse(&path) else {
                 continue;
             };
+            if self.held.contains(&path) {
+                continue;
+            }
             let side = match remote.remove(&path) {
                 Some(side) => side,
                 None if manifest.full => Remote::Gone { seq: 0 },

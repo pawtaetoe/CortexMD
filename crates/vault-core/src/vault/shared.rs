@@ -1,0 +1,436 @@
+// What page shares need of the owner's vault (docs/06 §10): page ids, a share root's files
+// and attachments, and comment threads, seen through a guest's projection when given.
+use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::{Moved, Vault, rewrite_body, slug_of};
+use crate::error::{Result, VaultError};
+use crate::notes::actor::Actor;
+use crate::notes::envelope::{page_id, with_page_id};
+use crate::notes::path::{VaultPath, fold};
+use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
+use crate::notes::review::{self, Thread};
+use crate::store::hash::RevHash;
+use crate::store::writer::Change;
+use crate::sync::protocol::Pushed;
+
+// Hex digits of a page id.
+const PAGE_ID_LEN: usize = 12;
+const ATTACHMENTS_DIR: &str = ".attachments/";
+
+// A note of a share root: its path as the guest sees it and in the owner's vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedFile {
+    pub guest: String,
+    pub owner: VaultPath,
+}
+
+// A comment operation (docs/01 §4) by one writer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommentOp {
+    Start { quote: String, text: String },
+    Reply { thread: String, text: String },
+    Delete { thread: String, index: usize },
+    Resolve { thread: String },
+}
+
+// What a comment operation left: the thread (`None` once it is gone), or a refusal to delete
+// another writer's comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Commented {
+    Thread(Option<Thread>),
+    NotYours,
+}
+
+impl Vault {
+    // The notes holding page id `id`, by path; conflict copies never count.
+    pub fn pages_with_id(&self, id: &str) -> Result<Vec<VaultPath>> {
+        self.indexer
+            .pages_with_id(id)?
+            .iter()
+            .map(|path| VaultPath::parse(path))
+            .collect()
+    }
+
+    // The page id of note `path`, written into its frontmatter first if it has none.
+    pub fn assign_page_id(&mut self, path: &VaultPath, actor: &Actor) -> Result<String> {
+        let (text, rev) = self.read_text(path)?;
+        if let Some(id) = page_id(&text) {
+            return Ok(id);
+        }
+        let id = new_page_id(self.root().display().to_string() + path.as_str());
+        let stamped = with_page_id(&text, &id)?;
+        self.save(path, stamped.as_bytes(), Some(&rev), actor)?;
+        Ok(id)
+    }
+
+    // The page ids of the pages in Bin batch `batch`, as they were binned.
+    pub fn binned_page_ids(&self, batch: i64) -> Result<Vec<String>> {
+        let entry = self
+            .writer()?
+            .bin()?
+            .into_iter()
+            .find(|entry| entry.batch == batch)
+            .ok_or_else(|| VaultError::NotFound("that page is no longer in the Bin".to_owned()))?;
+        let mut ids = Vec::new();
+        for page in &entry.pages {
+            let bytes = self.writer()?.history_version(&page.hash)?;
+            ids.extend(page_id(&String::from_utf8_lossy(&bytes)));
+        }
+        Ok(ids)
+    }
+
+    // The notes in a share root's namespace, by path.
+    pub fn shared_notes(&self, scope: &ShareScope) -> Result<Vec<SharedFile>> {
+        let mut files = Vec::new();
+        for path in self.indexer.notes_with_prefix(&scope.owner_prefix())? {
+            if let Some(guest) = scope.to_guest(&path) {
+                files.push(SharedFile {
+                    guest,
+                    owner: VaultPath::parse(&path)?,
+                });
+            }
+        }
+        Ok(files)
+    }
+
+    // File names (`<id>.<ext>`) of the attachments the namespace's notes embed or name as
+    // their cover or icon.
+    pub fn shared_embeds(&self, scope: &ShareScope) -> Result<HashSet<String>> {
+        let mut names: HashSet<String> = self
+            .indexer
+            .embeds_with_prefix(&scope.owner_prefix())?
+            .into_iter()
+            .filter(|(note, _)| scope.to_guest(note).is_some())
+            .filter_map(|(_, file)| Some(file.strip_prefix(ATTACHMENTS_DIR)?.to_owned()))
+            .collect();
+        for file in self.shared_notes(scope)? {
+            let text = match self.read_text(&file.owner) {
+                Err(VaultError::NotFound(_)) => continue,
+                result => result?.0,
+            };
+            names.extend(
+                frontmatter_attachments(&text)
+                    .into_iter()
+                    .map(str::to_owned),
+            );
+        }
+        Ok(names)
+    }
+
+    // Applies `op` by `writer` to note `path` in one compare-and-swap write. With `view`, the
+    // operation works on the projected text, which is mapped back before it is stored, so a
+    // quote can only match what the guest sees.
+    pub fn comment(
+        &mut self,
+        path: &VaultPath,
+        op: &CommentOp,
+        writer: &str,
+        view: Option<&Projection>,
+        actor: &Actor,
+    ) -> Result<Commented> {
+        if !path.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "only notes take comments",
+            });
+        }
+        let (text, rev) = self.read_text(path)?;
+        let seen = match view {
+            Some(view) => view.project(&text),
+            None => text.clone(),
+        };
+        // Errors name the page as whoever asked sees it.
+        let shown = view.and_then(|view| view.scope.to_guest(path.as_str()));
+        let at = shown.as_deref().unwrap_or(path.as_str());
+        let (changed, id) = match op {
+            CommentOp::Start { quote, text } => {
+                review::start_thread(at, &seen, quote, writer, text)?
+            }
+            CommentOp::Reply { thread, text } => (
+                review::reply_as(at, &seen, thread, writer, text)?,
+                thread.clone(),
+            ),
+            CommentOp::Delete { thread, index } => {
+                match review::delete_comment(at, &seen, thread, *index, writer)? {
+                    Some(changed) => (changed, thread.clone()),
+                    None => return Ok(Commented::NotYours),
+                }
+            }
+            CommentOp::Resolve { thread } => {
+                (review::dismiss_comment(at, &seen, thread)?, thread.clone())
+            }
+        };
+        let stored = match view {
+            Some(view) => view.unproject(&changed, &[&text]),
+            None => changed.clone(),
+        };
+        self.save(path, stored.as_bytes(), Some(&rev), actor)?;
+        Ok(Commented::Thread(review::thread(&changed, &id)))
+    }
+
+    // Thread `id` of note `path` as whoever asked sees it (projected with `view`), if open.
+    pub fn comment_thread(
+        &self,
+        path: &VaultPath,
+        id: &str,
+        view: Option<&Projection>,
+    ) -> Result<Option<Thread>> {
+        let (text, _) = self.read_text(path)?;
+        let seen = match view {
+            Some(view) => view.project(&text),
+            None => text,
+        };
+        Ok(review::thread(&seen, id))
+    }
+
+    // Flags note `path` as written through a public link, giving it a page id first if it
+    // has none (docs/06 §10, Outside Text).
+    pub fn mark_external(&mut self, path: &VaultPath, actor: &Actor) -> Result<()> {
+        let id = self.assign_page_id(path, actor)?;
+        self.writer_mut()?.mark_external(&id)
+    }
+
+    // Whether note `path` has versions saved through a public link; never for an
+    // attachment, or in a read-only vault, which has no record of them.
+    pub fn is_external(&self, path: &VaultPath) -> Result<bool> {
+        let Ok(writer) = self.writer() else {
+            return Ok(false);
+        };
+        if !path.is_note() {
+            return Ok(false);
+        }
+        let (text, _) = self.read_text(path)?;
+        match page_id(&text) {
+            Some(id) => writer.is_external(&id),
+            None => Ok(false),
+        }
+    }
+
+    // A guest's sync move of one note that also rewrites the links to it in the referrers
+    // `hidden` picks (those the guest can't see, so can't mend), in the same commit, so the
+    // owner's links never break (docs/06 §10, Moves by Guests).
+    pub fn sync_move_rewriting(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        hidden: impl Fn(&str) -> bool,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        let (from_slug, to_slug) = (slug_of(from).to_owned(), slug_of(to).to_owned());
+        let moved = [Moved {
+            from: from.clone(),
+            to: to.clone(),
+        }];
+        let mut rewrites = Vec::new();
+        for referrer in self.referrers(&moved)? {
+            if !hidden(referrer.as_str()) {
+                continue;
+            }
+            let (text, rev) = self.read_text(&referrer)?;
+            // Only this note's own links: its sub-pages move, and are followed, on their own.
+            let rename = |slug: &str| (fold(slug) == fold(&from_slug)).then(|| to_slug.clone());
+            if let Some(rewritten) = rewrite_body(&text, rename) {
+                rewrites.push(Change::Write {
+                    path: referrer,
+                    bytes: rewritten.into_bytes(),
+                    expected: Some(rev),
+                    op: None,
+                });
+            }
+        }
+        self.sync_move_with(from, to, rewrites, actor)
+    }
+}
+
+// A fresh page id: hex of a hash of where it is made and when.
+fn new_page_id(place: String) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let seed = format!("{place}:{nanos}:{}", std::process::id());
+    RevHash::of(seed.as_bytes()).as_str()[..PAGE_ID_LEN].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::attachments::text_extractor::TextExtractor;
+    use crate::notes::actor::ActorKind;
+
+    fn setup() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("index-cache");
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open_with(&root, TextExtractor::InProcess, &cache).unwrap();
+        (dir, vault)
+    }
+
+    fn human() -> Actor {
+        Actor::new("me", ActorKind::Human)
+    }
+
+    fn put(vault: &mut Vault, path: &str, text: &str) {
+        let path = VaultPath::parse(path).unwrap();
+        let current = vault.read(&path).ok().map(|(_, rev)| rev);
+        vault
+            .save(&path, text.as_bytes(), current.as_ref(), &human())
+            .unwrap();
+    }
+
+    fn text(vault: &Vault, path: &str) -> String {
+        String::from_utf8(vault.read(&VaultPath::parse(path).unwrap()).unwrap().0).unwrap()
+    }
+
+    #[test]
+    fn a_page_id_is_kept_by_moves_and_dropped_by_copies() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "work/acme.md", "# Acme\n");
+        let acme = VaultPath::parse("work/acme.md").unwrap();
+        let id = vault.assign_page_id(&acme, &human()).unwrap();
+        assert_eq!(id.len(), PAGE_ID_LEN);
+        assert_eq!(vault.assign_page_id(&acme, &human()).unwrap(), id);
+        assert_eq!(vault.pages_with_id(&id).unwrap(), vec![acme.clone()]);
+        let copy = vault.duplicate_page(&acme, &human()).unwrap();
+        assert_eq!(page_id(&text(&vault, copy.as_str())), None);
+        // A conflict copy holding the id never counts as the page.
+        let original = text(&vault, "work/acme.md");
+        put(&mut vault, "work/acme.conflict-d1.md", &original);
+        assert_eq!(vault.pages_with_id(&id).unwrap(), vec![acme]);
+    }
+
+    #[test]
+    fn a_bin_batch_names_the_page_ids_it_holds() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "acme.md", "# Acme\n");
+        put(&mut vault, "acme/notes.md", "# Notes\n");
+        put(&mut vault, "acme/plain.md", "# Plain\n");
+        let acme = VaultPath::parse("acme.md").unwrap();
+        let top = vault.assign_page_id(&acme, &human()).unwrap();
+        let below = vault
+            .assign_page_id(&VaultPath::parse("acme/notes.md").unwrap(), &human())
+            .unwrap();
+        let rev = vault.read(&acme).unwrap().1;
+        vault.bin_page(&acme, &rev, &human()).unwrap();
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        let mut ids = vault.binned_page_ids(batch).unwrap();
+        ids.sort();
+        let mut expected = vec![top, below];
+        expected.sort();
+        assert_eq!(ids, expected);
+        assert!(matches!(
+            vault.binned_page_ids(batch + 1),
+            Err(VaultError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_share_root_holds_its_namespace_and_what_it_embeds() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "work/acme.md", "![[aaa.png]]\n");
+        put(&mut vault, "work/acme/notes.md", "![[bbb.png|B]]\n");
+        put(&mut vault, "work/acme2.md", "![[ccc.png]]\n");
+        put(&mut vault, "work/salary.md", "Secret\n");
+        let scope = ShareScope::new("work/acme.md");
+        let guests: Vec<String> = vault
+            .shared_notes(&scope)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.guest)
+            .collect();
+        assert_eq!(guests, ["acme.md", "acme/notes.md"]);
+        let embeds = vault.shared_embeds(&scope).unwrap();
+        assert_eq!(
+            embeds,
+            HashSet::from(["aaa.png".to_owned(), "bbb.png".to_owned()]),
+        );
+    }
+
+    #[test]
+    fn people_comment_reply_and_delete_only_their_own() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "a.md", "The plan is fine.\n");
+        let path = VaultPath::parse("a.md").unwrap();
+        let start = CommentOp::Start {
+            quote: "plan".to_owned(),
+            text: "Which plan?".to_owned(),
+        };
+        let Commented::Thread(Some(thread)) =
+            vault.comment(&path, &start, "bob", None, &human()).unwrap()
+        else {
+            panic!("no thread");
+        };
+        let reply = CommentOp::Reply {
+            thread: thread.id.clone(),
+            text: "The Q3 one.".to_owned(),
+        };
+        vault
+            .comment(&path, &reply, "alice", None, &human())
+            .unwrap();
+        let delete = |index| CommentOp::Delete {
+            thread: thread.id.clone(),
+            index,
+        };
+        assert_eq!(
+            vault
+                .comment(&path, &delete(1), "bob", None, &human())
+                .unwrap(),
+            Commented::NotYours,
+        );
+        let Commented::Thread(Some(left)) = vault
+            .comment(&path, &delete(0), "bob", None, &human())
+            .unwrap()
+        else {
+            panic!("thread gone");
+        };
+        assert_eq!(left.comments.len(), 1);
+        assert_eq!(left.comments[0].writer, "alice");
+        assert_eq!(
+            vault
+                .comment(&path, &delete(0), "alice", None, &human())
+                .unwrap(),
+            Commented::Thread(None),
+        );
+        assert_eq!(text(&vault, "a.md"), "The plan is fine.\n");
+    }
+
+    #[test]
+    fn a_guest_quote_never_matches_hidden_link_text() {
+        let (_dir, mut vault) = setup();
+        put(
+            &mut vault,
+            "acme.md",
+            "See [[salary review]] and the review.\n",
+        );
+        let path = VaultPath::parse("acme.md").unwrap();
+        let scope = ShareScope::new("acme.md");
+        let none = HashMap::new();
+        let view = Projection {
+            scope: &scope,
+            key: b"k",
+            attachments: &none,
+        };
+        let start = |quote: &str| CommentOp::Start {
+            quote: quote.to_owned(),
+            text: "Hm".to_owned(),
+        };
+        let hidden = vault.comment(&path, &start("salary"), "gina", Some(&view), &human());
+        assert!(matches!(
+            hidden,
+            Err(VaultError::AmbiguousQuote { matches: 0, .. })
+        ));
+        // "review" shows once to the guest, so it is not ambiguous for them.
+        vault
+            .comment(&path, &start("review"), "gina", Some(&view), &human())
+            .unwrap();
+        let stored = text(&vault, "acme.md");
+        assert!(
+            stored.starts_with("See [[salary review]] and the <mark"),
+            "{stored}"
+        );
+    }
+}

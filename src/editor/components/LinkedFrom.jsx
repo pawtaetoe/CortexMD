@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { movedPath } from '../../pages/pageMoves.js'
+import { openOnClick } from '../../tabs/openIntent.js'
 import { refocus } from '../../ui/refocus.js'
 import { SideLabel } from '../../ui/SideLabel.jsx'
-import { SIDE_LABELS, sideOf } from '../../vault/sides.js'
+import { sideLabel, sideOf } from '../../vault/sides.js'
 import { linkedFrom } from '../../vault/vault.js'
 
 // Entries shown before "Show more", so a page many link to stays quick to draw.
@@ -30,9 +31,16 @@ export function linkedFromAfterMoves(moves) {
 //   ones staying until the new ones come.
 // - `labelSides`: each entry says whether its page is on Server or Local.
 // - `onOpen(entry, focus)`: opens a linking page, the cursor at its link to this one
-//   (`focus` is `{ link, snippet }`).
+//   (`focus` is `{ link, snippet }`), in a new tab as `entry.tab` says (openIntent.js).
 // - `onLeave()`: focuses the note's text, when the whole list goes from under the keyboard.
-export function LinkedFrom({ root, path, titles, labelSides = false, onOpen, onLeave }) {
+export const LinkedFrom = memo(function LinkedFrom({
+  root,
+  path,
+  titles,
+  labelSides = false,
+  onOpen,
+  onLeave,
+}) {
   // The links last loaded, with the note they are for.
   const [loaded, setLoaded] = useState(() =>
     lastLoaded.root === root && lastLoaded.path === path ? lastLoaded : { path, links: [] },
@@ -111,19 +119,19 @@ export function LinkedFrom({ root, path, titles, labelSides = false, onOpen, onL
             <li key={link.path}>
               <button
                 type="button"
-                onClick={() =>
+                {...openOnClick((tab) =>
                   onOpen(
-                    { path: link.path, title: link.title },
+                    { path: link.path, title: link.title, tab },
                     { link: path, snippet: link.snippet },
-                  )
-                }
+                  ),
+                )}
                 className="-mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-1.5 text-left transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-400 dark:hover:bg-stone-800"
               >
                 <span className="flex items-center gap-1.5">
                   <span className="min-w-0 truncate text-sm font-medium text-stone-800 dark:text-stone-100">
                     {link.title}
                   </span>
-                  {labelSides && <SideLabel side={SIDE_LABELS[sideOf(link.path)]} />}
+                  {labelSides && <SideLabel side={sideLabel(sideOf(link.path))} />}
                 </span>
                 <span className="block truncate text-sm text-stone-500 dark:text-stone-400">
                   {link.snippet}
@@ -144,4 +152,4 @@ export function LinkedFrom({ root, path, titles, labelSides = false, onOpen, onL
       </div>
     </section>
   )
-}
+})

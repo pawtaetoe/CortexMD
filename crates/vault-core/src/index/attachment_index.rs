@@ -162,10 +162,14 @@ impl Worker {
             open_reviews: 0,
             body: body.unwrap_or_default(),
             links: Vec::new(),
+            gh_refs: Vec::new(),
+            space_links: Vec::new(),
             embeds: Vec::new(),
             observations: Vec::new(),
             event: None,
             tasks: Vec::new(),
+            properties: "{}".to_owned(),
+            page_id: None,
         };
         self.db.upsert(path, &facts, &stamp)
     }

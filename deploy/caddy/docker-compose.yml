@@ -3,6 +3,8 @@
 #
 # Setup:
 # - Point a DNS name at this host and set CORTEX_DOMAIN to it (e.g. in .env).
+# - For public page links, point a second DNS name at this host, set CORTEX_PUBLIC_DOMAIN
+#   to it, and uncomment its block in the Caddyfile and the CORTEX_PUBLIC_* lines below.
 # - docker compose up -d
 # - docker compose exec server cortex-server init --admin <name> --email <email>
 # - docker compose exec server cortex-server pair <name>
@@ -17,6 +19,7 @@ services:
       - '443:443/udp'
     environment:
       CORTEX_DOMAIN: ${CORTEX_DOMAIN:?set CORTEX_DOMAIN to the server's DNS name}
+      CORTEX_PUBLIC_DOMAIN: ${CORTEX_PUBLIC_DOMAIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -36,19 +39,35 @@ services:
       # Only Caddy reaches the server; the rightmost X-Forwarded-For entry is the one it added.
       CORTEX_TRUSTED_PROXY: caddy
       RUST_LOG: ${RUST_LOG:-info}
+      # Public page links, on the public listener (port 8081):
+      # CORTEX_PUBLIC_LINKS: 'true'
+      # CORTEX_PUBLIC_URL: https://${CORTEX_PUBLIC_DOMAIN}
+      # CORTEX_PUBLIC_PROXY: caddy
       # With a backup deploy key (see below):
       # CORTEX_BACKUP_KEY: /run/secrets/backup_key
+      # Email for invites and sign-in links, over TLS (465, or STARTTLS on any other port).
+      # Put the password in ./secrets/smtp_password and uncomment its secret below too.
+      # CORTEX_SERVER_URL is where apps reach this server; emailed links point there.
+      # CORTEX_SERVER_URL: https://${CORTEX_DOMAIN}
+      # SMTP_HOST: smtp.example.com
+      # SMTP_PORT: '587'
+      # SMTP_USER: notes@example.com
+      # SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # SMTP_FROM: CortexMD <notes@example.com>
     volumes:
       - cortex-data:/data
     # Off-site Git backup: put a deploy key, readable by uid 10001 and mode 600, in
-    # ./secrets/backup_key, then uncomment this and the secret below.
+    # ./secrets/backup_key. Uncomment this and the secrets below for the ones you use.
     # secrets:
     #   - backup_key
+    #   - smtp_password
     networks: [internal]
 
 # secrets:
 #   backup_key:
 #     file: ./secrets/backup_key
+#   smtp_password:
+#     file: ./secrets/smtp_password
 
 volumes:
   cortex-data:

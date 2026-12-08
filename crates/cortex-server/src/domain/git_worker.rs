@@ -1,6 +1,7 @@
 // One Git auto-commit worker per vault (docs/02 §5): commits 5 minutes after the last
-// write, as the users and agents whose writes it holds, then pushes to the backup remote,
-// retrying with backoff up to an hour and warning on `/api/v1/events` until a push works.
+// write, or 30 minutes after the first uncommitted one under steady writes, as the users and
+// agents whose writes it holds, then pushes to the backup remote, retrying with backoff up
+// to an hour and warning on `/api/v1/events` until a push works.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,6 +27,8 @@ pub const NOTICE_QUEUE: usize = 1024;
 pub struct WorkerSettings {
     // Quiet time after the last write before committing.
     pub debounce: Duration,
+    // Longest wait after the first uncommitted write, so steady writes still get committed.
+    pub max_wait: Duration,
     // First wait before retrying a failed push; it doubles up to `retry_max`.
     pub retry_first: Duration,
     pub retry_max: Duration,
@@ -36,6 +39,7 @@ impl Default for WorkerSettings {
     fn default() -> Self {
         Self {
             debounce: Duration::from_secs(5 * 60),
+            max_wait: Duration::from_secs(30 * 60),
             retry_first: Duration::from_secs(30),
             retry_max: Duration::from_secs(60 * 60),
             push_timeout: Duration::from_secs(120),
@@ -69,6 +73,7 @@ impl GitWorker {
         let worker = Worker {
             owner: Author::human(&context.owner.name),
             commit_at: Some(Instant::now() + context.settings.debounce),
+            commit_by: None,
             context,
             authors: HashMap::new(),
             push_at: None,
@@ -95,6 +100,8 @@ struct Worker {
     // Each pending path's latest writer.
     authors: HashMap<String, Author>,
     commit_at: Option<Instant>,
+    // `max_wait` after the first uncommitted write; later writes never move it.
+    commit_by: Option<Instant>,
     push_at: Option<Instant>,
     // The current wait between failed pushes, while they fail.
     backoff: Option<Duration>,
@@ -136,16 +143,19 @@ impl Worker {
         for path in &committed.paths {
             self.authors.insert(path.clone(), author.clone());
         }
-        self.commit_at = Some(Instant::now() + self.context.settings.debounce);
+        let now = Instant::now();
+        let settings = self.context.settings;
+        let commit_by = *self.commit_by.get_or_insert(now + settings.max_wait);
+        self.commit_at = Some((now + settings.debounce).min(commit_by));
     }
 
     async fn commit(&mut self) {
         self.commit_at = None;
+        self.commit_by = None;
         let authors = std::mem::take(&mut self.authors);
         let git = Arc::clone(&self.context.git);
         let owner = self.owner.clone();
-        let owner_email = self.context.owner.email.clone();
-        let owner_name = self.context.owner.name.clone();
+        let emails = self.emails(&authors).await;
         let pending = authors.clone();
         let result = self
             .context
@@ -153,7 +163,7 @@ impl Worker {
             .run(move |vault| {
                 vault.with_write_lock(|root| {
                     stage_and_commit(&git, root, &pending, &owner, |user| {
-                        (user == owner_name).then(|| owner_email.clone())
+                        emails.get(user).cloned()
                     })
                 })
             })
@@ -172,7 +182,37 @@ impl Worker {
         for (path, author) in authors {
             self.authors.entry(path).or_insert(author);
         }
+        // New writes don't postpone the retry.
         self.commit_at = Some(Instant::now() + self.context.settings.debounce);
+        self.commit_by = self.commit_at;
+    }
+
+    // The email of the owner and of each author still on the server, as a space has many.
+    async fn emails(&self, authors: &HashMap<String, Author>) -> HashMap<String, String> {
+        let owner = &self.context.owner;
+        let mut emails = HashMap::from([(owner.name.clone(), owner.email.clone())]);
+        let others: Vec<String> = authors
+            .values()
+            .map(|author| author.user.clone())
+            .filter(|user| !emails.contains_key(user))
+            .collect();
+        if others.is_empty() {
+            return emails;
+        }
+        let directory = Arc::clone(&self.context.directory);
+        let found = tokio::task::spawn_blocking(move || {
+            others
+                .into_iter()
+                .filter_map(|user| directory.user(&user).ok())
+                .map(|user| (user.name, user.email))
+                .collect::<Vec<_>>()
+        })
+        .await;
+        match found {
+            Ok(found) => emails.extend(found),
+            Err(error) => tracing::warn!(%error, "Couldn't look up commit authors' emails"),
+        }
+        emails
     }
 
     async fn push(&mut self) {

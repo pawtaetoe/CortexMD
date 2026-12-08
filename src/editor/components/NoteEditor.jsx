@@ -1,5 +1,7 @@
 import { EditorContent, useEditor } from '@tiptap/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createGitHubIssue } from '../../github/github.js'
+import { ISSUE_CHIPS } from '../../github/issueChip.js'
 import { transferBlocks } from '../blockTransfer.js'
 import { clickBelow } from '../clickBelow.js'
 import { BlockKeys } from '../extensions/blockKeys.js'
@@ -12,18 +14,24 @@ import { LinkFlash, isLinkJump, showLink } from '../extensions/linkJump.js'
 import { MathEditing } from '../extensions/math.js'
 import { PageLinks, setPageTitles } from '../extensions/pageLinkView.js'
 import { PagePicker } from '../extensions/pagePicker.js'
+import { ReviewMarks, reviewOrder, setReviewKinds, showReview } from '../extensions/reviewMarks.js'
 import { ReadOnlyDocument } from '../extensions/readOnlyDocument.js'
 import { SlashMenu } from '../extensions/slashMenu.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 import { NoteSaver, UNSAVED_EDITS } from '../noteSaver.js'
 import { replaceDocument } from '../replaceDocument.js'
+import { orderCards } from '../../review/cards.js'
+import { ReviewDrawer } from '../../review/ReviewDrawer.jsx'
+import { FlipGroup } from '../../ui/FlipGroup.jsx'
 import { refocus } from '../../ui/refocus.js'
 import { attachmentOf } from '../../vault/sides.js'
 import {
+  acceptReview,
   compareNotes,
   compareVersion,
   createSubPage,
   describeAttachment,
+  dismissReview,
   errorMessage,
   importAttachment,
   keepCopy,
@@ -33,6 +41,7 @@ import {
   noteHistory,
   openAttachment,
   readNote,
+  replyReview,
   restoreVersion,
   saveNote,
   searchNotes,
@@ -43,6 +52,8 @@ import {
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { Breadcrumbs } from '../../sidebar/Breadcrumbs.jsx'
+import { PageBarMenu } from '../../sidebar/pageBarMenu.js'
+import { editingText } from '../../spaces/useSpaces.js'
 import { ConflictCompare } from '../../panels/ConflictCompare.jsx'
 import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
@@ -53,14 +64,18 @@ import { PageCover } from './PageCover.jsx'
 import {
   PROPERTY_FIELDS,
   PropertyBar,
+  menuProperties,
   missingProperties,
+  noteTypeOf,
   presentProperties,
 } from './PropertyBar.jsx'
+import { PropertyPicker } from './PropertyMenu.jsx'
 
 // Pause after the last keystroke before saving.
 const SAVE_DELAY_MS = 800
 const FOLDS_DELAY_MS = 500
 const codec = new MarkdownCodec()
+const NO_MOVES = []
 
 const STATUS_TEXT = {
   saving: 'Saving…',
@@ -78,12 +93,15 @@ const noticeBox =
 const noticeButton =
   'shrink-0 rounded-md px-2 py-0.5 font-medium transition-colors duration-[120ms] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-600 dark:hover:bg-amber-900'
 
+const NO_REPOS = []
+
 const UNSAVED_BEFORE_RESTORE = {
   message:
     'Your latest changes couldn’t be saved, so nothing was restored. Try again once they save.',
 }
 
-// Edits one note's properties and body; the review block is kept as loaded.
+// Edits one note's properties and body; the review block is kept as loaded, its comments
+// shown as cards in the review drawer.
 // - `onTitleSaved()`: after a save that changed the title or icon, or a restore.
 // - `focus` ('title' | 'rename' | 'body' | `{ link, snippet }`, optional): puts the cursor
 //   there when the note opens; 'rename' selects the title. `{ link, snippet }` lands on the
@@ -97,10 +115,13 @@ const UNSAVED_BEFORE_RESTORE = {
 //   `titles` also reloads the Linked from list.
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
 //   saves and send later ones to the page's new path.
-// - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
+// - `onPageMenu(button)`: opens the page's ⋯ menu, which shows it pressed while `PageBarMenu`
+//   is `path`.
 // - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
-// - `pageRef`: receives `{ missing(), add(key) }`: the optional properties the page doesn't
-//   show (`{ key, label }`), and showing one, focused, for the ⋯ menu.
+// - `pageRef`: receives, for the ⋯ menu, `{ missing(), add(key), menu(), pick(key, trigger) }`:
+//   the optional properties the page doesn't show (`{ key, label }`), and showing one,
+//   focused; the page's type and menu properties (`{ type, properties }`, null if its
+//   frontmatter can't be read), and picking one's value in a list by `trigger`.
 // - `folds`: keys of the headings folded when the note opens; `onFoldsChange(keys)` after
 //   they change. `foldsRef` receives `flush()`, passing on a pending change at once, so a
 //   page move or Bin takes it along.
@@ -111,7 +132,14 @@ const UNSAVED_BEFORE_RESTORE = {
 //   each new request opens it again.
 // - `copyOf` (`{ original }`, optional): the note is a conflict copy of the note at `original`
 //   (null once gone), so a notice says so; `onCompareCopy()` compares the two from it.
-export function NoteEditor({
+// - `viewSwitch` (optional): the Document / Table / Kanban strip, in the page bar.
+// - `onOpenIssue(issue)` (optional, stable): opens a GitHub issue, `owner/repo#12`, from its
+//   chip.
+// - `issueRepos`: the mirrored GitHub repositories a to-do may become an issue in.
+// - `editors` (optional): the other members of the page's space editing it now
+//   (`[{ user, name }]`), named in the page bar (docs/06 §8).
+// Memoized: it renders again only when a prop changes, not with every window update.
+export const NoteEditor = memo(function NoteEditor({
   path,
   title,
   initialNote,
@@ -126,7 +154,6 @@ export function NoteEditor({
   icons,
   saverRef,
   onPageMenu,
-  pageMenuOpen,
   outsideChanges,
   pageRef,
   folds = [],
@@ -138,10 +165,28 @@ export function NoteEditor({
   compareRequest,
   copyOf,
   onCompareCopy,
+  viewSwitch = null,
+  onOpenIssue,
+  issueRepos = NO_REPOS,
+  editors = null,
 }) {
+  // Turn into issue on a to-do, while some repository is mirrored.
+  const issues = useMemo(
+    () =>
+      issueRepos.length
+        ? {
+            repos: issueRepos,
+            create: async (repo, issueTitle) => (await createGitHubIssue(repo, issueTitle)).target,
+          }
+        : null,
+    [issueRepos],
+  )
   const [status, setStatus] = useState({ kind: 'saved' })
   const [saver, setSaver] = useState(null)
   const [properties, setLocalProperties] = useState(initialNote.properties)
+  // The review block's open comments, and the one whose card shows (null: drawer closed).
+  const [reviews, setReviews] = useState(initialNote.reviews ?? [])
+  const [reviewShown, setReviewShown] = useState(null)
   const titleInput = useRef(null)
   // Where saves go; a page move points it at the new path before the editor reopens there.
   const savePath = useRef(path)
@@ -190,8 +235,13 @@ export function NoteEditor({
         titles,
         icons,
         from: path,
-        onOpen: (linked, linkedTitle) => onOpen({ path: linked, title: linkedTitle }, 'body'),
+        onOpen: (linked, linkedTitle, tab) =>
+          onOpen({ path: linked, title: linkedTitle, tab }, 'body'),
+        onIssue: (issue) => onOpenIssue?.(issue),
+        issues: ISSUE_CHIPS,
       }),
+      // A state setter, so the options read once stay current.
+      ReviewMarks.configure({ onOpen: setReviewShown }),
       ...(readOnly ? [ReadOnlyDocument] : []),
     ],
     content: codec.parse(initialNote.body),
@@ -250,8 +300,11 @@ export function NoteEditor({
       applyNote: (note) => {
         if (note.body !== undefined) replaceDocument(editor, codec.parse(note.body))
         setLocalProperties(note.properties)
+        setReviews(note.reviews ?? [])
       },
       report: (next) => {
+        // A save takes in the review block as written, an agent's comments included.
+        setReviews(noteSaver.base.reviews ?? [])
         const listed = next.keys?.some((key) => key === 'title' || key === 'icon')
         if (next.kind === 'saved' && listed) onTitleSaved()
         setStatus(next)
@@ -318,6 +371,29 @@ export function NoteEditor({
   )
   // Where the keyboard goes when the Linked from list leaves from under it.
   const focusTextEnd = useCallback(() => editor?.commands.focus('end'), [editor])
+  // The text, made again only when what it takes changes, so a save's status or a sheet
+  // opening leaves it be. Read-only, the block handle and table controls, which edit, stay
+  // away.
+  const body = useMemo(
+    () =>
+      readOnly ? (
+        <EditorContent editor={editor} />
+      ) : (
+        <BlockHandle
+          editor={editor}
+          codec={codec}
+          transfer={saver ? transfer : null}
+          notePath={path}
+          onError={(error) => setStatus({ kind: 'actionFailed', error })}
+          issues={issues}
+        >
+          <TableControls editor={editor}>
+            <EditorContent editor={editor} />
+          </TableControls>
+        </BlockHandle>
+      ),
+    [readOnly, editor, saver, transfer, path, issues],
+  )
 
   // Someone else wrote the file since it loaded: show their text, so a retry can work.
   const showLatestIfStale = async (error) => {
@@ -379,12 +455,60 @@ export function NoteEditor({
     editor.commands.focus('start')
   }
 
+  // Each passage's tint and icon follow its card; the shown one is outlined and selected.
+  useEffect(() => {
+    if (editor) setReviewKinds(editor, reviews)
+  }, [editor, reviews])
+  useEffect(() => {
+    if (editor) showReview(editor, reviewShown)
+  }, [editor, reviewShown])
+
+  // In page order, read when the drawer renders.
+  const reviewCards = editor ? orderCards(reviews, reviewOrder(editor.state.doc)) : reviews
+  const shownReview = reviewCards.find((card) => card.id === reviewShown)
+
+  // The count on the page bar's comments button, kept while it fades out after the last
+  // comment goes; 0 once it has.
+  const [badge, setBadge] = useState(reviews.length)
+  if (reviews.length > 0 && badge !== reviews.length) setBadge(reviews.length)
+  const badgeLeaving = reviews.length === 0 && badge > 0
+
+  // Back to the text with a caret at the passage's start, not the passage still selected.
+  const closeReview = () => {
+    setReviewShown(null)
+    editor.chain().focus().setTextSelection(editor.state.selection.from).run()
+  }
+
+  // Accept, dismiss or reply on comment `id` as one write from the saved note; a resolved
+  // comment's card gives way to the next, or the drawer closes after the last.
+  const answerReview = async (id, write, resolves) => {
+    await saver.flush()
+    if (saver.hasUnsaved) throw UNSAVED_EDITS
+    let note
+    try {
+      note = await write(path, saver.base.rev, id)
+    } catch (error) {
+      await showLatestIfStale(error)
+      throw error
+    }
+    const at = reviewCards.findIndex((card) => card.id === id)
+    const rest = reviewCards.filter((card) => card.id !== id)
+    saver.replaceWith(note)
+    if (!resolves) return
+    const next = rest[Math.min(at, rest.length - 1)]
+    if (next) setReviewShown(next.id)
+    else closeReview()
+  }
+
   // Optional properties showing: those the note has had while open, and those added; one
   // emptied stays, so its field doesn't vanish under the cursor.
   const [shownProperties, setShownProperties] = useState(() => presentProperties(properties))
   const newlyPresent = presentProperties(properties).filter((key) => !shownProperties.includes(key))
   if (newlyPresent.length) setShownProperties([...shownProperties, ...newlyPresent])
-  // The page's ⋯ menu adds the rest.
+  // The menu property being picked from the ⋯ menu: `{ key, trigger }`, or null.
+  const [picking, setPicking] = useState(null)
+  const picked = picking && menuProperties(properties).find(({ key }) => key === picking.key)
+  // The page's ⋯ menu adds the rest, and sets the menu properties.
   useEffect(() => {
     if (!pageRef) return undefined
     const handle = {
@@ -393,6 +517,9 @@ export function NoteEditor({
         setShownProperties((current) => (current.includes(key) ? current : [...current, key]))
         requestAnimationFrame(() => document.querySelector(PROPERTY_FIELDS[key])?.focus())
       },
+      menu: () =>
+        properties && { type: noteTypeOf(properties), properties: menuProperties(properties) },
+      pick: (key, trigger) => setPicking({ key, trigger }),
     }
     pageRef.current = handle
     return () => {
@@ -457,28 +584,66 @@ export function NoteEditor({
   return (
     <>
       {/* Pinned to the window's top, whatever the note's width: the page's trail on the
-          left, its actions on the right. */}
-      <div className="sticky top-0 z-10 flex h-11 items-center justify-end gap-3 bg-white px-3 dark:bg-stone-950">
+          left, its actions on the right. What sits left of the comments button slides
+          aside as it comes and goes. */}
+      <FlipGroup
+        watch={[badge > 0]}
+        moves={NO_MOVES}
+        settled
+        className="sticky top-0 z-10 flex h-11 items-center gap-3 bg-white px-3 dark:bg-stone-950"
+      >
         <Breadcrumbs path={path} title={shownTitle} titles={titles} onOpen={onOpen} />
-        <SaveStatus status={status} onRetry={() => saver?.flush()} />
+        {viewSwitch && (
+          <span data-flip="views" className="flex shrink-0">
+            {viewSwitch}
+          </span>
+        )}
+        {/* Others editing it now, fading in and out as they come and go. */}
+        {editors?.length > 0 && (
+          <span
+            role="status"
+            data-flip="editors"
+            className="fade-enter ml-auto flex min-w-0 items-center gap-1.5 text-sm text-stone-600 dark:text-stone-300"
+          >
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+            />
+            <span className="truncate">{editingText(editors)}</span>
+          </span>
+        )}
+        {/* The view switch stays by the breadcrumbs, the actions keep to the right. */}
+        <span
+          data-flip="status"
+          className={`${editors?.length > 0 ? '' : 'ml-auto'} flex shrink-0`}
+        >
+          <SaveStatus status={status} onRetry={() => saver?.flush()} />
+        </span>
+        {/* Only while the page has open comments; it opens the drawer on the first. */}
+        {badge > 0 && (
+          <button
+            type="button"
+            data-flip="review"
+            inert={badgeLeaving}
+            aria-hidden={badgeLeaving || undefined}
+            aria-label={`${badge} open ${badge === 1 ? 'comment' : 'comments'}`}
+            // No tooltip once the drawer it opens covers it.
+            title={shownReview ? undefined : 'Show review comments'}
+            onClick={() => setReviewShown(reviewCards[0].id)}
+            onAnimationEnd={() => badgeLeaving && setBadge(0)}
+            className={`${headerButton} tabular-nums ${badgeLeaving ? 'fade-leave' : ''}`}
+          >
+            <span aria-hidden="true">💬 {badge}</span>
+          </button>
+        )}
         {/* A read-only vault keeps no history to show. */}
         {!readOnly && (
           <button type="button" onClick={() => onHistoryOpenChange(true)} className={headerButton}>
             History
           </button>
         )}
-        <button
-          type="button"
-          aria-label="Page options"
-          title="Copy, pin and more"
-          aria-haspopup="menu"
-          aria-expanded={pageMenuOpen}
-          onClick={(event) => onPageMenu(event.currentTarget)}
-          className={`${headerButton} -ml-2 px-1.5 ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
-        >
-          <span aria-hidden="true">⋯</span>
-        </button>
-      </div>
+        <PageOptionsButton path={path} onPageMenu={onPageMenu} />
+      </FlipGroup>
       {cover != null && (
         <PageCover
           cover={cover}
@@ -534,22 +699,7 @@ export function NoteEditor({
               onCompare={copyOf.original && saver && !readOnly ? onCompareCopy : null}
             />
           )}
-          {/* Read-only, the block handle and table controls, which edit, stay away. */}
-          {readOnly ? (
-            <EditorContent editor={editor} />
-          ) : (
-            <BlockHandle
-              editor={editor}
-              codec={codec}
-              transfer={saver ? transfer : null}
-              notePath={path}
-              onError={(error) => setStatus({ kind: 'actionFailed', error })}
-            >
-              <TableControls editor={editor}>
-                <EditorContent editor={editor} />
-              </TableControls>
-            </BlockHandle>
-          )}
+          {body}
           <LinkedFrom
             root={root}
             path={path}
@@ -570,6 +720,31 @@ export function NoteEditor({
               onClose={() => onHistoryOpenChange(false)}
             />
           )}
+          {shownReview && saver && (
+            <ReviewDrawer
+              cards={reviewCards}
+              active={shownReview.id}
+              onShow={setReviewShown}
+              onAccept={(id) => answerReview(id, acceptReview, true)}
+              onDismiss={(id) => answerReview(id, dismissReview, true)}
+              onReply={(id, text) =>
+                answerReview(id, (at, rev) => replyReview(at, rev, id, text), false)
+              }
+              onClose={closeReview}
+              readOnly={readOnly}
+            />
+          )}
+          {picked && !readOnly && (
+            <PropertyPicker
+              trigger={picking.trigger}
+              value={picked.value}
+              options={picked.options}
+              renderValue={picked.renderValue}
+              label={picked.label}
+              onChange={(value) => changeProperty(picked.key, value || null)}
+              onDone={() => setPicking(null)}
+            />
+          )}
           {comparing && saver && (
             <ConflictCompare
               title={shownTitle}
@@ -582,6 +757,24 @@ export function NoteEditor({
         </article>
       </div>
     </>
+  )
+})
+
+// The page bar's ⋯, pressed while the menu it opened shows (`PageBarMenu`).
+function PageOptionsButton({ path, onPageMenu }) {
+  const open = useContext(PageBarMenu) === path
+  return (
+    <button
+      type="button"
+      aria-label="Page options"
+      title="Copy, pin and more"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={(event) => onPageMenu(event.currentTarget)}
+      className={`${headerButton} -ml-2 px-1.5 ${open ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
+    >
+      <span aria-hidden="true">⋯</span>
+    </button>
   )
 }
 

@@ -27,6 +27,19 @@ pub enum ServerEvent {
     BackupOk {
         vault_id: String,
     },
+    // Who is editing `path` now (docs/06 §8); an empty list means no one.
+    Presence {
+        vault_id: String,
+        path: String,
+        users: Vec<PresenceUser>,
+    },
+}
+
+// A member editing a page: their user name and the name people see.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PresenceUser {
+    pub user: String,
+    pub name: String,
 }
 
 impl ServerEvent {
@@ -34,7 +47,8 @@ impl ServerEvent {
         match self {
             Self::Change { vault_id, .. }
             | Self::BackupFailing { vault_id, .. }
-            | Self::BackupOk { vault_id } => vault_id,
+            | Self::BackupOk { vault_id }
+            | Self::Presence { vault_id, .. } => vault_id,
         }
     }
 
@@ -44,7 +58,16 @@ impl ServerEvent {
             Self::Change { .. } => "change",
             Self::BackupFailing { .. } => "backup_failing",
             Self::BackupOk { .. } => "backup_ok",
+            Self::Presence { .. } => "presence",
         }
+    }
+
+    // The event as `user` is sent it: presence never lists the listener themself.
+    pub fn for_listener(mut self, user: &str) -> Self {
+        if let Self::Presence { users, .. } = &mut self {
+            users.retain(|editing| editing.user != user);
+        }
+        self
     }
 }
 
@@ -92,7 +115,7 @@ impl EventBus {
                 ServerEvent::BackupOk { vault_id } => {
                     warnings.remove(vault_id);
                 }
-                ServerEvent::Change { .. } => {}
+                ServerEvent::Change { .. } | ServerEvent::Presence { .. } => {}
             }
         }
         let _ = self.sender.send(event);

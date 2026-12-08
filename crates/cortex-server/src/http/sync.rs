@@ -19,7 +19,9 @@ use vault_core::{
 };
 
 use crate::domain::directory::DeviceSession;
-use crate::http::vaults::accessible;
+use crate::domain::shares::is_share_root;
+use crate::http::share_root;
+use crate::http::vaults::{accessible, writable};
 use crate::http::{ApiError, AppState, blocking};
 
 // The largest upload `PUT .../sync/file` takes: a 100 MB attachment with room to spare.
@@ -36,19 +38,24 @@ pub struct FileQuery {
     path: String,
 }
 
-// What every route checks first: the vault's service, and who syncs as which actor.
-fn target(
+// What every route checks first: the vault's service, and who syncs as which actor. A
+// change (`write`) is refused to viewers and in archived spaces (docs/06 §2).
+async fn target(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
+    write: bool,
 ) -> Result<(Arc<VaultService>, PathBuf, Actor), ApiError> {
-    let vault = accessible(state, session, vault_id)?;
+    let vault = match write {
+        true => writable(state, session, vault_id).await?,
+        false => accessible(state, session, vault_id).await?.0,
+    };
     let actor = Actor::new(&session.user.name, ActorKind::Sync);
     Ok((Arc::clone(&vault.service), vault.root.clone(), actor))
 }
 
 // Runs `work` on the vault thread.
-async fn on_vault<T: Send + 'static>(
+pub(super) async fn on_vault<T: Send + 'static>(
     service: &VaultService,
     work: impl FnOnce(&mut Vault) -> Result<T, VaultError> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -65,7 +72,12 @@ pub async fn manifest(
     Path(vault_id): Path<String>,
     Query(query): Query<ManifestQuery>,
 ) -> Result<Json<Manifest>, ApiError> {
-    let (service, _, _) = target(&state, &session, &vault_id)?;
+    if is_share_root(&vault_id) {
+        return Ok(Json(
+            share_root::manifest(&state, &session.user, &vault_id).await?,
+        ));
+    }
+    let (service, _, _) = target(&state, &session, &vault_id, false).await?;
     let manifest = on_vault(&service, move |vault| {
         vault.sync_manifest(query.since, query.epoch.as_deref())
     })
@@ -79,9 +91,17 @@ pub async fn get_file(
     Path(vault_id): Path<String>,
     Query(query): Query<FileQuery>,
 ) -> Result<Response, ApiError> {
-    let (service, _, _) = target(&state, &session, &vault_id)?;
-    let path = VaultPath::parse(&query.path)?;
-    let file = on_vault(&service, move |vault| vault.sync_file(&path)).await?;
+    let file = match is_share_root(&vault_id) {
+        true => {
+            let path = VaultPath::parse(&query.path)?;
+            share_root::get_file(&state, &session.user, &vault_id, path).await?
+        }
+        false => {
+            let (service, _, _) = target(&state, &session, &vault_id, false).await?;
+            let path = VaultPath::parse(&query.path)?;
+            on_vault(&service, move |vault| vault.sync_file(&path)).await?
+        }
+    };
     let headers = [
         (
             header::CONTENT_TYPE,
@@ -113,7 +133,20 @@ pub async fn put_file(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<PushReply>, ApiError> {
-    let (service, root, actor) = target(&state, &session, &vault_id)?;
+    if is_share_root(&vault_id) {
+        // Opened first, so a stranger's upload is refused before it is received.
+        let shared = share_root::open(&state, &session.user, &vault_id).await?;
+        let path = VaultPath::parse(&query.path)?;
+        let expected = hash_header(&headers, CONTENT_SHA256_HEADER)?
+            .ok_or_else(|| bad_request("X-Content-Sha256 is missing"))?;
+        let base = hash_header(&headers, BASE_HASH_HEADER)?;
+        let upload = Upload::receive(shared.owner_root(), body).await?;
+        let bytes = blocking(move || upload.verified(&expected)).await?;
+        let reply =
+            share_root::put_file(&state, &session.user, &vault_id, path, bytes, base).await?;
+        return Ok(Json(reply));
+    }
+    let (service, root, actor) = target(&state, &session, &vault_id, true).await?;
     let path = VaultPath::parse(&query.path)?;
     let expected = hash_header(&headers, CONTENT_SHA256_HEADER)?
         .ok_or_else(|| bad_request("X-Content-Sha256 is missing"))?;
@@ -134,7 +167,14 @@ pub async fn delete_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Result<Json<PushReply>, ApiError> {
-    let (service, _, actor) = target(&state, &session, &vault_id)?;
+    if is_share_root(&vault_id) {
+        let path = VaultPath::parse(&query.path)?;
+        let base = hash_header(&headers, BASE_HASH_HEADER)?
+            .ok_or_else(|| bad_request("X-Base-Hash is missing"))?;
+        let reply = share_root::delete_file(&state, &session.user, &vault_id, path, base).await?;
+        return Ok(Json(reply));
+    }
+    let (service, _, actor) = target(&state, &session, &vault_id, true).await?;
     let path = VaultPath::parse(&query.path)?;
     let base = hash_header(&headers, BASE_HASH_HEADER)?
         .ok_or_else(|| bad_request("X-Base-Hash is missing"))?;
@@ -151,7 +191,13 @@ pub async fn move_file(
     Path(vault_id): Path<String>,
     Json(request): Json<MoveRequest>,
 ) -> Result<Json<PushReply>, ApiError> {
-    let (service, _, actor) = target(&state, &session, &vault_id)?;
+    if is_share_root(&vault_id) {
+        let from = VaultPath::parse(&request.from)?;
+        let to = VaultPath::parse(&request.to)?;
+        let reply = share_root::move_file(&state, &session.user, &vault_id, from, to).await?;
+        return Ok(Json(reply));
+    }
+    let (service, _, actor) = target(&state, &session, &vault_id, true).await?;
     let from = VaultPath::parse(&request.from)?;
     let to = VaultPath::parse(&request.to)?;
     let pushed = on_vault(&service, move |vault| vault.sync_move(&from, &to, &actor)).await?;

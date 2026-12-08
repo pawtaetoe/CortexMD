@@ -1,11 +1,10 @@
 import { BubbleMenu } from '@tiptap/react/menus'
 import { useEditorState } from '@tiptap/react'
-import { useCallback, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { currentBlock, liveBlock } from '../blockCommands.js'
 import { FORMATS, canFormat, selectionToMath, setLink } from '../formatting.js'
 import { isBlockType, turnBlockInto, turnIntoItems } from '../turnInto.js'
-import { isComposing } from '../../ui/keys.js'
-import { IS_APPLE } from '../../panels/palette.js'
+import { IS_APPLE, isComposing } from '../../ui/keys.js'
 import { BlockMenu } from './BlockMenu.jsx'
 
 const MOD = IS_APPLE ? '⌘' : 'Ctrl+'
@@ -24,7 +23,7 @@ const GLYPH_STYLE = {
 
 // Floating toolbar over selected text (docs/03 §3): Turn into, inline styles, link and
 // inline math.
-export function FormattingToolbar({ editor }) {
+export const FormattingToolbar = memo(function FormattingToolbar({ editor }) {
   const [linkDraft, setLinkDraft] = useState(null)
   const [turnMenu, setTurnMenu] = useState(null)
 
@@ -162,7 +161,7 @@ export function FormattingToolbar({ editor }) {
       )}
     </BubbleMenu>
   )
-}
+})
 
 // Address field replacing the toolbar. `onDone(href)`: the typed address (blank removes
 // the link), or null to cancel.

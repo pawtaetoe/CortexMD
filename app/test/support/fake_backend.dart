@@ -1,0 +1,735 @@
+// An in-memory app-core for widget tests: Local pages (and Server ones once paired) of one
+// paragraph each, title search, moves, the Bins, history, the server settings, and saves
+// kept in `saved`. md-codec is not loaded here, so "Markdown" is the document's JSON
+// itself: tests see exactly what the editor sent.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cortexmd/src/core/backend.dart';
+import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/math.dart';
+import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/rust/api/settings.dart';
+import 'package:cortexmd/src/rust/api/sharing.dart';
+import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/rust/api/views.dart';
+import 'package:cortexmd/src/state/page_paths.dart';
+
+TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => TreeRow(
+  key: path.replaceFirst(RegExp(r'\.md$'), ''),
+  path: path,
+  title: title,
+  depth: depth,
+  descendants: descendants,
+);
+
+// A Tiptap document of one paragraph per text.
+String docJson(List<String> paragraphs) => jsonEncode({
+  'type': 'doc',
+  'content': [
+    for (final text in paragraphs)
+      {
+        'type': 'paragraph',
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      },
+  ],
+});
+
+SideTree tree(String id, SideKind kind, String name, List<TreeRow> rows) =>
+    SideTree(id: id, kind: kind, name: name, archived: false, writable: true, rows: rows);
+
+const localPages = {
+  'Projects.md': 'Projects',
+  'Projects/Native app.md': 'Native app',
+  'Projects/Editor spike.md': 'Editor spike',
+  'Journal.md': 'Journal',
+  'Reading list.md': 'Reading list',
+};
+
+const serverPages = {'server:Team notes.md': 'Team notes', 'server:Roadmap.md': 'Roadmap'};
+
+String _prefix(String side) => side == 'server' ? 'server:' : '';
+
+String _key(String path) => path.replaceFirst(RegExp(r'\.md$'), '');
+
+// A side's pages as tree rows: parents before their sub-pages, siblings by path.
+List<TreeRow> rowsOf(Map<String, String> pages, String prefix) {
+  final keys = [for (final path in pages.keys) _key(path)]
+    ..sort((a, b) => a.replaceAll('/', '\u0000').compareTo(b.replaceAll('/', '\u0000')));
+  return [
+    for (final key in keys)
+      row(
+        '$key.md',
+        pages['$key.md']!,
+        depth: '/'.allMatches(key.substring(prefix.length)).length,
+        descendants: keys.where((other) => other.startsWith('$key/')).length,
+      ),
+  ];
+}
+
+class FakeBackend implements Backend {
+  FakeBackend({this.paired = false, DeviceStore? device, Map<String, String>? bodies})
+    : device = device ?? MemoryDeviceStore(),
+      bodies = bodies ?? {},
+      pages = {
+        'local': {...localPages},
+        if (paired) 'server': {...serverPages},
+      };
+
+  // Page bodies as documents, by path; one paragraph "Body of <title>." otherwise.
+  final Map<String, String> bodies;
+  // Bodies saved, in order, and the frontmatter saved with each.
+  final saved = <String>[];
+  final savedFrontmatter = <String>[];
+  // Embeddable files, by `src`.
+  final attachments = <String, Attachment>{};
+
+  @override
+  final DeviceStore device;
+  bool paired;
+  // Each side's pages, path to title.
+  final Map<String, Map<String, String>> pages;
+  final eventSink = StreamController<AppEvent>.broadcast();
+  var created = 0;
+  final binned = <String, List<BinEntry>>{};
+  var _nextBinId = 1;
+  final versions = <String, List<PageVersion>>{};
+  final restoredVersions = <(String, String)>[];
+  final tokens = <AgentTokenEntry>[];
+  late var serverUrl = paired ? 'https://cortex.example.com' : '';
+
+  Map<String, String> _side(String side) =>
+      pages[side] ?? (throw const BridgeError(code: 'PATH_INVALID', message: 'No such side.'));
+
+  String? _titleOf(String path) => pages[sideOf(path)]?[path];
+
+  @override
+  Future<String?> vaultRoot() async => '/vault';
+
+  @override
+  Future<List<SideTree>> pageTrees() async => [
+    if (pages.containsKey('server'))
+      tree('server', SideKind.server, 'Server', rowsOf(pages['server']!, 'server:')),
+    for (final space in spaceList)
+      SideTree(
+        id: 'space:${space.slug}',
+        kind: SideKind.space,
+        name: space.name,
+        badge: space.role,
+        archived: space.archived,
+        writable: space.role != 'viewer',
+        rows: const [],
+      ),
+    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '')),
+  ];
+
+  @override
+  Future<PageDoc> readPage(String path) async {
+    final title = _titleOf(path);
+    if (title == null) {
+      throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.');
+    }
+    final doc = bodies[path] ?? docJson(['Body of $title.']);
+    final json = jsonEncode({'title': title, ...?properties[path]});
+    return PageDoc(
+      path: path,
+      title: title,
+      note: NoteBase(
+        frontmatter: '---\n$json\n---\n',
+        body: doc,
+        review: '',
+        rev: 'rev-0',
+        properties: json,
+      ),
+      docJson: doc,
+    );
+  }
+
+  @override
+  Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
+    saved.add(body);
+    savedFrontmatter.add(frontmatter);
+    return SaveOutcome(
+      status: SaveStatus.saved,
+      note: NoteBase(
+        frontmatter: frontmatter,
+        body: body,
+        review: '',
+        rev: 'rev-${saved.length}',
+        properties: _jsonIn(frontmatter),
+      ),
+    );
+  }
+
+  @override
+  Future<String> pageMarkdown(String docJson) async => docJson;
+
+  // Frontmatter here is the properties' JSON itself, between fences.
+  String _jsonIn(String frontmatter) =>
+      frontmatter.isEmpty ? '{}' : frontmatter.replaceAll(RegExp(r'^---\n|\n---\n$'), '');
+
+  @override
+  EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits) {
+    final properties = {...jsonDecode(_jsonIn(frontmatter)) as Map<String, Object?>};
+    for (final MapEntry(:key, :value) in edits.entries) {
+      if (value == null) {
+        properties.remove(key);
+      } else {
+        properties[key] = value;
+      }
+    }
+    final encoded = jsonEncode(properties);
+    return EditedProperties(frontmatter: '---\n$encoded\n---\n', properties: encoded);
+  }
+
+  @override
+  Future<Attachment> attachment(String page, String src) async =>
+      attachments[src] ??
+      (throw const BridgeError(code: 'NOT_FOUND', message: 'That file isn’t there any more.'));
+
+  // TeX that "doesn't parse" here: anything with an unmatched brace.
+  @override
+  MathLayout mathLayout(String tex, {required bool display}) {
+    if ('{'.allMatches(tex).length != '}'.allMatches(tex).length) {
+      throw const BridgeError(code: 'MATH', message: 'Unmatched brace.');
+    }
+    // One filled box a little wider per character.
+    final width = 0.5 * tex.length;
+    return MathLayout(
+      width: width,
+      height: 0.7,
+      depth: 0.2,
+      paths: [
+        MathPath(
+          ops: Float32List.fromList([0, 0, 0, 1, width, 0, 1, width, 0.9, 1, 0, 0.9, 4]),
+          fill: true,
+        ),
+      ],
+    );
+  }
+
+  // Sources drawn, in order; one starting "oops" doesn't parse.
+  final drawn = <String>[];
+
+  @override
+  Future<String> mermaidSvg(String source, {required bool dark}) async {
+    drawn.add(source);
+    if (source.startsWith('oops')) {
+      throw const BridgeError(code: 'DIAGRAM', message: 'Unknown diagram type.');
+    }
+    final fill = dark ? '#ffffff' : '#000000';
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">'
+        '<rect width="80" height="40" fill="$fill"/></svg>';
+  }
+
+  @override
+  String markdownOf(String docJson) => docJson;
+
+  @override
+  String docOf(String markdown) => markdown;
+
+  @override
+  Future<List<SearchHit>> search(String query) async => [
+    for (final side in pages.values)
+      for (final MapEntry(key: path, value: title) in side.entries)
+        if (title.toLowerCase().contains(query.toLowerCase()))
+          SearchHit(path: path, title: title, snippet: 'Body of $title.'),
+  ];
+
+  @override
+  Future<String> createPage(String side) async {
+    created++;
+    final path = '${_prefix(side)}Untitled $created.md';
+    _side(side)[path] = 'Untitled';
+    return path;
+  }
+
+  @override
+  Future<String> openToday() async {
+    const path = 'Inbox/2026-12-08.md';
+    pages['local']!.putIfAbsent('Inbox.md', () => 'Inbox');
+    pages['local']!.putIfAbsent(path, () => '2026-12-08');
+    return path;
+  }
+
+  @override
+  Future<PageMoves> movePage(String path, {String? parent, String? side}) async {
+    final from = sideOf(path);
+    final to = parent != null ? sideOf(parent) : side ?? from;
+    final name = _key(path).split('/').last.replaceFirst(RegExp(r'^server:'), '');
+    final base = parent != null ? '${_key(parent)}/$name' : '${_prefix(to)}$name';
+    final source = _side(from);
+    final moves = [
+      for (final old in source.keys.where((each) => isWithin(each, path)))
+        MovedPage(from: old, to: '$base${_key(old).substring(_key(path).length)}.md'),
+    ];
+    final titles = {for (final move in moves) move.to: source[move.from]!};
+    if (from == to) {
+      for (final move in moves) {
+        source.remove(move.from);
+      }
+    } else {
+      await binPage(path);
+    }
+    _side(to).addAll(titles);
+    return PageMoves(moves: moves);
+  }
+
+  @override
+  Future<void> binPage(String path) async {
+    final side = _side(sideOf(path));
+    final inside = side.keys.where((each) => isWithin(each, path)).toList();
+    final kept = {for (final each in inside) each: side.remove(each)!};
+    binned
+        .putIfAbsent(sideOf(path), () => [])
+        .insert(
+          0,
+          _BinItem(
+            id: _nextBinId++,
+            path: path,
+            title: kept[path] ?? 'Untitled',
+            subPages: inside.length - 1,
+            binnedAt: 1765180800,
+            pages: kept,
+          ),
+        );
+  }
+
+  @override
+  Future<List<BinEntry>> bin(String side) async => [...?binned[side]];
+
+  @override
+  Future<String> restoreBinned(String side, int id) async {
+    final list = binned[side] ?? [];
+    final item = list.firstWhere((each) => each.id == id) as _BinItem;
+    list.remove(item);
+    _side(side).addAll(item.pages);
+    return item.path;
+  }
+
+  @override
+  Future<void> forgetBinned(String side, int id) async =>
+      binned[side]?.removeWhere((each) => each.id == id);
+
+  @override
+  Future<List<PageVersion>> history(String path) async => [...?versions[path]];
+
+  @override
+  Future<void> restoreVersion(String path, String hash) async => restoredVersions.add((path, hash));
+
+  ServerState get _server => ServerState(
+    enabled: paired || serverUrl.isNotEmpty,
+    url: serverUrl,
+    user: paired ? 'ada' : null,
+    deviceId: paired ? 'this-device' : null,
+    active: paired,
+    tokenSaved: paired,
+  );
+
+  @override
+  Future<ServerState> serverState() async => _server;
+
+  @override
+  Future<ServerState> setServer({required bool enabled, String? url}) async {
+    serverUrl = enabled ? url ?? serverUrl : '';
+    return _server;
+  }
+
+  @override
+  Future<ServerState> pairServer(String code, String deviceName) async {
+    if (code != 'ABCD-1234') {
+      throw const BridgeError(code: 'PAIRING', message: 'That pairing code isn’t valid.');
+    }
+    paired = true;
+    pages['server'] = {...serverPages};
+    return _server;
+  }
+
+  @override
+  Future<Account> account() async =>
+      const Account(name: 'Ada', email: 'ada@example.com', admin: true, guest: false);
+
+  @override
+  Future<List<DeviceEntry>> devices() async => [
+    const DeviceEntry(
+      deviceId: 'this-device',
+      name: 'Laptop',
+      createdAt: 1765180800,
+      current: true,
+    ),
+    const DeviceEntry(
+      deviceId: 'phone',
+      name: 'Phone',
+      createdAt: 1765180800,
+      lastSeenAt: 1765267200,
+      current: false,
+    ),
+  ];
+
+  @override
+  Future<ServerState?> revokeDevice(String deviceId) async {
+    if (deviceId != 'this-device') return null;
+    paired = false;
+    pages.remove('server');
+    return _server;
+  }
+
+  @override
+  Future<List<AgentTokenEntry>> agentTokens() async => [...tokens];
+
+  @override
+  Future<NewAgentToken> createAgentToken(String name) async {
+    final id = 'token-${tokens.length + 1}';
+    tokens.add(AgentTokenEntry(id: id, name: name, createdAt: 1765180800));
+    return NewAgentToken(id: id, name: name, token: 'cmd_agent_secret_$id');
+  }
+
+  @override
+  Future<void> revokeAgentToken(String id) async => tokens.removeWhere((each) => each.id == id);
+
+  // Frontmatter by page path, for the calendar, the folder views and the page; the title
+  // is added when a page is read.
+  final properties = <String, Map<String, Object?>>{};
+  final tasks = <CalendarTask>[];
+  final propertyEdits = <(String, List<PropertyEdit>)>[];
+  // Fails the next property edit with this message.
+  String? failEdit;
+  final calendarReads = <(String, String)>[];
+
+  List<CalendarEvent> get _events => [
+    for (final MapEntry(key: path, value: props) in properties.entries)
+      if (props['date'] is String)
+        CalendarEvent(
+          path: path,
+          title: _titleOf(path) ?? 'Untitled',
+          date: props['date']! as String,
+          end: props['end'] as String? ?? props['date']! as String,
+          time: props['time'] as String?,
+          endTime: props['end_time'] as String?,
+        ),
+  ]..sort((a, b) => a.date.compareTo(b.date));
+
+  @override
+  Future<CalendarRange> calendar(String from, String to, String today) async {
+    calendarReads.add((from, to));
+    bool within(String day) => day.compareTo(from) >= 0 && day.compareTo(to) <= 0;
+    return CalendarRange(
+      events: [
+        for (final event in _events)
+          if (event.end.compareTo(from) >= 0 && event.date.compareTo(to) <= 0) event,
+      ],
+      tasks: [
+        for (final task in tasks)
+          if (within(task.date)) task,
+      ],
+      overdue: [
+        for (final task in tasks)
+          if (!task.done && task.date.compareTo(today) < 0) task,
+      ],
+    );
+  }
+
+  @override
+  Future<String> setTaskDone(String path, String rev, int line, bool done) async {
+    final at = tasks.indexWhere((task) => task.path == path && task.line == line);
+    final task = tasks[at];
+    tasks[at] = CalendarTask(
+      path: path,
+      title: task.title,
+      rev: '$rev+',
+      line: line,
+      text: task.text,
+      date: task.date,
+      done: done,
+    );
+    return '$rev+';
+  }
+
+  @override
+  Future<String> createEvent({
+    required String title,
+    required String date,
+    String? time,
+    String? endTime,
+    String? parent,
+    required String side,
+  }) async {
+    final path = '${_prefix(side)}$title.md';
+    _side(side)[path] = title;
+    properties[path] = {'date': date, 'time': ?time, 'end_time': ?endTime};
+    return path;
+  }
+
+  @override
+  Future<FolderPages> folderView(String path) async {
+    final inside = '${_key(path)}/';
+    final side = pages[sideOf(path)] ?? const {};
+    return FolderPages(
+      pages: [
+        for (final MapEntry(key: page, value: title) in side.entries)
+          if (page.startsWith(inside) && !page.substring(inside.length).contains('/'))
+            FolderPage(
+              path: page,
+              title: title,
+              rev: 'rev-0',
+              propertiesJson: jsonEncode(properties[page] ?? const {}),
+            ),
+      ],
+      more: false,
+    );
+  }
+
+  @override
+  Future<String> editProperties(String path, List<PropertyEdit> edits) async {
+    final failing = failEdit;
+    if (failing != null) {
+      failEdit = null;
+      throw BridgeError(code: 'CONFLICT', message: failing);
+    }
+    propertyEdits.add((path, edits));
+    final props = properties.putIfAbsent(path, () => {});
+    for (final edit in edits) {
+      final value = edit.valueJson;
+      value == null ? props.remove(edit.key) : props[edit.key] = jsonDecode(value);
+    }
+    return 'rev-${propertyEdits.length}';
+  }
+
+  // Shares and links by page path.
+  final shares = <String, List<DirectAccess>>{};
+  final links = <String, List<PublicLink>>{};
+  var linksAvailable = true;
+  final people = [
+    const PickPerson(name: 'Grace Hopper', email: 'grace@example.com', user: 'grace', peer: true),
+    const PickPerson(name: 'Alan Turing', email: 'alan@example.com', user: 'alan', peer: false),
+  ];
+  var _nextLink = 1;
+
+  @override
+  Future<PageAccess> pageAccess(String path) async =>
+      PageAccess(pageId: 'page-1', direct: [...?shares[path]], inherited: const []);
+
+  @override
+  Future<SharedWithPerson> sharePage(
+    String path, {
+    String? user,
+    String? email,
+    String? name,
+    required String level,
+  }) async {
+    final known = people.where((each) => each.user == user || each.email == email).firstOrNull;
+    final access = DirectAccess(
+      user: user ?? known?.user ?? 'guest-${email.hashCode}',
+      name: known?.name ?? name ?? email ?? '',
+      email: email ?? known?.email ?? '',
+      level: level,
+      guest: known == null,
+    );
+    shares.putIfAbsent(path, () => [])
+      ..removeWhere((each) => each.user == access.user)
+      ..add(access);
+    return SharedWithPerson(
+      access: access,
+      invite: known == null
+          ? const SentInvite(link: 'cortexmd://join?code=GUEST-1', emailed: false)
+          : null,
+    );
+  }
+
+  @override
+  Future<void> unsharePage(String path, String user) async =>
+      shares[path]?.removeWhere((each) => each.user == user);
+
+  AccessImpact impact = const AccessImpact(losing: [], gaining: [], links: 0);
+
+  @override
+  Future<AccessImpact> shareImpact(String path, String to) async => impact;
+
+  @override
+  Future<List<PickPerson>> peopleToPick() async => people;
+
+  @override
+  Future<PageLinkList> pageLinks(String path) async =>
+      PageLinkList(available: linksAvailable, links: [...?links[path]]);
+
+  PublicLink _link(String id, String level, String scope, {bool password = false, int? expires}) =>
+      PublicLink(
+        id: id,
+        level: level,
+        slug: 'team-notes',
+        scope: scope,
+        showPreview: false,
+        password: password,
+        expiresAt: expires,
+        createdAt: 1765180800,
+        active: true,
+        copyable: true,
+      );
+
+  @override
+  Future<IssuedLink> createLink(String path, NewLink link) async {
+    final made = _link(
+      'link-${_nextLink++}',
+      link.level,
+      link.scope,
+      password: link.password != null,
+      expires: link.expiresAt,
+    );
+    links.putIfAbsent(path, () => []).add(made);
+    return IssuedLink(link: made, url: 'https://cortex.example.com/s/team-notes-${made.id}');
+  }
+
+  @override
+  Future<String> copyLink(String id) async => 'https://cortex.example.com/s/team-notes-$id';
+
+  @override
+  Future<PublicLink> updateLink(String path, String id, LinkChange change) async {
+    final list = links[path]!;
+    final at = list.indexWhere((each) => each.id == id);
+    final old = list[at];
+    final now = _link(
+      id,
+      change.level ?? old.level,
+      change.scope ?? old.scope,
+      password: change.setPassword ? change.password != null : old.password,
+      expires: change.setExpiry ? change.expiresAt : old.expiresAt,
+    );
+    list[at] = now;
+    return now;
+  }
+
+  @override
+  Future<IssuedLink> newLinkCode(String path, String id) async {
+    final link = links[path]!.firstWhere((each) => each.id == id);
+    return IssuedLink(link: link, url: 'https://cortex.example.com/s/team-notes-new-$id');
+  }
+
+  @override
+  Future<void> revokeLink(String path, String id) async =>
+      links[path]?.removeWhere((each) => each.id == id);
+
+  @override
+  List<SharedMark> sharedMarks() => const [];
+
+  final spaceList = <SpaceInfo>[];
+  final members = <String, List<SpaceMember>>{};
+  final changes = <String, List<SpaceChange>>{};
+
+  @override
+  List<SpaceInfo> spaces() => [...spaceList];
+
+  SpaceInfo _space(String name) => SpaceInfo(
+    slug: name.toLowerCase().replaceAll(' ', '-'),
+    name: name,
+    role: 'owner',
+    agents: 'read_write',
+    archived: false,
+    members: 1,
+  );
+
+  @override
+  Future<SpaceInfo> createSpace(String name) async {
+    final space = _space(name);
+    spaceList.add(space);
+    return space;
+  }
+
+  @override
+  Future<List<SpaceMember>> spaceMembers(String slug) async => [...?members[slug]];
+
+  @override
+  Future<AddedMember> addSpaceMember(
+    String slug, {
+    String? user,
+    String? email,
+    String? name,
+    required String role,
+  }) async {
+    final member = SpaceMember(
+      user: user ?? 'guest',
+      name: name ?? email ?? user ?? '',
+      email: email ?? '',
+      role: role,
+      guest: user == null,
+    );
+    members.putIfAbsent(slug, () => []).add(member);
+    return AddedMember(member: member);
+  }
+
+  @override
+  Future<void> setSpaceRole(String slug, String user, String role) async {
+    final list = members[slug]!;
+    final at = list.indexWhere((each) => each.user == user);
+    final old = list[at];
+    list[at] = SpaceMember(
+      user: user,
+      name: old.name,
+      email: old.email,
+      role: role,
+      guest: old.guest,
+    );
+  }
+
+  @override
+  Future<void> removeSpaceMember(String slug, String user) async =>
+      members[slug]?.removeWhere((each) => each.user == user);
+
+  // Holds Make into a space… until completed, to see its progress.
+  Completer<void>? makeSpaceGate;
+
+  @override
+  Future<SpaceInfo> makeSpace(String path, String name) async {
+    await makeSpaceGate?.future;
+    final space = _space(name);
+    spaceList.add(space);
+    return space;
+  }
+
+  @override
+  Future<String> spaceToPersonal(String slug) async => 'server:Team notes.md';
+
+  @override
+  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) async =>
+      before == null ? [...?changes[slug]] : const [];
+
+  @override
+  Future<ChangeDiff> spaceChangeDiff(String path, String commit) async => const ChangeDiff(
+    made: false,
+    deleted: false,
+    hunks: [
+      [
+        DiffLine(kind: 'same', text: 'Plans for the week'),
+        DiffLine(kind: 'removed', text: 'Ship the calendar'),
+        DiffLine(kind: 'added', text: 'Ship the calendar and the share dialog'),
+      ],
+    ],
+  );
+
+  @override
+  String get appVersion => '0.0.0-test';
+
+  @override
+  Stream<AppEvent> get events => eventSink.stream;
+
+  @override
+  void foreground() {}
+}
+
+// A Bin item that remembers what it held, to put back.
+class _BinItem extends BinEntry {
+  const _BinItem({
+    required super.id,
+    required super.path,
+    required super.title,
+    required super.subPages,
+    required super.binnedAt,
+    required this.pages,
+  });
+
+  final Map<String, String> pages;
+}

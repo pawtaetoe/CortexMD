@@ -93,6 +93,9 @@ const MIGRATIONS: &[&str] = &[
         from_path TEXT NOT NULL,
         to_path TEXT NOT NULL
     );",
+    // Pages with versions saved through a public link, by page id (docs/06 §10, Outside
+    // Text), so the owner's agents are told their text is data.
+    "CREATE TABLE external_pages (page_id TEXT PRIMARY KEY) WITHOUT ROWID;",
 ];
 
 // A page in a Bin batch.
@@ -506,6 +509,22 @@ impl StateDb {
             }
         }
         Ok(entries)
+    }
+
+    pub fn mark_external(&self, page_id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO external_pages (page_id) VALUES (?1)",
+            [page_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_external(&self, page_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM external_pages WHERE page_id = ?1)",
+            [page_id],
+            |row| row.get(0),
+        )?)
     }
 
     // Removes a batch without touching any file; false if there was none.

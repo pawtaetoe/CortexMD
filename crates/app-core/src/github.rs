@@ -1,0 +1,876 @@
+// The GitHub Work tier in the app (docs/04 §2–§4): this device's mirror of the open Local
+// vault, `<vault>/.cortex/github.db`, brought up to date at launch, on coming back to the
+// foreground and on Refresh now. One mirror per device's open vault: the token and the
+// repositories are the device's, so the Server side's copy has none of its own, but its notes'
+// links are rewritten too when an offline issue gets its number.
+//
+// The mirror is opened twice (github-sync's design): a reader for reads and queued writes,
+// and one with the token for replay and refresh, so a slow round never holds up the views or
+// agents. Both run off the async runtime.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use github_sync::{
+    ApiError, AvailableRepos, Error, GitHubApi, IssueRef, Mirror, NetworkError, RefreshReport,
+    ReplayReport, RepoName, available_repos,
+};
+use serde::Serialize;
+use subtle::ConstantTimeEq;
+use tokio::runtime::Handle;
+use vault_core::{Vault, VaultQueue};
+
+use crate::commands::human;
+use crate::github_settings::GitHubSettings;
+use crate::lock;
+use crate::secret_store::SecretStore;
+use crate::sides::Side;
+
+const MIRROR_FOLDER: &str = ".cortex";
+const MIRROR_FILE: &str = "github.db";
+// Coming back to the window refreshes at most this often, as focus comes and goes a lot.
+const FOREGROUND_GAP: Duration = Duration::from_secs(60);
+// GitHub's classic tokens are 40 to 93 characters; this leaves room and refuses pastes of
+// whole documents.
+const MAX_TOKEN_CHARS: usize = 255;
+pub(crate) const NOT_A_TOKEN: &str =
+    "That doesn’t look like a GitHub token. Copy it again from GitHub’s Developer settings.";
+
+// Makes the client a token reaches GitHub with: `HttpApi` in the app, a fixture in tests.
+pub type ApiFactory = Arc<dyn Fn(&str) -> Result<Box<dyn GitHubApi>, String> + Send + Sync>;
+pub type GitHubNotify = Arc<dyn Fn(GitHubEvent) + Send + Sync>;
+
+// What the window hears.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitHubEvent {
+    Status(GitHubStatus),
+    // The mirror changed, so views and chips read it again.
+    Changed,
+    // Notes a renumbering rewrote, as the webview names them.
+    Notes(Vec<String>),
+}
+
+// Whether a token is set; `session` when the credential store refused it, so it lasts until
+// the app quits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TokenState {
+    None,
+    Saved,
+    Session,
+}
+
+// Why the last round didn't bring everything up to date; Settings words each kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Problem {
+    NoToken,
+    BadToken,
+    // GitHub refused `repo`: a missing `repo` or `project` scope, or no access to it.
+    MissingScope { repo: String },
+    Offline,
+    RateLimited,
+    Failed { message: String },
+}
+
+// - `last_refreshed`: unix seconds, null until a round finishes this session.
+// - `status_moves`: the token may move project items between Status columns.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubStatus {
+    pub refreshing: bool,
+    pub last_refreshed: Option<i64>,
+    pub problem: Option<Problem>,
+    pub status_moves: bool,
+}
+
+// What Settings shows; never the token itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubInfo {
+    pub token: TokenState,
+    pub repos: Vec<RepoName>,
+    pub agent_repos: Vec<RepoName>,
+}
+
+// No vault is open, so there is no mirror.
+#[derive(Debug)]
+pub struct NoMirror;
+
+// The token in memory only; no `Debug`, so it can't be printed by accident.
+#[derive(Default)]
+struct Token {
+    value: Option<String>,
+    saved: bool,
+}
+
+pub struct GitHubWork {
+    data_dir: PathBuf,
+    store: Arc<dyn SecretStore>,
+    connect: ApiFactory,
+    notify: GitHubNotify,
+    local: VaultQueue,
+    server: VaultQueue,
+    runtime: Handle,
+    settings: Mutex<GitHubSettings>,
+    token: Mutex<Token>,
+    // The open vault's mirror file; None while no vault is open.
+    db: Mutex<Option<PathBuf>>,
+    reader: Arc<Mutex<Option<Mirror>>>,
+    // With the token; None without one.
+    remote: Arc<Mutex<Option<Mirror>>>,
+    status: Mutex<GitHubStatus>,
+    // Held while a round runs, so rounds never overlap.
+    round: tokio::sync::Mutex<()>,
+    last_foreground: Mutex<Option<Instant>>,
+}
+
+impl GitHubWork {
+    pub fn new(
+        data_dir: PathBuf,
+        store: Arc<dyn SecretStore>,
+        connect: ApiFactory,
+        notify: GitHubNotify,
+        (local, server): (VaultQueue, VaultQueue),
+        runtime: Handle,
+    ) -> Arc<Self> {
+        let settings = GitHubSettings::load(&data_dir);
+        Arc::new(Self {
+            data_dir,
+            store,
+            connect,
+            notify,
+            local,
+            server,
+            runtime,
+            settings: Mutex::new(settings),
+            token: Mutex::new(Token::default()),
+            db: Mutex::new(None),
+            reader: Arc::new(Mutex::new(None)),
+            remote: Arc::new(Mutex::new(None)),
+            status: Mutex::new(GitHubStatus::default()),
+            round: tokio::sync::Mutex::new(()),
+            last_foreground: Mutex::new(None),
+        })
+    }
+
+    // At launch: the token from the credential store, then a round.
+    pub fn launch(self: &Arc<Self>) {
+        let work = Arc::clone(self);
+        self.runtime.spawn(async move {
+            {
+                let _round = work.round.lock().await;
+                work.load_token().await;
+                work.reconnect().await;
+            }
+            work.run_round().await;
+        });
+    }
+
+    // A vault opened, at launch or on a switch: its own mirror, then a round.
+    pub fn opened(self: &Arc<Self>, root: PathBuf) {
+        let work = Arc::clone(self);
+        self.runtime.spawn(async move {
+            {
+                let _round = work.round.lock().await;
+                work.open(&root).await;
+            }
+            work.run_round().await;
+        });
+    }
+
+    // The window came back to the foreground; a round unless one ran a moment ago.
+    pub fn foreground(self: &Arc<Self>) {
+        {
+            let mut last = lock(&self.last_foreground);
+            if last.is_some_and(|at| at.elapsed() < FOREGROUND_GAP) {
+                return;
+            }
+            *last = Some(Instant::now());
+        }
+        let work = Arc::clone(self);
+        self.runtime.spawn(async move { work.run_round().await });
+    }
+
+    // Refresh now: a round after any running one, then the status it left.
+    pub async fn refresh_now(self: &Arc<Self>) -> GitHubStatus {
+        self.run_round().await;
+        self.status()
+    }
+
+    pub fn status(&self) -> GitHubStatus {
+        lock(&self.status).clone()
+    }
+
+    pub fn info(&self) -> GitHubInfo {
+        let token = lock(&self.token);
+        let settings = lock(&self.settings);
+        GitHubInfo {
+            token: match (&token.value, token.saved) {
+                (None, _) => TokenState::None,
+                (Some(_), true) => TokenState::Saved,
+                (Some(_), false) => TokenState::Session,
+            },
+            repos: settings.repos.clone(),
+            agent_repos: settings.agent_repos.clone(),
+        }
+    }
+
+    // Whether `token` is the work token, so it is never also kept as the admin token.
+    pub fn holds_token(&self, token: &str) -> bool {
+        same_token(lock(&self.token).value.as_deref(), token)
+    }
+
+    pub fn handle(self: &Arc<Self>) -> GitHubHandle {
+        GitHubHandle {
+            work: Arc::clone(self),
+        }
+    }
+
+    // Keeps `token` in the credential store (this session only if it refuses), then reaches
+    // GitHub with it. `Err` names what is wrong with it, never the token.
+    pub async fn set_token(self: &Arc<Self>, token: &str) -> Result<GitHubInfo, String> {
+        let token = token.trim().to_owned();
+        if !looks_like_token(&token) {
+            return Err(NOT_A_TOKEN.to_owned());
+        }
+        let store = Arc::clone(&self.store);
+        let kept = token.clone();
+        let saved = self
+            .runtime
+            .spawn_blocking(move || store.save(&kept))
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|saved| saved);
+        if let Err(error) = &saved {
+            eprintln!("The GitHub token lasts this session only: {error}");
+        }
+        {
+            let _round = self.round.lock().await;
+            *lock(&self.token) = Token {
+                value: Some(token),
+                saved: saved.is_ok(),
+            };
+            self.reconnect().await;
+        }
+        let work = Arc::clone(self);
+        self.runtime.spawn(async move { work.run_round().await });
+        Ok(self.info())
+    }
+
+    // Forgets the token here and in the credential store; queued edits stay queued.
+    pub async fn remove_token(&self) -> Result<GitHubInfo, String> {
+        let store = Arc::clone(&self.store);
+        self.runtime
+            .spawn_blocking(move || store.clear())
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|cleared| cleared)?;
+        {
+            let _round = self.round.lock().await;
+            *lock(&self.token) = Token::default();
+            self.reconnect().await;
+        }
+        self.update(|status| status.problem = Some(Problem::NoToken));
+        Ok(self.info())
+    }
+
+    // The repositories to mirror, or the agent allowlist (`agents`), as typed.
+    pub fn set_repos(&self, repos: Vec<RepoName>, agents: bool) -> std::io::Result<GitHubInfo> {
+        {
+            let mut settings = lock(&self.settings);
+            let mut next = settings.clone();
+            if agents {
+                next.agent_repos = repos;
+            } else {
+                next.repos = repos;
+            }
+            next.save(&self.data_dir)?;
+            *settings = next;
+        }
+        Ok(self.info())
+    }
+
+    // The repositories the token reaches, read from GitHub now, for Settings' picker; needs
+    // no open vault.
+    pub async fn available_repos(&self) -> Result<AvailableRepos, Problem> {
+        let token = lock(&self.token).value.clone().ok_or(Problem::NoToken)?;
+        let connect = Arc::clone(&self.connect);
+        self.runtime
+            .spawn_blocking(move || {
+                let api = connect(&token).map_err(|message| Problem::Failed { message })?;
+                available_repos(api.as_ref(), now()).map_err(|error| problem_from(&error))
+            })
+            .await
+            .map_err(|error| Problem::Failed {
+                message: error.to_string(),
+            })?
+    }
+
+    async fn load_token(&self) {
+        let store = Arc::clone(&self.store);
+        let loaded = self.runtime.spawn_blocking(move || store.load()).await;
+        match loaded {
+            Ok(Ok(value)) => {
+                *lock(&self.token) = Token {
+                    saved: value.is_some(),
+                    value,
+                }
+            }
+            Ok(Err(error)) => eprintln!("Couldn't read the GitHub token: {error}"),
+            Err(error) => eprintln!("Couldn't read the GitHub token: {error}"),
+        }
+    }
+
+    // Opens the mirror of the vault at `root`, in place of the last one; under `round`.
+    async fn open(&self, root: &Path) {
+        let db = root.join(MIRROR_FOLDER).join(MIRROR_FILE);
+        *lock(&self.db) = Some(db.clone());
+        let reader = Arc::clone(&self.reader);
+        let opened = self
+            .runtime
+            .spawn_blocking(move || {
+                if let Some(folder) = db.parent() {
+                    let _ = std::fs::create_dir_all(folder);
+                }
+                let mirror = Mirror::open(&db, None)
+                    .inspect_err(|error| eprintln!("The GitHub mirror didn't open: {error}"))
+                    .ok();
+                *lock(&reader) = mirror;
+            })
+            .await;
+        if let Err(error) = opened {
+            eprintln!("The GitHub mirror didn't open: {error}");
+        }
+        self.reconnect().await;
+        (self.notify)(GitHubEvent::Changed);
+    }
+
+    // The mirror replay and refresh use, with the token as it is now; under `round`.
+    async fn reconnect(&self) {
+        let db = lock(&self.db).clone();
+        let token = lock(&self.token).value.clone();
+        let (remote, connect) = (Arc::clone(&self.remote), Arc::clone(&self.connect));
+        let opened = self
+            .runtime
+            .spawn_blocking(move || {
+                let mirror = match (db, token) {
+                    (Some(db), Some(token)) => connect(&token)
+                        .and_then(|api| Mirror::open(&db, Some(api)).map_err(|e| e.to_string()))
+                        .inspect_err(|error| eprintln!("GitHub can't be reached: {error}"))
+                        .ok(),
+                    _ => None,
+                };
+                *lock(&remote) = mirror;
+            })
+            .await;
+        if let Err(error) = opened {
+            eprintln!("GitHub can't be reached: {error}");
+        }
+    }
+
+    // Replays queued edits, then refreshes the mirrored repositories; links to issues that
+    // got their numbers are rewritten in the notes. One at a time.
+    async fn run_round(&self) {
+        let _round = self.round.lock().await;
+        self.update(|status| status.refreshing = true);
+        let repos = lock(&self.settings).repos.clone();
+        let has_token = lock(&self.token).value.is_some();
+        let remote = Arc::clone(&self.remote);
+        let ran = self
+            .runtime
+            .spawn_blocking(move || {
+                let mut slot = lock(&remote);
+                let mirror = slot.as_mut()?;
+                let replayed = mirror.replay(now());
+                let refreshed = mirror.refresh(&repos);
+                let moves = mirror.capabilities().is_ok_and(|can| can.status_moves);
+                Some((replayed, refreshed, moves))
+            })
+            .await
+            .ok()
+            .flatten();
+        let Some((replayed, refreshed, moves)) = ran else {
+            self.update(|status| {
+                status.refreshing = false;
+                status.problem = (!has_token).then_some(Problem::NoToken);
+            });
+            return;
+        };
+        let problem = problem_of(&replayed, &refreshed);
+        let refreshed_all = refreshed
+            .as_ref()
+            .is_ok_and(|report| report.failed.is_empty());
+        if let Ok(report) = replayed
+            && !report.renumbered.is_empty()
+        {
+            self.rewrite(report.renumbered).await;
+        }
+        (self.notify)(GitHubEvent::Changed);
+        self.update(|status| {
+            status.refreshing = false;
+            status.problem = problem;
+            status.status_moves = moves;
+            if refreshed_all {
+                status.last_refreshed = Some(now());
+            }
+        });
+    }
+
+    // Points each side's links at the numbers GitHub gave offline issues (docs/04 §3).
+    async fn rewrite(&self, renumbered: Vec<(IssueRef, IssueRef)>) {
+        let mut written = Vec::new();
+        for (side, queue) in [(Side::Local, &self.local), (Side::Server, &self.server)] {
+            let pairs = renumbered.clone();
+            if let Ok(paths) = queue.run(move |vault| rewrite_links(vault, &pairs)).await {
+                written.extend(paths.iter().map(|path| side.qualify(path)));
+            }
+        }
+        if !written.is_empty() {
+            (self.notify)(GitHubEvent::Notes(written));
+        }
+    }
+
+    // Changes the status, telling the window when it changed.
+    fn update(&self, change: impl FnOnce(&mut GitHubStatus)) {
+        let changed = {
+            let mut status = lock(&self.status);
+            let before = status.clone();
+            change(&mut status);
+            (*status != before).then(|| status.clone())
+        };
+        if let Some(status) = changed {
+            (self.notify)(GitHubEvent::Status(status));
+        }
+    }
+}
+
+// What the desktop agent endpoint uses: the app's mirror and Settings' allowlist.
+#[derive(Clone)]
+pub struct GitHubHandle {
+    work: Arc<GitHubWork>,
+}
+
+impl GitHubHandle {
+    // Runs `work` on the mirror's reader off the async runtime; reads and queued writes
+    // only, as replay and refresh run in the app's rounds.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Mirror) -> T + Send + 'static,
+    ) -> Result<T, NoMirror> {
+        let reader = Arc::clone(&self.work.reader);
+        let ran = self
+            .work
+            .runtime
+            .spawn_blocking(move || lock(&reader).as_mut().map(work))
+            .await;
+        ran.ok().flatten().ok_or(NoMirror)
+    }
+
+    // Whether the mirror's reader is open now.
+    pub fn has_mirror(&self) -> bool {
+        lock(&self.work.reader).is_some()
+    }
+
+    // The repositories agents may write to (docs/04 §4, Guardrails).
+    pub fn agent_repos(&self) -> Vec<RepoName> {
+        lock(&self.work.settings).agent_repos.clone()
+    }
+
+    // Tells the window the mirror changed, after a queued write.
+    pub fn changed(&self) {
+        (self.work.notify)(GitHubEvent::Changed);
+    }
+}
+
+// Printable ASCII with no spaces, as every GitHub token is, and not too long.
+pub(crate) fn looks_like_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= MAX_TOKEN_CHARS
+        && token.bytes().all(|b| b.is_ascii_graphic())
+}
+
+// Whether `held` is `token`, compared in constant time.
+pub(crate) fn same_token(held: Option<&str>, token: &str) -> bool {
+    held.is_some_and(|held| bool::from(held.as_bytes().ct_eq(token.as_bytes())))
+}
+
+// The notes whose links to each renumbered issue were rewritten; those left as they were
+// are logged.
+fn rewrite_links(vault: &mut Vault, pairs: &[(IssueRef, IssueRef)]) -> Vec<String> {
+    let mut written = Vec::new();
+    for (old, new) in pairs {
+        let referencing = match vault.notes_referencing(old) {
+            Ok(paths) => paths,
+            Err(error) => {
+                eprintln!("Couldn't find the notes linking to {old}: {error}");
+                continue;
+            }
+        };
+        let skipped = match vault.rewrite_gh_ref(old, new, &human()) {
+            Ok(skipped) => skipped,
+            Err(error) => {
+                eprintln!("Couldn't point the links to {old} at {new}: {error}");
+                continue;
+            }
+        };
+        for (path, error) in &skipped {
+            eprintln!("Left the link to {old} in {path} as it was: {error}");
+        }
+        written.extend(
+            referencing
+                .into_iter()
+                .filter(|path| !skipped.iter().any(|(left, _)| left == path)),
+        );
+    }
+    written
+}
+
+// The round's first problem: refresh's, else replay's.
+fn problem_of(
+    replayed: &github_sync::Result<ReplayReport>,
+    refreshed: &github_sync::Result<RefreshReport>,
+) -> Option<Problem> {
+    match refreshed {
+        Err(error) => Some(problem_from(error)),
+        Ok(report) => match report.failed.first() {
+            Some((repo, text)) => Some(problem_in(repo, text)),
+            None => replayed.as_ref().err().map(problem_from),
+        },
+    }
+}
+
+// A failure of the whole call; GitHub's answers about one repository come as text instead.
+fn problem_from(error: &Error) -> Problem {
+    match error {
+        Error::NoToken => Problem::NoToken,
+        Error::Api(ApiError::Unauthorized) => Problem::BadToken,
+        Error::Api(ApiError::Network(_)) => Problem::Offline,
+        Error::Api(ApiError::RateLimited { .. }) => Problem::RateLimited,
+        error => {
+            eprintln!("GitHub refresh failed: {error}");
+            Problem::Failed {
+                message: error.to_string(),
+            }
+        }
+    }
+}
+
+// A repository refresh reports its failure as text: read back as github-sync words it.
+fn problem_in(repo: &RepoName, text: &str) -> Problem {
+    let prefix = |error: ApiError| error.to_string();
+    let unreachable = prefix(ApiError::Network(NetworkError(String::new())));
+    let limited = prefix(ApiError::RateLimited { until: 0 });
+    let refused = |status| {
+        prefix(ApiError::Refused {
+            status,
+            message: String::new(),
+        })
+    };
+    if text == ApiError::Unauthorized.to_string() {
+        Problem::BadToken
+    } else if text.starts_with(unreachable.trim_end()) {
+        Problem::Offline
+    } else if text.starts_with(limited.trim_end_matches('0')) {
+        Problem::RateLimited
+    } else if text.starts_with(refused(403).trim_end())
+        || text.starts_with(refused(404).trim_end())
+        || text.to_ascii_lowercase().contains("scope")
+    {
+        Problem::MissingScope {
+            repo: repo.to_string(),
+        }
+    } else {
+        eprintln!("Refreshing {repo} from GitHub failed: {text}");
+        Problem::Failed {
+            message: format!("{repo}: {text}"),
+        }
+    }
+}
+
+pub(crate) fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use github_sync::{FixtureApi, IssueDraft, Origin};
+    use vault_core::{VaultPath, VaultService};
+
+    use super::*;
+    use crate::agent_token::tests::MemoryStore;
+
+    const TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+
+    struct Setup {
+        _dirs: (tempfile::TempDir, tempfile::TempDir),
+        root: PathBuf,
+        data_dir: PathBuf,
+        local: VaultService,
+        _server: VaultService,
+        store: Arc<MemoryStore>,
+        api: FixtureApi,
+        heard: Arc<Mutex<Vec<GitHubEvent>>>,
+        work: Arc<GitHubWork>,
+    }
+
+    fn setup() -> Setup {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, &data.path().join("cache")).unwrap();
+        let local = VaultService::start(Some(vault)).unwrap();
+        let server = VaultService::start(None).unwrap();
+        let store = Arc::new(MemoryStore::new(true));
+        let api = FixtureApi::new();
+        let given = api.clone();
+        let connect: ApiFactory = Arc::new(move |_| Ok(Box::new(given.clone()) as Box<_>));
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::clone(&heard);
+        let notify: GitHubNotify = Arc::new(move |event| lock(&events).push(event));
+        let data_dir = data.path().join("app");
+        let work = GitHubWork::new(
+            data_dir.clone(),
+            Arc::clone(&store) as Arc<dyn SecretStore>,
+            connect,
+            notify,
+            (local.queue(), server.queue()),
+            Handle::current(),
+        );
+        Setup {
+            _dirs: (vault_dir, data),
+            root,
+            data_dir,
+            local,
+            _server: server,
+            store,
+            api,
+            heard,
+            work,
+        }
+    }
+
+    // Opens the vault's mirror with the kept token, as launch does.
+    async fn launched(setup: &Setup) {
+        let _round = setup.work.round.lock().await;
+        setup.work.load_token().await;
+        setup.work.open(&setup.root).await;
+    }
+
+    fn push(api: &FixtureApi, name: &str, vars: &[(&str, &str)]) {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../github-sync/tests/fixtures/{name}.json"));
+        let mut json = fs::read_to_string(file).unwrap();
+        for (key, value) in vars {
+            json = json.replace(&format!("{{{{{key}}}}}"), value);
+        }
+        api.push_json(&json).unwrap();
+    }
+
+    fn repo() -> RepoName {
+        RepoName::parse("o/r").unwrap()
+    }
+
+    // Every file under `dir`, as bytes.
+    fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push((path.clone(), fs::read(&path).unwrap()));
+            }
+        }
+        found
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn refresh_now_brings_the_mirror_up_to_date_and_says_when() {
+        let setup = setup();
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        setup.work.set_repos(vec![repo()], false).unwrap();
+        launched(&setup).await;
+        push(&setup.api, "repo_meta", &[]);
+        push(&setup.api, "issues_first", &[]);
+        push(&setup.api, "items_first", &[]);
+
+        let status = setup.work.refresh_now().await;
+        assert_eq!(setup.api.pending(), 0);
+        assert!(!status.refreshing);
+        assert_eq!(status.problem, None);
+        assert!(status.last_refreshed.is_some());
+        let issue = IssueRef::parse("o/r#1").unwrap();
+        let handle = setup.work.handle();
+        let brief = handle.run(move |mirror| mirror.brief(&issue)).await;
+        assert_eq!(brief.unwrap().unwrap().unwrap().title, "First");
+        let heard = lock(&setup.heard);
+        assert!(heard.contains(&GitHubEvent::Changed));
+        assert!(heard.contains(&GitHubEvent::Status(status)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_a_token_a_round_says_so_and_reads_still_work() {
+        let setup = setup();
+        setup.work.set_repos(vec![repo()], false).unwrap();
+        launched(&setup).await;
+        let status = setup.work.refresh_now().await;
+        assert_eq!(status.problem, Some(Problem::NoToken));
+        assert_eq!(status.last_refreshed, None);
+        let listed = setup.work.handle().run(|mirror| mirror.repos()).await;
+        assert!(listed.unwrap().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_picker_lists_what_the_token_reaches_and_says_why_not_without_one() {
+        let setup = setup();
+        assert_eq!(setup.work.available_repos().await, Err(Problem::NoToken));
+
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        setup.work.load_token().await;
+        let exchange = serde_json::json!([{
+            "method": "GET",
+            "path": "/user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&per_page=100&page=1",
+            "response": { "status": 200, "body": [{ "full_name": "o/r", "private": true }] },
+        }]);
+        setup.api.push_json(&exchange.to_string()).unwrap();
+        let listed = setup.work.available_repos().await.unwrap();
+        assert_eq!(listed.repos.len(), 1);
+        assert_eq!(listed.repos[0].name, repo());
+        assert!(!listed.more);
+
+        let refused = serde_json::json!([{
+            "method": "GET",
+            "path": "/user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&per_page=100&page=1",
+            "response": { "status": 401, "body": { "message": "Bad credentials" } },
+        }]);
+        setup.api.push_json(&refused.to_string()).unwrap();
+        assert_eq!(setup.work.available_repos().await, Err(Problem::BadToken));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_offline_issue_getting_its_number_rewrites_the_notes_linking_to_it() {
+        let setup = setup();
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        launched(&setup).await;
+        let draft = IssueDraft {
+            title: "Plan".to_owned(),
+            body: "Steps".to_owned(),
+            labels: vec!["bug".to_owned()],
+            ..Default::default()
+        };
+        let queued = setup
+            .work
+            .handle()
+            .run(move |mirror| mirror.create_issue(&repo(), &draft, Origin::Human))
+            .await
+            .unwrap()
+            .unwrap();
+        let local = queued.target.to_string();
+        let text = format!("# Plan\n\n- [[gh:{local}]]\n");
+        setup
+            .local
+            .run(move |vault| {
+                let path = VaultPath::parse("plan.md").unwrap();
+                vault.save(&path, text.as_bytes(), None, &human()).unwrap();
+            })
+            .await
+            .unwrap();
+
+        push(&setup.api, "create_plan", &[("op_id", &queued.op_id)]);
+        setup.work.refresh_now().await;
+        assert_eq!(setup.api.pending(), 0);
+        let written = setup
+            .local
+            .run(|vault| vault.read(&VaultPath::parse("plan.md").unwrap()).unwrap().0)
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(written).unwrap(),
+            "# Plan\n\n- [[gh:o/r#3]]\n"
+        );
+        assert!(lock(&setup.heard).contains(&GitHubEvent::Notes(vec!["plan.md".to_owned()])));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_token_is_kept_only_in_the_credential_store() {
+        let setup = setup();
+        setup.work.set_repos(vec![repo()], true).unwrap();
+        launched(&setup).await;
+        let info = setup.work.set_token(&format!(" {TOKEN}\n")).await.unwrap();
+        assert_eq!(info.token, TokenState::Saved);
+        assert!(!serde_json::to_string(&info).unwrap().contains(TOKEN));
+        assert_eq!(setup.store.kept.lock().unwrap().as_deref(), Some(TOKEN));
+        // Waits for the round the token started: nothing to refresh, nothing queued.
+        setup.work.refresh_now().await;
+        for dir in [&setup.root, &setup.data_dir] {
+            for (path, bytes) in files(dir) {
+                let held = bytes.windows(TOKEN.len()).any(|at| at == TOKEN.as_bytes());
+                assert!(!held, "{} holds the token", path.display());
+            }
+        }
+        assert!(setup.root.join(".cortex/github.db").exists());
+
+        let info = setup.work.remove_token().await.unwrap();
+        assert_eq!(info.token, TokenState::None);
+        assert_eq!(*setup.store.kept.lock().unwrap(), None);
+        assert_eq!(setup.work.status().problem, Some(Problem::NoToken));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_token_the_store_refuses_lasts_the_session_and_junk_is_refused() {
+        let setup = setup();
+        let refusing = GitHubWork::new(
+            setup.data_dir.clone(),
+            Arc::new(MemoryStore::new(false)),
+            Arc::clone(&setup.work.connect),
+            Arc::new(|_| {}),
+            (setup.local.queue(), setup.local.queue()),
+            Handle::current(),
+        );
+        let info = refusing.set_token(TOKEN).await.unwrap();
+        assert_eq!(info.token, TokenState::Session);
+        assert!(refusing.set_token("two words").await.is_err());
+        assert!(refusing.set_token("").await.is_err());
+        assert_eq!(refusing.info().token, TokenState::Session);
+    }
+
+    #[test]
+    fn refresh_failures_read_as_plain_problems() {
+        let repo = repo();
+        let text = |error: ApiError| error.to_string();
+        assert_eq!(
+            problem_in(&repo, &text(ApiError::Unauthorized)),
+            Problem::BadToken
+        );
+        let offline = ApiError::Network(NetworkError("timed out".to_owned()));
+        assert_eq!(problem_in(&repo, &text(offline)), Problem::Offline);
+        let limited = ApiError::RateLimited {
+            until: 1_800_000_000,
+        };
+        assert_eq!(problem_in(&repo, &text(limited)), Problem::RateLimited);
+        let refused = ApiError::Refused {
+            status: 404,
+            message: "Not Found".to_owned(),
+        };
+        assert_eq!(
+            problem_in(&repo, &text(refused)),
+            Problem::MissingScope {
+                repo: "o/r".to_owned()
+            }
+        );
+        let server = text(ApiError::Server { status: 502 });
+        assert_eq!(
+            problem_in(&repo, &server),
+            Problem::Failed {
+                message: "o/r: GitHub answered 502".to_owned()
+            }
+        );
+    }
+}

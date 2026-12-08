@@ -1,0 +1,39 @@
+name: cortexmd
+description: "CortexMD's native app: Flutter over the Rust app-core through flutter_rust_bridge."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  app_bridge:
+    path: rust_builder
+  flutter:
+    sdk: flutter
+  # Pinned with the codegen and the Rust crate (crates/app-bridge/Cargo.toml).
+  flutter_rust_bridge: 2.13.0
+  # Draws the Mermaid SVGs app-bridge renders (paths only, no text or images).
+  flutter_svg: ^2.5.1
+  path_provider: ^2.1.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  # Inter 4.1 (SIL OFL, fonts/Inter-LICENSE.txt), the app's UI and note type (docs/03 §4).
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: fonts/Inter-Regular.ttf
+        - asset: fonts/Inter-Italic.ttf
+          style: italic
+        - asset: fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: fonts/Inter-SemiBold.ttf
+          weight: 600

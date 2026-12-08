@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::domain::staging::{ACTOR_TRAILER, USER_TRAILER};
+
 // Commits a history page lists (docs/02 §1).
 pub const HISTORY_PAGE: usize = 50;
 // The branch every vault repository commits to and pushes.
@@ -45,6 +47,18 @@ pub struct LogEntry {
     pub commit: String,
     pub time: i64,
     pub author: String,
+}
+
+// One commit of a whole vault, with who made it as its trailers say (none on commits made
+// before they were written).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitChanges {
+    pub commit: String,
+    pub time: i64,
+    pub author: String,
+    pub user: Option<String>,
+    pub actor: Option<String>,
+    pub paths: Vec<String>,
 }
 
 pub struct Git {
@@ -183,6 +197,41 @@ impl Git {
         Ok((entries, more))
     }
 
+    // Up to `count` commits of the whole vault, newest first, older than `before` if given,
+    // each with the paths it touched and its `Cortex-User`/`Cortex-Actor` trailers.
+    pub fn changes(
+        &self,
+        repo: &Path,
+        before: Option<&str>,
+        count: usize,
+    ) -> GitResult<Vec<CommitChanges>> {
+        if !self.has_commits(repo)? {
+            return Ok(Vec::new());
+        }
+        let format = format!(
+            "--format=%x1e%H%x1f%at%x1f%an%x1f%(trailers:key={USER_TRAILER},valueonly,separator=)%x1f%(trailers:key={ACTOR_TRAILER},valueonly,separator=)"
+        );
+        let output = run(
+            self.command(repo)
+                .args(["log", "-z", "--name-only", "--no-renames"])
+                .arg(format)
+                .arg(format!("--max-count={}", count + 1))
+                .arg(before.unwrap_or("HEAD"))
+                .arg("--"),
+            "log",
+        )?;
+        let mut commits = parse_changes(&output.stdout)?;
+        if let Some(before) = before
+            && commits
+                .first()
+                .is_some_and(|commit| commit.commit.starts_with(before))
+        {
+            commits.remove(0);
+        }
+        commits.truncate(count);
+        Ok(commits)
+    }
+
     // The bytes of `path` at each `commit`, `None` where it doesn't exist.
     pub fn blobs(
         &self,
@@ -301,6 +350,38 @@ fn parse_log(stdout: &[u8]) -> GitResult<Vec<LogEntry>> {
                     .parse()
                     .map_err(|_| GitError::Unparsed(record.to_owned()))?,
                 author: author.to_owned(),
+            })
+        })
+        .collect()
+}
+
+// `changes` records: `\x1e` then `%H\x1f%at\x1f%an\x1f<user>\x1f<actor>`, then the paths,
+// each ended by NUL (or a newline, which vault paths never hold).
+fn parse_changes(stdout: &[u8]) -> GitResult<Vec<CommitChanges>> {
+    String::from_utf8_lossy(stdout)
+        .split('\x1e')
+        .filter(|record| !record.trim().is_empty())
+        .map(|record| {
+            let end = record.find(['\0', '\n']).unwrap_or(record.len());
+            let (header, rest) = record.split_at(end);
+            let fields: Vec<&str> = header.split('\x1f').map(str::trim).collect();
+            let [commit, time, author, user, actor] = fields.as_slice() else {
+                return Err(GitError::Unparsed(header.to_owned()));
+            };
+            let given = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+            Ok(CommitChanges {
+                commit: (*commit).to_owned(),
+                time: time
+                    .parse()
+                    .map_err(|_| GitError::Unparsed(header.to_owned()))?,
+                author: (*author).to_owned(),
+                user: given(user),
+                actor: given(actor),
+                paths: rest
+                    .split(['\0', '\n'])
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
             })
         })
         .collect()

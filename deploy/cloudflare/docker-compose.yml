@@ -4,6 +4,9 @@
 # Setup:
 # - Create a tunnel in Cloudflare Zero Trust, put its token in ./secrets/tunnel_token.
 # - Route a hostname on your domain (e.g. sync.notes.example.com) to http://server:8080.
+# - For public page links, route a second hostname (e.g. notes.example.com) to
+#   http://server:8081, the public listener, never behind Cloudflare Access, and uncomment
+#   the CORTEX_PUBLIC_* lines below (docs/05 §2, Cloudflare Tunnel Setup).
 # - docker compose up -d
 # - docker compose exec server cortex-server init --admin <name> --email <email>
 # - docker compose exec server cortex-server pair <name>
@@ -21,14 +24,28 @@ services:
       # Only cloudflared reaches the server, so its CF-Connecting-IP header is trusted.
       CORTEX_TRUSTED_PROXY: cloudflare
       RUST_LOG: ${RUST_LOG:-info}
+      # Public page links, on the public listener (port 8081):
+      # CORTEX_PUBLIC_LINKS: 'true'
+      # CORTEX_PUBLIC_URL: https://notes.example.com
+      # CORTEX_PUBLIC_PROXY: cloudflare
       # With a backup deploy key (see below):
       # CORTEX_BACKUP_KEY: /run/secrets/backup_key
+      # Email for invites and sign-in links, over TLS (465, or STARTTLS on any other port).
+      # Put the password in ./secrets/smtp_password and uncomment its secret below too.
+      # CORTEX_SERVER_URL is where apps reach this server; emailed links point there.
+      # CORTEX_SERVER_URL: https://sync.notes.example.com
+      # SMTP_HOST: smtp.example.com
+      # SMTP_PORT: '587'
+      # SMTP_USER: notes@example.com
+      # SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # SMTP_FROM: CortexMD <notes@example.com>
     volumes:
       - cortex-data:/data
     # Off-site Git backup: put a deploy key, readable by uid 10001 and mode 600, in
-    # ./secrets/backup_key, then uncomment this and the secret below.
+    # ./secrets/backup_key. Uncomment this and the secrets below for the ones you use.
     # secrets:
     #   - backup_key
+    #   - smtp_password
     networks: [internal]
 
   cloudflared:
@@ -46,6 +63,8 @@ secrets:
     file: ./secrets/tunnel_token
   # backup_key:
   #   file: ./secrets/backup_key
+  # smtp_password:
+  #   file: ./secrets/smtp_password
 
 volumes:
   cortex-data:

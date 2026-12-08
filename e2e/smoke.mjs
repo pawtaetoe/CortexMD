@@ -1,67 +1,18 @@
 // Desktop smoke test (docs/05 §5): drives the built debug app through tauri-driver on a
 // throwaway home folder, so the app never sees the user's vault or settings.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { Key, remote } from 'webdriverio'
+import { Key } from 'webdriverio'
+import { WAIT_MS, startApp, stopDriver } from './driver.mjs'
 
-const APP = path.resolve(import.meta.dirname, '../target/debug/cortexmd')
 // One word the search index keeps whole. Typed text never doubles a letter, as
 // WebKitWebDriver drops the second of two equal keys in a row.
 const MARKER = 'zephyrsmoke'
 const TITLE = 'Smoke test'
-const WAIT_MS = 15_000
-
-// A port nothing listens on, so the session can't reach another driver.
-async function freePort() {
-  const server = createServer()
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address()
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
-
-// Rejects in plain words when `driver` fails to start or stops early.
-function driverFailure(driver) {
-  return new Promise((_, reject) => {
-    driver.once('error', (error) =>
-      reject(
-        error.code === 'ENOENT'
-          ? new Error(
-              'tauri-driver is not installed. Run `cargo install tauri-driver --locked` (docs/05 §5).',
-            )
-          : error,
-      ),
-    )
-    driver.once('exit', () =>
-      reject(new Error('tauri-driver stopped before it was ready. Its output above says why.')),
-    )
-  })
-}
-
-// Resolves once something listens on `port`, polling until `timeout` ms pass or `signal` aborts.
-async function waitForPort(port, timeout, signal) {
-  const end = Date.now() + timeout
-  for (;;) {
-    const open = await new Promise((resolve) => {
-      const socket = connect(port, '127.0.0.1')
-      socket.once('connect', () => {
-        socket.end()
-        resolve(true)
-      })
-      socket.once('error', () => resolve(false))
-    })
-    if (open) return
-    if (Date.now() > end) throw new Error(`Nothing listened on port ${port} in ${timeout} ms`)
-    await sleep(200, undefined, { signal })
-  }
-}
 
 // Vault-relative paths of the notes holding `text`; `.cortex/` is the app's own.
 async function notesWith(vault, text) {
@@ -74,37 +25,6 @@ async function notesWith(vault, text) {
     }
   }
   return found
-}
-
-// Sends `signal` to every process in `group`; false once none is left.
-function signalGroup(group, signal) {
-  try {
-    process.kill(-group, signal)
-    return true
-  } catch (error) {
-    if (error.code === 'ESRCH') return false
-    throw error
-  }
-}
-
-// Stops `driver` and what it started (WebKitWebDriver, the app and its WebKit processes,
-// all in its process group), forcing them after 5 s, and waits up to 10 s for all to exit.
-async function stopDriver(driver) {
-  if (!driver?.pid || !signalGroup(driver.pid, 'SIGTERM')) return
-  const forceAt = Date.now() + 5_000
-  const giveUpAt = forceAt + 5_000
-  let forced = false
-  while (signalGroup(driver.pid, 0)) {
-    if (Date.now() > giveUpAt) {
-      console.warn('The app or its driver was still running after SIGKILL.')
-      return
-    }
-    if (!forced && Date.now() > forceAt) {
-      forced = true
-      signalGroup(driver.pid, 'SIGKILL')
-    }
-    await sleep(100)
-  }
 }
 
 // Each step builds on the one before, as a person would use the app.
@@ -143,42 +63,9 @@ describe('desktop app', () => {
     vault = path.join(home, 'CortexMD')
     await mkdir(vault)
     await writeFile(path.join(vault, 'home.md'), '---\ntitle: Home\n---\n\nPages go here.\n')
-    // The app finds its vault and settings from these, so all of them point inside `home`.
-    const env = {
-      ...process.env,
-      HOME: home,
-      XDG_CONFIG_HOME: path.join(home, '.config'),
-      XDG_DATA_HOME: path.join(home, '.local/share'),
-      XDG_CACHE_HOME: path.join(home, '.cache'),
-      XDG_STATE_HOME: path.join(home, '.local/state'),
-    }
-    // Free ports for tauri-driver and WebKitWebDriver, never a driver someone else started.
-    const port = await freePort()
-    const nativePort = await freePort()
-    // Its own process group, so teardown can stop and wait for the app it starts too.
-    driver = spawn('tauri-driver', ['--port', String(port), '--native-port', String(nativePort)], {
-      env,
-      stdio: ['ignore', 'inherit', 'inherit'],
-      detached: true,
-    })
-    const polling = new AbortController()
-    try {
-      await Promise.race([waitForPort(port, WAIT_MS, polling.signal), driverFailure(driver)])
-    } finally {
-      polling.abort()
-    }
-    assert.equal(driver.exitCode, null, 'tauri-driver stopped before the session began')
-    browser = await remote({
-      hostname: '127.0.0.1',
-      port,
-      // Not 'warn': it logs every retry of an element React re-rendered.
-      logLevel: 'error',
-      capabilities: {
-        'tauri:options': { application: APP },
-        // WebKitWebDriver speaks classic WebDriver only.
-        'wdio:enforceWebDriverClassic': true,
-      },
-    })
+    ;({ browser } = await startApp(home, (started) => {
+      driver = started
+    }))
   })
 
   // Each cleanup runs even when the one before fails, so the run always exits.

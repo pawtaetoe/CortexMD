@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { findBlock, isIssueTask, linkTaskToIssue, taskTitle } from '../../github/taskToIssue.js'
 import { IS_APPLE } from '../../panels/palette.js'
 import {
   blockAt,
@@ -53,12 +54,24 @@ const SHORTCUTS = {
 // - `transfer(range, to)`: takes blocks out of the note (see `transferBlocks`), resolving to
 //   where they went; null while the note cannot take such a write.
 // - `notePath`: the open note's path, which Move to… never offers.
-// - `onError(error)`: shows a failed Turn into page or Move to….
-export function BlockHandle({ editor, codec, transfer = null, notePath, onError, children }) {
+// - `onError(error)`: shows a failed Turn into page, Move to… or Turn into issue.
+// - `issues` (optional): `{ repos, create(repo, title) }` for Turn into issue on a to-do,
+//   `repos` the mirrored ones and `create` resolving to the queued issue's name.
+export function BlockHandle({
+  editor,
+  codec,
+  transfer = null,
+  notePath,
+  onError,
+  issues = null,
+  children,
+}) {
   const wrapper = useRef(null)
   const [spot, setSpot] = useState(null)
   const [menu, setMenu] = useState(null)
   const [picker, setPicker] = useState(null)
+  // Which repository a to-do's issue goes to: `{ node, anchor }`.
+  const [repoMenu, setRepoMenu] = useState(null)
   const [notice, setNotice] = useState(null)
 
   // Where the handle goes for `block`, relative to the wrapper.
@@ -170,6 +183,11 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
       moveOut(range, { kind: 'newPage' }, 'Turned into a page')
       return editor.commands.focus()
     }
+    if (id === 'issue') {
+      if (issues.repos.length > 1) return setRepoMenu({ node: block.node, anchor: menu.anchor })
+      toIssue(block.node, issues.repos[0])
+      return editor.commands.focus()
+    }
     const actions = {
       duplicate: () => duplicateBlocks(editor, range),
       delete: () => deleteBlocks(editor, range),
@@ -189,6 +207,28 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
     transfer(range, to)
       .then(() => announce(done))
       .catch(onError)
+  }
+
+  // Queues the to-do `node` as an issue in `repo`, then links its line to it; a to-do
+  // edited meanwhile keeps the edit, and the issue stays.
+  const toIssue = (node, repo) => {
+    const title = taskTitle({ node })
+    issues
+      .create(repo, title)
+      .then((issue) => {
+        const block = findBlock(editor.state.doc, node)
+        if (!block) return announce('Created the issue. The to-do changed meanwhile, so it stays.')
+        linkTaskToIssue(editor, block, issue)
+        announce('Turned into an issue')
+      })
+      .catch(onError)
+  }
+
+  const pickRepo = (id) => {
+    const { node } = repoMenu
+    setRepoMenu(null)
+    toIssue(node, id.slice('repo:'.length))
+    editor.commands.focus()
   }
 
   const closePicker = useCallback(() => {
@@ -283,9 +323,27 @@ export function BlockHandle({ editor, codec, transfer = null, notePath, onError,
           editor={editor}
           codec={codec}
           canTransfer={Boolean(transfer)}
+          canIssue={Boolean(issues?.repos.length)}
           menu={menu}
           onRun={runItem}
           onClose={closeMenu}
+        />
+      )}
+      {repoMenu && (
+        <BlockMenu
+          groups={[
+            {
+              label: 'Create issue in',
+              items: issues.repos.map((repo) => ({ id: `repo:${repo}`, label: repo })),
+            },
+          ]}
+          anchor={repoMenu.anchor}
+          label="Create issue in"
+          onRun={pickRepo}
+          onClose={(returnFocus) => {
+            setRepoMenu(null)
+            if (returnFocus) editor.commands.focus()
+          }}
         />
       )}
       {picker && (
@@ -329,8 +387,9 @@ const menuTargets = (state, block) =>
 
 // The menu's items for `menu.block`, or the whole block selection when it is one of
 // them, with what does not apply disabled or left out. `canTransfer`: whether Turn into
-// page and Move to… can run; blocks without content have nothing to move.
-function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
+// page and Move to… can run; blocks without content have nothing to move. `canIssue`:
+// whether a to-do may become an issue.
+function BlockMenuFor({ editor, codec, canTransfer, canIssue, menu, onRun, onClose }) {
   const { block, anchor } = menu
   const { state } = editor
   const { doc } = state
@@ -371,6 +430,9 @@ function BlockMenuFor({ editor, codec, canTransfer, menu, onRun, onClose }) {
     },
     { id: 'page', label: 'Turn into page', disabled: !canTransfer || empty },
     { id: 'moveTo', label: 'Move to…', disabled: !canTransfer || empty },
+    ...(canIssue && !several && isIssueTask(block)
+      ? [{ id: 'issue', label: 'Turn into issue…' }]
+      : []),
     { id: 'delete', label: 'Delete' },
   ]
   // With the caret in this table, its row and column too: the keyboard way to them.

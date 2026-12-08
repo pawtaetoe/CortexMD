@@ -1,5 +1,5 @@
 import katex from 'katex'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { EDIT_MATH, applyMathEdit, isMath } from '../extensions/math.js'
 import { isComposing } from '../../ui/keys.js'
 import { placePopover } from '../../ui/placePopover.js'
@@ -17,7 +17,7 @@ function preview(latex, displayMode) {
 // Popover for editing an equation's LaTeX with a live preview (docs/03 §3), opened by the
 // editor's `editMath` event. Enter saves, Shift+Enter adds a line, Esc cancels, and a
 // click elsewhere saves.
-export function MathEditor({ editor }) {
+export const MathEditor = memo(function MathEditor({ editor }) {
   const [editing, setEditing] = useState(null)
 
   useEffect(() => {
@@ -55,7 +55,7 @@ export function MathEditor({ editor }) {
 
   if (!editing) return null
   return <MathPopover key={editing.pos} editing={editing} onClose={close} />
-}
+})
 
 function MathPopover({ editing, onClose }) {
   const { node, block, anchor } = editing

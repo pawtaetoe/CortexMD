@@ -1,0 +1,408 @@
+// The sidebar (docs/03 §4 item 0): New page, the title search, the page trees (Server,
+// Shared with me and Spaces above Local while a server is open, each folding on its own),
+// and Settings at the foot, with the Bin there too when only Local shows.
+import 'package:flutter/material.dart';
+
+import '../../rust/api/tree.dart';
+import '../../state/sidebar_state.dart';
+import '../../state/workspace.dart';
+import '../pressable.dart';
+import '../spaces/space_dialogs.dart';
+import '../tokens.dart';
+import 'section_heading.dart';
+import 'tree_row.dart';
+
+class Sidebar extends StatelessWidget {
+  const Sidebar({super.key, required this.workspace, required this.onOpen});
+
+  final Workspace workspace;
+  // Opens a page, its title morphing from the row.
+  final void Function(String path, String title) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final sidebar = workspace.sidebar;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Sidebar',
+      child: ColoredBox(
+        color: palette.sidebar,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.md, Space.lg, Space.md, Space.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Header(onNewPage: () => workspace.newPage()),
+              const SizedBox(height: Space.md),
+              _SearchField(onChanged: sidebar.search),
+              const SizedBox(height: Space.md),
+              Expanded(
+                child: _Trees(workspace: workspace, onOpen: onOpen),
+              ),
+              Divider(height: Space.lg, thickness: 1, color: palette.border),
+              _FootButton(
+                icon: Icons.calendar_month_outlined,
+                label: 'Calendar',
+                onPressed: workspace.openCalendar,
+              ),
+              // Each side's heading has its own Bin while more than one shows.
+              ValueListenableBuilder<List<Section>>(
+                valueListenable: sidebar.sections,
+                builder: (context, sections, _) => sections.length > 1
+                    ? const SizedBox.shrink()
+                    : _FootButton(
+                        icon: Icons.delete_outline,
+                        label: 'Bin',
+                        onPressed: () => workspace.openBin(),
+                      ),
+              ),
+              _FootButton(
+                icon: Icons.settings_outlined,
+                label: 'Settings',
+                onPressed: workspace.openSettings,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.onNewPage});
+
+  final VoidCallback onNewPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Row(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: Space.sm),
+          child: Text(
+            'CortexMD',
+            style: TextStyle(
+              fontSize: Font.ui,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
+              color: palette.text,
+            ),
+          ),
+        ),
+        const Spacer(),
+        Pressable(
+          onPressed: onNewPage,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, size: 16, color: palette.muted),
+              const SizedBox(width: 4),
+              Text(
+                'New page',
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.onChanged});
+
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    OutlineInputBorder border(Color colour) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Space.radius),
+      borderSide: BorderSide(color: colour),
+    );
+    return TextField(
+      onChanged: onChanged,
+      style: TextStyle(fontSize: Font.ui, color: palette.text),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: 'Search pages',
+        hintStyle: TextStyle(color: palette.faint),
+        prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+        prefixIconConstraints: const BoxConstraints(minWidth: 32),
+        filled: true,
+        fillColor: palette.raised,
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
+        enabledBorder: border(palette.border),
+        focusedBorder: border(palette.focus),
+      ),
+    );
+  }
+}
+
+// The sections in one lazy scrolling list; a group heading leads the shared pages and the
+// spaces.
+class _Trees extends StatelessWidget {
+  const _Trees({required this.workspace, required this.onOpen});
+
+  final Workspace workspace;
+  final void Function(String path, String title) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final sidebar = workspace.sidebar;
+    return ValueListenableBuilder<TreesStatus>(
+      valueListenable: sidebar.status,
+      builder: (context, status, _) => switch (status) {
+        TreesStatus.loading => const _TreeSkeleton(),
+        TreesStatus.failed => _TreeFailed(words: sidebar.failure, onRetry: workspace.refreshTrees),
+        TreesStatus.ready => ValueListenableBuilder<List<Section>>(
+          valueListenable: sidebar.sections,
+          builder: (context, sections, _) {
+            final serverOpen = sections.any((section) => section.kind == SideKind.server);
+            final firstShared = sections.indexWhere((section) => section.kind == SideKind.shared);
+            final firstSpace = sections.indexWhere((section) => section.kind == SideKind.space);
+            final local = sections.indexWhere((section) => section.kind == SideKind.local);
+            return CustomScrollView(
+              slivers: [
+                for (final (at, section) in sections.indexed) ...[
+                  if (at == firstShared)
+                    const SliverToBoxAdapter(child: GroupHeading('Shared with me')),
+                  if (at == firstSpace || (at == local && serverOpen && firstSpace < 0)) ...[
+                    SliverToBoxAdapter(
+                      child: GroupHeading(
+                        'Spaces',
+                        trailing: Builder(
+                          builder: (button) => Pressable(
+                            onPressed: () => showNewSpace(button, workspace),
+                            label: 'New space',
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(Icons.add, size: 14, color: Palette.of(context).muted),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
+                  ],
+                  if (sections.length > 1)
+                    SliverToBoxAdapter(
+                      child: SectionHeading(workspace: workspace, section: section),
+                    ),
+                  SideSection(workspace: workspace, section: section, onOpen: onOpen),
+                ],
+              ],
+            );
+          },
+        ),
+      },
+    );
+  }
+}
+
+class _NoSpaces extends StatelessWidget {
+  const _NoSpaces();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.sm),
+      child: Text(
+        'Spaces hold pages you work on with others.',
+        style: TextStyle(fontSize: Font.small, color: palette.muted),
+      ),
+    );
+  }
+}
+
+// One section's rows; rebuilds when its own rows change, never for another section.
+class SideSection extends StatelessWidget {
+  const SideSection({
+    super.key,
+    required this.workspace,
+    required this.section,
+    required this.onOpen,
+  });
+
+  final Workspace workspace;
+  final Section section;
+  final void Function(String path, String title) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final sidebar = workspace.sidebar;
+    return ValueListenableBuilder<List<VisibleRow>>(
+      valueListenable: sidebar.rowsOf(section.id),
+      builder: (context, rows, _) {
+        if (rows.isEmpty) {
+          if (sidebar.foldedOf(section.id).value) return const SliverToBoxAdapter();
+          return SliverToBoxAdapter(
+            child: _NoRows(
+              searching: sidebar.filter.value.trim().isNotEmpty,
+              onNewPage: section.writable ? () => workspace.newPage(section.id) : null,
+            ),
+          );
+        }
+        // Rows first built a while after the change (scrolled to) just show.
+        final recent =
+            DateTime.now().difference(sidebar.changedAt) < const Duration(milliseconds: 300);
+        return SliverFixedExtentList(
+          itemExtent: rowExtent,
+          delegate: SliverChildBuilderDelegate(
+            (context, index) {
+              final shown = rows[index];
+              return TreeRowTile(
+                key: ValueKey(shown.row.key),
+                shown: shown,
+                generation: sidebar.generation,
+                animate: recent,
+                currentPath: workspace.tabs.currentPath,
+                writable: section.writable,
+                onOpen: onOpen,
+                onToggle: sidebar.toggle,
+                onDrop: (page, parent) => workspace.movePage(page, parent: parent),
+              );
+            },
+            childCount: rows.length,
+            findChildIndexCallback: (key) {
+              final at = rows.indexWhere((shown) => ValueKey(shown.row.key) == key);
+              return at < 0 ? null : at;
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _NoRows extends StatelessWidget {
+  const _NoRows({required this.searching, required this.onNewPage});
+
+  final bool searching;
+  final VoidCallback? onNewPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final words = TextStyle(fontSize: Font.ui, color: palette.muted);
+    if (searching) {
+      return Padding(
+        padding: const EdgeInsets.all(Space.sm),
+        child: Text('No page titles match.', style: words),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.all(Space.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('No pages yet.', style: words),
+          if (onNewPage != null) ...[
+            const SizedBox(height: Space.xs),
+            Pressable(
+              onPressed: onNewPage,
+              child: Text(
+                'Make the first page',
+                style: TextStyle(fontSize: Font.ui, color: palette.link),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// Static bars where rows will be, with no pulse (docs/03 §4).
+class _TreeSkeleton extends StatelessWidget {
+  const _TreeSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Semantics(
+      label: 'Loading pages',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final width in const [0.7, 0.5, 0.8, 0.6, 0.45])
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
+              child: FractionallySizedBox(
+                widthFactor: width,
+                child: Container(
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: palette.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TreeFailed extends StatelessWidget {
+  const _TreeFailed({required this.words, required this.onRetry});
+
+  final String words;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(Space.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Couldn’t list your pages. $words',
+            style: TextStyle(fontSize: Font.ui, color: palette.error),
+          ),
+          const SizedBox(height: Space.sm),
+          Pressable(
+            onPressed: onRetry,
+            child: Text(
+              'Try again',
+              style: TextStyle(fontSize: Font.ui, color: palette.link),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FootButton extends StatelessWidget {
+  const _FootButton({required this.icon, required this.label, required this.onPressed});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Pressable(
+      onPressed: onPressed,
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: palette.muted),
+          const SizedBox(width: Space.sm),
+          Text(
+            label,
+            style: TextStyle(fontSize: Font.ui, color: palette.text),
+          ),
+        ],
+      ),
+    );
+  }
+}

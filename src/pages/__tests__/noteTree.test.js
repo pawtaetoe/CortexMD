@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ancestorKeys, ancestorPages, buildNoteTree, childPages } from '../noteTree.js'
+import { ancestorKeys, ancestorPages, buildNoteTree, childPages, shareNodes } from '../noteTree.js'
 
 const note = (path, title) => ({ path, title })
 // `title` per node, with children nested, for readable expectations.
@@ -49,6 +49,62 @@ describe('buildNoteTree', () => {
       ['plan', null],
       ['plan.conflict-d', conflict],
     ])
+  })
+})
+
+describe('shareNodes', () => {
+  const PAGES = [
+    note('a.md', 'A'),
+    note('a/b.md', 'B'),
+    note('a/c.md', 'C'),
+    note('d.md', 'D'),
+    note('d/e.md', 'E'),
+  ]
+  const before = buildNoteTree(PAGES)
+  const after = (pages) => shareNodes(before, buildNoteTree(pages))
+
+  it('keeps the tree before when the list reads the same', () => {
+    expect(after(PAGES.map((page) => ({ ...page })))).toBe(before)
+  })
+
+  it('makes new the changed row and the rows holding it, keeping the rest', () => {
+    const tree = after(
+      PAGES.map((page) => (page.path === 'a/c.md' ? { ...page, icon: '⭐' } : page)),
+    )
+    expect(tree).not.toBe(before)
+    expect(tree[0]).not.toBe(before[0])
+    expect(tree[0].children[0]).toBe(before[0].children[0])
+    expect(tree[0].children[1]).toMatchObject({ path: 'a/c.md', icon: '⭐' })
+    expect(tree[1]).toBe(before[1])
+  })
+
+  it('takes a renamed row in its new place, keeping its sub-pages', () => {
+    const tree = after(PAGES.map((page) => (page.path === 'd.md' ? { ...page, title: '0' } : page)))
+    expect(shape(tree)).toEqual([{ 0: ['E'] }, { A: ['B', 'C'] }])
+    expect(tree[0].children[0]).toBe(before[1].children[0])
+    expect(tree[1]).toBe(before[0])
+  })
+
+  it('makes new a row whose conflict copy now points elsewhere', () => {
+    const copy = (original) => [note('a.md', 'A'), { ...note('x.md', 'X'), conflict: { original } }]
+    const kept = buildNoteTree(copy('a.md'))
+    expect(shareNodes(kept, buildNoteTree(copy('a.md')))).toBe(kept)
+    expect(shareNodes(kept, buildNoteTree(copy(null)))[1]).not.toBe(kept[1])
+  })
+
+  it('takes added and removed rows', () => {
+    expect(shape(after([...PAGES, note('a/b/f.md', 'F')]))).toEqual([
+      { A: [{ B: ['F'] }, 'C'] },
+      { D: ['E'] },
+    ])
+    const tree = after(PAGES.filter((page) => page.path !== 'd/e.md'))
+    expect(shape(tree)).toEqual([{ A: ['B', 'C'] }, 'D'])
+    expect(tree[0]).toBe(before[0])
+  })
+
+  it('takes a tree with nothing before it whole', () => {
+    const tree = buildNoteTree(PAGES)
+    expect(shareNodes([], tree)).toEqual(tree)
   })
 })
 

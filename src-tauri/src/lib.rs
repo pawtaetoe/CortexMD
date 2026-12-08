@@ -1,430 +1,143 @@
-// Desktop only: the loopback MCP endpoint for agents (docs/02 §6, Not on Mobile) and the
-// watcher for other apps' edits, as no other app edits a phone's private vault.
+// The Tauri shell over app-core: the window, its plugins, and one command per `App` method.
+
+mod account_commands;
 #[cfg(desktop)]
 mod agent_commands;
-#[cfg(desktop)]
-mod agent_endpoint;
-#[cfg(desktop)]
-mod agent_guard;
-#[cfg(desktop)]
-mod agent_host;
-#[cfg(desktop)]
-mod agent_token;
 mod capture;
 mod commands;
-mod secret_store;
+mod github_admin_commands;
+mod github_commands;
+mod join_link;
+mod link_commands;
+// Desktop only: Import from Notion (docs/03 §6).
+#[cfg(desktop)]
+mod notion_import;
+mod peer_commands;
 mod server_commands;
-mod server_link;
-#[cfg(any(mobile, test))]
+mod share_commands;
+#[cfg(mobile)]
 mod share_inbox;
-mod sides;
-mod sync_runner;
+mod space_commands;
+mod templates;
 mod vault_commands;
-mod vault_place;
-#[cfg(desktop)]
-mod watcher;
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
+use std::path::Path;
 #[cfg(desktop)]
-use cortex_mcp::{AgentIdentity, CortexMcp, SystemClock};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use app_core::{ATTACHMENTS_FOLDER, App, AppPaths, EventSink, Platform, Stores, VAULT_FOLDER};
 use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, VaultPath, VaultService};
 
-#[cfg(desktop)]
-use crate::agent_endpoint::AgentAccess;
-#[cfg(desktop)]
-use crate::agent_host::AppVaultHost;
-use crate::secret_store::SecretStore;
-use crate::server_link::{ServerLink, ServerSettings, copy_folder};
-use crate::sides::Sides;
-use crate::sync_runner::{SyncEvent, Syncer};
-#[cfg(desktop)]
-use crate::watcher::VaultWatcher;
-
-// The event the webview hears with the Server side's sync status.
-const SYNC_STATUS: &str = "sync-status";
-// The event the webview hears with the note paths changed outside its own saves.
-pub(crate) const VAULT_CHANGED: &str = "vault-changed";
 // The event the webview hears when the mobile app comes back to the foreground.
 #[cfg(mobile)]
 const APP_RESUMED: &str = "app-resumed";
 
-pub(crate) const VAULT_FOLDER: &str = "CortexMD";
-pub(crate) const ATTACHMENTS_FOLDER: &str = ".attachments";
-const DEVICE_ID_FILE: &str = "device-id";
-// Whose vault this is, in history; one person per desktop vault for now.
-pub(crate) const LOCAL_USER: &str = "local";
-// Notes the launch pass takes into history per turn on the vault thread, so commands and
-// the watcher wait at most a moment in between.
-const ADOPT_CHUNK: usize = 25;
+// The webview hears app-core's events, and loads embeds through the asset protocol
+// (docs/03 §4).
+struct Window(AppHandle);
 
-pub struct AppState {
-    // The Local side's open vault, which a switch swaps on its thread (docs/03 §2), and the
-    // Server side's copy while a server is on and paired (docs/02 §4).
-    sides: Sides,
-    // The server the Server side belongs to.
-    server: Arc<ServerLink>,
-    // Syncs the Server side with it.
-    syncer: Arc<Syncer>,
-    // Where the Server side's copy keeps its index if it ever opens read-only, apart from
-    // the Local side's, as opening one vault clears the others' there.
-    server_index_cache: PathBuf,
-    // Names this device's conflict copies (docs/03 §2).
-    device_id: String,
-    // Watches the open vault for outside edits; None if it couldn't start.
-    #[cfg(desktop)]
-    watcher: Mutex<Option<VaultWatcher>>,
-    // The folder picked in the vault panel, waiting to be opened; the webview never names one.
-    // Desktop only: on mobile the vault is the app's own folder.
-    #[cfg(desktop)]
-    chosen: Mutex<Option<PathBuf>>,
-    // The folder that couldn't open at launch, until another vault opens. With no vault
-    // open, the window shows why (docs/03 §5).
-    unavailable: Mutex<Option<Unavailable>>,
-    // Held while a switch runs, so two never overlap.
-    switching: tokio::sync::Mutex<()>,
-    // Held while the list of opened vaults or the launch choice changes, so none is lost.
-    listing: Mutex<()>,
-    // Where a read-only vault keeps its index, in the app's cache folder.
-    index_cache: PathBuf,
-    // The local MCP endpoint for agents on this device (docs/02 §6).
-    #[cfg(desktop)]
-    agents: Arc<AgentAccess>,
-    // Held while shared text is captured, so a resume never captures a share twice.
-    #[cfg(mobile)]
-    sharing: tokio::sync::Mutex<()>,
-}
-
-// Why a vault folder couldn't open at launch.
-// - `default`: it is `<home>/CortexMD`, which Try again may make if it's missing.
-#[derive(Clone, Debug)]
-pub struct Unavailable {
-    root: PathBuf,
-    reason: String,
-    default: bool,
-}
-
-// A lock nothing can leave half-changed, so a panic elsewhere doesn't poison it for good.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-// The default vault folder (docs/03 §5): `<home>/CortexMD` on desktop; on mobile
-// `<app data>/CortexMD`, private to the app, so no storage permission is needed.
-pub(crate) fn default_vault(app: &AppHandle) -> tauri::Result<PathBuf> {
-    #[cfg(desktop)]
-    let parent = app.path().home_dir()?;
-    #[cfg(mobile)]
-    let parent = app.path().app_data_dir()?;
-    Ok(parent.join(VAULT_FOLDER))
-}
-
-// The default vault, made if missing.
-fn open_vault(root: &Path, index_cache: &Path) -> Result<Vault, VaultError> {
-    fs::create_dir_all(root)?;
-    open_renaming(root, index_cache)
-}
-
-// Opens the vault at `root`, renaming pages whose names won't work on every device
-// (docs/03 §2); the window lists them. A failure there leaves the vault open as it is.
-pub(crate) fn open_renaming(root: &Path, index_cache: &Path) -> Result<Vault, VaultError> {
-    let mut vault = Vault::open(root, index_cache)?;
-    match vault.rename_non_portable(&commands::human()) {
-        Ok(skipped) => {
-            for (path, error) in skipped {
-                eprintln!("Left {path} as it was while renaming pages for every device: {error}");
-            }
-        }
-        Err(error) => eprintln!("Couldn't finish renaming pages for every device: {error}"),
+impl EventSink for Window {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        let _ = self.0.emit(event, payload);
     }
-    Ok(vault)
-}
 
-// Why the vault at `root` didn't open, for the user; the full error goes to the log.
-fn failed(root: PathBuf, error: &VaultError, default: bool) -> Unavailable {
-    eprintln!("Couldn't open the vault at {}: {error}", root.display());
-    let reason = vault_place::open_failure(error);
-    Unavailable {
-        root,
-        reason,
-        default,
-    }
-}
-
-// The vault to open at launch, and the folder that couldn't open, if any: the chosen folder
-// if it still is a vault, else the default with the reason. A folder that is gone is never
-// made again. If neither opens, no vault is open and the window says why.
-fn open_at_launch(
-    saved: Option<PathBuf>,
-    default: &Path,
-    index_cache: &Path,
-) -> (Option<Vault>, Option<Unavailable>) {
-    let unavailable = match saved {
-        None => match open_vault(default, index_cache) {
-            Ok(vault) => return (Some(vault), None),
-            Err(error) => failed(default.to_path_buf(), &error, true),
-        },
-        Some(root) => {
-            let unavailable = match vault_place::unusable(&root) {
-                Some(reason) => Unavailable {
-                    root,
-                    reason: reason.to_owned(),
-                    default: false,
-                },
-                None => match open_renaming(&root, index_cache) {
-                    Ok(vault) => return (Some(vault), None),
-                    Err(error) => failed(root, &error, false),
-                },
-            };
-            match open_vault(default, index_cache) {
-                Ok(vault) => return (Some(vault), Some(unavailable)),
-                // The chosen folder is the one to show and try again.
-                Err(error) => eprintln!("The default vault didn't open either: {error}"),
-            }
-            unavailable
-        }
-    };
-    (None, Some(unavailable))
-}
-
-// A random id made on first launch and kept in the app's data folder.
-fn device_id(data_dir: &Path) -> io::Result<String> {
-    let file = data_dir.join(DEVICE_ID_FILE);
-    match fs::read_to_string(&file) {
-        Ok(id) if !id.trim().is_empty() => Ok(id.trim().to_owned()),
-        Ok(_) => write_device_id(data_dir, &file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => write_device_id(data_dir, &file),
-        Err(error) => Err(error),
-    }
-}
-
-fn write_device_id(data_dir: &Path, file: &Path) -> io::Result<String> {
-    // Eight hex chars keep conflict-copy names short.
-    let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-    fs::create_dir_all(data_dir)?;
-    fs::write(file, &id)?;
-    Ok(id)
-}
-
-// Hooks the vault just opened at `root` (canonical) up to the app: the webview may load
-// its attachments, a watcher follows outside edits, and history takes in what changed
-// while it was closed. Without a watcher (always on mobile) the app still works; outside
-// edits then show when the vault next opens.
-pub(crate) fn attach(app: &AppHandle, root: &Path) {
-    allow_attachments(app, root);
-    #[cfg(desktop)]
-    {
-        let state = app.state::<AppState>();
-        let watcher = VaultWatcher::start(app.clone(), root)
-            .inspect_err(|error| eprintln!("Not watching the vault for outside edits: {error}"))
-            .ok();
-        *lock(&state.watcher) = watcher;
-    }
-    tauri::async_runtime::spawn(adopt_since_last_open(app.clone(), root.to_path_buf()));
-}
-
-// Notes whose outside change could not be read; the next change or launch tries again.
-pub(crate) fn report_unadopted(failed: &[(VaultPath, VaultError)]) {
-    for (path, error) in failed {
-        eprintln!("Couldn't keep {} in history: {error}", path.as_str());
-    }
-}
-
-// Embeds load through the asset protocol (docs/03 §4). An earlier vault's folder stays
-// allowed, as the scope can't shrink; the webview only names the open vaults' files.
-pub(crate) fn allow_attachments(app: &AppHandle, root: &Path) {
-    let attachments = root.join(ATTACHMENTS_FOLDER);
-    if let Err(error) = app
-        .asset_protocol_scope()
-        .allow_directory(&attachments, true)
-    {
-        eprintln!("Embeds in this vault won't load: {error}");
-    }
-}
-
-// Takes into history what other apps changed while the vault at `root` was closed, and on
-// its first open keeps a copy of every note, a chunk at a time after the window is up.
-// Stops if another vault opens meanwhile; that one has its own pass.
-async fn adopt_since_last_open(app: AppHandle, root: PathBuf) {
-    let state = app.state::<AppState>();
-    let at = root.clone();
-    let pending = match state
-        .sides
-        .local
-        .run(move |vault| (vault.root() == at).then(|| vault.unadopted()))
-        .await
-    {
-        Ok(Some(Ok(paths))) => paths,
-        Ok(Some(Err(error))) => {
-            eprintln!("Couldn't check for outside changes: {error}");
-            return;
-        }
-        Ok(None) | Err(_) => return,
-    };
-    for chunk in pending.chunks(ADOPT_CHUNK) {
-        let chunk = chunk.to_vec();
-        let at = root.clone();
-        match state
-            .sides
-            .local
-            .run(move |vault| adopt_chunk(vault, &at, &chunk))
-            .await
+    // An earlier vault's folder stays allowed, as the scope can't shrink; the webview only
+    // names the open vaults' files.
+    fn allow_attachments(&self, root: &Path) {
+        let attachments = root.join(ATTACHMENTS_FOLDER);
+        if let Err(error) = self
+            .0
+            .asset_protocol_scope()
+            .allow_directory(&attachments, true)
         {
-            Ok(Some(Ok(failed))) => report_unadopted(&failed),
-            Ok(Some(Err(error))) => eprintln!("Couldn't keep outside changes in history: {error}"),
-            Ok(None) | Err(_) => return,
+            eprintln!("Embeds in this vault won't load: {error}");
         }
     }
 }
 
-// One chunk of the pass, or None once the vault at `root` is no longer the open one.
-fn adopt_chunk(
-    vault: &mut Vault,
-    root: &Path,
-    chunk: &[String],
-) -> Option<Result<Vec<(VaultPath, VaultError)>, VaultError>> {
-    (vault.root() == root).then(|| vault.adopt_external(chunk, LOCAL_USER))
+// Where the app keeps things: the default vault is `<home>/CortexMD` on desktop; on mobile
+// `<app data>/CortexMD`, private to the app, so no storage permission is needed (docs/03 §5).
+fn app_paths(app: &AppHandle) -> tauri::Result<AppPaths> {
+    let paths = app.path();
+    let data_dir = paths.app_data_dir()?;
+    #[cfg(desktop)]
+    let parent = paths.home_dir()?;
+    #[cfg(mobile)]
+    let parent = data_dir.clone();
+    Ok(AppPaths {
+        cache_dir: paths.app_cache_dir()?,
+        home: paths.home_dir().ok(),
+        default_vault: parent.join(VAULT_FOLDER),
+        data_dir,
+    })
 }
 
-// The Server side's copy, when a server is on and paired; with none, or if the copy won't
-// open, the app starts with the Local side alone and says why in the log.
-fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
-    let settings = ServerSettings::load(data_dir);
-    let url = settings
-        .url
-        .filter(|_| settings.enabled && settings.device_id.is_some())?;
-    server_commands::open_copy(&copy_folder(data_dir, &url), index_cache)
-        .inspect_err(|error| eprintln!("The Server side didn't open: {error:?}"))
-        .ok()
-}
-
-// The tools over the app's own vault threads, one per side, acting as this device's agent;
-// the window hears of their writes as of another app's (docs/02 §6).
+// The credential store on desktop.
 #[cfg(desktop)]
-fn agent_access(app: &AppHandle, sides: &Sides, device_id: &str, data_dir: PathBuf) -> AgentAccess {
-    let app = app.clone();
-    let changed = Arc::new(move |paths: Vec<String>| {
-        let _ = app.emit(VAULT_CHANGED, paths);
-    });
-    let identity = AgentIdentity {
-        user: LOCAL_USER.to_owned(),
-        device_id: device_id.to_owned(),
-    };
-    let host = AppVaultHost::new(sides.local.queue(), sides.server.queue(), changed);
-    let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
-    AgentAccess::new(data_dir, mcp, Arc::new(secret_store::Keyring::AGENT))
+fn stores(_data_dir: &Path) -> Stores {
+    use app_core::public_links::KeyringAddresses;
+    use app_core::secret_store::Keyring;
+
+    Stores {
+        device_token: Arc::new(Keyring::DEVICE),
+        github_token: Arc::new(Keyring::GITHUB),
+        github_admin_token: Arc::new(Keyring::GITHUB_ADMIN),
+        link_addresses: Arc::new(KeyringAddresses),
+        agent_token: Arc::new(Keyring::AGENT),
+    }
 }
 
-// Where the Server side's device token is kept: the credential store on desktop.
-#[cfg(desktop)]
-fn device_token_store(_data_dir: &Path) -> Arc<dyn SecretStore> {
-    Arc::new(secret_store::Keyring::DEVICE)
-}
-
-// On mobile, a file in the app's private data folder until the Android Keystore holds it.
+// On mobile, files in the app's private data folder until the Android Keystore holds them.
 #[cfg(mobile)]
-fn device_token_store(data_dir: &Path) -> Arc<dyn SecretStore> {
-    Arc::new(secret_store::SecretFile::device(data_dir.to_path_buf()))
+fn stores(data_dir: &Path) -> Stores {
+    use app_core::public_links::FileAddresses;
+    use app_core::secret_store::SecretFile;
+
+    Stores {
+        device_token: Arc::new(SecretFile::device(data_dir.to_path_buf())),
+        github_token: Arc::new(SecretFile::github(data_dir.to_path_buf())),
+        github_admin_token: Arc::new(SecretFile::github_admin(data_dir.to_path_buf())),
+        link_addresses: Arc::new(FileAddresses {
+            data_dir: data_dir.to_path_buf(),
+        }),
+    }
 }
 
-// Sync for the Server side; the window hears its status, and its pulls as other apps' edits.
-fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &str) -> Arc<Syncer> {
-    let window = app.clone();
-    let notify = Arc::new(move |event: SyncEvent| {
-        let _ = match event {
-            SyncEvent::Status(status) => window.emit(SYNC_STATUS, status),
-            SyncEvent::Changed(paths) => window.emit(VAULT_CHANGED, paths),
-        };
-    });
-    let runtime = tauri::async_runtime::handle().inner().clone();
-    Syncer::new(
-        Arc::clone(link),
-        sides.server.queue(),
-        device_id.to_owned(),
-        notify,
-        runtime,
-    )
-}
+#[cfg(desktop)]
+const PLATFORM: Platform = Platform::Desktop;
+#[cfg(mobile)]
+const PLATFORM: Platform = Platform::Mobile;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default();
+    // First, as it must be: a second launch hands its arguments, a join link among them, to
+    // this one and quits.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        join_link::show_window(app);
+    }));
+    let builder = builder
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init());
+    // The Admin tier's unlock prompt (docs/04 §5, Unlock Gate).
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_biometric::init());
+    builder
         .setup(|app| {
-            let paths = app.path();
-            let data_dir = paths.app_data_dir()?;
-            let saved = vault_place::saved_root(&data_dir).unwrap_or_else(|error| {
-                eprintln!("Couldn't read which vault folder was chosen: {error}");
-                None
-            });
-            let default = default_vault(app.handle())?;
-            let index_cache = paths.app_cache_dir()?.join("read-only-indexes");
-            let (vault, unavailable) = open_at_launch(saved, &default, &index_cache);
-            let root = vault.as_ref().map(|vault| vault.root().to_path_buf());
-            // Lists a vault opened before there was a list, too.
-            if let Some(root) = &root
-                && let Err(error) = vault_place::add_known_vault(&data_dir, root)
-            {
-                eprintln!("Couldn't list the vault folder for switching: {error}");
-            }
-            let vault = VaultService::start(vault)?;
-            let device_id = device_id(&data_dir)?;
-            let token_store = device_token_store(&data_dir);
-            let server = Arc::new(ServerLink::new(data_dir.clone(), token_store));
-            let server_index_cache = paths.app_cache_dir()?.join("server-read-only-indexes");
-            let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
-            let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
-            let sides = Sides::new(vault, VaultService::start(server_copy)?);
-            #[cfg(desktop)]
-            let agents = Arc::new(agent_access(app.handle(), &sides, &device_id, data_dir));
-            let syncer = syncer(app.handle(), &server, &sides, &device_id);
-            app.manage(AppState {
-                sides,
-                server,
-                syncer: Arc::clone(&syncer),
-                server_index_cache,
-                device_id,
-                #[cfg(desktop)]
-                watcher: Mutex::new(None),
-                #[cfg(desktop)]
-                chosen: Mutex::new(None),
-                unavailable: Mutex::new(unavailable),
-                switching: tokio::sync::Mutex::new(()),
-                listing: Mutex::new(()),
-                index_cache,
-                #[cfg(desktop)]
-                agents: Arc::clone(&agents),
-                #[cfg(mobile)]
-                sharing: tokio::sync::Mutex::new(()),
-            });
-            if let Some(root) = root {
-                attach(app.handle(), &root);
-            }
-            if let Some(root) = &server_root {
-                allow_attachments(app.handle(), root);
-            }
-            #[cfg(desktop)]
-            agents.launch();
-            let handle = app.handle().clone();
-            let launched = server_root.is_some();
-            tauri::async_runtime::spawn(async move {
-                handle.state::<AppState>().server.load_token().await;
-                syncer.start();
-                // The first round, once the token is in.
-                if launched {
-                    syncer.opened().await;
-                }
-            });
+            let paths = app_paths(app.handle())?;
+            let stores = stores(&paths.data_dir);
+            let window: Arc<dyn EventSink> = Arc::new(Window(app.handle().clone()));
+            let runtime = tauri::async_runtime::handle().inner().clone();
+            app.manage(App::start(paths, PLATFORM, stores, window, runtime)?);
+            join_link::listen(app.handle());
             Ok(())
         })
-        // Coming back to the window catches up with the server.
+        // Coming back to the window catches up with the server and GitHub.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
-                window.state::<AppState>().syncer.request();
+                window.state::<App>().foreground();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -456,13 +169,23 @@ pub fn run() {
             commands::compare_notes,
             commands::keep_copy,
             commands::keep_theirs,
+            commands::accept_review,
+            commands::dismiss_review,
+            commands::reply_review,
+            commands::start_comment,
+            commands::delete_comment,
             commands::attachment_info,
             commands::import_attachment,
             commands::set_cover,
             commands::open_attachment,
             capture::capture,
+            commands::folder_view,
+            templates::new_from_template,
+            templates::open_today,
+            #[cfg(desktop)]
+            notion_import::import_notion,
             #[cfg(mobile)]
-            share_inbox::mobile::capture_shared,
+            share_inbox::capture_shared,
             vault_commands::vault_info,
             #[cfg(desktop)]
             vault_commands::choose_vault_folder,
@@ -489,6 +212,114 @@ pub fn run() {
             server_commands::pair_server,
             server_commands::server_status,
             server_commands::sync_now,
+            server_commands::join_server,
+            server_commands::server_sign_in,
+            join_link::take_join_link,
+            join_link::read_join_link,
+            account_commands::server_me,
+            account_commands::server_devices,
+            account_commands::server_revoke_device,
+            account_commands::server_device_code,
+            account_commands::server_agent_tokens,
+            account_commands::server_create_agent_token,
+            account_commands::server_revoke_agent_token,
+            account_commands::server_people,
+            account_commands::server_invite_person,
+            account_commands::server_reinvite_person,
+            account_commands::server_promote_person,
+            account_commands::server_remove_person,
+            space_commands::list_spaces,
+            space_commands::create_space,
+            space_commands::rename_space,
+            space_commands::set_space_agents,
+            space_commands::delete_space,
+            space_commands::transfer_space,
+            space_commands::space_members,
+            space_commands::add_space_member,
+            space_commands::set_space_role,
+            space_commands::remove_space_member,
+            space_commands::make_space,
+            space_commands::space_to_personal,
+            space_commands::space_changes,
+            space_commands::space_change_versions,
+            space_commands::set_editing,
+            space_commands::space_presence,
+            share_commands::shared_roots,
+            share_commands::shared_presence,
+            share_commands::shared_pages,
+            share_commands::page_shares,
+            share_commands::share_page,
+            share_commands::unshare_page,
+            share_commands::share_impact,
+            share_commands::end_shares,
+            link_commands::page_links,
+            link_commands::create_link,
+            link_commands::copy_link,
+            link_commands::update_link,
+            link_commands::new_link_code,
+            link_commands::revoke_link,
+            peer_commands::peers_list,
+            peer_commands::peer_add,
+            peer_commands::peer_edit,
+            peer_commands::peer_remove,
+            github_commands::github_info,
+            github_commands::github_set_token,
+            github_commands::github_remove_token,
+            github_commands::github_set_repos,
+            github_commands::github_available_repos,
+            github_commands::github_status,
+            github_commands::github_refresh,
+            github_commands::github_projects,
+            github_commands::github_issues,
+            github_commands::github_board,
+            github_commands::github_issue,
+            github_commands::github_briefs,
+            github_commands::github_create_issue,
+            github_commands::github_edit_issue,
+            github_commands::github_comment,
+            github_commands::github_set_status,
+            github_commands::github_resolve,
+            github_commands::github_issue_note,
+            github_admin_commands::github_admin_info,
+            github_admin_commands::github_set_admin_token,
+            github_admin_commands::github_remove_admin_token,
+            github_admin_commands::github_admin_unlock,
+            github_admin_commands::github_admin_repos,
+            github_admin_commands::github_admin_environments,
+            github_admin_commands::github_admin_secrets,
+            github_admin_commands::github_admin_set_secret,
+            github_admin_commands::github_admin_delete_secret,
+            github_admin_commands::github_admin_variables,
+            github_admin_commands::github_admin_set_variable,
+            github_admin_commands::github_admin_delete_variable,
+            github_admin_commands::github_admin_collaborators,
+            github_admin_commands::github_admin_invitations,
+            github_admin_commands::github_admin_invite,
+            github_admin_commands::github_admin_set_role,
+            github_admin_commands::github_admin_remove_collaborator,
+            github_admin_commands::github_admin_cancel_invitation,
+            github_admin_commands::github_admin_rulesets,
+            github_admin_commands::github_admin_ruleset,
+            github_admin_commands::github_admin_set_enforcement,
+            github_admin_commands::github_admin_protect_default,
+            github_admin_commands::github_admin_runs,
+            github_admin_commands::github_admin_rerun_failed,
+            github_admin_commands::github_admin_cancel_run,
+            github_admin_commands::github_admin_workflows,
+            github_admin_commands::github_admin_dispatch,
+            github_admin_commands::github_admin_hooks,
+            github_admin_commands::github_admin_add_hook,
+            github_admin_commands::github_admin_delete_hook,
+            github_admin_commands::github_admin_ping_hook,
+            github_admin_commands::github_admin_deliveries,
+            github_admin_commands::github_admin_redeliver,
+            github_admin_commands::github_admin_deploy_keys,
+            github_admin_commands::github_admin_add_deploy_key,
+            github_admin_commands::github_admin_delete_deploy_key,
+            github_admin_commands::github_admin_repo_settings,
+            github_admin_commands::github_admin_update_repo,
+            github_admin_commands::github_admin_set_topics,
+            github_admin_commands::github_admin_archive,
         ])
         .build(tauri::generate_context!())
         .expect("CortexMD failed to start")
@@ -500,7 +331,7 @@ pub fn run() {
 #[cfg(mobile)]
 fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
     if let tauri::RunEvent::Resumed = event {
-        app.state::<AppState>().syncer.request();
+        app.state::<App>().foreground();
         let _ = app.emit(APP_RESUMED, ());
     }
 }
@@ -508,86 +339,29 @@ fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
 #[cfg(desktop)]
 fn on_run_event(_app: &AppHandle, _event: tauri::RunEvent) {}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// Asks for a file or folder from the main window's dialog; None if the user cancels.
+#[cfg(desktop)]
+async fn pick(
+    app: &AppHandle,
+    dialog: impl FnOnce(
+        tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>,
+    ) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>,
+    folder: bool,
+) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
 
-    #[test]
-    fn launch_opens_the_chosen_vault_or_falls_back_without_making_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let default = dir.path().join("CortexMD");
-        let chosen = dir.path().join("Notes");
-        fs::create_dir_all(chosen.join(".cortex")).unwrap();
-        let cache = dir.path().join("cache");
-
-        let (vault, unavailable) = open_at_launch(Some(chosen.clone()), &default, &cache);
-        assert_eq!(vault.unwrap().root(), fs::canonicalize(&chosen).unwrap());
-        assert!(unavailable.is_none());
-        assert!(!default.exists());
-
-        let gone = dir.path().join("Unplugged");
-        let (vault, unavailable) = open_at_launch(Some(gone.clone()), &default, &cache);
-        assert_eq!(vault.unwrap().root(), fs::canonicalize(&default).unwrap());
-        let unavailable = unavailable.unwrap();
-        assert_eq!(unavailable.root, gone);
-        assert!(!unavailable.default);
-        assert!(!gone.exists());
+    let (picked, choice) = tokio::sync::oneshot::channel();
+    let mut builder = dialog(app.dialog().file());
+    if let Some(window) = app.get_webview_window("main") {
+        builder = builder.set_parent(&window);
     }
-
-    // Windows can't hold the name, so this runs on Unix.
-    #[cfg(unix)]
-    #[test]
-    fn launch_renames_pages_whose_names_wont_work_everywhere() {
-        let dir = tempfile::tempdir().unwrap();
-        let chosen = dir.path().join("Notes");
-        fs::create_dir_all(chosen.join(".cortex")).unwrap();
-        fs::write(chosen.join("Plan: Q3.md"), "# Plan\n").unwrap();
-        let cache = dir.path().join("cache");
-
-        let (vault, _) = open_at_launch(Some(chosen.clone()), &dir.path().join("x"), &cache);
-        let renamed = vault.unwrap().take_renamed().renamed;
-        assert_eq!(renamed.len(), 1);
-        assert_eq!(renamed[0].to, "Plan- Q3.md");
-        assert!(chosen.join("Plan- Q3.md").is_file());
+    let send = move |path| {
+        let _ = picked.send(path);
+    };
+    if folder {
+        builder.pick_folder(send);
+    } else {
+        builder.pick_file(send);
     }
-
-    #[test]
-    fn launch_opens_no_vault_when_neither_folder_can_be_one() {
-        let dir = tempfile::tempdir().unwrap();
-        // A file where the default folder would go can't become a vault.
-        let default = dir.path().join("CortexMD");
-        fs::write(&default, "").unwrap();
-        let cache = dir.path().join("cache");
-
-        let (vault, unavailable) = open_at_launch(None, &default, &cache);
-        assert!(vault.is_none());
-        let unavailable = unavailable.unwrap();
-        assert_eq!(unavailable.root, default);
-        assert!(unavailable.default);
-        assert!(unavailable.reason.contains("not a folder"));
-
-        let gone = dir.path().join("Unplugged");
-        let (vault, unavailable) = open_at_launch(Some(gone.clone()), &default, &cache);
-        assert!(vault.is_none());
-        let unavailable = unavailable.unwrap();
-        assert_eq!(unavailable.root, gone);
-        assert!(!unavailable.default);
-    }
-
-    #[test]
-    fn the_launch_pass_stops_once_another_vault_is_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
-        let mut vault = Vault::open(dir.path(), cache.path()).unwrap();
-        fs::write(dir.path().join("a.md"), "# A\n").unwrap();
-        let chunk = ["a.md".to_owned()];
-        assert!(adopt_chunk(&mut vault, Path::new("/elsewhere"), &chunk).is_none());
-        let root = vault.root().to_path_buf();
-        assert!(
-            adopt_chunk(&mut vault, &root, &chunk)
-                .unwrap()
-                .unwrap()
-                .is_empty()
-        );
-    }
+    choice.await.ok().flatten()?.into_path().ok()
 }

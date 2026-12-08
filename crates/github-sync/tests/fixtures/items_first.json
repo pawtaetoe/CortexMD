@@ -1,0 +1,31 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query ProjectItems", "\"after\":null", "\"id\":\"P_1\""],
+    "response": {
+      "status": 200,
+      "body": { "data": { "node": { "items": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [
+          {
+            "id": "PI_1",
+            "updatedAt": "2026-12-01T10:05:00Z",
+            "content": { "number": 1, "repository": { "nameWithOwner": "o/r" } },
+            "fieldValues": { "nodes": [
+              { "name": "Todo", "field": { "id": "F_status" } },
+              { "text": "First", "field": { "id": "F_title" } },
+              {}
+            ] }
+          },
+          {
+            "id": "PI_draft",
+            "updatedAt": "2026-12-01T10:06:00Z",
+            "content": {},
+            "fieldValues": { "nodes": [] }
+          }
+        ]
+      } } } }
+    }
+  }
+]

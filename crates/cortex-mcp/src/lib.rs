@@ -2,6 +2,9 @@
 // `/mcp` route and the desktop app's loopback endpoint. Authentication is the mounting
 // side's job.
 mod clock;
+mod github;
+mod github_host;
+mod guest;
 mod host;
 mod params;
 mod reply;
@@ -11,8 +14,10 @@ use rmcp::transport::streamable_http_server::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 
 pub use clock::{Clock, LocalMinute, SystemClock};
+pub use github_host::{GitHubHost, MirrorFuture, MirrorTask, MirrorUnavailable};
 pub use host::{
-    HostFuture, SharedVault, Side, SidesFuture, VaultHost, VaultTask, VaultUnavailable,
+    GuestLens, HostFuture, LensTask, SharedVault, Side, SidesFuture, VaultHost, VaultTask,
+    VaultUnavailable,
 };
 pub use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
 pub use server::{AgentIdentity, CortexMcp};

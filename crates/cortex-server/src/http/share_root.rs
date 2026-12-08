@@ -1,0 +1,638 @@
+// Share roots on the device routes (docs/02 §4, Share Roots; docs/06 §10): sync, history,
+// presence and comments on `p-<page_id>` serve only the caller's visible set, at paths
+// relative to the root's folder, with links projected (Link Projection). Every check runs on
+// the owner's vault thread in the same task as the work it guards. A path outside the
+// visible set answers exactly as one that doesn't exist; an action above the caller's level
+// is POLICY_DENIED. The root itself can't be moved or deleted from a share.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use vault_core::{
+    Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
+    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, merge,
+};
+
+use crate::db::shares::Upload;
+use crate::db::users::UserRow;
+use crate::domain::events::ServerEvent;
+use crate::domain::git::Git;
+use crate::domain::secrets::random_hex;
+use crate::domain::shares::{self, Grant, Level, ShareView, is_share_root};
+use crate::domain::vault_host::HostedVault;
+use crate::http::{ApiError, AppState, blocking};
+
+pub(crate) const ATTACHMENTS_DIR: &str = ".attachments/";
+// Random bytes in a guest upload's fresh attachment id: 12 hex characters.
+pub(crate) const UPLOAD_ID_BYTES: usize = 6;
+
+// A share root the caller has a share of, before it is resolved on the owner's vault.
+pub struct Root {
+    hosted: Arc<HostedVault>,
+    grant: Grant,
+}
+
+// The share root `vault_id` for `user`; NOT_FOUND as for any vault they can't open.
+pub async fn open(state: &AppState, user: &UserRow, vault_id: &str) -> Result<Root, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let (asking, id) = (user.clone(), vault_id.to_owned());
+    let grant = blocking(move || Ok(directory.grant(&asking, &id)?))
+        .await?
+        .ok_or_else(|| ApiError::not_found("vault"))?;
+    let hosted = state
+        .vaults
+        .get_or_open(&grant.vault_id)
+        .await
+        .ok_or_else(|| ApiError::not_found("vault"))?;
+    Ok(Root { hosted, grant })
+}
+
+impl Root {
+    // The owner's vault folder, where an upload is received.
+    pub fn owner_root(&self) -> &std::path::Path {
+        &self.hosted.root
+    }
+
+    // `work` on the owner's vault thread with the root as the caller sees it now.
+    async fn run<T: Send + 'static>(
+        &self,
+        state: &AppState,
+        work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        shares::with_view(&state.directory, &self.hosted, self.grant.clone(), work)
+            .await?
+            .unwrap_or_else(|| Err(ApiError::not_found("vault")))
+    }
+}
+
+// The one answer for a path outside the visible set, whether or not anything is there.
+pub(crate) fn hidden() -> ApiError {
+    ApiError::not_found("file")
+}
+
+// A vault error as the guest may see it: never naming an owner path.
+pub(crate) fn guest_error(error: VaultError, guest: &str) -> ApiError {
+    match error {
+        VaultError::NotFound(_) => hidden(),
+        VaultError::PathInvalid { reason, .. } => ApiError::Vault(VaultError::PathInvalid {
+            path: guest.to_owned(),
+            reason,
+        }),
+        VaultError::AmbiguousQuote { quote, matches, .. } => {
+            ApiError::Vault(VaultError::AmbiguousQuote {
+                path: guest.to_owned(),
+                quote,
+                matches,
+            })
+        }
+        VaultError::AlreadyExists(_) => ApiError::Code(
+            ErrorCode::AlreadyExists,
+            Some(format!("{guest} already exists")),
+        ),
+        error @ (VaultError::FrontmatterInvalid | VaultError::TooLarge { .. }) => {
+            ApiError::Vault(error)
+        }
+        error => ApiError::Internal(error.to_string()),
+    }
+}
+
+fn conflict(guest: &str, current: RevHash) -> ApiError {
+    ApiError::Vault(VaultError::Conflict {
+        path: guest.to_owned(),
+        current,
+    })
+}
+
+// POLICY_DENIED unless the caller's level at owner note `owner` is at least `needed`.
+pub(crate) fn need(view: &ShareView, owner: &str, needed: Level) -> Result<(), ApiError> {
+    let level = view.level_at(owner);
+    if level >= needed {
+        return Ok(());
+    }
+    Err(ApiError::denied(match level {
+        Level::View => "You can only view this page.",
+        Level::Comment | Level::Edit => "You can comment on this page but not edit it.",
+    }))
+}
+
+// The owner's path of guest note `guest`, when it is in the root's namespace.
+pub(crate) fn owner_note(view: &ShareView, guest: &VaultPath) -> Result<VaultPath, ApiError> {
+    view.scope
+        .to_owner(guest.as_str())
+        .and_then(|owner| VaultPath::parse(&owner).ok())
+        .ok_or_else(hidden)
+}
+
+pub(crate) fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn projected(projection: &Projection, bytes: &[u8]) -> String {
+    projection.project(&text(bytes))
+}
+
+// Records each `(projected, raw)` hash pair the caller was served, for merging their pushes.
+async fn record_bases(state: &AppState, user_id: i64, bases: Vec<(RevHash, RevHash)>) {
+    if bases.is_empty() {
+        return;
+    }
+    let directory = Arc::clone(&state.directory);
+    let recorded = blocking(move || {
+        for (projected, raw) in bases {
+            directory.record_base(user_id, projected.as_str(), raw.as_str())?;
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(error) = recorded {
+        tracing::error!(?error, "Couldn't record a served base");
+    }
+}
+
+// Every visible path with its projected hash; always full, as nothing outside is listed.
+pub async fn manifest(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+) -> Result<Manifest, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    root.run(state, |vault, view| {
+        let all = vault
+            .sync_manifest(0, None)
+            .map_err(|error| guest_error(error, ""))?;
+        let projection = view.projection();
+        let mut entries = Vec::new();
+        for entry in all.entries.into_iter().filter(|entry| !entry.deleted) {
+            let Some(guest) = view.guest_path(&entry.path) else {
+                continue;
+            };
+            let hash = match entry.path.ends_with(".md") {
+                true => {
+                    let path = VaultPath::parse(&entry.path)?;
+                    match vault.read(&path) {
+                        Ok((bytes, _)) => Some(
+                            RevHash::of(projected(&projection, &bytes).as_bytes())
+                                .as_str()
+                                .to_owned(),
+                        ),
+                        Err(VaultError::NotFound(_)) => continue,
+                        Err(error) => return Err(guest_error(error, &guest)),
+                    }
+                }
+                false => entry.hash,
+            };
+            entries.push(ManifestEntry {
+                path: guest,
+                hash,
+                deleted: false,
+                seq: entry.seq,
+            });
+        }
+        Ok(Manifest {
+            server_version: all.server_version,
+            min_client_version: all.min_client_version,
+            epoch: all.epoch,
+            seq: all.seq,
+            full: true,
+            entries,
+            moves: Vec::new(),
+        })
+    })
+    .await
+}
+
+pub async fn get_file(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    path: VaultPath,
+) -> Result<RemoteFile, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let (file, base) = root
+        .run(state, move |vault, view| {
+            let owner = view.owner_path(&path).ok_or_else(hidden)?;
+            let file = vault
+                .sync_file(&owner)
+                .map_err(|error| guest_error(error, path.as_str()))?;
+            if !owner.is_note() {
+                return Ok((file, None));
+            }
+            let bytes = projected(&view.projection(), &file.bytes).into_bytes();
+            let hash = RevHash::of(&bytes);
+            let base = (hash.clone(), file.hash);
+            let file = RemoteFile {
+                bytes,
+                hash,
+                seq: file.seq,
+            };
+            Ok((file, Some(base)))
+        })
+        .await?;
+    record_bases(state, user.id, base.into_iter().collect()).await;
+    Ok(file)
+}
+
+// A push of `bytes` to guest path `path`, made on projected `base`. A note is mapped back to
+// the owner's links and merged in projected text; an attachment the guest can't see is
+// stored under a fresh id, never reusing a file with the same bytes.
+pub async fn put_file(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    path: VaultPath,
+    bytes: Vec<u8>,
+    base: Option<RevHash>,
+) -> Result<PushReply, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let actor = Actor::new(&user.name, ActorKind::Sync);
+    if path.as_str().starts_with(ATTACHMENTS_DIR) {
+        return upload(state, &root, user, path, bytes, actor).await;
+    }
+    let raw_base = match &base {
+        Some(base) => {
+            let directory = Arc::clone(&state.directory);
+            let (user_id, base) = (user.id, base.as_str().to_owned());
+            blocking(move || Ok(directory.raw_base(user_id, &base)?))
+                .await?
+                .and_then(|raw| RevHash::parse(&raw))
+        }
+        None => None,
+    };
+    let (reply, served) = root
+        .run(state, move |vault, view| {
+            let owner = owner_note(view, &path)?;
+            need(view, owner.as_str(), Level::Edit)?;
+            let guest = path.as_str();
+            let pushed = String::from_utf8(bytes).map_err(|_| {
+                ApiError::Vault(VaultError::PathInvalid {
+                    path: guest.to_owned(),
+                    reason: "a note must be UTF-8 text",
+                })
+            })?;
+            let saved = save_projected(
+                vault,
+                view,
+                &owner,
+                guest,
+                &pushed,
+                Pushing {
+                    base: base.as_ref(),
+                    raw_base: raw_base.as_ref(),
+                    actor: &actor,
+                },
+            )?;
+            let reply = PushReply {
+                merged: saved.text != pushed,
+                hash: Some(saved.hash.as_str().to_owned()),
+                seq: saved.seq,
+            };
+            Ok((reply, (saved.hash, saved.raw)))
+        })
+        .await?;
+    record_bases(state, user.id, vec![served]).await;
+    Ok(reply)
+}
+
+// What a save on projected text was made on, and by whom.
+pub(crate) struct Pushing<'a> {
+    // The projected hash the text was edited from.
+    pub base: Option<&'a RevHash>,
+    // The owner's hash that projected base was served from, when known.
+    pub raw_base: Option<&'a RevHash>,
+    pub actor: &'a Actor,
+}
+
+// A save as stored: its projected text and hash, the owner's hash and the sync seq.
+pub(crate) struct Saved {
+    pub text: String,
+    pub hash: RevHash,
+    pub raw: RevHash,
+    pub seq: i64,
+}
+
+// Saves projected text `pushed` to owner note `owner`, mapped back to the owner's links and
+// three-way merged in projected text when the note moved on since `base`; `CONFLICT` when
+// the merge can't settle. Errors name the note by guest path `guest`.
+pub(crate) fn save_projected(
+    vault: &mut Vault,
+    view: &ShareView,
+    owner: &VaultPath,
+    guest: &str,
+    pushed: &str,
+    pushing: Pushing,
+) -> Result<Saved, ApiError> {
+    let Pushing {
+        base,
+        raw_base,
+        actor,
+    } = pushing;
+    let projection = view.projection();
+    let current = match vault.read(owner) {
+        Ok((bytes, hash)) => Some((text(&bytes), hash)),
+        Err(VaultError::NotFound(_)) => None,
+        Err(error) => return Err(guest_error(error, guest)),
+    };
+    let raw = match &current {
+        None => projection.unproject(pushed, &[]),
+        Some((current, _)) => {
+            let seen = projection.project(current);
+            let seen_hash = RevHash::of(seen.as_bytes());
+            if base == Some(&seen_hash) || seen == pushed {
+                projection.unproject(pushed, &[current])
+            } else {
+                let base_text = raw_base
+                    .map(|raw| vault.sync_base(raw))
+                    .transpose()
+                    .map_err(|error| guest_error(error, guest))?
+                    .flatten()
+                    .map(|bytes| text(&bytes));
+                let merged = base_text.as_ref().and_then(|base_text| {
+                    let base_seen = projection.project(base_text);
+                    (Some(&RevHash::of(base_seen.as_bytes())) == base)
+                        .then(|| merge(&base_seen, &seen, pushed))
+                });
+                let Some(Merge::Clean(merged)) = merged else {
+                    return Err(conflict(guest, seen_hash));
+                };
+                let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
+                projection.unproject(&merged, &known)
+            }
+        }
+    };
+    let expected = current.map(|(_, hash)| hash);
+    let stored = vault
+        .sync_push(owner, raw.as_bytes(), expected.as_ref(), actor)
+        .map_err(|error| guest_error(error, guest))?;
+    let (stored, seq) = match stored {
+        Pushed::Accepted { seq, .. } => (raw.into_bytes(), seq),
+        Pushed::Merged { bytes, seq, .. } => (bytes, seq),
+    };
+    let seen = projected(&projection, &stored);
+    Ok(Saved {
+        hash: RevHash::of(seen.as_bytes()),
+        raw: RevHash::of(&stored),
+        text: seen,
+        seq,
+    })
+}
+
+// An attachment push: one the guest can already see is kept as it is (attachments never
+// change); any other is stored under a fresh random id, mapped from the name the guest gave.
+async fn upload(
+    state: &AppState,
+    root: &Root,
+    user: &UserRow,
+    path: VaultPath,
+    bytes: Vec<u8>,
+    actor: Actor,
+) -> Result<PushReply, ApiError> {
+    let fresh =
+        random_hex(UPLOAD_ID_BYTES).map_err(|error| ApiError::Internal(error.to_string()))?;
+    let (reply, uploaded) = root
+        .run(state, move |vault, view| {
+            if view.top_level() < Level::Edit {
+                return Err(ApiError::denied("You can't add files to this page."));
+            }
+            let guest = path.as_str();
+            let name = guest.strip_prefix(ATTACHMENTS_DIR).unwrap_or_default();
+            if let Some(owner) = view.owner_path(&path) {
+                let (current, hash) = vault
+                    .read(&owner)
+                    .map_err(|error| guest_error(error, guest))?;
+                if current != bytes {
+                    return Err(conflict(guest, hash));
+                }
+                let seq = vault
+                    .sync_file(&owner)
+                    .map_err(|error| guest_error(error, guest))?
+                    .seq;
+                let reply = PushReply {
+                    merged: false,
+                    hash: Some(hash.as_str().to_owned()),
+                    seq,
+                };
+                return Ok((reply, None));
+            }
+            if name.is_empty() || name.contains('/') {
+                return Err(hidden());
+            }
+            let stored = match name.rsplit_once('.') {
+                Some((_, ext)) => format!("{fresh}.{ext}"),
+                None => fresh,
+            };
+            let owner = VaultPath::parse(&format!("{ATTACHMENTS_DIR}{stored}"))?;
+            let pushed = vault
+                .sync_push(&owner, &bytes, None, &actor)
+                .map_err(|error| guest_error(error, guest))?;
+            let mut reply = PushReply::from(&pushed);
+            reply.merged = false;
+            reply.hash = Some(RevHash::of(&bytes).as_str().to_owned());
+            Ok((reply, Some((name.to_owned(), stored))))
+        })
+        .await?;
+    if let Some((guest_name, owner_name)) = uploaded {
+        let directory = Arc::clone(&state.directory);
+        let (vault_id, page_id) = (root.grant.vault_id.clone(), root.grant.page_id.clone());
+        let user_id = user.id;
+        blocking(move || {
+            Ok(directory.record_upload(&Upload {
+                vault_id: &vault_id,
+                page_id: &page_id,
+                user_id,
+                guest_name: &guest_name,
+                owner_name: &owner_name,
+            })?)
+        })
+        .await?;
+    }
+    Ok(reply)
+}
+
+// A guest's delete of a page below the root, made on projected `base`.
+pub async fn delete_file(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    path: VaultPath,
+    base: RevHash,
+) -> Result<PushReply, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let actor = Actor::new(&user.name, ActorKind::Sync);
+    root.run(state, move |vault, view| {
+        let guest = path.as_str();
+        if !path.is_note() {
+            return match view.owner_path(&path) {
+                Some(_) => Err(ApiError::denied("Attachments stay on a shared page.")),
+                None => Err(hidden()),
+            };
+        }
+        let owner = owner_note(view, &path)?;
+        if view.is_root(owner.as_str()) {
+            return Err(hidden());
+        }
+        need(view, owner.as_str(), Level::Edit)?;
+        let (bytes, hash) = vault
+            .read(&owner)
+            .map_err(|error| guest_error(error, guest))?;
+        let seen = RevHash::of(projected(&view.projection(), &bytes).as_bytes());
+        if seen != base {
+            return Err(conflict(guest, seen));
+        }
+        let deleted = vault
+            .sync_delete(&owner, &hash, &actor)
+            .map_err(|error| guest_error(error, guest))?;
+        Ok(PushReply::from(&deleted))
+    })
+    .await
+}
+
+// A guest's move of a page below the root to another path below it. Links to it in pages
+// the guest can't see follow in the same commit; the guest's client mends the visible ones.
+pub async fn move_file(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    from: VaultPath,
+    to: VaultPath,
+) -> Result<PushReply, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let actor = Actor::new(&user.name, ActorKind::Sync);
+    root.run(state, move |vault, view| {
+        let from_owner = owner_note(view, &from)?;
+        let to_owner = owner_note(view, &to)?;
+        if view.is_root(from_owner.as_str()) {
+            return Err(hidden());
+        }
+        need(view, from_owner.as_str(), Level::Edit)?;
+        need(view, to_owner.as_str(), Level::Edit)?;
+        let hidden = |owner: &str| view.guest_path(owner).is_none();
+        let moved = vault
+            .sync_move_rewriting(&from_owner, &to_owner, hidden, &actor)
+            .map_err(|error| guest_error(error, to.as_str()))?;
+        let mut reply = PushReply::from(&moved);
+        let (bytes, _) = vault
+            .read(&to_owner)
+            .map_err(|error| guest_error(error, to.as_str()))?;
+        reply.hash = Some(
+            RevHash::of(projected(&view.projection(), &bytes).as_bytes())
+                .as_str()
+                .to_owned(),
+        );
+        Ok(reply)
+    })
+    .await
+}
+
+// What the history routes need for guest note `path`: the owner's repository and path, and
+// the view to project versions with.
+pub async fn history_target(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    path: VaultPath,
+) -> Result<(Arc<Git>, PathBuf, VaultPath, ShareView), ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let (owner, view) = root
+        .run(state, move |_, view| {
+            Ok((owner_note(view, &path)?, view.clone()))
+        })
+        .await?;
+    Ok((
+        Arc::clone(&state.git),
+        root.hosted.root.clone(),
+        owner,
+        view,
+    ))
+}
+
+// A heartbeat on a visible page, or on none.
+pub async fn presence(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    path: Option<VaultPath>,
+) -> Result<(), ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let path = root
+        .run(state, move |_, view| {
+            if let Some(path) = &path {
+                owner_note(view, path)?;
+            }
+            Ok(path)
+        })
+        .await?;
+    state
+        .presence
+        .heartbeat(vault_id, user, path.as_ref().map(VaultPath::as_str));
+    Ok(())
+}
+
+// A comment operation on guest note `path`: commenting needs `comment`, resolving `edit`.
+pub async fn comment(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    path: VaultPath,
+    op: CommentOp,
+) -> Result<Commented, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let actor = Actor::new(&user.name, ActorKind::Sync);
+    let writer = user.name.clone();
+    root.run(state, move |vault, view| {
+        let owner = owner_note(view, &path)?;
+        let needed = match op {
+            CommentOp::Resolve { .. } => Level::Edit,
+            _ => Level::Comment,
+        };
+        need(view, owner.as_str(), needed)?;
+        vault
+            .comment(&owner, &op, &writer, Some(&view.projection()), &actor)
+            .map_err(|error| guest_error(error, path.as_str()))
+    })
+    .await
+}
+
+// The `change` events a guest gets for a change to an owner's vault: one per share root
+// of theirs there, with the visible paths only. Shares are read afresh, so an ended one
+// stops at once.
+pub async fn translate(state: &AppState, user: &UserRow, event: &ServerEvent) -> Vec<ServerEvent> {
+    let ServerEvent::Change { vault_id, paths } = event else {
+        return Vec::new();
+    };
+    if is_share_root(vault_id) || user.vault() == Some(vault_id.as_str()) {
+        return Vec::new();
+    }
+    let directory = Arc::clone(&state.directory);
+    let (asking, owner) = (user.clone(), vault_id.clone());
+    let grants = match blocking(move || Ok(directory.grants_in(&asking, &owner)?)).await {
+        Ok(grants) => grants,
+        Err(error) => {
+            tracing::error!(?error, "Couldn't read a guest's shares");
+            return Vec::new();
+        }
+    };
+    let mut events = Vec::new();
+    for grant in grants {
+        let Some(hosted) = state.vaults.get_or_open(vault_id).await else {
+            continue;
+        };
+        let share_vault_id = grant.share_vault_id();
+        let changed = paths.clone();
+        let seen = shares::with_view(&state.directory, &hosted, grant, move |_, view| {
+            changed
+                .iter()
+                .filter_map(|path| view.guest_path(path))
+                .collect::<Vec<_>>()
+        })
+        .await;
+        if let Ok(Some(seen)) = seen
+            && (!seen.is_empty() || paths.is_empty())
+        {
+            events.push(ServerEvent::Change {
+                vault_id: share_vault_id,
+                paths: seen,
+            });
+        }
+    }
+    events
+}

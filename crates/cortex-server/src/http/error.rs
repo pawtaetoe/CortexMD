@@ -29,10 +29,15 @@ impl ApiError {
     pub fn not_found(what: &str) -> Self {
         Self::Code(ErrorCode::NotFound, Some(format!("{what} does not exist")))
     }
+
+    // `POLICY_DENIED` with words for people.
+    pub fn denied(message: &str) -> Self {
+        Self::Code(ErrorCode::PolicyDenied, Some(message.to_owned()))
+    }
 }
 
-// The HTTP status for each code. Desktop-only codes never reach the server's routes,
-// so they are server faults here.
+// The HTTP status for each code. Desktop-only and MCP-only codes never reach the server's
+// routes, so they are server faults here.
 pub fn status_for(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
@@ -45,7 +50,9 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
         ErrorCode::PolicyDenied => StatusCode::FORBIDDEN,
         ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCode::NotAnImage => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        ErrorCode::FrontmatterInvalid => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::FrontmatterInvalid | ErrorCode::AmbiguousQuote => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
         ErrorCode::FileInUse => StatusCode::LOCKED,
         ErrorCode::FormatUnreadable
         | ErrorCode::Internal
@@ -58,7 +65,8 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::TooBroad
         | ErrorCode::Busy
         | ErrorCode::NotReadable
-        | ErrorCode::ServerOffline => StatusCode::INTERNAL_SERVER_ERROR,
+        | ErrorCode::ServerOffline
+        | ErrorCode::RepoNotAllowed => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -131,13 +139,76 @@ impl From<GitError> for ApiError {
     }
 }
 
+// Directory errors a person can act on get their own words; the rest are server faults.
 impl From<DirectoryError> for ApiError {
     fn from(error: DirectoryError) -> Self {
+        let exists = |message: &str| Self::Code(ErrorCode::AlreadyExists, Some(message.into()));
         match error {
             DirectoryError::InvalidCode => Self::Unauthorized,
-            DirectoryError::DeviceNameTaken => {
-                Self::Code(ErrorCode::AlreadyExists, Some(error.to_string()))
+            DirectoryError::DeviceNameTaken => exists(&error.to_string()),
+            DirectoryError::EmailTaken => {
+                exists("Someone on this server already has that email address.")
             }
+            DirectoryError::UserNameTaken => exists("Too many people are named like this one."),
+            DirectoryError::PeerEmailTaken => exists("A peer already has that email address."),
+            DirectoryError::InvalidEmail => Self::denied("That email address doesn't look right."),
+            DirectoryError::EmptyName => Self::denied("Enter a name."),
+            DirectoryError::InvalidGitHubLogin => Self::denied(
+                "A GitHub username is up to 39 letters, digits and dashes, not starting or ending with a dash.",
+            ),
+            DirectoryError::TooManyPeers(max) => {
+                Self::denied(&format!("At most {max} peers can be uploaded at once."))
+            }
+            DirectoryError::RemovingAdmin => Self::denied("The admin can't be removed."),
+            DirectoryError::UnknownUser(_) => Self::not_found("person"),
+            DirectoryError::UnknownDevice(_) => Self::not_found("device"),
+            DirectoryError::UnknownToken(_) => Self::not_found("agent token"),
+            DirectoryError::UnknownPeer(_) => Self::not_found("peer"),
+            DirectoryError::UnknownSpace(_) => Self::not_found("space"),
+            DirectoryError::UnknownMember(_) => Self::not_found("member"),
+            DirectoryError::NotSpaceOwner => Self::denied("Only this space's owner can do that."),
+            DirectoryError::GuestCreatingSpace => Self::denied("Guests can't create spaces."),
+            DirectoryError::GuestOwner => Self::denied("A guest can't own a space."),
+            DirectoryError::SpaceSlugTaken => exists("Too many spaces are named like this one."),
+            DirectoryError::AlreadyMember(_) => exists("They're already a member of this space."),
+            DirectoryError::OwnerRole => {
+                Self::denied("The owner's role changes only by transferring ownership.")
+            }
+            DirectoryError::InvalidRole => Self::denied("A member's role is editor or viewer."),
+            DirectoryError::InvalidAgentAccess => {
+                Self::denied("Agent access is read_write, read_only or none.")
+            }
+            DirectoryError::NoMemberGiven => {
+                Self::denied("Choose a person or enter an email address.")
+            }
+            DirectoryError::InvalidLevel => {
+                Self::denied("A share's level is view, comment or edit.")
+            }
+            DirectoryError::GuestSharing => Self::denied("Guests can't share pages."),
+            DirectoryError::SharingWithOwner => Self::denied("This page is already yours."),
+            DirectoryError::PageIdTaken => Self::Code(
+                ErrorCode::Conflict,
+                Some("Another page already uses this page's id.".to_owned()),
+            ),
+            DirectoryError::UnknownShare(_) => Self::not_found("share"),
+            DirectoryError::UnknownLink(_) => Self::not_found("link"),
+            DirectoryError::InvalidLinkLevel => {
+                Self::denied("A link's level is read, comment or write.")
+            }
+            DirectoryError::InvalidLinkScope => {
+                Self::denied("A link is for anyone or invited people only.")
+            }
+            DirectoryError::InvalidLinkName => Self::Code(
+                ErrorCode::PathInvalid,
+                Some("A link name is lowercase letters, digits and inner hyphens.".to_owned()),
+            ),
+            DirectoryError::NameNeedsSecret => Self::denied(
+                "A name alone can be guessed. Set a password or make the link for invited people only.",
+            ),
+            DirectoryError::WeakLinkPassword => Self::denied(
+                "A named link's password needs 10 or more characters and must be hard to guess.",
+            ),
+            DirectoryError::LinkNameTaken => exists("That link name is taken."),
             DirectoryError::Vault(error) => Self::Vault(error),
             other => Self::Internal(other.to_string()),
         }
@@ -159,6 +230,7 @@ mod tests {
             (ErrorCode::TooLarge, 413),
             (ErrorCode::NotAnImage, 415),
             (ErrorCode::FrontmatterInvalid, 422),
+            (ErrorCode::AmbiguousQuote, 422),
             (ErrorCode::ReadOnly, 409),
             (ErrorCode::FormatUnreadable, 500),
             (ErrorCode::FileInUse, 423),

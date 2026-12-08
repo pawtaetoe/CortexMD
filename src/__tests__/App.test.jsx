@@ -9,10 +9,13 @@ import {
   capture,
   compareNotes,
   createNote,
+  folderView,
   keepTheirs,
   linkedFrom,
   listNotes,
   movePage,
+  newFromTemplate,
+  openToday,
   readNote,
   saveNote,
 } from '../vault/vault.js'
@@ -23,7 +26,10 @@ vi.mock('../vault/vault.js', async (importOriginal) => ({
   capture: vi.fn(),
   compareNotes: vi.fn(async () => [[{ kind: 'added', text: 'Mine' }]]),
   createNote: vi.fn(),
+  folderView: vi.fn(async () => ({ notes: [], more: false })),
   keepTheirs: vi.fn(async () => {}),
+  newFromTemplate: vi.fn(),
+  openToday: vi.fn(),
   linkedFrom: vi.fn(async () => []),
   listNotes: vi.fn(),
   movePage: vi.fn(),
@@ -31,6 +37,20 @@ vi.mock('../vault/vault.js', async (importOriginal) => ({
   pageInfo: vi.fn(async () => ({ modified: 0, words: 2 })),
   readNote: vi.fn(async () => ({ body: '## Plan\n\nText\n', properties: {}, rev: 'r1' })),
   saveNote: vi.fn(),
+}))
+
+vi.mock('../server/account.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  onJoinLink: vi.fn(async () => () => {}),
+  takeJoinLink: vi.fn(async () => null),
+}))
+
+vi.mock('../github/github.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  githubInfo: vi.fn(async () => ({ token: 'none', repos: [], agentRepos: [] })),
+  githubStatus: vi.fn(async () => null),
+  onGitHubChanged: vi.fn(async () => () => {}),
+  onGitHubStatus: vi.fn(async () => () => {}),
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -160,6 +180,141 @@ describe('App, New page', () => {
     const title = container.querySelector('input[aria-label="Title"]')
     expect(title.value).toBe('Untitled')
     expect(document.activeElement).toBe(title)
+    // Selected whole, so the name typed replaces "Untitled" instead of following it.
+    expect([title.selectionStart, title.selectionEnd]).toEqual([0, 'Untitled'.length])
+  })
+})
+
+describe('App, Today and templates from the palette', () => {
+  const TEMPLATE = { path: 'templates/meeting.md', title: 'Meeting' }
+  const render = (items) =>
+    act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={{ items, last: null }} />),
+    )
+  // Opens the palette with Ctrl+K and runs the command titled `title`.
+  async function runCommand(title) {
+    act(() =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }),
+      ),
+    )
+    await settle()
+    const option = [...document.querySelectorAll('[role="option"]')].find((element) =>
+      element.textContent.startsWith(title),
+    )
+    await act(async () => option.click())
+    await settle()
+  }
+
+  it('opens Today’s page, the cursor in its text', async () => {
+    const today = { path: 'inbox/2026-12-08.md', title: '2026-12-08' }
+    openToday.mockResolvedValue(today.path)
+    await render(BEFORE)
+    listNotes.mockResolvedValue([...BEFORE, today])
+    await runCommand('Open Today')
+    expect(openToday).toHaveBeenCalledOnce()
+    expect(readNote).toHaveBeenLastCalledWith(today.path)
+    expect(container.querySelector('.note-content')).not.toBeNull()
+  })
+
+  it('says Today couldn’t open, and why', async () => {
+    openToday.mockRejectedValue(new Error('The server is unreachable.'))
+    await render(BEFORE)
+    await runCommand('Open Today')
+    expect(container.querySelector('[role="alert"]').textContent).toContain(
+      'Couldn’t open Today. The server is unreachable.',
+    )
+  })
+
+  it('names a page from a template, then opens it', async () => {
+    const made = { path: 'sync.md', title: 'Sync' }
+    newFromTemplate.mockResolvedValue(made)
+    await render([...BEFORE, TEMPLATE])
+    listNotes.mockResolvedValue([...BEFORE, TEMPLATE, made])
+    await runCommand('New from template: Meeting')
+    const field = document.querySelector('input[aria-label="Page title"]')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Sync')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    expect(newFromTemplate).toHaveBeenCalledWith('templates/meeting.md', 'Sync')
+    expect(document.querySelector('input[aria-label="Page title"]')).toBeNull()
+    expect(readNote).toHaveBeenLastCalledWith('sync.md')
+  })
+})
+
+describe('App, a page’s Table and Kanban', () => {
+  const ITEMS = [
+    { path: 'board.md', title: 'Board' },
+    { path: 'board/ship.md', title: 'Ship' },
+  ]
+  const render = () =>
+    act(async () =>
+      root.render(
+        <App
+          vault={{ root: VAULT, name: 'Notes' }}
+          initial={{
+            items: ITEMS,
+            last: { entry: ITEMS[0], note: { body: 'Text\n', properties: {}, rev: 'r1' } },
+          }}
+        />,
+      ),
+    )
+  const choice = (label) =>
+    [...container.querySelectorAll('[role="radio"]')].find((each) => each.textContent === label)
+
+  beforeEach(() => {
+    listNotes.mockResolvedValue(ITEMS)
+    folderView.mockResolvedValue({
+      notes: [{ ...ITEMS[1], icon: null, rev: 'r1', properties: { status: 'active' } }],
+      more: false,
+    })
+  })
+
+  it('switches a page with sub-pages to its Table, remembered on this device', async () => {
+    await render()
+    expect(choice('Document').getAttribute('aria-checked')).toBe('true')
+    await act(async () => choice('Table').click())
+    await settle()
+    expect(folderView).toHaveBeenCalledWith('board.md')
+    expect(container.querySelector('table')).not.toBeNull()
+    expect(container.querySelector('.note-content')).toBeNull()
+    expect(stored('views')).toEqual({ 'board.md': 'table' })
+
+    await act(async () => choice('Kanban').click())
+    await settle()
+    expect(container.querySelector('section h2').textContent).toContain('Active')
+    expect(stored('views')).toEqual({ 'board.md': 'kanban' })
+  })
+
+  it('reads the document again on the way back, and forgets the choice', async () => {
+    localStorage.setItem(`cortexmd.views:${VAULT}`, JSON.stringify({ 'board.md': 'table' }))
+    await render()
+    expect(container.querySelector('table')).not.toBeNull()
+    readNote.mockClear()
+    await act(async () => choice('Document').click())
+    await settle()
+    expect(readNote).toHaveBeenCalledWith('board.md')
+    expect(container.querySelector('.note-content')).not.toBeNull()
+    expect(stored('views')).toEqual({})
+  })
+
+  it('offers no views on a page without sub-pages', async () => {
+    listNotes.mockResolvedValue(BEFORE)
+    await act(async () =>
+      root.render(
+        <App
+          vault={{ root: VAULT, name: 'Notes' }}
+          initial={{
+            items: BEFORE,
+            last: { entry: BEFORE[0], note: { body: 'Text\n', properties: {}, rev: 'r1' } },
+          }}
+        />,
+      ),
+    )
+    expect(choice('Table')).toBeUndefined()
   })
 })
 
@@ -474,6 +629,47 @@ describe('App, a vault on a network drive', () => {
   })
 })
 
+describe('App, page properties in the ⋯ menu', () => {
+  const menuItem = (start) =>
+    [...document.querySelectorAll('[data-item]')].find((item) => item.textContent.startsWith(start))
+
+  it('shows type, status and agent access there, and sets status from it', async () => {
+    const note = {
+      body: 'Text\n',
+      properties: { title: 'A', type: 'meeting', status: 'review' },
+      rev: 'r1',
+    }
+    const initial = { items: BEFORE, last: { entry: BEFORE[0], note } }
+    await act(async () =>
+      root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />),
+    )
+    // None of them under the title.
+    expect(container.querySelector('dl')).toBeNull()
+    const options = container.querySelector('button[aria-label="Page options"]')
+    act(() => options.click())
+    await settle()
+    expect(menuItem('Status').textContent).toBe('StatusReview')
+    expect(menuItem('Agent access').textContent).toBe('Agent accessEmpty')
+    expect(document.querySelector('[role="menu"]').textContent).toContain('Type: meeting')
+
+    act(() => menuItem('Status').click())
+    await settle()
+    const list = document.querySelector('[role="listbox"][aria-label="Status"]')
+    expect(document.activeElement).toBe(list)
+    const done = [...list.querySelectorAll('[role="option"]')].find(
+      (option) => option.textContent === 'Done',
+    )
+    act(() => done.click())
+    await settle()
+    // The list closes back to the ⋯ button, and the menu shows the new value.
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+    expect(document.activeElement).toBe(options)
+    act(() => options.click())
+    await settle()
+    expect(menuItem('Status').textContent).toBe('StatusDone')
+  })
+})
+
 describe('App, a vault made by a newer CortexMD', () => {
   async function openIn(vault, body = 'Text\n', properties = { title: 'A' }) {
     const note = { body, properties, rev: 'r1' }
@@ -510,9 +706,14 @@ describe('App, a vault made by a newer CortexMD', () => {
       expect(buttonNamed(label)).toBeUndefined()
     }
     expect(container.querySelector('#property-tags-input')).toBeNull()
-    expect(container.querySelector('button[aria-labelledby="property-status"]')).toBeNull()
-    expect(container.textContent).toContain('Active')
     expect(container.textContent).toContain('plan')
+    // Status shows in the ⋯ menu, with nothing to change it.
+    act(() => buttonNamed('Page options').click())
+    const status = [...document.querySelectorAll('[data-item]')].find((item) =>
+      item.textContent.startsWith('Status'),
+    )
+    expect(status.textContent).toBe('StatusActive')
+    expect(status.getAttribute('aria-disabled')).toBe('true')
   })
 
   it('drops any change to a read-only note, so nothing waits to save', async () => {
@@ -560,6 +761,235 @@ describe('App, a move that hasn’t reached the server', () => {
     await moveInsideX()
     expect(container.querySelector('[role="alert"]').textContent).toContain(notice)
     expect(stored('folds')).toEqual({ 'x/a.md': [FOLD] })
+  })
+})
+
+describe('App, tabs', () => {
+  const TEXTS = { 'a.md': 'A text\n', 'x.md': 'X text\n', 'x/a.md': 'A text\n' }
+  const note = (path) => ({ body: TEXTS[path], properties: {}, rev: 'r1' })
+  const render = (initial = { items: BEFORE, last: { entry: BEFORE[0], note: note('a.md') } }) =>
+    act(async () => root.render(<App vault={{ root: VAULT, name: 'Notes' }} initial={initial} />))
+  // Each tab's title, the active one marked with `*`.
+  const tabNames = () =>
+    [...container.querySelectorAll('[role="tab"]')].map(
+      (tab) => `${tab.getAttribute('aria-selected') === 'true' ? '*' : ''}${tab.textContent}`,
+    )
+  const tabNamed = (title) =>
+    [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === title)
+  const shownText = () => container.querySelector('.note-content')?.editor.getText()
+  const news = () => container.querySelector('p[role="status"].sr-only').textContent
+  const row = (path) => container.querySelector(`nav [data-note-link="${path}"]`)
+  const click = async (element, init = {}) => {
+    await act(async () =>
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })),
+    )
+    await settle()
+  }
+  const press = async (init) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+    await act(async () => window.dispatchEvent(event))
+    await settle()
+    return event
+  }
+  const saved = { status: 'saved', note: note('a.md'), merged: false }
+
+  beforeEach(() => {
+    readNote.mockImplementation(async (path) => note(path))
+    saveNote.mockResolvedValue(saved)
+  })
+  afterEach(() =>
+    readNote.mockImplementation(async () => ({
+      body: '## Plan\n\nText\n',
+      properties: {},
+      rev: 'r1',
+    })),
+  )
+
+  it('opens a Ctrl+clicked page in a background tab, the view staying as it is', async () => {
+    await render()
+    expect(tabNames()).toEqual(['*A'])
+    await click(row('x.md'), { ctrlKey: true })
+    expect(tabNames()).toEqual(['*A', 'X'])
+    expect(shownText()).toBe('A text')
+    expect(readNote).not.toHaveBeenCalledWith('x.md')
+    expect(news()).toBe('Opened X in a new tab')
+  })
+
+  it('opens a middle-clicked page in a background tab too', async () => {
+    await render()
+    const press = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+    await act(async () => row('x.md').dispatchEvent(press))
+    expect(press.defaultPrevented).toBe(true)
+    expect(tabNames()).toEqual(['*A', 'X'])
+  })
+
+  it('switches to a page Ctrl+Shift+clicked, in a new tab', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true, shiftKey: true })
+    expect(tabNames()).toEqual(['A', '*X'])
+    expect(shownText()).toBe('X text')
+  })
+
+  it('opens a plain click in the current tab, even with the page open in another', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    await click(row('x.md'))
+    expect(tabNames()).toEqual(['*X', 'X'])
+    expect(shownText()).toBe('X text')
+  })
+
+  it('opens a palette result or Linked from entry in a new tab when Ctrl+clicked', async () => {
+    linkedFrom.mockResolvedValue([{ path: 'x.md', title: 'X', snippet: 'See [[A]]' }])
+    try {
+      await render()
+      await settle()
+      const entry = container.querySelector('section[aria-label="Linked from"] li button')
+      await click(entry, { ctrlKey: true })
+      expect(tabNames()).toEqual(['*A', 'X'])
+      // A turns recent once left.
+      await click(row('x.md'))
+      await press({ key: 'k', code: 'KeyK', ctrlKey: true })
+      const recent = [...document.querySelectorAll('[role="option"]')].find((option) =>
+        option.textContent.startsWith('A'),
+      )
+      await click(recent, { ctrlKey: true, shiftKey: true })
+      expect(tabNames()).toEqual(['X', 'X', '*A'])
+    } finally {
+      linkedFrom.mockResolvedValue([])
+    }
+  })
+
+  it('saves the note left before switching, and stays when that fails', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    act(() => container.querySelector('.note-content').editor.commands.insertContent('Typed '))
+    saveNote.mockRejectedValueOnce(new Error('Disk full'))
+    await click(tabNamed('X'))
+    expect(tabNames()).toEqual(['*A', 'X'])
+    expect(shownText()).toContain('Typed')
+    expect(container.querySelector('[role="alert"]').textContent).toContain(
+      'Couldn’t save “A”, so it stays open. Your edits are still here.',
+    )
+    expect(readNote).not.toHaveBeenCalledWith('x.md')
+
+    await click(tabNamed('X'))
+    expect(tabNames()).toEqual(['A', '*X'])
+    expect(shownText()).toBe('X text')
+    expect(saveNote.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      readNote.mock.invocationCallOrder.at(-1),
+    )
+  })
+
+  it('opens, steps through, closes and reopens tabs from the keyboard', async () => {
+    await render()
+    const opened = await press({ key: 't', code: 'KeyT', ctrlKey: true })
+    expect(opened.defaultPrevented).toBe(true)
+    expect(tabNames()).toEqual(['A', '*New tab'])
+    // The New tab lists the pages opened lately and says how to search.
+    expect(container.querySelector('main h1').textContent).toBe('New tab')
+    expect(container.querySelector('main').textContent).toContain('Ctrl+K')
+    const recent = container.querySelector('section[aria-labelledby="new-tab-recent"]')
+    expect(recent.querySelector('button').textContent).toBe('A')
+
+    await press({ key: '1', code: 'Digit1', ctrlKey: true })
+    expect(tabNames()).toEqual(['*A', 'New tab'])
+    expect(shownText()).toBe('A text')
+    await press({ key: '9', code: 'Digit9', ctrlKey: true })
+    expect(tabNames()).toEqual(['A', '*New tab'])
+    await press({ key: 'Tab', ctrlKey: true })
+    expect(tabNames()).toEqual(['*A', 'New tab'])
+    await press({ key: 'Tab', ctrlKey: true, shiftKey: true })
+    expect(tabNames()).toEqual(['A', '*New tab'])
+
+    await press({ key: '1', code: 'Digit1', ctrlKey: true })
+    await press({ key: 'w', code: 'KeyW', ctrlKey: true })
+    expect(tabNames()).toEqual(['*New tab'])
+    expect(news()).toBe('Closed A')
+    // The last tab closing leaves a New tab, never none.
+    await press({ key: 'w', code: 'KeyW', ctrlKey: true })
+    expect(tabNames()).toEqual(['*New tab'])
+
+    await press({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true })
+    expect(tabNames()).toEqual(['*A', 'New tab'])
+    expect(shownText()).toBe('A text')
+    expect(news()).toBe('Reopened A')
+  })
+
+  it('leaves tab keys alone while the palette is open', async () => {
+    await render()
+    await press({ key: 'k', code: 'KeyK', ctrlKey: true })
+    const event = await press({ key: 't', code: 'KeyT', ctrlKey: true })
+    expect(event.defaultPrevented).toBe(false)
+    expect(tabNames()).toEqual(['*A'])
+  })
+
+  it('restores the tabs and the active one, dropping pages gone since', async () => {
+    const kept = [
+      { kind: 'note', path: 'a.md' },
+      { kind: 'calendar' },
+      { kind: 'note', path: 'gone.md' },
+      { kind: 'note', path: 'x.md' },
+    ]
+    localStorage.setItem(`cortexmd.tabs:${VAULT}`, JSON.stringify({ tabs: kept, active: 3 }))
+    await render(null)
+    await settle()
+    expect(tabNames()).toEqual(['A', 'Calendar', '*X'])
+    expect(shownText()).toBe('X text')
+    expect(stored('tabs')).toEqual({ tabs: [kept[0], kept[1], kept[3]], active: 2 })
+  })
+
+  it('shows the tab to the right when the active tab’s page goes to the Bin', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    listNotes.mockResolvedValue([BEFORE[1]])
+    await runPageAction('Move to Bin')
+    expect(tabNames()).toEqual(['*X'])
+    expect(shownText()).toBe('X text')
+  })
+
+  it('follows a moved page', async () => {
+    await render()
+    await click(row('x.md'), { ctrlKey: true })
+    listNotes.mockResolvedValue(AFTER)
+    await moveInsideX()
+    expect(tabNames()).toEqual(['*A', 'X'])
+    expect(stored('tabs').tabs).toEqual([
+      { kind: 'note', path: 'x/a.md' },
+      { kind: 'note', path: 'x.md' },
+    ])
+  })
+
+  it('opens a page in a new tab from its ⋯ menu', async () => {
+    await render()
+    await runPageAction('Open in new tab')
+    expect(tabNames()).toEqual(['A', '*A'])
+    expect(shownText()).toBe('A text')
+  })
+
+  it('requests an agent review from the open page’s ⋯ menu, as the palette does', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      await render()
+      await runPageAction('Request agent review: comments and changes')
+      expect(writeText).toHaveBeenCalledOnce()
+      expect(writeText.mock.calls[0][0]).toContain(
+        '“A” (a.md) with the kb_review_note tool, mode suggest',
+      )
+      expect(news()).toBe('Copied the review prompt for your agent')
+    } finally {
+      delete navigator.clipboard
+    }
+  })
+
+  it('offers review only for the open page', async () => {
+    await render()
+    const options = container.querySelector('nav button[aria-label="Options for X"]')
+    act(() => options.click())
+    await settle()
+    const items = [...document.querySelectorAll('[data-item]')].map((item) => item.textContent)
+    expect(items).toContain('Open in new tab')
+    expect(items.some((item) => item.startsWith('Request agent review'))).toBe(false)
   })
 })
 
@@ -629,6 +1059,24 @@ describe('App, on a phone', () => {
     expect(container.querySelector('[role="status"].sr-only').textContent).toBe(
       'Saved to 2026-12-07',
     )
+  })
+
+  it('shows no tabs, and opens every click and key in place', async () => {
+    screen(true)
+    await render()
+    expect(container.querySelector('[role="tablist"]')).toBeNull()
+    expect(container.querySelector('[role="tabpanel"]')).toBeNull()
+    await act(async () =>
+      container
+        .querySelector('[data-note-link="a.md"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })),
+    )
+    await settle()
+    expect(shown(container.querySelector('.note-content'))).toBe(true)
+    const key = new KeyboardEvent('keydown', { key: 't', ctrlKey: true, cancelable: true })
+    act(() => window.dispatchEvent(key))
+    expect(key.defaultPrevented).toBe(false)
+    expect(localStorage.getItem(`cortexmd.tabs:${VAULT}`)).toBeNull()
   })
 
   it('keeps the desktop layout in a narrow window without a touch screen', async () => {

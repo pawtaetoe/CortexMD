@@ -4,8 +4,10 @@ import {
   NEW_PAGE_COMMAND,
   filterCommands,
   isPaletteShortcut,
+  isTemplate,
   paletteCommands,
   paletteOptions,
+  templateCommands,
 } from '../palette.js'
 
 const commands = [HISTORY_COMMAND, NEW_PAGE_COMMAND]
@@ -47,13 +49,101 @@ describe('NEW_PAGE_COMMAND', () => {
 describe('paletteCommands', () => {
   const ids = (options) => paletteCommands(options).map((command) => command.id)
 
-  it('offers History and Move only with a page open', () => {
-    expect(ids({ noteIsOpen: true, readOnly: false })).toEqual(['history', 'move', 'new', 'vault'])
-    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual(['new', 'vault'])
+  it('offers History, Move and agent review only with a page open', () => {
+    expect(ids({ noteIsOpen: true, readOnly: false })).toEqual([
+      'history',
+      'move',
+      'review-comments',
+      'review-suggest',
+      'new',
+      'today',
+      'issues',
+      'notion',
+      'vault',
+    ])
+    expect(ids({ noteIsOpen: false, readOnly: false })).toEqual([
+      'new',
+      'today',
+      'issues',
+      'notion',
+      'vault',
+    ])
   })
 
-  it('offers nothing that changes a read-only vault', () => {
-    expect(ids({ noteIsOpen: true, readOnly: true })).toEqual(['vault'])
+  it('offers nothing that changes a read-only vault, but views still toggle', () => {
+    const templates = templateCommands([{ path: 'templates/a.md', title: 'A' }])
+    expect(ids({ noteIsOpen: true, readOnly: true, templates })).toEqual(['issues', 'vault'])
+    expect(ids({ noteIsOpen: true, readOnly: true, nextView: 'table' })).toEqual([
+      'view',
+      'issues',
+      'vault',
+    ])
+  })
+
+  it('offers Manage GitHub repository only while an admin token is set, read-only too', () => {
+    expect(ids({ noteIsOpen: false, readOnly: false, admin: true })).toEqual([
+      'new',
+      'today',
+      'issues',
+      'admin',
+      'notion',
+      'vault',
+    ])
+    expect(ids({ noteIsOpen: false, readOnly: true, admin: true })).toEqual([
+      'issues',
+      'admin',
+      'vault',
+    ])
+    const found = filterCommands('manage repo', paletteCommands({ noteIsOpen: false, admin: true }))
+    expect(titles(found)).toEqual(['Manage GitHub repository'])
+    expect(found[0].action).toEqual({ kind: 'admin' })
+  })
+
+  it('offers Import from Notion on desktop only, and never for a read-only vault', () => {
+    const found = filterCommands('notion', paletteCommands({ noteIsOpen: false, readOnly: false }))
+    expect(titles(found)).toEqual(['Import from Notion…'])
+    expect(found[0].action).toEqual({ kind: 'notion' })
+    expect(ids({ noteIsOpen: false, readOnly: false, mobile: true })).toEqual([
+      'new',
+      'today',
+      'issues',
+    ])
+  })
+
+  it('toggles Table/Kanban only for a page with sub-pages, naming the next view', () => {
+    const view = paletteCommands({ noteIsOpen: true, readOnly: false, nextView: 'kanban' })
+    const toggle = view.find((command) => command.id === 'view')
+    expect(toggle.title).toBe('Toggle Table/Kanban')
+    expect(toggle.action).toEqual({ kind: 'view', view: 'kanban' })
+    expect(toggle.hint).toMatch(/board by status/)
+    expect(ids({ noteIsOpen: true, readOnly: false })).not.toContain('view')
+  })
+
+  it('lists a New from template command per template, by title', () => {
+    const templates = templateCommands([
+      { path: 'templates/weekly.md', title: 'Weekly' },
+      { path: 'server:templates/daily.md', title: 'Daily' },
+    ])
+    const found = filterCommands(
+      'new from temp',
+      paletteCommands({ noteIsOpen: false, readOnly: false, mobile: true, templates }),
+    )
+    expect(titles(found)).toEqual(['New from template: Daily', 'New from template: Weekly'])
+    expect(found[0].action).toEqual({
+      kind: 'template',
+      path: 'server:templates/daily.md',
+      title: 'Daily',
+    })
+  })
+})
+
+describe('isTemplate', () => {
+  it('is any note under the root templates folder, in any case, on either side', () => {
+    expect(isTemplate('templates/daily.md')).toBe(true)
+    expect(isTemplate('Templates/Daily.md')).toBe(true)
+    expect(isTemplate('server:templates/a/b.md')).toBe(true)
+    expect(isTemplate('notes/templates/daily.md')).toBe(false)
+    expect(isTemplate('templates.md')).toBe(false)
   })
 })
 

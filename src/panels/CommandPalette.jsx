@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { openOnClick } from '../tabs/openIntent.js'
 import { isComposing } from '../ui/keys.js'
 import { SideLabel } from '../ui/SideLabel.jsx'
 import { filterCommands, isPaletteShortcut, paletteOptions } from './palette.js'
@@ -69,9 +70,13 @@ export function CommandPalette({ commands, recent, titles, labelSides, onRun, on
     returnTo?.focus?.()
   }
 
-  const run = (option) => {
+  // A page opens in a new tab as `tab` says (openIntent.js); commands ignore it.
+  const run = (option, tab) => {
     onClose()
-    onRun(option.action, returnTo)
+    onRun(
+      tab && option.action.kind === 'open' ? { ...option.action, tab } : option.action,
+      returnTo,
+    )
   }
 
   useEffect(() => {
@@ -165,7 +170,7 @@ export function CommandPalette({ commands, recent, titles, labelSides, onRun, on
                     id={optionId(option)}
                     role="option"
                     aria-selected={selected}
-                    onClick={() => run(option)}
+                    {...openOnClick((tab) => run(option, tab))}
                     onMouseMove={(event) => {
                       // Real pointer movement only, not the move WebKit fakes after a scroll.
                       const point = `${event.clientX},${event.clientY}`

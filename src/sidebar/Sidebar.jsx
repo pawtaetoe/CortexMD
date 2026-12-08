@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ancestorKeys, buildNoteTree } from '../pages/noteTree.js'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ancestorKeys, buildNoteTree, shareNodes } from '../pages/noteTree.js'
 import { canMoveTo } from '../pages/pageMoves.js'
 import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../panels/search.js'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { openOnClick } from '../tabs/openIntent.js'
+import { sideLabel, sideOf, spaceSide } from '../vault/sides.js'
+import { useSyncStatus } from '../vault/syncStatus.js'
+import { ROLE_LABELS, spaceReadOnly, spaceReadOnlyHint } from '../spaces/spaceRoles.js'
+import { editingText } from '../spaces/useSpaces.js'
+import { badge } from '../ui/badge.js'
 import { SyncIndicator } from './SyncIndicator.jsx'
 
 // The drag data type of a sidebar page, so other drags (files, text) are ignored.
 const PAGE_DRAG = 'application/x-cortex-page'
+const NO_SPACES = []
+const NO_PRESENCE = new Map()
 
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?, side?)`: a new page at the top (of `side`), or inside `parentPath`.
@@ -21,20 +28,31 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `onBin(button, side?)`: opens the Bin, or `side`'s while both sides show.
 // - `serverActive`: the Server side is open, so Server and Local show as two sections,
 //   Server first, each with its pages, New page and Bin (docs/03 §4), and search results
-//   say which side each is on. `syncStatus` (vault.js `serverStatus`) marks the Server
-//   heading with what sync is doing.
+//   say which side each is on. The Server heading shows what sync is doing, followed here
+//   so its updates render the sidebar alone.
 // - `vault`: `{ name, root }` of the open vault, null until known; `onVault(button)` opens
 //   its panel, which shows while `vaultOpen`.
 // - `pinned`: listed notes pinned to the top, in pin order.
-// - `onSettings(button)`: opens Settings, which shows while `settingsOpen`.
+// - `onSettings()`: shows Settings in its tab, marked current while `settingsOpen`.
 // - `onCalendar()`: shows the calendar in the main area, marked current while `calendarOpen`.
+// - `onIssues()` (optional): shows GitHub issues likewise, current while `issuesOpen`.
 // - `readOnly`: the vault can't be changed, so New page and the Bin are off, saying why, and
 //   pages have no + and don't drag.
-export function Sidebar({
+// - `spaces`: the shared spaces (vault/spaces.js `listSpaces`), shown while `serverActive` in
+//   a Spaces group under Server, each a section like Server's with its role badge; a
+//   viewer's or archived space is read-only. `onSpaceMenu(slug, button)` opens a space's ⋯
+//   menu, open while `spaceMenuSlug` is its slug; `onNewSpace()` (left out for guests) makes
+//   one.
+// - `presence`: page path to the other members editing it (`[{ user, name }]`), each such
+//   row marked with a dot.
+// Memoized: it renders again only when a prop changes, not with every window update.
+export const Sidebar = memo(function Sidebar({
   vault,
   readOnly = false,
   calendarOpen = false,
   onCalendar,
+  issuesOpen = false,
+  onIssues,
   vaultOpen,
   onVault,
   pinned = [],
@@ -52,21 +70,63 @@ export function Sidebar({
   pinnedMenuPath,
   onBin,
   serverActive = false,
-  syncStatus = null,
+  spaces = NO_SPACES,
+  presence = NO_PRESENCE,
+  onSpaceMenu,
+  spaceMenuSlug = null,
+  onNewSpace,
 }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
-  // One tree, or Server's and Local's while both show.
-  const trees = useMemo(() => {
-    if (!serverActive) return [[undefined, buildNoteTree(notes.items)]]
-    return ['server', 'local'].map((side) => [
-      side,
-      buildNoteTree(notes.items.filter((item) => sideOf(item.path) === side)),
-    ])
-  }, [notes.items, serverActive])
+  const syncStatus = useSyncStatus(serverActive)
+  // One tree, or one per side while the Server side shows: Server, each space, Local.
+  const built = useMemo(() => {
+    if (!serverActive) return new Map([[undefined, buildNoteTree(notes.items)]])
+    const sides = ['server', ...spaces.map((space) => spaceSide(space.slug)), 'local']
+    const bySide = new Map(sides.map((side) => [side, []]))
+    for (const item of notes.items) bySide.get(sideOf(item.path))?.push(item)
+    return new Map(sides.map((side) => [side, buildNoteTree(bySide.get(side))]))
+  }, [notes.items, serverActive, spaces])
+  // Each tree keeps the nodes the list before had unchanged, so only changed rows render;
+  // set during render, so a new list shows in the same frame.
+  const [shown, setShown] = useState({ built, trees: built })
+  let trees = shown.trees
+  if (shown.built !== built) {
+    trees = new Map(
+      [...built].map(([side, tree]) => [side, shareNodes(shown.trees.get(side) ?? [], tree)]),
+    )
+    setShown({ built, trees })
+  }
   // The page being dragged, and where it would land; shared, so a page can change sides.
   const [drag, setDrag] = useState(null)
   const searching = query.trim() !== ''
+  // The page tree of `side` (undefined: the one tree), a section of its own while the
+  // Server side shows; `space` for a space's.
+  const treeOf = (side, space = null) => (
+    <PageTree
+      key={side ?? 'pages'}
+      side={side}
+      space={space}
+      tree={trees.get(side)}
+      notes={notes}
+      readOnly={readOnly || Boolean(space && spaceReadOnly(space))}
+      activePath={activePath}
+      onOpen={onOpen}
+      onCreate={onCreate}
+      onMove={onMove}
+      onRetry={onRetry}
+      onPageMenu={onPageMenu}
+      menuPath={menuPath}
+      drag={drag}
+      setDrag={setDrag}
+      onBin={onBin}
+      syncStatus={side === 'server' ? syncStatus : undefined}
+      // Only spaces' pages have others editing them.
+      presence={space ? presence : NO_PRESENCE}
+      onSpaceMenu={onSpaceMenu}
+      spaceMenuOpen={Boolean(space) && space.slug === spaceMenuSlug}
+    />
+  )
 
   return (
     <nav
@@ -115,6 +175,17 @@ export function Sidebar({
         <CalendarIcon />
         Calendar
       </button>
+      {onIssues && (
+        <button
+          type="button"
+          aria-current={issuesOpen ? 'page' : undefined}
+          onClick={onIssues}
+          className={`${footerButton} -my-1 ${issuesOpen ? 'bg-stone-200/80 font-medium dark:bg-stone-800' : ''}`}
+        >
+          <IssuesIcon />
+          Issues
+        </button>
+      )}
       <FlipGroup
         watch={[notes.items, pinned]}
         moves={moves}
@@ -150,26 +221,17 @@ export function Sidebar({
                 </ul>
               </section>
             )}
-            {trees.map(([side, tree]) => (
-              <PageTree
-                key={side ?? 'pages'}
-                side={side}
-                tree={tree}
-                notes={notes}
-                readOnly={readOnly}
-                activePath={activePath}
-                onOpen={onOpen}
-                onCreate={onCreate}
-                onMove={onMove}
-                onRetry={onRetry}
-                onPageMenu={onPageMenu}
-                menuPath={menuPath}
-                drag={drag}
-                setDrag={setDrag}
-                onBin={onBin}
-                syncStatus={side === 'server' ? syncStatus : undefined}
-              />
-            ))}
+            {!serverActive ? (
+              treeOf(undefined)
+            ) : (
+              <>
+                {treeOf('server')}
+                <SpacesGroup spaces={spaces} onNewSpace={onNewSpace}>
+                  {spaces.map((space) => treeOf(spaceSide(space.slug), space))}
+                </SpacesGroup>
+                {treeOf('local')}
+              </>
+            )}
           </>
         )}
       </FlipGroup>
@@ -189,10 +251,9 @@ export function Sidebar({
         )}
         <button
           type="button"
-          aria-haspopup="dialog"
-          aria-expanded={Boolean(settingsOpen)}
-          onClick={(event) => onSettings(event.currentTarget)}
-          className={footerButton}
+          aria-current={settingsOpen ? 'page' : undefined}
+          onClick={onSettings}
+          className={`${footerButton} ${settingsOpen ? 'bg-stone-200/80 font-medium dark:bg-stone-800' : ''}`}
         >
           <SettingsIcon />
           Settings
@@ -200,7 +261,7 @@ export function Sidebar({
       </div>
     </nav>
   )
-}
+})
 
 // A pinned page: opens it, with its ⋯ menu as in the tree.
 function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
@@ -216,7 +277,7 @@ function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {
       <button
         type="button"
         aria-current={active ? 'page' : undefined}
-        onClick={() => onOpen({ path: item.path, title: item.title })}
+        {...openOnClick((tab) => onOpen({ path: item.path, title: item.title, tab }))}
         data-note-link={item.path}
         className="min-w-0 flex-1 truncate py-1 pr-1 pl-2 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
       >
@@ -294,7 +355,7 @@ function CollapseIcon() {
 }
 
 // A gear, drawn in the text colour.
-function SettingsIcon() {
+export function SettingsIcon() {
   return (
     <svg
       aria-hidden="true"
@@ -321,6 +382,47 @@ export function CalendarIcon() {
   )
 }
 
+// An issue: a ring round a dot, drawn in the text colour.
+export function IssuesIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="1.5" className="fill-current" />
+    </svg>
+  )
+}
+
+// A shield, for Repository admin, drawn in the text colour.
+export function AdminIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6Z" />
+    </svg>
+  )
+}
+
+// A clock, for a space's Recent changes, drawn in the text colour.
+export function ChangesIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
+}
+
 // A bin, drawn in the text colour.
 function BinIcon() {
   return (
@@ -341,7 +443,10 @@ function BinIcon() {
 //   `top:<side>` for a top level), shared by both sides so a page can cross between them.
 // - `onBin(button, side)`: opens the side's Bin.
 // - `syncStatus`: the Server side's, shown beside its heading.
-function PageTree({
+// - `space`: for a space's section, the space: its name, role badge and ⋯ menu
+//   (`onSpaceMenu`, open while `spaceMenuOpen`) head it.
+// - `presence`: as for Sidebar.
+const PageTree = memo(function PageTree({
   tree,
   notes,
   readOnly,
@@ -357,7 +462,12 @@ function PageTree({
   setDrag,
   onBin,
   syncStatus,
+  space,
+  presence,
+  onSpaceMenu,
+  spaceMenuOpen,
 }) {
+  const hint = space ? spaceReadOnlyHint(space) : READ_ONLY_HINT
   const [expanded, setExpanded] = useState(() => new Set())
   const [sideOpen, setOpen] = useState(() => !side || sideShown(side))
   const setSideOpen = (open) => {
@@ -390,50 +500,62 @@ function PageTree({
   // - `hovered`: the row key under the drag, target or not, so a folded row can unfold.
   // Updates keep the same state when nothing changed, so dragover does not re-render.
   const topKey = `top:${side ?? ''}`
-  const landing = (target) => (target === null ? topKey : target)
-  const point = (over, hovered) =>
-    setDrag((current) =>
-      !current || (current.over === over && current.hovered === hovered)
-        ? current
-        : { ...current, over, hovered },
-    )
-  const dragging = {
-    page: drag?.page ?? null,
-    over: drag?.over,
-    hovered: drag?.hovered ?? null,
-    start: (page) => setDrag({ page, over: undefined, hovered: null }),
-    end: () => setDrag(null),
-    // Whether the dragged page may land at `target`, the row `key` (null for the top level);
-    // marks it as where it would land.
-    enter: (target, key) => {
-      if (!drag || !canMoveTo(drag.page, target, side)) return false
-      point(landing(target), key)
-      return true
-    },
-    leave: (target, key) => {
-      const at = landing(target)
+  // The drag and `onMove` as last rendered, for the handlers, which stay the same so rows
+  // that don't change skip rendering.
+  const latest = useRef({ drag, onMove })
+  useLayoutEffect(() => {
+    latest.current = { drag, onMove }
+  })
+  const dragging = useMemo(() => {
+    const landing = (target) => (target === null ? topKey : target)
+    const point = (over, hovered) =>
       setDrag((current) =>
-        current && (current.over === at || current.hovered === key)
-          ? {
-              ...current,
-              over: current.over === at ? undefined : current.over,
-              hovered: current.hovered === key ? null : current.hovered,
-            }
-          : current,
+        !current || (current.over === over && current.hovered === hovered)
+          ? current
+          : { ...current, over, hovered },
       )
-    },
-    // Over a row that refuses the page, nothing shows as where it would land.
-    refuse: (key) => point(undefined, key),
-    drop: (target) => {
-      if (!drag || !canMoveTo(drag.page, target, side)) return
-      setDrag(null)
-      // The new parent unfolds, so the page stays in sight.
-      if (target) setExpanded(new Set([...expanded, target.replace(/\.md$/, '')]))
-      // With one side, calls stay as they were.
-      if (side) onMove(drag.page, target, side)
-      else onMove(drag.page, target)
-    },
-  }
+    return {
+      start: (page) => setDrag({ page, over: undefined, hovered: null }),
+      end: () => setDrag(null),
+      // Whether the dragged page may land at `target`, the row `key` (null for the top
+      // level); marks it as where it would land.
+      enter: (target, key) => {
+        const { drag: now } = latest.current
+        if (!now || !canMoveTo(now.page, target, side)) return false
+        point(landing(target), key)
+        return true
+      },
+      leave: (target, key) => {
+        const at = landing(target)
+        setDrag((current) =>
+          current && (current.over === at || current.hovered === key)
+            ? {
+                ...current,
+                over: current.over === at ? undefined : current.over,
+                hovered: current.hovered === key ? null : current.hovered,
+              }
+            : current,
+        )
+      },
+      // Over a row that refuses the page, nothing shows as where it would land.
+      refuse: (key) => point(undefined, key),
+      drop: (target) => {
+        const { drag: now, onMove: move } = latest.current
+        if (!now || !canMoveTo(now.page, target, side)) return
+        setDrag(null)
+        // The new parent unfolds, so the page stays in sight.
+        if (target) {
+          setExpanded((current) => new Set([...current, target.replace(/\.md$/, '')]))
+        }
+        // With one side, calls stay as they were.
+        if (side) move(now.page, target, side)
+        else move(now.page, target)
+      },
+    }
+  }, [side, topKey, setDrag])
+  const dragPage = drag?.page ?? null
+  const dragOver = drag?.over
+  const dragHovered = drag?.hovered ?? null
   const dropZone = {
     onDragOver: (event) => {
       if (dragging.enter(null, null)) {
@@ -452,7 +574,7 @@ function PageTree({
     },
   }
   const targetTone =
-    dragging.over === topKey ? 'outline-indigo-300 dark:outline-indigo-700' : 'outline-transparent'
+    dragOver === topKey ? 'outline-indigo-300 dark:outline-indigo-700' : 'outline-transparent'
 
   const state =
     notes.status === 'loading' ? (
@@ -472,7 +594,7 @@ function PageTree({
   const collapseAll = (
     <button
       type="button"
-      aria-label={`Collapse all pages${side ? ` on ${SIDE_LABELS[side]}` : ''}`}
+      aria-label={`Collapse all pages${side ? ` on ${space?.name ?? sideLabel(side)}` : ''}`}
       title="Collapse all"
       onClick={() => setExpanded(new Set())}
       className={`${rowAction} opacity-0 group-hover/pages:opacity-100`}
@@ -490,9 +612,13 @@ function PageTree({
       onOpen={onOpen}
       onCreate={onCreate}
       dragging={dragging}
+      dragPage={dragPage}
+      dragOver={dragOver}
+      dragHovered={dragHovered}
       onPageMenu={onPageMenu}
       menuPath={menuPath}
       readOnly={readOnly}
+      presence={presence}
     />
   )
 
@@ -511,7 +637,7 @@ function PageTree({
       </div>
     )
   }
-  const name = SIDE_LABELS[side]
+  const name = space?.name ?? sideLabel(side)
   const headingId = `sidebar-side-${side}`
   return (
     <section
@@ -527,7 +653,7 @@ function PageTree({
             id={headingId}
             aria-expanded={sideOpen}
             onClick={() => setSideOpen(!sideOpen)}
-            className={`${sectionHeading} flex items-center gap-1.5 rounded-md pt-1 pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400`}
+            className={`${sectionHeading} flex min-w-0 items-center gap-1.5 rounded-md pt-1 pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400`}
           >
             <span
               aria-hidden="true"
@@ -535,16 +661,30 @@ function PageTree({
             >
               ▶
             </span>
-            {name}
+            <span className="truncate">{name}</span>
           </button>
           {side === 'server' && <SyncIndicator status={syncStatus} />}
+          {space && <SpaceBadges space={space} />}
         </h2>
         {collapseAll}
+        {space && (
+          <button
+            type="button"
+            aria-label={`Options for the space ${name}`}
+            title="Members, recent changes and more"
+            aria-haspopup="menu"
+            aria-expanded={spaceMenuOpen}
+            onClick={(event) => onSpaceMenu(space.slug, event.currentTarget)}
+            className={`${rowAction} ${spaceMenuOpen ? 'bg-stone-300/60 opacity-100 dark:bg-stone-700' : 'opacity-0 group-hover/pages:opacity-100'}`}
+          >
+            <span aria-hidden="true">⋯</span>
+          </button>
+        )}
         <button
           type="button"
           aria-label={`New page on ${name}`}
-          {...offWhen(readOnly)}
-          title={readOnly ? READ_ONLY_HINT : `New page on ${name}`}
+          {...offWhen(readOnly, hint)}
+          title={readOnly ? hint : `New page on ${name}`}
           onClick={() => !readOnly && onCreate(undefined, side)}
           className={`${rowAction} opacity-0 group-hover/pages:opacity-100 ${offClasses}`}
         >
@@ -554,8 +694,8 @@ function PageTree({
           type="button"
           aria-label={`${name} Bin`}
           aria-haspopup={readOnly ? undefined : 'dialog'}
-          {...offWhen(readOnly)}
-          title={readOnly ? READ_ONLY_HINT : `${name} Bin`}
+          {...offWhen(readOnly, hint)}
+          title={readOnly ? hint : `${name} Bin`}
           onClick={(event) => !readOnly && onBin(event.currentTarget, side)}
           className={`${rowAction} opacity-0 group-hover/pages:opacity-100 ${offClasses}`}
         >
@@ -572,6 +712,44 @@ function PageTree({
         <div className="min-h-0 overflow-hidden">{state ?? list}</div>
       </div>
     </section>
+  )
+})
+
+// The shared spaces under Server (docs/03 §4): a heading, each space's section, and New
+// space at its foot (left out for guests, who can't make one). A guest with no spaces sees
+// nothing of it.
+function SpacesGroup({ spaces, onNewSpace, children }) {
+  if (!spaces.length && !onNewSpace) return null
+  return (
+    <section data-spaces aria-labelledby="sidebar-spaces" className="mb-2">
+      <h2 id="sidebar-spaces" className={sectionHeading}>
+        Spaces
+      </h2>
+      {children}
+      {!spaces.length && (
+        <p className="px-2 pb-1 text-xs text-stone-500 dark:text-stone-400">
+          Spaces hold pages you work on with others.
+        </p>
+      )}
+      {onNewSpace && (
+        <button type="button" onClick={onNewSpace} className={`${footerButton} w-full`}>
+          <span aria-hidden="true" className="w-4 text-center">
+            +
+          </span>
+          New space
+        </button>
+      )}
+    </section>
+  )
+}
+
+// A space's role, and Archived, beside its name.
+function SpaceBadges({ space }) {
+  return (
+    <span className="flex shrink-0 gap-1">
+      <span className={badge}>{ROLE_LABELS[space.role] ?? space.role}</span>
+      {space.archived && <span className={badge}>Archived</span>}
+    </span>
   )
 }
 
@@ -609,7 +787,49 @@ function TreeLevel({ nodes, depth, ...rest }) {
   )
 }
 
-function TreeNode({
+// Whether `path`, a page path or folder key, is `node`'s row or one under it.
+function holds(node, path) {
+  if (path === null || path === undefined) return false
+  const key = path.replace(/\.md$/, '')
+  return key === node.key || key.startsWith(`${node.key}/`)
+}
+
+// The keys `before` and `after` (Sets, or Maps compared by value) don't agree on; the last
+// pair's, as every row compares the same two.
+let lastChange = { before: null, after: null, keys: [] }
+function changedKeys(before, after) {
+  if (lastChange.before === before && lastChange.after === after) return lastChange.keys
+  const differs = (key) =>
+    before instanceof Map ? before.get(key) !== after.get(key) : !before.has(key)
+  const keys = [...after.keys()].filter(differs)
+  for (const key of before.keys()) if (!after.has(key)) keys.push(key)
+  lastChange = { before, after, keys }
+  return keys
+}
+
+// Props that say which rows are active, open, lifted and so on: a change re-renders only the
+// rows it is about and the rows holding them.
+const ROW_PATHS = new Set(['activePath', 'menuPath', 'dragPage', 'dragOver', 'dragHovered'])
+const ROW_KEYS = new Set(['expanded', 'presence'])
+
+// Whether a row renders the same with `next` as with `prev`.
+function sameRow(prev, next) {
+  for (const name of Object.keys(next)) {
+    const before = prev[name]
+    const after = next[name]
+    if (before === after) continue
+    if (ROW_PATHS.has(name)) {
+      if (holds(next.node, before) || holds(next.node, after)) return false
+    } else if (ROW_KEYS.has(name)) {
+      if (changedKeys(before, after).some((key) => holds(next.node, key))) return false
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+const TreeNode = memo(function TreeNode({
   node,
   depth,
   expanded,
@@ -618,24 +838,28 @@ function TreeNode({
   onOpen,
   onCreate,
   dragging,
+  dragPage,
+  dragOver,
+  dragHovered,
   onPageMenu,
   menuPath,
   readOnly,
+  presence,
 }) {
+  const editors = node.path === null ? null : presence.get(node.path)
   const menuOpen = node.path !== null && node.path === menuPath
   const open = expanded.has(node.key)
   const hasChildren = node.children.length > 0
   const active = node.path !== null && node.path === activePath
-  const target = node.path !== null && dragging.over === node.path
+  const target = node.path !== null && dragOver === node.path
   const rowTone = target
     ? 'bg-indigo-100 ring-1 ring-indigo-300 ring-inset dark:bg-indigo-950/70 dark:ring-indigo-700'
     : active
       ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
       : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
-  const lifted = dragging.page !== null && dragging.page === node.path
+  const lifted = dragPage !== null && dragPage === node.path
   // Held over a folded row, a page or a folder, a drag unfolds it so the page can go deeper.
-  const unfoldOnHover =
-    dragging.page !== null && dragging.hovered === node.key && hasChildren && !open
+  const unfoldOnHover = dragPage !== null && dragHovered === node.key && hasChildren && !open
   useEffect(() => {
     if (!unfoldOnHover) return undefined
     const timer = setTimeout(() => onToggle(node.key), UNFOLD_DELAY_MS)
@@ -721,12 +945,22 @@ function TreeNode({
             <button
               type="button"
               aria-current={active ? 'page' : undefined}
-              onClick={() => onOpen({ path: node.path, title: node.title })}
+              {...openOnClick((tab) => onOpen({ path: node.path, title: node.title, tab }))}
               data-note-link={node.path}
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
               <PageLabel page={node} />
+              {editors && <span className="sr-only">, {editingText(editors)}</span>}
             </button>
+            {editors && (
+              // Someone else is editing it (docs/06 §8); the words are the tooltip and are
+              // read out with the title.
+              <span
+                aria-hidden="true"
+                title={editingText(editors)}
+                className="fade-enter mr-1 size-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-100 dark:bg-emerald-400 dark:ring-emerald-950"
+              />
+            )}
             <button
               type="button"
               aria-label={`Options for ${spokenTitle(node)}`}
@@ -765,16 +999,20 @@ function TreeNode({
               onOpen={onOpen}
               onCreate={onCreate}
               dragging={dragging}
+              dragPage={dragPage}
+              dragOver={dragOver}
+              dragHovered={dragHovered}
               onPageMenu={onPageMenu}
               menuPath={menuPath}
               readOnly={readOnly}
+              presence={presence}
             />
           </div>
         </div>
       )}
     </li>
   )
-}
+}, sameRow)
 
 function SearchResults({ search, activePath, onOpen, labelSides }) {
   // Older results stay up while a new search runs; with none, show placeholders.
@@ -813,7 +1051,7 @@ function NoteRow({ item, active, onOpen, detail }) {
       <button
         type="button"
         aria-current={active ? 'page' : undefined}
-        onClick={() => onOpen({ path: item.path, title: item.title })}
+        {...openOnClick((tab) => onOpen({ path: item.path, title: item.title, tab }))}
         className={`w-full rounded-md px-2 py-1 text-left text-sm transition-colors pointer-coarse:py-3 duration-[120ms] focus-visible:outline-2 focus-visible:outline-indigo-400 ${
           active
             ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
@@ -847,10 +1085,10 @@ function SkeletonRows() {
   )
 }
 
-// A button a read-only vault turns off: still focusable, so its tooltip and screen readers
-// say why.
-function offWhen(off) {
-  return off ? { 'aria-disabled': true, title: READ_ONLY_HINT } : {}
+// A button a read-only vault or space turns off: still focusable, so its tooltip (`hint`)
+// and screen readers say why.
+function offWhen(off, hint = READ_ONLY_HINT) {
+  return off ? { 'aria-disabled': true, title: hint } : {}
 }
 
 const offClasses =

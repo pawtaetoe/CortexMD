@@ -1,12 +1,25 @@
 // The main listener's routes (docs/02 §1): `/api/v1` for paired devices and `/mcp` for
 // agents. Handlers parse, check access and delegate; they hold no vault logic.
 
+mod agent_tokens;
 mod auth;
+mod comments;
+mod devices;
 mod error;
 mod events;
 mod history;
+mod links;
 pub mod mcp;
+mod me;
+mod members;
 mod pair;
+mod peers;
+mod people;
+mod public;
+mod share_root;
+mod shares;
+mod sign_in;
+mod spaces;
 mod sync;
 mod vaults;
 
@@ -18,22 +31,36 @@ use axum::extract::{MatchedPath, Request};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::domain::client_ip::TrustedProxy;
 use crate::domain::directory::Directory;
 use crate::domain::events::EventBus;
 use crate::domain::git::Git;
+use crate::domain::github::ServerGitHub;
+use crate::domain::links::PublicLinks;
+use crate::domain::mail::Mail;
+use crate::domain::presence::{Presence, SystemClock};
 use crate::domain::rate_limit::RateLimiter;
+use crate::domain::sign_in::SignInQueue;
 use crate::domain::vault_host::VaultHost;
 
 pub use error::{ApiError, status_for};
 pub use mcp::{AgentContext, McpServices};
+pub use public::router as public_router;
 
 // Pairing attempts per client IP per window (docs/05 §2, Rate Limits).
 const PAIR_ATTEMPTS: u32 = 10;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
+// Sign-in requests per client IP and per email address (docs/06 §3).
+const SIGN_IN_IP_ATTEMPTS: u32 = 10;
+const SIGN_IN_IP_WINDOW: Duration = Duration::from_secs(60);
+const SIGN_IN_ADDRESS_ATTEMPTS: u32 = 3;
+const SIGN_IN_ADDRESS_WINDOW: Duration = Duration::from_secs(15 * 60);
+// How often an open event stream checks its device is still paired.
+const DEVICE_RECHECK: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -43,7 +70,20 @@ pub struct AppState {
     pub git: Arc<Git>,
     pub proxy: TrustedProxy,
     pub pair_limit: Arc<RateLimiter>,
+    pub sign_in_ip_limit: Arc<RateLimiter>,
+    pub sign_in_address_limit: Arc<RateLimiter<String>>,
     pub mcp: Arc<McpServices>,
+    // Who is editing which page (docs/06 §8).
+    pub presence: Arc<Presence>,
+    // The admin's GitHub mirror, with GITHUB_SERVER_TOKEN; only their agents reach it.
+    pub github: Option<Arc<ServerGitHub>>,
+    // With SMTP: invite mail, and the queue email sign-in goes through. Set by `with_mail`.
+    mail: Option<Arc<Mail>>,
+    sign_ins: Option<SignInQueue>,
+    // An open event stream ends within this long of its device's revocation.
+    pub device_recheck: Duration,
+    // With CORTEX_PUBLIC_LINKS: public links, served on the public listener.
+    pub links: Option<Arc<PublicLinks>>,
 }
 
 impl AppState {
@@ -59,18 +99,89 @@ impl AppState {
         Self {
             directory,
             vaults,
+            presence: Arc::new(Presence::new(events.clone(), Arc::new(SystemClock))),
             events,
             git,
             proxy,
             pair_limit: Arc::new(RateLimiter::new(PAIR_ATTEMPTS, PAIR_WINDOW)),
+            sign_in_ip_limit: Arc::new(RateLimiter::new(SIGN_IN_IP_ATTEMPTS, SIGN_IN_IP_WINDOW)),
+            sign_in_address_limit: Arc::new(RateLimiter::new(
+                SIGN_IN_ADDRESS_ATTEMPTS,
+                SIGN_IN_ADDRESS_WINDOW,
+            )),
             mcp: Arc::new(McpServices::new(stop)),
+            github: None,
+            mail: None,
+            sign_ins: None,
+            device_recheck: DEVICE_RECHECK,
+            links: None,
         }
+    }
+
+    // Turns on email: invites are mailed and sign-in by email works. The returned task
+    // sends sign-in mail and ends once every copy of this state is dropped.
+    pub fn with_mail(&mut self, mail: Arc<Mail>) -> JoinHandle<()> {
+        let (queue, task) = SignInQueue::start(Arc::clone(&self.directory), Arc::clone(&mail));
+        self.mail = Some(mail);
+        self.sign_ins = Some(queue);
+        task
     }
 }
 
 pub fn router(state: AppState) -> Router {
+    let admin_routes = Router::new()
+        .route("/admin/people", get(people::list).post(people::add))
+        .route("/admin/people/{user}", delete(people::remove))
+        .route("/admin/people/{user}/invite", post(people::invite))
+        .route("/admin/people/{user}/promote", post(people::promote))
+        .route_layer(middleware::from_fn(auth::require_admin));
     let device_routes = Router::new()
+        .route("/me", get(me::get))
+        .route("/devices", get(devices::list))
+        .route("/devices/code", post(devices::code))
+        .route("/devices/{device_id}", delete(devices::revoke))
+        .route(
+            "/agent-tokens",
+            get(agent_tokens::list).post(agent_tokens::create),
+        )
+        .route("/agent-tokens/{id}", delete(agent_tokens::revoke))
+        .route("/peers", get(peers::list).post(peers::add))
+        .route("/peers/import", post(peers::import))
+        .route("/peers/{id}", delete(peers::remove).patch(peers::edit))
         .route("/vaults", get(vaults::list))
+        .route("/spaces", post(spaces::create))
+        .route(
+            "/vaults/{vault_id}",
+            patch(spaces::update).delete(spaces::delete),
+        )
+        .route("/vaults/{vault_id}/archive", post(spaces::archive))
+        .route("/vaults/{vault_id}/transfer", post(spaces::transfer))
+        .route(
+            "/vaults/{vault_id}/members",
+            get(members::list).post(members::add),
+        )
+        .route(
+            "/vaults/{vault_id}/members/{user}",
+            patch(members::set_role).delete(members::remove),
+        )
+        .route(
+            "/vaults/{vault_id}/shares",
+            get(shares::list).put(shares::put).delete(shares::remove),
+        )
+        .route("/vaults/{vault_id}/shares/impact", get(shares::impact))
+        .route("/vaults/{vault_id}/shares/end", post(shares::end))
+        .route("/vaults/{vault_id}/shares/forget", post(shares::forget))
+        .route("/vaults/{vault_id}/shared-pages", get(shares::shared_pages))
+        .route(
+            "/vaults/{vault_id}/links",
+            get(links::list)
+                .post(links::create)
+                .patch(links::update)
+                .delete(links::revoke),
+        )
+        .route("/vaults/{vault_id}/comments", post(comments::post))
+        .route("/vaults/{vault_id}/presence", post(spaces::presence))
+        .route("/vaults/{vault_id}/changes", get(spaces::changes))
         .route("/events", get(events::stream))
         .route("/vaults/{vault_id}/history", get(history::page))
         .route("/vaults/{vault_id}/history/blob", get(history::blob))
@@ -82,12 +193,14 @@ pub fn router(state: AppState) -> Router {
                 .delete(sync::delete_file),
         )
         .route("/vaults/{vault_id}/sync/move", post(sync::move_file))
+        .merge(admin_routes)
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_device,
         ));
     let api = Router::new()
         .route("/pair", post(pair::pair))
+        .route("/signin", post(sign_in::sign_in))
         .merge(device_routes);
     Router::new()
         .nest("/api/v1", api)

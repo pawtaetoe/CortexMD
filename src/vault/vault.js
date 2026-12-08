@@ -141,6 +141,14 @@ export const keepCopy = (path, base, copy, copyBase) =>
 export const keepTheirs = (path, base, copy, copyBase) =>
   invoke('keep_theirs', { path, base, copy, copyBase })
 
+// Review comment `id` on the note at `path`, still at `rev`: Accept Change puts its suggested
+// text in place, Dismiss keeps the passage as it is, and a reply goes under it for the agent.
+// Each resolves to the note as written; rejects with STALE_REV if it changed since.
+export const acceptReview = (path, rev, id) => invoke('accept_review', { path, rev, id })
+export const dismissReview = (path, rev, id) => invoke('dismiss_review', { path, rev, id })
+export const replyReview = (path, rev, id, reply) =>
+  invoke('reply_review', { path, rev, id, reply })
+
 // An embedded file as `{ url, size, media }`, `src` named as `attachmentOf` gives it: an asset URL the webview may load, its bytes,
 // and for an image or PDF its shown `{ width, height }` (null when unknown).
 // Rejects with code NOT_FOUND when the file is gone.
@@ -172,6 +180,32 @@ export const openAttachment = (src) => invoke('open_attachment', { src })
 // Appends `- HH:MM text` to today's inbox page (docs/03 §5), on the Server side while it is
 // open, else Local; resolves to the page's path.
 export const capture = (text) => invoke('capture', { text })
+
+// The pages inside the page at `path`, from the index (docs/03 §4 item 3), templates left
+// out: `{ notes, more }`, `notes` by title as `{ path, title, icon, rev, properties }`
+// (`properties` the frontmatter), `more` when the folder holds more than a view lists.
+export const folderView = (path) => invoke('folder_view', { path })
+
+// A top-level page titled `title` from the template at `template` (either side), its
+// placeholders filled (docs/01 §1), on the Server side while it is open, else Local;
+// resolves to `{ path, title }`.
+export const newFromTemplate = (template, title) => invoke('new_from_template', { template, title })
+
+// Today's inbox page, made from `templates/daily.md` when there is one, on the side capture
+// uses; resolves to its path.
+export const openToday = () => invoke('open_today')
+
+// Desktop only: asks for a Notion "Markdown & CSV" export zip and imports it under a new
+// import page (docs/03 §6), on the Server side while it is open, else Local. Resolves to null
+// when the picker is cancelled, else `{ page, pages, unresolved, unsupported, leftOut }`:
+// the import page's path, the pages imported, and how many links, blocks and files its report
+// lists. Rejects with BUSY while another import runs.
+export const importNotion = () => invoke('import_notion')
+
+// Calls `handler({ done, total })` after each page an import writes. Resolves to a function
+// that stops listening.
+export const onNotionImportProgress = (handler) =>
+  listen('notion-import-progress', (event) => handler(event.payload))
 
 // Mobile only: captures what other apps shared to CortexMD meanwhile; resolves to the inbox
 // pages they went to, `[]` when nothing waited.
@@ -273,6 +307,7 @@ export const ERROR_MESSAGES = {
   ALREADY_EXISTS: 'A page or file with that name is already there. Choose a different name.',
   POLICY_DENIED: 'This page’s write policy doesn’t allow that change. Change its policy first.',
   STALE_REV: 'This page changed in another app meanwhile. Try again on the version now shown.',
+  AMBIGUOUS_QUOTE: 'That passage couldn’t be found once in the page. Quote a longer passage.',
   CONFLICT:
     'This page changed on another device too. Your version was kept as a conflict copy beside it.',
   RESYNC_REQUIRED:
@@ -290,6 +325,7 @@ export const ERROR_MESSAGES = {
   FILE_IN_USE: 'The file is open in another app. Close it there, then try again.',
   NOT_WRITABLE:
     'CortexMD can’t write to that file or folder. Check its permissions or Read-only setting, then try again.',
+  REPO_NOT_ALLOWED: 'Agents can’t change that repository. Add it to the agent allowlist first.',
   INTERNAL:
     'CortexMD couldn’t read or write a file it needed. Try again, and restart CortexMD if it keeps happening.',
   NO_VAULT: 'No vault is open. Choose a vault folder, or restart CortexMD.',

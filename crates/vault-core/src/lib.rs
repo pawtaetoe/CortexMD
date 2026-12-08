@@ -1,6 +1,7 @@
 mod agent;
 mod attachments;
 mod error;
+mod import;
 mod index;
 mod notes;
 mod store;
@@ -8,27 +9,35 @@ mod sync;
 mod vault;
 
 pub use agent::session::SessionLog;
-pub use attachments::attachment::{FileKind, MAX_ATTACHMENT_BYTES};
+pub use attachments::attachment::{FileKind, MAX_ATTACHMENT_BYTES, embed_line};
 pub use attachments::attachment_text::attachment_text;
 pub use attachments::media_size::{MediaSize, media_size};
 pub use attachments::text_extractor::TextExtractor;
 pub use error::{ErrorCode, Result, VaultError};
+pub use import::{ImportTarget, NotionImported, import_notion};
 pub use index::extract::{Embed, NoteFacts, Observation};
-pub use index::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
+pub use index::index_db::{
+    CalendarEvent, CalendarTask, FolderNote, NoteListing, SearchFilter, SearchHit,
+};
 pub use index::indexer::{Indexer, ScanReport};
 pub use notes::actor::{Actor, ActorKind};
 pub use notes::calendar::{DatedTask, EventDates, is_date};
 pub use notes::diff::{DiffKind, DiffLine, line_diff};
-pub use notes::envelope::{Envelope, edit_frontmatter};
+pub use notes::envelope::{Envelope, edit_frontmatter, page_id};
 pub use notes::folder::{
     FolderKind, folder_name, in_hidden_folder, inspect_folder, is_vault, remove_vault_data,
 };
 pub use notes::format::mark_server_vault;
+pub use notes::gh_ref::{IssueNumber, IssueRef, RepoName};
 pub use notes::merge::{Merge, merge};
 pub use notes::network_drive::on_network_drive;
 pub use notes::path::VaultPath;
 pub use notes::policy::{AgentOp, WritePolicy, authorize};
 pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
+pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
+pub use notes::review::{
+    Annotation, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment, review_entries,
+};
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
@@ -48,6 +57,7 @@ pub use sync::protocol::{
 };
 pub use sync::server::sync_upload_dir;
 pub use vault::{
-    Backlink, BlockTarget, ConflictOriginals, EditorSave, Imported, LocalTime, LoggedSession,
-    Moved, NoteDraft, NoteSlice, Outline, OutlineLink, Vault, is_conflict_copy,
+    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, FOLDER_VIEW_LIMIT,
+    FolderListing, Imported, LocalTime, LoggedSession, Moved, NoteDraft, NoteSlice, Outline,
+    OutlineLink, ProjectedEdit, SharedFile, Vault, is_conflict_copy,
 };

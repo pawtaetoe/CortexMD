@@ -56,6 +56,15 @@ pub fn exists(conn: &Connection, device_id: &str) -> DbResult<bool> {
     )
 }
 
+// Whether the device exists and isn't revoked.
+pub fn is_live(conn: &Connection, device_id: &str) -> DbResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = ?1 AND revoked = 0)",
+        [device_id],
+        |row| row.get(0),
+    )
+}
+
 pub fn credential(conn: &Connection, selector: &str) -> DbResult<Option<DeviceCredential>> {
     conn.query_row(
         "SELECT device_id, user_id, token_hash, revoked FROM devices WHERE selector = ?1",
@@ -72,15 +81,17 @@ pub fn credential(conn: &Connection, selector: &str) -> DbResult<Option<DeviceCr
     .optional()
 }
 
-pub fn all(conn: &Connection) -> DbResult<Vec<DeviceRow>> {
+// Every device, revoked ones too; or only `user_id`'s live ones.
+pub fn all(conn: &Connection, of_user: Option<i64>) -> DbResult<Vec<DeviceRow>> {
     let mut statement = conn.prepare(
         "SELECT d.device_id, u.name, d.name, d.created_at, d.last_seen_at, d.revoked
         FROM devices d
         JOIN users u ON u.id = d.user_id
+        WHERE ?1 IS NULL OR (d.user_id = ?1 AND d.revoked = 0)
         ORDER BY d.created_at, d.device_id",
     )?;
     statement
-        .query_map([], |row| {
+        .query_map([of_user], |row| {
             Ok(DeviceRow {
                 device_id: row.get(0)?,
                 user: row.get(1)?,
@@ -93,11 +104,12 @@ pub fn all(conn: &Connection) -> DbResult<Vec<DeviceRow>> {
         .collect()
 }
 
-// Whether a device by that id was live and is now revoked.
-pub fn revoke(conn: &Connection, device_id: &str) -> DbResult<bool> {
+// Whether a device by that id, of `user_id` if given, was live and is now revoked.
+pub fn revoke(conn: &Connection, device_id: &str, user_id: Option<i64>) -> DbResult<bool> {
     let changed = conn.execute(
-        "UPDATE devices SET revoked = 1 WHERE device_id = ?1 AND revoked = 0",
-        [device_id],
+        "UPDATE devices SET revoked = 1
+        WHERE device_id = ?1 AND revoked = 0 AND (?2 IS NULL OR user_id = ?2)",
+        params![device_id, user_id],
     )?;
     Ok(changed == 1)
 }

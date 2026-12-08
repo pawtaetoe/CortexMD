@@ -10,7 +10,7 @@ use cortex_server::domain::directory::DirectoryError;
 use cortex_server::domain::staging::{Author, stage_and_commit};
 use cortex_server::domain::vault_host::create_vault;
 use http_body_util::BodyExt;
-use vault_core::{ActorKind, RevHash};
+use vault_core::{Actor, ActorKind, RevHash};
 
 #[tokio::test]
 async fn init_makes_one_admin_with_a_vault() {
@@ -104,8 +104,11 @@ async fn device_tokens_open_api_routes_and_nothing_else_does() {
         listed,
         serde_json::json!({ "vaults": [{
             "vault_id": server.admin.vault_id,
+            "kind": "personal",
+            "name": server.admin.display_name,
             "role": "owner",
             "agent_access": "read_write",
+            "archived": false,
         }] }),
     );
 
@@ -245,10 +248,7 @@ async fn history_lists_a_notes_commits_and_serves_old_versions() {
     let server = TestServer::start(&[], idle_worker()).await;
     let token = server.paired_token(ADMIN, "Laptop").await;
     let (path, first_rev) = server.agent_creates("plan", "First draft.\n").await;
-    let agent = Author {
-        user: ADMIN.to_owned(),
-        agent: true,
-    };
+    let agent = Author::of(&Actor::new(ADMIN, ActorKind::Agent));
     assert_eq!(
         commit_now(&server, HashMap::from([(path.clone(), agent)])).await,
         1,
@@ -428,6 +428,34 @@ async fn events_stream_a_change_when_a_note_is_written() {
             "paths": ["plan.md"],
         }),
     );
+}
+
+#[tokio::test]
+async fn revoking_a_device_ends_its_open_event_stream() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let phone = server.paired_token(ADMIN, "Phone").await;
+    let tablet = server.paired_token(ADMIN, "Tablet").await;
+    let mut phones = server.get("/api/v1/events", Some(&phone)).await.into_body();
+    let mut tablets = server
+        .get("/api/v1/events", Some(&tablet))
+        .await
+        .into_body();
+
+    server.directory.revoke_device("alice-phone").unwrap();
+    // Only keep-alive comments may come before the end.
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), phones.frame())
+            .await
+            .expect("the stream ends in time");
+        let Some(frame) = frame else { break };
+        if let Ok(data) = frame.unwrap().into_data() {
+            assert!(data.starts_with(b":"), "{data:?}");
+        }
+    }
+
+    server.write("plan.md", b"Plan\n", ActorKind::Human).await;
+    let frame = next_frame(&mut tablets).await;
+    assert!(frame.starts_with("event: change\n"), "{frame}");
 }
 
 #[tokio::test]

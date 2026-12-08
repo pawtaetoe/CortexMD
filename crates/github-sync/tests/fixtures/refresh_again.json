@@ -1,0 +1,56 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query RepoIssues", "\"after\":null", "\"since\":\"2026-12-02T09:00:00Z\""],
+    "response": {
+      "status": 200,
+      "body": { "data": { "repository": { "issues": {
+        "pageInfo": { "hasNextPage": false, "endCursor": "c3" },
+        "nodes": [
+          {
+            "id": "I_2",
+            "number": 2,
+            "title": "Second, reopened",
+            "body": "",
+            "state": "OPEN",
+            "createdAt": "2026-11-30T09:05:00Z",
+            "updatedAt": "2026-12-03T08:00:00Z",
+            "author": null,
+            "labels": { "nodes": [{ "name": "docs" }] },
+            "assignees": { "nodes": [] },
+            "milestone": null,
+            "issueType": null,
+            "subIssues": { "nodes": [] },
+            "comments": { "nodes": [] }
+          }
+        ]
+      } } } }
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query ProjectItems", "\"id\":\"P_1\""],
+    "response": {
+      "status": 200,
+      "body": { "data": { "node": { "items": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [
+          {
+            "id": "PI_1",
+            "updatedAt": "2026-12-01T10:05:00Z",
+            "content": { "number": 1, "repository": { "nameWithOwner": "o/r" } },
+            "fieldValues": { "nodes": [{ "name": "Done", "field": { "id": "F_status" } }] }
+          },
+          {
+            "id": "PI_2",
+            "updatedAt": "2026-12-03T08:01:00Z",
+            "content": { "number": 2, "repository": { "nameWithOwner": "o/r" } },
+            "fieldValues": { "nodes": [{ "name": "Done", "field": { "id": "F_status" } }] }
+          }
+        ]
+      } } } }
+    }
+  }
+]

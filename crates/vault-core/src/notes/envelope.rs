@@ -3,8 +3,10 @@ use serde_norway::{Mapping, Value};
 use crate::error::{Result, VaultError};
 
 const FENCE: &str = "---";
-const REVIEW_START: &str = "<!-- cortex-review:start -->";
-const REVIEW_END: &str = "<!-- cortex-review:end -->";
+pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
+pub(crate) const REVIEW_END: &str = "<!-- cortex-review:end -->";
+// A shared page's stable id (docs/01 §2): hidden from views, never copied to a new page.
+pub(crate) const PAGE_ID_KEY: &str = "id";
 
 // A note split into frontmatter, body, and trailing review block.
 // Concatenating the three raw slices reproduces the file byte-for-byte.
@@ -135,6 +137,40 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
     match parsed {
         Some(map) if map == expected => Ok(edited),
         _ => Err(invalid()),
+    }
+}
+
+// The page id in a note's frontmatter (docs/01 §2, Page Id).
+pub fn page_id(text: &str) -> Option<String> {
+    let map = Envelope::split(text).frontmatter_map()?;
+    frontmatter_str(&map, PAGE_ID_KEY).map(str::to_owned)
+}
+
+// `text` with its page id set to `id`.
+pub(crate) fn with_page_id(text: &str, id: &str) -> Result<String> {
+    let envelope = Envelope::split(text);
+    let block = envelope.frontmatter.unwrap_or_default();
+    let edited = edit_frontmatter(block, &[(PAGE_ID_KEY, Some(Value::from(id)))])?;
+    Ok(format!(
+        "{edited}{}{}",
+        envelope.body,
+        envelope.review.unwrap_or_default()
+    ))
+}
+
+// `text` without a page id, for a copy; unchanged when it has none or can't be edited.
+pub(crate) fn without_page_id(text: &str) -> String {
+    let envelope = Envelope::split(text);
+    let Some(block) = envelope.frontmatter.filter(|_| page_id(text).is_some()) else {
+        return text.to_owned();
+    };
+    match edit_frontmatter(block, &[(PAGE_ID_KEY, None)]) {
+        Ok(edited) => format!(
+            "{edited}{}{}",
+            envelope.body,
+            envelope.review.unwrap_or_default()
+        ),
+        Err(_) => text.to_owned(),
     }
 }
 

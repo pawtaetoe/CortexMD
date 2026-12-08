@@ -8,9 +8,10 @@ use std::time::UNIX_EPOCH;
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::index::index_db::{
-    CalendarEvent, CalendarTask, FileStamp, IndexDb, LinkingNote, NoteListing, SearchFilter,
-    SearchHit,
+    CalendarEvent, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote, NoteListing,
+    SearchFilter, SearchHit,
 };
+use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::{VaultPath, fold};
 use crate::store::hash::RevHash;
 
@@ -182,12 +183,32 @@ impl Indexer {
         self.db.notes()
     }
 
+    pub(crate) fn gh_refs_in(&self, path: &VaultPath) -> Result<Vec<IssueRef>> {
+        self.db.gh_refs_in(path.as_str())
+    }
+
+    pub(crate) fn gh_repos(&self) -> Result<Vec<RepoName>> {
+        self.db.gh_repos()
+    }
+
+    pub(crate) fn notes_referencing(&self, issue: &IssueRef) -> Result<Vec<String>> {
+        self.db.notes_referencing(issue)
+    }
+
+    pub(crate) fn notes_linking_space(&self, space: &str) -> Result<Vec<String>> {
+        self.db.notes_linking_space(space)
+    }
+
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
         self.db.linked_notes(path)
     }
 
     pub fn note_paths_under(&self, folder: &str) -> Result<Vec<String>> {
         self.db.note_paths_under(folder)
+    }
+
+    pub fn folder_notes(&self, folder: &str, limit: usize) -> Result<Vec<FolderNote>> {
+        self.db.folder_notes(folder, limit)
     }
 
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
@@ -204,6 +225,18 @@ impl Indexer {
 
     pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {
         self.db.embedding_note(attachment)
+    }
+
+    pub(crate) fn pages_with_id(&self, id: &str) -> Result<Vec<String>> {
+        self.db.pages_with_id(id)
+    }
+
+    pub(crate) fn notes_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        self.db.notes_with_prefix(prefix)
+    }
+
+    pub(crate) fn embeds_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        self.db.embeds_with_prefix(prefix)
     }
 
     // Returns false when the file no longer exists.

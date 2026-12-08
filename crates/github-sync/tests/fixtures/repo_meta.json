@@ -1,0 +1,59 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query RepoMeta", "\"name\":\"r\",\"owner\":\"o\""],
+    "response": {
+      "status": 200,
+      "oauth_scopes": "repo, project",
+      "ratelimit_remaining": 4990,
+      "ratelimit_reset": 1796730000,
+      "body": {
+        "data": {
+          "repository": {
+            "id": "R_1",
+            "nameWithOwner": "o/r",
+            "labels": { "nodes": [
+              { "name": "bug", "color": "d73a4a" },
+              { "name": "docs", "color": "0075ca" }
+            ] },
+            "milestones": { "nodes": [{ "number": 1, "title": "v1", "state": "OPEN" }] },
+            "issueTypes": { "nodes": [{ "name": "Bug" }, { "name": "Task" }] },
+            "projectsV2": { "nodes": [
+              {
+                "id": "P_1",
+                "number": 1,
+                "title": "Roadmap",
+                "closed": false,
+                "viewerCanUpdate": true,
+                "owner": { "login": "o" },
+                "fields": { "nodes": [
+                  { "id": "F_title", "name": "Title", "dataType": "TITLE" },
+                  {
+                    "id": "F_status",
+                    "name": "Status",
+                    "dataType": "SINGLE_SELECT",
+                    "options": [
+                      { "id": "opt_todo", "name": "Todo" },
+                      { "id": "opt_done", "name": "Done" }
+                    ]
+                  },
+                  { "id": "F_note", "name": "Note", "dataType": "TEXT" }
+                ] }
+              },
+              {
+                "id": "P_old",
+                "number": 2,
+                "title": "Archive",
+                "closed": true,
+                "viewerCanUpdate": true,
+                "owner": { "login": "o" },
+                "fields": { "nodes": [] }
+              }
+            ] }
+          }
+        }
+      }
+    }
+  }
+]

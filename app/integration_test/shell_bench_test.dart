@@ -1,0 +1,210 @@
+// Times the shell's interactions on a generated 10,000-page vault (and 500 dated and Board
+// pages for the calendar and Table) against docs/05 §6's budgets, 20 rounds each, through
+// the real app-core in a throwaway home folder. Run in
+// profile mode (README); BENCH_BUDGET_FACTOR=3 allows 3× the budgets on noisy machines.
+import 'dart:io';
+
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
+import 'package:cortexmd/src/state/page_views.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/folder/folder_table.dart';
+import 'package:cortexmd/src/ui/share/share_dialog.dart';
+import 'package:cortexmd/src/ui/shell.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+import 'support/bench_vault.dart';
+import 'support/frame_timer.dart';
+import 'support/real_app.dart';
+
+const _pages = 10000;
+const _rounds = 20;
+const _settle = Duration(milliseconds: 300);
+
+const _budgets = {
+  'Page switch': 100.0,
+  'Tab switch': 50.0,
+  'Palette open': 50.0,
+  'Palette selection change': 16.0,
+  'Sidebar expand/collapse': 50.0,
+  'Tab reorder': 50.0,
+  'Section fold': 50.0,
+  // A view change reading the index, as a page switch reads a page.
+  'Calendar month switch': 100.0,
+  'Table sort': 50.0,
+  'Share dialog open': 50.0,
+};
+
+double _budgetFactor() {
+  final value = Platform.environment['BENCH_BUDGET_FACTOR'];
+  if (value == null) return 1;
+  final factor = double.tryParse(value);
+  if (factor == null || factor < 1) {
+    throw ArgumentError('BENCH_BUDGET_FACTOR must be a number of at least 1, not "$value"');
+  }
+  return factor;
+}
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+
+  testWidgets('shell interactions stay within budget on 10,000 pages', (tester) async {
+    final factor = _budgetFactor();
+    final home = throwawayHome();
+    final pages = vaultPages(_pages);
+    writeVault(Directory('${home.path}/CortexMD'), pages);
+    writeViewPages(Directory('${home.path}/CortexMD'), todayDay());
+    final workspace = await startRealApp(tester, home);
+    final timer = FrameTimer();
+    final tabs = workspace.tabs;
+    final sidebar = workspace.sidebar;
+    final palette = workspace.palette;
+    Future<void> rest() => tester.pump(_settle);
+
+    // Page switch: a different top-level page each round, read through app-core.
+    final top = sidebar.rowsOf('local').value;
+    for (var round = 0; round < _rounds; round++) {
+      final row = top[round].row;
+      await timer.time(
+        'Page switch',
+        () => workspace.openPage(row.path!, row.title),
+        () => tabs.currentPath.value == row.path,
+      );
+      await rest();
+    }
+
+    // Tab switch: back and forth between two tabs holding pages.
+    tabs.open(PageTarget(top[0].row.path!, top[0].row.title));
+    await rest();
+    final ids = [for (final tab in tabs.tabs.value) tab.id];
+    for (var round = 0; round < _rounds; round++) {
+      final id = ids[round % 2];
+      await timer.time('Tab switch', () => tabs.select(id), () => tabs.activeId.value == id);
+      await rest();
+    }
+
+    // Palette open, closed again between rounds.
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time('Palette open', palette.show, () => palette.open.value);
+      await rest();
+      palette.hide();
+      await rest();
+    }
+
+    // Selection change among the results of a search.
+    palette.show();
+    await palette.search('sync');
+    await rest();
+    for (var round = 0; round < _rounds; round++) {
+      final expected = (palette.selected.value + 1) % palette.results.value.items.length;
+      await timer.time(
+        'Palette selection change',
+        () => palette.move(1),
+        () => palette.selected.value == expected,
+      );
+      await rest();
+    }
+    palette.hide();
+    await rest();
+
+    // Expand, then collapse, a top-level page with sub-pages.
+    final parent = top.firstWhere((shown) => shown.row.descendants > 0).row;
+    for (var round = 0; round < _rounds; round++) {
+      final before = sidebar.rowsOf('local').value.length;
+      await timer.time(
+        'Sidebar expand/collapse',
+        () => sidebar.toggle(parent.key),
+        () => sidebar.rowsOf('local').value.length != before,
+      );
+      await rest();
+    }
+
+    // Move the last tab to the front, a third tab making each move a real one.
+    tabs.open(PageTarget(top[1].row.path!, top[1].row.title));
+    await rest();
+    for (var round = 0; round < _rounds; round++) {
+      final id = tabs.tabs.value.last.id;
+      await timer.time('Tab reorder', () => tabs.move(id, 0), () => tabs.tabs.value.first.id == id);
+      await rest();
+    }
+
+    // Fold, then unfold, the whole Local section.
+    for (var round = 0; round < _rounds; round++) {
+      final folded = sidebar.foldedOf('local').value;
+      await timer.time(
+        'Section fold',
+        () => sidebar.toggleSection('local'),
+        () => sidebar.foldedOf('local').value != folded,
+      );
+      await rest();
+    }
+
+    // Calendar: the month forward, then back, each read from the index.
+    workspace.openCalendar();
+    await tester.pumpAndSettle();
+    final calendar = workspace.calendar;
+    for (var round = 0; round < _rounds; round++) {
+      final before = calendar.data.value;
+      await timer.time(
+        'Calendar month switch',
+        () => calendar.step(round.isEven ? 1 : -1),
+        () => calendar.data.value != before,
+      );
+      await rest();
+    }
+
+    // Table sort: the Board's 200 rows by priority, then reversed.
+    final board = sidebar.rowsOf('local').value.firstWhere((shown) => shown.row.title == 'Board');
+    await workspace.openPage(board.row.path!, 'Board');
+    workspace.views.set(board.row.path!, PageMode.table);
+    await tester.pumpAndSettle();
+    final folder = tester.widget<FolderTable>(find.byType(FolderTable)).folder;
+    for (var round = 0; round < _rounds; round++) {
+      final next = folder.sort.value.pressed('priority');
+      await timer.time(
+        'Table sort',
+        () => folder.sort.value = next,
+        () => find.byType(FolderTable).evaluate().isNotEmpty && folder.sort.value == next,
+      );
+      await rest();
+    }
+    workspace.views.set(board.row.path!, PageMode.document);
+    await tester.pumpAndSettle();
+
+    // Share dialog open: Local only here (no server), so it opens on its "can't share" state.
+    final shell = tester.element(find.byType(Shell));
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Share dialog open',
+        () => showShareDialog(shell, workspace, board.row.path!),
+        () => find.byType(ShareDialog).evaluate().isNotEmpty,
+      );
+      await rest();
+      Navigator.of(shell).pop();
+      await rest();
+    }
+
+    final samples = await timer.collect();
+    final over = <String>[];
+    final table = StringBuffer()
+      ..writeln('Shell interactions on $_pages pages, $_rounds rounds, ms (budget ×$factor):')
+      ..writeln('| Interaction | p50 | p95 | Budget (p95) | |')
+      ..writeln('| :--- | ---: | ---: | ---: | :--- |');
+    for (final MapEntry(key: label, value: budget) in _budgets.entries) {
+      final times = samples[label]!;
+      final p50 = percentile(times, 0.5);
+      final p95 = percentile(times, 0.95);
+      final ok = p95 <= budget * factor;
+      if (!ok) over.add(label);
+      table.writeln(
+        '| $label | ${p50.toStringAsFixed(1)} | ${p95.toStringAsFixed(1)} '
+        '| < ${budget.toStringAsFixed(0)} | ${ok ? 'within' : 'OVER'} |',
+      );
+    }
+    // ignore: avoid_print
+    print(table);
+    expect(over, isEmpty, reason: 'p95 over budget: ${over.join(', ')}');
+  }, timeout: const Timeout(Duration(minutes: 10)));
+}

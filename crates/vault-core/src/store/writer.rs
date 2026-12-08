@@ -321,8 +321,22 @@ impl VaultWriter {
         self.store.state.forget_binned(batch)
     }
 
+    pub fn mark_external(&mut self, page_id: &str) -> Result<()> {
+        let _guard = self.lock.write()?;
+        self.store.state.mark_external(page_id)
+    }
+
+    pub fn is_external(&self, page_id: &str) -> Result<bool> {
+        self.store.state.is_external(page_id)
+    }
+
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
         self.store.state.history(path)
+    }
+
+    // A note version from the sync blob store, if kept.
+    pub fn sync_blob(&self, hash: &RevHash) -> Result<Option<Vec<u8>>> {
+        read_existing(&self.store.blobs_dir.join(hash.as_str()))
     }
 
     pub fn history_version(&self, hash: &RevHash) -> Result<Vec<u8>> {

@@ -16,7 +16,7 @@ use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::calendar::set_task_done;
 use crate::notes::diff::{DiffLine, line_diff};
-use crate::notes::envelope::{Envelope, edit_frontmatter};
+use crate::notes::envelope::{Envelope, edit_frontmatter, without_page_id};
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
@@ -35,8 +35,19 @@ use crate::sync::effects::SyncEffects;
 
 mod across;
 mod agent;
+mod folder_view;
+mod gh_refs;
+mod guest;
+mod notion_import;
+mod review;
+mod shared;
+mod space_links;
+mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
+pub use folder_view::{FOLDER_VIEW_LIMIT, FolderListing};
+pub use guest::ProjectedEdit;
+pub use shared::{CommentOp, Commented, SharedFile};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
 const MAX_WRITE_ATTEMPTS: usize = 3;
@@ -421,13 +432,35 @@ impl Vault {
         edits: &[(&str, Option<Value>)],
         actor: &Actor,
     ) -> Result<RevHash> {
+        let edit = |text: &str| with_properties(path, text, edits).map(Some);
+        self.edit_retrying(path, AgentOp::PatchReplace, actor, edit)?
+            .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // Rewrites the note as it is now with `edit`, retrying if another write lands meanwhile.
+    // `None` from `edit` leaves the note as it is, and returns `None`.
+    fn edit_retrying(
+        &mut self,
+        path: &VaultPath,
+        op: AgentOp,
+        actor: &Actor,
+        edit: impl Fn(&str) -> Result<Option<String>>,
+    ) -> Result<Option<RevHash>> {
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
             let (text, rev) = self.read_text(path)?;
-            let edited = with_properties(path, &text, edits)?;
-            match self.save(path, edited.as_bytes(), Some(&rev), actor) {
+            let Some(edited) = edit(&text)? else {
+                return Ok(None);
+            };
+            let change = Change::Write {
+                path: path.clone(),
+                bytes: edited.into_bytes(),
+                expected: Some(rev),
+                op: Some(op),
+            };
+            match self.commit(vec![change], actor) {
                 Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
-                result => return result,
+                result => return Ok(result?.into_iter().flatten().next()),
             }
         }
         Err(last_error.unwrap_or_else(|| VaultError::NotFound(path.as_str().to_owned())))
@@ -555,7 +588,12 @@ impl Vault {
             Err(VaultError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
-        self.save(&copy, bytes, existing.as_ref(), actor)?;
+        // A copy never keeps the page id (docs/01 §2, Page Id).
+        let bytes = match std::str::from_utf8(bytes) {
+            Ok(text) => without_page_id(text).into_bytes(),
+            Err(_) => bytes.to_vec(),
+        };
+        self.save(&copy, &bytes, existing.as_ref(), actor)?;
         Ok(copy)
     }
 
@@ -696,7 +734,8 @@ impl Vault {
             .ok_or_else(|| VaultError::NotFound(note.as_str().to_owned()))
     }
 
-    // Appends `- HH:MM text` to today's inbox note, creating it if needed (docs/02 §3).
+    // Appends `- HH:MM text` to today's inbox note, creating it if needed as Today does
+    // (docs/02 §3, `open_today`).
     pub fn capture(
         &mut self,
         text: &str,
@@ -704,7 +743,7 @@ impl Vault {
         at: LocalTime,
         actor: &Actor,
     ) -> Result<VaultPath> {
-        let path = VaultPath::parse(&format!("inbox/{}.md", at.date))?;
+        let path = templates::day_note_path(at)?;
         let mut line = format!("- {} {}", at.time, single_line(text));
         if let Some(url) = source_url {
             line.push_str(&format!(" ([source](<{}>))", link_destination(url)));
@@ -713,26 +752,15 @@ impl Vault {
 
         let mut last_error = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
-            let (bytes, expected) = match read_file(&self.root, &path) {
-                Ok((mut bytes, rev)) => {
-                    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-                        bytes.push(b'\n');
-                    }
-                    bytes.extend_from_slice(line.as_bytes());
-                    (bytes, Some(rev))
-                }
-                Err(VaultError::NotFound(_)) => {
-                    let draft = NoteDraft {
-                        title: at.date.to_owned(),
-                        note_type: Some("inbox".to_owned()),
-                        body: line.clone(),
-                        tags: Vec::new(),
-                        properties: Mapping::new(),
-                    };
-                    (note_markdown(&draft, actor)?.into_bytes(), None)
-                }
+            let (mut bytes, expected) = match read_file(&self.root, &path) {
+                Ok((bytes, rev)) => (bytes, Some(rev)),
+                Err(VaultError::NotFound(_)) => (self.new_day_note(at, actor)?.into_bytes(), None),
                 Err(error) => return Err(error),
             };
+            if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+                bytes.push(b'\n');
+            }
+            bytes.extend_from_slice(line.as_bytes());
             // Capture is the fallback on POLICY_DENIED, so no policy gates it.
             let change = Change::Write {
                 path: path.clone(),
@@ -1080,7 +1108,7 @@ impl Vault {
         let mut changes = Vec::new();
         for page in self.moved_pages(&from_slug, &to_slug)? {
             let (text, _) = self.read_text(&page.from)?;
-            let mut text = rewrite_body(&text, rename).unwrap_or(text);
+            let mut text = without_page_id(&rewrite_body(&text, rename).unwrap_or(text));
             if page.from == *path {
                 text = retitled(&text, &format!("{title} (copy)"))?;
             }
@@ -1175,8 +1203,8 @@ impl Vault {
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let embed = embed_line(attachment_name(&path), name);
         let edited = insert_block(&text, at, &embed);
-        let note_rev =
-            self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
+        let files = new_file(&path, is_new, bytes);
+        let note_rev = self.store_with_note(note, Some(expected), files, edited, actor)?;
         Ok(Imported {
             path,
             embed,
@@ -1203,8 +1231,8 @@ impl Vault {
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let cover = Value::String(attachment_name(&path).to_owned());
         let edited = with_properties(note, &text, &[("cover", Some(cover))])?;
-        let note_rev =
-            self.store_with_note(note, expected, (&path, is_new, bytes), edited, actor)?;
+        let files = new_file(&path, is_new, bytes);
+        let note_rev = self.store_with_note(note, Some(expected), files, edited, actor)?;
         Ok((path, note_rev))
     }
 
@@ -1239,29 +1267,30 @@ impl Vault {
         Ok(text)
     }
 
-    // Writes the file, unless its slot already holds it, and the edited note in one commit;
-    // returns the note's new rev.
+    // Writes the new `files` (slots from `attachment_slot` not yet holding them) and the
+    // edited note in one commit; returns the note's new rev. `expected`: the note's rev, or
+    // None for a note being created.
     fn store_with_note(
         &mut self,
         note: &VaultPath,
-        expected: &RevHash,
-        (path, is_new, bytes): (&VaultPath, bool, &[u8]),
+        expected: Option<&RevHash>,
+        files: Vec<(VaultPath, &[u8])>,
         edited: String,
         actor: &Actor,
     ) -> Result<RevHash> {
-        let mut changes = Vec::new();
-        if is_new {
-            changes.push(Change::Write {
-                path: path.clone(),
+        let mut changes: Vec<Change> = files
+            .into_iter()
+            .map(|(path, bytes)| Change::Write {
+                path,
                 bytes: bytes.to_vec(),
                 expected: None,
                 op: None,
-            });
-        }
+            })
+            .collect();
         changes.push(Change::Write {
             path: note.clone(),
             bytes: edited.into_bytes(),
-            expected: Some(expected.clone()),
+            expected: expected.cloned(),
             op: Some(AgentOp::PatchReplace),
         });
         self.commit(changes, actor)?
@@ -1272,9 +1301,17 @@ impl Vault {
 
     // `.attachments/<id>.<ext>`, reused while it holds these bytes, else `<id>-N`.
     fn attachment_slot(&self, bytes: &[u8], name: Option<&str>) -> Result<(VaultPath, bool)> {
-        let hash = RevHash::of(bytes);
-        let id = &hash.as_str()[..ID_LEN];
-        let ext = FileKind::sniff(bytes).extension(name);
+        self.hashed_attachment_slot(&RevHash::of(bytes), bytes, name)
+    }
+
+    // As `attachment_slot`, for bytes already hashed as `hash`.
+    fn hashed_attachment_slot(
+        &self,
+        hash: &RevHash,
+        bytes: &[u8],
+        name: Option<&str>,
+    ) -> Result<(VaultPath, bool)> {
+        let (id, ext) = attachment_id(hash, bytes, name);
         for attempt in 1..=MAX_SLUG_SUFFIX {
             let stem = match attempt {
                 1 => id.to_owned(),
@@ -1282,7 +1319,7 @@ impl Vault {
             };
             let path = VaultPath::parse(&format!(".attachments/{stem}.{ext}"))?;
             match read_file(&self.root, &path) {
-                Ok((_, existing)) if existing == hash => return Ok((path, false)),
+                Ok((_, existing)) if existing == *hash => return Ok((path, false)),
                 Ok(_) => continue,
                 Err(VaultError::NotFound(_)) => return Ok((path, true)),
                 Err(error) => return Err(error),
@@ -1792,8 +1829,14 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
 }
 
 fn rewrite_body(text: &str, rename: impl Fn(&str) -> Option<String>) -> Option<String> {
+    with_body(text, |body| rewrite_links(body, rename))
+}
+
+// The note with its body as `rewrite` makes it, frontmatter and review block kept; `None`
+// if `rewrite` changes nothing.
+fn with_body(text: &str, rewrite: impl FnOnce(&str) -> Option<String>) -> Option<String> {
     let envelope = Envelope::split(text);
-    let body = rewrite_links(envelope.body, rename)?;
+    let body = rewrite(envelope.body)?;
     Some(
         Envelope {
             body: &body,
@@ -1834,6 +1877,26 @@ fn check_writable(file: &Path) -> Result<()> {
 // `<id>.<ext>`: how an embed or a `cover` names a file in `.attachments`.
 fn attachment_name(path: &VaultPath) -> &str {
     path.segments().last().unwrap_or_default()
+}
+
+// The `<id>` and `<ext>` of the first slot `attachment_slot` tries for bytes hashed as `hash`.
+pub(crate) fn attachment_id<'h>(
+    hash: &'h RevHash,
+    bytes: &[u8],
+    name: Option<&str>,
+) -> (&'h str, String) {
+    (
+        &hash.as_str()[..ID_LEN],
+        FileKind::sniff(bytes).extension(name),
+    )
+}
+
+// The file `attachment_slot` gave, to write with its note unless the slot already holds it.
+fn new_file<'b>(path: &VaultPath, is_new: bool, bytes: &'b [u8]) -> Vec<(VaultPath, &'b [u8])> {
+    match is_new {
+        true => vec![(path.clone(), bytes)],
+        false => Vec::new(),
+    }
 }
 
 fn slug_of(path: &VaultPath) -> &str {
@@ -1987,7 +2050,7 @@ fn is_kebab(slug: &str) -> bool {
 }
 
 // Lowercase words joined by hyphens; keeps non-Latin letters so CJK titles stay readable.
-fn slugify(title: &str) -> String {
+pub(crate) fn slugify(title: &str) -> String {
     let mut slug = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
         if c.is_alphanumeric() {

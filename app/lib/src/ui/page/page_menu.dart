@@ -1,10 +1,12 @@
 // The tools over a page (docs/03 §4): History, and its ⋯ menu, the one menu a page has,
 // opened from the page's ⋯, a sidebar row's ⋯, a right-click on the row or a long press on
 // a phone. Its groups follow the React app's PageMenu: open, copy, edit, history, then the
-// page's views, and Move to Bin last. Pages that can't change offer only what leaves them as
+// page's views, the strips for the notes' width and the page's font and text size, and Move
+// to Bin last. Pages that can't change offer only what leaves them as
 // they are; a page shared with the user can't be moved, renamed, duplicated or binned.
 import 'package:flutter/material.dart';
 
+import '../../state/appearance.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/page_views.dart';
@@ -17,6 +19,7 @@ import '../pressable.dart';
 import '../share/share_dialog.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
+import 'look_names.dart';
 import 'move_picker.dart';
 
 class PageTools extends StatelessWidget {
@@ -60,7 +63,7 @@ class PageTools extends StatelessWidget {
 }
 
 // The page menu's entries for the page at `path`, in groups split by dividers.
-List<MenuEntry?> pageMenu(BuildContext context, Workspace workspace, String path) {
+List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path) {
   final side = sideOf(path);
   final listed = workspace.sidebar.titleOf(path);
   final title = listed ?? 'this page';
@@ -76,7 +79,9 @@ List<MenuEntry?> pageMenu(BuildContext context, Workspace workspace, String path
             if (!each.archived && each.role != 'viewer') each,
         ]
       : const [];
-  final groups = [
+  final appearance = workspace.appearance;
+  final fonts = workspace.pageFonts;
+  final groups = <List<MenuItem>>[
     // Tabs are the desktop layout's.
     [
       if (!isPhone(context))
@@ -122,6 +127,34 @@ List<MenuEntry?> pageMenu(BuildContext context, Workspace workspace, String path
           );
           if (sure) await workspace.spaceToPersonal(space);
         }, destructive: true),
+    ],
+    // How it reads, which never changes its file: the width is every note's, the font and
+    // text size this page's.
+    [
+      MenuChoices<PageWidth>(
+        label: 'Page width',
+        values: PageWidth.values,
+        nameOf: widthName,
+        spokenOf: widthSpoken,
+        chosen: appearance.width.value,
+        onChosen: appearance.setWidth,
+      ),
+      MenuChoices<NoteFont>(
+        label: 'Font',
+        values: NoteFont.values,
+        nameOf: fontName,
+        spokenOf: fontSpoken,
+        chosen: fonts.fontOf(path),
+        onChosen: (font) => fonts.chooseFont(path, font),
+      ),
+      MenuChoices<TextSize>(
+        label: 'Text size',
+        values: TextSize.values,
+        nameOf: sizeName,
+        spokenOf: sizeSpoken,
+        chosen: fonts.sizeOf(path),
+        onChosen: (size) => fonts.chooseSize(path, size),
+      ),
     ],
     // Last, away from the rest.
     [if (placed) MenuEntry('Move to Bin', () => workspace.binPage(path), destructive: true)],

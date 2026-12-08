@@ -18,3 +18,17 @@ bool isPhone(BuildContext context) =>
 
 // A view's margin at its sides: a phone keeps its narrow width for the content.
 double viewSide(BuildContext context) => isPhone(context) ? Space.lg : Space.xxl;
+
+// The notes' width chosen in Settings or a page's ⋯ menu (docs/03 §4, Note Width), for the
+// page below; Medium where none is given.
+class NoteWidth extends InheritedWidget {
+  const NoteWidth({super.key, required this.width, required super.child});
+
+  final double width;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NoteWidth>()?.width ?? Space.noteWidth;
+
+  @override
+  bool updateShouldNotify(NoteWidth old) => old.width != width;
+}

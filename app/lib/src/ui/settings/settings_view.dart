@@ -7,6 +7,7 @@ import '../../state/appearance.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../page/look_names.dart';
 import '../tokens.dart';
 import '../views/simple_views.dart';
 import 'advanced_settings.dart';
@@ -48,21 +49,51 @@ class SettingsView extends StatelessWidget {
                 ),
               ),
             ),
+            ValueListenableBuilder<PageWidth>(
+              valueListenable: appearance.width,
+              builder: (context, width, _) => SettingsRow(
+                label: 'Page width',
+                detail: 'How wide every page is on this device.',
+                child: ChoiceStrip<PageWidth>(
+                  label: 'Page width',
+                  values: PageWidth.values,
+                  nameOf: widthName,
+                  spokenOf: widthSpoken,
+                  chosen: width,
+                  onChosen: appearance.setWidth,
+                ),
+              ),
+            ),
             ValueListenableBuilder<NoteFont>(
               valueListenable: appearance.font,
               builder: (context, font, _) => SettingsRow(
                 label: 'Page font',
-                detail: 'The font your pages are read and written in.',
+                detail:
+                    'The font your pages are read and written in. A page’s ⋯ menu can '
+                    'choose another for that page.',
                 child: ChoiceStrip<NoteFont>(
                   label: 'Page font',
                   values: NoteFont.values,
-                  nameOf: (choice) => switch (choice) {
-                    NoteFont.sans => 'Sans',
-                    NoteFont.serif => 'Serif',
-                    NoteFont.mono => 'Mono',
-                  },
+                  nameOf: fontName,
                   chosen: font,
                   onChosen: appearance.setFont,
+                ),
+              ),
+            ),
+            ValueListenableBuilder<TextSize>(
+              valueListenable: appearance.size,
+              builder: (context, size, _) => SettingsRow(
+                label: 'Text size',
+                detail:
+                    'How big the text in your pages is. A page’s ⋯ menu can choose '
+                    'another for that page.',
+                child: ChoiceStrip<TextSize>(
+                  label: 'Text size',
+                  values: TextSize.values,
+                  nameOf: sizeName,
+                  spokenOf: sizeSpoken,
+                  chosen: size,
+                  onChosen: appearance.setSize,
                 ),
               ),
             ),

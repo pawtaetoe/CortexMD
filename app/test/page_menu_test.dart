@@ -31,6 +31,19 @@ const _everything = [
   'Show as document',
   'Show as table',
   'Show as kanban',
+  // The strips: the notes' width, then the page's font and text size.
+  'Page width',
+  'S',
+  'M',
+  'L',
+  'Font',
+  'Sans',
+  'Serif',
+  'Mono',
+  'Text size',
+  'S',
+  'M',
+  'L',
   'Move to Bin',
 ];
 

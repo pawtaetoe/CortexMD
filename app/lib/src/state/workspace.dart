@@ -23,6 +23,7 @@ import 'calendar_state.dart';
 import 'issues_state.dart';
 import 'notices.dart';
 import 'page_paths.dart';
+import 'page_fonts.dart';
 import 'page_store.dart';
 import 'page_views.dart';
 import 'palette_state.dart';
@@ -66,6 +67,8 @@ class Workspace {
   final Recents recents;
   // Which pages show as a Table or Kanban.
   final PageViews views;
+  // Pages' own fonts and text sizes.
+  late final pageFonts = PageFonts(backend.device, appearance);
   final CalendarState calendar;
   final TasksState tasks;
   final IssuesState issues;
@@ -127,6 +130,7 @@ class Workspace {
     await refreshTrees();
     final titles = sidebar.pageTitles;
     views.load(_root);
+    pageFonts.load(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);
@@ -408,6 +412,7 @@ class Workspace {
     tabs.followMoves(moves);
     recents.followMoves(moves);
     views.followMoves(moves);
+    pageFonts.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its

@@ -153,7 +153,10 @@ class _EditorViewState extends State<EditorView> {
             // A phone's page keeps only the handle's gutter and a finger's width of margin.
             final side = phone
                 ? handleGutter + Space.xs
-                : ((constraints.maxWidth - Space.noteWidth) / 2).clamp(Space.xxl, double.infinity);
+                : ((constraints.maxWidth - NoteWidth.of(context)) / 2).clamp(
+                    Space.xxl,
+                    double.infinity,
+                  );
             return ListView.builder(
               controller: _scroll,
               // The header's save line takes the top 20 of the page's usual 56; each row's

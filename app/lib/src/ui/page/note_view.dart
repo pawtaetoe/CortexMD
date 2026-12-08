@@ -80,7 +80,7 @@ class _NoteColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = ((constraints.maxWidth - Space.noteWidth) / 2).clamp(
+        final side = ((constraints.maxWidth - NoteWidth.of(context)) / 2).clamp(
           viewSide(context),
           double.infinity,
         );

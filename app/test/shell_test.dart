@@ -324,6 +324,9 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(field('Pairing code'), 'WRONG');
+    // Below Appearance's rows, out of a 900 px window.
+    await tester.ensureVisible(find.text('Pair'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Pair'));
     await tester.pumpAndSettle();
     expect(find.text('That pairing code isn’t valid.'), findsOneWidget);

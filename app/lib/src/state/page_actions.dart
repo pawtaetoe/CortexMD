@@ -103,6 +103,7 @@ extension PageActions on Workspace {
     tabs.closeWithin(path);
     recents.forget(path);
     views.forget(path);
+    pageFonts.forget(path);
     await refreshTrees();
     notices.say('Moved $title to the Bin.', actionLabel: 'Undo', action: () => _unbin(path, title));
   }

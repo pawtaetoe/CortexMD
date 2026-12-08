@@ -18,6 +18,7 @@ import 'join_sheet.dart';
 import 'layout.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
+import 'page/breadcrumbs.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
 import 'page/page_menu.dart';
@@ -193,9 +194,10 @@ class MainArea extends StatelessWidget {
               switchInCurve: Motion.curve,
               switchOutCurve: Motion.curve,
               child: view == PageMode.document
-                  ? _PageFont(
+                  ? PageLook(
                       key: const ValueKey(PageMode.document),
-                      appearance: workspace.appearance,
+                      workspace: workspace,
+                      path: path,
                       child: NoteView(
                         path: path,
                         title: title,
@@ -215,11 +217,24 @@ class MainArea extends StatelessWidget {
             ),
           ),
         ),
+        // The page's header bar: its trail on the left, History and ⋯ on the right.
         if (pageTools)
           Positioned(
             top: Space.sm,
+            left: Space.md,
             right: Space.md,
-            child: PageTools(workspace: workspace, path: path),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Breadcrumbs(workspace: workspace, path: path),
+                  ),
+                ),
+                const SizedBox(width: Space.sm),
+                PageTools(workspace: workspace, path: path),
+              ],
+            ),
           ),
       ],
     ),
@@ -238,30 +253,54 @@ class MainArea extends StatelessWidget {
   };
 }
 
-// The page in the font chosen in Settings → Appearance.
-class _PageFont extends StatelessWidget {
-  const _PageFont({super.key, required this.appearance, required this.child});
+// The page in its font and text size (its own, else Settings'), at the notes' width
+// (docs/03 §4). The size scales the page's text from the medium 16 px, on top of the
+// system's text scale. A change rebuilds this and what reads the width, not the page.
+class PageLook extends StatelessWidget {
+  const PageLook({super.key, required this.workspace, required this.path, required this.child});
 
-  final Appearance appearance;
+  final Workspace workspace;
+  final String path;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<NoteFont>(
-    valueListenable: appearance.font,
-    child: child,
-    builder: (context, font, child) => DefaultTextStyle.merge(
-      style: switch (font) {
-        NoteFont.sans => const TextStyle(fontFamily: Font.family),
-        NoteFont.serif => const TextStyle(
-          fontFamily: Font.serif,
-          fontFamilyFallback: Font.serifFallback,
-        ),
-        NoteFont.mono => const TextStyle(
-          fontFamily: Font.mono,
-          fontFamilyFallback: Font.monoFallback,
-        ),
+  Widget build(BuildContext context) {
+    final appearance = workspace.appearance;
+    final fonts = workspace.pageFonts;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        appearance.font,
+        appearance.size,
+        appearance.width,
+        fonts.of(path),
+      ]),
+      child: child,
+      builder: (context, child) {
+        final scale = fonts.sizeOf(path).pixels / TextSize.medium.pixels;
+        final system = MediaQuery.textScalerOf(context);
+        return NoteWidth(
+          width: appearance.width.value.pixels,
+          child: MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(system.scale(Font.body) / Font.body * scale)),
+            child: DefaultTextStyle.merge(
+              style: switch (fonts.fontOf(path)) {
+                NoteFont.sans => const TextStyle(fontFamily: Font.family),
+                NoteFont.serif => const TextStyle(
+                  fontFamily: Font.serif,
+                  fontFamilyFallback: Font.serifFallback,
+                ),
+                NoteFont.mono => const TextStyle(
+                  fontFamily: Font.mono,
+                  fontFamilyFallback: Font.monoFallback,
+                ),
+              },
+              child: child!,
+            ),
+          ),
+        );
       },
-      child: child!,
-    ),
-  );
+    );
+  }
 }

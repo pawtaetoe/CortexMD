@@ -176,19 +176,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "app-bridge"
-version = "0.1.0"
-dependencies = [
- "app-core",
- "flutter_rust_bridge",
- "md-codec",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "app-core"
 version = "0.1.0"
 dependencies = [
@@ -215,6 +202,19 @@ dependencies = [
  "uuid",
  "vault-core",
  "zip",
+]
+
+[[package]]
+name = "app_bridge"
+version = "0.1.0"
+dependencies = [
+ "app-core",
+ "flutter_rust_bridge",
+ "md-codec",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -705,7 +705,6 @@ class _HourGridState extends State<_HourGrid> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final words = MaterialLocalizations.of(context);
     final line = BorderSide(color: palette.border);
     return SingleChildScrollView(
       controller: _scroll,
@@ -724,7 +723,8 @@ class _HourGridState extends State<_HourGrid> {
                         top: hour * _hour - 7,
                         right: Space.sm,
                         child: Text(
-                          words.formatTimeOfDay(TimeOfDay(hour: hour, minute: 0)),
+                          // As the event chips write times.
+                          '${hour.toString().padLeft(2, '0')}:00',
                           style: TextStyle(fontSize: 11, color: palette.faint),
                         ),
                       ),

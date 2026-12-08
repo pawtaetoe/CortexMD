@@ -188,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('09:30 Journal'), findsOneWidget);
     // Opened at 7:00, an hour-long block sits two and a half hours down, under its hour.
-    final hour = tester.getTopLeft(find.text('9:00 AM')).dy + 7;
+    final hour = tester.getTopLeft(find.text('09:00')).dy + 7;
     final block = tester.getRect(
       find.ancestor(of: find.text('09:30 Journal'), matching: find.byType(Positioned)).first,
     );

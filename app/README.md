@@ -50,3 +50,5 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 `views_screenshot_test.dart` writes `calendar-<theme>.png`, `table-<theme>.png` and `kanban-<theme>.png` over a generated vault, and `share-<theme>.png` over the test `FakeBackend` (the real app here has no server), into `SHOT_DIR`.
 
 `phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,issues,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`.
+
+`page_menu_screenshot_test.dart` writes `page-menu-<theme>.png` (a Server page's ⋯), `row-menu-<theme>.png` (a right-click on a sidebar row) and `move-picker-<theme>.png`, over the test `FakeBackend`, into `SHOT_DIR`.

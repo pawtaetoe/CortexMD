@@ -1,6 +1,7 @@
 // Settings' Server sections (docs/06, docs/05 §6) over app-core's server commands: the
-// address and pairing, then, once paired, the account, its devices and its agent tokens.
-// A new agent token shows once, until Done; it is never logged or kept.
+// address and pairing, then, once paired, the account and its devices. Agent tokens are
+// here too, shown under Settings → Advanced; a new one shows once, until Done, and is
+// never logged or kept.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -261,7 +262,6 @@ class _ServerSettingsState extends State<ServerSettings> {
         if (paired) ...[
           _AccountSection(backend: _backend),
           _DevicesSection(workspace: _workspace, onSignedOut: _read),
-          _TokensSection(workspace: _workspace),
           PeopleSection(workspace: _workspace),
         ],
       ],
@@ -490,17 +490,17 @@ class _DevicesSectionState extends State<_DevicesSection>
   }
 }
 
-class _TokensSection extends StatefulWidget {
-  const _TokensSection({required this.workspace});
+class AgentTokensSection extends StatefulWidget {
+  const AgentTokensSection({super.key, required this.workspace});
 
   final Workspace workspace;
 
   @override
-  State<_TokensSection> createState() => _TokensSectionState();
+  State<AgentTokensSection> createState() => _AgentTokensSectionState();
 }
 
-class _TokensSectionState extends State<_TokensSection>
-    with Loads<_TokensSection, List<AgentTokenEntry>> {
+class _AgentTokensSectionState extends State<AgentTokensSection>
+    with Loads<AgentTokensSection, List<AgentTokenEntry>> {
   final _name = TextEditingController();
   // The token just made, shown once until Done; never kept beyond this view.
   NewAgentToken? _made;

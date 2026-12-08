@@ -1,12 +1,14 @@
-// Join links, the account's sections, Peers, Settings → GitHub, Import from Notion and the
+// Join links, the account's sections, Peers, Settings → Advanced, Import from Notion and the
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
 import 'package:cortexmd/src/rust/api/sharing.dart';
+import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/notice_layer.dart';
 import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:flutter/material.dart';
@@ -33,9 +35,16 @@ Future<void> _scrollTo(WidgetTester tester, Finder target) async {
   await tester.scrollUntilVisible(
     target,
     300,
-    scrollable: find.ancestor(of: find.text('Appearance'), matching: find.byType(Scrollable)).first,
+    scrollable: find
+        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+        .first,
   );
   await tester.pumpAndSettle();
+}
+
+Future<void> _openAdvanced(WidgetTester tester) async {
+  await _scrollTo(tester, find.text('Advanced'));
+  await _tapShown(tester, find.text('Advanced'));
 }
 
 Future<void> _tapShown(WidgetTester tester, Finder target) async {
@@ -237,12 +246,43 @@ void main() {
     });
   });
 
-  group('Settings → GitHub', () {
-    testWidgets('the token goes in a masked field that empties once saved', (tester) async {
+  group('Settings → Advanced', () {
+    testWidgets('starts folded, and opens on GitHub with Issues once a repository is connected', (
+      tester,
+    ) async {
+      await pumpShell(tester);
+      await _openSettings(tester);
+      expect(find.text('Advanced'), findsOneWidget);
+      expect(find.text('Save token'), findsNothing);
+      expect(find.text('Agent tokens'), findsNothing);
+
+      await _openAdvanced(tester);
+      expect(find.text('GitHub'), findsOneWidget);
+      await _tapShown(tester, find.text('Open issues'));
+      expect(find.byType(IssuesView), findsOneWidget);
+    });
+
+    testWidgets('without a repository, Issues stays out of Settings and the palette', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.github.repos = [];
+      await pumpShell(tester, backend: fake);
+      final workspace = shellWorkspace(tester);
+      await _openSettings(tester);
+      await _openAdvanced(tester);
+      expect(find.text('Open issues'), findsNothing);
+      final ids = [for (final command in workspace.palette.commands()) command.id];
+      expect(ids, isNot(contains('issues')));
+      expect(ids, contains('tasks'));
+    });
+
+    testWidgets('the GitHub token goes in a masked field that empties once saved', (tester) async {
       final fake = FakeBackend();
       fake.github.token = 'none';
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
+      await _openAdvanced(tester);
       await _scrollTo(tester, find.text('Save token'));
 
       final token = _field('Work token');
@@ -260,6 +300,7 @@ void main() {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
+      await _openAdvanced(tester);
       await _scrollTo(tester, find.text('Pick…'));
 
       await tester.enterText(_field('Add a repository'), 'octo/site');

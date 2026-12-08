@@ -51,7 +51,7 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
         _repos = settings.repos;
         _repo ??= settings.repos.firstOrNull;
         if (settings.repos.isEmpty) {
-          _failure = 'Choose a repository in Settings → GitHub first.';
+          _failure = 'Choose a repository in Settings → Advanced first.';
         }
       });
     } on Object catch (error) {

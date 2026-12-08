@@ -3,6 +3,7 @@ import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
@@ -334,13 +335,20 @@ void main() {
     expect(sidebarRow('Roadmap'), findsOneWidget);
     expect(find.text('ada@example.com'), findsOneWidget);
     expect(find.text('Laptop (this device)'), findsOneWidget);
+    expect(find.text('Agent tokens'), findsNothing);
 
-    await tester.enterText(field('New token’s name'), 'Helper');
-    await tester.drag(
-      find.ancestor(of: find.text('Account'), matching: find.byType(Scrollable)).first,
-      const Offset(0, -600),
-    );
+    // Agent tokens are under Settings → Advanced, folded until opened.
+    final settings = find
+        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
+    await tester.ensureVisible(find.text('Advanced'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Create token'), 300, scrollable: settings);
+    await tester.pumpAndSettle();
+    await tester.enterText(field('New token’s name'), 'Helper');
     await tester.tap(find.text('Create token'));
     await tester.pumpAndSettle();
     expect(find.text('cmd_agent_secret_token-1'), findsOneWidget);

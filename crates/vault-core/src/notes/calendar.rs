@@ -1,16 +1,12 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::code_free_lines;
 use crate::notes::envelope::frontmatter_str;
 
-// Obsidian Tasks' due-date marker, kept as plain text after a task (docs/01 §7).
-const TASK_DATE_MARK: &str = "📅";
 const DATE_LEN: usize = "YYYY-MM-DD".len();
 // Days in 400 Gregorian years, and from 0000-03-01 to 1970-01-01.
 const DAYS_PER_ERA: i64 = 146_097;
 const EPOCH_SHIFT: i64 = 719_468;
 const MAX_YEAR: i64 = 9999;
-const LIST_MARKERS: [&str; 3] = ["- ", "* ", "+ "];
 
 // A page's event dates, from its frontmatter (docs/01 §7): local calendar dates
 // (`YYYY-MM-DD`) and times (`HH:MM`), never shifted by a time zone.
@@ -135,89 +131,15 @@ fn date_of_day(days: i64) -> Option<String> {
         .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
-// A task list item with a `📅 YYYY-MM-DD` due date.
+// A task due on `date`, as the Calendar shows it (`notes::tasks` reads task lines).
 // - `line`: 1-based line in the whole file, frontmatter included.
-// - `text`: the item's text without its checkbox and date.
+// - `text`: the item's text without its checkbox, dates and priority.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatedTask {
     pub line: usize,
     pub text: String,
     pub date: String,
     pub done: bool,
-}
-
-// Dated tasks in `body` outside code; `first_line` is the body's first line in the file.
-pub(crate) fn dated_tasks(body: &str, first_line: usize) -> Vec<DatedTask> {
-    let mut tasks = Vec::new();
-    let (mut line, mut counted) = (first_line, 0);
-    for (offset, text) in code_free_lines(body) {
-        line += body[counted..offset].matches('\n').count();
-        counted = offset;
-        let Some((done, content)) = task_item(text) else {
-            continue;
-        };
-        if let Some((text, date)) = due_date(content) {
-            tasks.push(DatedTask {
-                line,
-                text,
-                date: date.to_owned(),
-                done,
-            });
-        }
-    }
-    tasks
-}
-
-// Ticks or unticks the task on 1-based `line` of `text`; None if that line is no task.
-pub fn set_task_done(text: &str, line: usize, done: bool) -> Option<String> {
-    let (start, raw) = text
-        .split_inclusive('\n')
-        .scan(0, |offset, raw| {
-            let start = *offset;
-            *offset += raw.len();
-            Some((start, raw))
-        })
-        .nth(line.checked_sub(1)?)?;
-    let indent = raw.len() - raw.trim_start().len();
-    task_item(raw.trim_end_matches(['\n', '\r']))?;
-    // The checkbox's mark sits after the list marker and `[`.
-    let mark = start + indent + LIST_MARKERS[0].len() + 1;
-    let mut ticked = String::with_capacity(text.len());
-    ticked.push_str(&text[..mark]);
-    ticked.push(if done { 'x' } else { ' ' });
-    ticked.push_str(&text[mark + 1..]);
-    Some(ticked)
-}
-
-// `- [ ] text` (or `*`, `+`; `[x]` or `[X]` when done), indented or not: (done, text).
-fn task_item(line: &str) -> Option<(bool, &str)> {
-    let item = line.trim_start();
-    let rest = LIST_MARKERS
-        .iter()
-        .find_map(|marker| item.strip_prefix(marker))?;
-    let (done, content) = match rest.get(..4)? {
-        "[ ] " => (false, &rest[4..]),
-        "[x] " | "[X] " => (true, &rest[4..]),
-        _ => return None,
-    };
-    Some((done, content))
-}
-
-// The last `📅` followed by a valid date, then a space or the end: (the text without it,
-// the date). A later `📅` without one is kept as text.
-fn due_date(content: &str) -> Option<(String, &str)> {
-    content.rmatch_indices(TASK_DATE_MARK).find_map(|(at, _)| {
-        let after = &content[at + TASK_DATE_MARK.len()..];
-        let date_at = after.len() - after.trim_start().len();
-        let date = after.get(date_at..date_at + DATE_LEN)?;
-        let rest = &after[date_at + DATE_LEN..];
-        let ends = rest.is_empty() || rest.starts_with(char::is_whitespace);
-        if !is_date(date) || !ends {
-            return None;
-        }
-        let text = format!("{} {}", content[..at].trim_end(), rest.trim_start());
-        Some((text.trim().to_owned(), date))
-    })
 }
 
 // `YYYY-MM-DD` naming a real day.
@@ -430,55 +352,5 @@ mod tests {
                 Some("17:00")
             ))
         );
-    }
-
-    #[test]
-    fn finds_dated_tasks_with_their_file_lines() {
-        let body = "# Plan\n\
-            - [ ] Pay rent 📅 2026-12-10\n\
-            - [x] Book flights 📅 2026-12-01 #travel\n\
-            \x20 * [X] Nested 📅 2026-12-02\n\
-            - [ ] No date\n\
-            - Plain item 📅 2026-12-03\n\
-            ```\n\
-            - [ ] In code 📅 2026-12-04\n\
-            ```\n\
-            + [ ] Bad date 📅 2026-12-40\n\
-            - [ ] Glued 📅 2026-12-05x\n\
-            - [ ] Two dates 📅 2026-12-06 then 📅 2026-12-07\n\
-            - [ ] Pay rent 📅 2026-12-10 (see 📅 notes)\n\
-            - [ ] Late mark 📅 2026-12-11 then 📅 2026-12-1x\n";
-        let tasks = dated_tasks(body, 5);
-        let found: Vec<_> = tasks
-            .iter()
-            .map(|task| (task.line, task.text.as_str(), task.date.as_str(), task.done))
-            .collect();
-        assert_eq!(
-            found,
-            vec![
-                (6, "Pay rent", "2026-12-10", false),
-                (7, "Book flights #travel", "2026-12-01", true),
-                (8, "Nested", "2026-12-02", true),
-                (16, "Two dates 📅 2026-12-06 then", "2026-12-07", false),
-                (17, "Pay rent (see 📅 notes)", "2026-12-10", false),
-                (18, "Late mark then 📅 2026-12-1x", "2026-12-11", false),
-            ]
-        );
-    }
-
-    #[test]
-    fn ticks_and_unticks_one_task_line() {
-        let text = "---\ntitle: T\n---\n- [ ] Pay 📅 2026-12-10\r\n  - [x] Done 📅 2026-12-11\n";
-        assert_eq!(
-            set_task_done(text, 4, true).as_deref(),
-            Some("---\ntitle: T\n---\n- [x] Pay 📅 2026-12-10\r\n  - [x] Done 📅 2026-12-11\n")
-        );
-        assert_eq!(
-            set_task_done(text, 5, false).as_deref(),
-            Some("---\ntitle: T\n---\n- [ ] Pay 📅 2026-12-10\r\n  - [ ] Done 📅 2026-12-11\n")
-        );
-        assert_eq!(set_task_done(text, 2, true), None);
-        assert_eq!(set_task_done(text, 0, true), None);
-        assert_eq!(set_task_done(text, 9, true), None);
     }
 }

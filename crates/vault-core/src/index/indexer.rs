@@ -8,8 +8,8 @@ use std::time::UNIX_EPOCH;
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::index::index_db::{
-    CalendarEvent, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote, NoteListing,
-    SearchFilter, SearchHit,
+    CalendarEvent, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote, ListedTask,
+    NoteListing, SearchFilter, SearchHit, TaskQuery,
 };
 use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::{VaultPath, fold};
@@ -221,6 +221,10 @@ impl Indexer {
 
     pub fn overdue_tasks(&self, day: &str) -> Result<Vec<CalendarTask>> {
         self.db.overdue_tasks(day)
+    }
+
+    pub fn tasks(&self, query: &TaskQuery) -> Result<Vec<ListedTask>> {
+        self.db.tasks(query)
     }
 
     pub fn embedding_note(&self, attachment: &str) -> Result<Option<(String, String)>> {

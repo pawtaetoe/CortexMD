@@ -10,11 +10,13 @@ use crate::attachments::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, emb
 use crate::attachments::text_extractor::TextExtractor;
 use crate::error::{Result, VaultError};
 use crate::index::attachment_index::AttachmentIndexer;
-use crate::index::index_db::{CalendarEvent, CalendarTask, NoteListing, SearchFilter, SearchHit};
+use crate::index::index_db::{
+    CalendarEvent, CalendarTask, ListedTask, NoteListing, SearchFilter, SearchHit, TaskQuery,
+};
 use crate::index::indexer::{Indexer, note_files};
 use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
 use crate::notes::actor::{Actor, ActorKind};
-use crate::notes::calendar::set_task_done;
+use crate::notes::calendar::is_date;
 use crate::notes::diff::{DiffLine, line_diff};
 use crate::notes::envelope::{Envelope, edit_frontmatter, without_page_id};
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
@@ -24,6 +26,7 @@ use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
 use crate::notes::portable::{self, Pass, Renames, SlugRename};
 use crate::notes::schema::check_frontmatter;
+use crate::notes::tasks::{set_task_done, task_line, with_task};
 use crate::store::atomic_fs::check_folder_writable;
 use crate::store::hash::RevHash;
 use crate::store::journal::Move;
@@ -405,6 +408,48 @@ impl Vault {
     // from the index alone.
     pub fn overdue_tasks(&self, today: &str) -> Result<Vec<CalendarTask>> {
         self.indexer.overdue_tasks(today)
+    }
+
+    // Task lines matching `query`, dated or not, from the index alone (docs/01 §7).
+    pub fn tasks(&self, query: &TaskQuery) -> Result<Vec<ListedTask>> {
+        self.indexer.tasks(query)
+    }
+
+    // Adds the open task `text`, due on `due` when given, at the end of `page`, or of today's
+    // inbox note (made as Today makes it) when None; the page and its new rev.
+    pub fn add_task(
+        &mut self,
+        page: Option<&VaultPath>,
+        text: &str,
+        due: Option<&str>,
+        at: LocalTime,
+        actor: &Actor,
+    ) -> Result<(VaultPath, RevHash)> {
+        let path = match page {
+            Some(page) => page.clone(),
+            None => templates::day_note_path(at)?,
+        };
+        let invalid = |reason| VaultError::PathInvalid {
+            path: path.as_str().to_owned(),
+            reason,
+        };
+        let text = single_line(text);
+        if text.is_empty() {
+            return Err(invalid("a task needs some text"));
+        }
+        if due.is_some_and(|due| !is_date(due)) {
+            return Err(invalid("a due date must be a YYYY-MM-DD day"));
+        }
+        if page.is_none() {
+            self.open_today(at, actor)?;
+        }
+        let line = task_line(&text, due);
+        let rev = self
+            .edit_retrying(&path, AgentOp::PatchReplace, actor, |note| {
+                Ok(Some(with_task(note, &line)))
+            })?
+            .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))?;
+        Ok((path, rev))
     }
 
     // Ticks or unticks the task on 1-based `line` of the note read as `expected`; STALE_REV if
@@ -4888,6 +4933,54 @@ mod tests {
         let not_task = vault.set_task_done(&note("todo.md"), 2, &rev, false, &human());
         assert!(matches!(not_task, Err(VaultError::NotFound(_))));
         assert!(text(&vault, "todo.md").ends_with("- [x] Pay 📅 2026-12-10\n"));
+    }
+
+    #[test]
+    fn a_new_task_goes_to_today_or_a_chosen_page_and_lists_at_once() {
+        let (_dir, mut vault) = setup();
+        let today = LocalTime {
+            date: "2026-12-09",
+            time: "08:00",
+        };
+        let (inbox, _) = vault
+            .add_task(None, "Call the\nbank", None, today, &human())
+            .unwrap();
+        assert_eq!(inbox.as_str(), "inbox/2026-12-09.md");
+        assert!(text(&vault, "inbox/2026-12-09.md").ends_with("---\n- [ ] Call the bank\n"));
+
+        put(&mut vault, "plan.md", "Ideas\n", "human_locked");
+        let (page, rev) = vault
+            .add_task(
+                Some(&note("plan.md")),
+                "Ship",
+                Some("2026-12-12"),
+                today,
+                &human(),
+            )
+            .unwrap();
+        assert!(text(&vault, "plan.md").ends_with("Ideas\n\n- [ ] Ship 📅 2026-12-12\n"));
+        let query = TaskQuery {
+            status: crate::TaskStatus::Open,
+            due: crate::DueFilter::Any,
+            page: Some(page.as_str()),
+            tag: None,
+            limit: 10,
+        };
+        let listed = vault.tasks(&query).unwrap();
+        assert_eq!(listed[0].task.due.as_deref(), Some("2026-12-12"));
+        assert_eq!(listed[0].rev_hash, rev);
+
+        // Blank text, a date that isn't one, or a missing page write nothing.
+        let refused = [
+            vault.add_task(None, " \n", None, today, &human()),
+            vault.add_task(None, "Pay", Some("2026-02-30"), today, &human()),
+        ];
+        for result in refused {
+            assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        }
+        let missing = vault.add_task(Some(&note("gone.md")), "Pay", None, today, &human());
+        assert!(matches!(missing, Err(VaultError::NotFound(_))));
+        assert!(text(&vault, "inbox/2026-12-09.md").ends_with("- [ ] Call the bank\n"));
     }
 
     #[test]

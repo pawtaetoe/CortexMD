@@ -70,6 +70,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<SpaceInfo> createSpace({required String name});
 
+  Future<String> createSubPage({required String parent});
+
   Future<ThreadAnswer> deleteThreadComment({
     required String path,
     required String id,
@@ -79,6 +81,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<DeviceCode> deviceCode();
 
   Future<List<DeviceEntry>> devices();
+
+  Future<String> duplicatePage({required String path});
 
   Future<Peer> editPeer({required String id, String? name, String? email, String? githubLogin});
 

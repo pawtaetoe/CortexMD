@@ -44,6 +44,13 @@ abstract final class EmbedLookups {
   static Future<PdfPage> firstPage(EditorBackend backend, String file, int width) =>
       _pages.putIfAbsent((file, width), () => backend.pdfFirstPage(file, width));
 
+  // Another vault opened: what was found was found in the last one.
+  static void vaultOpened() {
+    _found.clear();
+    _missing.clear();
+    _pages.clear();
+  }
+
   // The vault's files changed: embeds whose file was missing look again.
   static void vaultChanged() {
     if (_missing.isEmpty) return;

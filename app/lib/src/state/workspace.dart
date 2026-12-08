@@ -90,6 +90,7 @@ class Workspace {
   // Reads the trees, then restores the tabs and recents kept for this vault.
   Future<void> start() async {
     _events = backend.events.listen(_heard);
+    EmbedLookups.vaultOpened();
     try {
       _root = await backend.vaultRoot();
     } on Object catch (error) {

@@ -10,7 +10,10 @@ import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
+import 'package:cortexmd/src/rust/api/sharing.dart';
+import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
 
 TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => TreeRow(
@@ -303,6 +306,319 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> revokeAgentToken(String id) async => tokens.removeWhere((each) => each.id == id);
+
+  // Frontmatter by page path, for the calendar and the folder views.
+  final properties = <String, Map<String, Object?>>{};
+  final tasks = <CalendarTask>[];
+  final propertyEdits = <(String, List<PropertyEdit>)>[];
+  // Fails the next property edit with this message.
+  String? failEdit;
+  final calendarReads = <(String, String)>[];
+
+  List<CalendarEvent> get _events => [
+    for (final MapEntry(key: path, value: props) in properties.entries)
+      if (props['date'] is String)
+        CalendarEvent(
+          path: path,
+          title: _titleOf(path) ?? 'Untitled',
+          date: props['date']! as String,
+          end: props['end'] as String? ?? props['date']! as String,
+          time: props['time'] as String?,
+          endTime: props['end_time'] as String?,
+        ),
+  ]..sort((a, b) => a.date.compareTo(b.date));
+
+  @override
+  Future<CalendarRange> calendar(String from, String to, String today) async {
+    calendarReads.add((from, to));
+    bool within(String day) => day.compareTo(from) >= 0 && day.compareTo(to) <= 0;
+    return CalendarRange(
+      events: [
+        for (final event in _events)
+          if (event.end.compareTo(from) >= 0 && event.date.compareTo(to) <= 0) event,
+      ],
+      tasks: [
+        for (final task in tasks)
+          if (within(task.date)) task,
+      ],
+      overdue: [
+        for (final task in tasks)
+          if (!task.done && task.date.compareTo(today) < 0) task,
+      ],
+    );
+  }
+
+  @override
+  Future<String> setTaskDone(String path, String rev, int line, bool done) async {
+    final at = tasks.indexWhere((task) => task.path == path && task.line == line);
+    final task = tasks[at];
+    tasks[at] = CalendarTask(
+      path: path,
+      title: task.title,
+      rev: '$rev+',
+      line: line,
+      text: task.text,
+      date: task.date,
+      done: done,
+    );
+    return '$rev+';
+  }
+
+  @override
+  Future<String> createEvent({
+    required String title,
+    required String date,
+    String? time,
+    String? endTime,
+    String? parent,
+    required String side,
+  }) async {
+    final path = '${_prefix(side)}$title.md';
+    _side(side)[path] = title;
+    properties[path] = {'date': date, 'time': ?time, 'end_time': ?endTime};
+    return path;
+  }
+
+  @override
+  Future<FolderPages> folderView(String path) async {
+    final inside = '${_key(path)}/';
+    final side = pages[sideOf(path)] ?? const {};
+    return FolderPages(
+      pages: [
+        for (final MapEntry(key: page, value: title) in side.entries)
+          if (page.startsWith(inside) && !page.substring(inside.length).contains('/'))
+            FolderPage(
+              path: page,
+              title: title,
+              rev: 'rev-0',
+              propertiesJson: jsonEncode(properties[page] ?? const {}),
+            ),
+      ],
+      more: false,
+    );
+  }
+
+  @override
+  Future<String> editProperties(String path, List<PropertyEdit> edits) async {
+    final failing = failEdit;
+    if (failing != null) {
+      failEdit = null;
+      throw BridgeError(code: 'CONFLICT', message: failing);
+    }
+    propertyEdits.add((path, edits));
+    final props = properties.putIfAbsent(path, () => {});
+    for (final edit in edits) {
+      final value = edit.valueJson;
+      value == null ? props.remove(edit.key) : props[edit.key] = jsonDecode(value);
+    }
+    return 'rev-${propertyEdits.length}';
+  }
+
+  // Shares and links by page path.
+  final shares = <String, List<DirectAccess>>{};
+  final links = <String, List<PublicLink>>{};
+  var linksAvailable = true;
+  final people = [
+    const PickPerson(name: 'Grace Hopper', email: 'grace@example.com', user: 'grace', peer: true),
+    const PickPerson(name: 'Alan Turing', email: 'alan@example.com', user: 'alan', peer: false),
+  ];
+  var _nextLink = 1;
+
+  @override
+  Future<PageAccess> pageAccess(String path) async =>
+      PageAccess(pageId: 'page-1', direct: [...?shares[path]], inherited: const []);
+
+  @override
+  Future<SharedWithPerson> sharePage(
+    String path, {
+    String? user,
+    String? email,
+    String? name,
+    required String level,
+  }) async {
+    final known = people.where((each) => each.user == user || each.email == email).firstOrNull;
+    final access = DirectAccess(
+      user: user ?? known?.user ?? 'guest-${email.hashCode}',
+      name: known?.name ?? name ?? email ?? '',
+      email: email ?? known?.email ?? '',
+      level: level,
+      guest: known == null,
+    );
+    shares.putIfAbsent(path, () => [])
+      ..removeWhere((each) => each.user == access.user)
+      ..add(access);
+    return SharedWithPerson(
+      access: access,
+      invite: known == null
+          ? const SentInvite(link: 'cortexmd://join?code=GUEST-1', emailed: false)
+          : null,
+    );
+  }
+
+  @override
+  Future<void> unsharePage(String path, String user) async =>
+      shares[path]?.removeWhere((each) => each.user == user);
+
+  AccessImpact impact = const AccessImpact(losing: [], gaining: [], links: 0);
+
+  @override
+  Future<AccessImpact> shareImpact(String path, String to) async => impact;
+
+  @override
+  Future<List<PickPerson>> peopleToPick() async => people;
+
+  @override
+  Future<PageLinkList> pageLinks(String path) async =>
+      PageLinkList(available: linksAvailable, links: [...?links[path]]);
+
+  PublicLink _link(String id, String level, String scope, {bool password = false, int? expires}) =>
+      PublicLink(
+        id: id,
+        level: level,
+        slug: 'team-notes',
+        scope: scope,
+        showPreview: false,
+        password: password,
+        expiresAt: expires,
+        createdAt: 1765180800,
+        active: true,
+        copyable: true,
+      );
+
+  @override
+  Future<IssuedLink> createLink(String path, NewLink link) async {
+    final made = _link(
+      'link-${_nextLink++}',
+      link.level,
+      link.scope,
+      password: link.password != null,
+      expires: link.expiresAt,
+    );
+    links.putIfAbsent(path, () => []).add(made);
+    return IssuedLink(link: made, url: 'https://cortex.example.com/s/team-notes-${made.id}');
+  }
+
+  @override
+  Future<String> copyLink(String id) async => 'https://cortex.example.com/s/team-notes-$id';
+
+  @override
+  Future<PublicLink> updateLink(String path, String id, LinkChange change) async {
+    final list = links[path]!;
+    final at = list.indexWhere((each) => each.id == id);
+    final old = list[at];
+    final now = _link(
+      id,
+      change.level ?? old.level,
+      change.scope ?? old.scope,
+      password: change.setPassword ? change.password != null : old.password,
+      expires: change.setExpiry ? change.expiresAt : old.expiresAt,
+    );
+    list[at] = now;
+    return now;
+  }
+
+  @override
+  Future<IssuedLink> newLinkCode(String path, String id) async {
+    final link = links[path]!.firstWhere((each) => each.id == id);
+    return IssuedLink(link: link, url: 'https://cortex.example.com/s/team-notes-new-$id');
+  }
+
+  @override
+  Future<void> revokeLink(String path, String id) async =>
+      links[path]?.removeWhere((each) => each.id == id);
+
+  @override
+  List<SharedMark> sharedMarks() => const [];
+
+  final spaceList = <SpaceInfo>[];
+  final members = <String, List<SpaceMember>>{};
+  final changes = <String, List<SpaceChange>>{};
+
+  @override
+  List<SpaceInfo> spaces() => [...spaceList];
+
+  SpaceInfo _space(String name) => SpaceInfo(
+    slug: name.toLowerCase().replaceAll(' ', '-'),
+    name: name,
+    role: 'owner',
+    agents: 'read_write',
+    archived: false,
+    members: 1,
+  );
+
+  @override
+  Future<SpaceInfo> createSpace(String name) async {
+    final space = _space(name);
+    spaceList.add(space);
+    return space;
+  }
+
+  @override
+  Future<List<SpaceMember>> spaceMembers(String slug) async => [...?members[slug]];
+
+  @override
+  Future<AddedMember> addSpaceMember(
+    String slug, {
+    String? user,
+    String? email,
+    String? name,
+    required String role,
+  }) async {
+    final member = SpaceMember(
+      user: user ?? 'guest',
+      name: name ?? email ?? user ?? '',
+      email: email ?? '',
+      role: role,
+      guest: user == null,
+    );
+    members.putIfAbsent(slug, () => []).add(member);
+    return AddedMember(member: member);
+  }
+
+  @override
+  Future<void> setSpaceRole(String slug, String user, String role) async {
+    final list = members[slug]!;
+    final at = list.indexWhere((each) => each.user == user);
+    final old = list[at];
+    list[at] = SpaceMember(
+      user: user,
+      name: old.name,
+      email: old.email,
+      role: role,
+      guest: old.guest,
+    );
+  }
+
+  @override
+  Future<void> removeSpaceMember(String slug, String user) async =>
+      members[slug]?.removeWhere((each) => each.user == user);
+
+  @override
+  Future<SpaceInfo> makeSpace(String path, String name) async {
+    final space = _space(name);
+    spaceList.add(space);
+    return space;
+  }
+
+  @override
+  Future<String> spaceToPersonal(String slug) async => 'server:Team notes.md';
+
+  @override
+  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) async =>
+      before == null ? [...?changes[slug]] : const [];
+
+  @override
+  Future<ChangeDiff> spaceChangeDiff(String path, String commit) async => const ChangeDiff(
+    made: false,
+    deleted: false,
+    hunks: [
+      [
+        DiffLine(kind: 'same', text: 'Plans for the week'),
+        DiffLine(kind: 'removed', text: 'Ship the calendar'),
+        DiffLine(kind: 'added', text: 'Ship the calendar and the share dialog'),
+      ],
+    ],
+  );
 
   @override
   String get appVersion => '0.0.0-test';

@@ -6,7 +6,10 @@ import '../rust/api/app.dart';
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf;
 import '../rust/api/settings.dart';
+import '../rust/api/sharing.dart';
+import '../rust/api/spaces.dart';
 import '../rust/api/tree.dart';
+import '../rust/api/views.dart';
 import 'device_store.dart';
 
 abstract interface class Backend implements MarkdownCodec {
@@ -68,6 +71,92 @@ abstract interface class Backend implements MarkdownCodec {
   Future<void> revokeAgentToken(String id);
 
   String get appVersion;
+
+  // Events and dated tasks from `from` to `to` (`YYYY-MM-DD`), and those overdue on `today`.
+  Future<CalendarRange> calendar(String from, String to, String today);
+
+  // Ticks a dated task on its page still at `rev`; the page's new rev.
+  Future<String> setTaskDone(String path, String rev, int line, bool done);
+
+  // A new event page, its dates written with it; its path.
+  Future<String> createEvent({
+    required String title,
+    required String date,
+    String? time,
+    String? endTime,
+    String? parent,
+    required String side,
+  });
+
+  // A page's sub-pages with their frontmatter, for its Table and Kanban views.
+  Future<FolderPages> folderView(String path);
+
+  // Sets or removes frontmatter keys of the page as it is now; its new rev.
+  Future<String> editProperties(String path, List<PropertyEdit> edits);
+
+  // The Share dialog (docs/06 §10): who has access, invites and public links.
+  Future<PageAccess> pageAccess(String path);
+
+  Future<SharedWithPerson> sharePage(
+    String path, {
+    String? user,
+    String? email,
+    String? name,
+    required String level,
+  });
+
+  Future<void> unsharePage(String path, String user);
+
+  // What moving `path` to `to` (its Server path after, or `local`) does to its access.
+  Future<AccessImpact> shareImpact(String path, String to);
+
+  Future<List<PickPerson>> peopleToPick();
+
+  Future<PageLinkList> pageLinks(String path);
+
+  // A new link with its full address, shown this once and never logged.
+  Future<IssuedLink> createLink(String path, NewLink link);
+
+  // The address this device kept for link `id`.
+  Future<String> copyLink(String id);
+
+  Future<PublicLink> updateLink(String path, String id, LinkChange change);
+
+  Future<IssuedLink> newLinkCode(String path, String id);
+
+  Future<void> revokeLink(String path, String id);
+
+  // The user's own pages with shares or links, for their badges.
+  List<SharedMark> sharedMarks();
+
+  // Spaces (docs/06 §2, §6, §8).
+  List<SpaceInfo> spaces();
+
+  Future<SpaceInfo> createSpace(String name);
+
+  Future<List<SpaceMember>> spaceMembers(String slug);
+
+  Future<AddedMember> addSpaceMember(
+    String slug, {
+    String? user,
+    String? email,
+    String? name,
+    required String role,
+  });
+
+  Future<void> setSpaceRole(String slug, String user, String role);
+
+  Future<void> removeSpaceMember(String slug, String user);
+
+  // Makes the Server page and its sub-pages into a new space.
+  Future<SpaceInfo> makeSpace(String path, String name);
+
+  // Copies the space under a new Server page, then archives it; that page's path.
+  Future<String> spaceToPersonal(String slug);
+
+  Future<List<SpaceChange>> spaceChanges(String slug, {String? before});
+
+  Future<ChangeDiff> spaceChangeDiff(String path, String commit);
 
   // app-core's events (`vault-changed`, `sync-status`, ...), listened to once.
   Stream<AppEvent> get events;
@@ -167,6 +256,122 @@ class RustBackend implements Backend {
 
   @override
   String get appVersion => _app.appVersion();
+
+  @override
+  Future<CalendarRange> calendar(String from, String to, String today) =>
+      _app.calendar(from: from, to: to, today: today);
+
+  @override
+  Future<String> setTaskDone(String path, String rev, int line, bool done) =>
+      _app.setTaskDone(path: path, rev: rev, line: line, done: done);
+
+  @override
+  Future<String> createEvent({
+    required String title,
+    required String date,
+    String? time,
+    String? endTime,
+    String? parent,
+    required String side,
+  }) => _app.createEvent(
+    title: title,
+    date: date,
+    time: time,
+    endTime: endTime,
+    parent: parent,
+    side: side,
+  );
+
+  @override
+  Future<FolderPages> folderView(String path) => _app.folderView(path: path);
+
+  @override
+  Future<String> editProperties(String path, List<PropertyEdit> edits) =>
+      _app.editProperties(path: path, edits: edits);
+
+  @override
+  Future<PageAccess> pageAccess(String path) => _app.pageAccess(path: path);
+
+  @override
+  Future<SharedWithPerson> sharePage(
+    String path, {
+    String? user,
+    String? email,
+    String? name,
+    required String level,
+  }) => _app.sharePage(path: path, user: user, email: email, name: name, level: level);
+
+  @override
+  Future<void> unsharePage(String path, String user) => _app.unsharePage(path: path, user: user);
+
+  @override
+  Future<AccessImpact> shareImpact(String path, String to) => _app.shareImpact(path: path, to: to);
+
+  @override
+  Future<List<PickPerson>> peopleToPick() => _app.peopleToPick();
+
+  @override
+  Future<PageLinkList> pageLinks(String path) => _app.pageLinks(path: path);
+
+  @override
+  Future<IssuedLink> createLink(String path, NewLink link) =>
+      _app.createLink(path: path, link: link);
+
+  @override
+  Future<String> copyLink(String id) => _app.copyLink(id: id);
+
+  @override
+  Future<PublicLink> updateLink(String path, String id, LinkChange change) =>
+      _app.updateLink(path: path, id: id, change: change);
+
+  @override
+  Future<IssuedLink> newLinkCode(String path, String id) => _app.newLinkCode(path: path, id: id);
+
+  @override
+  Future<void> revokeLink(String path, String id) => _app.revokeLink(path: path, id: id);
+
+  @override
+  List<SharedMark> sharedMarks() => _app.sharedMarks();
+
+  @override
+  List<SpaceInfo> spaces() => _app.spaces();
+
+  @override
+  Future<SpaceInfo> createSpace(String name) => _app.createSpace(name: name);
+
+  @override
+  Future<List<SpaceMember>> spaceMembers(String slug) => _app.spaceMembers(slug: slug);
+
+  @override
+  Future<AddedMember> addSpaceMember(
+    String slug, {
+    String? user,
+    String? email,
+    String? name,
+    required String role,
+  }) => _app.addSpaceMember(slug: slug, user: user, email: email, name: name, role: role);
+
+  @override
+  Future<void> setSpaceRole(String slug, String user, String role) =>
+      _app.setSpaceRole(slug: slug, user: user, role: role);
+
+  @override
+  Future<void> removeSpaceMember(String slug, String user) =>
+      _app.removeSpaceMember(slug: slug, user: user);
+
+  @override
+  Future<SpaceInfo> makeSpace(String path, String name) => _app.makeSpace(path: path, name: name);
+
+  @override
+  Future<String> spaceToPersonal(String slug) => _app.spaceToPersonal(slug: slug);
+
+  @override
+  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) =>
+      _app.spaceChanges(slug: slug, before: before);
+
+  @override
+  Future<ChangeDiff> spaceChangeDiff(String path, String commit) =>
+      _app.spaceChangeDiff(path: path, commit: commit);
 
   @override
   Stream<AppEvent> get events => _app.events();

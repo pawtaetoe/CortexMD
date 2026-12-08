@@ -5,6 +5,8 @@ analyzer:
     - build/**
     - linux/**
     - rust_builder/cargokit/**
+    - android/**
+    - ios/**
 
 # As wide as rustfmt's lines in the crates.
 formatter:

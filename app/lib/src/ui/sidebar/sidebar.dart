@@ -47,6 +47,7 @@ class Sidebar extends StatelessWidget {
                 label: 'Calendar',
                 onPressed: workspace.openCalendar,
               ),
+              _FootButton(icon: Icons.adjust, label: 'Issues', onPressed: workspace.openIssues),
               // Each side's heading has its own Bin while more than one shows.
               ValueListenableBuilder<List<Section>>(
                 valueListenable: sidebar.sections,

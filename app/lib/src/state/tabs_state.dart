@@ -65,6 +65,23 @@ class ChangesTarget extends TabTarget {
   int get hashCode => slug.hashCode;
 }
 
+class IssuesTarget extends TabTarget {
+  const IssuesTarget();
+}
+
+// A repository's admin screens (docs/04 §5).
+class AdminTarget extends TabTarget {
+  const AdminTarget(this.repo);
+
+  final String repo;
+
+  @override
+  bool operator ==(Object other) => other is AdminTarget && other.repo == repo;
+
+  @override
+  int get hashCode => repo.hashCode;
+}
+
 class TabEntry {
   TabEntry(this.id, TabTarget target) : target = ValueNotifier(target);
 
@@ -241,6 +258,8 @@ class TabsState {
     BinTarget(:final side) => {'view': 'bin', 'side': side},
     CalendarTarget() => {'view': 'calendar'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
+    IssuesTarget() => {'view': 'issues'},
+    AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
 
   static TabTarget? _target(Object? saved) {
@@ -256,6 +275,8 @@ class TabsState {
         saved['slug'] as String,
         saved['name'] as String? ?? '',
       ),
+      'issues' => const IssuesTarget(),
+      'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,
     };
   }

@@ -3,6 +3,7 @@ import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
+import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:cortexmd/src/ui/tokens.dart';
@@ -133,6 +134,11 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('CortexMD 0.0.0-test'),
+      400,
+      scrollable: find.descendant(of: find.byType(MainArea), matching: find.byType(Scrollable)).first,
+    );
     expect(find.text('CortexMD 0.0.0-test'), findsOneWidget);
     // The foot button and the Bin tab, beside the Settings tab.
     expect(find.text('Bin'), findsNWidgets(2));

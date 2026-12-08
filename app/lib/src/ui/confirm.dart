@@ -1,6 +1,6 @@
 // A confirmation before what can't be undone (docs/03 §4): it names the thing and the
 // action, Cancel takes the focus, and Esc or a click outside cancels. It grows from 0.98 over
-// 120 ms, a fade alone under reduced motion.
+// 120 ms, a fade alone under reduced motion. The gravest also need the name typed.
 import 'package:flutter/material.dart';
 
 import 'buttons.dart';
@@ -18,6 +18,116 @@ Future<bool> confirm(
     (context) => _ConfirmPanel(title: title, body: body, action: action),
   );
   return sure ?? false;
+}
+
+// As `confirm`, for what can't be taken back at all (making a repository public, removing
+// someone): the action stays off until `name` is typed.
+Future<bool> confirmTyped(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String action,
+  required String name,
+}) async {
+  final sure = await showPanel<bool>(
+    context,
+    (context) => _TypedPanel(title: title, body: body, action: action, name: name),
+  );
+  return sure ?? false;
+}
+
+class _TypedPanel extends StatefulWidget {
+  const _TypedPanel({
+    required this.title,
+    required this.body,
+    required this.action,
+    required this.name,
+  });
+
+  final String title;
+  final String body;
+  final String action;
+  final String name;
+
+  @override
+  State<_TypedPanel> createState() => _TypedPanelState();
+}
+
+class _TypedPanelState extends State<_TypedPanel> {
+  final _typed = TextEditingController();
+
+  @override
+  void dispose() {
+    _typed.dispose();
+    super.dispose();
+  }
+
+  bool get _matches => _typed.text.trim() == widget.name;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return PanelCard(
+      label: widget.title,
+      child: Padding(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.title,
+              style: TextStyle(
+                fontSize: Font.body + 2,
+                fontWeight: FontWeight.w600,
+                color: palette.text,
+              ),
+            ),
+            const SizedBox(height: Space.sm),
+            Text(
+              widget.body,
+              style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+            ),
+            const SizedBox(height: Space.md),
+            Text(
+              'Type ${widget.name} to confirm.',
+              style: TextStyle(fontSize: Font.small, color: palette.muted),
+            ),
+            const SizedBox(height: Space.xs),
+            TextField(
+              controller: _typed,
+              autofocus: true,
+              autocorrect: false,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) {
+                if (_matches) Navigator.of(context).pop(true);
+              },
+              style: TextStyle(fontSize: Font.ui, color: palette.text),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: widget.name,
+                hintStyle: TextStyle(color: palette.faint),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Space.radiusSm)),
+              ),
+            ),
+            const SizedBox(height: Space.xl),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop(false)),
+                const SizedBox(width: Space.sm),
+                LabelButton(
+                  widget.action,
+                  tone: ButtonTone.destructive,
+                  onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ConfirmPanel extends StatelessWidget {

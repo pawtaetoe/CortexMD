@@ -6,11 +6,15 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
+import '../core/pick_zip.dart';
 import '../rust/api/app.dart';
+import '../rust/api/import.dart';
+import '../rust/api/people.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
+import 'issues_state.dart';
 import 'notices.dart';
 import 'page_paths.dart';
 import 'page_store.dart';
@@ -33,6 +37,7 @@ class Workspace {
       recents = Recents(backend.device),
       views = PageViews(backend.device),
       calendar = CalendarState(backend),
+      issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     palette = PaletteState(
       backend,
@@ -48,6 +53,7 @@ class Workspace {
   // Which pages show as a Table or Kanban.
   final PageViews views;
   final CalendarState calendar;
+  final IssuesState issues;
   final PageStore pages;
   final tabs = TabsState();
   final notices = Notices();
@@ -58,6 +64,17 @@ class Workspace {
   final spaces = ValueNotifier<List<SpaceInfo>>(const []);
   // Make into a space…'s progress: pages copied and in all; null while none runs.
   final spaceProgress = ValueNotifier<(int, int)?>(null);
+  // Import from Notion's progress, as Make into a space…'s.
+  final notionProgress = ValueNotifier<(int, int)?>(null);
+  // Picks the Notion export; tests give their own.
+  Future<String?> Function() pickZip = pickNotionZip;
+  // Whether the person at a phone passed its biometric or device-credential prompt, before
+  // the repository admin screens unlock. Desktop never locks; phones' prompt hooks in here.
+  Future<bool> Function() confirmPresence = () async => false;
+  // A join link waiting for the Join sheet.
+  final joinLink = ValueNotifier<JoinLink?>(null);
+  // The user's shared pages by path, for their sidebar marks.
+  final sharedMarks = ValueNotifier<Map<String, SharedMark>>(const {});
   // Paths changed outside the app (sync, agents), for the views over them.
   final _vaultChanges = StreamController<List<String>>.broadcast();
   // Asks before something that can't be undone, as the shell shows it.
@@ -83,6 +100,7 @@ class Workspace {
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);
+    _takeJoinLink();
   }
 
   void dispose() {
@@ -106,27 +124,95 @@ class Workspace {
       sidebar.showFailure(failureWords(error));
     }
     spaces.value = backend.spaces();
+    final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
+    if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
   }
 
   void _heard(AppEvent event) {
-    if (event.name == 'vault-changed') {
-      final paths = _paths(event.payload).toList();
-      pages.changed(paths);
-      _vaultChanges.add(paths);
-      calendar.changed();
+    switch (event.name) {
+      case 'vault-changed':
+        final paths = _paths(event.payload).toList();
+        pages.changed(paths);
+        _vaultChanges.add(paths);
+        calendar.changed();
+      case 'make-space-progress':
+        spaceProgress.value = _progress(event.payload) ?? spaceProgress.value;
+      case 'notion-import-progress':
+        notionProgress.value = _progress(event.payload) ?? notionProgress.value;
+      case 'github-changed':
+        issues.mirrorChanged();
+      case 'github-status':
+        issues.statusHeard(event.payload);
+      case 'join-link':
+        _takeJoinLink();
     }
-    if (event.name == 'make-space-progress') _progressed(event.payload);
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();
       _treesSoon = Timer(_treeQuiet, refreshTrees);
     }
   }
 
-  void _progressed(String payload) {
+  // A progress event's `{ done, total }`.
+  static (int, int)? _progress(String payload) {
     final decoded = jsonDecode(payload);
     if (decoded is Map && decoded['done'] is int && decoded['total'] is int) {
-      spaceProgress.value = (decoded['done'] as int, decoded['total'] as int);
+      return (decoded['done'] as int, decoded['total'] as int);
     }
+    return null;
+  }
+
+  // A link opened from another app waits for the Join sheet; one that can't be used says why.
+  void _takeJoinLink() {
+    try {
+      final link = backend.people.takeJoinLink();
+      if (link != null) joinLink.value = link;
+    } on Object catch (error) {
+      notices.error(failureWords(error));
+    }
+  }
+
+  // A link pasted into Settings opens the Join sheet; throws when it isn't one.
+  void offerJoin(String text) => joinLink.value = backend.people.readJoinLink(text);
+
+  // Joins the link's server once the user confirmed; the sheet shows a failure.
+  Future<void> join(JoinLink link, String deviceName) async {
+    await backend.people.joinServer(link.server, link.code, deviceName);
+    joinLink.value = null;
+    await refreshTrees();
+    notices.say('Joined ${link.host}. Its pages show in the sidebar.');
+  }
+
+  // Import from Notion… (docs/03 §6): picks the export, follows its progress, then opens the
+  // import page. Importing the same zip again picks up where it stopped.
+  Future<void> importFromNotion() async {
+    if (notionProgress.value != null) {
+      notices.say('An import from Notion is already running.');
+      return;
+    }
+    final zip = await pickZip();
+    if (zip == null) return;
+    notionProgress.value = (0, 0);
+    try {
+      final done = await backend.importNotion(zip);
+      await refreshTrees();
+      await openPage(done.page, sidebar.titleOf(done.page) ?? 'Notion import');
+      notices.say(_importedWords(done));
+    } on Object catch (error) {
+      notices.error(
+        'Couldn’t import from Notion. ${failureWords(error)} Import the same zip again to '
+        'pick up where it stopped.',
+      );
+    } finally {
+      notionProgress.value = null;
+    }
+  }
+
+  static String _importedWords(NotionImportDone done) {
+    final skipped = done.unresolved + done.unsupported + done.leftOut;
+    final pages = done.pages == 1 ? '1 page' : '${done.pages} pages';
+    return skipped == 0
+        ? 'Imported $pages from Notion.'
+        : 'Imported $pages from Notion. The import page lists what didn’t come across.';
   }
 
   static Iterable<String> _paths(String payload) {
@@ -352,6 +438,10 @@ class Workspace {
 
   void openSettings() => tabs.openView(const SettingsTarget());
 
+  void openIssues() => tabs.openView(const IssuesTarget());
+
+  void openAdmin(String repo) => tabs.openView(AdminTarget(repo));
+
   void openBin([String side = 'local']) => tabs.openView(BinTarget(side));
 
   // The open page's history panel.
@@ -377,6 +467,19 @@ class Workspace {
         keywords: const ['events', 'agenda', 'dates'],
       ),
       PaletteCommand('settings', 'Open Settings', () async => openSettings()),
+      PaletteCommand(
+        'issues',
+        'Open Issues',
+        () async => openIssues(),
+        keywords: const ['github', 'board', 'tasks'],
+      ),
+      if (notionImportOffered)
+        PaletteCommand(
+          'notion-import',
+          'Import from Notion…',
+          importFromNotion,
+          keywords: const ['zip', 'export'],
+        ),
       PaletteCommand('bin', 'Open Bin', () async => openBin(), keywords: const ['trash']),
       if (tabs.currentPath.value != null)
         PaletteCommand('history', 'Open history', () async => openHistory()),
@@ -391,6 +494,12 @@ class Workspace {
     ];
   }
 }
+
+// Import from Notion is desktop only (docs/03 §6).
+bool get notionImportOffered =>
+    defaultTargetPlatform == TargetPlatform.linux ||
+    defaultTargetPlatform == TargetPlatform.macOS ||
+    defaultTargetPlatform == TargetPlatform.windows;
 
 String _names(List<String> people) => switch (people) {
   [final one] => one,

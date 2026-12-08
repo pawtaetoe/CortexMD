@@ -11,6 +11,8 @@ import '../state/workspace.dart';
 import 'calendar/calendar_view.dart';
 import 'confirm.dart';
 import 'folder/folder_view.dart';
+import 'github/admin_view.dart';
+import 'github/issues_view.dart';
 import 'history/history_sheet.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
@@ -192,6 +194,8 @@ class MainArea extends StatelessWidget {
       slug: slug,
       name: name,
     ),
+    IssuesTarget() => IssuesView(workspace: workspace),
+    AdminTarget(:final repo) => AdminView(workspace: workspace, repo: repo),
   };
 }
 

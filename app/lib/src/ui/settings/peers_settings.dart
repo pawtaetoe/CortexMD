@@ -1,0 +1,229 @@
+// Settings → Peers (docs/06 §11): the people the user works with, offered first when sharing
+// a page or assigning an issue. Kept on the server once one is set up, else on this device.
+// Adding or removing a peer changes nobody's access.
+import 'package:flutter/material.dart';
+
+import '../../core/backend.dart';
+import '../../rust/api/people.dart';
+import '../../state/workspace.dart';
+import '../buttons.dart';
+import '../confirm.dart';
+import '../popup.dart';
+import '../tokens.dart';
+import 'settings_parts.dart';
+
+class PeersSection extends StatefulWidget {
+  const PeersSection({super.key, required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  State<PeersSection> createState() => _PeersSectionState();
+}
+
+class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, PeerList> {
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _login = TextEditingController();
+  String? _problem;
+  var _busy = false;
+
+  @override
+  Future<PeerList> load() => widget.workspace.backend.people.peers();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _login.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final name = _name.text.trim();
+    final email = _email.text.trim();
+    if (name.isEmpty || !email.contains('@')) {
+      setState(() => _problem = 'Give their name and email address.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _problem = null;
+    });
+    try {
+      final login = _login.text.trim();
+      await widget.workspace.backend.people.addPeer(
+        name,
+        email,
+        githubLogin: login.isEmpty ? null : login,
+      );
+      _name.clear();
+      _email.clear();
+      _login.clear();
+      widget.workspace.notices.say('Added $name to your Peers.');
+      await reload();
+    } on Object catch (error) {
+      if (mounted) setState(() => _problem = failureWords(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _edit(Peer peer) async {
+    final edited = await showPanel<(String, String, String)>(
+      context,
+      (context) => _EditPeerPanel(peer: peer),
+    );
+    if (edited == null) return;
+    try {
+      await widget.workspace.backend.people.editPeer(
+        peer.id,
+        name: edited.$1,
+        email: edited.$2,
+        githubLogin: edited.$3,
+      );
+      widget.workspace.notices.say('Saved ${edited.$1}.');
+      await reload();
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t save ${peer.name}. ${failureWords(error)}');
+    }
+  }
+
+  Future<void> _remove(Peer peer) async {
+    final sure = await confirm(
+      context,
+      title: 'Remove ${peer.name} from your Peers?',
+      body: 'Pages shared with ${peer.name} stay shared; they just stop being offered first.',
+      action: 'Remove',
+    );
+    if (!sure) return;
+    try {
+      await widget.workspace.backend.people.removePeer(peer.id);
+      widget.workspace.notices.say('Removed ${peer.name} from your Peers.');
+      await reload();
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t remove ${peer.name}. ${failureWords(error)}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final list = loaded;
+    return SettingsSection(
+      title: 'Peers',
+      note:
+          'People you work with, offered first when you share a page or assign an issue. '
+          'Adding someone here changes nobody’s access.',
+      children: [
+        ...loadState(context),
+        if (list != null) ...[
+          if (list.kept != 'server')
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              child: Text(
+                list.kept == 'device'
+                    ? 'Kept on this device, as no server is set up.'
+                    : 'The server isn’t answering, so this is the list as last read.',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+            ),
+          if (list.peers.isEmpty)
+            Text(
+              'No peers yet.',
+              style: TextStyle(fontSize: Font.ui, color: palette.muted),
+            ),
+          for (final peer in list.peers)
+            SettingsRow(
+              label: peer.name,
+              detail: [
+                peer.email,
+                if (peer.githubLogin != null) 'GitHub ${peer.githubLogin}',
+              ].join(', '),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LabelButton('Edit…', onPressed: () => _edit(peer)),
+                  const SizedBox(width: Space.sm),
+                  LabelButton('Remove…', onPressed: () => _remove(peer)),
+                ],
+              ),
+            ),
+        ],
+        const SizedBox(height: Space.md),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: SettingsField(controller: _name, label: 'Name'),
+            ),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: SettingsField(controller: _email, label: 'Email', hint: 'grace@example.com'),
+            ),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: SettingsField(controller: _login, label: 'GitHub username (optional)'),
+            ),
+            const SizedBox(width: Space.sm),
+            LabelButton('Add peer', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
+          ],
+        ),
+        if (_problem != null) FailureLine(_problem!),
+      ],
+    );
+  }
+}
+
+// A peer's name, email and GitHub username; pops with them, an empty username clearing it.
+class _EditPeerPanel extends StatefulWidget {
+  const _EditPeerPanel({required this.peer});
+
+  final Peer peer;
+
+  @override
+  State<_EditPeerPanel> createState() => _EditPeerPanelState();
+}
+
+class _EditPeerPanelState extends State<_EditPeerPanel> {
+  late final _name = TextEditingController(text: widget.peer.name);
+  late final _email = TextEditingController(text: widget.peer.email);
+  late final _login = TextEditingController(text: widget.peer.githubLogin ?? '');
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _login.dispose();
+    super.dispose();
+  }
+
+  void _save() =>
+      Navigator.of(context).pop((_name.text.trim(), _email.text.trim(), _login.text.trim()));
+
+  @override
+  Widget build(BuildContext context) => PanelCard(
+    label: 'Edit ${widget.peer.name}',
+    child: Padding(
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PanelHeading('Edit ${widget.peer.name}', onClose: () => Navigator.of(context).pop()),
+          const SizedBox(height: Space.md),
+          SettingsField(controller: _name, label: 'Name', autofocus: true),
+          const SizedBox(height: Space.md),
+          SettingsField(controller: _email, label: 'Email'),
+          const SizedBox(height: Space.md),
+          SettingsField(controller: _login, label: 'GitHub username', onSubmitted: (_) => _save()),
+          const SizedBox(height: Space.xl),
+          Align(
+            alignment: Alignment.centerRight,
+            child: LabelButton('Save', tone: ButtonTone.primary, onPressed: _save),
+          ),
+        ],
+      ),
+    ),
+  );
+}

@@ -1,12 +1,15 @@
 // Settings (docs/03 §4 item 11): Appearance, then the Server and, once paired, the account,
-// its devices and agent tokens, then About.
+// its devices, agent tokens and people, then Peers, GitHub, Import and About.
 import 'package:flutter/material.dart';
 
 import '../../state/appearance.dart';
 import '../../state/workspace.dart';
+import '../buttons.dart';
 import '../choice_strip.dart';
 import '../tokens.dart';
 import '../views/simple_views.dart';
+import 'github_settings.dart';
+import 'peers_settings.dart';
 import 'server_settings.dart';
 import 'settings_parts.dart';
 
@@ -64,6 +67,29 @@ class SettingsView extends StatelessWidget {
           ],
         ),
         ServerSettings(workspace: workspace),
+        PeersSection(workspace: workspace),
+        GitHubSettingsSection(workspace: workspace),
+        if (notionImportOffered)
+          SettingsSection(
+            title: 'Import',
+            children: [
+              ValueListenableBuilder<(int, int)?>(
+                valueListenable: workspace.notionProgress,
+                builder: (context, progress, _) => SettingsRow(
+                  label: 'Import from Notion',
+                  detail:
+                      'Choose the zip Notion exports as Markdown & CSV. Its pages land where '
+                      'New page puts them; importing the same zip again picks up where it '
+                      'stopped.',
+                  child: LabelButton(
+                    'Import from Notion…',
+                    busy: progress != null,
+                    onPressed: workspace.importFromNotion,
+                  ),
+                ),
+              ),
+            ],
+          ),
         SettingsSection(
           title: 'About',
           children: [

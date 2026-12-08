@@ -161,6 +161,8 @@ String tabTitle(TabTarget target) => switch (target) {
   BinTarget() => 'Bin',
   CalendarTarget() => 'Calendar',
   ChangesTarget(:final name) => 'Changes in $name',
+  IssuesTarget() => 'Issues',
+  AdminTarget(:final repo) => 'Manage $repo',
 };
 
 IconData tabIcon(TabTarget target) => switch (target) {
@@ -170,6 +172,8 @@ IconData tabIcon(TabTarget target) => switch (target) {
   BinTarget() => Icons.delete_outline,
   CalendarTarget() => Icons.calendar_month_outlined,
   ChangesTarget() => Icons.update,
+  IssuesTarget() => Icons.adjust,
+  AdminTarget() => Icons.admin_panel_settings_outlined,
 };
 
 class TabChip extends StatefulWidget {

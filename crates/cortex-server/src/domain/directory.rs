@@ -15,7 +15,7 @@ use crate::db::devices::{self, DeviceRow, NewDevice};
 use crate::db::login_codes::{self, LoginKind};
 use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
-use crate::db::{ServerDb, backup_remotes, now, pairing_codes};
+use crate::db::{ServerDb, backup_remotes, links, now, pairing_codes};
 use crate::domain::names::{device_id, device_slug, is_valid_user_name, user_name_candidate};
 use crate::domain::secrets::{
     IssuedToken, PresentedToken, TokenKind, hash, new_pairing_code, normalize_code, random_hex,
@@ -99,6 +99,20 @@ pub enum DirectoryError {
     PageIdTaken,
     #[error("{0} has no share of this page")]
     UnknownShare(String),
+    #[error("no link {0} on this page")]
+    UnknownLink(String),
+    #[error("a link's level is read, comment or write")]
+    InvalidLinkLevel,
+    #[error("a link is for anyone or invited people")]
+    InvalidLinkScope,
+    #[error("a link name is lowercase letters, digits and inner hyphens")]
+    InvalidLinkName,
+    #[error("a named link needs a password or to be for invited people only")]
+    NameNeedsSecret,
+    #[error("a named link's password needs 10 or more characters and to be hard to guess")]
+    WeakLinkPassword,
+    #[error("that link name is taken")]
+    LinkNameTaken,
     #[error("space {0} has no owner left to restore it to")]
     NoOwner(String),
     #[error("a backup remote is an SSH URL, like git@host:me/notes.git or ssh://host/notes.git")]
@@ -406,6 +420,10 @@ impl Directory {
                     }
                     None => {}
                 }
+            }
+            // Their public links end with them; no one is left to own them.
+            if let Some(vault_id) = user.vault() {
+                links::delete_vault(tx, vault_id)?;
             }
             users::delete(tx, user.id)?;
             Ok(user)

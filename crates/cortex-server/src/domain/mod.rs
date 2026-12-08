@@ -10,6 +10,8 @@ pub mod git_worker;
 pub mod github;
 pub mod github_worker;
 pub mod history;
+pub mod link_guard;
+pub mod links;
 pub mod mail;
 pub mod mirror_thread;
 pub mod names;

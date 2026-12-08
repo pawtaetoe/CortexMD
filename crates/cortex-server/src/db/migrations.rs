@@ -161,6 +161,77 @@ const MIGRATIONS: &[&str] = &[
         owner_name TEXT NOT NULL,
         PRIMARY KEY (vault_id, page_id, user_id, guest_name)
     ) WITHOUT ROWID;",
+    // Phase 7d: public links (docs/06 §10, Public Links). Codes, sessions and comment author
+    // keys are kept only as hashes; `key` is the link's projection key (Link Projection).
+    // - `password_strong`: the password passed the custom-name check when it was set.
+    // - `upload_bytes`: what the link's uploads add up to (Decided Defaults 24).
+    // - `link_sessions`: a password link's unlocked browsers, ended with the link.
+    // - `link_comment_keys`: the author key hash a comment made through the link carries.
+    // - `link_pages`: pages created through the link per UTC day.
+    // - `link_bases`, `link_uploads`: as `share_bases` and `share_uploads`, per link.
+    // - `comment_ops`: comment operations already applied, by their client-made id.
+    "CREATE TABLE share_links (
+        link_id TEXT PRIMARY KEY,
+        page_id TEXT NOT NULL,
+        vault_id TEXT NOT NULL,
+        code_hash TEXT NOT NULL UNIQUE,
+        slug TEXT NOT NULL DEFAULT '',
+        name TEXT UNIQUE,
+        password_hash TEXT,
+        password_strong INTEGER NOT NULL DEFAULT 0 CHECK (password_strong IN (0, 1)),
+        show_preview INTEGER NOT NULL DEFAULT 0 CHECK (show_preview IN (0, 1)),
+        scope TEXT NOT NULL DEFAULT 'anyone' CHECK (scope IN ('anyone', 'invited')),
+        level TEXT NOT NULL CHECK (level IN ('read', 'comment', 'write')),
+        expires_at INTEGER,
+        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'suspended')),
+        suspended_at INTEGER,
+        key BLOB NOT NULL,
+        upload_bytes INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        CHECK (name IS NULL OR password_hash IS NOT NULL OR scope = 'invited')
+    ) WITHOUT ROWID;
+    CREATE INDEX share_links_by_page ON share_links (vault_id, page_id);
+    CREATE TABLE link_sessions (
+        session_hash TEXT PRIMARY KEY,
+        link_id TEXT NOT NULL REFERENCES share_links (link_id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX link_sessions_by_link ON link_sessions (link_id);
+    CREATE TABLE link_comment_keys (
+        link_id TEXT NOT NULL REFERENCES share_links (link_id) ON DELETE CASCADE,
+        comment_id TEXT NOT NULL,
+        key_hash TEXT NOT NULL,
+        PRIMARY KEY (link_id, comment_id, key_hash)
+    ) WITHOUT ROWID;
+    CREATE TABLE link_pages (
+        link_id TEXT NOT NULL REFERENCES share_links (link_id) ON DELETE CASCADE,
+        day INTEGER NOT NULL,
+        pages INTEGER NOT NULL,
+        PRIMARY KEY (link_id, day)
+    ) WITHOUT ROWID;
+    CREATE TABLE link_bases (
+        link_id TEXT NOT NULL REFERENCES share_links (link_id) ON DELETE CASCADE,
+        projected TEXT NOT NULL,
+        raw TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (link_id, projected)
+    ) WITHOUT ROWID;
+    CREATE INDEX link_bases_by_time ON link_bases (at);
+    CREATE TABLE link_uploads (
+        link_id TEXT NOT NULL REFERENCES share_links (link_id) ON DELETE CASCADE,
+        guest_name TEXT NOT NULL,
+        owner_name TEXT NOT NULL,
+        PRIMARY KEY (link_id, guest_name)
+    ) WITHOUT ROWID;
+    CREATE TABLE comment_ops (
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        vault_id TEXT NOT NULL,
+        op_id TEXT NOT NULL,
+        reply TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, vault_id, op_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX comment_ops_by_time ON comment_ops (at);",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its

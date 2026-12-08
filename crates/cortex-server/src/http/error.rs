@@ -191,6 +191,24 @@ impl From<DirectoryError> for ApiError {
                 Some("Another page already uses this page's id.".to_owned()),
             ),
             DirectoryError::UnknownShare(_) => Self::not_found("share"),
+            DirectoryError::UnknownLink(_) => Self::not_found("link"),
+            DirectoryError::InvalidLinkLevel => {
+                Self::denied("A link's level is read, comment or write.")
+            }
+            DirectoryError::InvalidLinkScope => {
+                Self::denied("A link is for anyone or invited people only.")
+            }
+            DirectoryError::InvalidLinkName => Self::Code(
+                ErrorCode::PathInvalid,
+                Some("A link name is lowercase letters, digits and inner hyphens.".to_owned()),
+            ),
+            DirectoryError::NameNeedsSecret => Self::denied(
+                "A name alone can be guessed. Set a password or make the link for invited people only.",
+            ),
+            DirectoryError::WeakLinkPassword => Self::denied(
+                "A named link's password needs 10 or more characters and must be hard to guess.",
+            ),
+            DirectoryError::LinkNameTaken => exists("That link name is taken."),
             DirectoryError::Vault(error) => Self::Vault(error),
             other => Self::Internal(other.to_string()),
         }

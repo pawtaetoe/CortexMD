@@ -1098,6 +1098,33 @@ async fn an_invitees_agent_sees_the_shared_page_as_they_do() {
         assert!(failed && body["code"] == "POLICY_DENIED", "{level}: {body}");
     }
 
+    // At Can comment an agent may add review comments, never edits; at View not even those.
+    let review = |rev: &Value| {
+        json!({
+            "path": "@shared/acme/acme/plan",
+            "rev_hash": rev,
+            "mode": "comment_only",
+            "annotations": [{ "quote": "One.", "comment": "Only one?" }],
+        })
+    };
+    share(&s, ACME, json!({ "user": "bob", "level": "view" })).await;
+    let (failed, body) = agent
+        .call("kb_review_note", review(&read["rev_hash"]))
+        .await;
+    assert!(failed && body["code"] == "POLICY_DENIED", "{body}");
+    share(&s, ACME, json!({ "user": "bob", "level": "comment" })).await;
+    let (failed, body) = agent
+        .call("kb_review_note", review(&read["rev_hash"]))
+        .await;
+    assert!(!failed, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/plan.md");
+    assert!(stored.contains("Only one?"), "{stored}");
+    assert!(stored.contains("[[work/hr/salary|pay]]"), "{stored}");
+    let (_, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme/plan" }))
+        .await;
+    assert!(read.get("external").is_none(), "{read}");
+
     // At Can edit, edits are made on the projected text and keep the owner's hidden links.
     share(&s, ACME, json!({ "user": "bob", "level": "edit" })).await;
     let (failed, body) = agent
@@ -1143,4 +1170,37 @@ async fn removing_a_person_ends_their_shares() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_comment_operation_sent_again_is_applied_once() {
+    let s = setup().await;
+    let root = share_acme(&s, "comment").await;
+    let comments = format!("{VAULTS}/{root}/comments?path=acme.md");
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "opId": "op-1" });
+    let (status, first) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(start.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, again) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, first);
+    assert_eq!(
+        owner_text(&s.server, ACME).matches("Which plan?").count(),
+        1
+    );
+    // Another id is another operation, and the same id from someone else is theirs.
+    let other = json!({ "op": "reply", "thread": first["id"], "text": "Q3.", "opId": "op-1" });
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let (status, thread) = call(&s.server, Method::POST, &owners, &s.alice, Some(other)).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(thread["comments"][1]["text"], "Q3.");
+    let long = json!({ "op": "reply", "thread": first["id"], "text": "x", "opId": "x".repeat(65) });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.bob, Some(long)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use vault_core::{NoteFacts, Projection, ShareScope, Vault, VaultError, VaultPath};
 
-use crate::db::now;
 use crate::db::shares::{self, ShareRow};
 use crate::db::users::{self, UserRow};
+use crate::db::{comment_ops, links, now};
 use crate::domain::directory::{Directory, DirectoryError, DirectoryResult, normalize_email};
 use crate::domain::secrets::{new_pairing_code, random_bytes};
 use crate::domain::spaces::{NewMember, new_guest};
@@ -23,6 +23,8 @@ pub const SUSPENDED_SHARE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 // Served bases are kept as long as sync keeps versions (docs/02 §4).
 const SHARE_BASE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 const SHARE_KEY_BYTES: usize = 32;
+// An applied comment operation's id is remembered this long; a queued one is resent sooner.
+const COMMENT_OP_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
 
 // What a share lets its guest do, from least to most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -227,17 +229,18 @@ impl Directory {
         }
     }
 
-    // Ends every share of each page in `page_ids`.
+    // Ends every share and public link of each page in `page_ids`.
     pub fn end_page_shares(&self, vault_id: &str, page_ids: &[String]) -> DirectoryResult<()> {
         self.db().in_transaction(|tx| {
             for page_id in page_ids {
                 shares::delete_page(tx, vault_id, page_id)?;
+                links::delete_page(tx, vault_id, page_id)?;
             }
             Ok(())
         })
     }
 
-    // Suspends a missing page's shares, or resumes them once it is back.
+    // Suspends a missing page's shares and links, or resumes them once it is back.
     pub fn set_page_found(
         &self,
         vault_id: &str,
@@ -246,6 +249,7 @@ impl Directory {
     ) -> DirectoryResult<()> {
         let db = self.db();
         shares::set_active(db.conn(), vault_id, page_id, found.is_some())?;
+        links::set_active(db.conn(), vault_id, page_id, found.is_some())?;
         if let Some((path, title)) = found {
             shares::set_page_path(db.conn(), vault_id, page_id, path, title)?;
         }
@@ -265,6 +269,40 @@ impl Directory {
 
     pub fn record_upload(&self, upload: &shares::Upload) -> DirectoryResult<()> {
         Ok(shares::insert_upload(self.db().conn(), upload)?)
+    }
+
+    // What `user_id`'s comment operation `op_id` on `vault_id` answered, once applied.
+    pub fn comment_reply(
+        &self,
+        user_id: i64,
+        vault_id: &str,
+        op_id: &str,
+    ) -> DirectoryResult<Option<String>> {
+        Ok(comment_ops::reply(
+            self.db().conn(),
+            user_id,
+            vault_id,
+            op_id,
+        )?)
+    }
+
+    // Notes that comment operation `op_id` was applied and answered `reply`.
+    pub fn record_comment_reply(
+        &self,
+        user_id: i64,
+        vault_id: &str,
+        op_id: &str,
+        reply: &str,
+    ) -> DirectoryResult<()> {
+        let db = self.db();
+        comment_ops::delete_before(db.conn(), now() - COMMENT_OP_KEEP_SECS)?;
+        Ok(comment_ops::record(
+            db.conn(),
+            user_id,
+            vault_id,
+            op_id,
+            reply,
+        )?)
     }
 }
 

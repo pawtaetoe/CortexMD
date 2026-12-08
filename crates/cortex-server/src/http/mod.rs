@@ -8,12 +8,14 @@ mod devices;
 mod error;
 mod events;
 mod history;
+mod links;
 pub mod mcp;
 mod me;
 mod members;
 mod pair;
 mod peers;
 mod people;
+mod public;
 mod share_root;
 mod shares;
 mod sign_in;
@@ -38,6 +40,7 @@ use crate::domain::directory::Directory;
 use crate::domain::events::EventBus;
 use crate::domain::git::Git;
 use crate::domain::github::ServerGitHub;
+use crate::domain::links::PublicLinks;
 use crate::domain::mail::Mail;
 use crate::domain::presence::{Presence, SystemClock};
 use crate::domain::rate_limit::RateLimiter;
@@ -46,6 +49,7 @@ use crate::domain::vault_host::VaultHost;
 
 pub use error::{ApiError, status_for};
 pub use mcp::{AgentContext, McpServices};
+pub use public::router as public_router;
 
 // Pairing attempts per client IP per window (docs/05 §2, Rate Limits).
 const PAIR_ATTEMPTS: u32 = 10;
@@ -78,6 +82,8 @@ pub struct AppState {
     sign_ins: Option<SignInQueue>,
     // An open event stream ends within this long of its device's revocation.
     pub device_recheck: Duration,
+    // With CORTEX_PUBLIC_LINKS: public links, served on the public listener.
+    pub links: Option<Arc<PublicLinks>>,
 }
 
 impl AppState {
@@ -108,6 +114,7 @@ impl AppState {
             mail: None,
             sign_ins: None,
             device_recheck: DEVICE_RECHECK,
+            links: None,
         }
     }
 
@@ -165,6 +172,13 @@ pub fn router(state: AppState) -> Router {
         .route("/vaults/{vault_id}/shares/end", post(shares::end))
         .route("/vaults/{vault_id}/shares/forget", post(shares::forget))
         .route("/vaults/{vault_id}/shared-pages", get(shares::shared_pages))
+        .route(
+            "/vaults/{vault_id}/links",
+            get(links::list)
+                .post(links::create)
+                .patch(links::update)
+                .delete(links::revoke),
+        )
         .route("/vaults/{vault_id}/comments", post(comments::post))
         .route("/vaults/{vault_id}/presence", post(spaces::presence))
         .route("/vaults/{vault_id}/changes", get(spaces::changes))

@@ -12,6 +12,8 @@ use crate::domain::client_ip::TrustedProxy;
 
 const DEFAULT_DATA_DIR: &str = "/data";
 const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
+const DEFAULT_PUBLIC_LISTEN: &str = "0.0.0.0:8081";
+const DEFAULT_WEBVIEW_DIR: &str = "/app/webview";
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -37,6 +39,16 @@ pub enum ConfigError {
         "CORTEX_SERVER_URL must be an http:// or https:// address, like https://notes.example.com"
     )]
     ServerUrl,
+    #[error("CORTEX_PUBLIC_LINKS must be true or false")]
+    PublicLinks,
+    #[error("CORTEX_PUBLIC_URL is needed with public links, as every link points to it")]
+    PublicUrlMissing,
+    #[error("CORTEX_PUBLIC_URL must be an https:// address, like https://notes.example.com")]
+    PublicUrl,
+    #[error("CORTEX_PUBLIC_PROXY must be cloudflare or caddy, or unset")]
+    PublicProxy,
+    #[error("CORTEX_PUBLIC_LISTEN must be an address and port, like 0.0.0.0:8081")]
+    PublicListen,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +63,49 @@ pub struct Config {
     // CORTEX_SERVER_URL: the main listener as clients reach it, put in emailed links.
     pub server_url: Option<String>,
     pub smtp: Option<SmtpConfig>,
+    // With CORTEX_PUBLIC_LINKS=true: public links and their listener.
+    pub public: Option<PublicConfig>,
+}
+
+// The public listener for page links (docs/02 §1, Two Listeners; docs/05 §2).
+#[derive(Clone, Debug)]
+pub struct PublicConfig {
+    // CORTEX_PUBLIC_URL, without a trailing `/`.
+    pub url: String,
+    pub listen: SocketAddr,
+    pub proxy: TrustedProxy,
+    // The web view's built files (CORTEX_WEBVIEW_DIR).
+    pub webview_dir: PathBuf,
+}
+
+impl PublicConfig {
+    pub fn parse(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+        let on = match var("CORTEX_PUBLIC_LINKS").as_deref().map(str::trim) {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => return Err(ConfigError::PublicLinks),
+        };
+        if !on {
+            return Ok(None);
+        }
+        let url = var("CORTEX_PUBLIC_URL").ok_or(ConfigError::PublicUrlMissing)?;
+        let url = match parse_server_url(Some(&url), false) {
+            Ok(Some(url)) if url.starts_with("https://") => url,
+            _ => return Err(ConfigError::PublicUrl),
+        };
+        Ok(Some(Self {
+            url,
+            listen: var("CORTEX_PUBLIC_LISTEN")
+                .unwrap_or_else(|| DEFAULT_PUBLIC_LISTEN.to_owned())
+                .parse()
+                .map_err(|_| ConfigError::PublicListen)?,
+            proxy: TrustedProxy::parse(var("CORTEX_PUBLIC_PROXY").as_deref())
+                .ok_or(ConfigError::PublicProxy)?,
+            webview_dir: var("CORTEX_WEBVIEW_DIR")
+                .unwrap_or_else(|| DEFAULT_WEBVIEW_DIR.to_owned())
+                .into(),
+        }))
+    }
 }
 
 // The mail server for invites and sign-in links (docs/06 §3), over TLS only: implicit on
@@ -207,6 +262,7 @@ impl Config {
         let var = |name: &str| env::var(name).ok().filter(|value| !value.trim().is_empty());
         let smtp = SmtpConfig::parse(var)?;
         Ok(Self {
+            public: PublicConfig::parse(var)?,
             server_url: parse_server_url(var("CORTEX_SERVER_URL").as_deref(), smtp.is_some())?,
             smtp,
             data: DataDir::new(var("CORTEX_DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.into())),
@@ -259,6 +315,11 @@ impl DataDir {
     // SSH hosts the backup push has met, kept across restarts.
     pub fn known_hosts(&self) -> PathBuf {
         self.root.join("ssh").join("known_hosts")
+    }
+
+    // The key link codes are hashed with, kept outside `server.db` (docs/05 §2).
+    pub fn link_key(&self) -> PathBuf {
+        self.root.join("keys").join("link.key")
     }
 }
 
@@ -316,6 +377,7 @@ mod tests {
             github,
             server_url: None,
             smtp: SmtpConfig::parse(vars(&FULL_SMTP)).unwrap(),
+            public: None,
         };
         let printed = format!("{config:?}");
         assert!(!printed.contains(TOKEN), "{printed}");
@@ -427,6 +489,42 @@ mod tests {
             SmtpConfig::parse(vars(&set)),
             Err(ConfigError::SmtpPasswordTwice)
         ));
+    }
+
+    #[test]
+    fn public_links_stay_off_unless_turned_on_with_an_https_url() {
+        assert!(PublicConfig::parse(vars(&[])).unwrap().is_none());
+        assert!(
+            PublicConfig::parse(vars(&[("CORTEX_PUBLIC_LINKS", "false")]))
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            PublicConfig::parse(vars(&[("CORTEX_PUBLIC_LINKS", "yes")])),
+            Err(ConfigError::PublicLinks)
+        ));
+        assert!(matches!(
+            PublicConfig::parse(vars(&[("CORTEX_PUBLIC_LINKS", "true")])),
+            Err(ConfigError::PublicUrlMissing)
+        ));
+        let on = [
+            ("CORTEX_PUBLIC_LINKS", "true"),
+            ("CORTEX_PUBLIC_URL", "http://notes.example.com"),
+        ];
+        assert!(matches!(
+            PublicConfig::parse(vars(&on)),
+            Err(ConfigError::PublicUrl)
+        ));
+        let on = [
+            ("CORTEX_PUBLIC_LINKS", "true"),
+            ("CORTEX_PUBLIC_URL", "https://notes.example.com/"),
+            ("CORTEX_PUBLIC_PROXY", "cloudflare"),
+        ];
+        let public = PublicConfig::parse(vars(&on)).unwrap().unwrap();
+        assert_eq!(public.url, "https://notes.example.com");
+        assert_eq!(public.listen, DEFAULT_PUBLIC_LISTEN.parse().unwrap());
+        assert_eq!(public.proxy, TrustedProxy::Cloudflare);
+        assert_eq!(public.webview_dir, PathBuf::from(DEFAULT_WEBVIEW_DIR));
     }
 
     #[test]

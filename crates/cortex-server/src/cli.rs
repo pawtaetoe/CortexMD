@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use crate::app;
 use crate::config::Config;
 use crate::domain::directory::{Directory, INVITE_CODE_SECS, PAIRING_CODE_SECS};
+use crate::domain::links::LinkKey;
 use crate::domain::mail::join_link;
 use crate::domain::vault_host::create_vault;
 
@@ -122,6 +123,7 @@ impl Cli {
             Command::Init { admin, email } => {
                 let user = directory
                     .init_admin(&admin, &email, |vault_id| create_vault(&data, vault_id))?;
+                LinkKey::load_or_create(&data.link_key())?;
                 writeln!(out, "Created {} with vault {}", user.name, user.vault_id)?;
             }
             Command::Pair { user } => {

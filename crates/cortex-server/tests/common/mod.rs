@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,10 +20,12 @@ use cortex_server::domain::events::EventBus;
 use cortex_server::domain::git::Git;
 use cortex_server::domain::git_worker::WorkerSettings;
 use cortex_server::domain::github::ServerGitHub;
+use cortex_server::domain::link_guard::LinkGuard;
+use cortex_server::domain::links::{LinkKey, Passwords, PublicLinks};
 use cortex_server::domain::mail::{Email, Mail, MailError, Mailer};
 use cortex_server::domain::presence::{Clock, Presence};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
-use cortex_server::http::{AppState, router};
+use cortex_server::http::{AppState, public_router, router};
 use futures_util::future::BoxFuture;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -45,8 +48,21 @@ pub struct TestServer {
     // Presence reads `clock`, which only `advance` moves.
     pub presence: Arc<Presence>,
     pub clock: Arc<ManualClock>,
+    // With public links on: the public listener, reading the client's IP from
+    // `CF-Connecting-IP` (`PUBLIC_IP` by default), and its rate limits on `clock`.
+    pub public: Option<Router>,
+    pub links: Option<Arc<PublicLinks>>,
     _dir: tempfile::TempDir,
 }
+
+// Where public links point in tests.
+pub const PUBLIC_URL: &str = "https://share.example.com";
+// The shell `CORTEX_WEBVIEW_DIR` holds in tests, and one asset beside it.
+pub const SHELL: &str = "<!doctype html><html><head><title>Shared page · CortexMD</title>\
+    <meta property=\"og:title\" content=\"Shared page · CortexMD\" />\
+    <script type=\"module\" src=\"/s/_assets/webview-abc123.js\"></script></head>\
+    <body><div id=\"root\"></div></body></html>";
+pub const ASSET: &str = "webview-abc123.js";
 
 // A clock that stands still until moved.
 pub struct ManualClock {
@@ -132,12 +148,18 @@ impl TestServer {
         settings: WorkerSettings,
         github: Option<Arc<ServerGitHub>>,
     ) -> Self {
-        Self::build(extra, settings, github, None).await
+        Self::build(extra, settings, github, None, None).await
     }
 
     // `start`, with email going to `mailer` and links pointing at `SERVER_URL`.
     pub async fn with_mail(extra: &[&str], mailer: Arc<RecordingMailer>) -> Self {
-        Self::build(extra, idle_worker(), None, Some(mailer)).await
+        Self::build(extra, idle_worker(), None, Some(mailer), None).await
+    }
+
+    // `start` with public links on, serving the web view from `webview`, or the test
+    // shell when `None`.
+    pub async fn with_links(extra: &[&str], webview: Option<PathBuf>) -> Self {
+        Self::build(extra, idle_worker(), None, None, Some(webview)).await
     }
 
     async fn build(
@@ -145,6 +167,7 @@ impl TestServer {
         settings: WorkerSettings,
         github: Option<Arc<ServerGitHub>>,
         mailer: Option<Arc<RecordingMailer>>,
+        public: Option<Option<PathBuf>>,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
@@ -204,7 +227,28 @@ impl TestServer {
             // The sign-in task ends with the test's runtime.
             drop(state.with_mail(Arc::new(Mail::new(mailer, SERVER_URL.to_owned()))));
         }
+        if let Some(webview) = public {
+            let webview = webview.unwrap_or_else(|| {
+                let made = dir.path().join("webview");
+                std::fs::create_dir_all(&made).unwrap();
+                std::fs::write(made.join("webview.html"), SHELL).unwrap();
+                std::fs::write(made.join(ASSET), "export {};").unwrap();
+                made
+            });
+            state.links = Some(Arc::new(PublicLinks {
+                key: LinkKey::load_or_create(&data.link_key()).unwrap(),
+                url: PUBLIC_URL.to_owned(),
+                passwords: Passwords::with_cost(64, 1),
+                guard: LinkGuard::new(Arc::clone(&clock) as Arc<dyn Clock>),
+                proxy: TrustedProxy::Cloudflare,
+                webview,
+            }));
+        }
         let socket: SocketAddr = "198.51.100.7:40000".parse().unwrap();
+        let links = state.links.clone();
+        let public = links
+            .is_some()
+            .then(|| public_router(state.clone()).layer(MockConnectInfo(socket)));
         let app = router(state).layer(MockConnectInfo(socket));
         Self {
             data,
@@ -216,8 +260,16 @@ impl TestServer {
             app,
             presence,
             clock,
+            public,
+            links,
             _dir: dir,
         }
+    }
+
+    // `request` on the public listener.
+    pub async fn send_public(&self, request: Request<Body>) -> Response<Body> {
+        let public = self.public.clone().expect("public links are on");
+        public.oneshot(request).await.unwrap()
     }
 
     pub async fn send(&self, request: Request<Body>) -> Response<Body> {

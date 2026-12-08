@@ -22,9 +22,9 @@ use crate::domain::shares::{self, Grant, Level, ShareView, is_share_root};
 use crate::domain::vault_host::HostedVault;
 use crate::http::{ApiError, AppState, blocking};
 
-const ATTACHMENTS_DIR: &str = ".attachments/";
+pub(crate) const ATTACHMENTS_DIR: &str = ".attachments/";
 // Random bytes in a guest upload's fresh attachment id: 12 hex characters.
-const UPLOAD_ID_BYTES: usize = 6;
+pub(crate) const UPLOAD_ID_BYTES: usize = 6;
 
 // A share root the caller has a share of, before it is resolved on the owner's vault.
 pub struct Root {
@@ -66,12 +66,12 @@ impl Root {
 }
 
 // The one answer for a path outside the visible set, whether or not anything is there.
-fn hidden() -> ApiError {
+pub(crate) fn hidden() -> ApiError {
     ApiError::not_found("file")
 }
 
 // A vault error as the guest may see it: never naming an owner path.
-fn guest_error(error: VaultError, guest: &str) -> ApiError {
+pub(crate) fn guest_error(error: VaultError, guest: &str) -> ApiError {
     match error {
         VaultError::NotFound(_) => hidden(),
         VaultError::PathInvalid { reason, .. } => ApiError::Vault(VaultError::PathInvalid {
@@ -104,7 +104,7 @@ fn conflict(guest: &str, current: RevHash) -> ApiError {
 }
 
 // POLICY_DENIED unless the caller's level at owner note `owner` is at least `needed`.
-fn need(view: &ShareView, owner: &str, needed: Level) -> Result<(), ApiError> {
+pub(crate) fn need(view: &ShareView, owner: &str, needed: Level) -> Result<(), ApiError> {
     let level = view.level_at(owner);
     if level >= needed {
         return Ok(());
@@ -116,14 +116,14 @@ fn need(view: &ShareView, owner: &str, needed: Level) -> Result<(), ApiError> {
 }
 
 // The owner's path of guest note `guest`, when it is in the root's namespace.
-fn owner_note(view: &ShareView, guest: &VaultPath) -> Result<VaultPath, ApiError> {
+pub(crate) fn owner_note(view: &ShareView, guest: &VaultPath) -> Result<VaultPath, ApiError> {
     view.scope
         .to_owner(guest.as_str())
         .and_then(|owner| VaultPath::parse(&owner).ok())
         .ok_or_else(hidden)
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
@@ -269,60 +269,111 @@ pub async fn put_file(
                     reason: "a note must be UTF-8 text",
                 })
             })?;
-            let projection = view.projection();
-            let current = match vault.read(&owner) {
-                Ok((bytes, hash)) => Some((text(&bytes), hash)),
-                Err(VaultError::NotFound(_)) => None,
-                Err(error) => return Err(guest_error(error, guest)),
-            };
-            let raw = match &current {
-                None => projection.unproject(&pushed, &[]),
-                Some((current, _)) => {
-                    let seen = projection.project(current);
-                    let seen_hash = RevHash::of(seen.as_bytes());
-                    if base.as_ref() == Some(&seen_hash) || seen == pushed {
-                        projection.unproject(&pushed, &[current])
-                    } else {
-                        let base_text = raw_base
-                            .as_ref()
-                            .map(|raw| vault.sync_base(raw))
-                            .transpose()
-                            .map_err(|error| guest_error(error, guest))?
-                            .flatten()
-                            .map(|bytes| text(&bytes));
-                        let merged = base_text.as_ref().and_then(|base_text| {
-                            let base_seen = projection.project(base_text);
-                            (Some(RevHash::of(base_seen.as_bytes())) == base)
-                                .then(|| merge(&base_seen, &seen, &pushed))
-                        });
-                        let Some(Merge::Clean(merged)) = merged else {
-                            return Err(conflict(guest, seen_hash));
-                        };
-                        let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
-                        projection.unproject(&merged, &known)
-                    }
-                }
-            };
-            let expected = current.map(|(_, hash)| hash);
-            let stored = vault
-                .sync_push(&owner, raw.as_bytes(), expected.as_ref(), &actor)
-                .map_err(|error| guest_error(error, guest))?;
-            let (stored, seq) = match stored {
-                Pushed::Accepted { seq, .. } => (raw.into_bytes(), seq),
-                Pushed::Merged { bytes, seq, .. } => (bytes, seq),
-            };
-            let seen = projected(&projection, &stored);
-            let hash = RevHash::of(seen.as_bytes());
+            let saved = save_projected(
+                vault,
+                view,
+                &owner,
+                guest,
+                &pushed,
+                Pushing {
+                    base: base.as_ref(),
+                    raw_base: raw_base.as_ref(),
+                    actor: &actor,
+                },
+            )?;
             let reply = PushReply {
-                merged: seen != pushed,
-                hash: Some(hash.as_str().to_owned()),
-                seq,
+                merged: saved.text != pushed,
+                hash: Some(saved.hash.as_str().to_owned()),
+                seq: saved.seq,
             };
-            Ok((reply, (hash, RevHash::of(&stored))))
+            Ok((reply, (saved.hash, saved.raw)))
         })
         .await?;
     record_bases(state, user.id, vec![served]).await;
     Ok(reply)
+}
+
+// What a save on projected text was made on, and by whom.
+pub(crate) struct Pushing<'a> {
+    // The projected hash the text was edited from.
+    pub base: Option<&'a RevHash>,
+    // The owner's hash that projected base was served from, when known.
+    pub raw_base: Option<&'a RevHash>,
+    pub actor: &'a Actor,
+}
+
+// A save as stored: its projected text and hash, the owner's hash and the sync seq.
+pub(crate) struct Saved {
+    pub text: String,
+    pub hash: RevHash,
+    pub raw: RevHash,
+    pub seq: i64,
+}
+
+// Saves projected text `pushed` to owner note `owner`, mapped back to the owner's links and
+// three-way merged in projected text when the note moved on since `base`; `CONFLICT` when
+// the merge can't settle. Errors name the note by guest path `guest`.
+pub(crate) fn save_projected(
+    vault: &mut Vault,
+    view: &ShareView,
+    owner: &VaultPath,
+    guest: &str,
+    pushed: &str,
+    pushing: Pushing,
+) -> Result<Saved, ApiError> {
+    let Pushing {
+        base,
+        raw_base,
+        actor,
+    } = pushing;
+    let projection = view.projection();
+    let current = match vault.read(owner) {
+        Ok((bytes, hash)) => Some((text(&bytes), hash)),
+        Err(VaultError::NotFound(_)) => None,
+        Err(error) => return Err(guest_error(error, guest)),
+    };
+    let raw = match &current {
+        None => projection.unproject(pushed, &[]),
+        Some((current, _)) => {
+            let seen = projection.project(current);
+            let seen_hash = RevHash::of(seen.as_bytes());
+            if base == Some(&seen_hash) || seen == pushed {
+                projection.unproject(pushed, &[current])
+            } else {
+                let base_text = raw_base
+                    .map(|raw| vault.sync_base(raw))
+                    .transpose()
+                    .map_err(|error| guest_error(error, guest))?
+                    .flatten()
+                    .map(|bytes| text(&bytes));
+                let merged = base_text.as_ref().and_then(|base_text| {
+                    let base_seen = projection.project(base_text);
+                    (Some(&RevHash::of(base_seen.as_bytes())) == base)
+                        .then(|| merge(&base_seen, &seen, pushed))
+                });
+                let Some(Merge::Clean(merged)) = merged else {
+                    return Err(conflict(guest, seen_hash));
+                };
+                let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
+                projection.unproject(&merged, &known)
+            }
+        }
+    };
+    let expected = current.map(|(_, hash)| hash);
+    let stored = vault
+        .sync_push(owner, raw.as_bytes(), expected.as_ref(), actor)
+        .map_err(|error| guest_error(error, guest))?;
+    let (stored, seq) = match stored {
+        Pushed::Accepted { seq, .. } => (raw.into_bytes(), seq),
+        Pushed::Merged { bytes, seq, .. } => (bytes, seq),
+    };
+    let seen = projected(&projection, &stored);
+    Ok(Saved {
+        hash: RevHash::of(seen.as_bytes()),
+        raw: RevHash::of(&stored),
+        text: seen,
+        seq,
+    })
 }
 
 // An attachment push: one the guest can already see is kept as it is (attachments never

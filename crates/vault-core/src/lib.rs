@@ -9,7 +9,7 @@ mod sync;
 mod vault;
 
 pub use agent::session::SessionLog;
-pub use attachments::attachment::{FileKind, MAX_ATTACHMENT_BYTES};
+pub use attachments::attachment::{FileKind, MAX_ATTACHMENT_BYTES, embed_line};
 pub use attachments::attachment_text::attachment_text;
 pub use attachments::media_size::{MediaSize, media_size};
 pub use attachments::text_extractor::TextExtractor;

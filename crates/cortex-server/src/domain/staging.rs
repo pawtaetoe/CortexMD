@@ -58,11 +58,22 @@ impl Author {
         )
     }
 
-    // `Name <email>` for `git commit --author`; `email` is the user's, if known.
+    // `Name <email>` for `git commit --author`; `email` is the user's, if known. A writer
+    // with no account, like "Guest via link", gets an address made of safe characters only.
     pub fn signature(&self, email: Option<&str>) -> String {
-        let email = email
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{}@{UNKNOWN_EMAIL_DOMAIN}", self.user));
+        let email = email.map(str::to_owned).unwrap_or_else(|| {
+            let local: String = self
+                .user
+                .chars()
+                .map(
+                    |char| match char.is_ascii_alphanumeric() || matches!(char, '.' | '_' | '-') {
+                        true => char,
+                        false => '-',
+                    },
+                )
+                .collect();
+            format!("{local}@{UNKNOWN_EMAIL_DOMAIN}")
+        });
         format!("{} <{email}>", self.display_name())
     }
 }

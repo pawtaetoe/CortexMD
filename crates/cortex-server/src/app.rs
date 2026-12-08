@@ -1,5 +1,6 @@
-// `cortex-server serve`: opens the directory and every vault, serves the main listener
-// until SIGTERM or Ctrl-C, then lets the Git workers commit what is pending.
+// `cortex-server serve`: opens the directory and every vault, serves the main listener, and
+// the public one with public links on, until SIGTERM or Ctrl-C, then lets the Git workers
+// commit what is pending.
 
 use std::error::Error;
 use std::fs;
@@ -19,11 +20,13 @@ use crate::domain::git::Git;
 use crate::domain::git_worker::WorkerSettings;
 use crate::domain::github::ServerGitHub;
 use crate::domain::github_worker::{GitHubWorker, GitHubWorkerContext, REFRESH_EVERY};
+use crate::domain::link_guard::LinkGuard;
+use crate::domain::links::{LinkKey, Passwords, PublicLinks};
 use crate::domain::mail::{Mail, SmtpMailer};
 use crate::domain::mirror_thread::MirrorThread;
-use crate::domain::presence::Presence;
+use crate::domain::presence::{Presence, SystemClock};
 use crate::domain::vault_host::VaultHost;
-use crate::http::{AppState, router};
+use crate::http::{AppState, public_router, router};
 
 // How long the stop waits for queued sign-in email.
 const MAIL_DRAIN: Duration = Duration::from_secs(20);
@@ -67,6 +70,16 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         stop.clone(),
     );
     state.github = github;
+    if let Some(public) = &config.public {
+        state.links = Some(Arc::new(PublicLinks {
+            key: LinkKey::load_or_create(&data.link_key())?,
+            url: public.url.clone(),
+            passwords: Passwords::default(),
+            guard: LinkGuard::new(Arc::new(SystemClock)),
+            proxy: public.proxy,
+            webview: public.webview_dir.clone(),
+        }));
+    }
     let sweeper = sweep_presence(Arc::clone(&state.presence), stop.clone());
     let sign_in_task = match (&config.smtp, &config.server_url) {
         (Some(smtp), Some(server_url)) => {
@@ -75,6 +88,20 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
             Some(state.with_mail(Arc::new(Mail::new(Arc::new(mailer), server_url.clone()))))
         }
         _ => None,
+    };
+    let public = match &config.public {
+        Some(public) => {
+            let listener = TcpListener::bind(public.listen).await?;
+            tracing::info!(listen = %public.listen, "Serving public links");
+            let stopped = stop.clone();
+            let serving = axum::serve(
+                listener,
+                public_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move { stopped.cancelled().await });
+            Some(tokio::spawn(serving.into_future()))
+        }
+        None => None,
     };
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %config.listen, "Serving");
@@ -89,6 +116,13 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         stop.cancel();
     })
     .await?;
+    if let Some(public) = public {
+        match public.await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "The public listener stopped badly"),
+            Err(error) => tracing::warn!(%error, "The public listener stopped badly"),
+        }
+    }
     tracing::info!("Stopping");
     if let Err(error) = sweeper.await {
         tracing::warn!(%error, "Presence sweeper stopped badly");

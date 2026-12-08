@@ -81,8 +81,8 @@ impl From<ShareRow> for Share {
 
 #[derive(Serialize)]
 pub struct Via {
-    path: String,
-    title: String,
+    pub(crate) path: String,
+    pub(crate) title: String,
 }
 
 #[derive(Serialize)]
@@ -129,7 +129,7 @@ pub struct Impact {
 }
 
 // The caller's own personal vault `vault_id`.
-async fn owned(
+pub(crate) async fn owned(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
@@ -143,7 +143,7 @@ async fn owned(
     }
 }
 
-fn note(path: &str) -> Result<VaultPath, ApiError> {
+pub(crate) fn note(path: &str) -> Result<VaultPath, ApiError> {
     let path = VaultPath::parse(path)?;
     match path.is_note() {
         true => Ok(path),
@@ -155,6 +155,14 @@ async fn vault_shares(state: &AppState, vault_id: &str) -> Result<Vec<ShareRow>,
     let directory = Arc::clone(&state.directory);
     let vault_id = vault_id.to_owned();
     blocking(move || Ok(directory.vault_shares(&vault_id)?)).await
+}
+
+// The page id of each public link made from `vault_id`, once per link.
+async fn link_pages(state: &AppState, vault_id: &str) -> Result<Vec<String>, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let vault_id = vault_id.to_owned();
+    let links = blocking(move || Ok(directory.vault_links(&vault_id)?)).await?;
+    Ok(links.into_iter().map(|link| link.page_id).collect())
 }
 
 pub async fn list(
@@ -317,25 +325,31 @@ pub async fn forget(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// Each shared page found in the vault, with how many people it is shared with.
+// Each shared page found in the vault, with how many people and public links it has.
 pub async fn shared_pages(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
     Path(vault_id): Path<String>,
 ) -> Result<Json<Vec<SharedPageEntry>>, ApiError> {
     let vault = owned(&state, &session, &vault_id).await?;
-    let mut people: BTreeMap<String, usize> = BTreeMap::new();
+    let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for share in vault_shares(&state, &vault_id).await? {
-        *people.entry(share.page_id).or_default() += 1;
+        counts.entry(share.page_id).or_default().0 += 1;
     }
-    let ids: Vec<String> = people.keys().cloned().collect();
+    for page_id in link_pages(&state, &vault_id).await? {
+        counts.entry(page_id).or_default().1 += 1;
+    }
+    let ids: Vec<String> = counts.keys().cloned().collect();
     let found = on_vault(&vault.service, move |vault| shares::locate_all(vault, &ids)).await?;
     let mut pages: Vec<SharedPageEntry> = found
         .into_iter()
-        .map(|(page_id, path)| SharedPageEntry {
-            path: path.as_str().to_owned(),
-            people: people.get(&page_id).copied().unwrap_or_default(),
-            links: 0,
+        .map(|(page_id, path)| {
+            let (people, links) = counts.get(&page_id).copied().unwrap_or_default();
+            SharedPageEntry {
+                path: path.as_str().to_owned(),
+                people,
+                links,
+            }
         })
         .collect();
     pages.sort_by(|a, b| a.path.cmp(&b.path));
@@ -382,9 +396,23 @@ pub async fn impact(
         losing.extend(names(std::slice::from_ref(&page)));
     }
     let gaining = after.difference(&before).cloned().collect();
+    // Links on a page above it that the new place isn't under, and to Local its own too.
+    let held = |pages: &[SharedPage], page_id: &String| {
+        pages
+            .iter()
+            .any(|page| page.page_id.as_ref() == Some(page_id))
+    };
+    let links = link_pages(&state, &vault_id)
+        .await?
+        .iter()
+        .filter(|page_id| {
+            (held(&now, page_id) && !held(&then, page_id))
+                || (query.to == LOCAL && page.page_id.as_ref() == Some(*page_id))
+        })
+        .count();
     Ok(Json(Impact {
         losing: losing.into_iter().collect(),
         gaining,
-        links: 0,
+        links,
     }))
 }

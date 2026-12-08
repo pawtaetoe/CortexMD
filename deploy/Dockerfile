@@ -25,11 +25,13 @@ COPY crates/vault-core/Cargo.toml crates/vault-core/
 COPY crates/cortex-mcp/Cargo.toml crates/cortex-mcp/
 COPY crates/cortex-server/Cargo.toml crates/cortex-server/
 COPY crates/cortex-sync-client/Cargo.toml crates/cortex-sync-client/
+COPY crates/github-sync/Cargo.toml crates/github-sync/
 COPY src-tauri/Cargo.toml src-tauri/
 RUN mkdir -p crates/vault-core/src/bin crates/cortex-mcp/src crates/cortex-server/src src-tauri/src \
-        crates/cortex-sync-client/src \
+        crates/cortex-sync-client/src crates/github-sync/src \
     && touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs src-tauri/src/lib.rs \
         crates/cortex-server/src/lib.rs crates/cortex-sync-client/src/lib.rs \
+        crates/github-sync/src/lib.rs \
     && echo 'fn main() {}' > crates/vault-core/src/bin/cortex-extract.rs \
     && echo 'fn main() {}' > crates/cortex-server/src/main.rs
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -41,7 +43,7 @@ COPY crates crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs crates/cortex-server/src/lib.rs \
-        crates/cortex-server/src/main.rs crates/vault-core/src/bin/cortex-extract.rs \
+        crates/github-sync/src/lib.rs crates/cortex-server/src/main.rs crates/vault-core/src/bin/cortex-extract.rs \
     && cargo build --release --locked -p cortex-server --bin cortex-server \
     && cargo build --release --locked -p vault-core --bin cortex-extract \
     && mkdir /out \

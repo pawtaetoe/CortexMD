@@ -8,7 +8,10 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use vault_core::{ErrorCode, Vault, mark_server_vault};
 
+use crate::account_commands::{failed, invalid};
 use crate::commands::{CommandError, CommandResult};
+use crate::peers::checked_email;
+use crate::server_api::ApiError;
 use crate::server_link::{PairError, Reach, ServerSettings, checked_url, copy_folder};
 use crate::sync_runner::{RunOutcome, SyncStatus};
 use crate::{AppState, allow_attachments};
@@ -27,7 +30,7 @@ pub struct ServerInfo {
     token_saved: bool,
 }
 
-async fn info(state: &AppState) -> ServerInfo {
+pub(crate) async fn info(state: &AppState) -> ServerInfo {
     let ServerSettings {
         enabled,
         url,
@@ -100,6 +103,66 @@ pub async fn pair_server(
     open_server_side(&app, &state, &settings).await?;
     Ok(info(&state).await)
 }
+
+// Pairs this device with the server at `url` using the code from an invite or sign-in link,
+// once the user confirmed it, then opens the Server side. A failed try changes nothing.
+#[tauri::command]
+pub async fn join_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    code: String,
+    device_name: String,
+) -> CommandResult<ServerInfo> {
+    let url = checked_url(&url).map_err(|why| CommandError::new(ErrorCode::PathInvalid, why))?;
+    let device_name = device_name.trim();
+    if code.trim().is_empty() || device_name.is_empty() {
+        let message = "Enter the code and a name for this device.";
+        return Err(CommandError::new(ErrorCode::PathInvalid, message));
+    }
+    let settings = state
+        .server
+        .join(&url, code.trim(), device_name)
+        .await
+        .map_err(|error| match error {
+            PairError::BadCode => CommandError::new(
+                ErrorCode::NotFound,
+                "That link isn’t valid anymore: it was used or has expired. Ask for a new one.",
+            ),
+            other => pair_failed(other),
+        })?;
+    open_server_side(&app, &state, &settings).await?;
+    Ok(info(&state).await)
+}
+
+// Asks the server at `url` to email a sign-in link to `email`. The server answers alike
+// whether or not the address has an account; one that can't send email is refused saying so.
+#[tauri::command]
+pub async fn server_sign_in(
+    state: State<'_, AppState>,
+    url: String,
+    email: String,
+) -> CommandResult<()> {
+    let url = checked_url(&url).map_err(|why| CommandError::new(ErrorCode::PathInvalid, why))?;
+    let email = checked_email(&email).map_err(invalid)?;
+    state
+        .server
+        .api()
+        .sign_in(&url, &email)
+        .await
+        .map_err(|error| match error {
+            ApiError::Code(ErrorCode::PolicyDenied, _) => {
+                CommandError::new(ErrorCode::PolicyDenied, NO_EMAIL)
+            }
+            ApiError::RateLimited(_) => CommandError::new(
+                ErrorCode::Busy,
+                "Too many sign-in emails asked for. Wait 15 minutes, then try again.",
+            ),
+            other => failed(other),
+        })
+}
+
+const NO_EMAIL: &str = "This server can’t send email. Ask its admin for an invite link.";
 
 fn pair_failed(error: PairError) -> CommandError {
     match error {

@@ -25,6 +25,12 @@
       "assetProtocol": { "enable": true, "scope": [] }
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["cortexmd"] },
+      "mobile": [{ "scheme": ["cortexmd"], "host": "join" }]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

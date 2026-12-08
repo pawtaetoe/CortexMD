@@ -15,6 +15,7 @@ use url::Url;
 use vault_core::RevHash;
 
 use crate::secret_store::SecretStore;
+use crate::server_api::ServerApi;
 use crate::vault_place::write_data;
 
 const SETTINGS_FILE: &str = "server.json";
@@ -279,6 +280,8 @@ pub struct ServerLink {
     data_dir: PathBuf,
     store: Arc<dyn SecretStore>,
     client: ServerClient,
+    // The account routes: devices, agent tokens, people and Peers.
+    api: ServerApi,
     state: Mutex<(ServerSettings, DeviceToken)>,
 }
 
@@ -289,12 +292,17 @@ impl ServerLink {
             data_dir,
             store,
             client: ServerClient::new(),
+            api: ServerApi::new(),
             state: Mutex::new((settings, DeviceToken::default())),
         }
     }
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    pub fn api(&self) -> &ServerApi {
+        &self.api
     }
 
     // Reads the kept device token; the store may wait on the OS, so this runs off the async
@@ -350,9 +358,21 @@ impl ServerLink {
     // Pairs this device with the server set now, keeping the token in the credential store,
     // or for this session only when there is none.
     pub async fn pair(&self, code: &str, device_name: &str) -> Result<ServerSettings, PairError> {
+        let url = self.state.lock().await.0.url.clone();
+        self.join(&url.ok_or(PairError::Unreachable)?, code, device_name)
+            .await
+    }
+
+    // Pairs this device with the server at `url` (checked), which becomes the one set, on.
+    // A failed try leaves the settings and any earlier pairing as they were.
+    pub async fn join(
+        &self,
+        url: &str,
+        code: &str,
+        device_name: &str,
+    ) -> Result<ServerSettings, PairError> {
         let mut state = self.state.lock().await;
-        let url = state.0.url.clone().ok_or(PairError::Unreachable)?;
-        let paired = self.client.pair(&url, code, device_name).await?;
+        let paired = self.client.pair(url, code, device_name).await?;
         let store = Arc::clone(&self.store);
         let token = paired.token.clone();
         let saved = tokio::task::spawn_blocking(move || store.save(&token))
@@ -364,6 +384,8 @@ impl ServerLink {
             })
             .is_ok();
         let mut settings = state.0.clone();
+        settings.enabled = true;
+        settings.url = Some(url.to_owned());
         settings.user = Some(paired.user);
         settings.device_id = Some(paired.device_id);
         // Pairing may be as another user, whose vault sync asks for afresh.
@@ -430,6 +452,51 @@ impl ServerLink {
     pub async fn events(&self, target: &SyncTarget) -> Result<reqwest::Response, Reach> {
         self.client.events(&target.url, &target.token).await
     }
+
+    // The server and device token for an account call; None while the server is off or
+    // this device isn't paired, `Refused` when the token didn't last the session.
+    pub async fn session(&self) -> Option<Result<Session, Reach>> {
+        let (settings, token) = self.state.lock().await.clone();
+        if !settings.enabled || !settings.paired() {
+            return None;
+        }
+        let (url, user) = (settings.url?, settings.user?);
+        Some(
+            token
+                .value
+                .map(|token| Session { url, user, token })
+                .ok_or(Reach::Refused),
+        )
+    }
+
+    // Forgets this device's pairing with the server set now, its token too, as after it
+    // revoked itself; the address stays, so pairing again is one code away.
+    pub async fn sign_out(&self) -> io::Result<ServerSettings> {
+        let mut state = self.state.lock().await;
+        let mut settings = state.0.clone();
+        settings.user = None;
+        settings.device_id = None;
+        settings.vault_id = None;
+        settings.save(&self.data_dir)?;
+        state.0 = settings.clone();
+        state.1 = DeviceToken::default();
+        let store = Arc::clone(&self.store);
+        match tokio::task::spawn_blocking(move || store.clear()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => eprintln!("Couldn't clear the device token: {error}"),
+            Err(error) => eprintln!("Couldn't clear the device token: {error}"),
+        }
+        Ok(settings)
+    }
+}
+
+// What an account call needs: the server, who this device acts for, and its token, which
+// stays in Rust.
+#[derive(Clone)]
+pub struct Session {
+    pub url: String,
+    pub user: String,
+    pub token: String,
 }
 
 #[cfg(test)]
@@ -586,6 +653,37 @@ pub(crate) mod tests {
         // Off, the server isn't asked.
         next.set(false, Some(server.url.clone())).await.unwrap();
         assert_eq!(next.reach().await, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn joining_pairs_with_the_server_named_and_a_failed_try_changes_nothing() {
+        let server = serve().await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryStore::new(true));
+        let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
+        let old = Some("https://old.example.com".to_owned());
+        link.set(false, old.clone()).await.unwrap();
+
+        assert_eq!(
+            link.join(&server.url, "AAAAA-AAAAA", "Laptop").await,
+            Err(PairError::BadCode)
+        );
+        assert_eq!(link.settings().await.url, old);
+        assert!(link.session().await.is_none());
+
+        let code = server.directory.create_pairing_code("alice").unwrap();
+        let settings = link.join(&server.url, &code, "Laptop").await.unwrap();
+        assert!(settings.enabled);
+        assert_eq!(settings.url.as_deref(), Some(server.url.as_str()));
+        let session = link.session().await.unwrap().unwrap();
+        assert!(session.token.starts_with("cxd_"));
+
+        // Signing out keeps the address but not the pairing or its token.
+        let out = link.sign_out().await.unwrap();
+        assert_eq!((out.user, out.device_id), (None, None));
+        assert_eq!(out.url.as_deref(), Some(server.url.as_str()));
+        assert!(link.session().await.is_none());
+        assert_eq!(*store.kept.lock().unwrap(), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

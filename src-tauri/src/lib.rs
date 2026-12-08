@@ -1,3 +1,4 @@
+mod account_commands;
 // Desktop only: the loopback MCP endpoint for agents (docs/02 §6, Not on Mobile) and the
 // watcher for other apps' edits, as no other app edits a phone's private vault.
 #[cfg(desktop)]
@@ -20,10 +21,14 @@ mod github_admin_commands;
 mod github_admin_gate;
 mod github_commands;
 mod github_settings;
+mod join_link;
 // Desktop only: Import from Notion (docs/03 §6).
 #[cfg(desktop)]
 mod notion_import;
+mod peer_commands;
+mod peers;
 mod secret_store;
+mod server_api;
 mod server_commands;
 mod server_link;
 #[cfg(any(mobile, test))]
@@ -55,6 +60,8 @@ use crate::agent_host::AppVaultHost;
 use crate::github::{GitHubEvent, GitHubWork};
 use crate::github_admin::GitHubAdmin;
 use crate::github_admin_gate::UnlockGate;
+use crate::join_link::PendingJoin;
+use crate::peers::PeerBook;
 use crate::secret_store::SecretStore;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::Sides;
@@ -124,6 +131,11 @@ pub struct AppState {
     github: Arc<GitHubWork>,
     // The GitHub Admin tier's token and unlock gate (docs/04 §5).
     github_admin: Arc<GitHubAdmin>,
+    // Peers kept on the device: the user's without a server, else the server's for offline
+    // pickers (docs/06 §11).
+    peers: PeerBook,
+    // A `cortexmd://join` link opened from another app, until the webview takes it.
+    join: PendingJoin,
 }
 
 // Why a vault folder couldn't open at launch.
@@ -452,7 +464,16 @@ fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &st
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    let builder = tauri::Builder::default();
+    // First, as it must be: a second launch hands its arguments, a join link among them, to
+    // this one and quits.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        join_link::show_window(app);
+    }));
+    let builder = builder
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init());
     // The Admin tier's unlock prompt (docs/04 §5, Unlock Gate).
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_biometric::init());
@@ -484,6 +505,7 @@ pub fn run() {
             let sides = Sides::new(vault, VaultService::start(server_copy)?);
             let github = github_work(app.handle(), &sides, &data_dir);
             let github_admin = github_admin(&data_dir);
+            let peers = PeerBook::load(&data_dir);
             #[cfg(desktop)]
             let agents = Arc::new(agent_access(
                 app.handle(),
@@ -515,7 +537,10 @@ pub fn run() {
                 importing: tokio::sync::Mutex::new(()),
                 github: Arc::clone(&github),
                 github_admin: Arc::clone(&github_admin),
+                peers,
+                join: PendingJoin::default(),
             });
+            join_link::listen(app.handle());
             github.launch();
             github_admin.launch();
             if let Some(root) = root {
@@ -616,6 +641,26 @@ pub fn run() {
             server_commands::pair_server,
             server_commands::server_status,
             server_commands::sync_now,
+            server_commands::join_server,
+            server_commands::server_sign_in,
+            join_link::take_join_link,
+            join_link::read_join_link,
+            account_commands::server_me,
+            account_commands::server_devices,
+            account_commands::server_revoke_device,
+            account_commands::server_device_code,
+            account_commands::server_agent_tokens,
+            account_commands::server_create_agent_token,
+            account_commands::server_revoke_agent_token,
+            account_commands::server_people,
+            account_commands::server_invite_person,
+            account_commands::server_reinvite_person,
+            account_commands::server_promote_person,
+            account_commands::server_remove_person,
+            peer_commands::peers_list,
+            peer_commands::peer_add,
+            peer_commands::peer_edit,
+            peer_commands::peer_remove,
             github_commands::github_info,
             github_commands::github_set_token,
             github_commands::github_remove_token,

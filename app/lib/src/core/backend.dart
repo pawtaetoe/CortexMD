@@ -2,11 +2,16 @@
 // shell an in-memory one. Sides are named as app-core's commands take them: `local`,
 // `server`, `space:<slug>` or `shared:<root-slug>`.
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../editor/editor_backend.dart';
 import '../rust/api/app.dart';
 import '../rust/api/diagram.dart' as rust_diagram;
+import '../rust/api/files.dart';
+import '../rust/api/files.dart' as rust_files show clipboardImage, pdfFirstPage;
 import '../rust/api/import.dart';
+import '../rust/api/review.dart';
+import '../rust/api/review.dart' as rust_review show reviewThreads;
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
@@ -441,6 +446,48 @@ class RustBackend implements Backend {
 
   @override
   void foreground() => _app.foreground();
+
+  @override
+  Future<PdfPage> pdfFirstPage(String file, int width) =>
+      rust_files.pdfFirstPage(file: file, width: width);
+
+  @override
+  Future<ImportedEmbed> importFile(
+    String path,
+    String rev, {
+    int? at,
+    String? name,
+    required Uint8List bytes,
+  }) => _app.importFile(path: path, rev: rev, at: at, name: name, bytes: bytes);
+
+  @override
+  Future<Uint8List?> clipboardImage() => rust_files.clipboardImage();
+
+  @override
+  PageRights pageRights(String path) => _app.pageRights(path: path);
+
+  @override
+  List<ReviewThread> reviewThreads(String review) => rust_review.reviewThreads(review: review);
+
+  @override
+  Future<ThreadAnswer> startThread(String path, String anchor, String text) =>
+      _app.startThread(path: path, anchor: anchor, text: text);
+
+  @override
+  Future<PageDoc> replyThread(String path, String rev, String id, String text) =>
+      _app.replyThread(path: path, rev: rev, id: id, text: text);
+
+  @override
+  Future<PageDoc> resolveThread(String path, String rev, String id) =>
+      _app.resolveThread(path: path, rev: rev, id: id);
+
+  @override
+  Future<PageDoc> acceptChange(String path, String rev, String id) =>
+      _app.acceptChange(path: path, rev: rev, id: id);
+
+  @override
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) =>
+      _app.deleteThreadComment(path: path, id: id, index: index);
 }
 
 // Words for a failed call: app-core's own, else a plain fallback.

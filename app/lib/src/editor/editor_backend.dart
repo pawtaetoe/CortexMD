@@ -1,8 +1,13 @@
 // What the editor asks of app-core beyond md-codec: math laid out by RaTeX, Mermaid drawn
-// by merman, pages to link to, and files to embed. All of it runs in Rust; diagrams on a
-// bridge worker, off the UI thread.
+// by merman, pages to link to, files to embed and preview, and review threads. All of it
+// runs in Rust; diagrams, PDF pages and file imports on bridge workers, off the UI thread.
+import 'dart:typed_data';
+
 import '../rust/api/app.dart';
+import '../rust/api/files.dart';
 import '../rust/api/math.dart';
+import '../rust/api/page.dart';
+import '../rust/api/review.dart';
 import 'markdown_codec.dart';
 
 abstract interface class EditorBackend implements MarkdownCodec {
@@ -17,4 +22,36 @@ abstract interface class EditorBackend implements MarkdownCodec {
 
   // The file an `![[…]]` embed on `page` names.
   Future<Attachment> attachment(String page, String src);
+
+  // The first page of the PDF at `file` (an attachment's path), `width` pixels wide.
+  Future<PdfPage> pdfFirstPage(String file, int width);
+
+  // Stores `bytes` for `path` still at `rev`, its embed before body line `at` (null: at the
+  // end); `name` is null for a pasted image.
+  Future<ImportedEmbed> importFile(
+    String path,
+    String rev, {
+    int? at,
+    String? name,
+    required Uint8List bytes,
+  });
+
+  // The desktop clipboard's image as a PNG, null when it holds none.
+  Future<Uint8List?> clipboardImage();
+
+  // What the page's space role or share level lets the user do.
+  PageRights pageRights(String path);
+
+  // The open threads of a note's review block.
+  List<ReviewThread> reviewThreads(String review);
+
+  Future<ThreadAnswer> startThread(String path, String anchor, String text);
+
+  Future<PageDoc> replyThread(String path, String rev, String id, String text);
+
+  Future<PageDoc> resolveThread(String path, String rev, String id);
+
+  Future<PageDoc> acceptChange(String path, String rev, String id);
+
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index);
 }

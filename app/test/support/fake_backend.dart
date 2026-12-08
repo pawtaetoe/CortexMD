@@ -9,9 +9,11 @@ import 'dart:typed_data';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/files.dart';
 import 'package:cortexmd/src/rust/api/import.dart';
 import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
@@ -180,7 +182,7 @@ class FakeBackend implements Backend {
       note: NoteBase(
         frontmatter: '---\n$json\n---\n',
         body: doc,
-        review: '',
+        review: reviews[path] ?? '',
         rev: 'rev-0',
         properties: json,
       ),
@@ -197,7 +199,7 @@ class FakeBackend implements Backend {
       note: NoteBase(
         frontmatter: frontmatter,
         body: body,
-        review: '',
+        review: base.review,
         rev: 'rev-${saved.length}',
         properties: _jsonIn(frontmatter),
       ),
@@ -761,6 +763,87 @@ class FakeBackend implements Backend {
 
   @override
   void foreground() {}
+
+  // Rights by page path (Edit, no new threads otherwise); review blocks by page path, and
+  // the threads each block holds, keyed by the block's text.
+  final rights = <String, PageRights>{};
+  final reviews = <String, String>{};
+  final threads = <String, List<ReviewThread>>{};
+  // Thread operations, as `op path args…`, in order; `answerThreads` makes each one's page.
+  final threadOps = <String>[];
+  PageDoc Function(String path)? answerThreads;
+  // Fails the next thread operation or import with this message.
+  String? failNext;
+  // Imports, as (path, rev, at, name, size); `importGate` holds them until completed.
+  final imports = <(String, String, int?, String?, int)>[];
+  Completer<void>? importGate;
+  Uint8List? clipboardPng;
+  final pdfReads = <String>[];
+
+  void _maybeFail() {
+    final failing = failNext;
+    if (failing == null) return;
+    failNext = null;
+    throw BridgeError(code: 'CONFLICT', message: failing);
+  }
+
+  Future<PageDoc> _threadOp(String op) async {
+    _maybeFail();
+    threadOps.add(op);
+    final path = op.split(' ')[1];
+    return answerThreads?.call(path) ?? await readPage(path);
+  }
+
+  @override
+  PageRights pageRights(String path) =>
+      rights[path] ?? const PageRights(access: EditAccess.edit, startsThreads: false);
+
+  @override
+  List<ReviewThread> reviewThreads(String review) => threads[review] ?? const [];
+
+  @override
+  Future<ThreadAnswer> startThread(String path, String anchor, String text) async =>
+      ThreadAnswer(queued: false, page: await _threadOp('start $path $anchor: $text'));
+
+  @override
+  Future<PageDoc> replyThread(String path, String rev, String id, String text) =>
+      _threadOp('reply $path $id: $text');
+
+  @override
+  Future<PageDoc> resolveThread(String path, String rev, String id) =>
+      _threadOp('resolve $path $id');
+
+  @override
+  Future<PageDoc> acceptChange(String path, String rev, String id) =>
+      _threadOp('accept $path $id');
+
+  @override
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) async =>
+      ThreadAnswer(queued: true, page: await _threadOp('delete $path $id $index'));
+
+  @override
+  Future<PdfPage> pdfFirstPage(String file, int width) async {
+    pdfReads.add(file);
+    return PdfPage(png: Uint8List(0), width: width, height: width * 4 ~/ 3);
+  }
+
+  @override
+  Future<ImportedEmbed> importFile(
+    String path,
+    String rev, {
+    int? at,
+    String? name,
+    required Uint8List bytes,
+  }) async {
+    await importGate?.future;
+    _maybeFail();
+    imports.add((path, rev, at, name, bytes.length));
+    final src = 'file-${imports.length}.png';
+    return ImportedEmbed(src: src, name: name, page: await readPage(path));
+  }
+
+  @override
+  Future<Uint8List?> clipboardImage() async => clipboardPng;
 }
 
 // A Bin item that remembers what it held, to put back.

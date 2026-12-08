@@ -13,5 +13,6 @@ pub mod share;
 pub mod sharing;
 pub mod spaces;
 pub mod spell;
+pub mod tasks;
 pub mod tree;
 pub mod views;

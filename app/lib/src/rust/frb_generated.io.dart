@@ -18,6 +18,7 @@ import 'api/share.dart';
 import 'api/sharing.dart';
 import 'api/spaces.dart';
 import 'api/spell.dart';
+import 'api/tasks.dart';
 import 'api/tree.dart';
 import 'api/views.dart';
 
@@ -170,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StartPaths dco_decode_box_autoadd_start_paths(dynamic raw);
+
+  @protected
+  TaskFilter dco_decode_box_autoadd_task_filter(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -448,6 +452,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SubIssue> dco_decode_list_sub_issue(dynamic raw);
 
   @protected
+  List<TaskItem> dco_decode_list_task_item(dynamic raw);
+
+  @protected
   List<ThreadComment> dco_decode_list_thread_comment(dynamic raw);
 
   @protected
@@ -673,6 +680,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SubIssue dco_decode_sub_issue(dynamic raw);
 
   @protected
+  TaskFilter dco_decode_task_filter(dynamic raw);
+
+  @protected
+  TaskItem dco_decode_task_item(dynamic raw);
+
+  @protected
+  TaskList dco_decode_task_list(dynamic raw);
+
+  @protected
   ThreadAnswer dco_decode_thread_answer(dynamic raw);
 
   @protected
@@ -829,6 +845,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StartPaths sse_decode_box_autoadd_start_paths(SseDeserializer deserializer);
+
+  @protected
+  TaskFilter sse_decode_box_autoadd_task_filter(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
@@ -1107,6 +1126,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SubIssue> sse_decode_list_sub_issue(SseDeserializer deserializer);
 
   @protected
+  List<TaskItem> sse_decode_list_task_item(SseDeserializer deserializer);
+
+  @protected
   List<ThreadComment> sse_decode_list_thread_comment(SseDeserializer deserializer);
 
   @protected
@@ -1332,6 +1354,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SubIssue sse_decode_sub_issue(SseDeserializer deserializer);
 
   @protected
+  TaskFilter sse_decode_task_filter(SseDeserializer deserializer);
+
+  @protected
+  TaskItem sse_decode_task_item(SseDeserializer deserializer);
+
+  @protected
+  TaskList sse_decode_task_list(SseDeserializer deserializer);
+
+  @protected
   ThreadAnswer sse_decode_thread_answer(SseDeserializer deserializer);
 
   @protected
@@ -1495,6 +1526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_start_paths(StartPaths self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_task_filter(TaskFilter self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
@@ -1773,6 +1807,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_sub_issue(List<SubIssue> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_task_item(List<TaskItem> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_thread_comment(List<ThreadComment> self, SseSerializer serializer);
 
   @protected
@@ -1996,6 +2033,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sub_issue(SubIssue self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_task_filter(TaskFilter self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_task_item(TaskItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_task_list(TaskList self, SseSerializer serializer);
 
   @protected
   void sse_encode_thread_answer(ThreadAnswer self, SseSerializer serializer);

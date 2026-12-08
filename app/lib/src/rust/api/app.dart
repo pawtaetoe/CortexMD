@@ -18,6 +18,7 @@ import 'settings.dart';
 import 'share.dart';
 import 'sharing.dart';
 import 'spaces.dart';
+import 'tasks.dart';
 import 'tree.dart';
 import 'views.dart';
 
@@ -38,6 +39,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     String? name,
     required String role,
   });
+
+  Future<String> addTask({required String text, String? due, String? page});
 
   Future<List<AgentTokenEntry>> agentTokens();
 
@@ -431,6 +434,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   JoinLink? takeJoinLink();
+
+  Future<TaskList> tasks({required TaskFilter filter});
 
   Future<void> unsharePage({required String path, required String user});
 

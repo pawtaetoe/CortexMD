@@ -196,27 +196,45 @@ pub fn delete_bases_before(conn: &Connection, before: i64) -> DbResult<usize> {
     conn.execute("DELETE FROM share_bases WHERE at < ?1", [before])
 }
 
-pub fn insert_upload(
-    conn: &Connection,
-    vault_id: &str,
-    user_id: i64,
-    guest_name: &str,
-    owner_name: &str,
-) -> DbResult<()> {
+// An upload by `user_id` through the share root of `page_id` in `vault_id`.
+pub struct Upload<'a> {
+    pub vault_id: &'a str,
+    pub page_id: &'a str,
+    pub user_id: i64,
+    pub guest_name: &'a str,
+    pub owner_name: &'a str,
+}
+
+pub fn insert_upload(conn: &Connection, upload: &Upload) -> DbResult<()> {
     conn.execute(
-        "INSERT INTO share_uploads (vault_id, user_id, guest_name, owner_name) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (vault_id, user_id, guest_name) DO UPDATE SET owner_name = excluded.owner_name",
-        params![vault_id, user_id, guest_name, owner_name],
+        "INSERT INTO share_uploads (vault_id, page_id, user_id, guest_name, owner_name)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (vault_id, page_id, user_id, guest_name)
+         DO UPDATE SET owner_name = excluded.owner_name",
+        params![
+            upload.vault_id,
+            upload.page_id,
+            upload.user_id,
+            upload.guest_name,
+            upload.owner_name,
+        ],
     )?;
     Ok(())
 }
 
-// `(guest name, owner name)` of each attachment `user_id` uploaded into `vault_id`.
-pub fn uploads(conn: &Connection, vault_id: &str, user_id: i64) -> DbResult<Vec<(String, String)>> {
+// `(guest name, owner name)` of each attachment `user_id` uploaded through the share root of
+// `page_id` in `vault_id`.
+pub fn uploads(
+    conn: &Connection,
+    vault_id: &str,
+    page_id: &str,
+    user_id: i64,
+) -> DbResult<Vec<(String, String)>> {
     let mut statement = conn.prepare(
-        "SELECT guest_name, owner_name FROM share_uploads WHERE vault_id = ?1 AND user_id = ?2",
+        "SELECT guest_name, owner_name FROM share_uploads
+         WHERE vault_id = ?1 AND page_id = ?2 AND user_id = ?3",
     )?;
-    let rows = statement.query_map(params![vault_id, user_id], |row| {
+    let rows = statement.query_map(params![vault_id, page_id, user_id], |row| {
         Ok((row.get(0)?, row.get(1)?))
     })?;
     rows.collect()

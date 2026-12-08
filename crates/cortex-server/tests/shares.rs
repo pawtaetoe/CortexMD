@@ -569,6 +569,60 @@ async fn embeds_and_uploads_never_reveal_hidden_files() {
 }
 
 #[tokio::test]
+async fn an_upload_is_seen_only_through_the_root_it_came_through() {
+    let s = setup().await;
+    let first = share_acme(&s, "edit").await;
+    share(
+        &s,
+        "work/clients/acme2.md",
+        json!({ "user": "bob", "level": "edit" }),
+    )
+    .await;
+    let second = format!("p-{}", page_id(&s, "work/clients/acme2.md").await);
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &first,
+        ".attachments/mine.png",
+        b"guest bytes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upload = ".attachments/mine.png".to_owned();
+    assert!(
+        manifest_paths(&s.server, &s.bob, &first)
+            .await
+            .contains(&upload)
+    );
+    assert!(
+        !manifest_paths(&s.server, &s.bob, &second)
+            .await
+            .contains(&upload)
+    );
+    let (status, _, _) = fetch(&s.server, &s.bob, &second, ".attachments/mine.png").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Embedding it in the other root makes no embed of it there.
+    let (text, hash) = fetch_text(&s.server, &s.bob, &second, "acme2.md").await;
+    let edited = format!("{text}![[mine.png]]\n");
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &second,
+        "acme2.md",
+        edited.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = owner_text(&s.server, "work/clients/acme2.md");
+    assert!(
+        stored.contains("![[?") && !stored.contains("mine.png"),
+        "{stored}"
+    );
+}
+
+#[tokio::test]
 async fn nested_shares_raise_the_level_below_them() {
     let s = setup().await;
     let root = share_acme(&s, "view").await;

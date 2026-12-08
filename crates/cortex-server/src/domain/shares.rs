@@ -70,7 +70,7 @@ pub struct Grant {
     // The guest's other shares in the same vault: page id, level, last known path.
     pub others: Vec<(String, Level, Option<String>)>,
     pub key: Vec<u8>,
-    // `(guest name, owner name)` of the attachments the guest uploaded into the vault.
+    // `(guest name, owner name)` of the attachments the guest uploaded through this root.
     pub uploads: Vec<(String, String)>,
 }
 
@@ -117,7 +117,7 @@ impl Directory {
             Ok(Some(Grant {
                 level: level_of(&share)?,
                 last_path: shares::page_path(tx, &share.vault_id, page_id)?.map(|(path, _)| path),
-                uploads: shares::uploads(tx, &share.vault_id, user.id)?,
+                uploads: shares::uploads(tx, &share.vault_id, page_id, user.id)?,
                 active: share.active,
                 page_id: share.page_id,
                 vault_id: share.vault_id,
@@ -250,20 +250,8 @@ impl Directory {
         Ok(shares::raw_base(self.db().conn(), user_id, projected)?)
     }
 
-    pub fn record_upload(
-        &self,
-        vault_id: &str,
-        user_id: i64,
-        guest_name: &str,
-        owner_name: &str,
-    ) -> DirectoryResult<()> {
-        Ok(shares::insert_upload(
-            self.db().conn(),
-            vault_id,
-            user_id,
-            guest_name,
-            owner_name,
-        )?)
+    pub fn record_upload(&self, upload: &shares::Upload) -> DirectoryResult<()> {
+        Ok(shares::insert_upload(self.db().conn(), upload)?)
     }
 }
 

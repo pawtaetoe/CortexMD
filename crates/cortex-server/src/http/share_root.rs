@@ -13,6 +13,7 @@ use vault_core::{
     PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, merge,
 };
 
+use crate::db::shares::Upload;
 use crate::db::users::UserRow;
 use crate::domain::events::ServerEvent;
 use crate::domain::git::Git;
@@ -380,9 +381,16 @@ async fn upload(
         .await?;
     if let Some((guest_name, owner_name)) = uploaded {
         let directory = Arc::clone(&state.directory);
-        let (vault_id, user_id) = (root.grant.vault_id.clone(), user.id);
+        let (vault_id, page_id) = (root.grant.vault_id.clone(), root.grant.page_id.clone());
+        let user_id = user.id;
         blocking(move || {
-            Ok(directory.record_upload(&vault_id, user_id, &guest_name, &owner_name)?)
+            Ok(directory.record_upload(&Upload {
+                vault_id: &vault_id,
+                page_id: &page_id,
+                user_id,
+                guest_name: &guest_name,
+                owner_name: &owner_name,
+            })?)
         })
         .await?;
     }

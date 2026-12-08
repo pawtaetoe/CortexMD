@@ -150,6 +150,17 @@ const MIGRATIONS: &[&str] = &[
         owner_name TEXT NOT NULL,
         PRIMARY KEY (vault_id, user_id, guest_name)
     ) WITHOUT ROWID;",
+    // Phase 7c: a guest's upload is seen only through the share root it came through
+    // (docs/06 §10, Visible Attachments). Rows from before name no root, so they are dropped.
+    "DROP TABLE share_uploads;
+    CREATE TABLE share_uploads (
+        vault_id TEXT NOT NULL,
+        page_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        guest_name TEXT NOT NULL,
+        owner_name TEXT NOT NULL,
+        PRIMARY KEY (vault_id, page_id, user_id, guest_name)
+    ) WITHOUT ROWID;",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its

@@ -7,8 +7,8 @@ import { INTERACTIONS, benchPages, measureInteractions } from './renderScope/app
 // and React's render time, from the real App in jsdom. jsdom's DOM is far slower than a
 // WebView's, so times show trends only; the WebView timings come from `e2e/interactions.mjs`.
 const PAGES = Number(process.env.BENCH_UI_PAGES ?? 10_000)
-// Components listed per row, most rendered first.
-const SHOWN = 4
+// Components listed per row, most rendered first; `BENCH_UI_ALL=1` lists every one.
+const SHOWN = process.env.BENCH_UI_ALL === '1' ? Infinity : 4
 
 it(`measures render scope per interaction on ${PAGES} pages`, async () => {
   const results = await measureInteractions(benchPages(PAGES))

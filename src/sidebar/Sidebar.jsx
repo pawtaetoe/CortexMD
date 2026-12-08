@@ -44,7 +44,8 @@ const NO_PRESENCE = new Map()
 //   one.
 // - `presence`: page path to the other members editing it (`[{ user, name }]`), each such
 //   row marked with a dot.
-export function Sidebar({
+// Memoized: it renders again only when a prop changes, not with every window update.
+export const Sidebar = memo(function Sidebar({
   vault,
   readOnly = false,
   calendarOpen = false,
@@ -258,7 +259,7 @@ export function Sidebar({
       </div>
     </nav>
   )
-}
+})
 
 // A pinned page: opens it, with its ⋯ menu as in the tree.
 function PinnedRow({ item, active, menuOpen, onOpen, onPageMenu }) {

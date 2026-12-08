@@ -124,6 +124,7 @@ import {
 } from './spaces/spaceRoles.js'
 import { useAccount, usePresence, useSpaces } from './spaces/useSpaces.js'
 import { isMobile, useCompact } from './ui/compact.js'
+import { useStableCallback } from './ui/useStableCallback.js'
 import { noteSource, reducesMotion, showView } from './ui/viewTransition.js'
 
 // Saves what the note's saver holds, waiting out a save queued behind one running.
@@ -732,15 +733,24 @@ export function App({ vault, initial, onSwitched }) {
   )
 
   // Shows the calendar in the current tab, once what was typed in the open note is saved.
-  const showCalendar = () => showTabs((state) => showInActive(state, CALENDAR_TAB))
+  const showCalendar = useCallback(
+    () => showTabs((state) => showInActive(state, CALENDAR_TAB)),
+    [showTabs],
+  )
   // Shows GitHub issues the same way.
-  const showIssues = () => showTabs((state) => showInActive(state, ISSUES_TAB))
+  const showIssues = useCallback(
+    () => showTabs((state) => showInActive(state, ISSUES_TAB)),
+    [showTabs],
+  )
   // Settings beside the open page: its tab if one is open, else a new one; a phone's one tab
   // shows it in place.
-  const showSettings = () =>
-    showTabs((state) =>
-      tabsOn ? focusOrOpen(state, SETTINGS_TAB) : showInActive(state, SETTINGS_TAB),
-    )
+  const showSettings = useCallback(
+    () =>
+      showTabs((state) =>
+        tabsOn ? focusOrOpen(state, SETTINGS_TAB) : showInActive(state, SETTINGS_TAB),
+      ),
+    [showTabs, tabsOn],
+  )
   // The server was turned on or off, paired or signed out (vault.js `serverInfo`).
   const serverChanged = (info) => {
     setServerActive(Boolean(info.active))
@@ -1336,20 +1346,21 @@ export function App({ vault, initial, onSwitched }) {
     const tab = tabsNow.current.tabs.find((each) => each.id === id)
     return tab ? tabTitle(tab, titles) : 'the tab'
   }
-  const selectTab = (id) => {
+  // Stable, so the strip renders only when the tabs or their titles change.
+  const selectTab = useStableCallback((id) => {
     if (id === tabsNow.current.active) return
     showTabs((state) => activateTab(state, id), { arrive: true, instant: reducesMotion() })
-  }
-  const closeTabWith = async (id) => {
+  })
+  const closeTabWith = useStableCallback(async (id) => {
     const title = titleOfTab(id)
     const change = (state) => closeTab(state, id)
     if (id !== tabsNow.current.active) setTabs(change)
     else if (!(await showTabs(change, { arrive: true }))) return
     setNews(`Closed ${title}`)
-  }
-  const newTab = async () => {
+  })
+  const newTab = useStableCallback(async () => {
     if (await showTabs((state) => openTab(state, NEW_TAB, true))) setNews('Opened a new tab')
-  }
+  })
   const reopenTab = async () => {
     const last = tabsNow.current.closed[0]
     if (!last) return
@@ -1357,11 +1368,11 @@ export function App({ vault, initial, onSwitched }) {
       setNews(`Reopened ${tabTitle(last, titles)}`)
     }
   }
-  const moveTabTo = (id, index) => {
+  const moveTabTo = useStableCallback((id, index) => {
     const title = titleOfTab(id)
     setTabs((state) => moveTab(state, id, index))
     setNews(`Moved ${title} to position ${index + 1} of ${tabsNow.current.tabs.length}`)
-  }
+  })
   const runTabShortcut = (shortcut) => {
     const state = tabsNow.current
     if (shortcut.kind === 'new') newTab()
@@ -1396,6 +1407,33 @@ export function App({ vault, initial, onSwitched }) {
     compact &&
     (pagesShown ||
       (!open && !calendarOpen && !issuesOpen && !settingsOpen && !adminOpen && !changesOpen))
+  // Handlers for the sidebar and the open page, the same each render, so neither renders
+  // again when something else in the window changes.
+  const toggleBin = useCallback((opener, side) => {
+    const { left, top, bottom } = opener.getBoundingClientRect()
+    setBinView((current) =>
+      current?.opener === opener ? null : { opener, side, anchor: { left, top, bottom } },
+    )
+  }, [])
+  const newSpace = useCallback(() => setSpaceDialog({ kind: 'new' }), [])
+  const showShownPageMenu = useStableCallback((opener) => openPageMenu(open.path, opener))
+  const compareShownCopy = useStableCallback(() =>
+    compareCopy(open.path).catch((error) =>
+      setOpenError({ entry: null, message: errorMessage(error) }),
+    ),
+  )
+  const copyBinned = useCallback(
+    (copy) => {
+      forget(copy)
+      loadNotes()
+    },
+    [forget, loadNotes],
+  )
+  const chooseShownView = useStableCallback(chooseView)
+  const viewSwitch = useMemo(
+    () => pageView && <ViewSwitch view={pageView} onChange={chooseShownView} />,
+    [pageView, chooseShownView],
+  )
   const sidebar = (
     <Sidebar
       vault={vault}
@@ -1405,7 +1443,7 @@ export function App({ vault, initial, onSwitched }) {
       issuesOpen={issuesOpen}
       onIssues={showIssues}
       vaultOpen={Boolean(vaultView)}
-      onVault={(opener) => showVaultPanel(opener)}
+      onVault={showVaultPanel}
       pinned={pinnedItems}
       settingsOpen={settingsOpen}
       onSettings={showSettings}
@@ -1420,12 +1458,7 @@ export function App({ vault, initial, onSwitched }) {
       // Only the row whose ⋯ opened the menu shows it open.
       menuPath={menuFrom === 'tree' ? pageMenu.path : null}
       pinnedMenuPath={menuFrom === 'pinned' ? pageMenu.path : null}
-      onBin={(opener, side) => {
-        const { left, top, bottom } = opener.getBoundingClientRect()
-        setBinView((current) =>
-          current?.opener === opener ? null : { opener, side, anchor: { left, top, bottom } },
-        )
-      }}
+      onBin={toggleBin}
       serverActive={serverActive}
       syncStatus={syncStatus}
       spaces={spaces}
@@ -1433,7 +1466,7 @@ export function App({ vault, initial, onSwitched }) {
       onSpaceMenu={openSpaceMenu}
       spaceMenuSlug={spaceMenu?.slug ?? null}
       // Guests can't make spaces (docs/06 §3); nor can anyone before the account is known.
-      onNewSpace={account && !account.guest ? () => setSpaceDialog({ kind: 'new' }) : undefined}
+      onNewSpace={account && !account.guest ? newSpace : undefined}
     />
   )
 
@@ -1699,7 +1732,7 @@ export function App({ vault, initial, onSwitched }) {
                     onCreate={createAndOpen}
                     onChanged={loadNotes}
                     onNews={setNews}
-                    onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                    onPageMenu={showShownPageMenu}
                     pageMenuOpen={Boolean(
                       pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
                     )}
@@ -1720,7 +1753,7 @@ export function App({ vault, initial, onSwitched }) {
                   }
                 >
                   <NoteEditor
-                    viewSwitch={pageView && <ViewSwitch view={pageView} onChange={chooseView} />}
+                    viewSwitch={viewSwitch}
                     path={open.path}
                     title={open.title}
                     initialNote={open.note}
@@ -1732,10 +1765,7 @@ export function App({ vault, initial, onSwitched }) {
                     issueRepos={openReadOnly ? undefined : issueRepos}
                     onTitleSaved={loadNotes}
                     onNoteCreated={loadNotes}
-                    onCopyBinned={(copy) => {
-                      forget(copy)
-                      loadNotes()
-                    }}
+                    onCopyBinned={copyBinned}
                     titles={titles}
                     icons={icons}
                     saverRef={saverRef}
@@ -1750,12 +1780,8 @@ export function App({ vault, initial, onSwitched }) {
                     editors={presence.get(open.path)}
                     compareRequest={open.compare}
                     copyOf={conflicts.get(open.path)}
-                    onCompareCopy={() =>
-                      compareCopy(open.path).catch((error) =>
-                        setOpenError({ entry: null, message: errorMessage(error) }),
-                      )
-                    }
-                    onPageMenu={(opener) => openPageMenu(open.path, opener)}
+                    onCompareCopy={compareShownCopy}
+                    onPageMenu={showShownPageMenu}
                     pageMenuOpen={Boolean(
                       pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
                     )}

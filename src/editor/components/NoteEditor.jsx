@@ -1,5 +1,5 @@
 import { EditorContent, useEditor } from '@tiptap/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createGitHubIssue } from '../../github/github.js'
 import { transferBlocks } from '../blockTransfer.js'
 import { clickBelow } from '../clickBelow.js'
@@ -135,7 +135,8 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `issueRepos`: the mirrored GitHub repositories a to-do may become an issue in.
 // - `editors` (optional): the other members of the page's space editing it now
 //   (`[{ user, name }]`), named in the page bar (docs/06 §8).
-export function NoteEditor({
+// Memoized: it renders again only when a prop changes, not with every window update.
+export const NoteEditor = memo(function NoteEditor({
   path,
   title,
   initialNote,
@@ -757,7 +758,7 @@ export function NoteEditor({
       </div>
     </>
   )
-}
+})
 
 function SaveStatus({ status, onRetry }) {
   if (status.kind === 'propertyRefused' || status.kind === 'actionFailed') {

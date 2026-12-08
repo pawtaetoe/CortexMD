@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { IS_APPLE } from '../panels/palette.js'
 import {
   AdminIcon,
@@ -39,7 +39,8 @@ export function tabTitle(tab, titles) {
 // - `labelSides`: tooltips and screen readers name the side of each page.
 // - `onSelect(id)`, `onClose(id)`, `onNew()`, `onMove(id, index)`: show, close, open a New
 //   tab, or move tab `id` to `index`.
-export function TabStrip({
+// Memoized: it renders again only when a prop changes, not with every window update.
+export const TabStrip = memo(function TabStrip({
   state,
   ready,
   titles,
@@ -172,7 +173,7 @@ export function TabStrip({
       </button>
     </div>
   )
-}
+})
 
 // One tab: its icon and title, which show it, and a close button shown on hover and on the
 // active tab. The active tab joins the page below it, raised, in bold, with an accent bar

@@ -325,6 +325,11 @@ impl VaultWriter {
         self.store.state.history(path)
     }
 
+    // A note version from the sync blob store, if kept.
+    pub fn sync_blob(&self, hash: &RevHash) -> Result<Option<Vec<u8>>> {
+        read_existing(&self.store.blobs_dir.join(hash.as_str()))
+    }
+
     pub fn history_version(&self, hash: &RevHash) -> Result<Vec<u8>> {
         let blob = self.store.history_dir.join(hash.as_str());
         read_existing(&blob)?.ok_or_else(|| VaultError::NotFound(format!("history version {hash}")))

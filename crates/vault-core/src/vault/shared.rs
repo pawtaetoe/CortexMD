@@ -109,7 +109,9 @@ impl Vault {
             Some(view) => view.project(&text),
             None => text.clone(),
         };
-        let at = path.as_str();
+        // Errors name the page as whoever asked sees it.
+        let shown = view.and_then(|view| view.scope.to_guest(path.as_str()));
+        let at = shown.as_deref().unwrap_or(path.as_str());
         let (changed, id) = match op {
             CommentOp::Start { quote, text } => {
                 review::start_thread(at, &seen, quote, writer, text)?

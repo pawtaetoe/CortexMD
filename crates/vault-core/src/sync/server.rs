@@ -216,6 +216,11 @@ impl Vault {
         })
     }
 
+    // A note version a client may have pushed on, while the blob store keeps it.
+    pub fn sync_base(&self, hash: &RevHash) -> Result<Option<Vec<u8>>> {
+        self.serving()?.sync_blob(hash)
+    }
+
     // Whether this vault serves sync; NOT_FOUND to a client otherwise.
     fn serving(&self) -> Result<&VaultWriter> {
         let writer = self.writer()?;

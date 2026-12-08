@@ -2,24 +2,27 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
-use axum::http::{Request, Response, StatusCode, header};
+use axum::http::{Method, Request, Response, StatusCode, header};
 use cortex_server::config::DataDir;
 use cortex_server::db::ServerDb;
-use cortex_server::db::users::{self, UserRow};
+use cortex_server::db::users::{self, NewUser, UserRow};
 use cortex_server::domain::client_ip::TrustedProxy;
 use cortex_server::domain::directory::Directory;
 use cortex_server::domain::events::EventBus;
 use cortex_server::domain::git::Git;
 use cortex_server::domain::git_worker::WorkerSettings;
 use cortex_server::domain::github::ServerGitHub;
+use cortex_server::domain::mail::{Email, Mail, MailError, Mailer};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, router};
+use futures_util::future::BoxFuture;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -27,6 +30,8 @@ use tower::ServiceExt;
 use vault_core::{Actor, ActorKind, NoteDraft, RevHash, VaultPath, YamlMapping};
 
 pub const ADMIN: &str = "alice";
+// Where emailed links point in tests.
+pub const SERVER_URL: &str = "https://notes.example.com";
 
 pub struct TestServer {
     pub data: DataDir,
@@ -37,6 +42,47 @@ pub struct TestServer {
     pub admin: UserRow,
     pub app: Router,
     _dir: tempfile::TempDir,
+}
+
+// A mailer that keeps what it is given, or refuses it while `failing`.
+#[derive(Default)]
+pub struct RecordingMailer {
+    sent: Mutex<Vec<Email>>,
+    failing: AtomicBool,
+}
+
+impl RecordingMailer {
+    pub fn set_failing(&self, failing: bool) {
+        self.failing.store(failing, Ordering::SeqCst);
+    }
+
+    pub fn sent(&self) -> Vec<Email> {
+        self.sent.lock().unwrap().clone()
+    }
+
+    // The mail sent once there are `count`, waiting a few seconds at most.
+    pub async fn wait_for(&self, count: usize) -> Vec<Email> {
+        for _ in 0..500 {
+            let sent = self.sent();
+            if sent.len() >= count {
+                return sent;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{count} emails never went out: {:?}", self.sent());
+    }
+}
+
+impl Mailer for RecordingMailer {
+    fn send(&self, email: Email) -> BoxFuture<'_, Result<(), MailError>> {
+        Box::pin(async move {
+            if self.failing.load(Ordering::SeqCst) {
+                return Err(MailError::Send("refused in a test".to_owned()));
+            }
+            self.sent.lock().unwrap().push(email);
+            Ok(())
+        })
+    }
 }
 
 // Settings that never commit on their own during a test.
@@ -59,6 +105,20 @@ impl TestServer {
         settings: WorkerSettings,
         github: Option<Arc<ServerGitHub>>,
     ) -> Self {
+        Self::build(extra, settings, github, None).await
+    }
+
+    // `start`, with email going to `mailer` and links pointing at `SERVER_URL`.
+    pub async fn with_mail(extra: &[&str], mailer: Arc<RecordingMailer>) -> Self {
+        Self::build(extra, idle_worker(), None, Some(mailer)).await
+    }
+
+    async fn build(
+        extra: &[&str],
+        settings: WorkerSettings,
+        github: Option<Arc<ServerGitHub>>,
+        mailer: Option<Arc<RecordingMailer>>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
@@ -72,10 +132,13 @@ impl TestServer {
             let vault_id = format!("{n:016x}");
             users::insert(
                 db.conn(),
-                name,
-                &format!("{name}@example.com"),
-                &vault_id,
-                false,
+                &NewUser {
+                    name,
+                    display_name: name,
+                    email: &format!("{name}@example.com"),
+                    vault_id: Some(&vault_id),
+                    admin: false,
+                },
             )
             .unwrap();
             create_vault(&data, &vault_id).unwrap();
@@ -104,6 +167,10 @@ impl TestServer {
         // Revoked devices' event streams end within a test's patience.
         state.device_recheck = Duration::from_millis(100);
         state.github = github;
+        if let Some(mailer) = mailer {
+            // The sign-in task ends with the test's runtime.
+            drop(state.with_mail(Arc::new(Mail::new(mailer, SERVER_URL.to_owned()))));
+        }
         let socket: SocketAddr = "198.51.100.7:40000".parse().unwrap();
         let app = router(state).layer(MockConnectInfo(socket));
         Self {
@@ -123,11 +190,29 @@ impl TestServer {
     }
 
     pub async fn get(&self, uri: &str, token: Option<&str>) -> Response<Body> {
-        let mut request = Request::get(uri);
+        self.call(Method::GET, uri, token, None).await
+    }
+
+    // `method` on `uri` with an optional bearer token and JSON body.
+    pub async fn call(
+        &self,
+        method: Method,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Response<Body> {
+        let mut request = Request::builder().method(method).uri(uri);
         if let Some(token) = token {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
-        self.send(request.body(Body::empty()).unwrap()).await
+        let body = match body {
+            Some(json) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(json.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.send(request.body(body).unwrap()).await
     }
 
     pub async fn pair(&self, code: &str, device_name: &str) -> Response<Body> {

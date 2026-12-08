@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fs;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use github_sync::{ApiError, HttpApi, Mirror};
 use tokio::net::TcpListener;
@@ -17,9 +18,13 @@ use crate::domain::git::Git;
 use crate::domain::git_worker::WorkerSettings;
 use crate::domain::github::ServerGitHub;
 use crate::domain::github_worker::{GitHubWorker, GitHubWorkerContext, REFRESH_EVERY};
+use crate::domain::mail::{Mail, SmtpMailer};
 use crate::domain::mirror_thread::MirrorThread;
 use crate::domain::vault_host::VaultHost;
 use crate::http::{AppState, router};
+
+// How long the stop waits for queued sign-in email.
+const MAIL_DRAIN: Duration = Duration::from_secs(20);
 
 pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     let data = &config.data;
@@ -58,6 +63,14 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         stop.clone(),
     );
     state.github = github;
+    let sign_in_task = match (&config.smtp, &config.server_url) {
+        (Some(smtp), Some(server_url)) => {
+            let mailer = SmtpMailer::new(smtp)?;
+            tracing::info!(host = %smtp.host, port = smtp.port, "Email on");
+            Some(state.with_mail(Arc::new(Mail::new(Arc::new(mailer), server_url.clone()))))
+        }
+        _ => None,
+    };
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %config.listen, "Serving");
     axum::serve(
@@ -72,6 +85,12 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     })
     .await?;
     tracing::info!("Stopping");
+    // The router is gone, so the queue drains: sign-ins already asked for still go out.
+    if let Some(task) = sign_in_task
+        && tokio::time::timeout(MAIL_DRAIN, task).await.is_err()
+    {
+        tracing::warn!("Stopped before every queued sign-in email went out");
+    }
     if let Some(worker) = github_worker {
         worker.stop().await;
     }

@@ -45,13 +45,13 @@ struct Entry {
 }
 
 // What both routes check first: access to the vault, and a valid note path.
-fn target(
+async fn target(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
     path: &str,
 ) -> Result<(Arc<Git>, PathBuf, VaultPath), ApiError> {
-    let vault = accessible(state, session, vault_id)?;
+    let vault = accessible(state, session, vault_id).await?;
     let path = VaultPath::parse(path)?;
     Ok((Arc::clone(&state.git), vault.root.clone(), path))
 }
@@ -62,7 +62,7 @@ pub async fn page(
     Path(vault_id): Path<String>,
     Query(query): Query<PageQuery>,
 ) -> Result<Json<PageResponse>, ApiError> {
-    let (git, root, path) = target(&state, &session, &vault_id, &query.path)?;
+    let (git, root, path) = target(&state, &session, &vault_id, &query.path).await?;
     if let Some(before) = &query.before
         && !is_commit_id(before)
     {
@@ -91,7 +91,7 @@ pub async fn blob(
     Path(vault_id): Path<String>,
     Query(query): Query<BlobQuery>,
 ) -> Result<Response, ApiError> {
-    let (git, root, path) = target(&state, &session, &vault_id, &query.path)?;
+    let (git, root, path) = target(&state, &session, &vault_id, &query.path).await?;
     if !is_commit_id(&query.commit) {
         return Err(ApiError::not_found("commit"));
     }

@@ -5,6 +5,8 @@ const MAX_USER_CHARS: usize = 32;
 const MAX_DEVICE_SLUG_CHARS: usize = 32;
 // The slug of a device name with no letters or digits.
 const FALLBACK_DEVICE_SLUG: &str = "device";
+// The user name of a person whose name and address have no letters or digits.
+const FALLBACK_USER_NAME: &str = "user";
 
 // Whether `name` can be a user name: 1–32 of `a-z`, `0-9` and inner single `-`.
 pub fn is_valid_user_name(name: &str) -> bool {
@@ -18,9 +20,9 @@ pub fn is_valid_user_name(name: &str) -> bool {
         && !name.contains("--")
 }
 
-// A device name as a slug: ASCII letters and digits lowercased, every other run a single
-// `-`, trimmed and capped (`"Alice's Laptop"` → `alice-s-laptop`).
-pub fn device_slug(name: &str) -> String {
+// ASCII letters and digits lowercased, every other run a single `-`, trimmed and capped
+// at `max` characters; empty if `name` has no letters or digits.
+fn slugify(name: &str, max: usize) -> String {
     let mut slug = String::new();
     for char in name.chars() {
         if char.is_ascii_alphanumeric() {
@@ -28,16 +30,40 @@ pub fn device_slug(name: &str) -> String {
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
         }
-        if slug.len() >= MAX_DEVICE_SLUG_CHARS {
+        if slug.len() >= max {
             break;
         }
     }
-    let slug = slug.trim_end_matches('-');
+    slug.trim_end_matches('-').to_owned()
+}
+
+// A device name as a slug (`"Alice's Laptop"` → `alice-s-laptop`).
+pub fn device_slug(name: &str) -> String {
+    let slug = slugify(name, MAX_DEVICE_SLUG_CHARS);
     if slug.is_empty() {
         FALLBACK_DEVICE_SLUG.to_owned()
     } else {
-        slug.to_owned()
+        slug
     }
+}
+
+// The `n`th candidate user name for a person called `name` with `email`: their name as a
+// slug, else their address's local part, else `user`; then `-2`, `-3`, … within 32 chars.
+pub fn user_name_candidate(name: &str, email: &str, n: u32) -> String {
+    let local = email.split('@').next().unwrap_or_default();
+    let base = [
+        slugify(name, MAX_USER_CHARS),
+        slugify(local, MAX_USER_CHARS),
+    ]
+    .into_iter()
+    .find(|slug| !slug.is_empty())
+    .unwrap_or_else(|| FALLBACK_USER_NAME.to_owned());
+    if n <= 1 {
+        return base;
+    }
+    let suffix = format!("-{n}");
+    let kept = base[..base.len().min(MAX_USER_CHARS - suffix.len())].trim_end_matches('-');
+    format!("{kept}{suffix}")
 }
 
 // The `n`th candidate device id for `user` and `slug`: `alice-laptop`, `alice-laptop-2`, …
@@ -85,6 +111,31 @@ mod tests {
             device_slug(&format!("{} y", "x".repeat(31))),
             "x".repeat(31)
         );
+    }
+
+    #[test]
+    fn user_names_come_from_the_name_then_the_address() {
+        assert_eq!(user_name_candidate("Bob Smith", "b@x.io", 1), "bob-smith");
+        assert_eq!(user_name_candidate("Zoë", "zoe@x.io", 1), "zo");
+        assert_eq!(user_name_candidate("李", "li.wei@x.io", 1), "li-wei");
+        assert_eq!(user_name_candidate("李", "王@x.io", 1), "user");
+        assert_eq!(user_name_candidate("Bob", "b@x.io", 2), "bob-2");
+        assert_eq!(user_name_candidate("Bob", "b@x.io", 10), "bob-10");
+    }
+
+    #[test]
+    fn numbered_user_names_stay_valid_at_the_length_cap() {
+        let long = "a".repeat(40);
+        assert_eq!(user_name_candidate(&long, "x@y.z", 1), "a".repeat(32));
+        let second = user_name_candidate(&long, "x@y.z", 2);
+        assert_eq!(second, format!("{}-2", "a".repeat(30)));
+        // A cut that would end in a dash drops it.
+        let dashed = format!("{}-b{}", "a".repeat(28), "c".repeat(5));
+        let numbered = user_name_candidate(&dashed, "x@y.z", 10);
+        assert_eq!(numbered, format!("{}-10", "a".repeat(28)));
+        for candidate in [second, numbered] {
+            assert!(is_valid_user_name(&candidate), "{candidate}");
+        }
     }
 
     #[test]

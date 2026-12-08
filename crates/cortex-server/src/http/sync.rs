@@ -37,12 +37,12 @@ pub struct FileQuery {
 }
 
 // What every route checks first: the vault's service, and who syncs as which actor.
-fn target(
+async fn target(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
 ) -> Result<(Arc<VaultService>, PathBuf, Actor), ApiError> {
-    let vault = accessible(state, session, vault_id)?;
+    let vault = accessible(state, session, vault_id).await?;
     let actor = Actor::new(&session.user.name, ActorKind::Sync);
     Ok((Arc::clone(&vault.service), vault.root.clone(), actor))
 }
@@ -65,7 +65,7 @@ pub async fn manifest(
     Path(vault_id): Path<String>,
     Query(query): Query<ManifestQuery>,
 ) -> Result<Json<Manifest>, ApiError> {
-    let (service, _, _) = target(&state, &session, &vault_id)?;
+    let (service, _, _) = target(&state, &session, &vault_id).await?;
     let manifest = on_vault(&service, move |vault| {
         vault.sync_manifest(query.since, query.epoch.as_deref())
     })
@@ -79,7 +79,7 @@ pub async fn get_file(
     Path(vault_id): Path<String>,
     Query(query): Query<FileQuery>,
 ) -> Result<Response, ApiError> {
-    let (service, _, _) = target(&state, &session, &vault_id)?;
+    let (service, _, _) = target(&state, &session, &vault_id).await?;
     let path = VaultPath::parse(&query.path)?;
     let file = on_vault(&service, move |vault| vault.sync_file(&path)).await?;
     let headers = [
@@ -113,7 +113,7 @@ pub async fn put_file(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<PushReply>, ApiError> {
-    let (service, root, actor) = target(&state, &session, &vault_id)?;
+    let (service, root, actor) = target(&state, &session, &vault_id).await?;
     let path = VaultPath::parse(&query.path)?;
     let expected = hash_header(&headers, CONTENT_SHA256_HEADER)?
         .ok_or_else(|| bad_request("X-Content-Sha256 is missing"))?;
@@ -134,7 +134,7 @@ pub async fn delete_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Result<Json<PushReply>, ApiError> {
-    let (service, _, actor) = target(&state, &session, &vault_id)?;
+    let (service, _, actor) = target(&state, &session, &vault_id).await?;
     let path = VaultPath::parse(&query.path)?;
     let base = hash_header(&headers, BASE_HASH_HEADER)?
         .ok_or_else(|| bad_request("X-Base-Hash is missing"))?;
@@ -151,7 +151,7 @@ pub async fn move_file(
     Path(vault_id): Path<String>,
     Json(request): Json<MoveRequest>,
 ) -> Result<Json<PushReply>, ApiError> {
-    let (service, _, actor) = target(&state, &session, &vault_id)?;
+    let (service, _, actor) = target(&state, &session, &vault_id).await?;
     let from = VaultPath::parse(&request.from)?;
     let to = VaultPath::parse(&request.to)?;
     let pushed = on_vault(&service, move |vault| vault.sync_move(&from, &to, &actor)).await?;

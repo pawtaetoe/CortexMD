@@ -29,6 +29,11 @@ impl ApiError {
     pub fn not_found(what: &str) -> Self {
         Self::Code(ErrorCode::NotFound, Some(format!("{what} does not exist")))
     }
+
+    // `POLICY_DENIED` with words for people.
+    pub fn denied(message: &str) -> Self {
+        Self::Code(ErrorCode::PolicyDenied, Some(message.to_owned()))
+    }
 }
 
 // The HTTP status for each code. Desktop-only and MCP-only codes never reach the server's
@@ -134,13 +139,31 @@ impl From<GitError> for ApiError {
     }
 }
 
+// Directory errors a person can act on get their own words; the rest are server faults.
 impl From<DirectoryError> for ApiError {
     fn from(error: DirectoryError) -> Self {
+        let exists = |message: &str| Self::Code(ErrorCode::AlreadyExists, Some(message.into()));
         match error {
             DirectoryError::InvalidCode => Self::Unauthorized,
-            DirectoryError::DeviceNameTaken => {
-                Self::Code(ErrorCode::AlreadyExists, Some(error.to_string()))
+            DirectoryError::DeviceNameTaken => exists(&error.to_string()),
+            DirectoryError::EmailTaken => {
+                exists("Someone on this server already has that email address.")
             }
+            DirectoryError::UserNameTaken => exists("Too many people are named like this one."),
+            DirectoryError::PeerEmailTaken => exists("A peer already has that email address."),
+            DirectoryError::InvalidEmail => Self::denied("That email address doesn't look right."),
+            DirectoryError::EmptyName => Self::denied("Enter a name."),
+            DirectoryError::InvalidGitHubLogin => Self::denied(
+                "A GitHub username is up to 39 letters, digits and dashes, not starting or ending with a dash.",
+            ),
+            DirectoryError::TooManyPeers(max) => {
+                Self::denied(&format!("At most {max} peers can be uploaded at once."))
+            }
+            DirectoryError::RemovingAdmin => Self::denied("The admin can't be removed."),
+            DirectoryError::UnknownUser(_) => Self::not_found("person"),
+            DirectoryError::UnknownDevice(_) => Self::not_found("device"),
+            DirectoryError::UnknownToken(_) => Self::not_found("agent token"),
+            DirectoryError::UnknownPeer(_) => Self::not_found("peer"),
             DirectoryError::Vault(error) => Self::Vault(error),
             other => Self::Internal(other.to_string()),
         }

@@ -1,5 +1,7 @@
 // `GET /api/v1/vaults`, and the access check every vault-scoped route makes.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
@@ -39,14 +41,17 @@ pub async fn list(
 
 // The hosted vault `vault_id` if the session's user may open it. Any other vault answers
 // `NOT_FOUND`, the same as one that doesn't exist.
-pub fn accessible<'a>(
-    state: &'a AppState,
+pub async fn accessible(
+    state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
-) -> Result<&'a HostedVault, ApiError> {
+) -> Result<Arc<HostedVault>, ApiError> {
+    if state.directory.access(&session.user, vault_id).is_none() {
+        return Err(ApiError::not_found("vault"));
+    }
     state
-        .directory
-        .access(&session.user, vault_id)
-        .and_then(|_| state.vaults.get(vault_id))
+        .vaults
+        .get_or_open(vault_id)
+        .await
         .ok_or_else(|| ApiError::not_found("vault"))
 }

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -12,7 +12,7 @@ use vault_core::{Actor, ActorKind, Committed, Vault, VaultError, VaultService};
 
 use crate::config::DataDir;
 use crate::db::users::UserRow;
-use crate::domain::directory::{Directory, DirectoryResult};
+use crate::domain::directory::{Directory, DirectoryError, DirectoryResult};
 use crate::domain::events::{EventBus, ServerEvent};
 use crate::domain::git::Git;
 use crate::domain::git_worker::{GitWorker, NOTICE_QUEUE, WorkerContext, WorkerSettings};
@@ -78,7 +78,13 @@ struct Running {
 }
 
 pub struct VaultHost {
-    vaults: HashMap<String, HostedVault>,
+    shared: Shared,
+    // Opened at the start; fixed after it, so `get` can lend them.
+    started: HashMap<String, Arc<HostedVault>>,
+    // Opened since, for users added while serving.
+    added: RwLock<HashMap<String, Arc<HostedVault>>>,
+    // Held while a vault opens after the start, so two requests never open it twice.
+    opening: tokio::sync::Mutex<()>,
     running: Mutex<Running>,
 }
 
@@ -99,28 +105,45 @@ impl VaultHost {
                 .map_err(std::io::Error::other)??
         };
         let mut host = Self {
-            vaults: HashMap::new(),
+            shared: Shared {
+                data: data.clone(),
+                directory,
+                events,
+                git,
+                settings,
+            },
+            started: HashMap::new(),
+            added: RwLock::new(HashMap::new()),
+            opening: tokio::sync::Mutex::new(()),
             running: Mutex::new(Running::default()),
         };
+        let mut started = HashMap::new();
         for owner in users {
-            let vault_id = owner.vault_id.clone();
-            let shared = Shared {
-                data,
-                directory: &directory,
-                events: &events,
-                git: &git,
-                settings,
-            };
-            match host.open(shared, owner).await {
-                Ok(()) => tracing::info!(%vault_id, "Vault open"),
-                Err(error) => tracing::error!(%vault_id, %error, "Vault didn't open"),
+            if let Some(vault_id) = owner.vault().map(str::to_owned)
+                && let Some(vault) = host.open_logged(owner, vault_id.clone()).await
+            {
+                started.insert(vault_id, vault);
             }
         }
+        host.started = started;
         Ok(host)
     }
 
-    async fn open(&mut self, shared: Shared<'_>, owner: UserRow) -> Result<(), VaultError> {
-        let vault_id = owner.vault_id.clone();
+    async fn open_logged(&self, owner: UserRow, vault_id: String) -> Option<Arc<HostedVault>> {
+        match self.open(owner, vault_id.clone()).await {
+            Ok(vault) => {
+                tracing::info!(%vault_id, "Vault open");
+                Some(vault)
+            }
+            Err(error) => {
+                tracing::error!(%vault_id, %error, "Vault didn't open");
+                None
+            }
+        }
+    }
+
+    async fn open(&self, owner: UserRow, vault_id: String) -> Result<Arc<HostedVault>, VaultError> {
+        let shared = &self.shared;
         let root = shared.data.vault_root(&vault_id);
         let index_cache = shared.data.index_cache(&vault_id);
         let (notices, queue) = mpsc::channel(NOTICE_QUEUE);
@@ -167,8 +190,8 @@ impl VaultHost {
                 root: root.clone(),
                 owner: owner.clone(),
                 service: Arc::clone(&service),
-                git: Arc::clone(shared.git),
-                directory: Arc::clone(shared.directory),
+                git: Arc::clone(&shared.git),
+                directory: Arc::clone(&shared.directory),
                 events: shared.events.clone(),
                 settings: shared.settings,
             },
@@ -178,20 +201,62 @@ impl VaultHost {
         running.watchers.extend(watcher);
         running.workers.push(worker);
         drop(running);
-        self.vaults.insert(
-            vault_id.clone(),
-            HostedVault {
-                vault_id,
-                root,
-                owner,
-                service,
-            },
-        );
-        Ok(())
+        Ok(Arc::new(HostedVault {
+            vault_id,
+            root,
+            owner,
+            service,
+        }))
     }
 
+    // Makes a new user's vault folder; it opens on first use. Blocking.
+    pub fn create_vault(&self, vault_id: &str) -> Result<(), VaultError> {
+        create_vault(&self.shared.data, vault_id)
+    }
+
+    // A vault opened at the start; routes use `get_or_open`, which also finds later ones.
     pub fn get(&self, vault_id: &str) -> Option<&HostedVault> {
-        self.vaults.get(vault_id)
+        self.started.get(vault_id).map(Arc::as_ref)
+    }
+
+    fn opened(&self, vault_id: &str) -> Option<Arc<HostedVault>> {
+        if let Some(vault) = self.started.get(vault_id) {
+            return Some(Arc::clone(vault));
+        }
+        let added = self.added.read().unwrap_or_else(PoisonError::into_inner);
+        added.get(vault_id).cloned()
+    }
+
+    // `vault_id`, opened now if its owner was added since the start (by the admin's People
+    // routes or the CLI). `None` for a vault no user owns or one that won't open.
+    pub async fn get_or_open(&self, vault_id: &str) -> Option<Arc<HostedVault>> {
+        if let Some(vault) = self.opened(vault_id) {
+            return Some(vault);
+        }
+        let _opening = self.opening.lock().await;
+        if let Some(vault) = self.opened(vault_id) {
+            return Some(vault);
+        }
+        let directory = Arc::clone(&self.shared.directory);
+        let id = vault_id.to_owned();
+        let owner = match tokio::task::spawn_blocking(move || directory.vault_owner(&id)).await {
+            Ok(Ok(owner)) => owner,
+            Ok(Err(DirectoryError::UnknownVault(_))) => return None,
+            Ok(Err(error)) => {
+                tracing::error!(%vault_id, %error, "Couldn't find a vault's owner");
+                return None;
+            }
+            Err(error) => {
+                tracing::error!(%vault_id, %error, "Vault owner lookup stopped");
+                return None;
+            }
+        };
+        let vault = self.open_logged(owner, vault_id.to_owned()).await?;
+        self.added
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(vault_id.to_owned(), Arc::clone(&vault));
+        Some(vault)
     }
 
     // Stops watching, then lets each Git worker commit what is pending.
@@ -205,13 +270,12 @@ impl VaultHost {
     }
 }
 
-// What every vault opened at startup shares.
-#[derive(Clone, Copy)]
-struct Shared<'a> {
-    data: &'a DataDir,
-    directory: &'a Arc<Directory>,
-    events: &'a EventBus,
-    git: &'a Arc<Git>,
+// What every hosted vault shares.
+struct Shared {
+    data: DataDir,
+    directory: Arc<Directory>,
+    events: EventBus,
+    git: Arc<Git>,
     settings: WorkerSettings,
 }
 

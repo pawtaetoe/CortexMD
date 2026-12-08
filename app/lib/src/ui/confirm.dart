@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 
 import 'buttons.dart';
-import 'motion.dart';
+import 'popup.dart';
 import 'tokens.dart';
 
 Future<bool> confirm(
@@ -13,27 +13,9 @@ Future<bool> confirm(
   required String body,
   required String action,
 }) async {
-  final reduced = Motion.reduced(context);
-  final palette = Palette.of(context);
-  final sure = await showGeneralDialog<bool>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Cancel',
-    barrierColor: palette.backdrop,
-    transitionDuration: Motion.overlay,
-    transitionBuilder: (context, animation, _, child) {
-      final eased = CurvedAnimation(parent: animation, curve: Motion.curve);
-      return FadeTransition(
-        opacity: eased,
-        child: reduced
-            ? child
-            : ScaleTransition(
-                scale: Tween(begin: Motion.menuScale, end: 1.0).animate(eased),
-                child: child,
-              ),
-      );
-    },
-    pageBuilder: (context, _, _) => _ConfirmPanel(title: title, body: body, action: action),
+  final sure = await showPanel<bool>(
+    context,
+    (context) => _ConfirmPanel(title: title, body: body, action: action),
   );
   return sure ?? false;
 }
@@ -48,64 +30,47 @@ class _ConfirmPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Center(
-      child: Semantics(
-        scopesRoute: true,
-        namesRoute: true,
-        explicitChildNodes: true,
-        label: title,
-        child: Container(
-          width: 420,
-          padding: const EdgeInsets.all(Space.xl),
-          decoration: BoxDecoration(
-            color: palette.raised,
-            borderRadius: BorderRadius.circular(Space.radius + 4),
-            border: Border.all(color: palette.border),
-            boxShadow: const [
-              BoxShadow(color: Color(0x331C1917), blurRadius: 32, offset: Offset(0, 12)),
-            ],
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return PanelCard(
+      label: title,
+      child: Padding(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: Font.body + 2,
+                fontWeight: FontWeight.w600,
+                color: palette.text,
+              ),
+            ),
+            const SizedBox(height: Space.sm),
+            Text(
+              body,
+              style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+            ),
+            const SizedBox(height: Space.xl),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: Font.body + 2,
-                    fontWeight: FontWeight.w600,
-                    color: palette.text,
+                _Autofocused(
+                  builder: (node) => LabelButton(
+                    'Cancel',
+                    focusNode: node,
+                    onPressed: () => Navigator.of(context).pop(false),
                   ),
                 ),
-                const SizedBox(height: Space.sm),
-                Text(
-                  body,
-                  style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
-                ),
-                const SizedBox(height: Space.xl),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _Autofocused(
-                      builder: (node) => LabelButton(
-                        'Cancel',
-                        focusNode: node,
-                        onPressed: () => Navigator.of(context).pop(false),
-                      ),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    LabelButton(
-                      action,
-                      tone: ButtonTone.destructive,
-                      onPressed: () => Navigator.of(context).pop(true),
-                    ),
-                  ],
+                const SizedBox(width: Space.sm),
+                LabelButton(
+                  action,
+                  tone: ButtonTone.destructive,
+                  onPressed: () => Navigator.of(context).pop(true),
                 ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );

@@ -99,9 +99,14 @@ class SettingsField extends StatelessWidget {
     this.hint,
     this.onSubmitted,
     this.monospace = false,
+    this.autofocus = false,
+    this.obscure = false,
   });
 
   final TextEditingController controller;
+  final bool autofocus;
+  // Hides what's typed, for passwords.
+  final bool obscure;
   // Named above the field and to screen readers.
   final String label;
   final String? hint;
@@ -126,6 +131,8 @@ class SettingsField extends StatelessWidget {
         TextField(
           controller: controller,
           onSubmitted: onSubmitted,
+          autofocus: autofocus,
+          obscureText: obscure,
           autocorrect: false,
           enableSuggestions: false,
           style: TextStyle(

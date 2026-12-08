@@ -14,16 +14,19 @@ class Account {
   final String email;
   final bool admin;
   final bool guest;
+  final bool canEmail;
 
   const Account({
     required this.name,
     required this.email,
     required this.admin,
     required this.guest,
+    required this.canEmail,
   });
 
   @override
-  int get hashCode => name.hashCode ^ email.hashCode ^ admin.hashCode ^ guest.hashCode;
+  int get hashCode =>
+      name.hashCode ^ email.hashCode ^ admin.hashCode ^ guest.hashCode ^ canEmail.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -33,7 +36,8 @@ class Account {
           name == other.name &&
           email == other.email &&
           admin == other.admin &&
-          guest == other.guest;
+          guest == other.guest &&
+          canEmail == other.canEmail;
 }
 
 class AgentTokenEntry {

@@ -1,0 +1,516 @@
+// The GitHub Work tier (docs/04 §2–§4) over app-core's mirror commands: Settings → GitHub,
+// the Issues view's List and Board, the issue detail with its queued edits, and Task to Issue
+// and Issue to Note. Issues are named `owner/repo#12`, or `owner/repo#local-<uuid>` until
+// GitHub numbers one made offline. The token goes in and is never read back or logged.
+
+use std::sync::Arc;
+
+use app_core::github_sync::Keep;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::api::app::{BridgeError, CortexApp};
+use crate::core_calls::{invalid, on_runtime, typed};
+
+// Why the last refresh didn't bring everything in: `kind` is noToken, badToken, missingScope
+// (with `repo`), offline, rateLimited or failed (with `message`).
+#[derive(Deserialize)]
+pub struct GitHubProblem {
+    pub kind: String,
+    pub repo: Option<String>,
+    pub message: Option<String>,
+}
+
+// Settings → GitHub: `token` none, saved or session (no credential store, so it lasts until
+// CortexMD quits). Never the token itself.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubSettings {
+    pub token: String,
+    pub repos: Vec<String>,
+    pub agent_repos: Vec<String>,
+}
+
+// - `last_refreshed`: unix seconds, None until a refresh finished this session.
+// - `status_moves`: the token may move project items between Status columns.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubStatus {
+    pub refreshing: bool,
+    pub last_refreshed: Option<i64>,
+    pub problem: Option<GitHubProblem>,
+    pub status_moves: bool,
+}
+
+#[derive(Deserialize)]
+pub struct RepoChoice {
+    pub name: String,
+    pub private: bool,
+    pub description: Option<String>,
+}
+
+// The repositories the token reaches, newest pushed first; `more` when it reaches more than
+// were read; `problem` when none could be listed.
+#[derive(Deserialize)]
+pub struct RepoChoices {
+    pub repos: Vec<RepoChoice>,
+    pub more: bool,
+    pub problem: Option<GitHubProblem>,
+}
+
+// A project linked to a mirrored repository; `status_options` its board's columns in order.
+#[derive(Deserialize)]
+pub struct IssueProject {
+    pub id: String,
+    pub title: String,
+    pub can_update: bool,
+    pub status_options: Vec<String>,
+}
+
+// An issue as lists show it; `state` open or closed, `pending` while edits wait to send.
+#[derive(Clone, Deserialize)]
+pub struct IssueSummary {
+    pub issue: String,
+    pub title: String,
+    pub state: String,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    pub updated_at: String,
+    pub pending: bool,
+}
+
+// `name` None gathers items with no Status, or issues with no label.
+#[derive(Deserialize)]
+pub struct IssueColumn {
+    pub name: Option<String>,
+    pub issues: Vec<IssueSummary>,
+}
+
+#[derive(Deserialize)]
+pub struct IssueBoard {
+    pub columns: Vec<IssueColumn>,
+}
+
+#[derive(Deserialize)]
+pub struct IssueStatusIn {
+    pub project_id: String,
+    pub project: String,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+pub struct SubIssue {
+    pub issue: String,
+    pub state: String,
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub struct IssueComment {
+    pub id: String,
+    pub author: Option<String>,
+    pub body: String,
+    pub created_at: String,
+    pub pending: bool,
+}
+
+// One field GitHub changed while an edit waited, each side in words.
+pub struct ChangeConflict {
+    pub field: String,
+    pub mine: String,
+    pub theirs: String,
+}
+
+// A queued edit on the issue: `status` pending, conflict or failed; `kind` as the outbox
+// names it (create_issue, edit_issue, comment, set_field, …).
+pub struct QueuedChange {
+    pub op_id: String,
+    pub kind: String,
+    pub status: String,
+    pub error: Option<String>,
+    pub conflicts: Vec<ChangeConflict>,
+}
+
+pub struct IssueDetail {
+    pub summary: IssueSummary,
+    pub body: String,
+    pub author: Option<String>,
+    pub milestone: Option<String>,
+    pub issue_type: Option<String>,
+    pub created_at: String,
+    pub statuses: Vec<IssueStatusIn>,
+    pub parent: Option<String>,
+    pub sub_issues: Vec<SubIssue>,
+    pub comments: Vec<IssueComment>,
+    pub changes: Vec<QueuedChange>,
+}
+
+// What a queued write returns: `target` the issue it applies to, `owner/repo#local-<uuid>`
+// for a new one until it is sent.
+#[derive(Deserialize)]
+pub struct QueuedWrite {
+    pub op_id: String,
+    pub status: String,
+    pub target: String,
+}
+
+// The fields an edit changes; one left None stays as it is. `state` open or closed.
+pub struct IssueEdit {
+    pub title: Option<String>,
+    pub state: Option<String>,
+    pub labels: Option<Vec<String>>,
+    pub assignees: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+pub struct LinkedNote {
+    pub path: String,
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+struct RawConflict {
+    field: String,
+    mine: Value,
+    theirs: Value,
+}
+
+#[derive(Deserialize)]
+struct RawOp {
+    op_id: String,
+    payload: Value,
+    status: String,
+    error: Option<String>,
+    #[serde(default)]
+    conflicts: Vec<RawConflict>,
+}
+
+#[derive(Deserialize)]
+struct RawDetail {
+    summary: IssueSummary,
+    body: String,
+    author: Option<String>,
+    milestone: Option<String>,
+    issue_type: Option<String>,
+    created_at: String,
+    statuses: Vec<IssueStatusIn>,
+    parent: Option<String>,
+    sub_issues: Vec<SubIssue>,
+    comments: Vec<IssueComment>,
+    ops: Vec<RawOp>,
+}
+
+// A field's value in words: lists joined, nothing as "none".
+fn field_text(value: &Value) -> String {
+    match value {
+        Value::Null => "none".to_owned(),
+        Value::String(text) if text.is_empty() => "none".to_owned(),
+        Value::String(text) => text.clone(),
+        Value::Array(items) if items.is_empty() => "none".to_owned(),
+        Value::Array(items) => items.iter().map(field_text).collect::<Vec<_>>().join(", "),
+        Value::Object(map) => {
+            field_text(map.get("value").or(map.get("name")).unwrap_or(&Value::Null))
+        }
+        other => other.to_string(),
+    }
+}
+
+fn change(op: RawOp) -> QueuedChange {
+    QueuedChange {
+        kind: op.payload["kind"].as_str().unwrap_or_default().to_owned(),
+        op_id: op.op_id,
+        status: op.status,
+        error: op.error,
+        conflicts: op
+            .conflicts
+            .into_iter()
+            .map(|conflict| ChangeConflict {
+                field: conflict.field.replace('_', " "),
+                mine: field_text(&conflict.mine),
+                theirs: field_text(&conflict.theirs),
+            })
+            .collect(),
+    }
+}
+
+fn detail(raw: RawDetail) -> IssueDetail {
+    IssueDetail {
+        summary: raw.summary,
+        body: raw.body,
+        author: raw.author,
+        milestone: raw.milestone,
+        issue_type: raw.issue_type,
+        created_at: raw.created_at,
+        statuses: raw.statuses,
+        parent: raw.parent,
+        sub_issues: raw.sub_issues,
+        comments: raw.comments,
+        changes: raw.ops.into_iter().map(change).collect(),
+    }
+}
+
+impl CortexApp {
+    pub async fn github_settings(&self) -> Result<GitHubSettings, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_info().await?) }).await
+    }
+
+    // Keeps the work token and refreshes; an admin token or a paste that isn't a token is
+    // refused in words.
+    pub async fn github_set_token(&self, token: String) -> Result<GitHubSettings, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_set_token(token).await?) }).await
+    }
+
+    pub async fn github_remove_token(&self) -> Result<GitHubSettings, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_remove_token().await?) }).await
+    }
+
+    // The repositories to mirror, or with `agents` the ones agents may write to.
+    pub async fn github_set_repos(
+        &self,
+        repos: Vec<String>,
+        agents: bool,
+    ) -> Result<GitHubSettings, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_set_repos(repos, agents).await?) }).await
+    }
+
+    pub async fn github_available_repos(&self) -> Result<RepoChoices, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_available_repos().await?) }).await
+    }
+
+    pub async fn github_status(&self) -> Result<GitHubStatus, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_status().await?) }).await
+    }
+
+    // Sends queued edits and refreshes now; the status after.
+    pub async fn github_refresh(&self) -> Result<GitHubStatus, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_refresh().await?) }).await
+    }
+
+    pub async fn github_projects(&self, repo: String) -> Result<Vec<IssueProject>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_projects(repo).await?) }).await
+    }
+
+    // `state` open, closed or all; `label` None for any.
+    pub async fn github_issues(
+        &self,
+        repo: String,
+        state: String,
+        label: Option<String>,
+    ) -> Result<Vec<IssueSummary>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let state = typed(json!(state)).map_err(|_| invalid("Show open, closed or all issues."))?;
+        on_runtime(async move { typed(app.github_issues(repo, state, label).await?) }).await
+    }
+
+    // A project's items by Status, or with no project the repository's open issues by label.
+    pub async fn github_board(
+        &self,
+        repo: String,
+        project: Option<String>,
+    ) -> Result<IssueBoard, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_board(repo, project).await?) }).await
+    }
+
+    pub async fn github_issue(&self, issue: String) -> Result<IssueDetail, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(detail(typed(app.github_issue(issue).await?)?)) }).await
+    }
+
+    // Task to Issue and New issue: queued until GitHub numbers it.
+    pub async fn github_create_issue(
+        &self,
+        repo: String,
+        title: String,
+        body: String,
+    ) -> Result<QueuedWrite, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_create_issue(repo, title, body).await?) }).await
+    }
+
+    // Queues `edit` over the issue as read at `base_updated_at`; refused as stale when the
+    // mirror has a newer one.
+    pub async fn github_edit_issue(
+        &self,
+        issue: String,
+        edit: IssueEdit,
+        base_updated_at: String,
+    ) -> Result<QueuedWrite, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let edit = typed(json!({
+            "title": edit.title,
+            "state": edit.state,
+            "labels": edit.labels,
+            "assignees": edit.assignees,
+        }))
+        .map_err(|_| invalid("An issue is open or closed."))?;
+        on_runtime(async move { typed(app.github_edit_issue(issue, edit, base_updated_at).await?) })
+            .await
+    }
+
+    pub async fn github_comment(
+        &self,
+        issue: String,
+        body: String,
+    ) -> Result<QueuedWrite, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_comment(issue, body).await?) }).await
+    }
+
+    // Moves the issue to `status` on the project's board; None clears it.
+    pub async fn github_set_status(
+        &self,
+        issue: String,
+        project: String,
+        status: Option<String>,
+    ) -> Result<QueuedWrite, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_set_status(issue, project, status).await?) }).await
+    }
+
+    // Settles a conflicted edit: `mine` sends it again over GitHub's values, else it's dropped.
+    pub async fn github_resolve(&self, op_id: String, mine: bool) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        let keep = if mine { Keep::Mine } else { Keep::Theirs };
+        on_runtime(async move { Ok(app.github_resolve(op_id, keep).await?) }).await
+    }
+
+    // Issue to Note: a page titled as the issue, linking back to it, where New page puts one.
+    pub async fn github_issue_note(&self, issue: String) -> Result<LinkedNote, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_issue_note(issue).await?) }).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::app::tests::started;
+    use crate::runtime::runtime;
+
+    #[test]
+    fn field_values_read_as_words() {
+        assert_eq!(field_text(&Value::Null), "none");
+        assert_eq!(field_text(&json!("")), "none");
+        assert_eq!(field_text(&json!([])), "none");
+        assert_eq!(field_text(&json!(["bug", "ui"])), "bug, ui");
+        assert_eq!(field_text(&json!("closed")), "closed");
+        assert_eq!(
+            field_text(&json!({ "type": "option", "value": "Done" })),
+            "Done"
+        );
+    }
+
+    #[test]
+    fn a_conflicted_edit_names_each_field_with_both_sides() {
+        let op: RawOp = serde_json::from_value(json!({
+            "op_id": "op-1",
+            "payload": { "kind": "edit_issue", "fields": [] },
+            "status": "conflict",
+            "error": null,
+            "conflicts": [
+                { "field": "issue_type", "base": "Bug", "mine": "Task", "theirs": null },
+            ],
+        }))
+        .unwrap();
+        let shown = change(op);
+        assert_eq!(shown.kind, "edit_issue");
+        assert_eq!(shown.status, "conflict");
+        assert_eq!(shown.conflicts[0].field, "issue type");
+        assert_eq!(shown.conflicts[0].mine, "Task");
+        assert_eq!(shown.conflicts[0].theirs, "none");
+    }
+
+    // The mirror lives in the open vault's cache and opens just after launch; waits for it,
+    // up to 2 s.
+    fn with_vault(dir: &std::path::Path) -> CortexApp {
+        std::fs::create_dir(dir.join("CortexMD")).unwrap();
+        let app = started(dir);
+        for _ in 0..200 {
+            let read = runtime().block_on(app.github_issues(
+                "octo/notes".to_owned(),
+                "all".to_owned(),
+                None,
+            ));
+            if read.is_ok() {
+                return app;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the GitHub mirror didn't open");
+    }
+
+    #[test]
+    fn without_a_token_the_settings_say_so_and_nothing_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        let (settings, refused, repos, issues, bad_state) = runtime().block_on(async {
+            let settings = app.github_settings().await.unwrap();
+            let refused = app
+                .github_set_token("not a token".to_owned())
+                .await
+                .err()
+                .unwrap();
+            let repos = app
+                .github_set_repos(vec!["octo/notes".to_owned()], false)
+                .await
+                .unwrap();
+            let issues = app
+                .github_issues("octo/notes".to_owned(), "open".to_owned(), None)
+                .await
+                .unwrap();
+            let bad_state = app
+                .github_issues("octo/notes".to_owned(), "maybe".to_owned(), None)
+                .await
+                .err()
+                .unwrap();
+            (settings, refused, repos, issues, bad_state)
+        });
+        assert_eq!(settings.token, "none");
+        assert!(settings.repos.is_empty());
+        assert!(
+            refused
+                .message
+                .starts_with("That doesn’t look like a GitHub token.")
+        );
+        assert_eq!(repos.repos, ["octo/notes"]);
+        assert!(issues.is_empty());
+        assert_eq!(bad_state.code, "PATH_INVALID");
+    }
+
+    #[test]
+    fn a_new_issue_is_queued_under_a_local_name_and_listed_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        let (queued, listed, shown) = runtime().block_on(async {
+            app.github_set_repos(vec!["octo/notes".to_owned()], false)
+                .await
+                .unwrap();
+            let queued = app
+                .github_create_issue("octo/notes".to_owned(), "Ship it".to_owned(), String::new())
+                .await
+                .unwrap();
+            let listed = app
+                .github_issues("octo/notes".to_owned(), "all".to_owned(), None)
+                .await
+                .unwrap();
+            let shown = app.github_issue(queued.target.clone()).await.unwrap();
+            (queued, listed, shown)
+        });
+        assert!(queued.target.starts_with("octo/notes#local-"));
+        assert_eq!(queued.status, "pending");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "Ship it");
+        assert!(listed[0].pending);
+        assert_eq!(shown.changes.len(), 1);
+        assert_eq!(shown.changes[0].kind, "create_issue");
+    }
+}

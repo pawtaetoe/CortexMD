@@ -19,11 +19,13 @@ pub struct ServerState {
     pub token_saved: bool,
 }
 
+// `can_email`: the server can send email, so sign-in by emailed link is offered.
 pub struct Account {
     pub name: String,
     pub email: String,
     pub admin: bool,
     pub guest: bool,
+    pub can_email: bool,
 }
 
 // A device paired as the user; times in unix seconds.
@@ -49,7 +51,7 @@ pub struct NewAgentToken {
     pub token: String,
 }
 
-fn server_state(server: Server) -> ServerState {
+pub(crate) fn server_state(server: Server) -> ServerState {
     ServerState {
         enabled: server.enabled,
         url: server.url,
@@ -102,6 +104,7 @@ impl CortexApp {
                 email: me.email,
                 admin: me.admin,
                 guest: me.guest,
+                can_email: me.can_email,
             })
         })
         .await

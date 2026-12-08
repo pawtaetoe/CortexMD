@@ -1,7 +1,11 @@
 pub mod app;
 pub mod diagram;
+pub mod github;
+pub mod github_admin;
+pub mod import;
 pub mod math;
 pub mod page;
+pub mod people;
 pub mod settings;
 pub mod sharing;
 pub mod spaces;

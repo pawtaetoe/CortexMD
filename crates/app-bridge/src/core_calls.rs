@@ -133,6 +133,8 @@ pub(crate) struct Me {
     pub email: String,
     pub admin: bool,
     pub guest: bool,
+    #[serde(default)]
+    pub can_email: bool,
 }
 
 #[derive(Deserialize)]

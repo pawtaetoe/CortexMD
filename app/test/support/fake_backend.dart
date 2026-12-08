@@ -351,8 +351,16 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<Account> account() async =>
-      const Account(name: 'Ada', email: 'ada@example.com', admin: true, guest: false);
+  Future<Account> account() async => Account(
+    name: 'Ada',
+    email: 'ada@example.com',
+    admin: true,
+    guest: false,
+    canEmail: canEmail,
+  );
+
+  // The server can send email, so sign-in by emailed link shows.
+  var canEmail = true;
 
   @override
   Future<List<DeviceEntry>> devices() async => [

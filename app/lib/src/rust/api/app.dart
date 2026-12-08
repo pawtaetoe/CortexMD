@@ -4,10 +4,14 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'github.dart';
+import 'github_admin.dart';
+import 'import.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'page.dart';
+import 'people.dart';
 import 'settings.dart';
 import 'sharing.dart';
 import 'spaces.dart';
@@ -19,6 +23,8 @@ import 'views.dart';
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>>
 abstract class CortexApp implements RustOpaqueInterface {
   Future<Account> account();
+
+  Future<Peer> addPeer({required String name, required String email, String? githubLogin});
 
   Future<AddedMember> addSpaceMember({
     required String slug,
@@ -59,7 +65,11 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<SpaceInfo> createSpace({required String name});
 
+  Future<DeviceCode> deviceCode();
+
   Future<List<DeviceEntry>> devices();
+
+  Future<Peer> editPeer({required String id, String? name, String? email, String? githubLogin});
 
   Future<String> editProperties({required String path, required List<PropertyEdit> edits});
 
@@ -71,7 +81,209 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> forgetBinned({required String side, required PlatformInt64 id});
 
+  Future<PlatformInt64> githubAdminAddDeployKey({
+    required String repo,
+    required String title,
+    required String key,
+    required bool readOnly,
+  });
+
+  Future<PlatformInt64> githubAdminAddHook({
+    required String repo,
+    required String url,
+    required String contentType,
+    String? secret,
+    required List<String> events,
+  });
+
+  Future<void> githubAdminArchive({required String repo});
+
+  Future<void> githubAdminCancelInvitation({required String repo, required PlatformInt64 id});
+
+  Future<void> githubAdminCancelRun({required String repo, required PlatformInt64 id});
+
+  Future<List<RepoCollaborator>> githubAdminCollaborators({required String repo});
+
+  Future<void> githubAdminDeleteDeployKey({required String repo, required PlatformInt64 id});
+
+  Future<void> githubAdminDeleteHook({required String repo, required PlatformInt64 id});
+
+  Future<void> githubAdminDeleteSecret({
+    required String repo,
+    required SecretPlace place,
+    required String name,
+  });
+
+  Future<void> githubAdminDeleteVariable({
+    required String repo,
+    String? environment,
+    required String name,
+  });
+
+  Future<List<HookDelivery>> githubAdminDeliveries({
+    required String repo,
+    required PlatformInt64 id,
+  });
+
+  Future<List<RepoDeployKey>> githubAdminDeployKeys({required String repo});
+
+  Future<void> githubAdminDispatch({
+    required String repo,
+    required PlatformInt64 workflowId,
+    required String gitRef,
+    required List<(String, String)> inputs,
+  });
+
+  Future<List<String>> githubAdminEnvironments({required String repo});
+
+  Future<List<RepoHook>> githubAdminHooks({required String repo});
+
+  Future<List<RepoInvitation>> githubAdminInvitations({required String repo});
+
+  Future<void> githubAdminInvite({
+    required String repo,
+    required String login,
+    required String role,
+  });
+
+  Future<void> githubAdminPingHook({required String repo, required PlatformInt64 id});
+
+  Future<PlatformInt64> githubAdminProtectDefault({
+    required String repo,
+    required bool requirePullRequest,
+    required bool blockForcePush,
+  });
+
+  Future<void> githubAdminRedeliver({
+    required String repo,
+    required PlatformInt64 hookId,
+    required PlatformInt64 deliveryId,
+  });
+
+  Future<void> githubAdminRemoveCollaborator({required String repo, required String login});
+
+  Future<RepoSettingsView> githubAdminRepoSettings({required String repo});
+
+  Future<List<AdminRepo>> githubAdminRepos();
+
+  Future<void> githubAdminRerunFailed({required String repo, required PlatformInt64 id});
+
+  Future<RulesetView> githubAdminRuleset({required String repo, required PlatformInt64 id});
+
+  Future<List<RepoRuleset>> githubAdminRulesets({required String repo});
+
+  Future<WorkflowRuns> githubAdminRuns({required String repo, required int page});
+
+  Future<List<SecretName>> githubAdminSecrets({required String repo, required SecretPlace place});
+
+  Future<void> githubAdminSetEnforcement({
+    required String repo,
+    required PlatformInt64 id,
+    required String enforcement,
+  });
+
+  Future<void> githubAdminSetRole({
+    required String repo,
+    required String login,
+    required String role,
+  });
+
+  Future<void> githubAdminSetSecret({
+    required String repo,
+    required SecretPlace place,
+    required String name,
+    required String value,
+  });
+
+  Future<void> githubAdminSetTopics({required String repo, required List<String> topics});
+
+  Future<void> githubAdminSetVariable({
+    required String repo,
+    String? environment,
+    required String name,
+    required String value,
+  });
+
+  Future<AdminSettings> githubAdminSettings();
+
+  Future<AdminUnlock> githubAdminUnlock({required bool present});
+
+  Future<RepoSettingsView> githubAdminUpdateRepo({
+    required String repo,
+    required RepoSettingsChange change,
+  });
+
+  Future<List<ActionsVariable>> githubAdminVariables({required String repo, String? environment});
+
+  Future<List<RepoWorkflow>> githubAdminWorkflows({required String repo});
+
+  Future<RepoChoices> githubAvailableRepos();
+
+  Future<IssueBoard> githubBoard({required String repo, String? project});
+
+  Future<QueuedWrite> githubComment({required String issue, required String body});
+
+  Future<QueuedWrite> githubCreateIssue({
+    required String repo,
+    required String title,
+    required String body,
+  });
+
+  Future<QueuedWrite> githubEditIssue({
+    required String issue,
+    required IssueEdit edit,
+    required String baseUpdatedAt,
+  });
+
+  Future<IssueDetail> githubIssue({required String issue});
+
+  Future<LinkedNote> githubIssueNote({required String issue});
+
+  Future<List<IssueSummary>> githubIssues({
+    required String repo,
+    required String state,
+    String? label,
+  });
+
+  Future<List<IssueProject>> githubProjects({required String repo});
+
+  Future<GitHubStatus> githubRefresh();
+
+  Future<AdminSettings> githubRemoveAdminToken();
+
+  Future<GitHubSettings> githubRemoveToken();
+
+  Future<void> githubResolve({required String opId, required bool mine});
+
+  Future<AdminSettings> githubSetAdminToken({required String token});
+
+  Future<GitHubSettings> githubSetRepos({required List<String> repos, required bool agents});
+
+  Future<QueuedWrite> githubSetStatus({
+    required String issue,
+    required String project,
+    String? status,
+  });
+
+  Future<GitHubSettings> githubSetToken({required String token});
+
+  Future<GitHubSettings> githubSettings();
+
+  Future<GitHubStatus> githubStatus();
+
   Future<List<PageVersion>> history({required String path});
+
+  Future<NotionImportDone> importNotion({required String zip});
+
+  Future<PersonInvite> invitePerson({required String name, required String email});
+
+  void joinLinkArrived({required String text});
+
+  Future<ServerState> joinServer({
+    required String server,
+    required String code,
+    required String deviceName,
+  });
 
   Future<SpaceInfo> makeSpace({required String path, required String name});
 
@@ -89,9 +301,21 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<ServerState> pairServer({required String code, required String deviceName});
 
+  Future<PeerList> peers();
+
   Future<List<PickPerson>> peopleToPick();
 
+  Future<void> promotePerson({required String user});
+
+  JoinLink readJoinLink({required String text});
+
   Future<PageDoc> readPage({required String path});
+
+  Future<PersonInvite> reinvitePerson({required String user});
+
+  Future<void> removePeer({required String id});
+
+  Future<void> removePerson({required String user});
 
   Future<void> removeSpaceMember({required String slug, required String user});
 
@@ -113,6 +337,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<List<SearchHit>> search({required String query});
+
+  Future<List<ServerPerson>> serverPeople();
 
   Future<ServerState> serverState();
 
@@ -139,6 +365,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   List<SharedMark> sharedMarks();
 
+  Future<void> signInByEmail({required String server, required String email});
+
   Future<ChangeDiff> spaceChangeDiff({required String path, required String commit});
 
   Future<List<SpaceChange>> spaceChanges({required String slug, String? before});
@@ -151,6 +379,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   static Future<CortexApp> start({required StartPaths paths}) =>
       RustLib.instance.api.crateApiAppCortexAppStart(paths: paths);
+
+  JoinLink? takeJoinLink();
 
   Future<void> unsharePage({required String path, required String user});
 

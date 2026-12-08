@@ -399,12 +399,13 @@ impl CortexApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::page::{doc_of, markdown_of, set_properties};
     use crate::api::views::PropertyEdit;
 
-    fn started(dir: &std::path::Path) -> CortexApp {
+    // An app over `dir` with no OS keyring and no agent endpoint.
+    pub(crate) fn started(dir: &std::path::Path) -> CortexApp {
         let paths = StartPaths {
             data_dir: dir.join("data").display().to_string(),
             cache_dir: dir.join("cache").display().to_string(),

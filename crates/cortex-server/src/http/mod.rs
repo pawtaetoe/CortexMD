@@ -136,7 +136,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/people/{user}/promote", post(people::promote))
         .route_layer(middleware::from_fn(auth::require_admin));
     let device_routes = Router::new()
-        .route("/me", get(me::get))
+        .route("/me", get(me::get).patch(me::edit))
         .route("/devices", get(devices::list))
         .route("/devices/code", post(devices::code))
         .route("/devices/{device_id}", delete(devices::revoke))

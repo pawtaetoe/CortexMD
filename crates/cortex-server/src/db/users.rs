@@ -150,6 +150,15 @@ pub fn insert(conn: &Connection, new: &NewUser) -> DbResult<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+// Whether a user `id` was there to rename.
+pub fn set_display_name(conn: &Connection, id: i64, display_name: &str) -> DbResult<bool> {
+    let changed = conn.execute(
+        "UPDATE users SET display_name = ?2 WHERE id = ?1",
+        params![id, display_name],
+    )?;
+    Ok(changed == 1)
+}
+
 // Gives a guest the vault `vault_id`; whether they were a guest.
 pub fn promote(conn: &Connection, id: i64, vault_id: &str) -> DbResult<bool> {
     let changed = conn.execute(

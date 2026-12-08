@@ -127,6 +127,17 @@ impl ServerApi {
         read(self.send(request).await?).await
     }
 
+    // `PUT <path>` with `body`, read as `T`.
+    pub async fn put<B: Serialize, T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &B,
+    ) -> ApiResult<T> {
+        let request = self.request(session, Method::PUT, path).json(body);
+        read(self.send(request).await?).await
+    }
+
     // `DELETE <path>`; any answer body is ignored.
     pub async fn delete(&self, session: &Session, path: &str) -> ApiResult<()> {
         self.send(self.request(session, Method::DELETE, path))

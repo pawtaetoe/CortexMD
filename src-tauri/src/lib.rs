@@ -21,11 +21,13 @@ mod github_admin_commands;
 mod github_admin_gate;
 mod github_commands;
 mod github_settings;
+mod invitee;
 mod join_link;
 // Desktop only: Import from Notion (docs/03 §6).
 #[cfg(desktop)]
 mod notion_import;
 mod orphans;
+mod page_comments;
 mod peer_commands;
 mod peers;
 mod presence;
@@ -34,6 +36,7 @@ mod server_api;
 mod server_commands;
 mod server_events;
 mod server_link;
+mod share_commands;
 #[cfg(any(mobile, test))]
 mod share_inbox;
 mod sides;
@@ -78,7 +81,7 @@ use crate::presence::{Editing, Presence};
 use crate::secret_store::SecretStore;
 use crate::server_events::ServerEvents;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
-use crate::sides::Sides;
+use crate::sides::{Side, Sides};
 use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup};
 use crate::sync_runner::{SyncEvent, Syncer};
 #[cfg(desktop)]
@@ -96,6 +99,11 @@ const GITHUB_CHANGED: &str = "github-changed";
 const SPACES_CHANGED: &str = "spaces-changed";
 const SPACE_REMOVED: &str = "space-removed";
 const PRESENCE: &str = "presence";
+// The events the webview hears when the pages shared with the user are listed anew, when
+// one is no longer shared with them, and when the user's own shared pages change.
+const SHARED_CHANGED: &str = "shared-changed";
+const SHARED_REMOVED: &str = "shared-removed";
+const SHARED_PAGES_CHANGED: &str = "shared-pages-changed";
 // The event the webview hears when the mobile app comes back to the foreground.
 #[cfg(mobile)]
 const APP_RESUMED: &str = "app-resumed";
@@ -389,7 +397,10 @@ fn agent_access(
     let spaces = Arc::clone(spaces);
     let host = AppVaultHost::new(
         (sides.local.queue(), sides.server.queue()),
-        (Arc::clone(&sides.spaces), Arc::new(move || spaces.list())),
+        (
+            Arc::clone(&sides.roots),
+            Arc::new(move || spaces.for_agents()),
+        ),
         changed,
     );
     let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock))
@@ -506,8 +517,9 @@ fn syncer(
     )
 }
 
-// The spaces on this device; the window hears them listed, removed and synced. Unsynced
-// edits of a removed space go to the Server side, the user's personal vault.
+// The spaces and pages shared with the user on this device; the window hears them listed,
+// removed and synced. Unsynced edits of a removed root go to the Server side, the user's
+// personal vault.
 fn space_manager(
     app: &AppHandle,
     link: &Arc<ServerLink>,
@@ -520,10 +532,25 @@ fn space_manager(
     let notify = Arc::new(move |event: SpaceEvent| {
         let _ = match event {
             SpaceEvent::Listed(spaces) => window.emit(SPACES_CHANGED, spaces),
-            SpaceEvent::Removed { slug, name, kept } => window.emit(
+            SpaceEvent::SharedListed(roots) => window.emit(SHARED_CHANGED, roots),
+            SpaceEvent::SharedPages(pages) => window.emit(SHARED_PAGES_CHANGED, pages),
+            SpaceEvent::Removed {
+                side: Side::Shared(slug),
+                name,
+                kept,
+            } => window.emit(
+                SHARED_REMOVED,
+                serde_json::json!({ "slug": slug, "title": name, "kept": kept }),
+            ),
+            SpaceEvent::Removed {
+                side: Side::Space(slug),
+                name,
+                kept,
+            } => window.emit(
                 SPACE_REMOVED,
                 serde_json::json!({ "slug": slug, "name": name, "kept": kept }),
             ),
+            SpaceEvent::Removed { .. } => Ok(()),
             SpaceEvent::Changed(paths) => window.emit(VAULT_CHANGED, paths),
             SpaceEvent::Opened(root) => {
                 allow_attachments(&window, &root);
@@ -533,7 +560,7 @@ fn space_manager(
     });
     SpaceManager::new(SpaceSetup {
         link: Arc::clone(link),
-        roots: Arc::clone(&sides.spaces),
+        roots: Arc::clone(&sides.roots),
         orphans: Arc::new(Orphans::new(sides.server.queue(), data_dir.to_path_buf())),
         data_dir: data_dir.to_path_buf(),
         index_cache: index_cache.to_path_buf(),
@@ -787,6 +814,13 @@ pub fn run() {
             space_commands::space_change_versions,
             space_commands::set_editing,
             space_commands::space_presence,
+            share_commands::shared_roots,
+            share_commands::shared_pages,
+            share_commands::page_shares,
+            share_commands::share_page,
+            share_commands::unshare_page,
+            share_commands::share_impact,
+            share_commands::end_shares,
             peer_commands::peers_list,
             peer_commands::peer_add,
             peer_commands::peer_edit,

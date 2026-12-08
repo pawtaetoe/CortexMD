@@ -7,10 +7,9 @@ use tauri::{AppHandle, Emitter, State};
 use vault_core::{ErrorCode, VaultPath};
 
 use crate::AppState;
-use crate::account_commands::{checked_name, failed, invalid, segment, session};
+use crate::account_commands::{checked_name, failed, segment, session};
 use crate::commands::{CommandError, CommandResult};
-use crate::join_link;
-use crate::peers::checked_email;
+use crate::invitee::{Invite, SentInvite, person_body};
 use crate::presence::PageEditors;
 use crate::server_api::ApiError;
 use crate::server_commands::server_answers;
@@ -51,7 +50,7 @@ pub(crate) fn space_failed(error: ApiError) -> CommandError {
 fn route(state: &AppState, slug: &str, rest: &str) -> CommandResult<String> {
     let vault_id = state
         .spaces
-        .vault_id(slug)
+        .vault_of(&Side::Space(slug.to_owned()))
         .ok_or_else(|| CommandError::new(ErrorCode::NotFound, NOT_HERE))?;
     Ok(format!("/api/v1/vaults/{}{rest}", segment(&vault_id)))
 }
@@ -166,27 +165,14 @@ pub async fn space_members(state: State<'_, AppState>, slug: String) -> CommandR
 #[derive(Deserialize)]
 struct Added {
     member: Member,
-    invite: Option<InviteCode>,
-}
-
-#[derive(Deserialize)]
-struct InviteCode {
-    code: String,
-    emailed: bool,
+    invite: Option<SentInvite>,
 }
 
 // A member just added; `invite` when the email had no account, which made a guest.
 #[derive(Debug, Serialize)]
 pub struct AddedMember {
     member: Member,
-    invite: Option<MemberInvite>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct MemberInvite {
-    code: String,
-    emailed: bool,
-    link: String,
+    invite: Option<Invite>,
 }
 
 // Adds a server user by `user`, or anyone by `email` (with a `name` for a new guest), as an
@@ -201,25 +187,8 @@ pub async fn add_space_member(
     role: String,
 ) -> CommandResult<AddedMember> {
     let role = checked_role(&role)?;
-    let mut body = serde_json::Map::new();
+    let mut body = person_body(user.as_deref(), email.as_deref(), name.as_deref())?;
     body.insert("role".to_owned(), role.into());
-    match (user.as_deref().map(str::trim), email.as_deref()) {
-        (Some(user), _) if !user.is_empty() => {
-            body.insert("user".to_owned(), user.into());
-        }
-        (_, Some(email)) => {
-            let email = checked_email(email).map_err(invalid)?;
-            body.insert("email".to_owned(), email.into());
-        }
-        _ => {
-            let message = "Choose someone, or enter their email.";
-            return Err(CommandError::new(ErrorCode::PathInvalid, message));
-        }
-    }
-    if let Some(name) = name.as_deref().filter(|name| !name.trim().is_empty()) {
-        let name = checked_name(name, "Enter the person’s name.")?;
-        body.insert("name".to_owned(), name.into());
-    }
     let path = route(&state, &slug, "/members")?;
     let session = session(&state.server).await?;
     let added: Added = state
@@ -231,11 +200,7 @@ pub async fn add_space_member(
     state.spaces.update(&slug, |space| space.members += 1);
     Ok(AddedMember {
         member: added.member,
-        invite: added.invite.map(|invite| MemberInvite {
-            link: join_link::build(&session.url, &invite.code),
-            code: invite.code,
-            emailed: invite.emailed,
-        }),
+        invite: added.invite.map(|invite| invite.with_link(&session.url)),
     })
 }
 
@@ -380,8 +345,8 @@ pub async fn space_change_versions(
     path: String,
     commit: String,
 ) -> CommandResult<ChangeVersions> {
-    let (slug, page) = match Side::of(&path) {
-        (Side::Space(slug), page) => (slug, VaultPath::parse(page)?),
+    let (side, page) = match Side::of(&path) {
+        (side @ Side::Space(_), page) => (side, VaultPath::parse(page)?),
         _ => {
             let message = "Only a space’s pages have changes on the server.";
             return Err(CommandError::new(ErrorCode::PathInvalid, message));
@@ -389,7 +354,7 @@ pub async fn space_change_versions(
     };
     let vault_id = state
         .spaces
-        .vault_id(&slug)
+        .vault_of(&side)
         .ok_or_else(|| CommandError::new(ErrorCode::NotFound, NOT_HERE))?;
     let session = session(&state.server).await?;
     change_versions(state.server.api(), &session, &vault_id, &page, &commit).await
@@ -473,6 +438,8 @@ mod tests {
 
     #[test]
     fn a_new_member_comes_with_an_invite_link_when_one_was_made() {
+        let sent: SentInvite =
+            serde_json::from_value(json!({ "code": "ABCDE-FGHIJ", "emailed": false })).unwrap();
         let added = AddedMember {
             member: Member {
                 user: "g-1".to_owned(),
@@ -481,11 +448,7 @@ mod tests {
                 role: "viewer".to_owned(),
                 guest: true,
             },
-            invite: Some(MemberInvite {
-                code: "ABCDE-FGHIJ".to_owned(),
-                emailed: false,
-                link: join_link::build("https://notes.example.com", "ABCDE-FGHIJ"),
-            }),
+            invite: Some(sent.with_link("https://notes.example.com")),
         };
         let shape = serde_json::to_value(added).unwrap();
         assert_eq!(shape["member"]["guest"], true);

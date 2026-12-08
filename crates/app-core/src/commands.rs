@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
-    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, ReviewEntry, Vault, VaultError,
-    VaultGone, VaultPath, YamlMapping, YamlValue, check_frontmatter, edit_frontmatter,
-    is_conflict_copy, is_date, media_size, review_entries,
+    ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
+    YamlMapping, YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date,
+    media_size, review_entries, review_threads,
 };
 
 use crate::comment_queue::{CommentOp, Sent};
@@ -145,7 +145,8 @@ pub struct NoteParts {
 }
 
 // One open review comment; `mode` is `comment_only` or `suggest`, and `suggestion` the diff's
-// `{ old, new }` text, null for a comment.
+// `{ old, new }` text, null for a comment. `comments` is the whole thread with its writers
+// (`Agent`, `User` or a person's name), as a space's or share's threads need.
 #[derive(Debug, Serialize)]
 pub struct ReviewCard {
     id: String,
@@ -154,6 +155,7 @@ pub struct ReviewCard {
     comment: String,
     suggestion: Option<SuggestionView>,
     replies: Vec<String>,
+    comments: Vec<CommentView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -162,20 +164,41 @@ pub struct SuggestionView {
     new: String,
 }
 
-impl From<ReviewEntry> for ReviewCard {
-    fn from(entry: ReviewEntry) -> Self {
-        Self {
-            id: entry.id,
-            title: entry.title,
-            mode: entry.mode.as_str(),
-            comment: entry.comment,
-            suggestion: entry.suggestion.map(|suggestion| SuggestionView {
-                old: suggestion.old,
-                new: suggestion.new,
-            }),
-            replies: entry.replies,
-        }
-    }
+#[derive(Debug, Serialize)]
+pub struct CommentView {
+    writer: String,
+    text: String,
+}
+
+// A review block's open comments as cards, in file order.
+pub fn review_cards(review: &str) -> Vec<ReviewCard> {
+    let threads = review_threads(review);
+    review_entries(review)
+        .into_iter()
+        .map(|entry| {
+            let thread = threads.iter().find(|thread| thread.id == entry.id);
+            let comments = thread.map_or_else(Vec::new, |thread| {
+                let said = thread.comments.iter();
+                said.map(|comment| CommentView {
+                    writer: comment.writer.clone(),
+                    text: comment.text.clone(),
+                })
+                .collect()
+            });
+            ReviewCard {
+                id: entry.id,
+                title: entry.title,
+                mode: entry.mode.as_str(),
+                comment: entry.comment,
+                suggestion: entry.suggestion.map(|suggestion| SuggestionView {
+                    old: suggestion.old,
+                    new: suggestion.new,
+                }),
+                replies: entry.replies,
+                comments,
+            }
+        })
+        .collect()
 }
 
 impl NoteParts {
@@ -197,10 +220,7 @@ impl NoteParts {
             frontmatter: frontmatter.to_owned(),
             body: envelope.body.to_owned(),
             review: review.to_owned(),
-            reviews: review_entries(review)
-                .into_iter()
-                .map(ReviewCard::from)
-                .collect(),
+            reviews: review_cards(review),
             properties: if envelope.has_unreadable_frontmatter() {
                 None
             } else {
@@ -1497,17 +1517,37 @@ impl App {
             return Err(bad_import("The import has no file."));
         };
         let target = import_target(header)?;
-        let (side, path) = side_note(&target.path)?;
-        let expected = version_hash(&target.rev)?;
-        let bytes = bytes.to_vec();
-        let name = target.name.clone();
+        self.import_file(
+            target.path,
+            target.rev,
+            target.at,
+            target.name,
+            bytes.to_vec(),
+        )
+        .await
+    }
+
+    // As `import_attachment`, for a shell that passes the target as values: `bytes` stored
+    // for the note at `path` still at `rev`, its embed put before body line `at` (`None`
+    // appends); `name` is the original file name, `None` for a pasted image.
+    pub async fn import_file(
+        &self,
+        path: String,
+        rev: String,
+        at: Option<usize>,
+        name: Option<String>,
+        bytes: Vec<u8>,
+    ) -> CommandResult<ImportedFile> {
+        let (side, path) = side_note(&path)?;
+        let expected = version_hash(&rev)?;
+        let named = name.clone();
         let (stored, note) = writing(&self.sides, &side)?
             .run(move |vault| -> CommandResult<_> {
                 let imported = vault.import_attachment(
                     &path,
                     &expected,
-                    (&bytes, name.as_deref()),
-                    target.at,
+                    (&bytes, named.as_deref()),
+                    at,
                     &human(),
                 )?;
                 let note = NoteParts::from_bytes(&path, vault.read(&path)?.0)?;
@@ -1516,7 +1556,7 @@ impl App {
             .await??;
         Ok(ImportedFile {
             src: stored_name(&stored),
-            name: target.name,
+            name,
             note,
         })
     }
@@ -1596,6 +1636,10 @@ mod tests {
                 "comment": "Shorter.",
                 "suggestion": { "old": "x", "new": "y" },
                 "replies": ["Sure."],
+                "comments": [
+                    { "writer": "Agent", "text": "Shorter." },
+                    { "writer": "User", "text": "Sure." },
+                ],
             }]),
         );
         assert_eq!(json!(parts("Plain.\n"))["reviews"], json!([]));

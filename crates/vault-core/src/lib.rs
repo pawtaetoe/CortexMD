@@ -37,6 +37,7 @@ pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
 pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
 pub use notes::review::{
     Annotation, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment, review_entries,
+    review_threads,
 };
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};

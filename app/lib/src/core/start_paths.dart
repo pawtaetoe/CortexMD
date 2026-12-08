@@ -20,5 +20,6 @@ Future<StartPaths> platformStartPaths() async {
     cacheDir: cache,
     home: home,
     defaultVault: '$parent${Platform.pathSeparator}$vaultFolder',
+    isolated: false,
   );
 }

@@ -29,6 +29,8 @@ Future<Workspace> startRealApp(WidgetTester tester, Directory home, {Key? bounda
     cacheDir: '${home.path}/cache',
     home: home.path,
     defaultVault: '${home.path}/CortexMD',
+    // No OS keyring and no agent endpoint, so runs never touch the user's or each other's.
+    isolated: true,
   );
   await tester.pumpWidget(
     RepaintBoundary(

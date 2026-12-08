@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ancestorKeys, buildNoteTree } from '../pages/noteTree.js'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ancestorKeys, buildNoteTree, shareNodes } from '../pages/noteTree.js'
 import { canMoveTo } from '../pages/pageMoves.js'
 import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../panels/search.js'
@@ -78,13 +78,23 @@ export function Sidebar({
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
   // One tree, or one per side while the Server side shows: Server, each space, Local.
-  const trees = useMemo(() => {
+  const built = useMemo(() => {
     if (!serverActive) return new Map([[undefined, buildNoteTree(notes.items)]])
     const sides = ['server', ...spaces.map((space) => spaceSide(space.slug)), 'local']
     const bySide = new Map(sides.map((side) => [side, []]))
     for (const item of notes.items) bySide.get(sideOf(item.path))?.push(item)
     return new Map(sides.map((side) => [side, buildNoteTree(bySide.get(side))]))
   }, [notes.items, serverActive, spaces])
+  // Each tree keeps the nodes the list before had unchanged, so only changed rows render;
+  // set during render, so a new list shows in the same frame.
+  const [shown, setShown] = useState({ built, trees: built })
+  let trees = shown.trees
+  if (shown.built !== built) {
+    trees = new Map(
+      [...built].map(([side, tree]) => [side, shareNodes(shown.trees.get(side) ?? [], tree)]),
+    )
+    setShown({ built, trees })
+  }
   // The page being dragged, and where it would land; shared, so a page can change sides.
   const [drag, setDrag] = useState(null)
   const searching = query.trim() !== ''
@@ -487,50 +497,62 @@ function PageTree({
   // - `hovered`: the row key under the drag, target or not, so a folded row can unfold.
   // Updates keep the same state when nothing changed, so dragover does not re-render.
   const topKey = `top:${side ?? ''}`
-  const landing = (target) => (target === null ? topKey : target)
-  const point = (over, hovered) =>
-    setDrag((current) =>
-      !current || (current.over === over && current.hovered === hovered)
-        ? current
-        : { ...current, over, hovered },
-    )
-  const dragging = {
-    page: drag?.page ?? null,
-    over: drag?.over,
-    hovered: drag?.hovered ?? null,
-    start: (page) => setDrag({ page, over: undefined, hovered: null }),
-    end: () => setDrag(null),
-    // Whether the dragged page may land at `target`, the row `key` (null for the top level);
-    // marks it as where it would land.
-    enter: (target, key) => {
-      if (!drag || !canMoveTo(drag.page, target, side)) return false
-      point(landing(target), key)
-      return true
-    },
-    leave: (target, key) => {
-      const at = landing(target)
+  // The drag and `onMove` as last rendered, for the handlers, which stay the same so rows
+  // that don't change skip rendering.
+  const latest = useRef({ drag, onMove })
+  useLayoutEffect(() => {
+    latest.current = { drag, onMove }
+  })
+  const dragging = useMemo(() => {
+    const landing = (target) => (target === null ? topKey : target)
+    const point = (over, hovered) =>
       setDrag((current) =>
-        current && (current.over === at || current.hovered === key)
-          ? {
-              ...current,
-              over: current.over === at ? undefined : current.over,
-              hovered: current.hovered === key ? null : current.hovered,
-            }
-          : current,
+        !current || (current.over === over && current.hovered === hovered)
+          ? current
+          : { ...current, over, hovered },
       )
-    },
-    // Over a row that refuses the page, nothing shows as where it would land.
-    refuse: (key) => point(undefined, key),
-    drop: (target) => {
-      if (!drag || !canMoveTo(drag.page, target, side)) return
-      setDrag(null)
-      // The new parent unfolds, so the page stays in sight.
-      if (target) setExpanded(new Set([...expanded, target.replace(/\.md$/, '')]))
-      // With one side, calls stay as they were.
-      if (side) onMove(drag.page, target, side)
-      else onMove(drag.page, target)
-    },
-  }
+    return {
+      start: (page) => setDrag({ page, over: undefined, hovered: null }),
+      end: () => setDrag(null),
+      // Whether the dragged page may land at `target`, the row `key` (null for the top
+      // level); marks it as where it would land.
+      enter: (target, key) => {
+        const { drag: now } = latest.current
+        if (!now || !canMoveTo(now.page, target, side)) return false
+        point(landing(target), key)
+        return true
+      },
+      leave: (target, key) => {
+        const at = landing(target)
+        setDrag((current) =>
+          current && (current.over === at || current.hovered === key)
+            ? {
+                ...current,
+                over: current.over === at ? undefined : current.over,
+                hovered: current.hovered === key ? null : current.hovered,
+              }
+            : current,
+        )
+      },
+      // Over a row that refuses the page, nothing shows as where it would land.
+      refuse: (key) => point(undefined, key),
+      drop: (target) => {
+        const { drag: now, onMove: move } = latest.current
+        if (!now || !canMoveTo(now.page, target, side)) return
+        setDrag(null)
+        // The new parent unfolds, so the page stays in sight.
+        if (target) {
+          setExpanded((current) => new Set([...current, target.replace(/\.md$/, '')]))
+        }
+        // With one side, calls stay as they were.
+        if (side) move(now.page, target, side)
+        else move(now.page, target)
+      },
+    }
+  }, [side, topKey, setDrag])
+  const dragPage = drag?.page ?? null
+  const dragOver = drag?.over
+  const dragHovered = drag?.hovered ?? null
   const dropZone = {
     onDragOver: (event) => {
       if (dragging.enter(null, null)) {
@@ -549,7 +571,7 @@ function PageTree({
     },
   }
   const targetTone =
-    dragging.over === topKey ? 'outline-indigo-300 dark:outline-indigo-700' : 'outline-transparent'
+    dragOver === topKey ? 'outline-indigo-300 dark:outline-indigo-700' : 'outline-transparent'
 
   const state =
     notes.status === 'loading' ? (
@@ -587,6 +609,9 @@ function PageTree({
       onOpen={onOpen}
       onCreate={onCreate}
       dragging={dragging}
+      dragPage={dragPage}
+      dragOver={dragOver}
+      dragHovered={dragHovered}
       onPageMenu={onPageMenu}
       menuPath={menuPath}
       readOnly={readOnly}
@@ -759,7 +784,49 @@ function TreeLevel({ nodes, depth, ...rest }) {
   )
 }
 
-function TreeNode({
+// Whether `path`, a page path or folder key, is `node`'s row or one under it.
+function holds(node, path) {
+  if (path === null || path === undefined) return false
+  const key = path.replace(/\.md$/, '')
+  return key === node.key || key.startsWith(`${node.key}/`)
+}
+
+// The keys `before` and `after` (Sets, or Maps compared by value) don't agree on; the last
+// pair's, as every row compares the same two.
+let lastChange = { before: null, after: null, keys: [] }
+function changedKeys(before, after) {
+  if (lastChange.before === before && lastChange.after === after) return lastChange.keys
+  const differs = (key) =>
+    before instanceof Map ? before.get(key) !== after.get(key) : !before.has(key)
+  const keys = [...after.keys()].filter(differs)
+  for (const key of before.keys()) if (!after.has(key)) keys.push(key)
+  lastChange = { before, after, keys }
+  return keys
+}
+
+// Props that say which rows are active, open, lifted and so on: a change re-renders only the
+// rows it is about and the rows holding them.
+const ROW_PATHS = new Set(['activePath', 'menuPath', 'dragPage', 'dragOver', 'dragHovered'])
+const ROW_KEYS = new Set(['expanded', 'presence'])
+
+// Whether a row renders the same with `next` as with `prev`.
+function sameRow(prev, next) {
+  for (const name of Object.keys(next)) {
+    const before = prev[name]
+    const after = next[name]
+    if (before === after) continue
+    if (ROW_PATHS.has(name)) {
+      if (holds(next.node, before) || holds(next.node, after)) return false
+    } else if (ROW_KEYS.has(name)) {
+      if (changedKeys(before, after).some((key) => holds(next.node, key))) return false
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+const TreeNode = memo(function TreeNode({
   node,
   depth,
   expanded,
@@ -768,6 +835,9 @@ function TreeNode({
   onOpen,
   onCreate,
   dragging,
+  dragPage,
+  dragOver,
+  dragHovered,
   onPageMenu,
   menuPath,
   readOnly,
@@ -778,16 +848,15 @@ function TreeNode({
   const open = expanded.has(node.key)
   const hasChildren = node.children.length > 0
   const active = node.path !== null && node.path === activePath
-  const target = node.path !== null && dragging.over === node.path
+  const target = node.path !== null && dragOver === node.path
   const rowTone = target
     ? 'bg-indigo-100 ring-1 ring-indigo-300 ring-inset dark:bg-indigo-950/70 dark:ring-indigo-700'
     : active
       ? 'bg-stone-200/80 font-medium dark:bg-stone-800'
       : 'hover:bg-stone-200/50 dark:hover:bg-stone-800/60'
-  const lifted = dragging.page !== null && dragging.page === node.path
+  const lifted = dragPage !== null && dragPage === node.path
   // Held over a folded row, a page or a folder, a drag unfolds it so the page can go deeper.
-  const unfoldOnHover =
-    dragging.page !== null && dragging.hovered === node.key && hasChildren && !open
+  const unfoldOnHover = dragPage !== null && dragHovered === node.key && hasChildren && !open
   useEffect(() => {
     if (!unfoldOnHover) return undefined
     const timer = setTimeout(() => onToggle(node.key), UNFOLD_DELAY_MS)
@@ -927,6 +996,9 @@ function TreeNode({
               onOpen={onOpen}
               onCreate={onCreate}
               dragging={dragging}
+              dragPage={dragPage}
+              dragOver={dragOver}
+              dragHovered={dragHovered}
               onPageMenu={onPageMenu}
               menuPath={menuPath}
               readOnly={readOnly}
@@ -937,7 +1009,7 @@ function TreeNode({
       )}
     </li>
   )
-}
+}, sameRow)
 
 function SearchResults({ search, activePath, onOpen, labelSides }) {
   // Older results stay up while a new search runs; with none, show placeholders.

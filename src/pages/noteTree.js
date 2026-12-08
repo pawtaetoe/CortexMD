@@ -34,6 +34,32 @@ export function buildNoteTree(items) {
   return root
 }
 
+// `next`, a tree from `buildNoteTree`, with every node that reads as `prev`'s node at its key
+// (sub-pages included) replaced by that node, so rows that didn't change keep their objects
+// and skip rendering; `prev` itself when nothing changed.
+export function shareNodes(prev, next) {
+  const before = new Map(prev.map((node) => [node.key, node]))
+  let unchanged = prev.length === next.length
+  const shared = next.map((node, index) => {
+    const old = before.get(node.key)
+    const children = old ? shareNodes(old.children, node.children) : node.children
+    if (old && children === old.children && sameNode(old, node)) {
+      if (prev[index] !== old) unchanged = false
+      return old
+    }
+    unchanged = false
+    return children === node.children ? node : { ...node, children }
+  })
+  return unchanged ? prev : shared
+}
+
+const sameNode = (a, b) =>
+  a.path === b.path &&
+  a.title === b.title &&
+  a.icon === b.icon &&
+  (a.conflict === b.conflict ||
+    (a.conflict !== null && b.conflict !== null && a.conflict.original === b.conflict.original))
+
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
 
 function sortByTitle(nodes) {

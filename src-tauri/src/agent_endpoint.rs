@@ -293,9 +293,9 @@ mod tests {
     use super::*;
     use crate::agent_host::AppVaultHost;
     use crate::agent_token::tests::MemoryStore;
-    use crate::sides::SpaceRoots;
     use crate::sides::tests::{opened, space};
-    use crate::spaces::Space;
+    use crate::sides::{Side, SyncedRoots};
+    use crate::spaces::{AgentRoot, Space};
 
     // The tools over the Local and Server sides' vault threads, with what they told the window.
     fn tools(
@@ -305,12 +305,12 @@ mod tests {
         tools_with_spaces(local, server, Arc::default(), Vec::new())
     }
 
-    // As `tools`, with the spaces in `roots` open and listed as `listed`.
+    // As `tools`, with the roots in `roots` open and listed as `listed`.
     fn tools_with_spaces(
         local: &VaultService,
         server: &VaultService,
-        roots: Arc<SpaceRoots>,
-        listed: Vec<Space>,
+        roots: Arc<SyncedRoots>,
+        listed: Vec<AgentRoot>,
     ) -> (CortexMcp, Arc<StdMutex<Vec<Vec<String>>>>) {
         let heard = Arc::new(StdMutex::new(Vec::new()));
         let told = Arc::clone(&heard);
@@ -503,7 +503,7 @@ mod tests {
     async fn each_open_space_is_served_under_its_slug_as_its_role_and_access_allow() {
         let dir = tempfile::tempdir().unwrap();
         let (local, server) = (opened(&dir, "local"), opened(&dir, "server"));
-        let roots = Arc::new(SpaceRoots::default());
+        let roots = Arc::new(SyncedRoots::default());
         let cases = [
             ("team", "editor", "read_write", false),
             ("shown", "viewer", "read_write", false),
@@ -513,7 +513,8 @@ mod tests {
         ];
         for (slug, role, ..) in cases {
             let writable = role != "viewer";
-            roots.insert(slug.to_owned(), space(opened(&dir, slug), writable));
+            let side = Side::Space(slug.to_owned());
+            roots.insert(side, space(opened(&dir, slug), writable));
         }
         let mut spaces: Vec<Space> = cases
             .iter()
@@ -521,14 +522,23 @@ mod tests {
             .collect();
         // Listed but not open here: not served.
         spaces.push(space_entry("elsewhere", "editor", "read_write", false));
-        let (mcp, heard) = tools_with_spaces(&local, &server, Arc::clone(&roots), spaces);
+        let listed = spaces
+            .into_iter()
+            .filter_map(|space| {
+                let writable = space.for_agents()?;
+                let side = Side::Space(space.slug);
+                Some(AgentRoot { side, writable })
+            })
+            .collect();
+        let (mcp, heard) = tools_with_spaces(&local, &server, Arc::clone(&roots), listed);
         let mut client = Client::connect(mcp).await;
 
         let note = |path: &str| json!({ "path": path, "title": "Plan", "body": "Steps.\n" });
         let (failed, reply) = client.call("kb_create_note", note("@team/plan")).await;
         assert!(!failed, "{reply}");
         assert_eq!(reply["path"], "@team/plan.md");
-        assert_eq!(listed_notes(&roots, "team").await, ["plan.md"]);
+        let team = Side::Space("team".to_owned());
+        assert_eq!(listed_notes(&roots, &team).await, ["plan.md"]);
         assert_eq!(
             heard.lock().unwrap().last().unwrap(),
             &vec!["space:team:plan.md".to_owned()]
@@ -555,8 +565,60 @@ mod tests {
         assert_eq!(reply, json!([]));
     }
 
-    async fn listed_notes(roots: &SpaceRoots, slug: &str) -> Vec<String> {
-        listed(&roots.get(slug).unwrap().service).await
+    async fn listed_notes(roots: &SyncedRoots, side: &Side) -> Vec<String> {
+        listed(&roots.get(side).unwrap().service).await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_open_share_root_is_served_under_shared_at_its_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, server) = (opened(&dir, "local"), opened(&dir, "server"));
+        let roots = Arc::new(SyncedRoots::default());
+        let (acme, plan) = (
+            Side::Shared("acme".to_owned()),
+            Side::Shared("plan".to_owned()),
+        );
+        roots.insert(acme.clone(), space(opened(&dir, "acme"), true));
+        roots.insert(plan.clone(), space(opened(&dir, "plan"), false));
+        // A space named `shared` would hide the share roots: it isn't served.
+        let named_shared = Side::Space("shared".to_owned());
+        roots.insert(named_shared.clone(), space(opened(&dir, "s"), true));
+        let listed = vec![
+            AgentRoot {
+                side: acme.clone(),
+                writable: true,
+            },
+            AgentRoot {
+                side: plan,
+                writable: false,
+            },
+            AgentRoot {
+                side: named_shared,
+                writable: true,
+            },
+        ];
+        let (mcp, heard) = tools_with_spaces(&local, &server, Arc::clone(&roots), listed);
+        let mut client = Client::connect(mcp).await;
+
+        let note = |path: &str| json!({ "path": path, "title": "Plan", "body": "Steps.\n" });
+        let (failed, reply) = client
+            .call("kb_create_note", note("@shared/acme/acme/plan"))
+            .await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply["path"], "@shared/acme/acme/plan.md");
+        assert_eq!(listed_notes(&roots, &acme).await, ["acme/plan.md"]);
+        assert_eq!(
+            heard.lock().unwrap().last().unwrap(),
+            &vec!["shared:acme:acme/plan.md".to_owned()]
+        );
+        let (failed, reply) = client
+            .call("kb_create_note", note("@shared/plan/plan/x"))
+            .await;
+        assert!(failed);
+        assert_eq!(reply["code"], "POLICY_DENIED");
+        let (failed, reply) = client.call("kb_search", json!({ "query": "steps" })).await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply[0]["path"], "@shared/acme/acme/plan.md");
     }
 
     #[tokio::test(flavor = "multi_thread")]

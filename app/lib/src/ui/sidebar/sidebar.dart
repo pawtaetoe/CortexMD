@@ -4,8 +4,11 @@
 import 'package:flutter/material.dart';
 
 import '../../rust/api/tree.dart';
+import '../../state/page_actions.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/workspace.dart';
+import '../page/page_menu.dart';
+import '../popup.dart';
 import '../pressable.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
@@ -276,6 +279,9 @@ class SideSection extends StatelessWidget {
                 onOpen: onOpen,
                 onToggle: sidebar.toggle,
                 onDrop: (page, parent) => workspace.movePage(page, parent: parent),
+                onMenu: (anchor, path, {at}) =>
+                    showMenuFrom(anchor, pageMenu(anchor, workspace, path), at: at),
+                onAddInside: workspace.newSubPage,
               );
             },
             childCount: rows.length,

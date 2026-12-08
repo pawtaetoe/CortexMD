@@ -1,8 +1,11 @@
 // One sidebar row: a caret for a page with sub-pages, its icon and title. Only its mark
 // listens to the open page, so a page switch rebuilds the two rows whose mark moved. A page
-// drags onto another to move inside it; rows that moved slide to their places (FLIP).
+// drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
+// row opens its page menu from its ⋯, a right-click or, on a phone, a long press.
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
@@ -29,6 +32,9 @@ class DraggedPage {
   final String path;
 }
 
+// Opens the page menu of the page at `path` from `anchor`, or at the window point `at`.
+typedef RowMenu = void Function(BuildContext anchor, String path, {Offset? at});
+
 class TreeRowTile extends StatelessWidget {
   const TreeRowTile({
     super.key,
@@ -41,6 +47,8 @@ class TreeRowTile extends StatelessWidget {
     required this.onOpen,
     required this.onToggle,
     required this.onDrop,
+    required this.onMenu,
+    required this.onAddInside,
     this.touch = false,
   });
 
@@ -57,12 +65,25 @@ class TreeRowTile extends StatelessWidget {
   final void Function(String path, String title) onOpen;
   final void Function(String key) onToggle;
   final void Function(String page, String parent) onDrop;
+  final RowMenu onMenu;
+  final void Function(String parent) onAddInside;
 
   @override
   Widget build(BuildContext context) {
     final row = shown.row;
     final path = row.path;
     final hasChildren = row.descendants > 0 && shown.parentTitle == null;
+    final caret = SizedBox(
+      width: touch ? touchTarget - Space.sm : _caretWidth,
+      child: hasChildren
+          ? _Caret(
+              touch: touch,
+              expanded: shown.expanded,
+              title: row.title,
+              onTap: () => onToggle(row.key),
+            )
+          : null,
+    );
     Widget body = ValueSelector<String?, bool>(
       listenable: currentPath,
       select: (current) => path != null && current == path,
@@ -81,44 +102,205 @@ class TreeRowTile extends StatelessWidget {
             ),
     );
     if (path != null && writable) {
-      body = _Dragging(path: path, title: row.title, onDrop: onDrop, touch: touch, child: body);
+      body = _Dragging(
+        path: path,
+        title: row.title,
+        onDrop: onDrop,
+        touch: touch,
+        onHeld: (anchor) => onMenu(anchor, path),
+        child: body,
+      );
     }
+    final padding = EdgeInsets.only(left: shown.depth * _indent);
+    // A phone's row takes a tap anywhere in its height.
+    final align = touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
     return FlipSlide(
       generation: generation,
       from: animate ? Offset(0, shown.slide * (touch ? touchRowExtent : rowExtent)) : Offset.zero,
       fadeIn: animate && shown.fresh,
-      child: Padding(
-        padding: EdgeInsets.only(left: shown.depth * _indent),
-        child: Row(
-          // A phone's row takes a tap anywhere in its height.
-          crossAxisAlignment: touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: touch ? touchTarget - Space.sm : _caretWidth,
-              child: hasChildren
-                  ? _Caret(
-                      touch: touch,
-                      expanded: shown.expanded,
-                      title: row.title,
-                      onTap: () => onToggle(row.key),
-                    )
-                  : null,
+      child: path == null
+          ? Padding(
+              padding: padding,
+              child: Row(
+                crossAxisAlignment: align,
+                children: [
+                  caret,
+                  Expanded(child: body),
+                ],
+              ),
+            )
+          : _PageRow(
+              path: path,
+              title: row.title,
+              touch: touch,
+              writable: writable,
+              onMenu: onMenu,
+              onAddInside: onAddInside,
+              builder: (actions) => Padding(
+                padding: padding,
+                child: Row(
+                  crossAxisAlignment: align,
+                  children: [
+                    caret,
+                    Expanded(child: body),
+                    actions,
+                  ],
+                ),
+              ),
             ),
-            Expanded(child: body),
-          ],
+    );
+  }
+}
+
+// A page's row with its ⋯ (and, on desktop, "+" to add a page inside), shown while the
+// pointer is over the row or the keyboard is on them, always on a phone. A right-click, the
+// Menu key or Shift+F10 opens the page menu too; on a phone a long press does. Hovering
+// rebuilds the buttons alone.
+class _PageRow extends StatefulWidget {
+  const _PageRow({
+    required this.path,
+    required this.title,
+    required this.touch,
+    required this.writable,
+    required this.onMenu,
+    required this.onAddInside,
+    required this.builder,
+  });
+
+  final String path;
+  final String title;
+  final bool touch;
+  final bool writable;
+  final RowMenu onMenu;
+  final void Function(String parent) onAddInside;
+  final Widget Function(Widget actions) builder;
+
+  @override
+  State<_PageRow> createState() => _PageRowState();
+}
+
+class _PageRowState extends State<_PageRow> {
+  final _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
+
+  void _menu({Offset? at}) => widget.onMenu(context, widget.path, at: at);
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = _RowActions(
+      title: widget.title,
+      shown: widget.touch ? null : _hovered,
+      onMenu: (anchor) => widget.onMenu(anchor, widget.path),
+      onAddInside: widget.writable && !widget.touch ? () => widget.onAddInside(widget.path) : null,
+    );
+    Widget row = widget.builder(actions);
+    // A row its section can't drag still opens its menu on a long press.
+    if (widget.touch && !widget.writable) {
+      row = GestureDetector(onLongPress: _menu, child: row);
+    }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.contextMenu): _menu,
+        const SingleActivator(LogicalKeyboardKey.f10, shift: true): _menu,
+      },
+      child: MouseRegion(
+        onEnter: (_) => _hovered.value = true,
+        onExit: (_) => _hovered.value = false,
+        child: GestureDetector(
+          onSecondaryTapUp: (details) => _menu(at: details.globalPosition),
+          child: row,
         ),
       ),
     );
   }
 }
 
-// Drags the row's page, and takes another page dropped on it inside.
-class _Dragging extends StatelessWidget {
+class _RowActions extends StatefulWidget {
+  const _RowActions({
+    required this.title,
+    required this.shown,
+    required this.onMenu,
+    required this.onAddInside,
+  });
+
+  final String title;
+  // Whether the pointer is over the row; null on a phone, where they always show.
+  final ValueListenable<bool>? shown;
+  final void Function(BuildContext anchor) onMenu;
+  final VoidCallback? onAddInside;
+
+  @override
+  State<_RowActions> createState() => _RowActionsState();
+}
+
+class _RowActionsState extends State<_RowActions> {
+  final _focused = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _focused.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final touch = widget.shown == null;
+    final buttons = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) => _focused.value = focused,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Builder(
+            builder: (anchor) => Pressable(
+              onPressed: () => widget.onMenu(anchor),
+              label: 'Options for ${widget.title}',
+              padding: EdgeInsets.all(touch ? 12 : 3),
+              child: Icon(Icons.more_horiz, size: touch ? 20 : 15, color: palette.muted),
+            ),
+          ),
+          if (widget.onAddInside != null)
+            Pressable(
+              onPressed: widget.onAddInside,
+              label: 'Add a page inside ${widget.title}',
+              padding: const EdgeInsets.all(3),
+              child: Icon(Icons.add, size: 15, color: palette.muted),
+            ),
+        ],
+      ),
+    );
+    final shown = widget.shown;
+    if (shown == null) return buttons;
+    return ListenableBuilder(
+      listenable: Listenable.merge([shown, _focused]),
+      child: buttons,
+      builder: (context, child) =>
+          // Hidden from sight only; screen readers still reach them.
+          Opacity(
+            opacity: shown.value || _focused.value ? 1 : 0,
+            alwaysIncludeSemantics: true,
+            child: child,
+          ),
+    );
+  }
+}
+
+// Drags the row's page, and takes another page dropped on it inside. On a phone the drag
+// starts with a long press; let go without moving, the press opens the page menu instead.
+class _Dragging extends StatefulWidget {
   const _Dragging({
     required this.path,
     required this.title,
     required this.onDrop,
     required this.touch,
+    required this.onHeld,
     required this.child,
   });
 
@@ -126,11 +308,28 @@ class _Dragging extends StatelessWidget {
   final String title;
   final void Function(String page, String parent) onDrop;
   final bool touch;
+  final void Function(BuildContext anchor) onHeld;
   final Widget child;
+
+  @override
+  State<_Dragging> createState() => _DraggingState();
+}
+
+class _DraggingState extends State<_Dragging> {
+  // How far a long press's drag has gone.
+  var _travel = 0.0;
+
+  void _ended(DraggableDetails details) {
+    if (!details.wasAccepted && _travel < kTouchSlop && mounted) widget.onHeld(context);
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final path = widget.path;
+    final title = widget.title;
+    final onDrop = widget.onDrop;
+    final child = widget.child;
     return DragTarget<DraggedPage>(
       onWillAcceptWithDetails: (details) => canMoveTo(details.data.path, path),
       onAcceptWithDetails: (details) => onDrop(details.data.path, path),
@@ -143,10 +342,13 @@ class _Dragging extends StatelessWidget {
             width: 2,
           ),
         ),
-        child: touch
+        child: widget.touch
             ? LongPressDraggable<DraggedPage>(
                 data: DraggedPage(path),
                 dragAnchorStrategy: pointerDragAnchorStrategy,
+                onDragStarted: () => _travel = 0,
+                onDragUpdate: (details) => _travel += details.delta.distance,
+                onDragEnd: _ended,
                 feedback: _DragFeedback(title: title),
                 childWhenDragging: Opacity(opacity: 0.4, child: child),
                 child: child,

@@ -3,7 +3,6 @@
 // profile mode (README); BENCH_BUDGET_FACTOR=3 allows 3× the budgets on noisy machines.
 import 'dart:io';
 
-import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -22,6 +21,8 @@ const _budgets = {
   'Palette open': 50.0,
   'Palette selection change': 16.0,
   'Sidebar expand/collapse': 50.0,
+  'Tab reorder': 50.0,
+  'Section fold': 50.0,
 };
 
 double _budgetFactor() {
@@ -51,7 +52,7 @@ void main() {
     Future<void> rest() => tester.pump(_settle);
 
     // Page switch: a different top-level page each round, read through app-core.
-    final top = sidebar.rowsOf(SideKind.local).value;
+    final top = sidebar.rowsOf('local').value;
     for (var round = 0; round < _rounds; round++) {
       final row = top[round].row;
       await timer.time(
@@ -85,7 +86,7 @@ void main() {
     await palette.search('sync');
     await rest();
     for (var round = 0; round < _rounds; round++) {
-      final expected = (palette.selected.value + 1) % palette.results.value.hits.length;
+      final expected = (palette.selected.value + 1) % palette.results.value.items.length;
       await timer.time(
         'Palette selection change',
         () => palette.move(1),
@@ -99,11 +100,31 @@ void main() {
     // Expand, then collapse, a top-level page with sub-pages.
     final parent = top.firstWhere((shown) => shown.row.descendants > 0).row;
     for (var round = 0; round < _rounds; round++) {
-      final before = sidebar.rowsOf(SideKind.local).value.length;
+      final before = sidebar.rowsOf('local').value.length;
       await timer.time(
         'Sidebar expand/collapse',
         () => sidebar.toggle(parent.key),
-        () => sidebar.rowsOf(SideKind.local).value.length != before,
+        () => sidebar.rowsOf('local').value.length != before,
+      );
+      await rest();
+    }
+
+    // Move the last tab to the front, a third tab making each move a real one.
+    tabs.open(PageTarget(top[1].row.path!, top[1].row.title));
+    await rest();
+    for (var round = 0; round < _rounds; round++) {
+      final id = tabs.tabs.value.last.id;
+      await timer.time('Tab reorder', () => tabs.move(id, 0), () => tabs.tabs.value.first.id == id);
+      await rest();
+    }
+
+    // Fold, then unfold, the whole Local section.
+    for (var round = 0; round < _rounds; round++) {
+      final folded = sidebar.foldedOf('local').value;
+      await timer.time(
+        'Section fold',
+        () => sidebar.toggleSection('local'),
+        () => sidebar.foldedOf('local').value != folded,
       );
       await rest();
     }

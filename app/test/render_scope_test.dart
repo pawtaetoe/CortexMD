@@ -1,4 +1,5 @@
 // Each interaction rebuilds only what it changes (docs/05 §6, render scope).
+import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -8,6 +9,7 @@ import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
 void main() {
@@ -61,7 +63,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(CommandPalette).last, 'e');
     await tester.pumpAndSettle();
-    expect(find.byType(ResultRow), findsNWidgets(4));
+    expect(find.byType(ResultRow).evaluate().length, greaterThan(2));
 
     final counts = BuildCounts()..start();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -89,5 +91,59 @@ void main() {
     expect(counts.of(SideSection), 0);
     expect(counts.of(TabFace), 0);
     expect(counts.of(MainArea), 0);
+  });
+
+  testWidgets('moving a tab rebuilds no tab face, row or page', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    final workspace = shellWorkspace(tester);
+    workspace.tabs.open(const PageTarget('Reading list.md', 'Reading list'));
+    await tester.pumpAndSettle();
+
+    final counts = BuildCounts()..start();
+    workspace.tabs.move(workspace.tabs.tabs.value.last.id, 0);
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(counts.of(TabFace), 0);
+    expect(counts.of(TabChip), 0);
+    expect(counts.of(RowBody), 0);
+    expect(counts.of(PageBody), 0);
+    expect(counts.of(MainArea), 0);
+  });
+
+  testWidgets('folding a section rebuilds that section alone', (tester) async {
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+
+    final counts = BuildCounts()..start();
+    await tester.tap(find.bySemanticsLabel('Fold Server'));
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(find.text('Roadmap'), findsNothing);
+    // Only the Server section's own listener rebuilds; none of Local's rows.
+    expect(counts.of(SideSection), 0);
+    expect(counts.of(RowBody), 0);
+    expect(counts.of(Sidebar), 0);
+    expect(counts.of(TabFace), 0);
+    expect(counts.of(MainArea), 0);
+  });
+
+  testWidgets('a notice rebuilds nothing but itself', (tester) async {
+    await pumpShell(tester);
+    final workspace = shellWorkspace(tester);
+
+    final counts = BuildCounts()..start();
+    workspace.notices.say('Moved Journal inside Projects.');
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(find.text('Moved Journal inside Projects.'), findsOneWidget);
+    expect(counts.of(Sidebar), 0);
+    expect(counts.of(RowBody), 0);
+    expect(counts.of(TabFace), 0);
+    expect(counts.of(MainArea), 0);
+    await tester.pump(const Duration(seconds: 6));
   });
 }

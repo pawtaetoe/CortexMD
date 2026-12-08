@@ -1,6 +1,8 @@
 // Pumps the whole app over a FakeBackend at a desktop window size, and counts widget
 // builds by type through Flutter's debug rebuild hook.
+import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/app.dart';
+import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,6 +18,9 @@ Future<FakeBackend> pumpShell(WidgetTester tester, {FakeBackend? backend}) async
   await tester.pumpAndSettle();
   return fake;
 }
+
+// The workspace the pumped shell shows.
+Workspace shellWorkspace(WidgetTester tester) => tester.widget<Shell>(find.byType(Shell)).workspace;
 
 // Builds per widget type while counting.
 class BuildCounts {

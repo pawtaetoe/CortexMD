@@ -252,7 +252,7 @@ void main() {
     ) async {
       await pumpShell(tester);
       await _openSettings(tester);
-      expect(find.text('Advanced'), findsOneWidget);
+      await _scrollTo(tester, find.text('Advanced'));
       expect(find.text('Save token'), findsNothing);
       expect(find.text('Agent tokens'), findsNothing);
 

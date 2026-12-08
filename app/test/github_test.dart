@@ -8,6 +8,7 @@ import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/selector.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
@@ -55,7 +56,7 @@ void main() {
       );
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
-      expect(find.text('Advanced'), findsOneWidget);
+      expect(find.byType(SettingsView), findsOneWidget);
     });
 
     testWidgets('with no repositories chosen it says so', (tester) async {

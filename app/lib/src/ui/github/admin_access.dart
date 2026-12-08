@@ -1,5 +1,5 @@
 // Who and what reaches the repository (docs/04 §5): collaborators and their invitations,
-// rulesets with the Protect default branch template, and deploy keys.
+// rulesets with their rules and the Protect default branch template, and deploy keys.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_admin.dart';
@@ -7,10 +7,12 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../confirm.dart';
+import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'admin_details.dart';
 import 'admin_view.dart';
 
 const _roles = ['read', 'triage', 'write', 'maintain', 'admin'];
@@ -208,6 +210,8 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
   var _requirePullRequest = true;
   var _blockForcePush = true;
   var _busy = false;
+  // The ruleset whose rules show, by id.
+  int? _viewing;
 
   @override
   Future<List<RepoRuleset>> load() => widget.workspace.backend.repoAdmin.rulesets(widget.repo);
@@ -263,35 +267,63 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
         ...loadState(context),
         if (rulesets != null && rulesets.isEmpty) const NoneYet('No rulesets yet.'),
         if (rulesets != null)
-          for (final ruleset in rulesets)
+          for (final ruleset in rulesets) ...[
             SettingsRow(
               label: ruleset.name,
               detail: ruleset.target == null ? null : 'For ${ruleset.target}es',
-              child: Builder(
-                builder: (context) => Pressable(
-                  label: 'Enforcement: ${_enforcementName(ruleset.enforcement)}',
-                  onPressed: () => showMenuFrom(context, [
-                    for (final each in const ['active', 'evaluate', 'disabled'])
-                      MenuEntry(
-                        _enforcementName(each),
-                        () => _enforce(ruleset, each),
-                        checked: each == ruleset.enforcement,
-                        destructive: each == 'disabled',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Builder(
+                    builder: (context) => Pressable(
+                      label: 'Enforcement: ${_enforcementName(ruleset.enforcement)}',
+                      onPressed: () => showMenuFrom(context, [
+                        for (final each in const ['active', 'evaluate', 'disabled'])
+                          MenuEntry(
+                            _enforcementName(each),
+                            () => _enforce(ruleset, each),
+                            checked: each == ruleset.enforcement,
+                            destructive: each == 'disabled',
+                          ),
+                      ]),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _enforcementName(ruleset.enforcement),
+                            style: TextStyle(fontSize: Font.ui, color: palette.text),
+                          ),
+                          Icon(Icons.expand_more, size: 16, color: palette.muted),
+                        ],
                       ),
-                  ]),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _enforcementName(ruleset.enforcement),
-                        style: TextStyle(fontSize: Font.ui, color: palette.text),
-                      ),
-                      Icon(Icons.expand_more, size: 16, color: palette.muted),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: Space.sm),
+                  Semantics(
+                    expanded: _viewing == ruleset.id,
+                    child: LabelButton(
+                      _viewing == ruleset.id ? 'Hide rules' : 'View rules',
+                      onPressed: () =>
+                          setState(() => _viewing = _viewing == ruleset.id ? null : ruleset.id),
+                    ),
+                  ),
+                ],
               ),
             ),
+            AnimatedSize(
+              duration: Motion.switchFor(context),
+              curve: Motion.curve,
+              alignment: Alignment.topCenter,
+              child: _viewing == ruleset.id
+                  ? RulesetDetail(
+                      key: ValueKey(ruleset.id),
+                      workspace: widget.workspace,
+                      repo: widget.repo,
+                      id: ruleset.id,
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
         const SizedBox(height: Space.lg),
         Text(
           'Protect the default branch',

@@ -2,6 +2,7 @@
 // render scope (docs/05 §6).
 import 'package:cortexmd/src/core/presence.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
+import 'package:cortexmd/src/ui/github/admin_details.dart';
 import 'package:cortexmd/src/ui/github/admin_view.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
@@ -232,6 +233,43 @@ void main() {
       await tester.tap(find.text('Remove').last);
       await tester.pumpAndSettle();
       expect(fake.repoAdmin.calls, ['remove grace']);
+    });
+
+    testWidgets('a ruleset unfolds its target and rules in words', (tester) async {
+      await _openAdmin(tester);
+      await tester.tap(find.text('Rulesets'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View rules'));
+      await tester.pumpAndSettle();
+
+      Finder shown(String words) =>
+          find.descendant(of: find.byType(RulesetDetail), matching: find.text(words));
+      expect(shown('the default branch, release/*'), findsOneWidget);
+      expect(shown('Block deletion'), findsOneWidget);
+      expect(shown('Block force pushes'), findsOneWidget);
+      expect(shown('Require a pull request before merging'), findsOneWidget);
+      expect(shown('Required approving review count: 1'), findsOneWidget);
+      expect(shown('Dismiss stale reviews on push: Yes'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^Rules of Protect main')), findsOneWidget);
+
+      await tester.tap(find.text('Hide rules'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RulesetDetail), findsNothing);
+    });
+
+    testWidgets('a webhook lists its deliveries, each sent again on Redeliver', (tester) async {
+      final fake = await _openAdmin(tester);
+      await tester.tap(find.text('Webhooks'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deliveries'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Answered 500'), findsOneWidget);
+      expect(find.textContaining('Answered 200'), findsOneWidget);
+      await tester.tap(find.text('Redeliver').first);
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, ['redeliver 902 to hook 7']);
+      expect(find.text('Sent the push delivery again.'), findsOneWidget);
     });
 
     testWidgets('making the repository public needs its name typed', (tester) async {

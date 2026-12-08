@@ -330,6 +330,14 @@ class FakeRepoAdmin implements RepoAdminCalls {
   ];
 
   @override
+  Future<RulesetView> ruleset(String repo, int id) async => const RulesetView(
+    ruleset: RepoRuleset(id: 1, name: 'Protect main', target: 'branch', enforcement: 'active'),
+    conditions: '{\n  "ref_name": {\n    "exclude": [],\n    "include": [\n      "~DEFAULT_BRANCH",\n      "refs/heads/release/*"\n    ]\n  }\n}',
+    rules:
+        '[\n  {\n    "type": "deletion"\n  },\n  {\n    "type": "non_fast_forward"\n  },\n  {\n    "parameters": {\n      "dismiss_stale_reviews_on_push": true,\n      "required_approving_review_count": 1\n    },\n    "type": "pull_request"\n  }\n]',
+  );
+
+  @override
   Future<void> setEnforcement(String repo, int id, String enforcement) async =>
       calls.add('ruleset $id $enforcement');
 
@@ -416,6 +424,28 @@ class FakeRepoAdmin implements RepoAdminCalls {
 
   @override
   Future<void> pingHook(String repo, int id) async => calls.add('ping hook $id');
+
+  @override
+  Future<List<HookDelivery>> deliveries(String repo, int hookId) async => const [
+    HookDelivery(
+      id: 902,
+      event: 'push',
+      statusCode: 500,
+      deliveredAt: '2026-12-08T09:30:00Z',
+      redelivery: false,
+    ),
+    HookDelivery(
+      id: 901,
+      event: 'ping',
+      statusCode: 200,
+      deliveredAt: '2026-12-07T16:00:00Z',
+      redelivery: false,
+    ),
+  ];
+
+  @override
+  Future<void> redeliver(String repo, int hookId, int deliveryId) async =>
+      calls.add('redeliver $deliveryId to hook $hookId');
 
   @override
   Future<List<RepoDeployKey>> deployKeys(String repo) async => const [

@@ -269,6 +269,14 @@ class AreaColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    // Its own Material, so check tiles' ink shows over the page's fill.
+    return Material(
+      type: MaterialType.transparency,
+      child: _list(palette),
+    );
+  }
+
+  Widget _list(Palette palette) {
     return ListView(
       padding: const EdgeInsets.only(bottom: 120),
       children: [

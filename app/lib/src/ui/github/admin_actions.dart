@@ -1,14 +1,16 @@
-// Actions runs and workflows, and webhooks (docs/04 §5). A webhook's secret goes in a
-// masked field once and is never shown again.
+// Actions runs and workflows, and webhooks with their deliveries (docs/04 §5). A webhook's
+// secret goes in a masked field once and is never shown again.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../motion.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'admin_details.dart';
 import 'admin_view.dart';
 
 class ActionsArea extends StatefulWidget {
@@ -239,6 +241,8 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
   final _secret = TextEditingController();
   final _events = TextEditingController(text: 'push');
   var _busy = false;
+  // The webhook whose deliveries show, by id.
+  int? _viewing;
 
   @override
   Future<List<RepoHook>> load() => widget.workspace.backend.repoAdmin.hooks(widget.repo);
@@ -307,7 +311,7 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
         ...loadState(context),
         if (hooks != null && hooks.isEmpty) const NoneYet('No webhooks yet.'),
         if (hooks != null)
-          for (final hook in hooks)
+          for (final hook in hooks) ...[
             SettingsRow(
               label: hook.url ?? 'A webhook',
               detail:
@@ -325,10 +329,33 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
                     ),
                   ),
                   const SizedBox(width: Space.sm),
+                  Semantics(
+                    expanded: _viewing == hook.id,
+                    child: LabelButton(
+                      _viewing == hook.id ? 'Hide deliveries' : 'Deliveries',
+                      onPressed: () =>
+                          setState(() => _viewing = _viewing == hook.id ? null : hook.id),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
                   LabelButton('Delete…', onPressed: () => _delete(hook)),
                 ],
               ),
             ),
+            AnimatedSize(
+              duration: Motion.switchFor(context),
+              curve: Motion.curve,
+              alignment: Alignment.topCenter,
+              child: _viewing == hook.id
+                  ? HookDeliveries(
+                      key: ValueKey(hook.id),
+                      workspace: widget.workspace,
+                      repo: widget.repo,
+                      hook: hook,
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
         AddRow(
           children: [
             Expanded(

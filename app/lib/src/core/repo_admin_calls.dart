@@ -43,6 +43,9 @@ abstract interface class RepoAdminCalls {
 
   Future<List<RepoRuleset>> rulesets(String repo);
 
+  // One ruleset with its conditions and rules as GitHub's JSON, laid out to read.
+  Future<RulesetView> ruleset(String repo, int id);
+
   Future<void> setEnforcement(String repo, int id, String enforcement);
 
   Future<void> protectDefault(
@@ -69,6 +72,11 @@ abstract interface class RepoAdminCalls {
   Future<void> deleteHook(String repo, int id);
 
   Future<void> pingHook(String repo, int id);
+
+  // A webhook's newest deliveries, newest first.
+  Future<List<HookDelivery>> deliveries(String repo, int hookId);
+
+  Future<void> redeliver(String repo, int hookId, int deliveryId);
 
   Future<List<RepoDeployKey>> deployKeys(String repo);
 
@@ -156,6 +164,9 @@ class RustRepoAdminCalls implements RepoAdminCalls {
   Future<List<RepoRuleset>> rulesets(String repo) => _app.githubAdminRulesets(repo: repo);
 
   @override
+  Future<RulesetView> ruleset(String repo, int id) => _app.githubAdminRuleset(repo: repo, id: id);
+
+  @override
   Future<void> setEnforcement(String repo, int id, String enforcement) =>
       _app.githubAdminSetEnforcement(repo: repo, id: id, enforcement: enforcement);
 
@@ -208,6 +219,14 @@ class RustRepoAdminCalls implements RepoAdminCalls {
 
   @override
   Future<void> pingHook(String repo, int id) => _app.githubAdminPingHook(repo: repo, id: id);
+
+  @override
+  Future<List<HookDelivery>> deliveries(String repo, int hookId) =>
+      _app.githubAdminDeliveries(repo: repo, id: hookId);
+
+  @override
+  Future<void> redeliver(String repo, int hookId, int deliveryId) =>
+      _app.githubAdminRedeliver(repo: repo, hookId: hookId, deliveryId: deliveryId);
 
   @override
   Future<List<RepoDeployKey>> deployKeys(String repo) => _app.githubAdminDeployKeys(repo: repo);

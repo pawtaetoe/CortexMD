@@ -539,8 +539,11 @@ pub(crate) mod tests {
     use cortex_server::domain::events::EventBus;
     use cortex_server::domain::git::Git;
     use cortex_server::domain::git_worker::WorkerSettings;
+    use cortex_server::domain::link_guard::LinkGuard;
+    use cortex_server::domain::links::{LinkKey, Passwords, PublicLinks};
+    use cortex_server::domain::presence::SystemClock;
     use cortex_server::domain::vault_host::{VaultHost, create_vault};
-    use cortex_server::http::{AppState, router};
+    use cortex_server::http::{AppState, public_router, router};
     use tokio_util::sync::CancellationToken;
 
     use super::*;
@@ -598,6 +601,8 @@ pub(crate) mod tests {
     // A real cortex-server on a local port, with `alice` as admin.
     pub(crate) struct Running {
         pub(crate) url: String,
+        // The public links listener, when on.
+        pub(crate) public_url: Option<String>,
         pub(crate) directory: Arc<Directory>,
         pub(crate) vaults: Arc<VaultHost>,
         dir: tempfile::TempDir,
@@ -621,6 +626,28 @@ pub(crate) mod tests {
 
     // As `serve`, its router changed by `wrap` first.
     pub(crate) async fn serve_with(wrap: impl FnOnce(axum::Router) -> axum::Router) -> Running {
+        start(wrap, false).await
+    }
+
+    // As `serve`, with public links served on a second local port.
+    pub(crate) async fn serve_public() -> Running {
+        start(|router| router, true).await
+    }
+
+    // A local port and its address.
+    async fn bind() -> (tokio::net::TcpListener, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    fn serve_on(listener: tokio::net::TcpListener, app: axum::Router) {
+        let app: IntoMakeServiceWithConnectInfo<_, SocketAddr> =
+            app.into_make_service_with_connect_info();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    }
+
+    async fn start(wrap: impl FnOnce(axum::Router) -> axum::Router, public: bool) -> Running {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
@@ -644,7 +671,7 @@ pub(crate) mod tests {
             .await
             .unwrap(),
         );
-        let state = AppState::new(
+        let mut state = AppState::new(
             Arc::clone(&directory),
             Arc::clone(&vaults),
             events,
@@ -652,13 +679,31 @@ pub(crate) mod tests {
             TrustedProxy::None,
             CancellationToken::new(),
         );
-        let app: IntoMakeServiceWithConnectInfo<_, SocketAddr> =
-            wrap(router(state)).into_make_service_with_connect_info();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let public_url = match public {
+            true => {
+                // Bound first, as each link's address names it.
+                let (listener, url) = bind().await;
+                let webview = dir.path().join("webview");
+                std::fs::create_dir_all(&webview).unwrap();
+                std::fs::write(webview.join("webview.html"), "<!doctype html>").unwrap();
+                state.links = Some(Arc::new(PublicLinks {
+                    key: LinkKey::load_or_create(&data.link_key()).unwrap(),
+                    url: url.clone(),
+                    passwords: Passwords::with_cost(64, 1),
+                    guard: LinkGuard::new(Arc::new(SystemClock)),
+                    proxy: TrustedProxy::None,
+                    webview,
+                }));
+                serve_on(listener, public_router(state.clone()));
+                Some(url)
+            }
+            false => None,
+        };
+        let (listener, url) = bind().await;
+        serve_on(listener, wrap(router(state)));
         Running {
             url,
+            public_url,
             directory,
             vaults,
             dir,

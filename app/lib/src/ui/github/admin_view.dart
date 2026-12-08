@@ -270,10 +270,7 @@ class AreaColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     // Its own Material, so check tiles' ink shows over the page's fill.
-    return Material(
-      type: MaterialType.transparency,
-      child: _list(palette),
-    );
+    return Material(type: MaterialType.transparency, child: _list(palette));
   }
 
   Widget _list(Palette palette) {

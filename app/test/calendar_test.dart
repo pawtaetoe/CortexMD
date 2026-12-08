@@ -226,9 +226,7 @@ void main() {
     expect(title, findsOneWidget);
     final text = tester.widget<Text>(title);
     expect(text.overflow, TextOverflow.ellipsis);
-    final block = tester.getRect(
-      find.ancestor(of: title, matching: find.byType(Positioned)).first,
-    );
+    final block = tester.getRect(find.ancestor(of: title, matching: find.byType(Positioned)).first);
     expect(text.maxLines, ((block.height - 8) / (12 * 1.3)).floor());
     expect(text.maxLines, greaterThan(2));
     // A half-hour block keeps one line, time first.

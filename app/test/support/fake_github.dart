@@ -333,8 +333,7 @@ class FakeRepoAdmin implements RepoAdminCalls {
   Future<RulesetView> ruleset(String repo, int id) async => const RulesetView(
     ruleset: RepoRuleset(id: 1, name: 'Protect main', target: 'branch', enforcement: 'active'),
     conditions: '{\n  "ref_name": {\n    "exclude": [],\n    "include": [\n      "~DEFAULT_BRANCH",\n      "refs/heads/release/*"\n    ]\n  }\n}',
-    rules:
-        '[\n  {\n    "type": "deletion"\n  },\n  {\n    "type": "non_fast_forward"\n  },\n  {\n    "parameters": {\n      "dismiss_stale_reviews_on_push": true,\n      "required_approving_review_count": 1\n    },\n    "type": "pull_request"\n  }\n]',
+    rules: '[\n  {\n    "type": "deletion"\n  },\n  {\n    "type": "non_fast_forward"\n  },\n  {\n    "parameters": {\n      "dismiss_stale_reviews_on_push": true,\n      "required_approving_review_count": 1\n    },\n    "type": "pull_request"\n  }\n]',
   );
 
   @override

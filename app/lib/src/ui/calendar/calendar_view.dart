@@ -297,12 +297,7 @@ class EventChip extends StatelessWidget {
     final allDay = event.time == null;
     final words = [if (showTime && !allDay) event.time!, event.title].join(' ');
     final style = TextStyle(fontSize: Font.small, height: _lineHeight, color: palette.text);
-    Widget oneLine() => Text(
-      words,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
-    );
+    Widget oneLine() => Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
     // As many lines as the block's height holds; the time alone on the first when two fit.
     Widget wrapped() => LayoutBuilder(
       builder: (context, size) {

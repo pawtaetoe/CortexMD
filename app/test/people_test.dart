@@ -131,7 +131,10 @@ void main() {
       final fake = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
-      final account = find.ancestor(of: find.text('Account'), matching: find.byType(SettingsSection));
+      final account = find.ancestor(
+        of: find.text('Account'),
+        matching: find.byType(SettingsSection),
+      );
       await _scrollTo(tester, find.descendant(of: account, matching: find.text('Edit')));
       await _tapShown(tester, find.descendant(of: account, matching: find.text('Edit')));
 

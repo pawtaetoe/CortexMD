@@ -215,7 +215,12 @@ String _when(BuildContext context, String iso) {
 }
 
 class HookDeliveries extends StatefulWidget {
-  const HookDeliveries({super.key, required this.workspace, required this.repo, required this.hook});
+  const HookDeliveries({
+    super.key,
+    required this.workspace,
+    required this.repo,
+    required this.hook,
+  });
 
   final Workspace workspace;
   final String repo;

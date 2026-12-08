@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { ancestorKeys, ancestorPages, childPages } from '../pages/noteTree.js'
 import { BlockMenu } from '../editor/components/BlockMenu.jsx'
 import { sideOf } from '../vault/sides.js'
@@ -23,7 +23,7 @@ const openButton = 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-ston
 // - `path`, `title`: the open page.
 // - `titles`: every note's path to its title.
 // - `onOpen(entry, focus)`: opens a page, the cursor in its text.
-export function Breadcrumbs({ path, title, titles, onOpen }) {
+export const Breadcrumbs = memo(function Breadcrumbs({ path, title, titles, onOpen }) {
   // The open menu (`{ id, anchor, opener, label, pages, checked? }`), or null.
   const [menu, setMenu] = useState(null)
   const closeMenu = useCallback(
@@ -113,7 +113,7 @@ export function Breadcrumbs({ path, title, titles, onOpen }) {
       )}
     </>
   )
-}
+})
 
 // The crumbs for `path`, none for a top-level page, each with the menu its chevron opens
 // (`beside`): the pages next to it, its own checked; a folder with no page lists the pages

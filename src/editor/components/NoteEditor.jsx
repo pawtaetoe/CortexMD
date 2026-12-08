@@ -369,6 +369,29 @@ export const NoteEditor = memo(function NoteEditor({
   )
   // Where the keyboard goes when the Linked from list leaves from under it.
   const focusTextEnd = useCallback(() => editor?.commands.focus('end'), [editor])
+  // The text, made again only when what it takes changes, so a save's status or a sheet
+  // opening leaves it be. Read-only, the block handle and table controls, which edit, stay
+  // away.
+  const body = useMemo(
+    () =>
+      readOnly ? (
+        <EditorContent editor={editor} />
+      ) : (
+        <BlockHandle
+          editor={editor}
+          codec={codec}
+          transfer={saver ? transfer : null}
+          notePath={path}
+          onError={(error) => setStatus({ kind: 'actionFailed', error })}
+          issues={issues}
+        >
+          <TableControls editor={editor}>
+            <EditorContent editor={editor} />
+          </TableControls>
+        </BlockHandle>
+      ),
+    [readOnly, editor, saver, transfer, path, issues],
+  )
 
   // Someone else wrote the file since it loaded: show their text, so a retry can work.
   const showLatestIfStale = async (error) => {
@@ -674,23 +697,7 @@ export const NoteEditor = memo(function NoteEditor({
               onCompare={copyOf.original && saver && !readOnly ? onCompareCopy : null}
             />
           )}
-          {/* Read-only, the block handle and table controls, which edit, stay away. */}
-          {readOnly ? (
-            <EditorContent editor={editor} />
-          ) : (
-            <BlockHandle
-              editor={editor}
-              codec={codec}
-              transfer={saver ? transfer : null}
-              notePath={path}
-              onError={(error) => setStatus({ kind: 'actionFailed', error })}
-              issues={issues}
-            >
-              <TableControls editor={editor}>
-                <EditorContent editor={editor} />
-              </TableControls>
-            </BlockHandle>
-          )}
+          {body}
           <LinkedFrom
             root={root}
             path={path}

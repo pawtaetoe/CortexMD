@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { movedPath } from '../../pages/pageMoves.js'
 import { openOnClick } from '../../tabs/openIntent.js'
@@ -33,7 +33,14 @@ export function linkedFromAfterMoves(moves) {
 // - `onOpen(entry, focus)`: opens a linking page, the cursor at its link to this one
 //   (`focus` is `{ link, snippet }`), in a new tab as `entry.tab` says (openIntent.js).
 // - `onLeave()`: focuses the note's text, when the whole list goes from under the keyboard.
-export function LinkedFrom({ root, path, titles, labelSides = false, onOpen, onLeave }) {
+export const LinkedFrom = memo(function LinkedFrom({
+  root,
+  path,
+  titles,
+  labelSides = false,
+  onOpen,
+  onLeave,
+}) {
   // The links last loaded, with the note they are for.
   const [loaded, setLoaded] = useState(() =>
     lastLoaded.root === root && lastLoaded.path === path ? lastLoaded : { path, links: [] },
@@ -145,4 +152,4 @@ export function LinkedFrom({ root, path, titles, labelSides = false, onOpen, onL
       </div>
     </section>
   )
-}
+})

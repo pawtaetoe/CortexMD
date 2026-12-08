@@ -51,6 +51,7 @@ import {
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { Breadcrumbs } from '../../sidebar/Breadcrumbs.jsx'
+import { editingText } from '../../spaces/useSpaces.js'
 import { ConflictCompare } from '../../panels/ConflictCompare.jsx'
 import { TableControls } from './TableControls.jsx'
 import { FormattingToolbar } from './FormattingToolbar.jsx'
@@ -132,6 +133,8 @@ const UNSAVED_BEFORE_RESTORE = {
 // - `onOpenIssue(issue)` (optional, stable): opens a GitHub issue, `owner/repo#12`, from its
 //   chip.
 // - `issueRepos`: the mirrored GitHub repositories a to-do may become an issue in.
+// - `editors` (optional): the other members of the page's space editing it now
+//   (`[{ user, name }]`), named in the page bar (docs/06 §8).
 export function NoteEditor({
   path,
   title,
@@ -162,6 +165,7 @@ export function NoteEditor({
   viewSwitch = null,
   onOpenIssue,
   issueRepos = NO_REPOS,
+  editors = null,
 }) {
   // Turn into issue on a to-do, while some repository is mirrored.
   const issues = useMemo(
@@ -567,8 +571,25 @@ export function NoteEditor({
             {viewSwitch}
           </span>
         )}
+        {/* Others editing it now, fading in and out as they come and go. */}
+        {editors?.length > 0 && (
+          <span
+            role="status"
+            data-flip="editors"
+            className="fade-enter ml-auto flex min-w-0 items-center gap-1.5 text-sm text-stone-600 dark:text-stone-300"
+          >
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+            />
+            <span className="truncate">{editingText(editors)}</span>
+          </span>
+        )}
         {/* The view switch stays by the breadcrumbs, the actions keep to the right. */}
-        <span data-flip="status" className="ml-auto flex shrink-0">
+        <span
+          data-flip="status"
+          className={`${editors?.length > 0 ? '' : 'ml-auto'} flex shrink-0`}
+        >
           <SaveStatus status={status} onRetry={() => saver?.flush()} />
         </span>
         {/* Only while the page has open comments; it opens the drawer on the first. */}

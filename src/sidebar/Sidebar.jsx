@@ -5,11 +5,16 @@ import { READ_ONLY_HINT } from '../pages/readOnlyHint.js'
 import { searchDetail, useNoteSearch } from '../panels/search.js'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
 import { openOnClick } from '../tabs/openIntent.js'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { sideLabel, sideOf, spaceSide } from '../vault/sides.js'
+import { ROLE_LABELS, spaceReadOnly, spaceReadOnlyHint } from '../spaces/spaceRoles.js'
+import { editingText } from '../spaces/useSpaces.js'
+import { badge } from '../ui/badge.js'
 import { SyncIndicator } from './SyncIndicator.jsx'
 
 // The drag data type of a sidebar page, so other drags (files, text) are ignored.
 const PAGE_DRAG = 'application/x-cortex-page'
+const NO_SPACES = []
+const NO_PRESENCE = new Map()
 
 // The vault as the user arranged it: plain pages nested under pages (docs/01 §1).
 // - `onCreate(parentPath?, side?)`: a new page at the top (of `side`), or inside `parentPath`.
@@ -32,6 +37,13 @@ const PAGE_DRAG = 'application/x-cortex-page'
 // - `onIssues()` (optional): shows GitHub issues likewise, current while `issuesOpen`.
 // - `readOnly`: the vault can't be changed, so New page and the Bin are off, saying why, and
 //   pages have no + and don't drag.
+// - `spaces`: the shared spaces (vault/spaces.js `listSpaces`), shown while `serverActive` in
+//   a Spaces group under Server, each a section like Server's with its role badge; a
+//   viewer's or archived space is read-only. `onSpaceMenu(slug, button)` opens a space's ⋯
+//   menu, open while `spaceMenuSlug` is its slug; `onNewSpace()` (left out for guests) makes
+//   one.
+// - `presence`: page path to the other members editing it (`[{ user, name }]`), each such
+//   row marked with a dot.
 export function Sidebar({
   vault,
   readOnly = false,
@@ -57,20 +69,51 @@ export function Sidebar({
   onBin,
   serverActive = false,
   syncStatus = null,
+  spaces = NO_SPACES,
+  presence = NO_PRESENCE,
+  onSpaceMenu,
+  spaceMenuSlug = null,
+  onNewSpace,
 }) {
   const [query, setQuery] = useState('')
   const search = useNoteSearch(query)
-  // One tree, or Server's and Local's while both show.
+  // One tree, or one per side while the Server side shows: Server, each space, Local.
   const trees = useMemo(() => {
-    if (!serverActive) return [[undefined, buildNoteTree(notes.items)]]
-    return ['server', 'local'].map((side) => [
-      side,
-      buildNoteTree(notes.items.filter((item) => sideOf(item.path) === side)),
-    ])
-  }, [notes.items, serverActive])
+    if (!serverActive) return new Map([[undefined, buildNoteTree(notes.items)]])
+    const sides = ['server', ...spaces.map((space) => spaceSide(space.slug)), 'local']
+    const bySide = new Map(sides.map((side) => [side, []]))
+    for (const item of notes.items) bySide.get(sideOf(item.path))?.push(item)
+    return new Map(sides.map((side) => [side, buildNoteTree(bySide.get(side))]))
+  }, [notes.items, serverActive, spaces])
   // The page being dragged, and where it would land; shared, so a page can change sides.
   const [drag, setDrag] = useState(null)
   const searching = query.trim() !== ''
+  // The page tree of `side` (undefined: the one tree), a section of its own while the
+  // Server side shows; `space` for a space's.
+  const treeOf = (side, space = null) => (
+    <PageTree
+      key={side ?? 'pages'}
+      side={side}
+      space={space}
+      tree={trees.get(side)}
+      notes={notes}
+      readOnly={readOnly || Boolean(space && spaceReadOnly(space))}
+      activePath={activePath}
+      onOpen={onOpen}
+      onCreate={onCreate}
+      onMove={onMove}
+      onRetry={onRetry}
+      onPageMenu={onPageMenu}
+      menuPath={menuPath}
+      drag={drag}
+      setDrag={setDrag}
+      onBin={onBin}
+      syncStatus={side === 'server' ? syncStatus : undefined}
+      presence={presence}
+      onSpaceMenu={onSpaceMenu}
+      spaceMenuOpen={Boolean(space) && space.slug === spaceMenuSlug}
+    />
+  )
 
   return (
     <nav
@@ -165,26 +208,17 @@ export function Sidebar({
                 </ul>
               </section>
             )}
-            {trees.map(([side, tree]) => (
-              <PageTree
-                key={side ?? 'pages'}
-                side={side}
-                tree={tree}
-                notes={notes}
-                readOnly={readOnly}
-                activePath={activePath}
-                onOpen={onOpen}
-                onCreate={onCreate}
-                onMove={onMove}
-                onRetry={onRetry}
-                onPageMenu={onPageMenu}
-                menuPath={menuPath}
-                drag={drag}
-                setDrag={setDrag}
-                onBin={onBin}
-                syncStatus={side === 'server' ? syncStatus : undefined}
-              />
-            ))}
+            {!serverActive ? (
+              treeOf(undefined)
+            ) : (
+              <>
+                {treeOf('server')}
+                <SpacesGroup spaces={spaces} onNewSpace={onNewSpace}>
+                  {spaces.map((space) => treeOf(spaceSide(space.slug), space))}
+                </SpacesGroup>
+                {treeOf('local')}
+              </>
+            )}
           </>
         )}
       </FlipGroup>
@@ -362,6 +396,20 @@ export function AdminIcon() {
   )
 }
 
+// A clock, for a space's Recent changes, drawn in the text colour.
+export function ChangesIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
+}
+
 // A bin, drawn in the text colour.
 function BinIcon() {
   return (
@@ -382,6 +430,9 @@ function BinIcon() {
 //   `top:<side>` for a top level), shared by both sides so a page can cross between them.
 // - `onBin(button, side)`: opens the side's Bin.
 // - `syncStatus`: the Server side's, shown beside its heading.
+// - `space`: for a space's section, the space: its name, role badge and ⋯ menu
+//   (`onSpaceMenu`, open while `spaceMenuOpen`) head it.
+// - `presence`: as for Sidebar.
 function PageTree({
   tree,
   notes,
@@ -398,7 +449,12 @@ function PageTree({
   setDrag,
   onBin,
   syncStatus,
+  space,
+  presence,
+  onSpaceMenu,
+  spaceMenuOpen,
 }) {
+  const hint = space ? spaceReadOnlyHint(space) : READ_ONLY_HINT
   const [expanded, setExpanded] = useState(() => new Set())
   const [sideOpen, setOpen] = useState(() => !side || sideShown(side))
   const setSideOpen = (open) => {
@@ -513,7 +569,7 @@ function PageTree({
   const collapseAll = (
     <button
       type="button"
-      aria-label={`Collapse all pages${side ? ` on ${SIDE_LABELS[side]}` : ''}`}
+      aria-label={`Collapse all pages${side ? ` on ${space?.name ?? sideLabel(side)}` : ''}`}
       title="Collapse all"
       onClick={() => setExpanded(new Set())}
       className={`${rowAction} opacity-0 group-hover/pages:opacity-100`}
@@ -534,6 +590,7 @@ function PageTree({
       onPageMenu={onPageMenu}
       menuPath={menuPath}
       readOnly={readOnly}
+      presence={presence}
     />
   )
 
@@ -552,7 +609,7 @@ function PageTree({
       </div>
     )
   }
-  const name = SIDE_LABELS[side]
+  const name = space?.name ?? sideLabel(side)
   const headingId = `sidebar-side-${side}`
   return (
     <section
@@ -568,7 +625,7 @@ function PageTree({
             id={headingId}
             aria-expanded={sideOpen}
             onClick={() => setSideOpen(!sideOpen)}
-            className={`${sectionHeading} flex items-center gap-1.5 rounded-md pt-1 pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400`}
+            className={`${sectionHeading} flex min-w-0 items-center gap-1.5 rounded-md pt-1 pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400`}
           >
             <span
               aria-hidden="true"
@@ -576,16 +633,30 @@ function PageTree({
             >
               ▶
             </span>
-            {name}
+            <span className="truncate">{name}</span>
           </button>
           {side === 'server' && <SyncIndicator status={syncStatus} />}
+          {space && <SpaceBadges space={space} />}
         </h2>
         {collapseAll}
+        {space && (
+          <button
+            type="button"
+            aria-label={`Options for the space ${name}`}
+            title="Members, recent changes and more"
+            aria-haspopup="menu"
+            aria-expanded={spaceMenuOpen}
+            onClick={(event) => onSpaceMenu(space.slug, event.currentTarget)}
+            className={`${rowAction} ${spaceMenuOpen ? 'bg-stone-300/60 opacity-100 dark:bg-stone-700' : 'opacity-0 group-hover/pages:opacity-100'}`}
+          >
+            <span aria-hidden="true">⋯</span>
+          </button>
+        )}
         <button
           type="button"
           aria-label={`New page on ${name}`}
-          {...offWhen(readOnly)}
-          title={readOnly ? READ_ONLY_HINT : `New page on ${name}`}
+          {...offWhen(readOnly, hint)}
+          title={readOnly ? hint : `New page on ${name}`}
           onClick={() => !readOnly && onCreate(undefined, side)}
           className={`${rowAction} opacity-0 group-hover/pages:opacity-100 ${offClasses}`}
         >
@@ -595,8 +666,8 @@ function PageTree({
           type="button"
           aria-label={`${name} Bin`}
           aria-haspopup={readOnly ? undefined : 'dialog'}
-          {...offWhen(readOnly)}
-          title={readOnly ? READ_ONLY_HINT : `${name} Bin`}
+          {...offWhen(readOnly, hint)}
+          title={readOnly ? hint : `${name} Bin`}
           onClick={(event) => !readOnly && onBin(event.currentTarget, side)}
           className={`${rowAction} opacity-0 group-hover/pages:opacity-100 ${offClasses}`}
         >
@@ -613,6 +684,44 @@ function PageTree({
         <div className="min-h-0 overflow-hidden">{state ?? list}</div>
       </div>
     </section>
+  )
+}
+
+// The shared spaces under Server (docs/03 §4): a heading, each space's section, and New
+// space at its foot (left out for guests, who can't make one). A guest with no spaces sees
+// nothing of it.
+function SpacesGroup({ spaces, onNewSpace, children }) {
+  if (!spaces.length && !onNewSpace) return null
+  return (
+    <section data-spaces aria-labelledby="sidebar-spaces" className="mb-2">
+      <h2 id="sidebar-spaces" className={sectionHeading}>
+        Spaces
+      </h2>
+      {children}
+      {!spaces.length && (
+        <p className="px-2 pb-1 text-xs text-stone-500 dark:text-stone-400">
+          Spaces hold pages you work on with others.
+        </p>
+      )}
+      {onNewSpace && (
+        <button type="button" onClick={onNewSpace} className={`${footerButton} w-full`}>
+          <span aria-hidden="true" className="w-4 text-center">
+            +
+          </span>
+          New space
+        </button>
+      )}
+    </section>
+  )
+}
+
+// A space's role, and Archived, beside its name.
+function SpaceBadges({ space }) {
+  return (
+    <span className="flex shrink-0 gap-1">
+      <span className={badge}>{ROLE_LABELS[space.role] ?? space.role}</span>
+      {space.archived && <span className={badge}>Archived</span>}
+    </span>
   )
 }
 
@@ -662,7 +771,9 @@ function TreeNode({
   onPageMenu,
   menuPath,
   readOnly,
+  presence,
 }) {
+  const editors = node.path === null ? null : presence.get(node.path)
   const menuOpen = node.path !== null && node.path === menuPath
   const open = expanded.has(node.key)
   const hasChildren = node.children.length > 0
@@ -767,7 +878,17 @@ function TreeNode({
               className="min-w-0 flex-1 truncate py-1 pr-1 text-left text-sm pointer-coarse:py-3 focus-visible:outline-2 focus-visible:outline-indigo-400"
             >
               <PageLabel page={node} />
+              {editors && <span className="sr-only">, {editingText(editors)}</span>}
             </button>
+            {editors && (
+              // Someone else is editing it (docs/06 §8); the words are the tooltip and are
+              // read out with the title.
+              <span
+                aria-hidden="true"
+                title={editingText(editors)}
+                className="fade-enter mr-1 size-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-100 dark:bg-emerald-400 dark:ring-emerald-950"
+              />
+            )}
             <button
               type="button"
               aria-label={`Options for ${spokenTitle(node)}`}
@@ -809,6 +930,7 @@ function TreeNode({
               onPageMenu={onPageMenu}
               menuPath={menuPath}
               readOnly={readOnly}
+              presence={presence}
             />
           </div>
         </div>
@@ -888,10 +1010,10 @@ function SkeletonRows() {
   )
 }
 
-// A button a read-only vault turns off: still focusable, so its tooltip and screen readers
-// say why.
-function offWhen(off) {
-  return off ? { 'aria-disabled': true, title: READ_ONLY_HINT } : {}
+// A button a read-only vault or space turns off: still focusable, so its tooltip (`hint`)
+// and screen readers say why.
+function offWhen(off, hint = READ_ONLY_HINT) {
+  return off ? { 'aria-disabled': true, title: hint } : {}
 }
 
 const offClasses =

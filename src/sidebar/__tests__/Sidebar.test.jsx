@@ -449,6 +449,65 @@ describe('Sidebar with a Server side', () => {
     expect(onMove).toHaveBeenLastCalledWith('reading.md', null, 'server')
   })
 
+  describe('with spaces', () => {
+    const TEAM = { slug: 'team', name: 'Team', role: 'owner', archived: false, members: 2 }
+    const DOCS = { slug: 'docs', name: 'Docs', role: 'viewer', archived: false, members: 3 }
+    const SPACE_ITEMS = [
+      ...BOTH,
+      { path: 'space:team:goals.md', title: 'Goals' },
+      { path: 'space:docs:guide.md', title: 'Guide' },
+    ]
+    const spaced = (props) =>
+      both({ notes: { status: 'ready', items: SPACE_ITEMS }, spaces: [TEAM, DOCS], ...props })
+
+    it('shows each space’s pages in a Spaces group, with its role', () => {
+      spaced()
+      const headings = [...container.querySelectorAll('h2')].map((each) =>
+        each.textContent.replace('▶', ''),
+      )
+      expect(headings[0]).toBe('Server')
+      expect(headings).toContain('Spaces')
+      expect(headings.at(-1)).toBe('Local')
+      expect(section('space:team').textContent).toContain('Goals')
+      expect(section('space:team').textContent).not.toContain('Guide')
+      expect(section('space:docs').textContent).toContain('Viewer')
+    })
+
+    it('opens a space’s ⋯ menu and makes a page in it', () => {
+      const onSpaceMenu = vi.fn()
+      spaced({ onSpaceMenu })
+      const options = button('Options for the space Team')
+      act(() => options.click())
+      expect(onSpaceMenu).toHaveBeenCalledWith('team', options)
+      act(() => button('New page on Team').click())
+      expect(onCreate).toHaveBeenLastCalledWith(undefined, 'space:team')
+    })
+
+    it('turns off changes in a space its user only views, saying why', () => {
+      spaced()
+      const make = button('New page on Docs')
+      expect(make.disabled || make.getAttribute('aria-disabled') === 'true').toBe(true)
+      expect(make.title).toContain('You’re a viewer in “Docs”')
+    })
+
+    it('offers New space only when it is given, with a line when there are none', () => {
+      const onNewSpace = vi.fn()
+      both({ spaces: [], onNewSpace })
+      expect(container.textContent).toContain('Spaces hold pages you work on with others.')
+      // Its + is hidden from screen readers.
+      act(() => button('+New space').click())
+      expect(onNewSpace).toHaveBeenCalled()
+      both({ spaces: [] })
+      expect(button('+New space')).toBeUndefined()
+    })
+
+    it('marks a page someone else is editing', () => {
+      const presence = new Map([['space:team:goals.md', [{ user: 'bob', name: 'Bob' }]]])
+      spaced({ presence })
+      expect(section('space:team').textContent).toContain('Bob is editing')
+    })
+  })
+
   it('says which side each search result is on', async () => {
     vi.useFakeTimers()
     try {

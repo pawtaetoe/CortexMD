@@ -11,7 +11,7 @@
     "bench": "node scripts/bench.mjs",
     "bench:vault": "cargo run -q -p vault-core --release --example bench",
     "bench:editor": "vitest run --config bench/vitest.config.js editor",
-    "bench:ui": "vitest run --config bench/vitest.config.js interactions",
+    "bench:ui": "vitest run --config bench/vitest.config.js interactions && node e2e/interactions.mjs",
     "e2e": "tauri build --debug --no-bundle && node --test e2e/smoke.mjs",
     "tauri": "tauri",
     "sidecar": "node scripts/build-sidecar.mjs",

@@ -62,6 +62,14 @@ class NoteInlineLook implements InlineLook {
     );
   }
 
+  // A wavy line in the error colour, as every desktop's spell checker draws it.
+  @override
+  TextStyle misspelled(BuildContext context) => TextStyle(
+    decoration: TextDecoration.underline,
+    decorationStyle: TextDecorationStyle.wavy,
+    decorationColor: Palette.of(context).error,
+  );
+
   @override
   InlineSpan atom(
     BuildContext context,

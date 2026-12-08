@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/core/backend.dart';
 import 'src/core/device_store.dart';
+import 'src/core/spell_calls.dart';
 import 'src/core/start_paths.dart';
 import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
@@ -28,5 +29,5 @@ Future<void> main(List<String> args) async {
 // app-core started with `paths`; tests and benches pass a throwaway folder, isolated.
 Future<Backend> startRust(StartPaths paths) async {
   final store = FileDeviceStore(File('${paths.dataDir}${Platform.pathSeparator}window.json'));
-  return RustBackend(await CortexApp.start(paths: paths), store);
+  return RustBackend(await CortexApp.start(paths: paths), store, RustSpellCalls(paths.dataDir));
 }

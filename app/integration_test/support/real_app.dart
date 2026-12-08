@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:cortexmd/main.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/core/spell_calls.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/frb_generated.dart';
@@ -25,7 +26,7 @@ Directory throwawayHome() {
 
 // app-core with every page at `rights`, as a space role or share level would set them.
 class _RightsBackend extends RustBackend {
-  _RightsBackend(super.app, super.device, this.rights);
+  _RightsBackend(super.app, super.device, super.spell, this.rights);
 
   final PageRights rights;
 
@@ -58,7 +59,12 @@ Future<Workspace> startRealApp(
         start: () async {
           if (rights == null) return startRust(paths);
           final store = FileDeviceStore(File('${paths.dataDir}/window.json'));
-          return _RightsBackend(await CortexApp.start(paths: paths), store, rights);
+          return _RightsBackend(
+            await CortexApp.start(paths: paths),
+            store,
+            RustSpellCalls(paths.dataDir),
+            rights,
+          );
         },
       ),
     ),

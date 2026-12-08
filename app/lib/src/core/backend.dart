@@ -25,6 +25,7 @@ import 'device_store.dart';
 import 'github_calls.dart';
 import 'people_calls.dart';
 import 'repo_admin_calls.dart';
+import 'spell_calls.dart';
 
 abstract interface class Backend implements EditorBackend {
   // What the window keeps on this device.
@@ -36,6 +37,9 @@ abstract interface class Backend implements EditorBackend {
   RepoAdminCalls get repoAdmin;
 
   PeopleCalls get people;
+
+  // Spell checking with the device's dictionaries or its own checker.
+  SpellCalls get spell;
 
   // Imports the Notion export at `zip` where New page puts pages; again on the same zip
   // resumes. Progress comes as `notion-import-progress` events.
@@ -206,7 +210,7 @@ abstract interface class Backend implements EditorBackend {
 
 // app-core through flutter_rust_bridge.
 class RustBackend implements Backend {
-  RustBackend(this._app, this.device)
+  RustBackend(this._app, this.device, this.spell)
     : github = RustGitHubCalls(_app),
       repoAdmin = RustRepoAdminCalls(_app),
       people = RustPeopleCalls(_app);
@@ -224,6 +228,9 @@ class RustBackend implements Backend {
 
   @override
   final PeopleCalls people;
+
+  @override
+  final SpellCalls spell;
 
   @override
   Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);

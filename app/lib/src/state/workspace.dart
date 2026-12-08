@@ -28,6 +28,7 @@ import 'palette_state.dart';
 import 'phone_nav.dart';
 import 'recents.dart';
 import 'sidebar_state.dart';
+import 'spelling.dart';
 import 'tabs_state.dart';
 
 // Events after which the trees are read again: outside edits, sync opening or closing the
@@ -40,11 +41,13 @@ class Workspace {
   Workspace(this.backend)
     : sidebar = SidebarState(backend.device),
       appearance = Appearance(backend.device),
+      spelling = Spelling(backend.spell, backend.device),
       recents = Recents(backend.device),
       views = PageViews(backend.device),
       calendar = CalendarState(backend),
       issues = IssuesState(backend.github),
       pages = PageStore(backend) {
+    spelling.onFailure = notices.error;
     palette = PaletteState(
       backend,
       commands: _commands,
@@ -55,6 +58,7 @@ class Workspace {
   final Backend backend;
   final SidebarState sidebar;
   final Appearance appearance;
+  final Spelling spelling;
   final Recents recents;
   // Which pages show as a Table or Kanban.
   final PageViews views;
@@ -102,6 +106,8 @@ class Workspace {
   Future<void> start() async {
     _events = backend.events.listen(_heard);
     EmbedLookups.vaultOpened();
+    // The dictionary opens on a bridge worker while the trees are read.
+    unawaited(spelling.start());
     try {
       _root = await backend.vaultRoot();
     } on Object catch (error) {
@@ -123,6 +129,7 @@ class Workspace {
     phoneNav.dispose();
     notices.dispose();
     calendar.dispose();
+    spelling.dispose();
     _vaultChanges.close();
   }
 

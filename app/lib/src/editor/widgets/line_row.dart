@@ -319,6 +319,29 @@ class _LineGestures extends TextSelectionGestureDetectorBuilder {
     _editor.tappedAt(_id, details.globalPosition);
   }
 
+  // A right-click on a misspelled word opens its suggestions in place of the usual toolbar.
+  Offset? _secondaryAt;
+
+  @override
+  void onSecondaryTapDown(TapDownDetails details) {
+    _secondaryAt = details.globalPosition;
+    super.onSecondaryTapDown(details);
+  }
+
+  @override
+  void onSecondaryTap() {
+    final at = _secondaryAt;
+    if (at != null && _editor.openSpellMenu(_id, at)) return;
+    super.onSecondaryTap();
+  }
+
+  // A long press (a phone's) on a misspelled word opens its suggestions too.
+  @override
+  void onSingleLongTapStart(LongPressStartDetails details) {
+    super.onSingleLongTapStart(details);
+    _editor.openSpellMenu(_id, details.globalPosition);
+  }
+
   @override
   void onDragSelectionStart(TapDragStartDetails details) {
     super.onDragSelectionStart(details);

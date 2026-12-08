@@ -1,6 +1,8 @@
 // One line's text in its EditableText. The text and marks shown are the model's line;
 // while an input method composes, the composing text shows over it (underlined) without
 // becoming an edit until it is committed, so the model, undo and saves never hold it.
+// Misspelled words carry a wavy underline, kept in place as the text around them changes.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'model/inline.dart';
@@ -14,6 +16,9 @@ abstract interface class InlineLook {
 
   // `lineId` and `offset` say where an atom in a line stands, for clicks on it to act there.
   InlineSpan atom(BuildContext context, InlineRun atom, TextStyle style, {int? lineId, int offset});
+
+  // A misspelled word's underline.
+  TextStyle misspelled(BuildContext context);
 }
 
 class LineTextController extends TextEditingController {
@@ -38,9 +43,68 @@ class LineTextController extends TextEditingController {
   bool _quiet = false;
   // The composing view: the text it was built for, and the runs.
   (String, Inline)? _shown;
+  // Misspelled words as checked in `_spellText`, and as they stand in the text now.
+  String _spellText = '';
+  List<TextRange> _misspelled = const [];
+  (String, List<TextRange>)? _movedMisspelled;
 
   // The line as the model holds it.
   Inline get committed => _committed;
+
+  // Underlines `ranges`, the misspelled words of `checked`; told again with the same, it
+  // draws nothing new.
+  void showMisspellings(String checked, List<TextRange> ranges) {
+    if (checked == _spellText && listEquals(ranges, _misspelled)) return;
+    final shownBefore = _misspellings();
+    _spellText = checked;
+    _misspelled = ranges;
+    _movedMisspelled = null;
+    if (!listEquals(shownBefore, _misspellings())) notifyListeners();
+  }
+
+  // The misspelled word at `offset` (a character's, or the caret's just after it).
+  TextRange? misspellingAt(int offset) {
+    for (final range in _misspellings()) {
+      if (range.start <= offset && offset <= range.end) return range;
+    }
+    return null;
+  }
+
+  // The words as checked, moved with the text typed since: those before the change stay,
+  // those after it shift, and any it touched go until the next check.
+  List<TextRange> _misspellings() {
+    final now = text;
+    if (now == _spellText || _misspelled.isEmpty) return now == _spellText ? _misspelled : const [];
+    final cached = _movedMisspelled;
+    if (cached != null && cached.$1 == now) return cached.$2;
+    final old = _spellText;
+    final (prefix, suffix) = _sameEnds(old, now);
+    final shift = now.length - old.length;
+    final moved = [
+      for (final range in _misspelled)
+        if (range.end < prefix)
+          range
+        else if (range.start > old.length - suffix)
+          TextRange(start: range.start + shift, end: range.end + shift),
+    ];
+    _movedMisspelled = (now, moved);
+    return moved;
+  }
+
+  // How many code units `old` and `now` share at their starts, then at their ends.
+  static (int, int) _sameEnds(String old, String now) {
+    var prefix = 0;
+    final shortest = old.length < now.length ? old.length : now.length;
+    while (prefix < shortest && old.codeUnitAt(prefix) == now.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < shortest - prefix &&
+        old.codeUnitAt(old.length - 1 - suffix) == now.codeUnitAt(now.length - 1 - suffix)) {
+      suffix++;
+    }
+    return (prefix, suffix);
+  }
 
   // Whether an input method is composing in this line now.
   bool get composing => value.composing.isValid && !value.composing.isCollapsed;
@@ -99,16 +163,7 @@ class LineTextController extends TextEditingController {
     final cached = _shown;
     if (cached != null && cached.$1 == now) return cached.$2;
     final old = _committed.text;
-    var prefix = 0;
-    final shortest = old.length < now.length ? old.length : now.length;
-    while (prefix < shortest && old.codeUnitAt(prefix) == now.codeUnitAt(prefix)) {
-      prefix++;
-    }
-    var suffix = 0;
-    while (suffix < shortest - prefix &&
-        old.codeUnitAt(old.length - 1 - suffix) == now.codeUnitAt(now.length - 1 - suffix)) {
-      suffix++;
-    }
+    final (prefix, suffix) = _sameEnds(old, now);
     final shown = _committed.replace(
       prefix,
       old.length - suffix,
@@ -127,6 +182,8 @@ class LineTextController extends TextEditingController {
   }) {
     final inline = _display();
     final composingRange = withComposing && composing ? value.composing : TextRange.empty;
+    final misspelled = _misspellings();
+    final wavy = misspelled.isEmpty ? null : look.misspelled(context);
     final children = <InlineSpan>[];
     var at = 0;
     for (final run in inline.runs) {
@@ -143,31 +200,61 @@ class LineTextController extends TextEditingController {
           ),
         );
       } else {
-        _addText(children, run.text, at, runStyle, composingRange);
+        _addText(
+          children,
+          run.text,
+          at,
+          runStyle,
+          composingRange,
+          misspelled,
+          wavy == null ? null : _withDecorations(wavy, [style?.decoration, runStyle?.decoration]),
+        );
       }
       at = end;
     }
     return TextSpan(style: style, children: children);
   }
 
-  // `text` at `start`, with the composing part underlined.
+  // The underline as well as a line's or mark's own decoration (a done task's strike).
+  static TextStyle _withDecorations(TextStyle wavy, List<TextDecoration?> own) =>
+      wavy.copyWith(decoration: TextDecoration.combine([...own.nonNulls, wavy.decoration!]));
+
+  // `text` at `start`, with the composing part underlined and misspelled words in `wavy`;
+  // the composing underline wins where they meet.
   static void _addText(
     List<InlineSpan> out,
     String text,
     int start,
     TextStyle? style,
     TextRange composing,
+    List<TextRange> misspelled,
+    TextStyle? wavy,
   ) {
     final end = start + text.length;
-    if (!composing.isValid || composing.end <= start || composing.start >= end) {
+    bool touches(TextRange range) => range.isValid && range.end > start && range.start < end;
+    final cuts = <int>{start, end};
+    for (final range in [composing, ...misspelled]) {
+      if (!touches(range)) continue;
+      cuts
+        ..add(range.start.clamp(start, end))
+        ..add(range.end.clamp(start, end));
+    }
+    if (cuts.length == 2) {
       out.add(TextSpan(text: text, style: style));
       return;
     }
-    final from = (composing.start - start).clamp(0, text.length);
-    final to = (composing.end - start).clamp(0, text.length);
     const underline = TextStyle(decoration: TextDecoration.underline);
-    if (from > 0) out.add(TextSpan(text: text.substring(0, from), style: style));
-    out.add(TextSpan(text: text.substring(from, to), style: style?.merge(underline) ?? underline));
-    if (to < text.length) out.add(TextSpan(text: text.substring(to), style: style));
+    final points = cuts.toList()..sort();
+    for (var at = 0; at < points.length - 1; at++) {
+      final (from, to) = (points[at], points[at + 1]);
+      bool covers(TextRange range) => range.isValid && range.start <= from && to <= range.end;
+      final extra = covers(composing) ? underline : (misspelled.any(covers) ? wavy : null);
+      out.add(
+        TextSpan(
+          text: text.substring(from - start, to - start),
+          style: extra == null ? style : (style?.merge(extra) ?? extra),
+        ),
+      );
+    }
   }
 }

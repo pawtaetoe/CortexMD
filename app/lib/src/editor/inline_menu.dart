@@ -243,3 +243,13 @@ class TablePanel extends EditorPanel {
 class LinkPanel extends EditorPanel {
   const LinkPanel(super.anchor);
 }
+
+// Suggestions for misspelled `word` at `range` of line `lineId`, with Add to dictionary and
+// Ignore.
+class SpellPanel extends EditorPanel {
+  const SpellPanel(super.anchor, this.lineId, this.range, this.word);
+
+  final int lineId;
+  final TextRange range;
+  final String word;
+}

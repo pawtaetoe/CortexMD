@@ -12,6 +12,7 @@ import '../../editor/model/document.dart';
 import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
 import '../../editor/review.dart';
+import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
@@ -29,6 +30,7 @@ class NoteView extends StatelessWidget {
     required this.title,
     required this.pages,
     required this.backend,
+    this.spelling,
     this.onOpenPage,
   });
 
@@ -37,6 +39,8 @@ class NoteView extends StatelessWidget {
   final String title;
   final PageStore pages;
   final Backend backend;
+  // Checks the page's spelling; none leaves it unchecked.
+  final SpellSource? spelling;
   // Opens a page a link in this one points to.
   final void Function(String path, String title)? onOpenPage;
 
@@ -51,6 +55,7 @@ class NoteView extends StatelessWidget {
           listedTitle: title,
           backend: backend,
           pages: pages,
+          spelling: spelling,
           onOpenPage: onOpenPage,
         ),
         PageLoading() => _PageSkeleton(title: title),
@@ -98,6 +103,7 @@ class PageBody extends StatefulWidget {
     required this.listedTitle,
     required this.backend,
     required this.pages,
+    this.spelling,
     this.onOpenPage,
   });
 
@@ -105,6 +111,7 @@ class PageBody extends StatefulWidget {
   final String listedTitle;
   final Backend backend;
   final PageStore pages;
+  final SpellSource? spelling;
   final void Function(String path, String title)? onOpenPage;
 
   @override
@@ -132,6 +139,7 @@ class _PageBodyState extends State<PageBody> {
       pagePath: doc.path,
       onOpenPage: widget.onOpenPage,
       access: rights.access,
+      spelling: widget.spelling,
     );
     _saver = NoteSaver(
       path: doc.path,

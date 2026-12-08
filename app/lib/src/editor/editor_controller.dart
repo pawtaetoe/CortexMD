@@ -23,6 +23,8 @@ import 'model/history.dart';
 import 'model/inline.dart';
 import 'model/line.dart';
 import 'model/selection.dart';
+import 'spell/spell_lines.dart';
+import 'spell/speller.dart';
 
 const _noSelection = TextSelection.collapsed(offset: -1);
 
@@ -34,8 +36,12 @@ class EditorController {
     this.pagePath = '',
     this.onOpenPage,
     this.access = EditAccess.edit,
+    SpellSource? spelling,
   }) : _doc = document,
-       _shapes = shapesOf(document, const {});
+       _shapes = shapesOf(document, const {}) {
+    // Only pages that can be edited are checked.
+    if (spelling != null && editable) _spell = SpellLines(this, spelling);
+  }
 
   final EditorBackend backend;
   final InlineLook look;
@@ -61,6 +67,7 @@ class EditorController {
   void Function(KeyboardInsertedContent content)? insertContent;
   PageReview? _review;
   String? _hoveredThread;
+  SpellLines? _spell;
 
   bool get editable => access == EditAccess.edit;
 
@@ -135,6 +142,9 @@ class EditorController {
 
   LineHandle? handleOf(int id) => _handles[id];
 
+  // The lines whose rows are built.
+  Iterable<int> get mountedLines => _handles.keys;
+
   // ---- Rows ----
 
   // The row of line `id` is being built.
@@ -158,6 +168,7 @@ class EditorController {
         keyHandler?.call(handle, event) ?? KeyEventResult.ignored;
     handle.selected.value = !line.isText && (_range()?.contains(index) ?? false);
     _handles[id] = handle;
+    if (line.isText) _spell?.mounted(id);
     if (_focusOnMount == id) {
       _focusOnMount = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -425,7 +436,9 @@ class EditorController {
     for (final id in touched) {
       final controller = _handles[id]?.controller;
       final index = _doc.indexOf(id);
-      if (controller == null || index < 0 || identical(controller, typed)) continue;
+      if (controller == null || index < 0) continue;
+      _spell?.edited(id);
+      if (identical(controller, typed)) continue;
       controller.show(_doc[index].inline, _sliceFor(index));
     }
     if (relisted) layout.value++;
@@ -1240,6 +1253,60 @@ class EditorController {
     }
   }
 
+  // ---- Spelling ----
+
+  // A right-click or long press at `global` in line `lineId`: on a misspelled word, its
+  // suggestions open under it. False elsewhere, for the gesture to do what it does.
+  bool openSpellMenu(int lineId, Offset global) {
+    final handle = _handles[lineId];
+    final line = handle?.controller;
+    final render = handle?.render;
+    if (_spell == null || line == null || render == null) return false;
+    final range = line.misspellingAt(render.getPositionForPoint(global).offset);
+    if (range == null) return false;
+    final boxes = render.getBoxesForSelection(
+      TextSelection(baseOffset: range.start, extentOffset: range.end),
+    );
+    final box = boxes.isEmpty
+        ? Rect.fromLTWH(0, 0, 0, render.preferredLineHeight)
+        : boxes.first.toRect();
+    openPanel(
+      SpellPanel(
+        render.localToGlobal(box.topLeft) & box.size,
+        lineId,
+        range,
+        range.textInside(line.text),
+      ),
+    );
+    return true;
+  }
+
+  Future<List<String>> spellingSuggestions(String word) =>
+      _spell?.suggest(word) ?? Future.value(const []);
+
+  // `word` at `range` of line `lineId` replaced by `replacement`, keeping its marks; nothing
+  // when the line no longer holds it there.
+  void replaceWord(int lineId, TextRange range, String word, String replacement) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0) return;
+    final line = _doc[index];
+    if (range.end > line.length || range.textInside(line.text) != word) return;
+    final edit = Edit(_doc);
+    final caret = replaceText(
+      edit,
+      index,
+      range.start,
+      range.end,
+      replacement,
+      line.inline.marksAt(range.start + 1),
+    );
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
+  }
+
+  Future<void> addToDictionary(String word) => _spell?.add(word) ?? Future.value();
+
+  void ignoreWord(String word) => _spell?.ignore(word);
+
   // ---- Pointer ----
 
   // The text position under `global`, in the nearest built text line.
@@ -1363,6 +1430,7 @@ class EditorController {
 
   void dispose() {
     review = null;
+    _spell?.dispose();
     for (final handle in _handles.values) {
       handle.dispose();
     }

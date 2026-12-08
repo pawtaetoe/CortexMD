@@ -13,6 +13,7 @@ import '../model/table_ops.dart';
 import 'floating_menu.dart';
 import 'format_toolbar.dart';
 import 'math_view.dart';
+import 'spell_menu.dart';
 
 class EditorOverlay extends StatelessWidget {
   const EditorOverlay({super.key, required this.editor, required this.scroll});
@@ -161,6 +162,7 @@ class _PanelLayer extends StatelessWidget {
       offset: offset,
     ),
     LinkPanel() => _LinkEditor(editor: editor),
+    final SpellPanel spell => SpellMenu(editor: editor, panel: spell),
     TablePanel(:final lineId, :final row, :final column) => _TableMenu(
       editor: editor,
       lineId: lineId,

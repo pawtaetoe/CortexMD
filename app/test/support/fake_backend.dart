@@ -23,6 +23,7 @@ import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
 
 import 'fake_github.dart';
+import 'fake_spell.dart';
 
 TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => TreeRow(
   key: path.replaceFirst(RegExp(r'\.md$'), ''),
@@ -113,6 +114,9 @@ class FakeBackend implements Backend {
       return _server;
     },
   );
+
+  @override
+  final FakeSpellCalls spell = FakeSpellCalls();
 
   // Holds a Notion import until completed, to see its progress.
   Completer<void>? importGate;

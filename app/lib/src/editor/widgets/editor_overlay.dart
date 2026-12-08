@@ -37,9 +37,10 @@ class EditorOverlay extends StatelessWidget {
   }
 }
 
-// A global rect in the coordinates of the layer at `context`.
+// A global rect in the coordinates of the overlay holding `context`: its mounted box,
+// as a layer just built for a menu has none of its own yet.
 Rect localRect(BuildContext context, Rect global) {
-  final box = context.findRenderObject() as RenderBox?;
+  final box = context.findAncestorRenderObjectOfType<RenderBox>();
   if (box == null || !box.hasSize) return global;
   return box.globalToLocal(global.topLeft) & global.size;
 }

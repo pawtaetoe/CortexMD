@@ -40,6 +40,11 @@ void main() {
 
       expect(find.byType(SlashMenuCard), findsOneWidget);
       expect(find.text('Heading 1'), findsOneWidget);
+      // Just under the caret, past the sidebar.
+      final card = tester.getTopLeft(find.byType(SlashMenuCard));
+      final at = editor.caretRect()!;
+      expect((card.dx - at.left).abs(), lessThan(24));
+      expect(card.dy - at.bottom, inInclusiveRange(0, 24));
 
       await typeInto(tester, '/head', 5);
       await tester.pumpAndSettle();

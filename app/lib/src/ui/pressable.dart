@@ -15,6 +15,7 @@ class Pressable extends StatefulWidget {
     this.label,
     this.selected = false,
     this.fill,
+    this.hoverFill,
     this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
     this.radius = Space.radiusSm,
     this.focusNode,
@@ -28,6 +29,8 @@ class Pressable extends StatefulWidget {
   final bool selected;
   // The resting fill; none by default.
   final Color? fill;
+  // The fill under the pointer; the soft hover fill by default.
+  final Color? hoverFill;
   final EdgeInsets padding;
   final double radius;
   final FocusNode? focusNode;
@@ -51,7 +54,7 @@ class _PressableState extends State<Pressable> {
     final fill = widget.selected
         ? palette.selected
         : _hovered && widget.onPressed != null
-        ? palette.hover
+        ? widget.hoverFill ?? palette.hover
         : widget.fill ?? palette.hover.withAlpha(0);
     return Semantics(
       button: true,

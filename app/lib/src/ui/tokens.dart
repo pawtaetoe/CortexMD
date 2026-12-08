@@ -19,12 +19,15 @@ abstract final class Hue {
   static const indigo300 = Color(0xFFA5B4FC);
   static const indigo400 = Color(0xFF818CF8);
   static const indigo500 = Color(0xFF6366F1);
+  static const indigo600 = Color(0xFF4F46E5);
   static const indigo700 = Color(0xFF4338CA);
   static const indigo900 = Color(0xFF312E81);
   static const emerald600 = Color(0xFF059669);
   static const amber600 = Color(0xFFD97706);
   static const rose600 = Color(0xFFE11D48);
+  static const red600 = Color(0xFFDC2626);
   static const red700 = Color(0xFFB91C1C);
+  static const emerald500 = Color(0xFF10B981);
   static const red300 = Color(0xFFFCA5A5);
 }
 
@@ -49,7 +52,15 @@ class Palette {
     required this.quoteRail,
     required this.backdrop,
     required this.error,
+    required this.ok,
   });
+
+  // A filled button's colours, white text on them at 4.5:1 or more.
+  Color get accentFill => Hue.indigo600;
+  Color get accentHover => Hue.indigo700;
+  Color get errorFill => Hue.red600;
+  Color get errorHover => Hue.red700;
+  Color get onAccent => const Color(0xFFFFFFFF);
 
   final Color page;
   final Color sidebar;
@@ -68,6 +79,8 @@ class Palette {
   final Color quoteRail;
   final Color backdrop;
   final Color error;
+  // A status dot that says all is well.
+  final Color ok;
 
   static const light = Palette(
     page: Color(0xFFFFFFFF),
@@ -87,6 +100,7 @@ class Palette {
     quoteRail: Hue.stone300,
     backdrop: Color(0x4D0C0A09),
     error: Hue.red700,
+    ok: Hue.emerald600,
   );
 
   static const dark = Palette(
@@ -107,6 +121,7 @@ class Palette {
     quoteRail: Hue.stone700,
     backdrop: Color(0x80000000),
     error: Hue.red300,
+    ok: Hue.emerald500,
   );
 
   // A callout's accent by its kind, as src/styles.css tints them.
@@ -145,6 +160,8 @@ abstract final class Font {
   static const family = 'Inter';
   static const mono = 'monospace';
   static const monoFallback = ['DejaVu Sans Mono', 'Menlo', 'Consolas'];
+  static const serif = 'serif';
+  static const serifFallback = ['DejaVu Serif', 'Georgia', 'Times New Roman'];
   static const ui = 14.0;
   static const small = 12.0;
   static const body = 16.0;

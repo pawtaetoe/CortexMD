@@ -7,7 +7,7 @@ export default mergeConfig(
   defineConfig({
     // The results table is console output, shown even when the run passes.
     test: {
-      include: ['bench/**/*.bench.js'],
+      include: ['bench/**/*.bench.{js,jsx}'],
       environment: 'jsdom',
       testTimeout: 120_000,
       silent: false,

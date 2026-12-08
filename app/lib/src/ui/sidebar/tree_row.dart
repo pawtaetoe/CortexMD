@@ -33,7 +33,7 @@ class DraggedPage {
 }
 
 // Opens the page menu of the page at `path` from `anchor`, or at the window point `at`.
-typedef RowMenu = void Function(BuildContext anchor, String path, {Offset? at});
+typedef RowMenu = Future<void> Function(BuildContext anchor, String path, {Offset? at});
 
 class TreeRowTile extends StatelessWidget {
   const TreeRowTile({
@@ -84,7 +84,7 @@ class TreeRowTile extends StatelessWidget {
             )
           : null,
     );
-    Widget body = ValueSelector<String?, bool>(
+    final body = ValueSelector<String?, bool>(
       listenable: currentPath,
       select: (current) => path != null && current == path,
       builder: (context, open, mark) => RowBody(
@@ -101,16 +101,6 @@ class TreeRowTile extends StatelessWidget {
               builder: (context, mark, _) => SharedMarkIcon(mark: mark),
             ),
     );
-    if (path != null && writable) {
-      body = _Dragging(
-        path: path,
-        title: row.title,
-        onDrop: onDrop,
-        touch: touch,
-        onHeld: (anchor) => onMenu(anchor, path),
-        child: body,
-      );
-    }
     final padding = EdgeInsets.only(left: shown.depth * _indent);
     // A phone's row takes a tap anywhere in its height.
     final align = touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
@@ -136,14 +126,26 @@ class TreeRowTile extends StatelessWidget {
               writable: writable,
               onMenu: onMenu,
               onAddInside: onAddInside,
-              builder: (actions) => Padding(
+              builder: (withActions, menu) => Padding(
                 padding: padding,
                 child: Row(
                   crossAxisAlignment: align,
                   children: [
                     caret,
-                    Expanded(child: body),
-                    actions,
+                    Expanded(
+                      child: withActions(
+                        writable
+                            ? _Dragging(
+                                path: path,
+                                title: row.title,
+                                onDrop: onDrop,
+                                touch: touch,
+                                onHeld: menu,
+                                child: body,
+                              )
+                            : body,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -154,8 +156,8 @@ class TreeRowTile extends StatelessWidget {
 
 // A page's row with its ⋯ (and, on desktop, "+" to add a page inside), shown while the
 // pointer is over the row or the keyboard is on them, always on a phone. A right-click, the
-// Menu key or Shift+F10 opens the page menu too; on a phone a long press does. Hovering
-// rebuilds the buttons alone.
+// Menu key or Shift+F10 opens the page menu too; on a phone a long press does. The row stays
+// lit while its menu is open. Hovering or the menu rebuilds no `RowBody`.
 class _PageRow extends StatefulWidget {
   const _PageRow({
     required this.path,
@@ -173,32 +175,79 @@ class _PageRow extends StatefulWidget {
   final bool writable;
   final RowMenu onMenu;
   final void Function(String parent) onAddInside;
-  final Widget Function(Widget actions) builder;
+  // The row, given a wrapper adding the buttons after its title and the menu opener a
+  // long press calls.
+  final Widget Function(
+    Widget Function(Widget main) withActions,
+    void Function(BuildContext anchor) menu,
+  )
+  builder;
 
   @override
   State<_PageRow> createState() => _PageRowState();
 }
 
 class _PageRowState extends State<_PageRow> {
+  // Whether the buttons show: the pointer is over the row or its menu is open.
   final _hovered = ValueNotifier<bool>(false);
+  final _menuOpen = ValueNotifier<bool>(false);
+  var _pointerIn = false;
 
   @override
   void dispose() {
     _hovered.dispose();
+    _menuOpen.dispose();
     super.dispose();
   }
 
-  void _menu({Offset? at}) => widget.onMenu(context, widget.path, at: at);
+  void _hover(bool pointerIn) {
+    _pointerIn = pointerIn;
+    _hovered.value = _pointerIn || _menuOpen.value;
+  }
+
+  Future<void> _open(BuildContext anchor, {Offset? at}) async {
+    _menuOpen.value = true;
+    _hover(_pointerIn);
+    try {
+      await widget.onMenu(anchor, widget.path, at: at);
+    } finally {
+      if (mounted) {
+        _menuOpen.value = false;
+        _hover(_pointerIn);
+      }
+    }
+  }
+
+  void _menu({Offset? at}) => _open(context, at: at);
 
   @override
   Widget build(BuildContext context) {
+    final palette = Palette.of(context);
     final actions = _RowActions(
       title: widget.title,
       shown: widget.touch ? null : _hovered,
-      onMenu: (anchor) => widget.onMenu(anchor, widget.path),
+      onMenu: _open,
       onAddInside: widget.writable && !widget.touch ? () => widget.onAddInside(widget.path) : null,
     );
-    Widget row = widget.builder(actions);
+    // The title and buttons, lit like a hovered row while the menu is open.
+    Widget withActions(Widget main) => ValueListenableBuilder<bool>(
+      valueListenable: _menuOpen,
+      child: Row(
+        crossAxisAlignment: widget.touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+        children: [
+          Expanded(child: main),
+          actions,
+        ],
+      ),
+      builder: (context, open, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: open ? palette.hover : null,
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+        ),
+        child: child,
+      ),
+    );
+    Widget row = widget.builder(withActions, _open);
     // A row its section can't drag still opens its menu on a long press.
     if (widget.touch && !widget.writable) {
       row = GestureDetector(onLongPress: _menu, child: row);
@@ -209,8 +258,8 @@ class _PageRowState extends State<_PageRow> {
         const SingleActivator(LogicalKeyboardKey.f10, shift: true): _menu,
       },
       child: MouseRegion(
-        onEnter: (_) => _hovered.value = true,
-        onExit: (_) => _hovered.value = false,
+        onEnter: (_) => _hover(true),
+        onExit: (_) => _hover(false),
         child: GestureDetector(
           onSecondaryTapUp: (details) => _menu(at: details.globalPosition),
           child: row,

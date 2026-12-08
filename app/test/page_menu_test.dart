@@ -10,6 +10,7 @@ import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:cortexmd/src/ui/tokens.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -193,6 +194,31 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(_entries(tester), _everything);
+    });
+
+    testWidgets('a row stays lit while its menu is open', (tester) async {
+      await pumpShell(tester);
+      bool lit() {
+        final hover = Palette.of(tester.element(_row('Journal'))).hover;
+        return tester
+            .widgetList<DecoratedBox>(
+              find.ancestor(of: _row('Journal'), matching: find.byType(DecoratedBox)),
+            )
+            .any((box) => (box.decoration as BoxDecoration).color == hover);
+      }
+
+      expect(lit(), isFalse);
+      await tester.tap(
+        _row('Journal'),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(lit(), isTrue);
+      await tester.tapAt(const Offset(1400, 880));
+      await tester.pumpAndSettle();
+      expect(find.text('Move to Bin'), findsNothing);
+      expect(lit(), isFalse);
     });
 
     testWidgets('Shift+F10 on a focused row opens its menu', (tester) async {

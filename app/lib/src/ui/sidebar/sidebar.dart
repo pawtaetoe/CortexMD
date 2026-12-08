@@ -21,7 +21,7 @@ class Sidebar extends StatelessWidget {
   final Workspace workspace;
   // Opens a page, its title morphing from the row.
   final void Function(String path, String title) onOpen;
-  // On a phone the bottom bar has the Calendar, Issues and Settings, and rows are taller.
+  // On a phone the bottom bar has the Calendar, Tasks and Settings, and rows are taller.
   final bool phone;
 
   @override
@@ -53,7 +53,11 @@ class Sidebar extends StatelessWidget {
                   label: 'Calendar',
                   onPressed: workspace.openCalendar,
                 ),
-                _FootButton(icon: Icons.adjust, label: 'Issues', onPressed: workspace.openIssues),
+                _FootButton(
+                  icon: Icons.check_circle_outline,
+                  label: 'Tasks',
+                  onPressed: workspace.openTasks,
+                ),
               ],
               // Each side's heading has its own Bin while more than one shows.
               ValueListenableBuilder<List<Section>>(

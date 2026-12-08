@@ -51,6 +51,10 @@ class CalendarTarget extends TabTarget {
   const CalendarTarget();
 }
 
+class TasksTarget extends TabTarget {
+  const TasksTarget();
+}
+
 // A space's Recent changes ("Changes in Team").
 class ChangesTarget extends TabTarget {
   const ChangesTarget(this.slug, this.name);
@@ -277,6 +281,7 @@ class TabsState {
     SettingsTarget() => {'view': 'settings'},
     BinTarget(:final side) => {'view': 'bin', 'side': side},
     CalendarTarget() => {'view': 'calendar'},
+    TasksTarget() => {'view': 'tasks'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
     IssuesTarget() => {'view': 'issues'},
     AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
@@ -291,6 +296,7 @@ class TabsState {
       'settings' => const SettingsTarget(),
       'bin' => BinTarget(saved['side'] as String? ?? 'local'),
       'calendar' => const CalendarTarget(),
+      'tasks' => const TasksTarget(),
       'changes' when saved['slug'] is String => ChangesTarget(
         saved['slug'] as String,
         saved['name'] as String? ?? '',

@@ -74,6 +74,10 @@ class PageStore {
     renaming.value = path;
   }
 
+  // A task line the page at `path` puts its caret on once shown, found by its words; the
+  // page clears it.
+  final reveal = ValueNotifier<({String path, String words})?>(null);
+
   // The page at `path`, read now if not kept.
   ValueListenable<PageState> watch(String path) {
     final kept = _pages.remove(path);

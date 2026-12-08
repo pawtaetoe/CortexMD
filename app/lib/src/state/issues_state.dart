@@ -63,7 +63,20 @@ class IssuesState {
   final selected = ValueNotifier<String?>(null);
   // Counts the mirror's changes, for the open issue to read again.
   final revision = ValueNotifier<int>(0);
+  // Whether Settings has a repository to bring in, so Issues is offered at all.
+  final connected = ValueNotifier<bool>(false);
   var _reading = 0;
+
+  // Reads whether a repository is connected; without the settings, Issues stays hidden.
+  Future<void> readConnected() async {
+    try {
+      final settings = await _github.settings();
+      repos.value = settings.repos;
+      connected.value = settings.repos.isNotEmpty;
+    } on Object catch (error) {
+      debugPrint('Couldn’t read the GitHub settings: ${failureWords(error)}');
+    }
+  }
 
   // Reads Settings' repositories, then the first one's issues.
   Future<void> open() async {
@@ -75,12 +88,17 @@ class IssuesState {
       return;
     }
     repos.value = settings.repos;
+    connected.value = settings.repos.isNotEmpty;
     if (settings.token == 'none') {
-      shown.value = const IssuesSetup('Add a GitHub token in Settings to bring in issues.');
+      shown.value = const IssuesSetup(
+        'Add a GitHub token in Settings → Advanced to bring in issues.',
+      );
       return;
     }
     if (settings.repos.isEmpty) {
-      shown.value = const IssuesSetup('Choose the repositories to bring in, in Settings → GitHub.');
+      shown.value = const IssuesSetup(
+        'Choose the repositories to bring in, in Settings → Advanced.',
+      );
       return;
     }
     if (!settings.repos.contains(repo.value)) repo.value = settings.repos.first;

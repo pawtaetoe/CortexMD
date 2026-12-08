@@ -1,4 +1,4 @@
-// The phone's bottom bar (docs/03 §5, Phone Layout): Pages, Search, Calendar, Issues and
+// The phone's bottom bar (docs/03 §5, Phone Layout): Pages, Search, Calendar, Tasks and
 // Settings. Each view keeps its own tab underneath, so going to the Calendar and back finds
 // the page as it was left; Search is the palette, shown full screen.
 import 'package:flutter/foundation.dart';
@@ -10,7 +10,7 @@ enum Destination {
   pages('Pages'),
   search('Search'),
   calendar('Calendar'),
-  issues('Issues'),
+  tasks('Tasks'),
   settings('Settings');
 
   const Destination(this.label);
@@ -18,11 +18,11 @@ enum Destination {
   final String label;
 }
 
-// Where a tab's view belongs: the Calendar, Issues and Settings have their own; pages, the
-// Bin, spaces' changes and repository admin are under Pages.
+// Where a tab's view belongs: the Calendar, Tasks and Settings have their own; pages, the
+// Bin, spaces' changes, Issues and repository admin are under Pages.
 Destination destinationOf(TabTarget target) => switch (target) {
   CalendarTarget() => Destination.calendar,
-  IssuesTarget() => Destination.issues,
+  TasksTarget() => Destination.tasks,
   SettingsTarget() => Destination.settings,
   _ => Destination.pages,
 };
@@ -64,8 +64,8 @@ class PhoneNav {
         _toPages();
       case Destination.calendar:
         _tabs.openView(const CalendarTarget());
-      case Destination.issues:
-        _tabs.openView(const IssuesTarget());
+      case Destination.tasks:
+        _tabs.openView(const TasksTarget());
       case Destination.settings:
         _tabs.openView(const SettingsTarget());
       case Destination.search:

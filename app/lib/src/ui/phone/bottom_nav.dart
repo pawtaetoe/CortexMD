@@ -14,7 +14,7 @@ IconData _icon(Destination place, bool current) => switch (place) {
   Destination.pages => current ? Icons.description : Icons.description_outlined,
   Destination.search => Icons.search,
   Destination.calendar => current ? Icons.calendar_month : Icons.calendar_month_outlined,
-  Destination.issues => Icons.adjust,
+  Destination.tasks => current ? Icons.check_circle : Icons.check_circle_outline,
   Destination.settings => current ? Icons.settings : Icons.settings_outlined,
 };
 

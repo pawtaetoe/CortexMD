@@ -28,6 +28,7 @@ import 'share_sheet.dart';
 import 'spaces/changes_view.dart';
 import 'sidebar/sidebar.dart';
 import 'tabs/tab_strip.dart';
+import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'tokens.dart';
 import 'views/bin_view.dart';
@@ -226,6 +227,7 @@ class MainArea extends StatelessWidget {
     SettingsTarget() => SettingsView(workspace: workspace),
     BinTarget(:final side) => BinView(workspace: workspace, side: side),
     CalendarTarget() => CalendarView(workspace: workspace),
+    TasksTarget() => TasksView(workspace: workspace),
     ChangesTarget(:final slug, :final name) => ChangesView(
       workspace: workspace,
       slug: slug,

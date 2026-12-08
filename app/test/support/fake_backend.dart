@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
@@ -18,6 +19,7 @@ import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/rust/api/share.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
@@ -46,6 +48,70 @@ String docJson(List<String> paragraphs) => jsonEncode({
       },
   ],
 });
+
+// A task line as the index lists it.
+TaskItem taskItem(
+  String path,
+  String title,
+  String text, {
+  int line = 1,
+  String rev = 'r1',
+  bool done = false,
+  String? due,
+  List<String> tags = const [],
+  String? priority,
+}) => TaskItem(
+  path: path,
+  title: title,
+  rev: rev,
+  line: line,
+  text: text,
+  done: done,
+  due: due,
+  priority: priority,
+  tags: tags,
+);
+
+// Tasks over the sample pages, due around `today`, for screenshots and the Tasks view's tests.
+List<TaskItem> sampleTasks([String? today]) {
+  final day = today ?? todayDay();
+  return [
+    taskItem(
+      'Projects/Native app.md',
+      'Native app',
+      'Send the beta build to Sam',
+      line: 4,
+      due: addDays(day, -2),
+      priority: 'high',
+    ),
+    taskItem('Journal.md', 'Journal', 'Call Mum about the weekend', line: 6, due: day),
+    taskItem(
+      'Projects/Editor spike.md',
+      'Editor spike',
+      'Try the table drag handles #editor',
+      line: 9,
+      due: day,
+      tags: const ['editor'],
+    ),
+    taskItem(
+      'Reading list.md',
+      'Reading list',
+      'Finish Middlemarch',
+      line: 3,
+      due: addDays(day, 1),
+    ),
+    taskItem(
+      'Projects.md',
+      'Projects',
+      'Plan the garden beds #home',
+      line: 12,
+      due: addDays(day, 20),
+      tags: const ['home'],
+    ),
+    taskItem('Journal.md', 'Journal', 'Fix the bookshelf #home', line: 8, tags: const ['home']),
+    taskItem('Projects.md', 'Projects', 'Write the release notes', line: 14, priority: 'low'),
+  ];
+}
 
 SideTree tree(String id, SideKind kind, String name, List<TreeRow> rows) =>
     SideTree(id: id, kind: kind, name: name, archived: false, writable: true, rows: rows);
@@ -564,20 +630,88 @@ class FakeBackend implements Backend {
     );
   }
 
+  // Ticks asked for, as (path, rev, line, done); a failure message fails the next one.
+  final ticks = <(String, String, int, bool)>[];
+  String? failTick;
+
   @override
   Future<String> setTaskDone(String path, String rev, int line, bool done) async {
+    final failing = failTick;
+    if (failing != null) {
+      failTick = null;
+      throw StateError(failing);
+    }
+    ticks.add((path, rev, line, done));
     final at = tasks.indexWhere((task) => task.path == path && task.line == line);
-    final task = tasks[at];
-    tasks[at] = CalendarTask(
-      path: path,
-      title: task.title,
-      rev: '$rev+',
-      line: line,
-      text: task.text,
-      date: task.date,
-      done: done,
-    );
+    if (at >= 0) {
+      final task = tasks[at];
+      tasks[at] = CalendarTask(
+        path: path,
+        title: task.title,
+        rev: '$rev+',
+        line: line,
+        text: task.text,
+        date: task.date,
+        done: done,
+      );
+    }
+    for (final (index, item) in taskItems.indexed) {
+      if (item.path != path) continue;
+      taskItems[index] = taskItem(
+        path,
+        item.title,
+        item.text,
+        line: item.line,
+        rev: '$rev+',
+        done: item.line == line ? done : item.done,
+        due: item.due,
+        tags: item.tags,
+        priority: item.priority,
+      );
+    }
     return '$rev+';
+  }
+
+  // Every task line for the Tasks view, in the index's order; reads and adds as asked.
+  final taskItems = <TaskItem>[];
+  final taskReads = <TaskFilter>[];
+  final addedTasks = <(String, String?, String?)>[];
+
+  @override
+  Future<TaskList> listTasks(TaskFilter filter) async {
+    taskReads.add(filter);
+    bool keeps(TaskItem task) {
+      final due = task.due;
+      if (filter.status == 'open' && task.done) return false;
+      if (filter.status == 'done' && !task.done) return false;
+      if (filter.noDue && due != null) return false;
+      if (filter.dueFrom != null && (due == null || due.compareTo(filter.dueFrom!) < 0)) {
+        return false;
+      }
+      if (filter.dueTo != null && (due == null || due.compareTo(filter.dueTo!) > 0)) {
+        return false;
+      }
+      if (filter.page != null && task.path != filter.page) return false;
+      return filter.tag == null || task.tags.contains(filter.tag);
+    }
+
+    return TaskList(
+      tasks: [
+        for (final task in taskItems)
+          if (keeps(task)) task,
+      ],
+      more: false,
+    );
+  }
+
+  @override
+  Future<String> addTask(String text, {String? due, String? page}) async {
+    addedTasks.add((text, due, page));
+    final path = page ?? await openToday();
+    taskItems.add(
+      taskItem(path, _titleOf(path) ?? 'Untitled', text, line: 100 + addedTasks.length, due: due),
+    );
+    return path;
   }
 
   @override

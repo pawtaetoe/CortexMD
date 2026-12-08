@@ -17,9 +17,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
+// Issues is off the main navigation, so tests open it as the palette and Settings do.
 Future<FakeBackend> _openIssues(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await pumpShell(tester, backend: backend);
-  await tester.tap(find.text('Issues'));
+  tester.widget<Shell>(find.byType(Shell)).workspace.openIssues();
   await tester.pumpAndSettle();
   return fake;
 }
@@ -48,10 +49,13 @@ void main() {
       final fake = FakeBackend();
       fake.github.token = 'none';
       await _openIssues(tester, backend: fake);
-      expect(find.text('Add a GitHub token in Settings to bring in issues.'), findsOneWidget);
+      expect(
+        find.text('Add a GitHub token in Settings → Advanced to bring in issues.'),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
-      expect(find.text('GitHub'), findsWidgets);
+      expect(find.text('Advanced'), findsOneWidget);
     });
 
     testWidgets('with no repositories chosen it says so', (tester) async {
@@ -59,7 +63,7 @@ void main() {
       fake.github.repos = [];
       await _openIssues(tester, backend: fake);
       expect(
-        find.text('Choose the repositories to bring in, in Settings → GitHub.'),
+        find.text('Choose the repositories to bring in, in Settings → Advanced.'),
         findsOneWidget,
       );
     });

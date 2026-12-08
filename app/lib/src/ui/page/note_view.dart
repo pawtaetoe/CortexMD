@@ -9,6 +9,7 @@ import '../../core/backend.dart';
 import '../../editor/editor_controller.dart';
 import '../../editor/file_import.dart';
 import '../../editor/model/document.dart';
+import '../../editor/model/edits.dart';
 import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
 import '../../editor/review.dart';
@@ -187,6 +188,22 @@ class _PageBodyState extends State<PageBody> {
         ),
       ),
     );
+    widget.pages.reveal.addListener(_revealAsked);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealAsked());
+  }
+
+  // The task line the Tasks view opened this page at: the selection goes to its end and it
+  // scrolls into view, without taking the focus (and a phone's keyboard).
+  void _revealAsked() {
+    final asked = widget.pages.reveal.value;
+    if (!mounted || asked == null || asked.path != widget.doc.path) return;
+    widget.pages.reveal.value = null;
+    final doc = _editor.document;
+    final at = taskLineAt(doc, asked.words);
+    if (at < 0) return;
+    final line = doc[at];
+    _editor.setSelection(DocSelection.collapsed(DocPosition(line.id, line.length)), focus: false);
+    _editor.reveal(line.id);
   }
 
   // Enter in the title goes to the start of the page's first line.
@@ -208,6 +225,7 @@ class _PageBodyState extends State<PageBody> {
   @override
   void dispose() {
     widget.pages.closed(widget.doc.path, _edits);
+    widget.pages.reveal.removeListener(_revealAsked);
     _saver.leave();
     _editor.dispose();
     _review.dispose();
@@ -218,6 +236,26 @@ class _PageBodyState extends State<PageBody> {
 
   @override
   Widget build(BuildContext context) => _view;
+}
+
+// The first line of the first to-do item holding all of `words` (the Tasks view's text, its
+// dates and priority left out) in order; -1 when none does.
+@visibleForTesting
+int taskLineAt(EditorDocument doc, String words) {
+  final wanted = words.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
+  for (var at = 0; at < doc.length; at++) {
+    final line = doc[at];
+    final depth = line.itemDepth;
+    if (!line.isText || depth < 0 || line.path[depth].type != 'taskItem') continue;
+    if (!startsFrame(doc, at, depth)) continue;
+    final have = line.text.split(RegExp(r'\s+'));
+    var next = 0;
+    for (final word in have) {
+      if (next < wanted.length && word == wanted[next]) next++;
+    }
+    if (next == wanted.length) return at;
+  }
+  return -1;
 }
 
 class _Header extends StatelessWidget {

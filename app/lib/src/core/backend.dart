@@ -19,6 +19,7 @@ import '../rust/api/settings.dart';
 import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
+import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
 import '../rust/api/views.dart';
 import 'device_store.dart';
@@ -124,8 +125,14 @@ abstract interface class Backend implements EditorBackend {
   // Events and dated tasks from `from` to `to` (`YYYY-MM-DD`), and those overdue on `today`.
   Future<CalendarRange> calendar(String from, String to, String today);
 
-  // Ticks a dated task on its page still at `rev`; the page's new rev.
+  // Ticks a task line on its page still at `rev`; the page's new rev.
   Future<String> setTaskDone(String path, String rev, int line, bool done);
+
+  // Task lines on every open side matching `filter`, open first by due day, undated last.
+  Future<TaskList> listTasks(TaskFilter filter);
+
+  // A new open task at the end of `page`, or of today's note when null; the page's path.
+  Future<String> addTask(String text, {String? due, String? page});
 
   // A new event page, its dates written with it; its path.
   Future<String> createEvent({
@@ -374,6 +381,13 @@ class RustBackend implements Backend {
   @override
   Future<String> setTaskDone(String path, String rev, int line, bool done) =>
       _app.setTaskDone(path: path, rev: rev, line: line, done: done);
+
+  @override
+  Future<TaskList> listTasks(TaskFilter filter) => _app.tasks(filter: filter);
+
+  @override
+  Future<String> addTask(String text, {String? due, String? page}) =>
+      _app.addTask(text: text, due: due, page: page);
 
   @override
   Future<String> createEvent({

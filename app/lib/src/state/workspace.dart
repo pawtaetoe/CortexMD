@@ -17,6 +17,7 @@ import '../rust/api/import.dart';
 import '../rust/api/people.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
+import '../rust/api/tasks.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
 import 'issues_state.dart';
@@ -30,6 +31,7 @@ import 'recents.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
+import 'tasks_state.dart';
 
 // Events after which the trees are read again: outside edits, sync opening or closing the
 // Server side, and the spaces and shared pages listed again.
@@ -45,6 +47,7 @@ class Workspace {
       recents = Recents(backend.device),
       views = PageViews(backend.device),
       calendar = CalendarState(backend),
+      tasks = TasksState(backend),
       issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
@@ -64,6 +67,7 @@ class Workspace {
   // Which pages show as a Table or Kanban.
   final PageViews views;
   final CalendarState calendar;
+  final TasksState tasks;
   final IssuesState issues;
   final PageStore pages;
   final tabs = TabsState();
@@ -127,6 +131,7 @@ class Workspace {
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);
     _takeJoinLink();
+    unawaited(issues.readConnected());
   }
 
   void dispose() {
@@ -137,6 +142,7 @@ class Workspace {
     notices.dispose();
     calendar.dispose();
     spelling.dispose();
+    tasks.dispose();
     _vaultChanges.close();
   }
 
@@ -178,6 +184,7 @@ class Workspace {
         EmbedLookups.vaultChanged();
         _vaultChanges.add(paths);
         calendar.changed();
+        tasks.changed();
       case 'make-space-progress':
         spaceProgress.value = _progress(event.payload) ?? spaceProgress.value;
       case 'notion-import-progress':
@@ -261,6 +268,12 @@ class Workspace {
   static Iterable<String> _paths(String payload) {
     final decoded = jsonDecode(payload);
     return decoded is List ? decoded.whereType<String>() : const [];
+  }
+
+  // Opens a task's page with the caret on its line.
+  Future<void> openTask(TaskItem task) {
+    pages.reveal.value = (path: task.path, words: task.text);
+    return openPage(task.path, task.title);
   }
 
   // Opens the page in the active tab once it is read, so the last view stays until the
@@ -515,6 +528,8 @@ class Workspace {
 
   void openCalendar() => tabs.openView(const CalendarTarget());
 
+  void openTasks() => tabs.openView(const TasksTarget());
+
   void openChanges(SpaceInfo space) => tabs.openView(ChangesTarget(space.slug, space.name));
 
   void openSettings() => tabs.openView(const SettingsTarget());
@@ -547,13 +562,29 @@ class Workspace {
         () async => openCalendar(),
         keywords: const ['events', 'agenda', 'dates'],
       ),
-      PaletteCommand('settings', 'Open Settings', () async => openSettings()),
       PaletteCommand(
-        'issues',
-        'Open Issues',
-        () async => openIssues(),
-        keywords: const ['github', 'board', 'tasks'],
+        'tasks',
+        'Open Tasks',
+        () async => openTasks(),
+        keywords: const ['todo', 'to-do', 'checklist', 'due'],
       ),
+      PaletteCommand('settings', 'Open Settings', () async => openSettings()),
+      // GitHub's views show once Settings → Advanced connects a repository.
+      if (issues.connected.value) ...[
+        PaletteCommand(
+          'issues',
+          'Open Issues',
+          () async => openIssues(),
+          keywords: const ['github', 'board'],
+        ),
+        for (final repo in issues.repos.value)
+          PaletteCommand(
+            'manage-$repo',
+            'Manage repository $repo',
+            () async => openAdmin(repo),
+            keywords: const ['github', 'admin'],
+          ),
+      ],
       if (notionImportOffered)
         PaletteCommand(
           'notion-import',

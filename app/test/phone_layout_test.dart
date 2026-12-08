@@ -16,6 +16,7 @@ import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -83,14 +84,27 @@ void main() {
         await _go(tester, 'Calendar');
         expect(find.byType(CalendarView), findsOneWidget);
         expect(_current(tester), Destination.calendar);
-        await _go(tester, 'Issues');
-        expect(find.byType(IssuesView), findsOneWidget);
+        await _go(tester, 'Tasks');
+        expect(find.byType(TasksView), findsOneWidget);
+        expect(_current(tester), Destination.tasks);
         await _go(tester, 'Settings');
         expect(find.byType(SettingsView), findsOneWidget);
 
         await _go(tester, 'Pages');
         expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
         expect(_current(tester), Destination.pages);
+      });
+
+      testWidgets('Issues, off the bottom bar, opens under Pages with its own title', (
+        tester,
+      ) async {
+        await pumpShell(tester, size: size);
+        shellWorkspace(tester).openIssues();
+        await tester.pumpAndSettle();
+        expect(find.byType(IssuesView), findsOneWidget);
+        expect(_current(tester), Destination.pages);
+        expect(find.text('Issues'), findsWidgets);
+        expect(tester.takeException(), isNull);
       });
 
       testWidgets('Search fills the screen and opens what it finds under Pages', (tester) async {
@@ -169,7 +183,7 @@ void main() {
       await pumpShell(tester, size: _phones['390×844']!);
       await _go(tester, 'Calendar');
       final counts = BuildCounts()..start();
-      await _go(tester, 'Issues');
+      await _go(tester, 'Tasks');
       expect(counts.of(NavItem), 2);
       expect(counts.of(BottomNav), 0);
       expect(counts.of(PhoneShell), 0);

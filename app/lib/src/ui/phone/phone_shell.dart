@@ -235,6 +235,7 @@ class _PagesBar extends StatelessWidget {
     BinTarget() => 'Bin',
     ChangesTarget(:final name) => 'Changes in $name',
     AdminTarget(:final repo) => repo,
+    IssuesTarget() => 'Issues',
     _ => '',
   };
 }

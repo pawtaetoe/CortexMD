@@ -1,6 +1,6 @@
 // The literal cases of `src/editor/__tests__/table.test.js`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use md_codec::{parse, serialize};
 use serde_json::Value;
@@ -57,16 +57,35 @@ fn widths_are_written_once_a_column_has_one() {
     );
 }
 
+// The fastest of five parses, so a busy machine's pauses don't count.
+fn fastest_parse(markdown: &str) -> Duration {
+    (0..5)
+        .map(|_| {
+            let started = Instant::now();
+            to_json(markdown);
+            started.elapsed()
+        })
+        .min()
+        .expect("five runs")
+}
+
 #[test]
 fn widths_parse_quickly_however_many_tables_have_them() {
-    let markdown = vec![format!("<!-- column-widths: 160 - 240 -->\n{TABLE}"); 40].join("\n");
-    let started = Instant::now();
-    let doc = to_json(&markdown);
-    assert!(started.elapsed().as_millis() < 500);
-    assert_eq!(doc["content"].as_array().map(Vec::len), Some(40));
+    let tables = 100;
+    let marked = vec![format!("<!-- column-widths: 160 - 240 -->\n{TABLE}"); tables].join("\n");
+    let plain = vec![TABLE; tables].join("\n");
+    let doc = to_json(&marked);
+    assert_eq!(doc["content"].as_array().map(Vec::len), Some(tables));
     assert_eq!(
-        widths_of(&doc["content"][39], 0),
+        widths_of(&doc["content"][tables - 1], 0),
         vec![Value::from(160), Value::Null, Value::from(240)]
+    );
+    // Against the same tables without widths, on the same machine and load: a scan per
+    // table keeps within a few times that, where a scan per pair of tables would be ~100×.
+    let (with, without) = (fastest_parse(&marked), fastest_parse(&plain));
+    assert!(
+        with <= without * 8 + Duration::from_millis(25),
+        "{with:?} with widths, {without:?} without"
     );
 }
 

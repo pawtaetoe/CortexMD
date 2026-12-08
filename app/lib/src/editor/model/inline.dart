@@ -18,6 +18,7 @@ class Mark {
   static const bold = Mark('bold');
   static const italic = Mark('italic');
   static const strike = Mark('strike');
+  static const underline = Mark('underline');
   static const code = Mark('code');
 
   final String type;

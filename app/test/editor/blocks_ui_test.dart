@@ -128,6 +128,34 @@ void main() {
       );
     });
 
+    testWidgets('Underline sits between Italic and Strikethrough, and toggles', (tester) async {
+      final (editor, _) = await openPage(tester, doc([p('alpha beta')]));
+      final id = editor.idAt(0);
+      editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 5)));
+      await tester.pumpAndSettle();
+
+      final italic = tester.getCenter(find.byTooltip('Italic (Ctrl+I)')).dx;
+      final underline = tester.getCenter(find.byTooltip('Underline (Ctrl+U)')).dx;
+      final strike = tester.getCenter(find.byTooltip('Strikethrough (Ctrl+Shift+S)')).dx;
+      expect(italic < underline && underline < strike, isTrue);
+
+      await tester.tap(find.byTooltip('Underline (Ctrl+U)'));
+      await tester.pump();
+      expect(
+        bodyOf(editor),
+        doc([
+          node('paragraph', [
+            text('alpha', ['underline']),
+            text(' beta'),
+          ]),
+        ]),
+      );
+
+      await tester.tap(find.byTooltip('Underline (Ctrl+U)'));
+      await tester.pump();
+      expect(bodyOf(editor), doc([p('alpha beta')]));
+    });
+
     testWidgets('a link with a scheme other than http, https or mailto is refused', (tester) async {
       final (editor, _) = await openPage(tester, doc([p('alpha')]));
       final id = editor.idAt(0);

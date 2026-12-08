@@ -1,4 +1,4 @@
-// The formatting toolbar over selected text: bold, italic, strike, code, link and math,
+// The formatting toolbar over selected text: bold, italic, underline, strike, code, link and math,
 // each lit when all the selection has it. It follows the selection and the scroll on its
 // own, so showing or moving it rebuilds nothing else. Clicks never take the focus.
 import 'package:flutter/material.dart';
@@ -102,6 +102,12 @@ class ToolbarCard extends StatelessWidget {
                 Icons.format_italic,
                 'italic',
                 () => editor.toggleMark(Mark.italic),
+              ),
+              button(
+                'Underline (Ctrl+U)',
+                Icons.format_underlined,
+                'underline',
+                () => editor.toggleMark(Mark.underline),
               ),
               button(
                 'Strikethrough (Ctrl+Shift+S)',

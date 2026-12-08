@@ -181,6 +181,28 @@ void main() {
     });
   });
 
+  testWidgets('Ctrl+U underlines the selection, and again takes it off', (tester) async {
+    final (editor, _) = await openPage(tester, three);
+    final id = editor.idAt(1);
+    editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 4)));
+    await tester.pump();
+
+    await press(tester, LogicalKeyboardKey.keyU, control: true);
+    expect(
+      bodyOf(editor),
+      doc([
+        p('alpha'),
+        node('paragraph', [
+          text('beta', ['underline']),
+        ]),
+        p('gamma'),
+      ]),
+    );
+
+    await press(tester, LogicalKeyboardKey.keyU, control: true);
+    expect(bodyOf(editor), three);
+  });
+
   group('lines', () {
     testWidgets('Enter splits the line and Backspace joins it back', (tester) async {
       final (editor, _) = await openPage(tester, three);

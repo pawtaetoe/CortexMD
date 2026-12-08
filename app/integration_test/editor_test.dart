@@ -1,5 +1,6 @@
 // The block editor over the real app-core and md-codec, in a throwaway home folder:
-// - An edit saves the Markdown md-codec writes for the document, and opening saves nothing.
+// - An edit saves the Markdown md-codec writes for the document (underline as `<u>`), and
+//   opening saves nothing.
 // - Open, keystroke, selection change, toolbar and slash menu on a 5,000-line note against
 //   docs/05 §6's budgets, and math and Mermaid render times (no budget yet);
 //   BENCH_BUDGET_FACTOR=3 allows 3× on noisy machines.
@@ -360,6 +361,10 @@ void main() {
     expect(file.readAsStringSync(), _sample);
 
     final paragraph = editor.document.lines.indexWhere((line) => line.text.startsWith('A para'));
+    final words = editor.idAt(paragraph);
+    editor.setSelection(DocSelection(DocPosition(words, 2), DocPosition(words, 11)));
+    await tester.pump(_settle);
+    editor.toggleMark(Mark.underline);
     await _caret(tester, editor, paragraph, editor.lineAt(paragraph).length);
     _type(editor, ' More');
     await tester.pump();
@@ -380,6 +385,7 @@ void main() {
     final written = file.readAsStringSync();
     expect(written, markdownOf(docJson: editor.toJsonString()));
     expect(written, contains('[[Journal]] link. More**!**'));
+    expect(written, contains('A <u>paragraph</u> with'));
     expect(written, contains('- new item'));
     // md-codec pads table cells; the table was read and written back whole.
     expect(written, contains('| 1   | 2   |'));

@@ -558,7 +558,7 @@ class EditorController {
     return replaceText(edit, at, offset, offset, text, _doc[at].inline.marksAt(offset));
   });
 
-  // Bold, italic, code or strike on the selection; with none, on what is typed next.
+  // Bold, italic, underline, code or strike on the selection; with none, on what is typed next.
   void toggleMark(Mark mark) {
     final range = _range();
     final selection = _selection;

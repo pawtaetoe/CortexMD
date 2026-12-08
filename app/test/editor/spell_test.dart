@@ -79,6 +79,42 @@ void main() {
     expect(underlined(tester, editor, 2), isEmpty);
   });
 
+  testWidgets('a misspelled word keeps its underline or strike with the wavy line', (tester) async {
+    final (editor, _) = await openPage(
+      tester,
+      doc([
+        node('paragraph', [
+          text('teh', ['underline']),
+          text(' and '),
+          text('wrod', ['strike']),
+          text(' plain'),
+        ]),
+      ]),
+    );
+    await settleChecks(tester);
+
+    final controller = editor.handleOf(editor.idAt(0))!.controller!;
+    final span = controller.buildTextSpan(
+      context: tester.element(find.byType(EditableText).first),
+      withComposing: false,
+    );
+    final decorations = <String, TextDecoration?>{};
+    span.visitChildren((child) {
+      if (child is TextSpan && child.text != null) {
+        decorations[child.text!] = child.style?.decoration;
+      }
+      return true;
+    });
+    // Each word is a whole run of its own: the underline still reaches it.
+    expect(underlined(tester, editor, 0), ['teh', 'wrod']);
+    expect(decorations['teh'], TextDecoration.underline);
+    expect(
+      decorations['wrod'],
+      TextDecoration.combine([TextDecoration.lineThrough, TextDecoration.underline]),
+    );
+    expect(decorations[' plain'], isNull);
+  });
+
   testWidgets('a suggestion picked from the right-click menu replaces the word', (tester) async {
     final (editor, backend) = await openPage(tester, page);
     await settleChecks(tester);

@@ -119,6 +119,9 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
       case LogicalKeyboardKey.keyI:
         editor.toggleMark(Mark.italic);
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyU when !shift:
+        editor.toggleMark(Mark.underline);
+        return KeyEventResult.handled;
       case LogicalKeyboardKey.keyE:
         editor.toggleMark(Mark.code);
         return KeyEventResult.handled;

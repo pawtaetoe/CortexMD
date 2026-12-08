@@ -3,8 +3,9 @@
 // - Open, keystroke, selection change, toolbar and slash menu on a 5,000-line note against
 //   docs/05 §6's budgets, and math and Mermaid render times (no budget yet);
 //   BENCH_BUDGET_FACTOR=3 allows 3× on noisy machines.
+// - A keystroke with spell check on, and the check of the lines in view, on the same note.
 // - With SHOT_DIR set, editor-selection.png, editor-edited.png, and the slash menu,
-//   toolbar and rich blocks in light and dark are written there.
+//   toolbar, rich blocks and spelling menu in light and dark are written there.
 // Run in profile mode (README).
 import 'dart:io';
 import 'dart:typed_data';
@@ -13,6 +14,7 @@ import 'dart:ui' as ui;
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/inline.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
+import 'package:cortexmd/src/editor/spell/speller.dart';
 import 'package:cortexmd/src/editor/widgets/editor_overlay.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
@@ -20,8 +22,10 @@ import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/rust/api/spell.dart';
 import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -48,6 +52,47 @@ const _budgets = <String, double?>{
 
 // Reported only: docs/05 §6 sets no budget for these.
 const _fileBudgets = <String, double?>{'Thread open': null, 'Image paste': null};
+
+// A keystroke with each check's result drawn before the next, under the keystroke budget;
+// the check itself (on a bridge worker) is reported only.
+const _spellBudgets = <String, double?>{
+  'Keystroke, spell check on': 16,
+  'Spell check of the lines in view': null,
+};
+
+// The checker spelling is on with, timing each check of the lines in view.
+class _TimedSpeller implements Speller {
+  _TimedSpeller(this._inner, this.times);
+
+  final Speller _inner;
+  final List<double> times;
+  var checks = 0;
+
+  @override
+  Future<List<LineMisspellings>> check(List<SpellLine> lines) async {
+    final clock = Stopwatch()..start();
+    final found = await _inner.check(lines);
+    times.add(clock.elapsedMicroseconds / 1000);
+    checks++;
+    return found;
+  }
+
+  @override
+  Future<List<String>> suggest(String word) => _inner.suggest(word);
+
+  @override
+  Future<void> add(String word) => _inner.add(word);
+
+  @override
+  void ignore(String word) => _inner.ignore(word);
+}
+
+const _misspelled = '''# Spelling
+
+A paragraph with a mispeled word, `code` and a [[Journal]] link.
+
+Last line.
+''';
 
 // A note with an agent's suggestion on a passage, a reply to it, and an embedded PDF.
 const _reviewed = '''# Launch notes
@@ -472,6 +517,51 @@ void main() {
     _report('Editor on a 5,000-line note', _budgets, await timer.collect(), factor);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
+  testWidgets('spell check keeps a keystroke on a 5,000-line note within budget', (tester) async {
+    final factor = _budgetFactor();
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Big 0.md').writeAsStringSync(_bigNote(0));
+    final workspace = await startRealApp(tester, home);
+    final editor = await _open(tester, workspace, 'Big 0.md');
+    final timer = FrameTimer();
+    final spelling = workspace.spelling.speller;
+    while (spelling.value == null) {
+      await tester.pump(_settle);
+    }
+    final real = spelling.value!;
+
+    // A new checker each round: every line in view is checked again.
+    final checkTimes = <double>[];
+    for (var round = 0; round < _rounds; round++) {
+      final timed = _TimedSpeller(real, checkTimes);
+      spelling.value = timed;
+      while (timed.checks == 0) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump(_settle);
+    }
+    // ignore: avoid_print
+    print('Each check took ${editor.mountedLines.length} lines in view.');
+
+    // Typing on, with each pause's check drawn before the next keystroke.
+    final paragraph = editor.document.lines.indexWhere((line) => line.text.startsWith('Para'));
+    await _caret(tester, editor, paragraph, editor.lineAt(paragraph).length);
+    for (var round = 0; round < _rounds; round++) {
+      final expected = editor.lineAt(paragraph).length + 1;
+      await timer.time(
+        'Keystroke, spell check on',
+        () => _type(editor, round.isEven ? 'q' : ' '),
+        () => editor.lineAt(paragraph).length == expected,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    _report('Spell check on a 5,000-line note', _spellBudgets, {
+      ...await timer.collect(),
+      'Spell check of the lines in view': checkTimes,
+    }, factor);
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
   testWidgets('a thread opens and an image pastes in', (tester) async {
     final factor = _budgetFactor();
     final home = throwawayHome();
@@ -578,6 +668,38 @@ void main() {
       editor.closeMenu();
       editor.undo();
       editor.undo();
+      await tester.pump(_settle);
+    }
+  }, skip: shots == null);
+
+  testWidgets('screenshots of a misspelling and its menu, light and dark', (tester) async {
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Spelling.md').writeAsStringSync(_misspelled);
+    final boundary = GlobalKey();
+    final workspace = await startRealApp(tester, home, boundary: boundary);
+    final editor = await _open(tester, workspace, 'Spelling.md');
+    final line = editor.document.lines.indexWhere((line) => line.text.startsWith('A para'));
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      workspace.appearance.setTheme(theme);
+      // The dictionary opens and the lines in view are checked on a bridge worker.
+      await tester.pump(const Duration(seconds: 1));
+      final handle = editor.handleOf(editor.idAt(line))!;
+      final start = handle.controller!.text.indexOf('mispeled');
+      final render = handle.render!;
+      final box = render
+          .getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + 8))
+          .first
+          .toRect();
+      await tester.tapAt(
+        render.localToGlobal(box.center),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final name = theme.name;
+      await _shoot(boundary, '$shots/editor-spelling-$name.png');
+      editor.closePanel();
       await tester.pump(_settle);
     }
   }, skip: shots == null);

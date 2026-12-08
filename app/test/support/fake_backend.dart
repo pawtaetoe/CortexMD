@@ -110,6 +110,16 @@ class FakeBackend implements Backend {
   Future<List<SideTree>> pageTrees() async => [
     if (pages.containsKey('server'))
       tree('server', SideKind.server, 'Server', rowsOf(pages['server']!, 'server:')),
+    for (final space in spaceList)
+      SideTree(
+        id: 'space:${space.slug}',
+        kind: SideKind.space,
+        name: space.name,
+        badge: space.role,
+        archived: space.archived,
+        writable: space.role != 'viewer',
+        rows: const [],
+      ),
     tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '')),
   ];
 
@@ -593,8 +603,12 @@ class FakeBackend implements Backend {
   Future<void> removeSpaceMember(String slug, String user) async =>
       members[slug]?.removeWhere((each) => each.user == user);
 
+  // Holds Make into a space… until completed, to see its progress.
+  Completer<void>? makeSpaceGate;
+
   @override
   Future<SpaceInfo> makeSpace(String path, String name) async {
+    await makeSpaceGate?.future;
     final space = _space(name);
     spaceList.add(space);
     return space;

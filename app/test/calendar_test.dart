@@ -1,0 +1,257 @@
+// The Calendar: its day maths, moving and ticking through CalendarState, and the view's
+// Month, Week and Agenda, new events, drags and render scope.
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
+import 'package:cortexmd/src/rust/api/views.dart';
+import 'package:cortexmd/src/state/calendar_state.dart';
+import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/selector.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+CalendarEvent _event(String path, String date, {String? end, String? time}) => CalendarEvent(
+  path: path,
+  title: path.replaceFirst('.md', ''),
+  date: date,
+  end: end ?? date,
+  time: time,
+);
+
+// A FakeBackend with Journal dated today and Reading list two days on, for two days.
+FakeBackend _dated() {
+  final today = todayDay();
+  return FakeBackend()
+    ..properties['Journal.md'] = {'date': today, 'time': '09:30'}
+    ..properties['Reading list.md'] = {'date': addDays(today, 2), 'end': addDays(today, 3)};
+}
+
+Future<void> _openCalendar(WidgetTester tester) async {
+  await tester.tap(find.text('Calendar'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('calendar dates', () {
+    test('a month grid starts on the week holding the 1st and shows six weeks', () {
+      final days = monthDays('2026-12-17', 1);
+      expect(days, hasLength(monthGridDays));
+      expect(days.first, '2026-11-30');
+      expect(days.last, '2027-01-10');
+      expect(monthDays('2026-12-17', 0).first, '2026-11-29');
+    });
+
+    test('steps cross months and years, and only real days and times read', () {
+      expect(stepped(CalendarMode.month, '2026-12-31', 1), '2027-01-01');
+      expect(stepped(CalendarMode.week, '2026-12-29', 1), '2027-01-05');
+      expect(daysBetween('2026-12-30', '2027-01-02'), 3);
+      expect(isDay('2026-02-30'), isFalse);
+      expect(isDay('2026-02-28'), isTrue);
+      expect(isTime('24:00'), isFalse);
+      expect(isTime('23:59'), isTrue);
+    });
+
+    test('events on a day include those it falls within, timed after all-day', () {
+      final events = [
+        _event('Late.md', '2026-12-08', time: '18:00'),
+        _event('Trip.md', '2026-12-07', end: '2026-12-09'),
+        _event('Other.md', '2026-12-10'),
+      ];
+      expect(
+        [for (final event in eventsOn(events, '2026-12-08')) event.path],
+        ['Trip.md', 'Late.md'],
+      );
+    });
+  });
+
+  group('calendar state', () {
+    test('a move keeps the length of a multi-day event and drops end from a one-day one', () async {
+      final backend = FakeBackend()
+        ..properties['Journal.md'] = {'date': '2026-12-08', 'end': '2026-12-10'}
+        ..properties['Reading list.md'] = {'date': '2026-12-08'};
+      final calendar = CalendarState(backend, today: () => '2026-12-08')..attach();
+      await calendar.reload();
+      final trip = calendar.data.value.events.firstWhere((each) => each.path == 'Journal.md');
+      final day = calendar.data.value.events.firstWhere((each) => each.path == 'Reading list.md');
+
+      final moving = calendar.moveEvent(trip, '2026-12-12');
+      expect(calendar.data.value.events.first.date, '2026-12-12');
+      await moving;
+      await calendar.moveEvent(day, '2026-12-09');
+
+      expect(backend.properties['Journal.md'], {'date': '2026-12-12', 'end': '2026-12-14'});
+      expect(backend.properties['Reading list.md'], {'date': '2026-12-09'});
+      expect(backend.propertyEdits.last.$2.last.valueJson, isNull);
+      calendar.dispose();
+    });
+
+    test('a failed move goes back and says why', () async {
+      final backend = FakeBackend()..properties['Journal.md'] = {'date': '2026-12-08'};
+      final calendar = CalendarState(backend, today: () => '2026-12-08')..attach();
+      await calendar.reload();
+      backend.failEdit = 'The page changed elsewhere.';
+
+      await calendar.moveEvent(calendar.data.value.events.single, '2026-12-11');
+
+      expect(calendar.data.value.events.single.date, '2026-12-08');
+      expect(calendar.failure.value, '“Journal” wasn’t moved. The page changed elsewhere.');
+      calendar.dispose();
+    });
+
+    test('a tick writes at the task’s rev and keeps the new one', () async {
+      final backend = FakeBackend()
+        ..tasks.add(
+          const CalendarTask(
+            path: 'Journal.md',
+            title: 'Journal',
+            rev: 'r1',
+            line: 4,
+            text: 'Call the bank',
+            date: '2026-12-01',
+            done: false,
+          ),
+        );
+      final calendar = CalendarState(backend, today: () => '2026-12-08')..attach();
+      await calendar.reload();
+      expect(calendar.data.value.overdue, hasLength(1));
+
+      await calendar.tick(calendar.data.value.overdue.single, true);
+
+      expect(backend.tasks.single.done, isTrue);
+      expect(calendar.data.value.overdue.single.rev, 'r1+');
+      calendar.dispose();
+    });
+  });
+
+  testWidgets('the month shows dated pages, and an event opens its page', (tester) async {
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+
+    expect(find.byType(CalendarView), findsOneWidget);
+    expect(find.text('09:30 Journal'), findsOneWidget);
+    // A two-day event shows on both its days, unless the second falls in the next month.
+    expect(find.text('Reading list'), findsAtLeastNWidgets(1));
+
+    await tester.tap(find.text('09:30 Journal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Body of Journal.'), findsOneWidget);
+  });
+
+  testWidgets('Next and Today turn the month, and Week and Agenda list the same events', (
+    tester,
+  ) async {
+    final backend = await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    final today = todayDay();
+
+    await tester.tap(find.bySemanticsLabel('Next month'));
+    await tester.pumpAndSettle();
+    final weekStart = shellWorkspace(tester).calendar.weekStart;
+    expect(backend.calendarReads.last.$1, monthDays(addMonths(today, 1), weekStart).first);
+    await tester.tap(find.text('Today'));
+    await tester.pumpAndSettle();
+    expect(find.text('09:30 Journal'), findsOneWidget);
+
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
+    expect(find.text('09:30 Journal'), findsOneWidget);
+    await tester.tap(find.text('Agenda'));
+    await tester.pumpAndSettle();
+    expect(find.text('09:30 Journal'), findsOneWidget);
+    expect(find.textContaining('today'), findsWidgets);
+  });
+
+  testWidgets('the + on a day makes a dated page and offers to open it', (tester) async {
+    final backend = await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+
+    await tester.tap(find.bySemanticsLabel(RegExp('^New event on ')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Give the event a title.'), findsOneWidget);
+
+    final fields = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+    await tester.enterText(fields.at(2), '25:00');
+    await tester.enterText(fields.at(0), 'Dentist');
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Write the time as HH:MM, like 09:30.'), findsOneWidget);
+
+    await tester.enterText(fields.at(2), '14:00');
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+
+    expect(backend.properties['Dentist.md'], {'date': todayDay(), 'time': '14:00'});
+    expect(find.text('14:00 Dentist'), findsOneWidget);
+    expect(find.text('Made the event Dentist.'), findsOneWidget);
+  });
+
+  testWidgets('an event dragged to another day moves there', (tester) async {
+    final backend = await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
+
+    final chip = find.text('09:30 Journal');
+    final from = tester.getCenter(chip);
+    final gesture = await tester.startGesture(from);
+    await tester.pump(const Duration(milliseconds: 50));
+    // One week column over, which is the next day unless today ends the week.
+    final columns = tester.getSize(find.byType(CalendarView)).width / 7;
+    final step = weekday(todayDay()) == 0 ? -1 : 1;
+    await gesture.moveBy(Offset(columns * step / 2, 0));
+    await gesture.moveBy(Offset(columns * step / 2, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(backend.properties['Journal.md']!['date'], addDays(todayDay(), step));
+  });
+
+  testWidgets('Alt+Right moves the focused event a day on', (tester) async {
+    final backend = await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    Focus.of(tester.element(find.text('09:30 Journal'))).requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+
+    expect(backend.properties['Journal.md']!['date'], addDays(todayDay(), 1));
+  });
+
+  testWidgets('switching the month rebuilds the grid, not the sidebar or the tabs', (tester) async {
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+
+    final counts = BuildCounts()..start();
+    await tester.tap(find.bySemanticsLabel('Next month'));
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(counts.of(Sidebar), 0);
+    expect(counts.of(TabStrip), 0);
+    expect(counts.of(CalendarView), 0);
+  });
+
+  testWidgets('moving the day cursor redraws only the two days it moves between', (tester) async {
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    final workspace = shellWorkspace(tester);
+
+    final counts = BuildCounts()..start();
+    workspace.calendar.moveCursor(addDays(workspace.calendar.cursor.value, 1));
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(counts.of(ValueSelector<String, bool>), 2);
+    expect(counts.of(EventChip), 0);
+  });
+}

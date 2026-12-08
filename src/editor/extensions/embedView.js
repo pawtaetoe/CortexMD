@@ -10,7 +10,8 @@ const MAX_PREVIEW_PX = 720
 
 // `![[file]]` blocks shown as the file: an image, a PDF's first page, or a card with an
 // Open button (docs/03 §4). The Markdown stays `![[<id>.<ext>|Name]]`.
-// - `describe(src)`: resolves to `{ url, size }`, or rejects with `{ code: 'NOT_FOUND' }`.
+// - `describe(src)`: resolves to `{ url, size }`, or rejects with `{ code: 'NOT_FOUND' }`
+//   or `{ problem }`, the words the card shows.
 // - `open(src)`: hands the file to the system's default app.
 export const EmbedView = Extension.create({
   name: 'embedView',
@@ -112,7 +113,7 @@ class EmbedNodeView {
   caption(info) {
     return element('div', { class: 'embed-caption' }, [
       element('span', { class: 'embed-name' }, [embedName(this.node.attrs)]),
-      element('span', { class: 'embed-size' }, [formatSize(info.size)]),
+      element('span', { class: 'embed-size' }, [sizeText(info)]),
       this.openButton(),
     ])
   }
@@ -120,7 +121,7 @@ class EmbedNodeView {
   // - `info`: null while loading or when the file is unreadable.
   // - `problem`: why the file is not shown, if it is not.
   card(info, problem) {
-    const details = problem ?? (info ? formatSize(info.size) : ' ')
+    const details = problem ?? (info ? sizeText(info) : ' ')
     return element('div', { class: 'embed-card' }, [
       element('span', { class: 'embed-icon', 'aria-hidden': 'true' }),
       element('span', { class: 'embed-text' }, [
@@ -162,7 +163,12 @@ class EmbedNodeView {
   }
 }
 
+// A size the host didn't learn (null) shows as nothing.
+const sizeText = (info) => (info.size == null ? ' ' : formatSize(info.size))
+
+// `error.problem`, when `describe` gives one, says it in the host's own words.
 function cardProblem(error) {
+  if (error?.problem) return error.problem
   return error?.code === 'NOT_FOUND'
     ? 'This file is missing from the vault.'
     : 'Couldn’t read this file.'

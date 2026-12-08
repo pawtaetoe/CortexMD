@@ -361,8 +361,8 @@ body {
   height: 1.1rem;
   background: currentColor;
   opacity: 0.6;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5M9 13h6M9 17h4'/%3E%3C/svg%3E")
-    center / contain no-repeat;
+  /* A file, so the web view's CSP (images from its own origin only) shows it too. */
+  mask: url('./editor/icons/page.svg') center / contain no-repeat;
 }
 
 /* A page with its own icon shows it, inline links too. */
@@ -1002,8 +1002,7 @@ body {
   width: 1.5rem;
   height: 1.5rem;
   background: var(--color-stone-500);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3C/svg%3E")
-    center / contain no-repeat;
+  mask: url('./editor/icons/file.svg') center / contain no-repeat;
 }
 
 .note-content .embed-text {

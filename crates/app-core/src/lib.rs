@@ -73,7 +73,7 @@ use vault_core::{Vault, VaultError};
 // The crates whose types the `App` methods take and give.
 pub use {github_sync, vault_core};
 
-pub use crate::app::{App, AppPaths, Platform, Stores, Unavailable};
+pub use crate::app::{App, AppPaths, Platform, StartOptions, Stores, Unavailable};
 pub use crate::commands::{CommandError, CommandResult};
 pub use crate::events::EventSink;
 

@@ -115,6 +115,14 @@ impl SecretFile {
         }
     }
 
+    // The agent endpoint's bearer token, as `Keyring::AGENT` keeps it on desktop.
+    pub fn agent(data_dir: PathBuf) -> Self {
+        Self {
+            dir: data_dir,
+            name: Cow::Borrowed("agent-token"),
+        }
+    }
+
     // A public link's full address, as `Keyring::link_address` keeps it on desktop; the
     // caller has checked `link_id` is safe as a file name.
     pub fn link_address(data_dir: &std::path::Path, link_id: &str) -> Self {

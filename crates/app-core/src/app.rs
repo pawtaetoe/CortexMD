@@ -80,6 +80,43 @@ pub struct Stores {
     pub agent_token: Arc<dyn SecretStore>,
 }
 
+impl Stores {
+    // Every secret in a file in `data_dir`, never the OS credential store: mobile until its
+    // keystores hold them, and tests and benches, which must not touch the user's keyring.
+    pub fn in_files(data_dir: &Path) -> Self {
+        use crate::public_links::FileAddresses;
+        use crate::secret_store::SecretFile;
+
+        let dir = data_dir.to_path_buf();
+        Self {
+            device_token: Arc::new(SecretFile::device(dir.clone())),
+            github_token: Arc::new(SecretFile::github(dir.clone())),
+            github_admin_token: Arc::new(SecretFile::github_admin(dir.clone())),
+            link_addresses: Arc::new(FileAddresses {
+                data_dir: dir.clone(),
+            }),
+            #[cfg(feature = "desktop")]
+            agent_token: Arc::new(SecretFile::agent(dir)),
+        }
+    }
+}
+
+// What a shell may leave out at launch.
+// - `agent_endpoint`: starts the loopback MCP endpoint (desktop); tests and benches turn it
+//   off, so two runs never fight over its port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartOptions {
+    pub agent_endpoint: bool,
+}
+
+impl Default for StartOptions {
+    fn default() -> Self {
+        Self {
+            agent_endpoint: true,
+        }
+    }
+}
+
 pub struct App {
     // The Local side's open vault, which a switch swaps on its thread (docs/03 §2), and the
     // Server side's copy while a server is on and paired (docs/02 §4).
@@ -439,6 +476,23 @@ impl App {
         sink: Arc<dyn EventSink>,
         runtime: Handle,
     ) -> io::Result<Self> {
+        Self::start_with(
+            paths,
+            (platform, stores),
+            sink,
+            runtime,
+            StartOptions::default(),
+        )
+    }
+
+    // As `start`, leaving out what `options` turns off.
+    pub fn start_with(
+        paths: AppPaths,
+        (platform, stores): (Platform, Stores),
+        sink: Arc<dyn EventSink>,
+        runtime: Handle,
+        options: StartOptions,
+    ) -> io::Result<Self> {
         let data_dir = paths.data_dir.clone();
         let saved = vault_place::saved_root(&data_dir).unwrap_or_else(|error| {
             eprintln!("Couldn't read which vault folder was chosen: {error}");
@@ -525,12 +579,12 @@ impl App {
             sink,
             runtime,
         };
-        app.launch(root, server_root);
+        app.launch(root, server_root, options);
         Ok(app)
     }
 
     // Starts what runs in the background once the vaults are open.
-    fn launch(&self, root: Option<PathBuf>, server_root: Option<PathBuf>) {
+    fn launch(&self, root: Option<PathBuf>, server_root: Option<PathBuf>, options: StartOptions) {
         self.github.launch();
         self.github_admin.launch();
         if let Some(root) = root {
@@ -540,7 +594,11 @@ impl App {
             self.sink.allow_attachments(root);
         }
         #[cfg(feature = "desktop")]
-        Arc::clone(&self.agents).launch(&self.runtime);
+        if options.agent_endpoint {
+            Arc::clone(&self.agents).launch(&self.runtime);
+        }
+        #[cfg(not(feature = "desktop"))]
+        let _ = options;
         let server = Arc::clone(&self.server);
         let syncer = Arc::clone(&self.syncer);
         let spaces = Arc::clone(&self.spaces);
@@ -662,6 +720,53 @@ mod tests {
         let unavailable = unavailable.unwrap();
         assert_eq!(unavailable.root, gone);
         assert!(!unavailable.default);
+    }
+
+    struct NoWindow;
+
+    impl EventSink for NoWindow {
+        fn emit(&self, _event: &str, _payload: serde_json::Value) {}
+    }
+
+    // Started as tests and benches start it: secrets in files, no agent endpoint.
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn an_app_started_without_the_endpoint_keeps_it_off_and_its_secrets_in_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+            home: Some(dir.path().to_path_buf()),
+            default_vault: dir.path().join("CortexMD"),
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let options = StartOptions {
+            agent_endpoint: false,
+        };
+        let app = App::start_with(
+            paths,
+            (
+                Platform::Desktop,
+                Stores::in_files(&dir.path().join("data")),
+            ),
+            Arc::new(NoWindow),
+            runtime.handle().clone(),
+            options,
+        )
+        .unwrap();
+
+        let (before, after) = runtime.block_on(async {
+            let before = serde_json::to_value(app.agent_access_info().await.unwrap()).unwrap();
+            let after = serde_json::to_value(app.new_agent_token().await.unwrap()).unwrap();
+            (before, after)
+        });
+
+        // On by default in Settings, yet never listening.
+        assert_eq!(before["enabled"], true);
+        assert_eq!(before["status"], "off");
+        assert_eq!(after["tokenSaved"], true);
+        let token = fs::read_to_string(dir.path().join("data/agent-token")).unwrap();
+        assert!(!token.trim().is_empty());
     }
 
     #[test]

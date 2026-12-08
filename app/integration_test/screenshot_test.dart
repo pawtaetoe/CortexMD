@@ -1,9 +1,11 @@
-// Screenshots of the shell over a copy of SHOT_VAULT, written to SHOT_DIR: shell.png with
-// the page at SHOT_PAGE open (its parent unfolded), then palette.png searching
-// SHOT_QUERY. Skips when SHOT_VAULT, SHOT_DIR or SHOT_PAGE is unset (README).
+// Screenshots of the shell over a copy of SHOT_VAULT, written to SHOT_DIR, light then dark:
+// shell-<theme>.png with the page at SHOT_PAGE open (its parent unfolded) and a notice,
+// palette-<theme>.png searching SHOT_QUERY, and settings-<theme>.png. Skips when
+// SHOT_VAULT, SHOT_DIR or SHOT_PAGE is unset (README).
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -49,16 +51,38 @@ void main() {
     if (folder > 0) workspace.sidebar.toggle(page.substring(0, folder));
     await tester.pump(_settle);
     final title = page.substring(folder + 1).replaceAll('.md', '');
-    await workspace.openPage(page, title);
-    await tester.pump(_settle);
-    await _shoot(boundary, '$out/shell.png');
-
     // Typing through the test's own text input, as the live binding has none.
     tester.testTextInput.register();
-    workspace.palette.show();
-    await tester.pump(_settle);
-    await tester.enterText(find.byType(CommandPalette), Platform.environment['SHOT_QUERY'] ?? 'a');
-    await tester.pump(_settle);
-    await _shoot(boundary, '$out/palette.png');
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      final name = theme.name;
+      workspace.appearance.setTheme(theme);
+      for (final notice in workspace.notices.shown.value) {
+        workspace.notices.dismiss(notice.id);
+      }
+      workspace.tabs.select(workspace.tabs.tabs.value.first.id);
+      await workspace.openPage(page, title);
+      workspace.notices.say(
+        'Moved $title inside Projects.',
+        actionLabel: 'Undo',
+        action: () async {},
+      );
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/shell-$name.png');
+
+      workspace.palette.show();
+      await tester.pump(_settle);
+      await tester.enterText(
+        find.byType(CommandPalette),
+        Platform.environment['SHOT_QUERY'] ?? 'a',
+      );
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/palette-$name.png');
+      workspace.palette.hide();
+
+      workspace.openSettings();
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/settings-$name.png');
+    }
   }, skip: vault == null || out == null || Platform.environment['SHOT_PAGE'] == null);
 }

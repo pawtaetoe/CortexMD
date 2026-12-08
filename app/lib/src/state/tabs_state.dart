@@ -47,6 +47,24 @@ class BinTarget extends TabTarget {
   int get hashCode => side.hashCode;
 }
 
+class CalendarTarget extends TabTarget {
+  const CalendarTarget();
+}
+
+// A space's Recent changes ("Changes in Team").
+class ChangesTarget extends TabTarget {
+  const ChangesTarget(this.slug, this.name);
+
+  final String slug;
+  final String name;
+
+  @override
+  bool operator ==(Object other) => other is ChangesTarget && other.slug == slug;
+
+  @override
+  int get hashCode => slug.hashCode;
+}
+
 class TabEntry {
   TabEntry(this.id, TabTarget target) : target = ValueNotifier(target);
 
@@ -221,6 +239,8 @@ class TabsState {
     NewTabTarget() => {'view': 'new'},
     SettingsTarget() => {'view': 'settings'},
     BinTarget(:final side) => {'view': 'bin', 'side': side},
+    CalendarTarget() => {'view': 'calendar'},
+    ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
   };
 
   static TabTarget? _target(Object? saved) {
@@ -231,6 +251,11 @@ class TabsState {
       'new' => const NewTabTarget(),
       'settings' => const SettingsTarget(),
       'bin' => BinTarget(saved['side'] as String? ?? 'local'),
+      'calendar' => const CalendarTarget(),
+      'changes' when saved['slug'] is String => ChangesTarget(
+        saved['slug'] as String,
+        saved['name'] as String? ?? '',
+      ),
       _ => null,
     };
   }

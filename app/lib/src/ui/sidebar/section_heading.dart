@@ -3,32 +3,48 @@
 // may change. A page dropped on it moves to the section's top level.
 import 'package:flutter/material.dart';
 
+import '../../rust/api/spaces.dart';
 import '../../rust/api/tree.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/workspace.dart';
 import '../motion.dart';
+import '../popup.dart';
 import '../pressable.dart';
+import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'tree_row.dart';
 
 // The group a section belongs to: Shared with me or Spaces.
 class GroupHeading extends StatelessWidget {
-  const GroupHeading(this.name, {super.key});
+  const GroupHeading(this.name, {super.key, this.trailing});
 
   final String name;
+  // Beside the name, such as New space.
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.sm, Space.md, Space.sm, Space.xs),
-      child: Semantics(
-        header: true,
-        child: Text(
-          name,
-          style: TextStyle(fontSize: Font.small, fontWeight: FontWeight.w600, color: palette.faint),
-        ),
+      padding: EdgeInsets.fromLTRB(Space.sm, Space.md, 0, trailing == null ? Space.xs : 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontSize: Font.small,
+                  fontWeight: FontWeight.w600,
+                  color: palette.faint,
+                ),
+              ),
+            ),
+          ),
+          ?trailing,
+        ],
       ),
     );
   }
@@ -131,9 +147,37 @@ class SectionHeading extends StatelessWidget {
                 padding: const EdgeInsets.all(4),
                 child: Icon(Icons.delete_outline, size: 14, color: palette.muted),
               ),
+            if (section.kind == SideKind.space)
+              _SpaceMenuButton(workspace: workspace, section: section),
           ],
         ),
       ),
+    );
+  }
+}
+
+// A space's ⋯ menu, once the server has listed the space.
+class _SpaceMenuButton extends StatelessWidget {
+  const _SpaceMenuButton({required this.workspace, required this.section});
+
+  final Workspace workspace;
+  final Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueListenableBuilder<List<SpaceInfo>>(
+      valueListenable: workspace.spaces,
+      builder: (context, _, _) {
+        final space = workspace.spaceOf(section.id);
+        if (space == null) return const SizedBox.shrink();
+        return Pressable(
+          onPressed: () => showMenuFrom(context, spaceMenu(context, workspace, space)),
+          label: '${section.name} menu',
+          padding: const EdgeInsets.all(4),
+          child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
+        );
+      },
     );
   }
 }

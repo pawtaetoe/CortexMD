@@ -5,15 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../state/appearance.dart';
+import '../state/page_views.dart';
 import '../state/tabs_state.dart';
 import '../state/workspace.dart';
+import 'calendar/calendar_view.dart';
+import 'confirm.dart';
+import 'folder/folder_view.dart';
 import 'history/history_sheet.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
 import 'page/note_view.dart';
+import 'page/page_menu.dart';
 import 'palette/command_palette.dart';
-import 'pressable.dart';
 import 'settings/settings_view.dart';
+import 'spaces/changes_view.dart';
 import 'sidebar/sidebar.dart';
 import 'tabs/tab_strip.dart';
 import 'title_morph.dart';
@@ -43,6 +48,8 @@ class Shell extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final tabs = workspace.tabs;
+    workspace.askFirst = (title, body, action) =>
+        confirm(context, title: title, body: body, action: action);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): _togglePalette,
@@ -141,32 +148,55 @@ class MainArea extends StatelessWidget {
     PageTarget(:final path, :final title) => Stack(
       children: [
         Positioned.fill(
-          child: _PageFont(
-            appearance: workspace.appearance,
-            child: NoteView(
-              path: path,
-              title: title,
-              pages: workspace.pages,
-              backend: workspace.backend,
+          child: ValueListenableBuilder<PageMode>(
+            valueListenable: workspace.views.of(path),
+            builder: (context, view, _) => AnimatedSwitcher(
+              duration: Motion.switchFor(context),
+              switchInCurve: Motion.curve,
+              switchOutCurve: Motion.curve,
+              child: view == PageMode.document
+                  ? _PageFont(
+                      key: const ValueKey(PageMode.document),
+                      appearance: workspace.appearance,
+                      child: NoteView(
+                        path: path,
+                        title: title,
+                        pages: workspace.pages,
+                        backend: workspace.backend,
+                      ),
+                    )
+                  : FolderView(
+                      key: ValueKey(view),
+                      workspace: workspace,
+                      path: path,
+                      title: title,
+                      view: view,
+                    ),
             ),
           ),
         ),
         Positioned(
           top: Space.sm,
           right: Space.md,
-          child: _PageTools(onHistory: workspace.openHistory),
+          child: PageTools(workspace: workspace, path: path),
         ),
       ],
     ),
     NewTabTarget() => const NewTabView(),
     SettingsTarget() => SettingsView(workspace: workspace),
     BinTarget(:final side) => BinView(workspace: workspace, side: side),
+    CalendarTarget() => CalendarView(workspace: workspace),
+    ChangesTarget(:final slug, :final name) => ChangesView(
+      workspace: workspace,
+      slug: slug,
+      name: name,
+    ),
   };
 }
 
 // The page in the font chosen in Settings → Appearance.
 class _PageFont extends StatelessWidget {
-  const _PageFont({required this.appearance, required this.child});
+  const _PageFont({super.key, required this.appearance, required this.child});
 
   final Appearance appearance;
   final Widget child;
@@ -190,29 +220,4 @@ class _PageFont extends StatelessWidget {
       child: child!,
     ),
   );
-}
-
-class _PageTools extends StatelessWidget {
-  const _PageTools({required this.onHistory});
-
-  final VoidCallback onHistory;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Pressable(
-      onPressed: onHistory,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.history, size: 15, color: palette.muted),
-          const SizedBox(width: 4),
-          Text(
-            'History',
-            style: TextStyle(fontSize: Font.ui - 1, color: palette.muted),
-          ),
-        ],
-      ),
-    );
-  }
 }

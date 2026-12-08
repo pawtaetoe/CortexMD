@@ -7,10 +7,14 @@ import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../rust/api/app.dart';
+import '../rust/api/sharing.dart';
+import '../rust/api/spaces.dart';
 import 'appearance.dart';
+import 'calendar_state.dart';
 import 'notices.dart';
 import 'page_paths.dart';
 import 'page_store.dart';
+import 'page_views.dart';
 import 'palette_state.dart';
 import 'recents.dart';
 import 'sidebar_state.dart';
@@ -27,6 +31,8 @@ class Workspace {
     : sidebar = SidebarState(backend.device),
       appearance = Appearance(backend.device),
       recents = Recents(backend.device),
+      views = PageViews(backend.device),
+      calendar = CalendarState(backend),
       pages = PageStore(backend) {
     palette = PaletteState(
       backend,
@@ -39,12 +45,23 @@ class Workspace {
   final SidebarState sidebar;
   final Appearance appearance;
   final Recents recents;
+  // Which pages show as a Table or Kanban.
+  final PageViews views;
+  final CalendarState calendar;
   final PageStore pages;
   final tabs = TabsState();
   final notices = Notices();
   late final PaletteState palette;
   // The page whose history panel is open, if any.
   final history = ValueNotifier<String?>(null);
+  // The spaces as the server last listed them.
+  final spaces = ValueNotifier<List<SpaceInfo>>(const []);
+  // Make into a space…'s progress: pages copied and in all; null while none runs.
+  final spaceProgress = ValueNotifier<(int, int)?>(null);
+  // Paths changed outside the app (sync, agents), for the views over them.
+  final _vaultChanges = StreamController<List<String>>.broadcast();
+  // Asks before something that can't be undone, as the shell shows it.
+  Future<bool> Function(String title, String body, String action)? askFirst;
   StreamSubscription<AppEvent>? _events;
   Timer? _treesSoon;
   String? _root;
@@ -62,6 +79,7 @@ class Workspace {
     }
     await refreshTrees();
     final titles = sidebar.pageTitles;
+    views.load(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);
@@ -72,7 +90,11 @@ class Workspace {
     _treesSoon?.cancel();
     tabs.changes.removeListener(_keepTabs);
     notices.dispose();
+    calendar.dispose();
+    _vaultChanges.close();
   }
+
+  Stream<List<String>> get vaultChanges => _vaultChanges.stream;
 
   void _keepTabs() => backend.device.write(_tabsKey, tabs.snapshot());
 
@@ -83,13 +105,27 @@ class Workspace {
     } on Object catch (error) {
       sidebar.showFailure(failureWords(error));
     }
+    spaces.value = backend.spaces();
   }
 
   void _heard(AppEvent event) {
-    if (event.name == 'vault-changed') pages.changed(_paths(event.payload));
+    if (event.name == 'vault-changed') {
+      final paths = _paths(event.payload).toList();
+      pages.changed(paths);
+      _vaultChanges.add(paths);
+      calendar.changed();
+    }
+    if (event.name == 'make-space-progress') _progressed(event.payload);
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();
       _treesSoon = Timer(_treeQuiet, refreshTrees);
+    }
+  }
+
+  void _progressed(String payload) {
+    final decoded = jsonDecode(payload);
+    if (decoded is Map && decoded['done'] is int && decoded['total'] is int) {
+      spaceProgress.value = (decoded['done'] as int, decoded['total'] as int);
     }
   }
 
@@ -148,6 +184,7 @@ class Workspace {
         : side != null && side != sideOf(page)
         ? 'to ${_sideName(side)}'
         : 'to the top level';
+    if (!await _accessKept(page, parent: parent, side: side)) return;
     final PageMoves moved;
     try {
       moved = await backend.movePage(page, parent: parent, side: side);
@@ -163,9 +200,34 @@ class Workspace {
     if (moved.notice != null) notices.error(moved.notice!);
   }
 
+  // Before a Server page moves where its access changes (under another shared page, or to
+  // Local), says who loses and gains it and which links stop, and asks (docs/06 §10).
+  Future<bool> _accessKept(String page, {String? parent, String? side}) async {
+    if (sideOf(page) != 'server') return true;
+    final name = page.replaceFirst('server:', '').split('/').last;
+    final to = parent != null && sideOf(parent) == 'server'
+        ? '${parent.replaceFirst(RegExp(r'\.md$'), '')}/$name'
+        : parent == null && (side ?? 'server') == 'server'
+        ? 'server:$name'
+        : 'local';
+    final AccessImpact impact;
+    try {
+      impact = await backend.shareImpact(page, to);
+    } on Object catch (error) {
+      // The move itself still says why it can't go, if it can't.
+      debugPrint('Couldn’t preview who keeps access: ${failureWords(error)}');
+      return true;
+    }
+    final words = impactWords(impact);
+    if (words == null) return true;
+    final ask = askFirst;
+    return ask == null || await ask('Move ${_title(page)}?', words, 'Move');
+  }
+
   void _followMoves(List<MovedPage> moves) {
     tabs.followMoves(moves);
     recents.followMoves(moves);
+    views.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its
@@ -237,6 +299,57 @@ class Workspace {
     }
   }
 
+  // Makes a space and opens its section; its slug, or null when it failed (said).
+  Future<String?> createSpace(String name) async {
+    try {
+      final space = await backend.createSpace(name);
+      await refreshTrees();
+      notices.say('Made the space ${space.name}.');
+      return space.slug;
+    } on Object catch (error) {
+      notices.error('Couldn’t make the space. ${failureWords(error)}');
+      return null;
+    }
+  }
+
+  // Makes the Server page and its sub-pages into a new space, following its progress.
+  Future<bool> makeSpace(String path, String name) async {
+    spaceProgress.value = (0, 0);
+    try {
+      final space = await backend.makeSpace(path, name);
+      await refreshTrees();
+      notices.say('Made ${_title(path)} into the space ${space.name}.');
+      return true;
+    } on Object catch (error) {
+      notices.error('Couldn’t make ${_title(path)} into a space. ${failureWords(error)}');
+      return false;
+    } finally {
+      spaceProgress.value = null;
+    }
+  }
+
+  // Moves back to personal: copies the space under a Server page, then archives it.
+  Future<void> spaceToPersonal(SpaceInfo space) async {
+    try {
+      final path = await backend.spaceToPersonal(space.slug);
+      await refreshTrees();
+      notices.say(
+        'Moved ${space.name} back to personal and archived the space.',
+        actionLabel: 'Open',
+        action: () => openPage(path, sidebar.titleOf(path) ?? space.name),
+      );
+    } on Object catch (error) {
+      notices.error('Couldn’t move ${space.name} back. ${failureWords(error)}');
+    }
+  }
+
+  SpaceInfo? spaceOf(String sectionId) =>
+      spaces.value.where((space) => 'space:${space.slug}' == sectionId).firstOrNull;
+
+  void openCalendar() => tabs.openView(const CalendarTarget());
+
+  void openChanges(SpaceInfo space) => tabs.openView(ChangesTarget(space.slug, space.name));
+
   void openSettings() => tabs.openView(const SettingsTarget());
 
   void openBin([String side = 'local']) => tabs.openView(BinTarget(side));
@@ -257,6 +370,12 @@ class Workspace {
     return [
       PaletteCommand('new-page', 'New page', newPage, keywords: const ['create', 'add']),
       PaletteCommand('today', 'Open Today', openToday, keywords: const ['daily', 'journal']),
+      PaletteCommand(
+        'calendar',
+        'Open Calendar',
+        () async => openCalendar(),
+        keywords: const ['events', 'agenda', 'dates'],
+      ),
       PaletteCommand('settings', 'Open Settings', () async => openSettings()),
       PaletteCommand('bin', 'Open Bin', () async => openBin(), keywords: const ['trash']),
       if (tabs.currentPath.value != null)
@@ -271,4 +390,21 @@ class Workspace {
           ),
     ];
   }
+}
+
+String _names(List<String> people) => switch (people) {
+  [final one] => one,
+  [final one, final two] => '$one and $two',
+  _ => '${people.take(people.length - 1).join(', ')} and ${people.last}',
+};
+
+// What a move does to a page's access, in words; null when it changes nothing.
+String? impactWords(AccessImpact impact) {
+  final lines = [
+    if (impact.losing.isNotEmpty) '${_names(impact.losing)} will lose access.',
+    if (impact.gaining.isNotEmpty) '${_names(impact.gaining)} will gain access.',
+    if (impact.links == 1) 'Its public link will stop working.',
+    if (impact.links > 1) 'Its ${impact.links} public links will stop working.',
+  ];
+  return lines.isEmpty ? null : lines.join(' ');
 }

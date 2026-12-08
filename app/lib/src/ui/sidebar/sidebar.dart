@@ -7,6 +7,7 @@ import '../../rust/api/tree.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/workspace.dart';
 import '../pressable.dart';
+import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
@@ -41,6 +42,11 @@ class Sidebar extends StatelessWidget {
                 child: _Trees(workspace: workspace, onOpen: onOpen),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
+              _FootButton(
+                icon: Icons.calendar_month_outlined,
+                label: 'Calendar',
+                onPressed: workspace.openCalendar,
+              ),
               // Each side's heading has its own Bin while more than one shows.
               ValueListenableBuilder<List<Section>>(
                 valueListenable: sidebar.sections,
@@ -167,7 +173,19 @@ class _Trees extends StatelessWidget {
                   if (at == firstShared)
                     const SliverToBoxAdapter(child: GroupHeading('Shared with me')),
                   if (at == firstSpace || (at == local && serverOpen && firstSpace < 0)) ...[
-                    const SliverToBoxAdapter(child: GroupHeading('Spaces')),
+                    SliverToBoxAdapter(
+                      child: GroupHeading(
+                        'Spaces',
+                        trailing: Builder(
+                          builder: (button) => Pressable(
+                            onPressed: () => showNewSpace(button, workspace),
+                            label: 'New space',
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(Icons.add, size: 14, color: Palette.of(context).muted),
+                          ),
+                        ),
+                      ),
+                    ),
                     if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
                   ],
                   if (sections.length > 1)

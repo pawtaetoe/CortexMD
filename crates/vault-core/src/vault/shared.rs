@@ -169,6 +169,44 @@ impl Vault {
         Ok(Commented::Thread(review::thread(&changed, &id)))
     }
 
+    // Thread `id` of note `path` as whoever asked sees it (projected with `view`), if open.
+    pub fn comment_thread(
+        &self,
+        path: &VaultPath,
+        id: &str,
+        view: Option<&Projection>,
+    ) -> Result<Option<Thread>> {
+        let (text, _) = self.read_text(path)?;
+        let seen = match view {
+            Some(view) => view.project(&text),
+            None => text,
+        };
+        Ok(review::thread(&seen, id))
+    }
+
+    // Flags note `path` as written through a public link, giving it a page id first if it
+    // has none (docs/06 §10, Outside Text).
+    pub fn mark_external(&mut self, path: &VaultPath, actor: &Actor) -> Result<()> {
+        let id = self.assign_page_id(path, actor)?;
+        self.writer_mut()?.mark_external(&id)
+    }
+
+    // Whether note `path` has versions saved through a public link; never for an
+    // attachment, or in a read-only vault, which has no record of them.
+    pub fn is_external(&self, path: &VaultPath) -> Result<bool> {
+        let Ok(writer) = self.writer() else {
+            return Ok(false);
+        };
+        if !path.is_note() {
+            return Ok(false);
+        }
+        let (text, _) = self.read_text(path)?;
+        match page_id(&text) {
+            Some(id) => writer.is_external(&id),
+            None => Ok(false),
+        }
+    }
+
     // A guest's sync move of one note that also rewrites the links to it in the referrers
     // `hidden` picks (those the guest can't see, so can't mend), in the same commit, so the
     // owner's links never break (docs/06 §10, Moves by Guests).

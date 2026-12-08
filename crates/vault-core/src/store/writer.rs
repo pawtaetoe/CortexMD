@@ -321,6 +321,15 @@ impl VaultWriter {
         self.store.state.forget_binned(batch)
     }
 
+    pub fn mark_external(&mut self, page_id: &str) -> Result<()> {
+        let _guard = self.lock.write()?;
+        self.store.state.mark_external(page_id)
+    }
+
+    pub fn is_external(&self, page_id: &str) -> Result<bool> {
+        self.store.state.is_external(page_id)
+    }
+
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
         self.store.state.history(path)
     }

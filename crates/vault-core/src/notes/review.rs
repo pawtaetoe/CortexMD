@@ -185,12 +185,15 @@ pub fn delete_comment(
     ))
 }
 
-// `> **writer:** `, for a writer whose name can't break the entry's format.
+// `> **writer:** `, for a writer whose name can't break the entry's format: a user name, or
+// a link holder's "Guest via link" or "<name> (guest via link)" (docs/06 §10).
 fn says(path: &str, writer: &str) -> Result<String> {
     let fits = !writer.is_empty()
+        && writer.trim() == writer
+        && !writer.contains("  ")
         && writer
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ' | '(' | ')' | '\''));
     match fits {
         true => Ok(format!("> **{writer}:** ")),
         false => Err(invalid(path, "a comment's writer must be a user name")),

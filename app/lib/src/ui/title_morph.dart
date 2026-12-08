@@ -147,7 +147,12 @@ class _MorphTargetState extends State<MorphTarget> with SingleTickerProviderStat
             ),
           );
         },
-        child: Text(widget.text, maxLines: 1, softWrap: false, style: style),
+        // An overlay entry has no Material above it: without one, the text takes the debug
+        // style (yellow underlines) as it flies.
+        child: Material(
+          type: MaterialType.transparency,
+          child: Text(widget.text, maxLines: 1, softWrap: false, style: style),
+        ),
       ),
     );
     overlay.insert(_entry!);

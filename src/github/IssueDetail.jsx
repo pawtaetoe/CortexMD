@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { TagEditor } from '../editor/components/PropertyBar.jsx'
 import { PropertyMenu } from '../editor/components/PropertyMenu.jsx'
 import { smallButton } from '../panels/settingsControls.js'
+import { AddToPeersOffer, PeerPicks, isPeerLogin, usePeers } from '../peers/PeerPicks.jsx'
 import { useCompact } from '../ui/compact.js'
 import { isComposing } from '../ui/keys.js'
 import { trapTab } from '../ui/trapTab.js'
@@ -39,6 +40,10 @@ export function IssueDetail({ issue, version, statusMoves, onOpenIssue, onOpenNo
   const [busy, setBusy] = useState(null)
   const [failure, setFailure] = useState('')
   const repo = parseIssue(issue)?.repo
+  const { peers, reload: reloadPeers } = usePeers()
+  // An assignee typed by hand, offered for Peers; `news` says what the offer did.
+  const [offer, setOffer] = useState(null)
+  const [news, setNews] = useState('')
 
   const load = useCallback(
     () =>
@@ -62,6 +67,7 @@ export function IssueDetail({ issue, version, statusMoves, onOpenIssue, onOpenNo
     if (busy) return false
     setBusy(what)
     setFailure('')
+    setNews('')
     try {
       await action()
       await load()
@@ -164,10 +170,33 @@ export function IssueDetail({ issue, version, statusMoves, onOpenIssue, onOpenNo
                 <TagEditor
                   id={id}
                   tags={summary.assignees}
-                  onChange={(assignees) => edit('assignees', { assignees })}
+                  onChange={(assignees) => {
+                    const typed = assignees.find(
+                      (login) => !summary.assignees.includes(login) && !isPeerLogin(peers, login),
+                    )
+                    setOffer(typed ?? null)
+                    edit('assignees', { assignees })
+                  }}
                 />
               )}
             </Field>
+            <PeerPicks
+              peers={peers}
+              taken={summary.assignees}
+              disabled={Boolean(busy)}
+              onPick={(login) => edit('assignees', { assignees: [...summary.assignees, login] })}
+              onChanged={reloadPeers}
+            />
+            {offer && (
+              <AddToPeersOffer
+                login={offer}
+                onDone={(text) => {
+                  setOffer(null)
+                  setNews(text)
+                  if (text) reloadPeers()
+                }}
+              />
+            )}
             {detail.statuses.map((status) => (
               <StatusField
                 key={status.project_id}
@@ -219,8 +248,11 @@ export function IssueDetail({ issue, version, statusMoves, onOpenIssue, onOpenNo
           </>
         )}
         {/* Always there, so a failure coming or going never shifts the sheet. */}
-        <p aria-live="polite" className="min-h-4 text-xs text-red-700 dark:text-red-300">
-          {failure}
+        <p
+          aria-live="polite"
+          className={`min-h-4 text-xs ${failure ? 'text-red-700 dark:text-red-300' : 'text-stone-500 dark:text-stone-400'}`}
+        >
+          {failure || news}
         </p>
       </div>
     </div>

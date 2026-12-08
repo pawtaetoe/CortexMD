@@ -47,6 +47,7 @@ const EMPTY = {
   github_admin_workflows: [],
   github_admin_hooks: [],
   github_admin_deploy_keys: [],
+  peers_list: { peers: [], kept: 'device' },
 }
 
 let root, container, answers, props
@@ -295,6 +296,22 @@ describe('AdminView, writes', () => {
       login: 'bob',
       role: 'triage',
     })
+  })
+
+  it('picks a peer to invite, and offers Peers for a username typed by hand', async () => {
+    answers.peers_list = {
+      peers: [{ id: '1', name: 'Kim', email: 'k@example.com', user: null, githubLogin: 'kim' }],
+      kept: 'device',
+    }
+    await mount()
+    const area = section('Collaborators')
+    await click(buttonIn(area, 'Kim@kim'))
+    expect(area.querySelector('#o\\/app-invite').value).toBe('kim')
+    await submit(area.querySelector('#o\\/app-invite').form)
+    expect(area.textContent).not.toContain('Keep @kim')
+    await setValue(area.querySelector('#o\\/app-invite'), 'lee')
+    await submit(area.querySelector('#o\\/app-invite').form)
+    expect(area.textContent).toContain('Keep @lee in your Peers to pick next time?')
   })
 
   it('sends a secret once, clearing its value from the page', async () => {

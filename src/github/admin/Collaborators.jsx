@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { field, smallButton } from '../../panels/settingsControls.js'
+import { AddToPeersOffer, PeerPicks, isPeerLogin, usePeers } from '../../peers/PeerPicks.jsx'
 import {
   cancelInvitation,
   collaborators,
@@ -29,7 +30,8 @@ const ROLES = [
   { id: 'admin', label: 'Admin' },
 ]
 
-// People with access and their roles, pending invitations, and inviting someone.
+// People with access and their roles, pending invitations, and inviting someone, picked
+// from Peers or typed.
 export function Collaborators({ repo, confirm }) {
   const data = useAdminData(`collaborators:${repo}`, async () => {
     const [people, invited] = await Promise.all([collaborators(repo), invitations(repo)])
@@ -38,6 +40,14 @@ export function Collaborators({ repo, confirm }) {
   const { busy, note, run, say } = useAdminAction()
   const [login, setLogin] = useState('')
   const [role, setRoleChoice] = useState('write')
+  const { peers, reload: reloadPeers } = usePeers()
+  // A username typed by hand and invited, offered for Peers.
+  const [offer, setOffer] = useState(null)
+  const shown = data.ready?.data
+  const taken = [
+    ...(shown?.people ?? []).map((person) => person.login),
+    ...(shown?.invited ?? []).flatMap((each) => (each.login ? [each.login] : [])),
+  ]
 
   const sendInvite = async (event) => {
     event.preventDefault()
@@ -45,6 +55,7 @@ export function Collaborators({ repo, confirm }) {
     if (!name) return
     if (await run(() => invite(repo, name, role), `Invited ${name}.`)) {
       setLogin('')
+      setOffer(isPeerLogin(peers, name) ? null : name)
       data.reload()
     }
   }
@@ -153,6 +164,25 @@ export function Collaborators({ repo, confirm }) {
           </button>
         </span>
       </form>
+      <PeerPicks
+        peers={peers}
+        taken={taken}
+        disabled={busy}
+        onPick={setLogin}
+        onChanged={reloadPeers}
+      />
+      {offer && (
+        <AddToPeersOffer
+          login={offer}
+          onDone={(text) => {
+            setOffer(null)
+            if (text) {
+              say(text)
+              reloadPeers()
+            }
+          }}
+        />
+      )}
       <ActionNote note={note} />
     </div>
   )

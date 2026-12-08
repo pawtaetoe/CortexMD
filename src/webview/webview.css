@@ -1,0 +1,18 @@
+/* The web view wears the app's own styles: its tokens, motion and note typography. */
+@import '../styles.css';
+
+:root {
+  --note-width: 54rem;
+}
+
+html {
+  background: #fff;
+  color: var(--color-stone-900);
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    background: var(--color-stone-950);
+    color: var(--color-stone-100);
+  }
+}

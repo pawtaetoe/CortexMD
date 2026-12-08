@@ -1,0 +1,130 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { hashFor, pageFor } from './pageAddress.js'
+import { PageView } from './PageView.jsx'
+import { SearchPanel } from './SearchPanel.jsx'
+import { QUIET_BUTTON } from './styles.js'
+import { TreeNav } from './TreeNav.jsx'
+import { useLinkEvents } from './useLinkEvents.js'
+
+// The link's level as the owner's Share dialog names it (docs/06 §10, Decided Defaults 3).
+export const LEVEL_LABELS = {
+  read: 'Read only',
+  comment: 'Read and comment',
+  write: 'Read, write and comment',
+}
+
+// The unlocked view: the "Shared by" header, the page tree with search, and the open page.
+// On a phone the tree and search sit in a sheet opened from the bar at the bottom.
+export function SharedView({ api, identity, owner, level, tree, reloadTree, onLost }) {
+  const [hash, setHash] = useState(() => window.location.hash)
+  const current = pageFor(hash, tree)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  // The last live update: `{ paths }` (null: anything), counted so each one is new.
+  const [change, setChange] = useState(null)
+  const searchField = useRef(null)
+
+  useEffect(() => {
+    const follow = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [])
+
+  const openPage = useCallback((path) => {
+    if (window.location.hash !== hashFor(path)) window.location.hash = hashFor(path)
+    setSheetOpen(false)
+  }, [])
+
+  useLinkEvents(
+    api,
+    (paths) => {
+      reloadTree()
+      setChange((last) => ({ paths, count: (last?.count ?? 0) + 1 }))
+    },
+    reloadTree,
+  )
+
+  const openSheet = (focusSearch) => {
+    setSheetOpen(true)
+    if (focusSearch) requestAnimationFrame(() => searchField.current?.focus())
+  }
+
+  const navigation = (
+    <SearchPanel api={api} onOpen={openPage} onLost={onLost} inputRef={searchField}>
+      <TreeNav tree={tree} current={current} onOpen={openPage} />
+    </SearchPanel>
+  )
+
+  return (
+    <div className="view-enter flex min-h-dvh flex-col">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-stone-200/80 bg-white/95 px-4 dark:border-stone-800 dark:bg-stone-950/95">
+        <p className="min-w-0 flex-1 truncate text-[0.9375rem] text-stone-600 dark:text-stone-300">
+          Shared by <span className="font-semibold text-stone-900 dark:text-stone-50">{owner}</span>{' '}
+          from CortexMD
+        </p>
+        <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-200">
+          {LEVEL_LABELS[level] ?? LEVEL_LABELS.read}
+        </span>
+      </header>
+      <div className="flex flex-1">
+        <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-72 shrink-0 overflow-y-auto border-r border-stone-200/80 bg-stone-50 p-3 md:block dark:border-stone-800 dark:bg-stone-900">
+          {navigation}
+        </aside>
+        <main className="min-w-0 flex-1 pb-20 md:pb-0">
+          <PageView
+            key={current}
+            api={api}
+            identity={identity}
+            path={current}
+            tree={tree}
+            level={level}
+            change={change}
+            onOpen={openPage}
+            reloadTree={reloadTree}
+            onLost={onLost}
+          />
+        </main>
+      </div>
+      {/* Thumb reach on a phone: the pages and search open from the bottom. */}
+      <nav
+        aria-label="Shared pages"
+        className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-stone-200 bg-white/95 px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden dark:border-stone-800 dark:bg-stone-950/95"
+      >
+        <button type="button" onClick={() => openSheet(false)} className={`${QUIET_BUTTON} flex-1`}>
+          Pages
+        </button>
+        <button type="button" onClick={() => openSheet(true)} className={`${QUIET_BUTTON} flex-1`}>
+          Search
+        </button>
+      </nav>
+      {sheetOpen && (
+        <NavigationSheet onClose={() => setSheetOpen(false)}>{navigation}</NavigationSheet>
+      )}
+    </div>
+  )
+}
+
+// The tree and search over the page on a phone, closed by Close, Esc or a tap outside.
+function NavigationSheet({ onClose, children }) {
+  return (
+    <div
+      className="fade-enter fixed inset-0 z-30 flex items-end bg-stone-950/30 md:hidden dark:bg-black/50"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pages"
+        onKeyDown={(event) => event.key === 'Escape' && onClose()}
+        className="sheet-up-enter flex max-h-[85dvh] w-full flex-col rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl shadow-stone-900/20 dark:bg-stone-900"
+      >
+        <div className="flex items-center justify-between px-4 pt-3">
+          <h2 className="text-base font-semibold">Pages</h2>
+          <button type="button" onClick={onClose} className={QUIET_BUTTON}>
+            Close
+          </button>
+        </div>
+        <div className="overflow-y-auto px-3 pt-2 pb-4">{children}</div>
+      </div>
+    </div>
+  )
+}

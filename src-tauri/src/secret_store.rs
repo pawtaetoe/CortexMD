@@ -1,6 +1,7 @@
 // Where the app keeps its secrets between launches: the OS credential store on desktop, and
 // on mobile, for now, a file in the app's own data folder (docs/03 §5).
 
+use std::borrow::Cow;
 #[cfg(any(mobile, test))]
 use std::io;
 #[cfg(any(mobile, test))]
@@ -11,6 +12,10 @@ use crate::vault_place::write_data;
 
 #[cfg(desktop)]
 const KEYRING_SERVICE: &str = "CortexMD";
+// Each public link's full address, by link id (docs/06 §10, Code).
+const LINK_ADDRESS_PREFIX: &str = "public-link-";
+#[cfg(any(mobile, test))]
+const LINK_ADDRESS_FOLDER: &str = "public-links";
 
 pub trait SecretStore: Send + Sync {
     // None when no secret was kept yet.
@@ -24,28 +29,37 @@ pub trait SecretStore: Send + Sync {
 // wait on the OS (an unlock prompt), so they run off the async runtime.
 #[cfg(desktop)]
 pub struct Keyring {
-    user: &'static str,
+    user: Cow<'static, str>,
 }
 
 #[cfg(desktop)]
 impl Keyring {
     // The local MCP endpoint's bearer token (docs/02 §6).
-    pub const AGENT: Keyring = Keyring { user: "mcp-token" };
+    pub const AGENT: Keyring = Keyring {
+        user: Cow::Borrowed("mcp-token"),
+    };
     // The Server side's device token (docs/02 §1, Device Tokens).
     pub const DEVICE: Keyring = Keyring {
-        user: "server-device-token",
+        user: Cow::Borrowed("server-device-token"),
     };
     // The GitHub work token (docs/04 §2).
     pub const GITHUB: Keyring = Keyring {
-        user: "github-work-token",
+        user: Cow::Borrowed("github-work-token"),
     };
     // The GitHub admin token, apart from the work token (docs/04 §2).
     pub const GITHUB_ADMIN: Keyring = Keyring {
-        user: "github-admin-token",
+        user: Cow::Borrowed("github-admin-token"),
     };
 
+    // The full address of the public link `link_id`, which the caller has checked.
+    pub fn link_address(link_id: &str) -> Self {
+        Self {
+            user: Cow::Owned(format!("{LINK_ADDRESS_PREFIX}{link_id}")),
+        }
+    }
+
     fn entry(&self) -> keyring::Result<keyring::Entry> {
-        keyring::Entry::new(KEYRING_SERVICE, self.user)
+        keyring::Entry::new(KEYRING_SERVICE, &self.user)
     }
 }
 
@@ -78,7 +92,7 @@ impl SecretStore for Keyring {
 #[cfg(any(mobile, test))]
 pub struct SecretFile {
     dir: PathBuf,
-    name: &'static str,
+    name: Cow<'static, str>,
 }
 
 #[cfg(any(mobile, test))]
@@ -87,7 +101,7 @@ impl SecretFile {
     pub fn device(data_dir: PathBuf) -> Self {
         Self {
             dir: data_dir,
-            name: "server-device-token",
+            name: Cow::Borrowed("server-device-token"),
         }
     }
 
@@ -95,7 +109,7 @@ impl SecretFile {
     pub fn github(data_dir: PathBuf) -> Self {
         Self {
             dir: data_dir,
-            name: "github-work-token",
+            name: Cow::Borrowed("github-work-token"),
         }
     }
 
@@ -103,7 +117,16 @@ impl SecretFile {
     pub fn github_admin(data_dir: PathBuf) -> Self {
         Self {
             dir: data_dir,
-            name: "github-admin-token",
+            name: Cow::Borrowed("github-admin-token"),
+        }
+    }
+
+    // A public link's full address, as `Keyring::link_address` keeps it on desktop; the
+    // caller has checked `link_id` is safe as a file name.
+    pub fn link_address(data_dir: &std::path::Path, link_id: &str) -> Self {
+        Self {
+            dir: data_dir.join(LINK_ADDRESS_FOLDER),
+            name: Cow::Owned(format!("{LINK_ADDRESS_PREFIX}{link_id}")),
         }
     }
 }
@@ -111,7 +134,7 @@ impl SecretFile {
 #[cfg(any(mobile, test))]
 impl SecretStore for SecretFile {
     fn load(&self) -> Result<Option<String>, String> {
-        match std::fs::read_to_string(self.dir.join(self.name)) {
+        match std::fs::read_to_string(self.dir.join(&*self.name)) {
             Ok(secret) if !secret.trim().is_empty() => Ok(Some(secret.trim().to_owned())),
             Ok(_) => Ok(None),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -121,11 +144,11 @@ impl SecretStore for SecretFile {
 
     // Replaced whole, so a crash never leaves half a token.
     fn save(&self, secret: &str) -> Result<(), String> {
-        write_data(&self.dir, self.name, secret).map_err(|error| error.to_string())
+        write_data(&self.dir, &self.name, secret).map_err(|error| error.to_string())
     }
 
     fn clear(&self) -> Result<(), String> {
-        match std::fs::remove_file(self.dir.join(self.name)) {
+        match std::fs::remove_file(self.dir.join(&*self.name)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.to_string()),

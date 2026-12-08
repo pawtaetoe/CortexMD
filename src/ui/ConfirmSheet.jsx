@@ -12,6 +12,8 @@ import { trapTab } from './trapTab.js'
 // - `tone`: 'danger' (red, the default) or 'primary' for a change that isn't destructive.
 // - `children`: fields the change needs, under the effect; `ready` false holds the button
 //   until they are filled in. Without them, Cancel takes the focus.
+// - `focusCancel`: Cancel takes the focus even with `children`, for ones with no field (as a
+//   progress line).
 export function ConfirmSheet({
   title,
   effect,
@@ -20,6 +22,7 @@ export function ConfirmSheet({
   tone = 'danger',
   ready = true,
   children,
+  focusCancel = typeToConfirm === null && !children,
   onConfirm,
   onClose,
 }) {
@@ -105,7 +108,7 @@ export function ConfirmSheet({
         <div className="mt-1 flex justify-end gap-2">
           <button
             type="button"
-            autoFocus={typeToConfirm === null && !children}
+            autoFocus={focusCancel}
             disabled={pending}
             onClick={close}
             className={`${sheetButton} text-stone-700 hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-stone-800`}

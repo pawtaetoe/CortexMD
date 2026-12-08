@@ -129,6 +129,25 @@ describe('PageMenu', () => {
     expect(onRun).toHaveBeenCalledWith('compare')
   })
 
+  it('offers Make into a space… only for a page that can become one', () => {
+    const items = () =>
+      [...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)
+    mount()
+    expect(items()).not.toContain('Make into a space…')
+    mount({ path: 'server:plan.md', spaceable: true })
+    const make = [...container.querySelectorAll('[role="menuitem"]')].find(
+      (item) => item.textContent === 'Make into a space…',
+    )
+    act(() => make.click())
+    expect(onRun).toHaveBeenCalledWith('make-space')
+  })
+
+  it('says why a space page is read-only', () => {
+    mount({ readOnly: true, readOnlyHint: 'You’re a viewer in “Team”.' })
+    expect(container.textContent).toContain('You’re a viewer in “Team”.')
+    expect(container.textContent).not.toContain('Update CortexMD')
+  })
+
   it('offers no Compare for other pages, or in a read-only vault', () => {
     const items = () =>
       [...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)

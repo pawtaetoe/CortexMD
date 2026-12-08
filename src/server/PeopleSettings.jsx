@@ -168,7 +168,8 @@ export function PeopleSettings({ self, canEmail }) {
 }
 
 // What an invite did: sent by email, or the link to send; Copy link either way.
-function InviteMade({ invite, onSay, onDone }) {
+// - `invite`: `{ name, email, link, emailed }`; `onSay(text)`: the line saying what happened.
+export function InviteMade({ invite, onSay, onDone }) {
   return (
     <div className="fade-enter space-y-2 rounded-lg border border-stone-200 px-3 py-3 dark:border-stone-700">
       <p role="status" className="text-sm">

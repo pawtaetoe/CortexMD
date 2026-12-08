@@ -11,6 +11,7 @@ import { BlockMenu } from '../editor/components/BlockMenu.jsx'
 // `writes`: needs a vault that can be written; history is kept by its writer, so it does too.
 // `desktop`: a phone's vault is private to the app, so no file manager shows it.
 // `tabs`: only where there are tabs, the desktop layout.
+// `spaces`: only for a page that can become a space, one of the user's own Server pages.
 export const PAGE_ACTIONS = [
   [{ id: 'new-tab', label: 'Open in new tab', tabs: true }],
   [
@@ -23,6 +24,7 @@ export const PAGE_ACTIONS = [
     { id: 'rename', label: 'Rename', writes: true },
     { id: 'sub-page', label: 'Add sub-page', writes: true },
     { id: 'move', label: 'Move to…', writes: true },
+    { id: 'make-space', label: 'Make into a space…', writes: true, spaces: true },
   ],
   [
     { id: 'history', label: 'Version history', writes: true },
@@ -46,11 +48,13 @@ const EDITED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 // - `copyOf`: for a conflict copy whose page is listed, that page's path, so the menu leads
 //   with `compare` (docs/03 §2, Overlap).
 // - `pinned`: whether the page is pinned, so `pin` reads as Unpin.
-// - `readOnly`: the vault can't be changed, so only what leaves it as it is shows, and the
-//   footer says why.
+// - `readOnly`: the page can't be changed, so only what leaves it as it is shows, and the
+//   footer says why: `readOnlyHint`, the vault's reason unless given.
 // - `tabs`: the desktop layout's tabs show, so the page can open in a new one.
 // - `reviewable`: the page is the open document, so it offers the palette's Request agent
 //   review commands (REVIEW_COMMANDS, by their ids).
+// - `spaceable`: the page can become a shared space (docs/06 §6), so it offers Make into a
+//   space….
 // - `onRun(id)`: runs one of PAGE_ACTIONS, the caller closing the menu, or one of the
 //   above.
 export function PageMenu({
@@ -64,8 +68,10 @@ export function PageMenu({
   copyOf = null,
   pinned = false,
   readOnly = false,
+  readOnlyHint = READ_ONLY_HINT,
   tabs = false,
   reviewable = false,
+  spaceable = false,
   onRun,
   onClose,
 }) {
@@ -83,7 +89,7 @@ export function PageMenu({
   }, [path])
   const footer = (info || readOnly || page?.type) && (
     <>
-      {readOnly && <p>{READ_ONLY_HINT}</p>}
+      {readOnly && <p>{readOnlyHint}</p>}
       {page?.type && <p>Type: {page.type}</p>}
       {info && (
         <>
@@ -99,7 +105,10 @@ export function PageMenu({
     items: items
       .filter(
         (item) =>
-          !(readOnly && item.writes) && !(isMobile && item.desktop) && !(item.tabs && !tabs),
+          !(readOnly && item.writes) &&
+          !(isMobile && item.desktop) &&
+          !(item.tabs && !tabs) &&
+          !(item.spaces && !spaceable),
       )
       .map((item) =>
         item.id === 'pin' && pinned ? { ...item, label: 'Unpin from sidebar' } : item,

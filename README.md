@@ -57,7 +57,7 @@ yarn tauri build
 | Format | `yarn format` and `cargo fmt --all` |
 | Text-extraction helper | `yarn sidecar` (run automatically by `yarn tauri dev`) |
 
-CI runs all of these on every push and pull request, plus the `vault-core` tests on Windows and macOS filesystems.
+Run all of these before pushing: CI runs only for releases (a pushed `v*` tag or a run by hand), where it builds the installers and runs the `vault-core` tests on Windows, and on macOS when asked.
 
 ### Project layout
 

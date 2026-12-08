@@ -1,16 +1,25 @@
-# One workflow for every job (docs/05 §1). It runs only on pushes to main, each checking
-# everything and then releasing, as Actions minutes are limited; dev is checked locally
-# before each push. Run by hand, it checks main, or with `android_release` releases only
-# the signed Android builds.
+# One workflow for releases (docs/05 §1). Actions minutes are limited, so it runs only for a
+# version tag pushed (`v*`) or by hand; merges to main cost nothing. The checks that Linux
+# runners would repeat (fmt, clippy, tests, lint, benchmarks, E2E, the server image) run
+# locally before every push instead. What can't run locally runs here: the Windows build and
+# its filesystem tests, the macOS filesystem tests (by hand) and the signed Android build.
 name: CI
 
 on:
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
+      release:
+        description: Build and release desktop and Android from this commit
+        type: boolean
+        default: false
       android_release:
         description: Only build and release the signed Android APK and AAB
+        type: boolean
+        default: false
+      macos_filesystems:
+        description: Run the filesystem tests on macOS (bills 10×)
         type: boolean
         default: false
 
@@ -23,126 +32,31 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  checks:
-    name: Checks
-    if: ${{ !inputs.android_release }}
-    runs-on: ubuntu-latest
-    # The whole workspace's debug build no longer fits the runner's free disk with debug info.
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-    steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-      - name: Install Tauri system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
-      - run: yarn install --frozen-lockfile
-      # The desktop crate needs the built frontend and the cortex-extract sidecar.
-      - run: yarn build
-      - run: yarn sidecar
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - run: yarn lint
-      - run: yarn format:check
-      - run: yarn test
-
-  # Case-insensitive and Windows naming rules must hold on real filesystems (docs/05 §5).
-  filesystems:
-    name: Filesystems (${{ matrix.os }})
-    if: ${{ !inputs.android_release }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
+  # Case-insensitive naming rules on a real macOS filesystem (docs/05 §5), by hand only: the
+  # Windows leg runs inside the Windows release build below.
+  filesystems-macos:
+    name: Filesystems (macOS)
+    if: ${{ inputs.macos_filesystems }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p vault-core -p cortex-mcp
 
-  # The server's Docker image builds (docs/05 §2); publishing it is a later job.
-  server-image:
-    name: Server image
-    if: ${{ !inputs.android_release }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/Dockerfile
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  # Performance budgets on a generated vault (docs/05 §6). Shared runners are noisy, so
-  # only a result over 3× its budget fails here; local runs hold the real budgets.
-  bench:
-    name: Benchmarks
-    if: ${{ !inputs.android_release }}
-    runs-on: ubuntu-latest
-    env:
-      BENCH_BUDGET_FACTOR: 3
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-      - run: yarn install --frozen-lockfile
-      - run: yarn bench
-
-  # Drives the built debug app on a throwaway vault through tauri-driver (docs/05 §5).
-  e2e:
-    name: Desktop E2E
-    if: ${{ !inputs.android_release }}
-    # Pinned: Ubuntu 26.04 renames webkit2gtk-driver to webkitgtk-webdriver.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-      - name: Install Tauri system libraries, WebKitWebDriver and Xvfb
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev webkit2gtk-driver xvfb
-      - run: cargo install tauri-driver --locked
-      - run: yarn install --frozen-lockfile
-      - run: xvfb-run -a yarn e2e
-
-  # A draft release for this push to main, or for an Android-only run by hand, filled by
-  # the builds below, then published. Checks skipped in an Android-only run don't hold it.
+  # A draft release for a version tag, or for a release run by hand from main, filled by the
+  # builds below, then published.
   release-draft:
     name: Release (draft)
     if: >-
-      !failure() && !cancelled() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || inputs.android_release)
-    needs: [checks, filesystems]
+      github.event_name == 'push' ||
+      (github.ref == 'refs/heads/main' && (inputs.release || inputs.android_release))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
       id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.draft.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - id: draft
@@ -151,12 +65,18 @@ jobs:
           ANDROID_ONLY: ${{ inputs.android_release }}
         run: |
           version=$(node -p "require('./package.json').version")
-          tag="v${version}-build.${{ github.run_number }}"
+          # A pushed tag names its own release; a run by hand gets a build tag.
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v${version}-build.${{ github.run_number }}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           android="The Android APK installs directly; the AAB is for Google Play."
           if [ "$ANDROID_ONLY" = "true" ]; then
-            notes="Android build of ${GITHUB_SHA::7} on main. ${android} Desktop builds are in the latest release that has them."
+            notes="Android build of ${GITHUB_SHA::7}. ${android} Desktop builds are in the latest release that has them."
           else
-            notes="Build of ${GITHUB_SHA::7} on main. ${android} The desktop installers aren't signed yet, so Windows SmartScreen may warn before it runs; there are no automatic updates yet (docs/05 §1)."
+            notes="Build of ${GITHUB_SHA::7}. ${android} The desktop installers aren't signed yet, so Windows SmartScreen may warn before it runs; there are no automatic updates yet (docs/05 §1)."
           fi
           gh release create "$tag" --draft --target "$GITHUB_SHA" \
             --title "CortexMD ${version} (build ${{ github.run_number }})" --notes "$notes"
@@ -194,6 +114,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      # Windows naming rules on a real NTFS filesystem (docs/05 §5), before building on it.
+      - name: Filesystem tests
+        if: runner.os == 'Windows'
+        run: cargo test -p vault-core -p cortex-mcp
       - run: yarn install --frozen-lockfile
       # Builds the sidecar and frontend first (tauri.conf.json beforeBuildCommand), then
       # uploads the AppImage, .deb and .rpm, or the NSIS and MSI installers.
@@ -269,6 +193,7 @@ jobs:
         name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-draft.outputs.tag }}
         run: |
           shopt -s globstar nullglob
           version=$(node -p "require('./package.json').version")
@@ -281,8 +206,7 @@ jobs:
           fi
           cp "${apks[0]}" "CortexMD_${version}_android.apk"
           cp "${aabs[0]}" "CortexMD_${version}_android.aab"
-          tag="v${version}-build.${{ github.run_number }}"
-          gh release upload "$tag" "CortexMD_${version}_android.apk" "CortexMD_${version}_android.aab"
+          gh release upload "$TAG" "CortexMD_${version}_android.apk" "CortexMD_${version}_android.aab"
 
   release-publish:
     name: Release (publish)

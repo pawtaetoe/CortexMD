@@ -7,15 +7,19 @@
 //   toolbar and rich blocks in light and dark are written there.
 // Run in profile mode (README).
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/inline.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/editor_overlay.dart';
+import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:flutter/rendering.dart';
@@ -31,16 +35,41 @@ const _settle = Duration(milliseconds: 300);
 const _notes = 10;
 const _rounds = 20;
 
-// p95 budgets in ms; null where docs/05 §6 sets none and the time is only reported.
+// p95 budgets in ms, as docs/05 §6 sets them.
 const _budgets = <String, double?>{
   'Open a 5,000-line note': 200,
   'Keystroke': 16,
   'Selection change': 16,
   'Toolbar shown': 16,
   'Slash menu open': 50,
-  'Math render': null,
-  'Mermaid render': null,
+  'Math render': 25,
+  'Mermaid render': 120,
 };
+
+// Reported only: docs/05 §6 sets no budget for these.
+const _fileBudgets = <String, double?>{'Thread open': null, 'Image paste': null};
+
+// A note with an agent's suggestion on a passage, a reply to it, and an embedded PDF.
+const _reviewed = '''# Launch notes
+
+The editor ships when <mark data-c="c1">every block round-trips</mark> through md-codec.
+
+![[paper.pdf]]
+
+Last line.
+
+<!-- cortex-review:start -->
+## Agent Review
+
+### [c1] “every block round-trips” (`mode: suggest` · `status: open`)
+> **Agent:** Say which blocks; tables and callouts were the hard ones.
+```diff
+- every block round-trips
++ every block, tables and callouts too, round-trips
+```
+> **User:** Fair, I'll name them.
+<!-- cortex-review:end -->
+''';
 
 const _rich = r'''# Blocks
 
@@ -181,6 +210,93 @@ Future<void> _shoot(GlobalKey boundary, String path) async {
   final image = await render.toImage();
   final png = await image.toByteData(format: ui.ImageByteFormat.png);
   File(path).writeAsBytesSync(png!.buffer.asUint8List());
+}
+
+int _embeds(EditorController editor) =>
+    editor.document.lines.where((line) => line.node?['type'] == 'fileEmbed').length;
+
+// A 640×360 picture, different each round, as a PNG.
+Future<Uint8List> _picture(int round) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..drawRect(const Rect.fromLTWH(0, 0, 640, 360), ui.Paint()..color = const Color(0xFF312E81))
+    ..drawCircle(Offset(160 + round * 16.0, 180), 96, ui.Paint()..color = const Color(0xFFF59E0B))
+    ..drawRect(
+      const Rect.fromLTWH(380, 120, 180, 120),
+      ui.Paint()..color = const Color(0xFF6366F1),
+    );
+  final image = await recorder.endRecording().toImage(640, 360);
+  final png = await image.toByteData(format: ui.ImageByteFormat.png);
+  return png!.buffer.asUint8List();
+}
+
+// A one-page PDF, A4, of grey bars standing for lines of text under a dark title bar.
+Uint8List _pdf() {
+  final content = StringBuffer('0.15 0.15 0.2 rg 72 740 300 28 re f\n0.6 0.6 0.65 rg\n');
+  for (var line = 0; line < 22; line++) {
+    content.writeln('72 ${690 - line * 26} ${line % 5 == 4 ? 260 : 450} 10 re f');
+  }
+  final stream = content.toString();
+  final objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>',
+    '<< /Length ${stream.length} >>\nstream\n${stream}endstream',
+  ];
+  final pdf = StringBuffer('%PDF-1.4\n');
+  final offsets = <int>[];
+  for (var index = 0; index < objects.length; index++) {
+    offsets.add(pdf.length);
+    pdf.write('${index + 1} 0 obj\n${objects[index]}\nendobj\n');
+  }
+  final xref = pdf.length;
+  pdf.write('xref\n0 ${objects.length + 1}\n0000000000 65535 f \n');
+  for (final offset in offsets) {
+    pdf.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
+  }
+  pdf.write('trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n');
+  return Uint8List.fromList(pdf.toString().codeUnits);
+}
+
+// `paper.pdf` where embeds look for files: the vault's `.attachments` folder.
+void _attachPdf(Directory home) {
+  File('${home.path}/CortexMD/.attachments/paper.pdf')
+    ..createSync(recursive: true)
+    ..writeAsBytesSync(_pdf());
+}
+
+// Each label's p50 and p95 against `budgets` (×`factor`), printed as a table; fails on any
+// p95 over budget.
+void _report(
+  String title,
+  Map<String, double?> budgets,
+  Map<String, List<double>> samples,
+  double factor,
+) {
+  final over = <String>[];
+  final table = StringBuffer()
+    ..writeln('$title, ms (budget ×$factor):')
+    ..writeln('| Interaction | Rounds | p50 | p95 | Budget (p95) | |')
+    ..writeln('| :--- | ---: | ---: | ---: | ---: | :--- |');
+  for (final MapEntry(key: label, value: budget) in budgets.entries) {
+    final times = samples[label]!;
+    final p50 = percentile(times, 0.5);
+    final p95 = percentile(times, 0.95);
+    final ok = budget == null || p95 <= budget * factor;
+    if (!ok) over.add(label);
+    table.writeln(
+      '| $label | ${times.length} | ${p50.toStringAsFixed(1)} | ${p95.toStringAsFixed(1)} '
+      '| ${budget == null ? '—' : '< ${budget.toStringAsFixed(0)}'} '
+      '| ${budget == null
+          ? ''
+          : ok
+          ? 'within'
+          : 'OVER'} |',
+    );
+  }
+  // ignore: avoid_print
+  print(table);
+  expect(over, isEmpty, reason: 'p95 over budget: ${over.join(', ')}');
 }
 
 void main() {
@@ -353,32 +469,46 @@ void main() {
       await tester.pump(_settle);
     }
 
-    final samples = await timer.collect();
-    final over = <String>[];
-    final table = StringBuffer()
-      ..writeln('Editor on a 5,000-line note, ms (budget ×$factor):')
-      ..writeln('| Interaction | Rounds | p50 | p95 | Budget (p95) | |')
-      ..writeln('| :--- | ---: | ---: | ---: | ---: | :--- |');
-    for (final MapEntry(key: label, value: budget) in _budgets.entries) {
-      final times = samples[label]!;
-      final p50 = percentile(times, 0.5);
-      final p95 = percentile(times, 0.95);
-      final ok = budget == null || p95 <= budget * factor;
-      if (!ok) over.add(label);
-      table.writeln(
-        '| $label | ${times.length} | ${p50.toStringAsFixed(1)} | ${p95.toStringAsFixed(1)} '
-        '| ${budget == null ? '—' : '< ${budget.toStringAsFixed(0)}'} '
-        '| ${budget == null
-            ? ''
-            : ok
-            ? 'within'
-            : 'OVER'} |',
-      );
-    }
-    // ignore: avoid_print
-    print(table);
-    expect(over, isEmpty, reason: 'p95 over budget: ${over.join(', ')}');
+    _report('Editor on a 5,000-line note', _budgets, await timer.collect(), factor);
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  testWidgets('a thread opens and an image pastes in', (tester) async {
+    final factor = _budgetFactor();
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Reviewed.md').writeAsStringSync(_reviewed);
+    _attachPdf(home);
+    final workspace = await startRealApp(tester, home);
+    final editor = await _open(tester, workspace, 'Reviewed.md');
+    final timer = FrameTimer();
+
+    final review = editor.review!;
+    final focused = find.byWidgetPredicate((widget) => widget is ThreadCard && widget.focused);
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Thread open',
+        () => review.show(focus: 'c1'),
+        () => focused.evaluate().isNotEmpty,
+      );
+      await tester.pump(_settle);
+      review.close();
+      await tester.pump(_settle);
+    }
+
+    final files = tester.widget<EditorView>(find.byType(EditorView)).files!;
+    final last = editor.document.lines.indexWhere((line) => line.text == 'Last line.');
+    await _caret(tester, editor, last, 0);
+    for (var round = 0; round < _rounds; round++) {
+      final png = await _picture(round);
+      final embeds = _embeds(editor) + 1;
+      await timer.time(
+        'Image paste',
+        () => files.put([(name: null, size: () async => png.length, read: () async => png)]),
+        () => _embeds(editor) == embeds && files.status.value == null,
+      );
+      await tester.pump(_settle);
+    }
+    _report('Threads and files on a short note', _fileBudgets, await timer.collect(), factor);
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   final shots = Platform.environment['SHOT_DIR'];
   testWidgets('screenshots of the editor', (tester) async {
@@ -448,6 +578,64 @@ void main() {
       editor.closeMenu();
       editor.undo();
       editor.undo();
+      await tester.pump(_settle);
+    }
+  }, skip: shots == null);
+
+  testWidgets('screenshots of a thread, a PDF and a pasted image, light and dark', (tester) async {
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Reviewed.md').writeAsStringSync(_reviewed);
+    _attachPdf(home);
+    final boundary = GlobalKey();
+    final workspace = await startRealApp(tester, home, boundary: boundary);
+    final editor = await _open(tester, workspace, 'Reviewed.md');
+    final files = tester.widget<EditorView>(find.byType(EditorView)).files!;
+    final last = editor.document.lines.indexWhere((line) => line.text == 'Last line.');
+    await _caret(tester, editor, last, 0);
+    final png = await _picture(3);
+    await files.put([(name: 'diagram.png', size: () async => png.length, read: () async => png)]);
+    await tester.pump(const Duration(seconds: 1));
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      workspace.appearance.setTheme(theme);
+      // The PDF's first page draws on a bridge worker.
+      await tester.pump(const Duration(seconds: 2));
+      final name = theme.name;
+      await _shoot(boundary, '$shots/editor-files-$name.png');
+      editor.review!.show(focus: 'c1');
+      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-thread-$name.png');
+      editor.review!.close();
+      await tester.pump(_settle);
+    }
+  }, skip: shots == null);
+
+  testWidgets('screenshots of a comment-only page, light and dark', (tester) async {
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Reviewed.md').writeAsStringSync(_reviewed);
+    _attachPdf(home);
+    final boundary = GlobalKey();
+    final workspace = await startRealApp(
+      tester,
+      home,
+      boundary: boundary,
+      rights: const PageRights(access: EditAccess.comment, startsThreads: true),
+    );
+    final editor = await _open(tester, workspace, 'Reviewed.md');
+    final line = editor.document.lines.indexWhere((line) => line.text.startsWith('The editor'));
+    final id = editor.idAt(line);
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      workspace.appearance.setTheme(theme);
+      await tester.pump(const Duration(seconds: 1));
+      final name = theme.name;
+      editor.setSelection(DocSelection(DocPosition(id, 4), DocPosition(id, 10)));
+      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-comment-only-$name.png');
+      editor.review!.draft(editor.selectedPassage());
+      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-comment-draft-$name.png');
+      editor.review!.close();
       await tester.pump(_settle);
     }
   }, skip: shots == null);

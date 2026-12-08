@@ -3,7 +3,10 @@
 import 'dart:io';
 
 import 'package:cortexmd/main.dart';
+import 'package:cortexmd/src/core/backend.dart';
+import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/frb_generated.dart';
 import 'package:cortexmd/src/state/sidebar_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
@@ -20,9 +23,25 @@ Directory throwawayHome() {
   return home;
 }
 
+// app-core with every page at `rights`, as a space role or share level would set them.
+class _RightsBackend extends RustBackend {
+  _RightsBackend(super.app, super.device, this.rights);
+
+  final PageRights rights;
+
+  @override
+  PageRights pageRights(String path) => rights;
+}
+
 // Pumps the app over `home`, wrapped in `boundary` for screenshots, and waits until the
-// sidebar lists the vault (the first open indexes it all).
-Future<Workspace> startRealApp(WidgetTester tester, Directory home, {Key? boundary}) async {
+// sidebar lists the vault (the first open indexes it all). With `rights`, every page has
+// them, as on a shared page.
+Future<Workspace> startRealApp(
+  WidgetTester tester,
+  Directory home, {
+  Key? boundary,
+  PageRights? rights,
+}) async {
   if (!RustLib.instance.initialized) await RustLib.init();
   final paths = StartPaths(
     dataDir: '${home.path}/data',
@@ -35,7 +54,13 @@ Future<Workspace> startRealApp(WidgetTester tester, Directory home, {Key? bounda
   await tester.pumpWidget(
     RepaintBoundary(
       key: boundary,
-      child: CortexMdApp(start: () => startRust(paths)),
+      child: CortexMdApp(
+        start: () async {
+          if (rights == null) return startRust(paths);
+          final store = FileDeviceStore(File('${paths.dataDir}/window.json'));
+          return _RightsBackend(await CortexApp.start(paths: paths), store, rights);
+        },
+      ),
     ),
   );
   final deadline = DateTime.now().add(const Duration(minutes: 3));

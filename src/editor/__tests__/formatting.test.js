@@ -92,6 +92,24 @@ describe('setLink', () => {
   })
 })
 
+describe('links written in a note', () => {
+  it.each(['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,x', 'vbscript:x'])(
+    'never draws %s as a live address',
+    (href) => {
+      open(`[click](${href})\n`)
+      const anchors = [...editor.view.dom.querySelectorAll('a')]
+      for (const anchor of anchors) {
+        expect(anchor.getAttribute('href') ?? '').not.toMatch(/^\s*(javascript|data|vbscript):/i)
+      }
+    },
+  )
+
+  it('keeps a web address live', () => {
+    open('[site](https://example.com)\n')
+    expect(editor.view.dom.querySelector('a').getAttribute('href')).toBe('https://example.com')
+  })
+})
+
 describe('selectionToMath', () => {
   it('turns the selected text into inline math and asks to edit it', () => {
     open('Area is pi r^2 here\n')

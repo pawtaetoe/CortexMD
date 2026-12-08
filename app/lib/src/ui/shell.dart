@@ -23,6 +23,7 @@ import 'page/page_menu.dart';
 import 'palette/command_palette.dart';
 import 'phone/phone_shell.dart';
 import 'settings/settings_view.dart';
+import 'share_sheet.dart';
 import 'spaces/changes_view.dart';
 import 'sidebar/sidebar.dart';
 import 'tabs/tab_strip.dart';
@@ -75,9 +76,12 @@ class Shell extends StatelessWidget {
         autofocus: true,
         child: ColoredBox(
           color: palette.page,
-          child: isPhone(context)
-              ? PhoneShell(workspace: workspace, onOpen: _open)
-              : _desktop(palette),
+          child: ShareListener(
+            workspace: workspace,
+            child: isPhone(context)
+                ? PhoneShell(workspace: workspace, onOpen: _open)
+                : _desktop(palette),
+          ),
         ),
       ),
     );

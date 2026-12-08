@@ -7,8 +7,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
+import '../core/incoming_shares.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
+import '../editor/file_import.dart';
 import '../editor/widgets/embed_block.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
@@ -74,6 +76,8 @@ class Workspace {
   final notionProgress = ValueNotifier<(int, int)?>(null);
   // Picks the Notion export; tests give their own.
   Future<String?> Function() pickZip = pickNotionZip;
+  // What other apps share in, from the phone's share sheet; tests give their own.
+  Stream<IncomingShare> Function() shares = incomingShares;
   // Whether the person at a phone passed its biometric or device-credential prompt, before
   // the repository admin screens unlock. Desktop never locks, so it never asks.
   Future<bool> Function() confirmPresence = Platform.isAndroid || Platform.isIOS
@@ -266,6 +270,43 @@ class Workspace {
     } on Object catch (error) {
       notices.error('Couldn’t open Today. ${failureWords(error)}');
     }
+  }
+
+  // What another app shared, at the end of `page` or in a new page `title` where New page
+  // puts them; its pictures go in after the text, then the page opens. True once saved.
+  Future<bool> takeShare(IncomingShare share, {String? page, required String title}) async {
+    try {
+      final shared = await backend.shareInto(
+        page: page,
+        side: defaultSide,
+        title: title,
+        text: share.text,
+        subject: share.subject,
+      );
+      var rev = shared.rev;
+      for (final image in share.images) {
+        final name = image.name ?? 'the picture';
+        if (await image.size() > maxAttachmentBytes) {
+          throw StateError('“$name” is larger than 100 MB, the most a file can be.');
+        }
+        final imported = await backend.importFile(
+          shared.path,
+          rev,
+          name: image.name,
+          bytes: await image.read(),
+        );
+        rev = imported.page.note.rev;
+      }
+      await refreshTrees();
+      await openPage(shared.path, sidebar.titleOf(shared.path) ?? title);
+      notices.say('Saved to “${sidebar.titleOf(shared.path) ?? title}”.');
+      return true;
+    } on StateError catch (error) {
+      notices.error('Couldn’t save what was shared. ${error.message}');
+    } on Object catch (error) {
+      notices.error('Couldn’t save what was shared. ${failureWords(error)}');
+    }
+    return false;
   }
 
   String _title(String path) => sidebar.titleOf(path) ?? 'the page';

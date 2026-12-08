@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use vault_core::{ErrorCode, RevHash, Vault, VaultError, VaultPath, VaultService};
+use vault_core::{ErrorCode, Moved, RevHash, Vault, VaultError, VaultPath, VaultService};
 
 use crate::account_commands::{failed, segment};
 use crate::commands::{CommandError, CommandResult, human, page_draft};
@@ -17,6 +17,7 @@ use crate::server_api::{ApiError, ServerApi};
 use crate::server_link::Session;
 use crate::sides::{Side, Sides};
 use crate::space_commands::space_failed;
+use crate::space_links::{Relink, relink};
 use crate::space_sync::copy_synced;
 use crate::spaces::{Space, SpaceManager};
 use crate::sync_runner::{RunOutcome, Syncer};
@@ -147,16 +148,20 @@ impl SpaceMoves<'_> {
         self.step(2, MAKE_STEPS);
         let at = page.clone();
         let current = self.sides.server.run(move |vault| vault.read(&at)).await?;
-        match current {
+        let moves = match current {
             Ok((_, rev)) => {
                 self.sides
                     .move_across((&Side::Server, &space), page, rev, None, human())
-                    .await??;
+                    .await??
             }
-            // Moved on an earlier try.
-            Err(VaultError::NotFound(_)) => {}
+            // Moved on an earlier try, to the new space's top level under its own name.
+            Err(VaultError::NotFound(_)) => vec![Moved {
+                to: VaultPath::parse(page.as_str().rsplit('/').next().unwrap_or_default())?,
+                from: page,
+            }],
             Err(error) => return Err(error.into()),
-        }
+        };
+        relink(self.sides, &slug, Relink::Into(moves)).await;
         self.step(3, MAKE_STEPS);
         if let Some(syncer) = self.spaces.syncer(&slug)
             && syncer.sync_and_wait().await == (RunOutcome::Synced { settled: true })
@@ -208,6 +213,8 @@ impl SpaceMoves<'_> {
             Some(page) => page,
             None => self.copy_back(slug, &space.name).await?,
         };
+        let under = page.strip_suffix(".md").unwrap_or(&page).to_owned();
+        relink(self.sides, slug, Relink::Back(under)).await;
         self.step(3, BACK_STEPS);
         // The space stays as it is until the copy is safe on the server.
         if self.personal.sync_and_wait().await != (RunOutcome::Synced { settled: true }) {

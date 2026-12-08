@@ -47,7 +47,7 @@ impl Vault {
     ) -> Result<Vec<(String, VaultError)>> {
         let mut referrers = BTreeSet::new();
         for moved in moves {
-            referrers.extend(self.indexer.backlinks(&moved.from)?);
+            referrers.extend(self.indexer.backlinks_under(slug_of(&moved.from))?);
         }
         let rename = |link: &str| moved_to(moves, link).map(|to| format!("@{space}/{to}"));
         let rewrite = |text: &str| Ok(with_body(text, |body| rewrite_links(body, rename)));

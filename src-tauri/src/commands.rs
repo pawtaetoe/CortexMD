@@ -14,6 +14,7 @@ use vault_core::{
 
 use crate::server_commands::{after_move_across, server_answers};
 use crate::sides::{ReadOnlySpace, Side, SideVault, Sides};
+use crate::space_links::{Relink, relink};
 use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
 // Every command names a page by its path, `server:` or `space:<slug>:` in front for a Server
@@ -1138,6 +1139,11 @@ pub async fn move_page(
         let moved = writing(&state.sides, &from)?
             .run(move |vault| vault.move_page(&path, parent.as_ref(), &expected, &human()))
             .await??;
+        if let Side::Space(slug) = &from
+            && !moved.is_empty()
+        {
+            relink(&state.sides, slug, Relink::Within(moved.clone())).await;
+        }
         (moved, None)
     } else {
         if from.is_space() || to.is_space() {

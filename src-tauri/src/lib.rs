@@ -38,6 +38,7 @@ mod server_link;
 mod share_inbox;
 mod sides;
 mod space_commands;
+mod space_links;
 mod space_moves;
 mod space_sync;
 mod spaces;

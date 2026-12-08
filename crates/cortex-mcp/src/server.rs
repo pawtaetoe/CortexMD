@@ -7,13 +7,13 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
-    Actor, ActorKind, Annotation, EventDates, Moved, NoteDraft, RevHash, ReviewMode, SearchFilter,
-    SectionMode, SessionLog, Vault, VaultError, VaultPath, YamlMapping, is_date,
+    Actor, ActorKind, Annotation, EventDates, Moved, NoteDraft, ProjectedEdit, RevHash, ReviewMode,
+    SearchFilter, SectionMode, SessionLog, Vault, VaultError, VaultPath, YamlMapping, is_date,
 };
 
 use crate::clock::Clock;
 use crate::github_host::GitHubHost;
-use crate::host::{Side, VaultHost, VaultTask, resolve};
+use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode, PatchSectionParams, PathParams,
@@ -99,12 +99,18 @@ impl CortexMcp {
             Err(error) => return reply::json::<Value>(Err(error)),
         };
         let result = self
-            .on_sides(sides, move |vault, side| {
+            .on_sides(sides, move |vault, side, lens| {
                 let filter = SearchFilter {
                     note_type: params.note_type.as_deref(),
                     status: params.status.as_deref(),
+                    under: None,
                 };
-                let hits = vault.search_filtered(&params.query, &filter, limit)?;
+                let hits = match lens {
+                    Some(lens) => {
+                        vault.guest_search(&params.query, &filter, limit, &lens.projection)?
+                    }
+                    None => vault.search_filtered(&params.query, &filter, limit)?,
+                };
                 let hits = hits.into_iter().map(|hit| {
                     json!({
                         "path": side.name(&hit.path),
@@ -128,24 +134,33 @@ impl CortexMcp {
     )]
     async fn kb_outline(&self, Parameters(params): Parameters<PathParams>) -> CallToolResult {
         let result = self
-            .on_parsed(&params.path, Access::Read, move |vault, _, side, path| {
-                let outline = vault.outline(&path)?;
-                Ok(json!({
-                    "path": side.name(path.as_str()),
-                    "rev_hash": outline.rev_hash.as_str(),
-                    "headings": outline.headings.iter().map(|heading| json!({
-                        "level": heading.level,
-                        "text": heading.text,
-                        "line": heading.line,
-                    })).collect::<Vec<Value>>(),
-                    "backlinks": outline.backlinks.iter().map(|link| json!({
-                        "path": side.name(&link.path),
-                        "title": link.title,
-                        "line": link.line,
-                        "snippet": link.snippet,
-                    })).collect::<Vec<Value>>(),
-                }))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Read,
+                move |vault, _, side, path, lens| {
+                    let outline = match lens {
+                        Some(lens) => vault
+                            .guest_outline(&lens.owner(&path)?, &lens.projection)
+                            .map_err(|error| error.naming(path.as_str()))?,
+                        None => vault.outline(&path)?,
+                    };
+                    Ok(json!({
+                        "path": side.name(path.as_str()),
+                        "rev_hash": outline.rev_hash.as_str(),
+                        "headings": outline.headings.iter().map(|heading| json!({
+                            "level": heading.level,
+                            "text": heading.text,
+                            "line": heading.line,
+                        })).collect::<Vec<Value>>(),
+                        "backlinks": outline.backlinks.iter().map(|link| json!({
+                            "path": side.name(&link.path),
+                            "title": link.title,
+                            "line": link.line,
+                            "snippet": link.snippet,
+                        })).collect::<Vec<Value>>(),
+                    }))
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -155,18 +170,28 @@ impl CortexMcp {
     )]
     async fn kb_read(&self, Parameters(params): Parameters<ReadParams>) -> CallToolResult {
         let result = self
-            .on_parsed(&params.path, Access::Read, move |vault, _, side, path| {
-                let slice = vault.read_lines(&path, params.start_line, params.end_line)?;
-                Ok(json!({
-                    "path": side.name(path.as_str()),
-                    "rev_hash": slice.rev_hash.as_str(),
-                    "frontmatter": slice.frontmatter.as_ref().map(frontmatter_json),
-                    "start_line": slice.start_line,
-                    "end_line": slice.end_line,
-                    "total_lines": slice.total_lines,
-                    "text": slice.text,
-                }))
-            })
+            .on_parsed(
+                &params.path,
+                Access::Read,
+                move |vault, _, side, path, lens| {
+                    let (start, end) = (params.start_line, params.end_line);
+                    let slice = match lens {
+                        Some(lens) => vault
+                            .guest_read_lines(&lens.owner(&path)?, start, end, &lens.projection)
+                            .map_err(|error| error.naming(path.as_str()))?,
+                        None => vault.read_lines(&path, start, end)?,
+                    };
+                    Ok(json!({
+                        "path": side.name(path.as_str()),
+                        "rev_hash": slice.rev_hash.as_str(),
+                        "frontmatter": slice.frontmatter.as_ref().map(frontmatter_json),
+                        "start_line": slice.start_line,
+                        "end_line": slice.end_line,
+                        "total_lines": slice.total_lines,
+                        "text": slice.text,
+                    }))
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -180,17 +205,30 @@ impl CortexMcp {
     ) -> CallToolResult {
         let path = params.path.clone();
         let result = self
-            .on_addressed(&path, Access::Write, move |vault, actor, side, path| {
-                let draft = NoteDraft {
-                    title: params.title,
-                    note_type: params.note_type,
-                    body: params.body,
-                    tags: params.tags,
-                    properties: YamlMapping::new(),
-                };
-                let (path, rev) = vault.create_note(slug_path(path), &draft, actor)?;
-                Ok(written(side, &path, &rev))
-            })
+            .on_addressed(
+                &path,
+                Access::Write,
+                move |vault, actor, side, path, lens| {
+                    let mut draft = NoteDraft {
+                        title: params.title,
+                        note_type: params.note_type,
+                        body: params.body,
+                        tags: params.tags,
+                        properties: YamlMapping::new(),
+                    };
+                    let Some(lens) = lens else {
+                        let (path, rev) = vault.create_note(slug_path(path), &draft, actor)?;
+                        return Ok(written(side, &path, &rev));
+                    };
+                    let guest = slug_path(path);
+                    let owner = lens.new_page(side, guest)?;
+                    draft.body = lens.projection.unproject(&draft.body, &[]);
+                    let (path, _) = vault
+                        .create_note(&owner, &draft, actor)
+                        .map_err(|error| error.naming(&format!("{guest}.md")))?;
+                    guest_written(vault, side, lens, &path)
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -203,10 +241,15 @@ impl CortexMcp {
         let side = self.host.sides().await.into_iter().next();
         let side = side.unwrap_or(Side::ONLY);
         let named = side.clone();
+        let prefix = side.prefix.clone();
         let result = self
-            .on_side(side, Access::Write, move |vault, actor| {
+            .on_side(side, Access::Write, move |vault, actor, lens| {
+                // A shared page has no inbox of the user's.
+                if lens.is_some() {
+                    return Err(ToolError::ReadOnlySide(prefix));
+                }
                 let source = params.source_url.as_deref();
-                vault.capture(&params.text, source, now.local_time(), actor)
+                Ok(vault.capture(&params.text, source, now.local_time(), actor)?)
             })
             .await;
         reply::json(result.map(|path| json!({ "path": named.name(path.as_str()) })))
@@ -224,19 +267,26 @@ impl CortexMcp {
             .on_parsed(
                 &params.path,
                 Access::Write,
-                move |vault, actor, side, path| {
+                move |vault, actor, side, path, lens| {
                     let mode = match params.mode {
                         PatchMode::Replace => SectionMode::Replace,
                         PatchMode::Append => SectionMode::Append,
                     };
-                    let rev = vault.patch_section(
-                        &path,
-                        &params.heading,
-                        &params.content,
-                        mode,
-                        &expected?,
-                        actor,
-                    )?;
+                    let (heading, content, expected) =
+                        (&params.heading, &params.content, &expected?);
+                    let rev = match lens {
+                        Some(lens) => {
+                            let edit = ProjectedEdit::PatchSection {
+                                heading,
+                                content,
+                                mode,
+                            };
+                            guest_edit(vault, actor, side, &path, lens, &edit, expected)?.0
+                        }
+                        None => {
+                            vault.patch_section(&path, heading, content, mode, expected, actor)?
+                        }
+                    };
                     Ok(written(side, &path, &rev))
                 },
             )
@@ -253,7 +303,7 @@ impl CortexMcp {
             .on_parsed(
                 &params.path,
                 Access::Write,
-                move |vault, actor, side, path| {
+                move |vault, actor, side, path, lens| {
                     let mode = match params.mode {
                         ReviewModeParam::CommentOnly => ReviewMode::CommentOnly,
                         ReviewModeParam::Suggest => ReviewMode::Suggest,
@@ -267,8 +317,16 @@ impl CortexMcp {
                             suggestion: annotation.suggestion,
                         })
                         .collect();
-                    let (rev, ids) =
-                        vault.review_note(&path, &expected?, mode, &annotations, actor)?;
+                    let (rev, ids) = match lens {
+                        Some(lens) => {
+                            let edit = ProjectedEdit::Review {
+                                mode,
+                                annotations: &annotations,
+                            };
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected?)?
+                        }
+                        None => vault.review_note(&path, &expected?, mode, &annotations, actor)?,
+                    };
                     Ok(json!({
                         "path": side.name(path.as_str()),
                         "rev_hash": rev.as_str(),
@@ -291,21 +349,22 @@ impl CortexMcp {
             .on_parsed(
                 &params.path,
                 Access::Write,
-                move |vault, actor, side, from| {
+                move |vault, actor, side, from, lens| {
                     let (to_side, to) = to?;
                     if &to_side != side {
                         let message =
                             "a note moves within its own side; new_path must name the same one";
                         return Err(ToolError::Invalid(message.to_owned()));
                     }
-                    let moved = vault.move_note(&from, &to?, &expected?, actor)?;
-                    let reply = json!({
-                        "moved": moved.iter().map(|page| json!({
-                            "from": side.name(page.from.as_str()),
-                            "to": side.name(page.to.as_str()),
-                        })).collect::<Vec<Value>>(),
-                    });
-                    Ok((reply, side.clone(), moved))
+                    let Some(lens) = lens else {
+                        let moved = vault.move_note(&from, &to?, &expected?, actor)?;
+                        let reply = moved_json(side, &moved, |path| path.to_owned());
+                        return Ok((reply, side.clone(), moved));
+                    };
+                    let moved = guest_move(vault, actor, side, lens, &from, &to?, &expected?)?;
+                    let reply = moved_json(side, &moved, |path| lens.guest(path));
+                    // A shared page's moves leave the user's own links as they are.
+                    Ok((reply, side.clone(), Vec::new()))
                 },
             )
             .await;
@@ -363,8 +422,11 @@ impl CortexMcp {
             return reply::text(Err(ToolError::Invalid(message.to_owned())));
         }
         let result = self
-            .on_every_side(move |vault, side| {
-                let (events, tasks) = vault.calendar(&params.from, &params.to)?;
+            .on_every_side(move |vault, side, lens| {
+                let (events, tasks) = match lens {
+                    Some(lens) => vault.guest_calendar(&params.from, &params.to, &lens.projection),
+                    None => vault.calendar(&params.from, &params.to),
+                }?;
                 let events = events.iter().map(|event| {
                     json!({
                         "path": side.name(&event.path),
@@ -404,17 +466,29 @@ impl CortexMcp {
     ) -> CallToolResult {
         let path = params.path.clone();
         let result = self
-            .on_addressed(&path, Access::Write, move |vault, actor, side, path| {
-                let dates = EventDates {
-                    end: params.end.unwrap_or_else(|| params.date.clone()),
-                    date: params.date,
-                    time: params.time,
-                    end_time: params.end_time,
-                };
-                let (path, rev) =
-                    vault.create_event(slug_path(path), &params.title, &dates, actor)?;
-                Ok(written(side, &path, &rev))
-            })
+            .on_addressed(
+                &path,
+                Access::Write,
+                move |vault, actor, side, path, lens| {
+                    let dates = EventDates {
+                        end: params.end.unwrap_or_else(|| params.date.clone()),
+                        date: params.date,
+                        time: params.time,
+                        end_time: params.end_time,
+                    };
+                    let Some(lens) = lens else {
+                        let (path, rev) =
+                            vault.create_event(slug_path(path), &params.title, &dates, actor)?;
+                        return Ok(written(side, &path, &rev));
+                    };
+                    let guest = slug_path(path);
+                    let owner = lens.new_page(side, guest)?;
+                    let (path, _) = vault
+                        .create_event(&owner, &params.title, &dates, actor)
+                        .map_err(|error| error.naming(&format!("{guest}.md")))?;
+                    guest_written(vault, side, lens, &path)
+                },
+            )
             .await;
         reply::json(result)
     }
@@ -431,8 +505,14 @@ impl CortexMcp {
             .on_parsed(
                 &params.path,
                 Access::Write,
-                move |vault, actor, side, path| {
-                    let rev = vault.move_event(&path, &params.date, &expected?, actor)?;
+                move |vault, actor, side, path, lens| {
+                    let rev = match lens {
+                        Some(lens) => {
+                            let edit = ProjectedEdit::MoveEvent { date: &params.date };
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected?)?.0
+                        }
+                        None => vault.move_event(&path, &params.date, &expected?, actor)?,
+                    };
                     Ok(written(side, &path, &rev))
                 },
             )
@@ -452,9 +532,15 @@ impl CortexMcp {
             .on_parsed(
                 &params.path,
                 Access::Write,
-                move |vault, actor, side, path| {
-                    let rev =
-                        vault.set_task_done(&path, params.line, &expected?, params.done, actor)?;
+                move |vault, actor, side, path, lens| {
+                    let (line, done) = (params.line, params.done);
+                    let rev = match lens {
+                        Some(lens) => {
+                            let edit = ProjectedEdit::SetTaskDone { line, done };
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected?)?.0
+                        }
+                        None => vault.set_task_done(&path, line, &expected?, done, actor)?,
+                    };
                     Ok(written(side, &path, &rev))
                 },
             )
@@ -473,11 +559,12 @@ enum Access {
 impl CortexMcp {
     // Runs `work` on `side`'s vault as this endpoint's agent, after the calls queued before
     // it. A write to a side agents may only read never reaches the vault.
+    // `work` gets the side's guest lens when it is a page shared with the user.
     async fn on_side<T, E>(
         &self,
         side: Side,
         access: Access,
-        work: impl FnOnce(&mut Vault, &Actor) -> Result<T, E> + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Actor, Option<&GuestLens>) -> Result<T, E> + Send + 'static,
     ) -> ToolResult<T>
     where
         T: Send + 'static,
@@ -488,11 +575,11 @@ impl CortexMcp {
         }
         let actor = Actor::new(self.identity.user.clone(), ActorKind::Agent);
         let (reply, result) = oneshot::channel();
-        let task: VaultTask = Box::new(move |vault| {
-            let _ = reply.send(work(vault, &actor).map_err(Into::into));
+        let task: LensTask = Box::new(move |vault, lens| {
+            let _ = reply.send(work(vault, &actor, lens).map_err(Into::into));
         });
         self.host
-            .run(side.clone(), task)
+            .run_lensed(side.clone(), task)
             .await
             .map_err(|_| ToolError::Unavailable)?;
         let result = result.await.map_err(|_| ToolError::Unavailable)?;
@@ -505,14 +592,16 @@ impl CortexMcp {
         &self,
         path: &str,
         access: Access,
-        work: impl FnOnce(&mut Vault, &Actor, &Side, &str) -> ToolResult<T> + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Actor, &Side, &str, Option<&GuestLens>) -> ToolResult<T>
+        + Send
+        + 'static,
     ) -> ToolResult<T> {
         let sides = self.host.sides().await;
         let (side, path) = resolve(&sides, path)?;
         let path = path.to_owned();
         let named = side.clone();
-        self.on_side(side, access, move |vault, actor| {
-            work(vault, actor, &named, &path)
+        self.on_side(side, access, move |vault, actor, lens| {
+            work(vault, actor, &named, &path, lens)
         })
         .await
     }
@@ -522,10 +611,12 @@ impl CortexMcp {
         &self,
         path: &str,
         access: Access,
-        work: impl FnOnce(&mut Vault, &Actor, &Side, VaultPath) -> ToolResult<T> + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Actor, &Side, VaultPath, Option<&GuestLens>) -> ToolResult<T>
+        + Send
+        + 'static,
     ) -> ToolResult<T> {
-        self.on_addressed(path, access, move |vault, actor, side, path| {
-            work(vault, actor, side, note_path(path)?)
+        self.on_addressed(path, access, move |vault, actor, side, path, lens| {
+            work(vault, actor, side, note_path(path)?, lens)
         })
         .await
     }
@@ -546,7 +637,7 @@ impl CortexMcp {
             return;
         };
         let followed = self
-            .on_side(personal, Access::Write, move |vault, actor| {
+            .on_side(personal, Access::Write, move |vault, actor, _| {
                 vault.rewrite_space_links(&slug, &moved, actor)
             })
             .await;
@@ -564,7 +655,10 @@ impl CortexMcp {
     async fn on_sides<T, E>(
         &self,
         sides: Vec<Side>,
-        work: impl FnOnce(&mut Vault, &Side) -> Result<T, E> + Clone + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Side, Option<&GuestLens>) -> Result<T, E>
+        + Clone
+        + Send
+        + 'static,
     ) -> ToolResult<Vec<T>>
     where
         T: Send + 'static,
@@ -575,8 +669,10 @@ impl CortexMcp {
             let work = work.clone();
             let named = side.clone();
             results.push(
-                self.on_side(side, Access::Read, move |vault, _| work(vault, &named))
-                    .await?,
+                self.on_side(side, Access::Read, move |vault, _, lens| {
+                    work(vault, &named, lens)
+                })
+                .await?,
             );
         }
         Ok(results)
@@ -604,7 +700,10 @@ impl CortexMcp {
     // `on_sides` over every side served.
     async fn on_every_side<T, E>(
         &self,
-        work: impl FnOnce(&mut Vault, &Side) -> Result<T, E> + Clone + Send + 'static,
+        work: impl FnOnce(&mut Vault, &Side, Option<&GuestLens>) -> Result<T, E>
+        + Clone
+        + Send
+        + 'static,
     ) -> ToolResult<Vec<T>>
     where
         T: Send + 'static,
@@ -615,7 +714,8 @@ impl CortexMcp {
 
     // Runs `work` on the first side, in the host's order, whose vault holds what it needs:
     // a side answering NOT_FOUND hands on to the next. `work` checks `writable` itself, so
-    // a side without the project still hands on.
+    // a side without the project still hands on. Pages shared with the user hold no
+    // projects, so they always hand on.
     async fn on_project_side<T, E>(
         &self,
         work: impl FnOnce(&mut Vault, &Actor, &Side) -> Result<T, E> + Clone + Send + 'static,
@@ -629,8 +729,9 @@ impl CortexMcp {
             let work = work.clone();
             let named = side.clone();
             result = self
-                .on_side(side, Access::Read, move |vault, actor| {
-                    work(vault, actor, &named)
+                .on_side(side, Access::Read, move |vault, actor, lens| match lens {
+                    Some(_) => Err(ToolError::Vault(VaultError::NotFound(String::new()))),
+                    None => work(vault, actor, &named).map_err(Into::into),
                 })
                 .await;
             if !matches!(result, Err(ToolError::Vault(VaultError::NotFound(_)))) {
@@ -683,6 +784,74 @@ fn rev_hash(input: &str) -> ToolResult<RevHash> {
 
 fn written(side: &Side, path: &VaultPath, rev: &RevHash) -> Value {
     json!({ "path": side.name(path.as_str()), "rev_hash": rev.as_str() })
+}
+
+// `edit` on guest note `guest`'s projected text, where the guest may edit.
+fn guest_edit(
+    vault: &mut Vault,
+    actor: &Actor,
+    side: &Side,
+    guest: &VaultPath,
+    lens: &GuestLens,
+    edit: &ProjectedEdit,
+    expected: &RevHash,
+) -> ToolResult<(RevHash, Vec<String>)> {
+    let owner = lens.editable(side, guest)?;
+    Ok(vault.guest_edit(&owner, edit, expected, &lens.projection, actor)?)
+}
+
+// Moves guest note `from` to guest path `to`, both where the guest may edit, read at the
+// projected rev `expected`. Every link to the moved pages follows, the owner's hidden ones
+// too. The shared page itself stays where its owner put it.
+fn guest_move(
+    vault: &mut Vault,
+    actor: &Actor,
+    side: &Side,
+    lens: &GuestLens,
+    from: &VaultPath,
+    to: &VaultPath,
+    expected: &RevHash,
+) -> ToolResult<Vec<Moved>> {
+    let owner = lens.editable(side, from)?;
+    if owner.as_str() == lens.projection.scope.root() {
+        let message = "the shared page itself stays where its owner put it; move its sub-pages";
+        return Err(ToolError::Invalid(message.to_owned()));
+    }
+    let target = lens.new_page(side, to.as_str().trim_end_matches(".md"))?;
+    let target = VaultPath::parse(&format!("{target}.md"))?;
+    let shown = from.as_str();
+    let current = vault
+        .guest_rev(&owner, &lens.projection)
+        .map_err(|error| error.naming(shown))?;
+    if &current != expected {
+        let path = shown.to_owned();
+        return Err(ToolError::Vault(VaultError::StaleRev { path, current }));
+    }
+    let (_, rev) = vault.read(&owner).map_err(|error| error.naming(shown))?;
+    vault
+        .move_note(&owner, &target, &rev, actor)
+        .map_err(|error| ToolError::Vault(error.naming(shown)))
+}
+
+fn moved_json(side: &Side, moved: &[Moved], named: impl Fn(&str) -> String) -> Value {
+    json!({
+        "moved": moved.iter().map(|page| json!({
+            "from": side.name(&named(page.from.as_str())),
+            "to": side.name(&named(page.to.as_str())),
+        })).collect::<Vec<Value>>(),
+    })
+}
+
+// `written` for owner note `owner` on a shared page: its guest path and projected rev.
+fn guest_written(
+    vault: &Vault,
+    side: &Side,
+    lens: &GuestLens,
+    owner: &VaultPath,
+) -> ToolResult<Value> {
+    let rev = vault.guest_rev(owner, &lens.projection)?;
+    let guest = lens.guest(owner.as_str());
+    Ok(json!({ "path": side.name(&guest), "rev_hash": rev.as_str() }))
 }
 
 // Each side's hits taking turns, first sides first, as the app lists them, up to `limit`.

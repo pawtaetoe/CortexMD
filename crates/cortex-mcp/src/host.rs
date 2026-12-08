@@ -2,12 +2,23 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use vault_core::{Vault, VaultQueue};
+use vault_core::{Projection, Vault, VaultQueue};
 
 use crate::reply::{ToolError, ToolResult};
 
 // Work for the vault a tool call acts on.
 pub type VaultTask = Box<dyn FnOnce(&mut Vault) + Send>;
+
+// Work for a side that may be seen through a guest's lens.
+pub type LensTask = Box<dyn for<'a> FnOnce(&mut Vault, Option<&GuestLens<'a>>) + Send>;
+
+// A side seen as one invitee sees a page shared with them (docs/06 §10, Agents): only the
+// root's pages and visible attachments, at root-relative paths, with links projected.
+pub struct GuestLens<'a> {
+    pub projection: Projection<'a>,
+    // Whether the invitee may edit owner note path `owner` (Can edit there).
+    pub may_edit: &'a (dyn Fn(&str) -> bool + Sync),
+}
 
 pub type HostFuture<'a> = Pin<Box<dyn Future<Output = Result<(), VaultUnavailable>> + Send + 'a>>;
 
@@ -55,6 +66,12 @@ pub trait VaultHost: Send + Sync + 'static {
 
     // Resolves once `task` has run on `side`, or with VaultUnavailable if it never will.
     fn run(&self, side: Side, task: VaultTask) -> HostFuture<'_>;
+
+    // As `run`, handing the task the guest's lens when `side` is a page shared with the
+    // user. Default: no side is, so the vault is seen as it is.
+    fn run_lensed(&self, side: Side, task: LensTask) -> HostFuture<'_> {
+        self.run(side, Box::new(move |vault| task(vault, None)))
+    }
 }
 
 // The side a tool's `path` is on, among `sides`, and the path inside it:

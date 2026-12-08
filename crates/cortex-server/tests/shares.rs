@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use common::{ADMIN, TestServer, bytes, idle_worker, json};
+use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
@@ -1013,6 +1013,113 @@ async fn deleting_forever_ends_a_binned_page_shares_at_once() {
         .map(|share| share.page_id)
         .collect();
     assert_eq!(left, [live]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitees_agent_sees_the_shared_page_as_they_do() {
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let plan = "---\nwrite_policy: hybrid\n---\n# Plan\n\nAsk [[work/hr/salary|pay]].\n\n## Steps\n\nOne.\n";
+    s.server
+        .write(
+            "work/clients/acme/plan.md",
+            plan.as_bytes(),
+            ActorKind::Human,
+        )
+        .await;
+    let token = s
+        .server
+        .directory
+        .create_agent_token("bob", "claude")
+        .unwrap();
+    let mut agent = McpClient::connect(&s.server, token.token).await;
+
+    // Reads come projected, at `@shared/<slug>/` paths.
+    let (failed, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme" }))
+        .await;
+    assert!(!failed, "{read}");
+    assert_eq!(read["path"], "@shared/acme/acme.md");
+    let text = read["text"].as_str().unwrap();
+    assert!(
+        text.contains("Pay: [[?") && !text.contains("salary"),
+        "{text}"
+    );
+    assert!(text.contains("[[acme/notes]]"), "{text}");
+    let (_, outline) = agent
+        .call("kb_outline", json!({ "path": "@shared/acme/acme" }))
+        .await;
+    assert_eq!(outline["rev_hash"], read["rev_hash"]);
+    let referrers: Vec<&str> = outline["backlinks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| link["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(referrers, ["@shared/acme/acme/notes.md"]);
+
+    // Search matches only the projected text: a hidden link target or alias is no hit.
+    let search = |query: &str| json!({ "query": query, "limit": 20 });
+    let (_, hits) = agent.call("kb_search", search("salary")).await;
+    assert_eq!(hits, json!([]));
+    let (_, hits) = agent.call("kb_search", search("plan is ready")).await;
+    assert_eq!(hits[0]["path"], "@shared/acme/acme.md");
+    assert!(!hits.to_string().contains("salary"), "{hits}");
+
+    // A hidden page answers as a missing one does.
+    for (asked, named) in [
+        ("@shared/acme/hr/salary", "hr/salary.md"),
+        ("@shared/acme/acme/nope", "acme/nope.md"),
+    ] {
+        let (failed, body) = agent.call("kb_read", json!({ "path": asked })).await;
+        assert!(failed);
+        assert_eq!(body["code"], "NOT_FOUND");
+        assert_eq!(body["message"], format!("{named} does not exist"));
+    }
+
+    // View and Comment are read-only to agents.
+    let patch = |rev: &Value| {
+        json!({
+            "path": "@shared/acme/acme/plan",
+            "heading": "Steps",
+            "content": "Two, see [[acme/notes]].",
+            "mode": "replace",
+            "rev_hash": rev,
+        })
+    };
+    let (_, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme/plan" }))
+        .await;
+    for level in ["view", "comment"] {
+        share(&s, ACME, json!({ "user": "bob", "level": level })).await;
+        let (failed, body) = agent
+            .call("kb_patch_section", patch(&read["rev_hash"]))
+            .await;
+        assert!(failed && body["code"] == "POLICY_DENIED", "{level}: {body}");
+    }
+
+    // At Can edit, edits are made on the projected text and keep the owner's hidden links.
+    share(&s, ACME, json!({ "user": "bob", "level": "edit" })).await;
+    let (failed, body) = agent
+        .call("kb_patch_section", patch(&read["rev_hash"]))
+        .await;
+    assert!(!failed, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/plan.md");
+    assert!(stored.contains("[[work/hr/salary|pay]]"), "{stored}");
+    assert!(
+        stored.contains("see [[work/clients/acme/notes]]."),
+        "{stored}"
+    );
+    let note =
+        json!({ "path": "@shared/acme/acme/fresh", "title": "Fresh", "body": "Up: [[acme]]" });
+    let (failed, body) = agent.call("kb_create_note", note).await;
+    assert!(!failed, "{body}");
+    assert_eq!(body["path"], "@shared/acme/acme/fresh.md");
+    let fresh = owner_text(&s.server, "work/clients/acme/fresh.md");
+    assert!(fresh.contains("Up: [[work/clients/acme]]"), "{fresh}");
+    let outside = json!({ "path": "@shared/acme/elsewhere", "title": "No", "body": "" });
+    let (failed, body) = agent.call("kb_create_note", outside).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
 }
 
 #[tokio::test]

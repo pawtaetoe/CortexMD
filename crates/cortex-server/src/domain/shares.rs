@@ -23,7 +23,6 @@ pub const SUSPENDED_SHARE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 // Served bases are kept as long as sync keeps versions (docs/02 §4).
 const SHARE_BASE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 const SHARE_KEY_BYTES: usize = 32;
-const ATTACHMENTS_DIR: &str = ".attachments/";
 
 // What a share lets its guest do, from least to most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -372,26 +371,13 @@ impl ShareView {
     // The owner's path for guest path `guest`, when the guest can see what is there: a note
     // in the namespace, or a visible attachment.
     pub fn owner_path(&self, guest: &VaultPath) -> Option<VaultPath> {
-        let owner = match guest.as_str().strip_prefix(ATTACHMENTS_DIR) {
-            Some(name) => self
-                .attachments
-                .iter()
-                .find(|(_, seen)| seen.as_str() == name)
-                .map(|(owner, _)| format!("{ATTACHMENTS_DIR}{owner}"))?,
-            None => self.scope.to_owner(guest.as_str())?,
-        };
+        let owner = self.projection().owner_path(guest.as_str())?;
         VaultPath::parse(&owner).ok()
     }
 
     // The guest's path for owner path `owner`, when they can see it.
     pub fn guest_path(&self, owner: &str) -> Option<String> {
-        match owner.strip_prefix(ATTACHMENTS_DIR) {
-            Some(name) => self
-                .attachments
-                .get(name)
-                .map(|guest| format!("{ATTACHMENTS_DIR}{guest}")),
-            None => self.scope.to_guest(owner),
-        }
+        self.projection().guest_path(owner)
     }
 
     // Whether owner path `owner` is the root page itself.

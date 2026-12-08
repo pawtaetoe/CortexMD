@@ -128,6 +128,27 @@ pub fn rewrite_space_links(
     splice(text, targets)
 }
 
+// Makes every `[[@space/...]]` link `rename` maps a plain link to where it maps, keeping
+// headings and aliases; `None` if unchanged.
+pub fn plain_space_links(
+    text: &str,
+    space: &str,
+    rename: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    // `@` and `/` around the slug go too.
+    let prefix = space.len() + 2;
+    let targets = space_links(text)
+        .into_iter()
+        .filter(|link| link.space == space)
+        .filter_map(|link| {
+            Some((
+                link.target.start - prefix..link.target.end,
+                rename(link.path)?,
+            ))
+        });
+    splice(text, targets)
+}
+
 // Replaces every link slug `rename` maps, keeping headings and aliases; `None` if unchanged.
 pub fn rewrite_links(text: &str, rename: impl Fn(&str) -> Option<String>) -> Option<String> {
     let targets = note_links(text)
@@ -347,6 +368,20 @@ Skip [[@team]], [[@/x]], [[@Team/x]], [[@-t/x]], [[@team/]], `[[@team/c]]`, \\[[
         );
         assert_eq!(
             rewrite_space_links(text, "none", |_| Some("x".to_owned())),
+            None
+        );
+    }
+
+    #[test]
+    fn makes_one_spaces_links_plain_and_keeps_headings_and_aliases() {
+        let text = "[[@team/a]] [[ @team/a/b#H|A]] [[@other/a]] [[a]] `[[@team/a]]`\n";
+        let rewritten = plain_space_links(text, "team", |path| Some(format!("team/{path}")));
+        assert_eq!(
+            rewritten.as_deref(),
+            Some("[[team/a]] [[ team/a/b#H|A]] [[@other/a]] [[a]] `[[@team/a]]`\n"),
+        );
+        assert_eq!(
+            plain_space_links(text, "none", |_| Some("x".to_owned())),
             None
         );
     }

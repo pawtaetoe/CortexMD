@@ -131,7 +131,10 @@ class LineBody extends StatelessWidget {
         children: [
           Padding(
             padding: EdgeInsets.only(top: shape.calloutTitle != null ? Space.sm : inset),
-            child: BlockHandle(editor: editor, lineId: handle.lineId),
+            // A page that can't be edited has no handles, only their gutter.
+            child: editor.editable
+                ? BlockHandle(editor: editor, lineId: handle.lineId)
+                : const SizedBox(width: handleGutter),
           ),
           Expanded(child: body),
         ],
@@ -199,10 +202,13 @@ class LineBody extends StatelessWidget {
       behavior: HitTestBehavior.translucent,
       child: MouseRegion(
         cursor: SystemMouseCursors.text,
+        onHover: editor.review == null ? null : (event) => editor.hoverAt(handle, event.position),
+        onExit: editor.review == null ? null : (_) => editor.hoverAt(handle, null),
         child: EditableText(
           key: handle.editableKey,
           controller: handle.controller!,
           focusNode: handle.focusNode!,
+          readOnly: !editor.editable,
           style: _style(context, palette),
           cursorColor: palette.text,
           backgroundCursorColor: palette.faint,
@@ -223,7 +229,9 @@ class LineBody extends StatelessWidget {
         text: '',
         label: shape.language,
         palette: palette,
-        onLabel: (anchor) => editor.openPanel(LanguagePanel(anchor, handle.lineId)),
+        onLabel: editor.editable
+            ? (anchor) => editor.openPanel(LanguagePanel(anchor, handle.lineId))
+            : null,
         child: editable,
       ),
       LineKind.heading => Semantics(header: true, child: editable),
@@ -238,7 +246,7 @@ class LineBody extends StatelessWidget {
       Marker.task => Align(
         alignment: Alignment.topLeft,
         child: Pressable(
-          onPressed: () => editor.toggleTask(shape.item!),
+          onPressed: editor.editable ? () => editor.toggleTask(shape.item!) : null,
           label: shape.checked ? 'Done' : 'Not done',
           padding: const EdgeInsets.all(2),
           radius: Space.xs,
@@ -288,6 +296,7 @@ class _LineGestures extends TextSelectionGestureDetectorBuilder {
   void onSingleTapUp(TapDragUpDetails details) {
     if (_extended) return;
     super.onSingleTapUp(details);
+    _editor.tappedAt(_id, details.globalPosition);
   }
 
   @override
@@ -299,8 +308,17 @@ class _LineGestures extends TextSelectionGestureDetectorBuilder {
 
   @override
   void onDragSelectionUpdate(TapDragUpdateDetails details) {
+    _editor.edgeScroll?.call(details.globalPosition);
     if (_editor.dragged(details.globalPosition)) return;
     super.onDragSelectionUpdate(details);
+  }
+
+  @override
+  void onDragSelectionEnd(TapDragEndDetails details) {
+    _editor
+      ..edgeScroll?.call(null)
+      ..dragEnded();
+    super.onDragSelectionEnd(details);
   }
 }
 
@@ -352,10 +370,12 @@ class _CalloutTitle extends StatelessWidget {
       builder: (context) => Pressable(
         label: 'Callout $named, edit its kind and title',
         padding: EdgeInsets.zero,
-        onPressed: () {
-          final box = context.findRenderObject()! as RenderBox;
-          editor.openPanel(CalloutPanel(box.localToGlobal(Offset.zero) & box.size, frame));
-        },
+        onPressed: editor.editable
+            ? () {
+                final box = context.findRenderObject()! as RenderBox;
+                editor.openPanel(CalloutPanel(box.localToGlobal(Offset.zero) & box.size, frame));
+              }
+            : null,
         child: Row(
           children: [
             Icon(

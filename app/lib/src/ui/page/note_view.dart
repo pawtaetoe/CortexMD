@@ -7,9 +7,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../editor/editor_controller.dart';
+import '../../editor/file_import.dart';
 import '../../editor/model/document.dart';
 import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
+import '../../editor/review.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
@@ -111,6 +113,8 @@ class PageBody extends StatefulWidget {
 class _PageBodyState extends State<PageBody> {
   late final EditorController _editor;
   late final NoteSaver _saver;
+  late final PageReview _review;
+  late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final Widget _view;
 
@@ -118,31 +122,54 @@ class _PageBodyState extends State<PageBody> {
   void initState() {
     super.initState();
     final doc = widget.doc;
+    final backend = widget.backend;
+    final rights = backend.pageRights(doc.path);
     _editor = EditorController(
       document: EditorDocument.fromJson((jsonDecode(doc.docJson) as Map).cast<String, Object?>()),
-      backend: widget.backend,
+      backend: backend,
       look: const NoteInlineLook(),
       pagePath: doc.path,
       onOpenPage: widget.onOpenPage,
+      access: rights.access,
     );
     _saver = NoteSaver(
       path: doc.path,
       page: doc,
-      backend: widget.backend,
+      backend: backend,
       editor: _editor,
       onSaved: widget.pages.saved,
     );
-    _editor.onEdited = _saver.schedule;
+    _review = PageReview(
+      backend: backend,
+      path: doc.path,
+      rights: rights,
+      review: _saver.review,
+      write: _saver.exclusive,
+    );
+    final editable = _editor.editable;
+    _files = editable
+        ? FileImport(backend: backend, path: doc.path, editor: _editor, write: _saver.exclusive)
+        : null;
+    _editor
+      ..onEdited = _saver.schedule
+      ..review = _review
+      ..pasteFile = _files?.paste;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     _view = EditorView(
       editor: _editor,
+      files: _files,
       header: _Header(
         path: doc.path,
         title: _title,
         saving: _saver.state,
+        editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,
-        properties: PropertyBar(saver: _saver),
+        // Shown as they are where the page can't be edited.
+        properties: IgnorePointer(
+          ignoring: !editable,
+          child: PropertyBar(saver: _saver),
+        ),
       ),
     );
   }
@@ -167,6 +194,8 @@ class _PageBodyState extends State<PageBody> {
   void dispose() {
     _saver.leave();
     _editor.dispose();
+    _review.dispose();
+    _files?.dispose();
     _title.dispose();
     super.dispose();
   }
@@ -180,6 +209,7 @@ class _Header extends StatelessWidget {
     required this.path,
     required this.title,
     required this.saving,
+    required this.editable,
     required this.onTitle,
     required this.onEnter,
     required this.properties,
@@ -189,6 +219,7 @@ class _Header extends StatelessWidget {
   final String path;
   final ValueListenable<String> title;
   final ValueListenable<SaveState> saving;
+  final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
   final Widget properties;
@@ -199,7 +230,13 @@ class _Header extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SaveLine(saving: saving),
-        _TitleField(title: title, path: path, onChanged: onTitle, onEnter: onEnter),
+        _TitleField(
+          title: title,
+          path: path,
+          readOnly: !editable,
+          onChanged: onTitle,
+          onEnter: onEnter,
+        ),
         properties,
       ],
     );
@@ -212,12 +249,14 @@ class _TitleField extends StatefulWidget {
   const _TitleField({
     required this.title,
     required this.path,
+    required this.readOnly,
     required this.onChanged,
     required this.onEnter,
   });
 
   final ValueListenable<String> title;
   final String path;
+  final bool readOnly;
   final ValueChanged<String> onChanged;
   final VoidCallback onEnter;
 
@@ -269,6 +308,7 @@ class _TitleFieldState extends State<_TitleField> {
           child: TextField(
             controller: _text,
             focusNode: _focus,
+            readOnly: widget.readOnly,
             style: style,
             maxLines: null,
             cursorColor: palette.text,

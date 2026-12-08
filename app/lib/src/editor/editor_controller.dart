@@ -11,8 +11,10 @@ import 'line_handle.dart';
 import 'line_shape.dart';
 import 'line_text_controller.dart';
 import '../rust/api/app.dart';
+import '../rust/api/review.dart';
 import 'editor_backend.dart';
 import 'inline_menu.dart';
+import 'review.dart';
 import 'model/blocks.dart';
 import 'model/table_ops.dart';
 import 'model/document.dart';
@@ -31,6 +33,7 @@ class EditorController {
     required this.look,
     this.pagePath = '',
     this.onOpenPage,
+    this.access = EditAccess.edit,
   }) : _doc = document,
        _shapes = shapesOf(document, const {});
 
@@ -40,10 +43,32 @@ class EditorController {
   final String pagePath;
   // Opens a linked page.
   final void Function(String path, String title)? onOpenPage;
+  // What the page's role or share level allows: under Edit the document can't change,
+  // though it can still be selected and copied (docs/06, "Can comment").
+  final EditAccess access;
   // Told after every change to the document, for saving.
   VoidCallback? onEdited;
   // Scrolls line `index` into view when its row isn't built; set by the view.
   void Function(int index)? revealIndex;
+  // Scrolls the page while a drag nears its top or bottom edge; null when it ends. Set by
+  // the view.
+  void Function(Offset? global)? edgeScroll;
+  // Takes a paste that is a file (the clipboard's image, or an image file's path as
+  // `text`); true when it did. Set by the page.
+  Future<bool> Function(String? text)? pasteFile;
+  PageReview? _review;
+  String? _hoveredThread;
+
+  bool get editable => access == EditAccess.edit;
+
+  PageReview? get review => _review;
+
+  // The page's review threads, whose marks restyle as the pointer moves over them.
+  set review(PageReview? next) {
+    _review?.hovered.removeListener(_hoverMoved);
+    _review = next;
+    next?.hovered.addListener(_hoverMoved);
+  }
 
   EditorDocument _doc;
   List<LineShape> _shapes;
@@ -347,7 +372,7 @@ class EditorController {
     LineTextController? typed,
     bool focus = true,
   }) {
-    if (edit.isEmpty) return;
+    if (edit.isEmpty || !editable) return;
     final done = Transaction(edit.steps, before, after, kind, DateTime.now());
     if (_joinNextTyping && kind == EditKind.typing) {
       _history.extendLast(done);
@@ -771,6 +796,7 @@ class EditorController {
   // ---- Floating menus ----
 
   void openPanel(EditorPanel next) {
+    if (!editable) return;
     closeMenu();
     panel.value = next;
   }
@@ -1050,7 +1076,9 @@ class EditorController {
   // Pastes the clipboard's Markdown, read through md-codec: one paragraph goes into the
   // line at the caret; more blocks split the line around them, inside its containers.
   Future<void> paste() async {
+    if (!editable) return;
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (await pasteFile?.call(text) ?? false) return;
     if (text == null || text.isEmpty) return;
     _edit((edit, range) {
       final caret = _collapsed(range) ? null : deleteRange(edit, range);
@@ -1088,6 +1116,70 @@ class EditorController {
     });
   }
 
+  // The selected text of one paragraph-like line, a thread's passage; null otherwise.
+  String? selectedPassage() {
+    final range = _range();
+    if (range == null || _collapsed(range) || range.startLine != range.endLine) return null;
+    final line = _doc[range.startLine];
+    if (!line.isText || line.kind == LineKind.code) return null;
+    return line.inline.slice(range.startOffset, range.endOffset).text.replaceAll(atomChar, '');
+  }
+
+  // The page through the top-level block holding the caret, as a document's JSON, for a
+  // file put in after that block; null with no caret.
+  String? jsonThroughCaret() {
+    final range = _range();
+    if (range == null) return null;
+    var end = range.endLine + 1;
+    final top = _doc[range.endLine].path.firstOrNull;
+    while (top != null && end < _doc.length && identical(_doc[end].path.firstOrNull, top)) {
+      end++;
+    }
+    return jsonEncode({'type': 'doc', 'content': nodesOf(_doc.lines.sublist(0, end))});
+  }
+
+  // ---- Review marks ----
+
+  // The pointer at `global` over line `handle`, or leaving it (null): the thread whose
+  // mark it is over shows as hovered.
+  void hoverAt(LineHandle handle, Offset? global) {
+    final review = _review;
+    final line = handle.controller;
+    if (review == null || line == null) return;
+    final id = global == null ? null : _threadUnder(handle, line, global);
+    if (id != review.hovered.value) review.hovered.value = id;
+  }
+
+  // A click at `global` in line `lineId`: a thread's mark there opens it in the panel.
+  void tappedAt(int lineId, Offset global) {
+    final handle = _handles[lineId];
+    final line = handle?.controller;
+    if (_review == null || line == null) return;
+    final id = _threadUnder(handle!, line, global);
+    if (id != null) _review!.show(focus: id);
+  }
+
+  static String? _threadUnder(LineHandle handle, LineTextController line, Offset global) {
+    final render = handle.render;
+    if (render == null) return null;
+    final position = render.getPositionForPoint(global);
+    final offset = position.affinity == TextAffinity.upstream
+        ? position.offset - 1
+        : position.offset;
+    return threadAt(line.committed, offset);
+  }
+
+  // Only the lines holding the thread hovered before or now restyle.
+  void _hoverMoved() {
+    final now = _review?.hovered.value;
+    final ids = {?_hoveredThread, ?now};
+    _hoveredThread = now;
+    for (final handle in _handles.values) {
+      final line = handle.controller;
+      if (line != null && marksAny(line.committed, ids)) line.restyle();
+    }
+  }
+
   // ---- Pointer ----
 
   // The text position under `global`, in the nearest built text line.
@@ -1112,6 +1204,8 @@ class EditorController {
   }
 
   void dragStarted(DocPosition at) => _dragAnchor = at;
+
+  void dragEnded() => _dragAnchor = null;
 
   // A drag from one line reaching `global`; true when it reached another line, which this
   // then selects across.
@@ -1208,6 +1302,7 @@ class EditorController {
   void forgetGoal() => _goalX = null;
 
   void dispose() {
+    review = null;
     for (final handle in _handles.values) {
       handle.dispose();
     }

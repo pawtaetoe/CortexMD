@@ -73,7 +73,8 @@ class FakeClipboard {
         case 'Clipboard.setData':
           text = (call.arguments as Map)['text'] as String?;
         case 'Clipboard.getData':
-          return {'text': text};
+          // As the platform answers when the clipboard holds no text.
+          return text == null ? null : {'text': text};
       }
       return null;
     });

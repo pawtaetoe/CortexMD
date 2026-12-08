@@ -9,6 +9,7 @@ import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../line_text_controller.dart';
 import '../model/inline.dart';
+import '../review.dart';
 import 'math_view.dart';
 
 // The editor a row belongs to, for chips inside its text to act on.
@@ -22,6 +23,14 @@ class EditorScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(EditorScope old) => !identical(old.editor, editor);
+}
+
+// A thread's passage: amber for comments, indigo for a proposed change, deeper while the
+// pointer is over it or its card.
+Color threadTint(PageReview? review, String? id) {
+  final hovered = id != null && review?.hovered.value == id;
+  final hue = id != null && (review?.suggests(id) ?? false) ? Hue.indigo500 : Hue.amber600;
+  return hue.withAlpha(hovered ? 0x66 : 0x2E);
 }
 
 class NoteInlineLook implements InlineLook {
@@ -48,7 +57,7 @@ class NoteInlineLook implements InlineLook {
       backgroundColor: code
           ? palette.codeFill
           : has('reviewHighlight')
-          ? Hue.amber600.withAlpha(0x33)
+          ? threadTint(EditorScope.maybeOf(context)?.review, threadOf(marks))
           : null,
     );
   }

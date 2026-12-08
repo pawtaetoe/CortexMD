@@ -72,6 +72,9 @@ class LineTextController extends TextEditingController {
     _shown = null;
   }
 
+  // Draws the text again with the same runs, as how a mark looks changed (a thread hovered).
+  void restyle() => notifyListeners();
+
   void showSelection(TextSelection selection) {
     if (selection == value.selection) return;
     _quietly(value.copyWith(selection: selection));

@@ -40,6 +40,36 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
     }
   }
 
+  // A page that can't be edited takes moves, selection and copying; every other key that
+  // would change it is swallowed, as EditableText refuses the text input itself.
+  if (!editor.editable) {
+    if (command && key == LogicalKeyboardKey.keyC) {
+      editor.copy();
+      return KeyEventResult.handled;
+    }
+    if (command && key == LogicalKeyboardKey.keyA) return done(editor.selectAll());
+    // Ctrl+V, X, Z and the rest; within one line, EditableText's own refuse to edit.
+    if (command) return done(acrossLines);
+    return switch (key) {
+      LogicalKeyboardKey.arrowLeft ||
+      LogicalKeyboardKey.arrowRight ||
+      LogicalKeyboardKey.arrowUp ||
+      LogicalKeyboardKey.arrowDown => _arrow(
+        editor,
+        handle,
+        key,
+        shift: shift,
+        acrossLines: acrossLines,
+      ),
+      LogicalKeyboardKey.enter ||
+      LogicalKeyboardKey.numpadEnter ||
+      LogicalKeyboardKey.backspace ||
+      LogicalKeyboardKey.delete ||
+      LogicalKeyboardKey.tab => KeyEventResult.handled,
+      _ => KeyEventResult.ignored,
+    };
+  }
+
   if (command && shift && !keys.isAltPressed) {
     switch (key) {
       case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown:

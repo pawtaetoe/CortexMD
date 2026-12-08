@@ -774,9 +774,9 @@ class FakeBackend implements Backend {
   PageDoc Function(String path)? answerThreads;
   // Fails the next thread operation or import with this message.
   String? failNext;
-  // Imports, as (path, rev, at, name, size); `importGate` holds them until completed.
+  // Imports, as (path, rev, at, name, size); `fileGate` holds them until completed.
   final imports = <(String, String, int?, String?, int)>[];
-  Completer<void>? importGate;
+  Completer<void>? fileGate;
   Uint8List? clipboardPng;
   final pdfReads = <String>[];
 
@@ -814,12 +814,7 @@ class FakeBackend implements Backend {
       _threadOp('resolve $path $id');
 
   @override
-  Future<PageDoc> acceptChange(String path, String rev, String id) =>
-      _threadOp('accept $path $id');
-
-  @override
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) async =>
-      ThreadAnswer(queued: true, page: await _threadOp('delete $path $id $index'));
+  Future<PageDoc> acceptChange(String path, String rev, String id) => _threadOp('accept $path $id');
 
   @override
   Future<PdfPage> pdfFirstPage(String file, int width) async {
@@ -835,7 +830,7 @@ class FakeBackend implements Backend {
     String? name,
     required Uint8List bytes,
   }) async {
-    await importGate?.future;
+    await fileGate?.future;
     _maybeFail();
     imports.add((path, rev, at, name, bytes.length));
     final src = 'file-${imports.length}.png';

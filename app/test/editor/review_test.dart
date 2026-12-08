@@ -1,0 +1,243 @@
+// Review threads on a page, read-only and comment-only pages, and files pasted in.
+import 'dart:async';
+
+import 'package:cortexmd/src/editor/editor_controller.dart';
+import 'package:cortexmd/src/editor/model/selection.dart';
+import 'package:cortexmd/src/editor/widgets/block_handle.dart';
+import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
+import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/editor_harness.dart';
+import '../support/fake_backend.dart';
+import '../support/shell_harness.dart';
+
+Map<String, Object?> _text(String text, [String? thread]) => {
+  'type': 'text',
+  'text': text,
+  if (thread != null)
+    'marks': [
+      {
+        'type': 'reviewHighlight',
+        'attrs': {'commentId': thread},
+      },
+    ],
+};
+
+// A page of three paragraphs; the second holds thread c1's passage.
+final _body = {
+  'type': 'doc',
+  'content': [
+    {
+      'type': 'paragraph',
+      'content': [_text('First line.')],
+    },
+    {
+      'type': 'paragraph',
+      'content': [_text('Keep '), _text('this passage', 'c1'), _text(' short.')],
+    },
+    {
+      'type': 'paragraph',
+      'content': [_text('Last line.')],
+    },
+  ],
+};
+
+const _thread = ReviewThread(
+  id: 'c1',
+  title: '“this passage”',
+  comments: [
+    ThreadComment(writer: 'Agent', text: 'Shorter, perhaps?'),
+    ThreadComment(writer: 'Ada', text: 'Agreed.'),
+  ],
+);
+
+FakeBackend _reviewed({PageRights? rights}) {
+  final backend = FakeBackend();
+  backend.reviews[editorPage] = 'review';
+  backend.threads['review'] = [_thread];
+  if (rights != null) backend.rights[editorPage] = rights;
+  return backend;
+}
+
+// The middle of `text` in line `index` on screen.
+Offset _over(WidgetTester tester, EditorController editor, int index, int offset) {
+  final render = editor.handleOf(editor.idAt(index))!.render!;
+  final caret = render.getLocalRectForCaret(TextPosition(offset: offset));
+  return render.localToGlobal(caret.center + const Offset(2, 0));
+}
+
+void main() {
+  testWidgets('a thread opens from its mark, with its comments by writer', (tester) async {
+    final (editor, _) = await openPage(tester, _body, backend: _reviewed());
+    expect(find.text('1 comment'), findsOneWidget);
+
+    await tester.tapAt(_over(tester, editor, 1, 7));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ThreadCard), findsOneWidget);
+    expect(find.text('“this passage”'), findsOneWidget);
+    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('Shorter, perhaps?'), findsOneWidget);
+    expect(find.text('Agreed.'), findsOneWidget);
+  });
+
+  testWidgets('a reply and a resolve each go through app-core from the saved rev', (tester) async {
+    final backend = _reviewed();
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    editor.review!.show();
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'Reply'), 'Done.');
+    await tester.tap(find.text('Reply').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Resolve'));
+    await tester.pumpAndSettle();
+
+    expect(backend.threadOps, ['reply $editorPage c1: Done.', 'resolve $editorPage c1']);
+  });
+
+  testWidgets('a failed answer says why in the panel', (tester) async {
+    final backend = _reviewed()..failNext = 'The page changed meanwhile.';
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    editor.review!.show();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Resolve'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('The page changed meanwhile.'), findsOneWidget);
+    expect(backend.threadOps, isEmpty);
+  });
+
+  testWidgets('comment-only: no edits, but a passage can be commented on', (tester) async {
+    final backend = _reviewed(
+      rights: const PageRights(access: EditAccess.comment, startsThreads: true),
+    );
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    expect(editor.editable, isFalse);
+    expect(find.byType(BlockHandle), findsNothing);
+
+    // Typing and Enter change nothing.
+    await caret(tester, editor, 0, 5);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(editor.lineCount, 3);
+
+    final first = editor.idAt(0);
+    editor.setSelection(DocSelection(DocPosition(first, 0), DocPosition(first, 5)));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Bold (Ctrl+B)'), findsNothing);
+    await tester.tap(find.byTooltip('Comment'));
+    await tester.pumpAndSettle();
+    expect(find.text('“First”'), findsOneWidget);
+
+    await tester.enterText(find.byType(EditableText).last, 'Why first?');
+    await tester.tap(find.text('Comment').last);
+    await tester.pumpAndSettle();
+
+    expect(backend.threadOps, ['start $editorPage First: Why first?']);
+    expect(find.byType(ThreadCard), findsOneWidget);
+  });
+
+  testWidgets('read-only: selection and copy only', (tester) async {
+    final clipboard = FakeClipboard(tester);
+    final backend = _reviewed(
+      rights: const PageRights(access: EditAccess.read, startsThreads: false),
+    );
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    final first = editor.idAt(0);
+    editor.setSelection(DocSelection(DocPosition(first, 0), DocPosition(first, 5)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ToolbarCard), findsNothing);
+    await press(tester, LogicalKeyboardKey.keyC, control: true);
+    expect(clipboard.text, isNotNull);
+    await press(tester, LogicalKeyboardKey.backspace);
+    expect(bodyOf(editor), _body);
+  });
+
+  group('render scope', () {
+    testWidgets('opening the comments rebuilds no line, toolbar or page', (tester) async {
+      final (editor, _) = await openPage(tester, _body, backend: _reviewed());
+
+      final counts = BuildCounts()..start();
+      editor.review!.show(focus: 'c1');
+      await tester.pumpAndSettle();
+      counts.stop();
+
+      expect(find.byType(ThreadCard), findsOneWidget);
+      expect(counts.of(ThreadsPanel), greaterThan(0));
+      expect(counts.of(LineBody), 0);
+      expect(counts.of(LineRow), 0);
+      expect(counts.of(ToolbarCard), 0);
+      expect(counts.of(PageBody), 0);
+    });
+
+    testWidgets('hovering a mark restyles its line alone', (tester) async {
+      final (editor, _) = await openPage(tester, _body, backend: _reviewed());
+      final notified = <int, int>{};
+      for (var index = 0; index < editor.lineCount; index++) {
+        final controller = editor.handleOf(editor.idAt(index))!.controller!;
+        controller.addListener(() => notified[index] = (notified[index] ?? 0) + 1);
+      }
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: _over(tester, editor, 0, 2));
+      await tester.pump();
+      final counts = BuildCounts()..start();
+      await mouse.moveTo(_over(tester, editor, 1, 7));
+      await tester.pump();
+      counts.stop();
+
+      expect(editor.review!.hovered.value, 'c1');
+      expect(notified, {1: 1});
+      expect(counts.of(LineBody), 0);
+      expect(counts.of(PageBody), 0);
+      expect(counts.of(ThreadsPanel), 0);
+    });
+  });
+
+  group('files', () {
+    testWidgets('a pasted clipboard image is stored with its embed', (tester) async {
+      FakeClipboard(tester);
+      final backend = FakeBackend()
+        ..clipboardPng = Uint8List.fromList([1, 2, 3])
+        ..fileGate = Completer<void>();
+      final (editor, _) = await openPage(tester, _body, backend: backend);
+      await caret(tester, editor, 0, 3);
+
+      await press(tester, LogicalKeyboardKey.keyV, control: true);
+      await tester.pump();
+      expect(find.text('Adding the pasted image…'), findsOneWidget);
+
+      backend.fileGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Adding the pasted image…'), findsNothing);
+      expect(backend.imports, [(editorPage, 'rev-0', null, null, 3)]);
+    });
+
+    testWidgets('a failed import says why and can be dismissed', (tester) async {
+      FakeClipboard(tester);
+      final backend = FakeBackend()
+        ..clipboardPng = Uint8List.fromList([1])
+        ..failNext = 'The vault is read-only.';
+      final (editor, _) = await openPage(tester, _body, backend: backend);
+      await caret(tester, editor, 0, 3);
+
+      await press(tester, LogicalKeyboardKey.keyV, control: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Couldn’t add the pasted image. The vault is read-only.'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.close).last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Couldn’t add'), findsNothing);
+    });
+  });
+}

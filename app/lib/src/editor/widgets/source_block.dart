@@ -107,6 +107,7 @@ class _SourceBlockState extends State<SourceBlock> {
     final drawn = math
         ? _MathBlock(editor: widget.editor, tex: _source.text)
         : DiagramView(backend: widget.editor.backend, source: _source.text);
+    if (!widget.editor.editable) return drawn;
     if (!_editing) {
       return Pressable(
         onPressed: _startEditing,

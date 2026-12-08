@@ -1,22 +1,37 @@
 // The editor: the page's lines in a lazy list at the note's width, under a header (the
-// title and properties), with its menus and toolbar floating over it. Rows are kept per
-// line, so a change that adds or moves lines rebuilds only the rows it touched.
+// title and properties), with its menus, toolbar and review threads floating over it. Rows
+// are kept per line, so a change that adds or moves lines rebuilds only the rows it touched.
+// A drag near the top or bottom edge scrolls the page; files dropped on it go in.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/motion.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../editor_keys.dart';
+import '../file_import.dart';
 import '../model/selection.dart';
 import 'block_handle.dart';
 import 'editor_overlay.dart';
 import 'inline_look.dart';
 import 'line_row.dart';
+import 'threads_panel.dart';
+
+// How near an edge a drag starts the page scrolling, and its fastest step per frame.
+const _edge = 56.0;
+const _fastest = 18.0;
 
 class EditorView extends StatefulWidget {
-  const EditorView({super.key, required this.editor, required this.header});
+  const EditorView({super.key, required this.editor, required this.header, this.files});
 
   final EditorController editor;
   final Widget header;
+  // Takes files dropped on the page; none where it can't be edited.
+  final FileImport? files;
 
   @override
   State<EditorView> createState() => _EditorViewState();
@@ -26,6 +41,8 @@ class _EditorViewState extends State<EditorView> {
   final _scroll = ScrollController();
   final _rows = <int, Widget>{};
   var _generation = 0;
+  Timer? _edgeTimer;
+  Offset? _pointer;
 
   EditorController get _editor => widget.editor;
 
@@ -34,11 +51,14 @@ class _EditorViewState extends State<EditorView> {
     super.initState();
     _editor
       ..revealIndex = _reveal
+      ..edgeScroll = _edgeScroll
       ..keyHandler = (handle, event) => editorKey(_editor, handle, event);
   }
 
   @override
   void dispose() {
+    _edgeTimer?.cancel();
+    _editor.edgeScroll = null;
     _scroll.dispose();
     super.dispose();
   }
@@ -56,6 +76,40 @@ class _EditorViewState extends State<EditorView> {
     });
   }
 
+  // A drag at `global` (null: it ended); each frame it stays near an edge the page scrolls,
+  // faster nearer the edge.
+  void _edgeScroll(Offset? global) {
+    _pointer = global;
+    if (global == null) {
+      _edgeTimer?.cancel();
+      _edgeTimer = null;
+      return;
+    }
+    _edgeTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _stepNearEdge());
+  }
+
+  void _stepNearEdge() {
+    final pointer = _pointer;
+    final box = context.findRenderObject() as RenderBox?;
+    if (pointer == null || box == null || !box.hasSize || !_scroll.hasClients) return;
+    final y = box.globalToLocal(pointer).dy;
+    final height = box.size.height;
+    final double step;
+    if (y < _edge) {
+      step = -_fastest * (1 - y.clamp(0.0, _edge) / _edge);
+    } else if (y > height - _edge) {
+      step = _fastest * (1 - (height - y).clamp(0.0, _edge) / _edge);
+    } else {
+      return;
+    }
+    final position = _scroll.position;
+    final to = (position.pixels + step).clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (to == position.pixels) return;
+    position.jumpTo(to);
+    // A selection drag reaches the lines scrolled under the still pointer.
+    _editor.dragged(pointer);
+  }
+
   Widget _row(int id) =>
       _rows[id] ??= LineRow(key: ValueKey((_editor.generation, id)), editor: _editor, lineId: id);
 
@@ -71,9 +125,17 @@ class _EditorViewState extends State<EditorView> {
     child: widget.header,
   );
 
+  Future<void> _dropped(DropDoneDetails details) async {
+    final files = [
+      for (final item in details.files.whereType<DropItemFile>())
+        (name: item.name, size: item.length, read: item.readAsBytes),
+    ];
+    await widget.files?.dropped(files, details.globalPosition);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final list = ValueListenableBuilder<int>(
+    Widget list = ValueListenableBuilder<int>(
       valueListenable: _editor.layout,
       builder: (context, _, _) {
         if (_generation != _editor.generation) {
@@ -117,6 +179,12 @@ class _EditorViewState extends State<EditorView> {
         );
       },
     );
+    final files = widget.files;
+    // Widget tests have no OS drop destination to attach to.
+    if (files != null && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      list = DropTarget(onDragDone: _dropped, child: list);
+    }
+    final review = _editor.review;
     return EditorScope(
       editor: _editor,
       child: Stack(
@@ -125,8 +193,88 @@ class _EditorViewState extends State<EditorView> {
           Positioned.fill(
             child: EditorOverlay(editor: _editor, scroll: _scroll),
           ),
+          if (review != null) Positioned.fill(child: ThreadsLayer(review: review)),
+          if (files != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: Space.lg,
+              child: Center(child: _ImportLine(files: files)),
+            ),
         ],
       ),
     );
   }
+}
+
+// A file going in, or why it couldn't, in a small card at the page's foot.
+class _ImportLine extends StatelessWidget {
+  const _ImportLine({required this.files});
+
+  final FileImport files;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueListenableBuilder<ImportStatus?>(
+      valueListenable: files.status,
+      builder: (context, status, _) => AnimatedSwitcher(
+        duration: Motion.reduced(context) ? Duration.zero : Motion.overlay,
+        child: switch (status) {
+          null => const SizedBox.shrink(),
+          ImportRunning(:final name) => _card(
+            palette,
+            key: const ValueKey('running'),
+            children: [
+              SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(strokeWidth: 2, color: palette.muted),
+              ),
+              const SizedBox(width: Space.sm),
+              Text(
+                'Adding $name…',
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+              ),
+            ],
+          ),
+          ImportFailed(:final words) => _card(
+            palette,
+            key: const ValueKey('failed'),
+            children: [
+              Icon(Icons.error_outline, size: 16, color: palette.error),
+              const SizedBox(width: Space.sm),
+              Flexible(
+                child: Text(
+                  words,
+                  style: TextStyle(fontSize: Font.ui, color: palette.error),
+                ),
+              ),
+              const SizedBox(width: Space.sm),
+              Pressable(
+                label: 'Dismiss',
+                onPressed: files.dismiss,
+                padding: const EdgeInsets.all(2),
+                child: Icon(Icons.close, size: 16, color: palette.muted),
+              ),
+            ],
+          ),
+        },
+      ),
+    );
+  }
+
+  Widget _card(Palette palette, {required Key key, required List<Widget> children}) => Semantics(
+    key: key,
+    liveRegion: true,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 520),
+      padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+      decoration: BoxDecoration(
+        color: palette.raised,
+        borderRadius: BorderRadius.circular(Space.radius),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    ),
+  );
 }

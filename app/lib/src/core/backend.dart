@@ -51,9 +51,6 @@ abstract interface class Backend implements EditorBackend {
   // Saves `frontmatter` and `body` over `base`, merging writes made since (docs/03 §2).
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body);
 
-  // As `markdownOf`, worked out off the UI thread, for saves.
-  Future<String> pageMarkdown(String docJson);
-
   // `frontmatter` with `edits` (key to JSON value, `null` removes); refuses a wrong shape.
   EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits);
 
@@ -484,10 +481,6 @@ class RustBackend implements Backend {
   @override
   Future<PageDoc> acceptChange(String path, String rev, String id) =>
       _app.acceptChange(path: path, rev: rev, id: id);
-
-  @override
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) =>
-      _app.deleteThreadComment(path: path, id: id, index: index);
 }
 
 // Words for a failed call: app-core's own, else a plain fallback.

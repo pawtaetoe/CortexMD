@@ -20,6 +20,9 @@ abstract interface class EditorBackend implements MarkdownCodec {
 
   Future<List<SearchHit>> search(String query);
 
+  // As `markdownOf`, worked out on a bridge worker, for saves and long pages.
+  Future<String> pageMarkdown(String docJson);
+
   // The file an `![[…]]` embed on `page` names.
   Future<Attachment> attachment(String page, String src);
 
@@ -52,6 +55,4 @@ abstract interface class EditorBackend implements MarkdownCodec {
   Future<PageDoc> resolveThread(String path, String rev, String id);
 
   Future<PageDoc> acceptChange(String path, String rev, String id);
-
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index);
 }

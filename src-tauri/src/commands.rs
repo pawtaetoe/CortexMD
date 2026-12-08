@@ -12,18 +12,26 @@ use vault_core::{
     is_conflict_copy, is_date, media_size, review_entries,
 };
 
+use crate::page_comments::{self, CommentOp};
 use crate::server_commands::{after_move_across, server_answers};
-use crate::sides::{ReadOnlySpace, Side, SideVault, Sides};
+use crate::share_commands::end_page_shares;
+use crate::sides::{ReadOnlyRoot, Side, SideVault, Sides};
 use crate::space_links::{Relink, relink};
 use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
-// Every command names a page by its path, `server:` or `space:<slug>:` in front for a Server
-// or space page (see `Side`), and works on that page's side; one with no path takes a
-// `side`, Local if left out. Lists, search and the calendar span every open side. Writes to
-// a space this device may only read are refused before they reach its vault.
+// Every command names a page by its path, `server:`, `space:<slug>:` or `shared:<slug>:` in
+// front for a Server, space or shared page (see `Side`), and works on that page's side; one
+// with no path takes a `side`, Local if left out. Lists, search and the calendar span every
+// open side. Writes to a space or shared page this device may only read are refused before
+// they reach its vault.
 
 const READ_ONLY_SPACE: &str = "You can only read this space, so nothing was changed.";
+const READ_ONLY_SHARED: &str =
+    "This page was shared with you to view or comment, so nothing was changed.";
 const ACROSS_SPACES: &str = "Pages can’t move between a space and your own pages. Use Make into a space… or Move back to personal.";
+const ACROSS_SHARED: &str = "Pages can’t move into or out of a page shared with you.";
+const SHARED_ROOT_FIXED: &str = "Only the page’s owner can move, rename or delete the page they shared. You can change what’s inside it.";
+const SHARED_INSIDE: &str = "Pages in a page shared with you go inside it. Add a sub-page instead.";
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
@@ -276,15 +284,32 @@ fn same_side(path: &str, other: &str) -> CommandResult<(Side, VaultPath, VaultPa
     Ok((side, path, other))
 }
 
-// The vault of `side` for a write; a space this device may only read refuses it.
+// The vault of `side` for a write; a space or shared page this device may only read
+// refuses it.
 pub(crate) fn writing<'a>(sides: &'a Sides, side: &Side) -> CommandResult<SideVault<'a>> {
-    sides
-        .writing(side)
-        .map_err(|ReadOnlySpace| CommandError::new(ErrorCode::ReadOnly, READ_ONLY_SPACE))
+    sides.writing(side).map_err(|ReadOnlyRoot| {
+        let message = match side {
+            Side::Shared(_) => READ_ONLY_SHARED,
+            _ => READ_ONLY_SPACE,
+        };
+        CommandError::new(ErrorCode::ReadOnly, message)
+    })
 }
 
-// `work` on the Local side, then on the Server side and each space while open (docs/03 §4,
-// Spanning Both).
+// The page shared with the user itself stays where its owner put it (docs/06 §10, Guest
+// Edits): it isn't moved, binned or copied beside itself, outside what was shared.
+fn not_shared_root(side: &Side, path: &VaultPath) -> CommandResult<()> {
+    match side.is_shared_root(path) {
+        true => Err(CommandError::new(
+            ErrorCode::PolicyDenied,
+            SHARED_ROOT_FIXED,
+        )),
+        false => Ok(()),
+    }
+}
+
+// `work` on the Local side, then on the Server side and each open space and share root
+// (docs/03 §4, Spanning Both).
 async fn each_side<T: Send + 'static>(
     sides: &Sides,
     work: impl Fn(&mut Vault) -> T + Clone + Send + 'static,
@@ -517,8 +542,8 @@ pub struct LinkedFromEntry {
 
 // Other pages linking to the note at `path`, by title, each with the line holding the link.
 // A link resolves on its own side first, so pages on the other side count only while that
-// side has no page at the same path (docs/03 §4, Links). A space's links resolve only inside
-// it, and no plain link reaches into one (docs/06 §5).
+// side has no page at the same path (docs/03 §4, Links). A space's or shared page's links
+// resolve only inside it, and no plain link reaches into one (docs/06 §5, §10).
 #[tauri::command]
 pub async fn linked_from(
     state: State<'_, AppState>,
@@ -531,7 +556,7 @@ pub async fn linked_from(
     })
     .await?;
     for (on, (has_page, links)) in found {
-        let apart = on.is_space() || side.is_space();
+        let apart = on.stands_apart() || side.stands_apart();
         if on != side && (has_page || apart) {
             continue;
         }
@@ -881,7 +906,8 @@ pub async fn accept_review(
     .await
 }
 
-// Dismiss on review comment `id`: its passage stays as plain text. As `accept_review`.
+// Dismiss on review comment `id`: its passage stays as plain text. As `accept_review`; on a
+// space or shared page it resolves the thread on the server instead, whatever `rev`.
 #[tauri::command]
 pub async fn dismiss_review(
     state: State<'_, AppState>,
@@ -889,6 +915,11 @@ pub async fn dismiss_review(
     rev: String,
     id: String,
 ) -> CommandResult<NoteParts> {
+    let (side, page) = side_note(&path)?;
+    if side.stands_apart() {
+        let op = CommentOp::Resolve { thread: &id };
+        return comment_on_server(&state, &side, page, op).await;
+    }
     answer_review(&state, &path, &rev, move |vault, path, expected| {
         vault.dismiss_review(path, expected, &id, &human())
     })
@@ -896,7 +927,7 @@ pub async fn dismiss_review(
 }
 
 // Adds the user's `reply` under review comment `id`, for the agent's next pass. As
-// `accept_review`.
+// `accept_review`; on a space or shared page it replies on the server instead.
 #[tauri::command]
 pub async fn reply_review(
     state: State<'_, AppState>,
@@ -905,10 +936,36 @@ pub async fn reply_review(
     id: String,
     reply: String,
 ) -> CommandResult<NoteParts> {
+    let (side, page) = side_note(&path)?;
+    if side.stands_apart() {
+        let op = CommentOp::Reply {
+            thread: &id,
+            text: &reply,
+        };
+        return comment_on_server(&state, &side, page, op).await;
+    }
     answer_review(&state, &path, &rev, move |vault, path, expected| {
         vault.reply_review(path, expected, &id, &reply, &human())
     })
     .await
+}
+
+// Sends `op` on `page` through the server's comments route, then reads the note back as
+// its root's sync left it.
+async fn comment_on_server(
+    state: &AppState,
+    side: &Side,
+    page: VaultPath,
+    op: CommentOp<'_>,
+) -> CommandResult<NoteParts> {
+    page_comments::answer(state, side, &page, op).await?;
+    let at = page.clone();
+    let (bytes, _) = state
+        .sides
+        .get(side)
+        .run(move |vault| vault.read(&at))
+        .await??;
+    NoteParts::from_bytes(&page, bytes)
 }
 
 // Runs `answer` on the page at `path` read at `rev`, on its side, and reads the note back.
@@ -973,6 +1030,9 @@ pub async fn create_note(
     side: Option<Side>,
 ) -> CommandResult<NoteEntry> {
     let side = side.unwrap_or_default();
+    if matches!(side, Side::Shared(_)) {
+        return Err(CommandError::new(ErrorCode::PolicyDenied, SHARED_INSIDE));
+    }
     let draft = page_draft(title.as_deref().unwrap_or_default(), properties)?;
     let title = draft.title.clone();
     let (path, _) = writing(&state.sides, &side)?
@@ -1130,10 +1190,15 @@ pub async fn move_page(
     side: Option<Side>,
 ) -> CommandResult<PageMoves> {
     let (from, path) = side_note(&path)?;
+    not_shared_root(&from, &path)?;
     let (to, parent) = match parent.as_deref().map(side_note).transpose()? {
         Some((to, parent)) => (to, Some(parent)),
         None => (side.unwrap_or_else(|| from.clone()), None),
     };
+    // A share root's top holds only the page shared; everything else is inside it.
+    if matches!(to, Side::Shared(_)) && parent.is_none() {
+        return Err(CommandError::new(ErrorCode::PolicyDenied, ACROSS_SHARED));
+    }
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let (moved, notice) = if from == to {
         let moved = writing(&state.sides, &from)?
@@ -1149,7 +1214,15 @@ pub async fn move_page(
         if from.is_space() || to.is_space() {
             return Err(CommandError::new(ErrorCode::PolicyDenied, ACROSS_SPACES));
         }
+        if from.stands_apart() || to.stands_apart() {
+            return Err(CommandError::new(ErrorCode::PolicyDenied, ACROSS_SHARED));
+        }
         server_answers(&state).await?;
+        // Local pages can't be shared, so a page leaving Server stops being shared first
+        // (docs/06 §10, Decided Defaults 19); the window warned.
+        if (&from, &to) == (&Side::Server, &Side::Local) {
+            end_page_shares(&state, &path).await?;
+        }
         let moved = state
             .sides
             .move_across((&from, &to), path, expected, parent, human())
@@ -1179,6 +1252,7 @@ pub async fn bin_page(
     base: NoteParts,
 ) -> CommandResult<()> {
     let (side, path) = side_note(&path)?;
+    not_shared_root(&side, &path)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     writing(&state.sides, &side)?
         .run(move |vault| vault.bin_page(&path, &expected, &human()))
@@ -1256,6 +1330,7 @@ pub async fn forget_binned(
 #[tauri::command]
 pub async fn duplicate_page(state: State<'_, AppState>, path: String) -> CommandResult<NoteEntry> {
     let (side, path) = side_note(&path)?;
+    not_shared_root(&side, &path)?;
     let vault = writing(&state.sides, &side)?;
     let copy = vault
         .run(move |vault| vault.duplicate_page(&path, &human()))
@@ -1525,6 +1600,16 @@ mod tests {
             }]),
         );
         assert_eq!(json!(parts("Plain.\n"))["reviews"], json!([]));
+    }
+
+    #[test]
+    fn only_the_page_shared_itself_stays_where_its_owner_put_it() {
+        let acme = Side::Shared("acme".to_owned());
+        let path = |at: &str| VaultPath::parse(at).unwrap();
+        let refused = json!(not_shared_root(&acme, &path("acme.md")).unwrap_err());
+        assert_eq!(refused["message"], SHARED_ROOT_FIXED);
+        assert!(not_shared_root(&acme, &path("acme/plan.md")).is_ok());
+        assert!(not_shared_root(&Side::Server, &path("acme.md")).is_ok());
     }
 
     #[test]

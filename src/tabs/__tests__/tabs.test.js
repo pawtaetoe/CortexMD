@@ -7,6 +7,7 @@ import {
   SETTINGS_TAB,
   activateTab,
   activeTab,
+  changesTab,
   closeTab,
   closeTabsOf,
   focusOrOpen,
@@ -258,6 +259,27 @@ describe('kept on the device', () => {
     }
     storage.setItem(`cortexmd.tabs:${ROOT}`, JSON.stringify(kept))
     expect(shape(loadTabs(ROOT, storage))).toEqual(['*a.md'])
+  })
+})
+
+describe('a space’s Recent changes', () => {
+  it('gets one tab per space, kept on the device', () => {
+    let state = tabsOf(['a.md'])
+    state = focusOrOpen(state, changesTab('team'))
+    state = focusOrOpen(state, changesTab('other'))
+    state = focusOrOpen(state, changesTab('team'))
+    expect(shape(state)).toEqual(['a.md', '*space:team', 'space:other'])
+    const storage = new MemoryStorage()
+    saveTabs('/root', state, storage)
+    expect(shape(loadTabs('/root', storage))).toEqual(['a.md', '*space:team', 'space:other'])
+  })
+
+  it('closes with its space when asked to', () => {
+    let state = focusOrOpen(tabsOf(['space:team:a.md', 'b.md']), changesTab('team'))
+    const gone = (path) => path === 'space:team' || path.startsWith('space:team:')
+    expect(shape(closeTabsOf(state, gone))).toEqual(['*space:team', 'b.md'])
+    state = closeTabsOf(state, gone, ['note', 'changes'])
+    expect(shape(state)).toEqual(['*b.md'])
   })
 })
 

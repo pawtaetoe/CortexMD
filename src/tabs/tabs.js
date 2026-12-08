@@ -1,9 +1,11 @@
 import { movedPath } from '../pages/pageMoves.js'
 import { readStored, writeStored } from '../vault/deviceStore.js'
+import { spaceSide } from '../vault/sides.js'
 
 // Browser-style tabs on desktop (docs/03 §4 item 10). Each tab holds a note (`kind` 'note'
 // with its `path`), the Calendar ('calendar'), GitHub issues ('issues'), Settings
-// ('settings'), Repository admin ('admin') or nothing yet ('new'). The state is
+// ('settings'), Repository admin ('admin'), a space's Recent changes ('changes', its `path`
+// the space's side, `space:<slug>`) or nothing yet ('new'). The state is
 // `{ tabs: [{ id, kind, path, opener }], active: id, closed: [{ kind, path, index }] }`,
 // `closed` newest first; each function returns a new state, leaving the one given as is.
 
@@ -13,6 +15,10 @@ export const ISSUES_TAB = { kind: 'issues', path: null }
 export const SETTINGS_TAB = { kind: 'settings', path: null }
 export const ADMIN_TAB = { kind: 'admin', path: null }
 export const noteTab = (path) => ({ kind: 'note', path })
+export const changesTab = (slug) => ({ kind: 'changes', path: spaceSide(slug) })
+
+// Kinds whose tab holds a `path` of its own.
+const WITH_PATH = new Set(['note', 'changes'])
 
 // Closed tabs kept for reopening, in memory only.
 export const CLOSED_KEPT = 10
@@ -56,9 +62,10 @@ export function openTab(state, target, activate) {
   return { ...state, tabs, active: activate ? tab.id : state.active }
 }
 
-// The first tab of `target`'s kind made active, or `target` in a new active tab when none is.
+// The first tab holding `target` made active, or `target` in a new active tab when none is.
 export function focusOrOpen(state, target) {
-  const held = state.tabs.find((tab) => tab.kind === target.kind)
+  const path = target.path ?? null
+  const held = state.tabs.find((tab) => tab.kind === target.kind && tab.path === path)
   return held ? activateTab(state, held.id) : openTab(state, target, true)
 }
 
@@ -123,10 +130,11 @@ export function tabsAfterMoves(state, moves) {
 }
 
 // Without the tabs, open and closed, of pages `gone(path)` says are gone (binned, deleted,
-// on a side that closed). The tab to the right of the active one becomes active if it went,
-// else the one to its left; none left leaves one New tab.
-export function closeTabsOf(state, gone) {
-  const goes = (tab) => tab.kind === 'note' && gone(tab.path)
+// on a side that closed), and of the other `kinds` given ('changes' for a space gone). The
+// tab to the right of the active one becomes active if it went, else the one to its left;
+// none left leaves one New tab.
+export function closeTabsOf(state, gone, kinds = ['note']) {
+  const goes = (tab) => kinds.includes(tab.kind) && gone(tab.path)
   const closed = state.closed.some(goes) ? state.closed.filter((tab) => !goes(tab)) : state.closed
   if (!state.tabs.some(goes)) return closed === state.closed ? state : { ...state, closed }
   const tabs = state.tabs.filter((tab) => !goes(tab))
@@ -142,23 +150,23 @@ export function closeTabsOf(state, gone) {
 // Kept per vault on the device, like pins: the tabs and which is active, never the closed.
 const keyFor = (root) => `cortexmd.tabs:${root}`
 
-const KINDS = new Set(['note', 'calendar', 'issues', 'settings', 'admin', 'new'])
+const KINDS = new Set(['note', 'calendar', 'issues', 'settings', 'admin', 'changes', 'new'])
 const valid = (tab) =>
-  tab && KINDS.has(tab.kind) && (tab.kind === 'note' ? typeof tab.path === 'string' : true)
+  tab && KINDS.has(tab.kind) && (WITH_PATH.has(tab.kind) ? typeof tab.path === 'string' : true)
 
 // The tabs kept for the vault at `root`, or one New tab when none were.
 export function loadTabs(root, storage = window.localStorage) {
   const stored = readStored(storage, keyFor(root))
   const kept = Array.isArray(stored?.tabs) ? stored.tabs.filter(valid) : []
   if (!kept.length) return startTabs()
-  const tabs = kept.map((tab) => made(tab.kind === 'note' ? tab : { kind: tab.kind }))
+  const tabs = kept.map((tab) => made(WITH_PATH.has(tab.kind) ? tab : { kind: tab.kind }))
   const at = Number.isInteger(stored.active) ? stored.active : 0
   return { tabs, active: (tabs[at] ?? tabs[0]).id, closed: [] }
 }
 
 export function saveTabs(root, state, storage = window.localStorage) {
   writeStored(storage, keyFor(root), {
-    tabs: state.tabs.map(({ kind, path }) => (kind === 'note' ? { kind, path } : { kind })),
+    tabs: state.tabs.map(({ kind, path }) => (WITH_PATH.has(kind) ? { kind, path } : { kind })),
     active: indexOf(state, state.active),
   })
 }

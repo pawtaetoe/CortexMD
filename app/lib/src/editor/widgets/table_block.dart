@@ -1,12 +1,14 @@
 // An editable table: cells show their text with its marks and links; a click edits one
 // in place. Tab and Shift+Tab move between cells (Tab past the last adds a row), Enter
 // goes down a row, Esc stops editing. A cell's menu inserts and deletes rows and columns,
-// and the bars along the bottom and right add one. Each change is an undoable edit.
+// and the bars along the bottom and right add one. A column's right border drags to set
+// its width, kept as md-codec keeps widths. Each change is an undoable edit.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -15,6 +17,9 @@ import '../model/table_ops.dart';
 
 // Markdown worth reading through md-codec: marks, links, math, escapes.
 final _markdown = RegExp(r'[*_`~\[\]$\\<]');
+// The narrowest a column gets, and how wide a border is to grab.
+const _minColumn = 48.0;
+const _edgeGrip = 9.0;
 
 class TableBlock extends StatefulWidget {
   const TableBlock({super.key, required this.editor, required this.lineId, required this.node});
@@ -32,6 +37,8 @@ class _TableBlockState extends State<TableBlock> {
   final _focus = FocusNode(debugLabel: 'table cell');
   (int, int)? _editing;
   var _hovered = false;
+  // A column being made wider or narrower, and its width so far.
+  (int, double)? _resizing;
 
   EditorController get _editor => widget.editor;
 
@@ -161,6 +168,54 @@ class _TableBlockState extends State<TableBlock> {
             ),
           ),
         );
+    final editable = _editor.editable;
+    final table = LayoutBuilder(
+      builder: (context, constraints) {
+        final widths = _widths(constraints.maxWidth, columns);
+        var edge = 0.0;
+        return Stack(
+          children: [
+            Semantics(
+              label: 'Table, $rows rows by $columns columns',
+              container: true,
+              child: Table(
+                border: TableBorder.all(color: palette.border, width: 0.5),
+                columnWidths: {
+                  for (var column = 0; column < columns; column++)
+                    column: FixedColumnWidth(widths[column]),
+                },
+                children: [
+                  for (var row = 0; row < rows; row++)
+                    TableRow(
+                      children: [
+                        for (var column = 0; column < columns; column++)
+                          _cell(context, row, column, style, palette),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+            // A border dragged sets the width of the column on its left.
+            if (editable)
+              for (var column = 0; column < columns; column++)
+                Positioned(
+                  left: (edge += widths[column]) - _edgeGrip / 2,
+                  top: 0,
+                  bottom: 0,
+                  width: _edgeGrip,
+                  child: _ColumnEdge(
+                    onStart: () => _resizing = (column, widths[column]),
+                    onDrag: (delta) => setState(() {
+                      final (at, width) = _resizing!;
+                      _resizing = (at, (width + delta).clamp(_minColumn, constraints.maxWidth));
+                    }),
+                    onEnd: _resized,
+                  ),
+                ),
+          ],
+        );
+      },
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -170,56 +225,75 @@ class _TableBlockState extends State<TableBlock> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      label: 'Table, $rows rows by $columns columns',
-                      container: true,
-                      child: Table(
-                        border: TableBorder.all(color: palette.border, width: 0.5),
-                        children: [
-                          for (var row = 0; row < rows; row++)
-                            TableRow(
-                              children: [
-                                for (var column = 0; column < columns; column++)
-                                  _cell(context, row, column, style, palette),
-                              ],
-                            ),
-                        ],
+            Stack(
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(right: editable ? 18 + Space.xs : 0),
+                  child: table,
+                ),
+                if (editable)
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    right: 0,
+                    width: 18,
+                    child: bar(
+                      'Add a column',
+                      Icons.add,
+                      () => _editor.replaceAtom(
+                        widget.lineId,
+                        addColumn(widget.node, columns),
+                        typed: false,
                       ),
+                      vertical: true,
                     ),
                   ),
-                  const SizedBox(width: Space.xs),
-                  bar(
-                    'Add a column',
-                    Icons.add,
-                    () => _editor.replaceAtom(
-                      widget.lineId,
-                      addColumn(widget.node, columns),
-                      typed: false,
-                    ),
-                    vertical: true,
-                  ),
-                ],
-              ),
+              ],
             ),
-            const SizedBox(height: Space.xs),
-            Padding(
-              padding: const EdgeInsets.only(right: 18 + Space.xs),
-              child: bar(
-                'Add a row',
-                Icons.add,
-                () => _editor.replaceAtom(widget.lineId, addRow(widget.node, rows), typed: false),
-                vertical: false,
+            if (editable) ...[
+              const SizedBox(height: Space.xs),
+              Padding(
+                padding: const EdgeInsets.only(right: 18 + Space.xs),
+                child: bar(
+                  'Add a row',
+                  Icons.add,
+                  () => _editor.replaceAtom(widget.lineId, addRow(widget.node, rows), typed: false),
+                  vertical: false,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  // Each column's width in `room`: its own (the one being dragged as it goes), the rest
+  // sharing what is left; set widths shrink together when they would leave too little.
+  List<double> _widths(double room, int columns) {
+    final set = columnWidths(widget.node);
+    final resizing = _resizing;
+    final fixed = [
+      for (var column = 0; column < columns; column++)
+        resizing?.$1 == column ? resizing!.$2 : set[column],
+    ];
+    final free = fixed.where((width) => width == null).length;
+    final taken = fixed.fold(0.0, (sum, width) => sum + (width ?? 0));
+    final left = room - free * _minColumn;
+    final scale = taken > left && taken > 0 ? (left / taken).clamp(0.0, 1.0) : 1.0;
+    final share = free == 0 ? 0.0 : (room - taken * scale) / free;
+    return [
+      for (final width in fixed)
+        width == null ? share.clamp(_minColumn, room) : (width * scale).clamp(_minColumn, room),
+    ];
+  }
+
+  void _resized() {
+    final resizing = _resizing;
+    if (resizing == null) return;
+    final (column, width) = resizing;
+    _editor.replaceAtom(widget.lineId, setColumnWidth(widget.node, column, width), typed: false);
+    setState(() => _resizing = null);
   }
 
   Widget _cell(BuildContext context, int row, int column, TextStyle style, Palette palette) {
@@ -259,7 +333,7 @@ class _TableBlockState extends State<TableBlock> {
       button: !editing,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: editing ? null : () => _edit(row, column),
+        onTap: editing || !_editor.editable ? null : () => _edit(row, column),
         child: Container(
           color: editing ? palette.accent.withAlpha(0x14) : (header ? palette.sidebar : null),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -280,6 +354,55 @@ class _TableBlockState extends State<TableBlock> {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// A column's right border, lit under the pointer and while dragged.
+class _ColumnEdge extends StatefulWidget {
+  const _ColumnEdge({required this.onStart, required this.onDrag, required this.onEnd});
+
+  final VoidCallback onStart;
+  final ValueChanged<double> onDrag;
+  final VoidCallback onEnd;
+
+  @override
+  State<_ColumnEdge> createState() => _ColumnEdgeState();
+}
+
+class _ColumnEdgeState extends State<_ColumnEdge> {
+  var _lit = false;
+  var _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Semantics(
+      label: 'Column width',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeColumn,
+        onEnter: (_) => setState(() => _lit = true),
+        onExit: (_) => setState(() => _lit = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) {
+            setState(() => _dragging = true);
+            widget.onStart();
+          },
+          onHorizontalDragUpdate: (details) => widget.onDrag(details.primaryDelta ?? 0),
+          onHorizontalDragEnd: (_) {
+            setState(() => _dragging = false);
+            widget.onEnd();
+          },
+          child: Center(
+            child: AnimatedContainer(
+              duration: Motion.colour,
+              width: 2,
+              color: _lit || _dragging ? palette.accent : const Color(0x00000000),
+            ),
           ),
         ),
       ),

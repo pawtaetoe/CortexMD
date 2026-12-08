@@ -311,6 +311,30 @@ void main() {
 
       expect(cells(bodyOf(editor)), ['A', 'B', '', '1', '2', '']);
     });
+
+    testWidgets('a dragged border sets its column’s width on every row', (tester) async {
+      final (editor, _) = await openPage(tester, doc([table()]));
+      final cellA = tester.getRect(find.text('A'));
+      final cellB = tester.getRect(find.text('B'));
+      // Column A's right border, just left of B's padding.
+      final border = Offset(cellB.left - 10, cellA.center.dy);
+
+      final drag = await tester.startGesture(border);
+      await drag.moveBy(const Offset(-40, 0));
+      await drag.moveBy(const Offset(-40, 0));
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      final rows = ((bodyOf(editor)['content'] as List).first as Map)['content'] as List;
+      final widths = [
+        for (final row in rows)
+          for (final cell in (row as Map)['content'] as List)
+            ((cell as Map)['attrs'] as Map?)?['colwidth'],
+      ];
+      final first = widths[0]! as List;
+      expect(widths, [first, null, first, null]);
+      expect(tester.getRect(find.text('B')).left, lessThan(cellB.left - 60));
+    });
   });
 
   group('page links', () {

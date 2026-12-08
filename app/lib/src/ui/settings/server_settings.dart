@@ -13,6 +13,7 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
 import '../tokens.dart';
+import 'account_sections.dart';
 import 'settings_parts.dart';
 
 class ServerSettings extends StatefulWidget {
@@ -46,11 +47,13 @@ class _ServerSettingsState extends State<ServerSettings> {
   @override
   void initState() {
     super.initState();
+    _workspace.joinLink.addListener(_joined);
     _read();
   }
 
   @override
   void dispose() {
+    _workspace.joinLink.removeListener(_joined);
     _address.dispose();
     _code.dispose();
     _deviceName.dispose();
@@ -100,6 +103,27 @@ class _ServerSettingsState extends State<ServerSettings> {
     ),
     done: on ? 'Server turned on.' : 'Server turned off. Your Local pages stay here.',
   );
+
+  // An invite or sign-in link pasted as the address joins instead.
+  static bool _isLink(String text) {
+    final trimmed = text.trim();
+    return trimmed.startsWith('cortexmd://') ||
+        (Uri.tryParse(trimmed)?.queryParameters.containsKey('code') ?? false);
+  }
+
+  void _offerJoin() {
+    try {
+      _workspace.offerJoin(_address.text.trim());
+      _address.text = _state?.url ?? '';
+    } on Object catch (error) {
+      setState(() => _failure = failureWords(error));
+    }
+  }
+
+  // Joining from the sheet changes the server state shown here.
+  void _joined() {
+    if (_workspace.joinLink.value == null) _read();
+  }
 
   void _saveAddress() => _run(
     () => _backend.setServer(enabled: true, url: _address.text.trim()),
@@ -180,10 +204,17 @@ class _ServerSettingsState extends State<ServerSettings> {
                       ),
                     ),
                     const SizedBox(width: Space.sm),
-                    LabelButton('Save', busy: _busy, onPressed: _saveAddress),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _address,
+                      builder: (context, value, _) => _isLink(value.text)
+                          ? LabelButton('Join…', tone: ButtonTone.primary, onPressed: _offerJoin)
+                          : LabelButton('Save', busy: _busy, onPressed: _saveAddress),
+                    ),
                   ],
                 ),
               ],
+              if (state.enabled && !state.tokenSaved && state.url != null)
+                EmailSignIn(workspace: _workspace, server: state.url!),
               if (state.enabled && !state.tokenSaved) ...[
                 const SizedBox(height: Space.lg),
                 Text(
@@ -231,6 +262,7 @@ class _ServerSettingsState extends State<ServerSettings> {
           _AccountSection(backend: _backend),
           _DevicesSection(workspace: _workspace, onSignedOut: _read),
           _TokensSection(workspace: _workspace),
+          PeopleSection(workspace: _workspace),
         ],
       ],
     );
@@ -341,6 +373,7 @@ class _DevicesSectionState extends State<_DevicesSection>
                 onPressed: () => _revoke(device),
               ),
             ),
+        AddDeviceCode(workspace: widget.workspace),
       ],
     );
   }

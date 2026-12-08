@@ -9,10 +9,20 @@ import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/ui/app.dart';
 
-Future<void> main() async {
+// A `cortexmd://` invite or sign-in link the OS opened CortexMD with waits for the Join sheet.
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  runApp(CortexMdApp(start: () async => startRust(await platformStartPaths())));
+  final link = args.where((arg) => arg.startsWith('cortexmd://')).firstOrNull;
+  runApp(
+    CortexMdApp(
+      start: () async {
+        final backend = await startRust(await platformStartPaths());
+        if (link != null) backend.people.joinLinkArrived(link);
+        return backend;
+      },
+    ),
+  );
 }
 
 // app-core started with `paths`; tests and benches pass a throwaway folder, isolated.

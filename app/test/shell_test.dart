@@ -137,7 +137,9 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('CortexMD 0.0.0-test'),
       400,
-      scrollable: find.descendant(of: find.byType(MainArea), matching: find.byType(Scrollable)).first,
+      scrollable: find
+          .descendant(of: find.byType(MainArea), matching: find.byType(Scrollable))
+          .first,
     );
     expect(find.text('CortexMD 0.0.0-test'), findsOneWidget);
     // The foot button and the Bin tab, beside the Settings tab.

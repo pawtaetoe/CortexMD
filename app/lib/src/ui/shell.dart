@@ -14,6 +14,7 @@ import 'folder/folder_view.dart';
 import 'github/admin_view.dart';
 import 'github/issues_view.dart';
 import 'history/history_sheet.dart';
+import 'join_sheet.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
 import 'page/note_view.dart';
@@ -105,7 +106,10 @@ class Shell extends StatelessWidget {
               Positioned.fill(
                 child: PaletteLayer(palette: workspace.palette, onOpen: _open),
               ),
-              Positioned.fill(child: NoticeLayer(notices: workspace.notices)),
+              Positioned.fill(
+                child: NoticeLayer(notices: workspace.notices, importing: workspace.notionProgress),
+              ),
+              Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
             ],
           ),
         ),

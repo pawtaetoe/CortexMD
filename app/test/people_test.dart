@@ -1,0 +1,288 @@
+// Join links, the account's sections, Peers, Settings → GitHub, Import from Notion and the
+// sidebar's shared marks, over fakes.
+import 'dart:async';
+
+import 'package:cortexmd/src/rust/api/sharing.dart';
+import 'package:cortexmd/src/ui/join_sheet.dart';
+import 'package:cortexmd/src/ui/notice_layer.dart';
+import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/settings/settings_parts.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+const _invite = 'cortexmd://join?server=https%3A%2F%2Fcortex.example.com&code=INVITE-1';
+
+// The text field under the label `label` in Settings.
+Finder _field(String label) => find.descendant(
+  of: find.ancestor(of: find.text(label), matching: find.byType(SettingsField)),
+  matching: find.byType(TextField),
+);
+
+Future<void> _openSettings(WidgetTester tester) async {
+  await tester.tap(find.text('Settings'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _scrollTo(WidgetTester tester, Finder target) async {
+  await tester.scrollUntilVisible(
+    target,
+    300,
+    scrollable: find.ancestor(of: find.text('Appearance'), matching: find.byType(Scrollable)).first,
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapShown(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('Join links', () {
+    testWidgets('a link CortexMD opened with asks to join, then pairs', (tester) async {
+      final fake = FakeBackend()..paired = false;
+      fake.people.joinLinkArrived(_invite);
+      await pumpShell(tester, backend: fake);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Join cortex.example.com?'), findsOneWidget);
+      expect(find.text('INVITE-1'), findsOneWidget);
+      await tester.tap(find.text('Join'));
+      await tester.pumpAndSettle();
+
+      expect(fake.people.joins.single.$1, 'https://cortex.example.com');
+      expect(find.byType(JoinSheet), findsNothing);
+      expect(
+        find.text('Joined cortex.example.com. Its pages show in the sidebar.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a used invite says so in the sheet and changes nothing', (tester) async {
+      final fake = FakeBackend()..paired = false;
+      fake.people.joinLinkArrived(_invite.replaceFirst('INVITE-1', 'USED'));
+      await pumpShell(tester, backend: fake);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Join'));
+      await tester.pumpAndSettle();
+      expect(find.text('That invite was already used. Ask for a new one.'), findsOneWidget);
+      expect(fake.paired, isFalse);
+    });
+
+    testWidgets('joining another server warns that this one stops syncing', (tester) async {
+      final fake = FakeBackend(paired: true)..serverUrl = 'https://old.example.com';
+      fake.people.joinLinkArrived(_invite);
+      await pumpShell(tester, backend: fake);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'This device stops syncing with old.example.com. Its pages there stay on that server.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an invite link pasted as the address turns Save into Join…', (tester) async {
+      final fake = FakeBackend()
+        ..paired = false
+        ..serverUrl = 'https://cortex.example.com';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+
+      await tester.enterText(_field('Address'), _invite);
+      await tester.pump();
+      await tester.tap(find.text('Join…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Join cortex.example.com?'), findsOneWidget);
+    });
+  });
+
+  group('Account', () {
+    testWidgets('before pairing, sign-in by email sends a link', (tester) async {
+      final fake = FakeBackend()
+        ..paired = false
+        ..serverUrl = 'https://cortex.example.com';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+
+      await tester.enterText(_field('Email'), 'ada@example.com');
+      await tester.tap(find.text('Email me a link'));
+      await tester.pumpAndSettle();
+      expect(fake.people.emailed, ['ada@example.com']);
+      expect(
+        find.text(
+          'If ada@example.com has an account on cortex.example.com, a sign-in link is on its '
+          'way. Open it on this device.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Add device shows a code with Copy and New code', (tester) async {
+      await pumpShell(
+        tester,
+        backend: FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com',
+      );
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Add device'));
+      await tester.tap(find.text('Add device'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('WXYZ-5678'), findsOneWidget);
+      expect(find.text('Copy code'), findsOneWidget);
+      expect(find.text('New code'), findsOneWidget);
+    });
+
+    testWidgets('an invite shows its link once, and removing a person needs their name', (
+      tester,
+    ) async {
+      final fake = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Invite'));
+
+      final people = find.ancestor(of: find.text('Invite'), matching: find.byType(SettingsSection));
+      final fields = find.descendant(of: people, matching: find.byType(TextField));
+      await tester.enterText(fields.at(0), 'Linus');
+      await tester.enterText(fields.at(1), 'linus@example.com');
+      await _tapShown(tester, find.text('Invite'));
+      expect(find.text('Send Linus this link. It works once.'), findsOneWidget);
+      expect(find.text(_invite), findsOneWidget);
+      await _tapShown(tester, find.text('Done'));
+      expect(find.text(_invite), findsNothing);
+
+      await _tapShown(tester, find.text('More…').last);
+      await _tapShown(tester, find.text('Remove…').last);
+      expect(find.text('Remove Alan Turing?'), findsOneWidget);
+      await _tapShown(tester, find.text('Remove').last);
+      expect(fake.people.removed, isEmpty);
+
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)),
+        'Alan Turing',
+      );
+      await tester.pump();
+      await _tapShown(tester, find.text('Remove').last);
+      expect(fake.people.removed, ['alan']);
+    });
+  });
+
+  group('Peers', () {
+    testWidgets('adds, edits and removes a peer', (tester) async {
+      final fake = FakeBackend();
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Add peer'));
+      expect(find.text('Kept on this device, as no server is set up.'), findsOneWidget);
+      expect(find.text('grace@example.com, GitHub grace-h'), findsOneWidget);
+
+      await tester.enterText(_field('Name'), 'Linus');
+      await tester.enterText(_field('Email'), 'linus@example.com');
+      await _tapShown(tester, find.text('Add peer'));
+      expect(fake.people.peerList.last.name, 'Linus');
+      expect(find.text('linus@example.com'), findsOneWidget);
+
+      await _tapShown(tester, find.text('Edit…').first);
+      final panel = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+      await tester.enterText(panel.at(2), '');
+      await _tapShown(tester, find.text('Save'));
+      expect(fake.people.peerList.first.githubLogin, isNull);
+
+      await _tapShown(tester, find.text('Remove…').first);
+      expect(find.text('Remove Grace Hopper from your Peers?'), findsOneWidget);
+      await _tapShown(tester, find.text('Remove').last);
+      expect(fake.people.peerList.map((peer) => peer.name), ['Linus']);
+    });
+  });
+
+  group('Settings → GitHub', () {
+    testWidgets('the token goes in a masked field that empties once saved', (tester) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Save token'));
+
+      final token = _field('Work token');
+      expect(tester.widget<TextField>(token).obscureText, isTrue);
+      await tester.enterText(token, 'github_pat_test');
+      await tester.tap(find.text('Save token'));
+      await tester.pumpAndSettle();
+
+      expect(fake.github.token, 'saved');
+      expect(find.text('Saved on this device'), findsOneWidget);
+      expect(find.text('github_pat_test'), findsNothing);
+    });
+
+    testWidgets('adds a repository and lets agents write to it', (tester) async {
+      final fake = FakeBackend();
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Pick…'));
+
+      await tester.enterText(_field('Add a repository'), 'octo/site');
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      expect(fake.github.repos, ['octo/notes', 'octo/site']);
+
+      await tester.tap(find.byType(Switch).last);
+      await tester.pumpAndSettle();
+      expect(fake.github.agentRepos, ['octo/site']);
+    });
+  });
+
+  testWidgets('Import from Notion shows its progress, then opens the page', (tester) async {
+    final fake = FakeBackend()..importGate = Completer<void>();
+    await pumpShell(tester, backend: fake);
+    final workspace = shellWorkspace(tester);
+    workspace.pickZip = () async => '/exports/notion.zip';
+
+    unawaited(workspace.importFromNotion());
+    await tester.pump();
+    workspace.notionProgress.value = (120, 340);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Importing from Notion… 120 of 340 pages'), findsOneWidget);
+    expect(find.byType(ImportProgressCard), findsOneWidget);
+
+    fake.importGate!.complete();
+    await tester.pumpAndSettle();
+    expect(fake.imported, ['/exports/notion.zip']);
+    expect(find.byType(ImportProgressCard), findsNothing);
+    expect(find.text('Body of Notion import.'), findsOneWidget);
+  });
+
+  testWidgets('a shared page shows its mark, redrawing only that row', (tester) async {
+    final fake = FakeBackend();
+    await pumpShell(tester, backend: fake);
+    expect(
+      find.byType(Icon).evaluate().where((each) => (each.widget as Icon).icon == Icons.public),
+      isEmpty,
+    );
+
+    fake.marks = [const SharedMark(path: 'Journal.md', people: 0, links: 1)];
+    await shellWorkspace(tester).refreshTrees();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Shared by link'), findsOneWidget);
+
+    // A mark that changes alone redraws only its own icon.
+    final counts = BuildCounts()..start();
+    const shared = SharedMark(path: 'Journal.md', people: 2, links: 0);
+    fake.marks = [shared];
+    shellWorkspace(tester).sharedMarks.value = {'Journal.md': shared};
+    await tester.pump();
+    counts.stop();
+    expect(find.byTooltip('Shared with 2 people'), findsOneWidget);
+    expect(counts.of(SharedMarkIcon), 1);
+    expect(counts.of(TreeRowTile), 0);
+    expect(counts.of(RowBody), 0);
+    expect(counts.of(Sidebar), 0);
+  });
+}

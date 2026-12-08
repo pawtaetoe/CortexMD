@@ -341,7 +341,7 @@ fn member_role(role: &str) -> DirectoryResult<Role> {
 
 // A guest account at `email`, named `name` or else the address's local part, with `code` as
 // their invite.
-fn new_guest(
+pub(super) fn new_guest(
     tx: &Transaction,
     name: Option<&str>,
     email: &str,

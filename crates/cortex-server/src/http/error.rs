@@ -181,6 +181,16 @@ impl From<DirectoryError> for ApiError {
             DirectoryError::NoMemberGiven => {
                 Self::denied("Choose a person or enter an email address.")
             }
+            DirectoryError::InvalidLevel => {
+                Self::denied("A share's level is view, comment or edit.")
+            }
+            DirectoryError::GuestSharing => Self::denied("Guests can't share pages."),
+            DirectoryError::SharingWithOwner => Self::denied("This page is already yours."),
+            DirectoryError::PageIdTaken => Self::Code(
+                ErrorCode::Conflict,
+                Some("Another page already uses this page's id.".to_owned()),
+            ),
+            DirectoryError::UnknownShare(_) => Self::not_found("share"),
             DirectoryError::Vault(error) => Self::Vault(error),
             other => Self::Internal(other.to_string()),
         }

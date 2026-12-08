@@ -89,6 +89,16 @@ pub enum DirectoryError {
     InvalidAgentAccess,
     #[error("no one to add: give a user or an email address")]
     NoMemberGiven,
+    #[error("a share's level is view, comment or edit")]
+    InvalidLevel,
+    #[error("guests can't share pages")]
+    GuestSharing,
+    #[error("a page isn't shared with its owner")]
+    SharingWithOwner,
+    #[error("the page id is shared from another vault")]
+    PageIdTaken,
+    #[error("{0} has no share of this page")]
+    UnknownShare(String),
     #[error("space {0} has no owner left to restore it to")]
     NoOwner(String),
     #[error("a backup remote is an SSH URL, like git@host:me/notes.git or ssh://host/notes.git")]

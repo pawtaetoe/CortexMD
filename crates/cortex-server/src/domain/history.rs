@@ -35,6 +35,17 @@ pub fn page(
     path: &VaultPath,
     before: Option<&str>,
 ) -> GitResult<HistoryPage> {
+    page_seen(git, repo, path, before, |bytes| bytes)
+}
+
+// `page`, with each version's hash taken of it as `seen` shows it (a guest's projection).
+pub fn page_seen(
+    git: &Git,
+    repo: &Path,
+    path: &VaultPath,
+    before: Option<&str>,
+    seen: impl Fn(Vec<u8>) -> Vec<u8>,
+) -> GitResult<HistoryPage> {
     let (log, more) = git.log(repo, path.as_str(), before)?;
     let commits: Vec<&str> = log.iter().map(|entry| entry.commit.as_str()).collect();
     let blobs = git.blobs(repo, path.as_str(), &commits)?;
@@ -48,7 +59,7 @@ pub fn page(
             commit: entry.commit,
             time: entry.time,
             author: entry.author,
-            hash: blob.map(|bytes| RevHash::of(&bytes)),
+            hash: blob.map(|bytes| RevHash::of(&seen(bytes))),
         })
         .collect();
     Ok(HistoryPage {

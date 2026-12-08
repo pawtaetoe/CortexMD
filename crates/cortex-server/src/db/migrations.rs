@@ -104,6 +104,52 @@ const MIGRATIONS: &[&str] = &[
     ) WITHOUT ROWID;
     CREATE INDEX members_by_user ON members (user_id);
     CREATE UNIQUE INDEX members_one_owner ON members (vault_id) WHERE role = 'owner';",
+    // Phase 7c: invite-only page shares (docs/06 §10). A share root's vault id is
+    // `p-<page_id>`; `vault_id` is the owner's personal vault.
+    // - `page_paths`: where each shared page was last found, and its title then.
+    // - `share_keys`: each guest's projection key (Link Projection).
+    // - `share_bases`: the owner's version behind each projected hash a guest was served, so
+    //   a push merges on the base the guest had.
+    // - `share_uploads`: attachments a guest uploaded, by the name they gave and the fresh
+    //   one they were stored under.
+    "CREATE TABLE shares (
+        page_id TEXT NOT NULL,
+        vault_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        level TEXT NOT NULL CHECK (level IN ('view', 'comment', 'edit')),
+        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'suspended')),
+        suspended_at INTEGER,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (page_id, user_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX shares_by_user ON shares (user_id);
+    CREATE INDEX shares_by_vault ON shares (vault_id, page_id);
+    CREATE TABLE page_paths (
+        vault_id TEXT NOT NULL,
+        page_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        title TEXT NOT NULL,
+        PRIMARY KEY (vault_id, page_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE share_keys (
+        user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+        key BLOB NOT NULL
+    );
+    CREATE TABLE share_bases (
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        projected TEXT NOT NULL,
+        raw TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, projected)
+    ) WITHOUT ROWID;
+    CREATE INDEX share_bases_by_time ON share_bases (at);
+    CREATE TABLE share_uploads (
+        vault_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        guest_name TEXT NOT NULL,
+        owner_name TEXT NOT NULL,
+        PRIMARY KEY (vault_id, user_id, guest_name)
+    ) WITHOUT ROWID;",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its

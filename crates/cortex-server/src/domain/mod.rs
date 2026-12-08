@@ -17,6 +17,7 @@ pub mod peers;
 pub mod presence;
 pub mod rate_limit;
 pub mod secrets;
+pub mod shares;
 pub mod sign_in;
 pub mod spaces;
 pub mod staging;

@@ -1,0 +1,537 @@
+// marked's inline loop (`Lexer.inlineTokens`) and inline tokenizers.
+// The masked source keeps JS's UTF-16 layout, so delimiter offsets map back exactly.
+
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
+
+use super::block::{advance, collapse_ws, remove_escapes};
+use super::rules::{
+    ANY_PUNCTUATION, AUTOLINK, BACKPEDAL, BLOCK_SKIP, BR, CODESPAN, DEL_LDELIM, DEL_RDELIM,
+    EM_STRONG_LDELIM, EM_STRONG_RDELIM_AST, EM_STRONG_RDELIM_UND, ESCAPE, INLINE_TEXT, LINK,
+    NOLINK, PUNCTUATION, REFLINK, REFLINK_SEARCH, TAG_RULE,
+};
+use super::{Kind, Lexer, LinkDef, Token, shared};
+use crate::js::{self, Captures, captures, find_at, group, re, test};
+
+static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
+
+// The character before a delimiter run, as JS sees `raw.slice(-1)`.
+#[derive(Clone, Copy)]
+enum Prev {
+    None,
+    Char(char),
+    // Half of an astral character: neither letter nor punctuation.
+    LoneSurrogate,
+}
+
+impl Prev {
+    fn of(raw: &str) -> Self {
+        match raw.chars().last() {
+            None => Prev::None,
+            Some(c) if c.len_utf16() == 2 => Prev::LoneSurrogate,
+            Some(c) => Prev::Char(c),
+        }
+    }
+
+    fn is_alphanumeric(self) -> bool {
+        matches!(self, Prev::Char(c) if test(&ALPHANUMERIC, c.encode_utf8(&mut [0; 4])))
+    }
+
+    fn is_punctuation(self) -> bool {
+        matches!(self, Prev::Char(c) if test(&PUNCTUATION, c.encode_utf8(&mut [0; 4])))
+    }
+}
+
+// `'[' + 'a'.repeat(n - 2) + ']'` for a match `n` UTF-16 units long.
+fn bracket_mask(units: usize) -> String {
+    format!("[{}]", "a".repeat(units.saturating_sub(2)))
+}
+
+fn first_group<'t>(caps: &Captures<'t>, last: usize) -> Option<&'t str> {
+    (1..=last).find_map(|i| group(caps, i).filter(|g| !g.is_empty()))
+}
+
+fn present(caps: &Captures<'_>, index: usize) -> bool {
+    group(caps, index).is_some_and(|g| !g.is_empty())
+}
+
+// marked's `findClosingBracket` for `()`, as a byte index.
+fn find_closing_paren(s: &str) -> Result<Option<usize>, ()> {
+    if !s.contains(')') {
+        return Ok(None);
+    }
+    let mut level = 0i32;
+    let mut chars = s.char_indices();
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' => level += 1,
+            ')' => {
+                level -= 1;
+                if level < 0 {
+                    return Ok(Some(index));
+                }
+            }
+            _ => {}
+        }
+    }
+    if level > 0 { Err(()) } else { Ok(None) }
+}
+
+fn link_text(token_kind: Kind, raw: &str, text: &str) -> Token {
+    let mut token = Token::new(token_kind, raw);
+    token.text = text.to_string();
+    token
+}
+
+impl Lexer {
+    pub(crate) fn inline_tokens(&mut self, src: &str) -> Vec<Token> {
+        let masked = self.mask(src);
+        let mut tokens: Vec<Token> = Vec::new();
+        let mut rest = src;
+        let mut keep_prev = false;
+        let mut prev = Prev::None;
+
+        while !rest.is_empty() {
+            if !keep_prev {
+                prev = Prev::None;
+            }
+            keep_prev = false;
+
+            if self.use_extensions
+                && let Some(token) = self.inline_extension(rest)
+            {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = Self::escape(rest) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = self.tag(rest) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = self.link(rest) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = self.reflink(rest) {
+                rest = advance(rest, token.raw.len());
+                match tokens.last_mut() {
+                    Some(last) if token.kind == Kind::Text && last.kind == Kind::Text => {
+                        last.raw.push_str(&token.raw);
+                        last.text.push_str(&token.text);
+                    }
+                    _ => tokens.push(token),
+                }
+                continue;
+            }
+            if let Some(token) = self.em_strong(rest, &masked, prev) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = Self::codespan(rest) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(caps) = captures(&BR, rest) {
+                let token = Token::new(Kind::Br, group(&caps, 0).unwrap_or(""));
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = self.del(rest, &masked, prev) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if let Some(token) = Self::autolink(rest) {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+            if !self.in_link
+                && let Some(token) = Self::url(rest)
+            {
+                rest = advance(rest, token.raw.len());
+                tokens.push(token);
+                continue;
+            }
+
+            let mut cut = rest;
+            if self.use_extensions
+                && let Some(first) = rest.chars().next()
+                && let Some(index) = Self::inline_start(&rest[first.len_utf8()..])
+            {
+                cut = &rest[..first.len_utf8() + index];
+            }
+            if let Some(caps) = captures(&INLINE_TEXT, cut) {
+                let raw = group(&caps, 0).unwrap_or("");
+                rest = advance(rest, raw.len());
+                if !raw.ends_with('_') {
+                    prev = Prev::of(raw);
+                }
+                keep_prev = true;
+                match tokens.last_mut() {
+                    Some(last) if last.kind == Kind::Text => {
+                        last.raw.push_str(raw);
+                        last.text.push_str(raw);
+                    }
+                    _ => tokens.push(link_text(Kind::Text, raw, raw)),
+                }
+                continue;
+            }
+
+            // marked throws here; inline text matches any non-empty source.
+            break;
+        }
+        tokens
+    }
+
+    // Masks reference links, escapes and skipped spans so emphasis ignores them.
+    fn mask(&self, src: &str) -> String {
+        let mut masked = src.to_string();
+
+        if !self.links.is_empty() {
+            let mut pos = 0;
+            while let Some(caps) = find_at(&REFLINK_SEARCH, &masked, pos) {
+                let whole = caps
+                    .get(0)
+                    .map(|m| (m.start(), m.end(), m.as_str().to_string()));
+                let Some((start, end, text)) = whole else {
+                    break;
+                };
+                let label = &text[text.rfind('[').map_or(0, |i| i + 1)..text.len() - 1];
+                if self.links.contains_key(label) {
+                    let replacement = bracket_mask(js::utf16_len(&text));
+                    masked.replace_range(start..end, &replacement);
+                    pos = start + replacement.len();
+                } else {
+                    pos = end.max(start + 1);
+                }
+                if pos > masked.len() {
+                    break;
+                }
+            }
+        }
+
+        let mut pos = 0;
+        while let Some(caps) = find_at(&ANY_PUNCTUATION, &masked, pos) {
+            let Some(m) = caps.get(0) else { break };
+            let (start, end) = (m.start(), m.end());
+            let skipped = js::utf16_len(m.as_str()).saturating_sub(2);
+            masked.replace_range(start..end, "++");
+            // JS resumes past the old match, skipping the units an astral match lost.
+            pos = start + 2;
+            for c in masked[pos..].chars().take(skipped) {
+                pos += c.len_utf8();
+            }
+        }
+
+        let mut pos = 0;
+        while let Some(caps) = find_at(&BLOCK_SKIP, &masked, pos) {
+            let Some(m) = caps.get(0) else { break };
+            let (start, end) = (m.start(), m.end());
+            let replacement = bracket_mask(js::utf16_len(m.as_str()));
+            masked.replace_range(start..end, &replacement);
+            pos = start + replacement.len();
+        }
+        masked
+    }
+
+    fn escape(src: &str) -> Option<Token> {
+        let caps = captures(&ESCAPE, src)?;
+        Some(link_text(Kind::Escape, group(&caps, 0)?, group(&caps, 1)?))
+    }
+
+    fn tag(&mut self, src: &str) -> Option<Token> {
+        let caps = captures(&TAG_RULE, src)?;
+        let raw = group(&caps, 0)?;
+        let lower = raw.to_ascii_lowercase();
+        if !self.in_link && lower.starts_with("<a ") {
+            self.in_link = true;
+        } else if self.in_link && lower.starts_with("</a>") {
+            self.in_link = false;
+        }
+        Some(link_text(Kind::Html, raw, raw))
+    }
+
+    fn link(&mut self, src: &str) -> Option<Token> {
+        let caps = captures(&LINK, src)?;
+        let mut whole = group(&caps, 0)?.to_string();
+        let label = group(&caps, 1)?.to_string();
+        let mut href = group(&caps, 2).unwrap_or("").to_string();
+        let mut title_group = group(&caps, 3).map(str::to_string);
+
+        let trimmed_url = js::trim(&href).to_string();
+        if trimmed_url.starts_with('<') {
+            if !trimmed_url.ends_with('>') {
+                return None;
+            }
+            let before = &trimmed_url[..trimmed_url.len() - 1];
+            let slashes = before.len() - before.trim_end_matches('\\').len();
+            if (slashes + 1).is_multiple_of(2) {
+                return None;
+            }
+        } else {
+            match find_closing_paren(&href) {
+                Err(()) => return None,
+                Ok(Some(index)) => {
+                    let start = if whole.starts_with('!') { 5 } else { 4 };
+                    let link_len = start + label.len() + index;
+                    href.truncate(index);
+                    let mut end = link_len.min(whole.len());
+                    while !whole.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    whole = js::trim(&whole[..end]).to_string();
+                    title_group = Some(String::new());
+                }
+                Ok(None) => {}
+            }
+        }
+
+        let title = match title_group {
+            Some(t) if !t.is_empty() => {
+                let mut chars = t.chars();
+                chars.next();
+                chars.next_back();
+                chars.as_str().to_string()
+            }
+            _ => String::new(),
+        };
+        let mut href = js::trim(&href).to_string();
+        if href.starts_with('<') {
+            let mut chars = href.chars();
+            chars.next();
+            chars.next_back();
+            href = chars.as_str().to_string();
+        }
+        let link = LinkDef {
+            href: remove_escapes(&href),
+            title: (!title.is_empty()).then(|| remove_escapes(&title)),
+        };
+        Some(self.output_link(&whole, &label, &link))
+    }
+
+    fn output_link(&mut self, raw: &str, label: &str, link: &LinkDef) -> Token {
+        let text = label.replace("\\[", "[").replace("\\]", "]");
+        self.in_link = true;
+        let children = self.inline_tokens(&text);
+        self.in_link = false;
+        let kind = if raw.starts_with('!') {
+            Kind::Image
+        } else {
+            Kind::Link
+        };
+        let mut token = link_text(kind, raw, &text);
+        token.href = link.href.clone();
+        token.title = link.title.clone().filter(|t| !t.is_empty());
+        token.tokens = shared(children);
+        token
+    }
+
+    fn reflink(&mut self, src: &str) -> Option<Token> {
+        let caps = captures(&REFLINK, src).or_else(|| captures(&NOLINK, src))?;
+        let whole = group(&caps, 0)?;
+        let label = group(&caps, 1).unwrap_or("");
+        let reference = group(&caps, 2).filter(|r| !r.is_empty()).unwrap_or(label);
+        let key = collapse_ws(reference).to_lowercase();
+        let Some(link) = self.links.get(&key).cloned() else {
+            let first = whole.chars().next().map(String::from).unwrap_or_default();
+            return Some(link_text(Kind::Text, &first, &first));
+        };
+        Some(self.output_link(whole, label, &link))
+    }
+
+    fn em_strong(&mut self, src: &str, masked: &str, prev: Prev) -> Option<Token> {
+        let caps = captures(&EM_STRONG_LDELIM, src)?;
+        if !(1..=4).any(|i| present(&caps, i)) {
+            return None;
+        }
+        if present(&caps, 4) && prev.is_alphanumeric() {
+            return None;
+        }
+        let next_char = group(&caps, 1)
+            .filter(|g| !g.is_empty())
+            .or_else(|| group(&caps, 3))
+            .unwrap_or("");
+        if !(next_char.is_empty() || matches!(prev, Prev::None) || prev.is_punctuation()) {
+            return None;
+        }
+
+        let opening = group(&caps, 0)?;
+        let l_length = opening.chars().count() - 1;
+        let (end_reg, last_group): (&Regex, usize) = if opening.starts_with('*') {
+            (&EM_STRONG_RDELIM_AST, 6)
+        } else {
+            (&EM_STRONG_RDELIM_UND, 5)
+        };
+        let window = js::slice_last_utf16(masked, js::utf16_len(src).saturating_sub(l_length));
+
+        let mut delim_total = l_length as i64;
+        let mut mid_delim_total = 0i64;
+        let mut pos = 0;
+        while let Some(m) = find_at(end_reg, window, pos) {
+            let Some(whole) = m.get(0) else { break };
+            pos = if whole.end() > whole.start() {
+                whole.end()
+            } else {
+                whole.end() + 1
+            };
+            let Some(r_delim) = first_group(&m, last_group) else {
+                continue;
+            };
+            let mut r_length = r_delim.chars().count() as i64;
+            if present(&m, 3) || present(&m, 4) {
+                delim_total += r_length;
+                continue;
+            } else if (present(&m, 5) || present(&m, 6))
+                && l_length % 3 != 0
+                && (l_length as i64 + r_length) % 3 == 0
+            {
+                mid_delim_total += r_length;
+                continue;
+            }
+            delim_total -= r_length;
+            if delim_total > 0 {
+                continue;
+            }
+            r_length = r_length.min(r_length + delim_total + mid_delim_total);
+            let index_units = js::utf16_len(&window[..whole.start()]);
+            // The closing match's first character, the one before its delimiter run.
+            let first_char_units = whole.as_str().chars().next().map_or(0, char::len_utf16);
+            let end_units = l_length + index_units + first_char_units + r_length.max(0) as usize;
+            let raw = &src[..js::byte_at_utf16(src, end_units)];
+            let (kind, inner) = if (l_length as i64).min(r_length) % 2 == 1 {
+                (Kind::Em, strip_ends(raw, 1))
+            } else {
+                (Kind::Strong, strip_ends(raw, 2))
+            };
+            let children = self.inline_tokens(inner);
+            let mut token = link_text(kind, raw, inner);
+            token.tokens = shared(children);
+            return Some(token);
+        }
+        None
+    }
+
+    fn codespan(src: &str) -> Option<Token> {
+        let caps = captures(&CODESPAN, src)?;
+        let mut text = group(&caps, 2)?.replace('\n', " ");
+        let has_non_space = text.contains(|c| c != ' ');
+        if has_non_space && text.starts_with(' ') && text.ends_with(' ') {
+            text = text[1..text.len() - 1].to_string();
+        }
+        Some(link_text(Kind::Codespan, group(&caps, 0)?, &text))
+    }
+
+    fn del(&mut self, src: &str, masked: &str, prev: Prev) -> Option<Token> {
+        let caps = captures(&DEL_LDELIM, src)?;
+        let next_char = group(&caps, 1).unwrap_or("");
+        if !(next_char.is_empty() || matches!(prev, Prev::None) || prev.is_punctuation()) {
+            return None;
+        }
+        let opening = group(&caps, 0)?;
+        let l_length = opening.chars().count() - 1;
+        let window = js::slice_last_utf16(masked, js::utf16_len(src).saturating_sub(l_length));
+        let mut delim_total = l_length as i64;
+        let mut pos = 0;
+        while let Some(m) = find_at(&DEL_RDELIM, window, pos) {
+            let Some(whole) = m.get(0) else { break };
+            pos = if whole.end() > whole.start() {
+                whole.end()
+            } else {
+                whole.end() + 1
+            };
+            let Some(r_delim) = first_group(&m, 6) else {
+                continue;
+            };
+            let mut r_length = r_delim.chars().count() as i64;
+            if r_length != l_length as i64 {
+                continue;
+            }
+            if present(&m, 3) || present(&m, 4) {
+                delim_total += r_length;
+                continue;
+            }
+            delim_total -= r_length;
+            if delim_total > 0 {
+                continue;
+            }
+            r_length = r_length.min(r_length + delim_total);
+            let index_units = js::utf16_len(&window[..whole.start()]);
+            let first_char_units = whole.as_str().chars().next().map_or(0, char::len_utf16);
+            let end_units = l_length + index_units + first_char_units + r_length.max(0) as usize;
+            let raw = &src[..js::byte_at_utf16(src, end_units)];
+            let inner = strip_ends(raw, l_length);
+            let children = self.inline_tokens(inner);
+            let mut token = link_text(Kind::Del, raw, inner);
+            token.tokens = shared(children);
+            return Some(token);
+        }
+        None
+    }
+
+    fn autolink(src: &str) -> Option<Token> {
+        let caps = captures(&AUTOLINK, src)?;
+        let text = group(&caps, 1)?;
+        let href = if group(&caps, 2) == Some("@") {
+            format!("mailto:{text}")
+        } else {
+            text.to_string()
+        };
+        let mut token = link_text(Kind::Link, group(&caps, 0)?, text);
+        token.href = href;
+        token.tokens = shared(vec![link_text(Kind::Text, text, text)]);
+        Some(token)
+    }
+
+    fn url(src: &str) -> Option<Token> {
+        let caps = captures(&crate::lexer::rules::URL, src)?;
+        let mut whole = group(&caps, 0)?.to_string();
+        let href = if group(&caps, 2) == Some("@") {
+            format!("mailto:{whole}")
+        } else {
+            loop {
+                let before = whole.clone();
+                whole = BACKPEDAL
+                    .find(&whole)
+                    .ok()
+                    .flatten()
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+                if before == whole {
+                    break;
+                }
+            }
+            if group(&caps, 1) == Some("www.") {
+                format!("http://{whole}")
+            } else {
+                whole.clone()
+            }
+        };
+        let mut token = link_text(Kind::Link, &whole, &whole);
+        token.href = href;
+        token.tokens = shared(vec![link_text(Kind::Text, &whole, &whole)]);
+        Some(token)
+    }
+}
+
+// `raw.slice(n, -n)` for ASCII delimiters.
+fn strip_ends(raw: &str, n: usize) -> &str {
+    if raw.len() < 2 * n {
+        return "";
+    }
+    &raw[n..raw.len() - n]
+}

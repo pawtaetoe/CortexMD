@@ -45,6 +45,8 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `tool/ime-probe.sh [log]` types pinyin through a real fcitx5 into the editor (`ime_probe_test.dart`), inside a private Xvfb and D-Bus session, and prints what the line showed and committed at each step.
 
+`tool/input-probe.sh [--ime] [log]` types into the editor with real X key events (`input_probe_test.dart`), inside a private Xvfb and D-Bus session over a throwaway home. xdotool runs only on that display. Each case opens its own page and types it: every Markdown shortcut, the slash menu (heading, to-do, toggle, callout, quote, divider), `[[` and `@` page links, Enter and Backspace in to-dos, and a paste. Then it checks the Markdown saved to disk and prints one `INPUT_CASE` line per case. With `--ime` every key goes through a real fcitx5 (GTK's fcitx module), and pinyin cases run too. It exits non-zero when a case fails. Run it after any change to typing, shortcuts or menus: widget tests (`test/editor/typing_test.dart`) catch the platform's stale state too, but only this probe uses the real input path.
+
 `screenshot_test.dart` writes `shell-<theme>.png`, `palette-<theme>.png` and `settings-<theme>.png`, light and dark, of the app over a copy of a vault: set `SHOT_VAULT` (the vault), `SHOT_DIR` (where to write), `SHOT_PAGE` (the page to open, as a vault path) and optionally `SHOT_QUERY` (what to search).
 
 `views_screenshot_test.dart` writes `calendar-<theme>.png`, `table-<theme>.png` and `kanban-<theme>.png` over a generated vault, and `share-<theme>.png`, `tasks-{list,board,empty}-<theme>.png` and `settings-advanced-{closed,open}-<theme>.png` over the test `FakeBackend` (the real app here has no server), into `SHOT_DIR`.

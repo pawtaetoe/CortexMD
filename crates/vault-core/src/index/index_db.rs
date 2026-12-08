@@ -15,7 +15,7 @@ use crate::notes::policy::{WritePolicy, is_template};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 // `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 const SCHEMA: &str = "
     CREATE TABLE notes (
@@ -49,6 +49,9 @@ const SCHEMA: &str = "
     );
     CREATE INDEX gh_refs_by_note ON gh_refs (note_id);
     CREATE INDEX gh_refs_by_issue ON gh_refs (repo, number);
+    CREATE TABLE space_links (note_id INTEGER NOT NULL, space TEXT NOT NULL, path TEXT NOT NULL);
+    CREATE INDEX space_links_by_note ON space_links (note_id);
+    CREATE INDEX space_links_by_space ON space_links (space);
     CREATE TABLE embeds (note_id INTEGER NOT NULL, attachment_path TEXT NOT NULL, alias TEXT);
     CREATE INDEX embeds_by_note ON embeds (note_id);
     CREATE INDEX embeds_by_attachment ON embeds (attachment_path);
@@ -223,6 +226,12 @@ impl IndexDb {
             tx.execute(
                 "INSERT INTO gh_refs (note_id, repo, number) VALUES (?1, ?2, ?3)",
                 params![id, issue.repo.as_str(), issue.number.to_string()],
+            )?;
+        }
+        for link in &facts.space_links {
+            tx.execute(
+                "INSERT INTO space_links (note_id, space, path) VALUES (?1, ?2, ?3)",
+                params![id, link.space, link.path],
             )?;
         }
         for embed in &facts.embeds {
@@ -423,6 +432,16 @@ impl IndexDb {
             params![issue.repo.as_str(), issue.number.to_string()],
             |row| row.get(0),
         )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes linking into the space `space`, templates included, by path.
+    pub fn notes_linking_space(&self, space: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT n.path FROM space_links s JOIN notes n ON n.id = s.note_id
+             WHERE s.space = ?1 ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([space], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -701,6 +720,7 @@ fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
         "DELETE FROM notes_cjk WHERE rowid = ?1",
         "DELETE FROM links WHERE note_id = ?1",
         "DELETE FROM gh_refs WHERE note_id = ?1",
+        "DELETE FROM space_links WHERE note_id = ?1",
         "DELETE FROM embeds WHERE note_id = ?1",
         "DELETE FROM observations WHERE note_id = ?1",
         "DELETE FROM events WHERE note_id = ?1",

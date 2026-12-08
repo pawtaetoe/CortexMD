@@ -5,6 +5,8 @@ use crate::notes::gh_ref::{GH_SCHEME, IssueRef};
 const OPEN: &str = "[[";
 const CLOSE: &str = "]]";
 const FENCE: &str = "```";
+// Starts a link into a space, `[[@space/path]]` (docs/06 §5).
+const SPACE_SCHEME: char = '@';
 // Longest link snippet, in chars, before the ellipses a cut adds.
 const SNIPPET_CHARS: usize = 160;
 // Chars a cut snippet keeps before its link.
@@ -24,6 +26,15 @@ pub struct GhLink {
     pub issue: IssueRef,
 }
 
+// A `[[@space/path#heading|alias]]` link into a space (docs/06 §5); `target` covers only
+// `path`, and `space` is the space's slug.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SpaceLink<'a> {
+    pub target: Range<usize>,
+    pub space: &'a str,
+    pub path: &'a str,
+}
+
 // Note links outside fenced and inline code, skipping embeds, escapes, `gh:`, and `@space`.
 pub fn note_links(text: &str) -> Vec<NoteLink<'_>> {
     let mut links = Vec::new();
@@ -31,7 +42,7 @@ pub fn note_links(text: &str) -> Vec<NoteLink<'_>> {
         let inner_text = &text[inner.clone()];
         let raw = &inner_text[..inner_text.find(['|', '#']).unwrap_or(inner_text.len())];
         let slug = raw.trim();
-        if slug.is_empty() || slug.starts_with(GH_SCHEME) || slug.starts_with('@') {
+        if slug.is_empty() || slug.starts_with(GH_SCHEME) || slug.starts_with(SPACE_SCHEME) {
             continue;
         }
         let start = inner.start + (raw.len() - raw.trim_start().len());
@@ -63,6 +74,58 @@ pub fn gh_links(text: &str) -> Vec<GhLink> {
         });
     }
     links
+}
+
+// `[[@space/path]]` links, where note links are found; one without a valid space slug or a
+// path is skipped.
+pub fn space_links(text: &str) -> Vec<SpaceLink<'_>> {
+    let mut links = Vec::new();
+    for inner in wikilink_inners(text) {
+        let inner_text = &text[inner.clone()];
+        let raw = &inner_text[..inner_text.find(['|', '#']).unwrap_or(inner_text.len())];
+        let Some(rest) = raw.trim().strip_prefix(SPACE_SCHEME) else {
+            continue;
+        };
+        let Some((space, path)) = rest.split_once('/') else {
+            continue;
+        };
+        if !is_space_slug(space) || path.is_empty() {
+            continue;
+        }
+        let space_start = inner.start + (raw.len() - raw.trim_start().len()) + 1;
+        let start = space_start + space.len() + 1;
+        let target = start..start + path.len();
+        links.push(SpaceLink {
+            space: &text[space_start..space_start + space.len()],
+            path: &text[target.clone()],
+            target,
+        });
+    }
+    links
+}
+
+// Whether `slug` can name a space: lowercase letters, digits and inner single dashes.
+fn is_space_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+}
+
+// Replaces the path of every `[[@space/...]]` link `rename` maps, keeping headings and
+// aliases; `None` if unchanged.
+pub fn rewrite_space_links(
+    text: &str,
+    space: &str,
+    rename: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let targets = space_links(text)
+        .into_iter()
+        .filter(|link| link.space == space)
+        .filter_map(|link| Some((link.target.clone(), rename(link.path)?)));
+    splice(text, targets)
 }
 
 // Replaces every link slug `rename` maps, keeping headings and aliases; `None` if unchanged.
@@ -250,6 +313,42 @@ Skip \\[[gh:o/r#3]], ![[gh:o/r#4]], `[[gh:o/r#5]]`, [[gh:o/r]], [[gh:o/r#6#x]].
             ),
         );
         assert_eq!(rewrite_gh_links("[[gh:o/r#1]]", &old, &new), None);
+    }
+
+    #[test]
+    fn finds_space_links_outside_code_only() {
+        let text = "- [[@team/projects/x]] and [[ @team-2/a/b#Part | B ]]
+Skip [[@team]], [[@/x]], [[@Team/x]], [[@-t/x]], [[@team/]], `[[@team/c]]`, \\[[@team/d]].
+```
+[[@team/e]]
+```
+";
+        let found: Vec<(&str, &str, &str)> = space_links(text)
+            .into_iter()
+            .map(|link| (link.space, link.path, &text[link.target]))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("team", "projects/x", "projects/x"),
+                ("team-2", "a/b", "a/b"),
+            ],
+        );
+    }
+
+    #[test]
+    fn rewrites_one_spaces_links_and_keeps_headings_and_aliases() {
+        let text = "[[@team/a]] [[@team/a#H|A]] [[@other/a]] [[a]] [[@team/b]]\n";
+        let rewritten =
+            rewrite_space_links(text, "team", |path| (path == "a").then(|| "z/a".to_owned()));
+        assert_eq!(
+            rewritten.as_deref(),
+            Some("[[@team/z/a]] [[@team/z/a#H|A]] [[@other/a]] [[a]] [[@team/b]]\n"),
+        );
+        assert_eq!(
+            rewrite_space_links(text, "none", |_| Some("x".to_owned())),
+            None
+        );
     }
 
     #[test]

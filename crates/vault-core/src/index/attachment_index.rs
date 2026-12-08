@@ -163,6 +163,7 @@ impl Worker {
             body: body.unwrap_or_default(),
             links: Vec::new(),
             gh_refs: Vec::new(),
+            space_links: Vec::new(),
             embeds: Vec::new(),
             observations: Vec::new(),
             event: None,

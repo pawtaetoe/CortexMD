@@ -39,6 +39,7 @@ mod folder_view;
 mod gh_refs;
 mod notion_import;
 mod review;
+mod space_links;
 mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};

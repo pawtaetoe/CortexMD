@@ -1,6 +1,6 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::{code_free_lines, gh_links, note_links};
+use crate::index::links::{code_free_lines, gh_links, note_links, space_links};
 use crate::notes::calendar::{DatedTask, EventDates, dated_tasks};
 use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
@@ -28,6 +28,8 @@ pub struct NoteFacts {
     pub links: Vec<String>,
     // `[[gh:…]]` issue references, a scheme apart from note links (docs/02 §2).
     pub gh_refs: Vec<IssueRef>,
+    // `[[@space/path]]` links, a scheme never resolved in this vault (docs/06 §5).
+    pub space_links: Vec<SpaceRef>,
     pub embeds: Vec<Embed>,
     pub observations: Vec<Observation>,
     // Set when the frontmatter has a `date` (docs/01 §7).
@@ -35,6 +37,13 @@ pub struct NoteFacts {
     pub tasks: Vec<DatedTask>,
     // The frontmatter as a JSON object, for folder views (docs/03 §4 item 3).
     pub properties: String,
+}
+
+// A link's space slug and the page path inside the space, as written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SpaceRef {
+    pub space: String,
+    pub path: String,
 }
 
 // An embedded attachment and the display name the note gives it.
@@ -81,6 +90,13 @@ impl NoteFacts {
             gh_refs: gh_links(envelope.body)
                 .into_iter()
                 .map(|link| link.issue)
+                .collect(),
+            space_links: space_links(envelope.body)
+                .into_iter()
+                .map(|link| SpaceRef {
+                    space: link.space.to_owned(),
+                    path: link.path.to_owned(),
+                })
                 .collect(),
             embeds: lines.iter().filter_map(|(_, line)| embed(line)).collect(),
             observations: lines
@@ -227,6 +243,13 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         assert_eq!(
             facts.gh_refs,
             vec![IssueRef::parse("pawtaetoe/cortexmd#42").unwrap()],
+        );
+        assert_eq!(
+            facts.space_links,
+            vec![SpaceRef {
+                space: "team".to_owned(),
+                path: "notes/x".to_owned(),
+            }],
         );
         assert_eq!(
             facts.embeds,

@@ -195,6 +195,10 @@ impl Indexer {
         self.db.notes_referencing(issue)
     }
 
+    pub(crate) fn notes_linking_space(&self, space: &str) -> Result<Vec<String>> {
+        self.db.notes_linking_space(space)
+    }
+
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
         self.db.linked_notes(path)
     }

@@ -721,8 +721,8 @@ export function App({ vault, initial, onSwitched }) {
           ? await createSubPage(parentPath, '')
           : await createNote(undefined, undefined, side)
         await loadNotes()
-        // A new page starts with naming it.
-        return await openNote(entry, 'title')
+        // A new page starts with naming it: "Untitled" is selected, so typing replaces it.
+        return await openNote(entry, 'rename')
       } catch (error) {
         setOpenError({ entry: null, message: errorMessage(error) })
         return false

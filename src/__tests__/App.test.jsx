@@ -180,6 +180,8 @@ describe('App, New page', () => {
     const title = container.querySelector('input[aria-label="Title"]')
     expect(title.value).toBe('Untitled')
     expect(document.activeElement).toBe(title)
+    // Selected whole, so the name typed replaces "Untitled" instead of following it.
+    expect([title.selectionStart, title.selectionEnd]).toEqual([0, 'Untitled'.length])
   })
 })
 

@@ -21,6 +21,7 @@ import 'editor_overlay.dart';
 import 'inline_look.dart';
 import 'keyboard_bar.dart';
 import 'line_row.dart';
+import 'thread_margin.dart';
 import 'threads_panel.dart';
 
 // How near an edge a drag starts the page scrolling, and its fastest step per frame.
@@ -123,7 +124,7 @@ class _EditorViewState extends State<EditorView> {
   }
 
   late final Widget _header = Padding(
-    padding: const EdgeInsets.only(left: handleGutter),
+    padding: const EdgeInsets.only(left: handleGutter, right: threadGutter),
     child: widget.header,
   );
 
@@ -156,11 +157,12 @@ class _EditorViewState extends State<EditorView> {
             return ListView.builder(
               controller: _scroll,
               // The header's save line takes the top 20 of the page's usual 56; each row's
-              // block handle stands in the left margin.
+              // block handle stands in the left margin, its thread icons in the right. On a
+              // phone the thread gutter is wider than a finger's margin, so it is the margin.
               padding: EdgeInsets.fromLTRB(
                 side - handleGutter,
                 36,
-                phone ? Space.lg : side,
+                phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),
               itemCount: _editor.lineCount + 2,

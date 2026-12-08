@@ -507,6 +507,13 @@ class RustBackend implements Backend {
   @override
   Future<PageDoc> acceptChange(String path, String rev, String id) =>
       _app.acceptChange(path: path, rev: rev, id: id);
+
+  @override
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) =>
+      _app.deleteThreadComment(path: path, id: id, index: index);
+
+  @override
+  Future<String?> signedInUser() async => (await serverState()).user;
 }
 
 // Words for a failed call: app-core's own, else a plain fallback.

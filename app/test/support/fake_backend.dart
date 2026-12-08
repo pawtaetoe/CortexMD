@@ -863,6 +863,13 @@ class FakeBackend implements Backend {
   Future<PageDoc> acceptChange(String path, String rev, String id) => _threadOp('accept $path $id');
 
   @override
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) async =>
+      ThreadAnswer(queued: false, page: await _threadOp('delete $path $id $index'));
+
+  @override
+  Future<String?> signedInUser() async => _server.user;
+
+  @override
   Future<PdfPage> pdfFirstPage(String file, int width) async {
     pdfReads.add(file);
     return PdfPage(png: Uint8List(0), width: width, height: width * 4 ~/ 3);

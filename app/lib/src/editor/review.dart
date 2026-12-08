@@ -56,6 +56,8 @@ class PageReview {
     required this._write,
   }) : threads = ValueNotifier(backend.reviewThreads(_review.value)) {
     _review.addListener(_read);
+    // Only where people comment through the server do comments carry their user name.
+    if (rights.startsThreads) _whoAmI();
   }
 
   final EditorBackend backend;
@@ -71,10 +73,22 @@ class PageReview {
   final busy = ValueNotifier(false);
   // What the last answer did, or why it failed, in words.
   final note = ValueNotifier<({String words, bool problem})?>(null);
+  // The signed-in user's name, whose comments can be deleted; null until known or unpaired.
+  final me = ValueNotifier<String?>(null);
+  var _disposed = false;
 
   bool get open => view.value is! ThreadsClosed;
 
   void _read() => threads.value = backend.reviewThreads(_review.value);
+
+  Future<void> _whoAmI() async {
+    try {
+      final name = await backend.signedInUser();
+      if (!_disposed) me.value = name;
+    } on Object {
+      // Unknown, so no comment offers Delete.
+    }
+  }
 
   ReviewThread? threadOf(String id) {
     for (final thread in threads.value) {
@@ -121,7 +135,15 @@ class PageReview {
 
   Future<bool> accept(String id) => _run((rev) => backend.acceptChange(path, rev, id));
 
+  // Deletes the user's own comment `index` of thread `id`; the last one takes the thread.
+  Future<bool> deleteComment(String id, int index) => _run((rev) async {
+    final answer = await backend.deleteThreadComment(path, id, index);
+    note.value = (words: answer.queued ? _deleteQueued : 'Comment deleted.', problem: false);
+    return answer.page;
+  });
+
   static const _queued = 'Sent. It shows for everyone once the server has it.';
+  static const _deleteQueued = 'Deleted here. It goes for everyone once the server has it.';
 
   Future<bool> _run(Future<PageDoc> Function(String rev) write, {ThreadsView? then}) async {
     if (busy.value) return false;
@@ -142,8 +164,9 @@ class PageReview {
   }
 
   void dispose() {
+    _disposed = true;
     _review.removeListener(_read);
-    for (final notifier in [threads, view, hovered, busy, note]) {
+    for (final notifier in [threads, view, hovered, busy, note, me]) {
       notifier.dispose();
     }
   }
@@ -166,6 +189,26 @@ String? threadOf(List<Mark> marks) {
     if (mark.type == 'reviewHighlight') return mark.attrs?['commentId'] as String?;
   }
   return null;
+}
+
+// The threads whose marks `inline` holds, in order, each with its first passage's span.
+List<({String id, int start, int end})> threadsIn(Inline inline) {
+  final found = <({String id, int start, int end})>[];
+  var at = 0;
+  for (final run in inline.runs) {
+    final id = threadOf(run.marks);
+    final next = at + run.text.length;
+    if (id != null) {
+      final last = found.lastOrNull;
+      if (last != null && last.id == id && last.end == at) {
+        found.last = (id: id, start: last.start, end: next);
+      } else if (!found.any((each) => each.id == id)) {
+        found.add((id: id, start: at, end: next));
+      }
+    }
+    at = next;
+  }
+  return found;
 }
 
 // Whether `inline` holds a mark of any thread in `ids`.

@@ -1187,6 +1187,38 @@ class EditorController {
     if (id != null) _review!.show(focus: id);
   }
 
+  // Alt+↓ (`step` 1) or Alt+↑ (-1): the thread whose passage comes next after the caret, or
+  // before it, wrapping around, opens with its passage selected. False on a page without any.
+  bool stepThread(int step) {
+    final review = _review;
+    if (review == null) return false;
+    final passages = <({int line, String id, int start, int end})>[];
+    for (var index = 0; index < _doc.length; index++) {
+      for (final passage in threadsIn(_doc[index].inline)) {
+        if (passages.any((seen) => seen.id == passage.id)) continue;
+        passages.add((line: index, id: passage.id, start: passage.start, end: passage.end));
+      }
+    }
+    if (passages.isEmpty) return false;
+    final range = _range();
+    final line = range?.startLine ?? -1;
+    final offset = range?.startOffset ?? 0;
+    final next = step > 0
+        ? passages.firstWhere(
+            (each) => each.line > line || (each.line == line && each.start > offset),
+            orElse: () => passages.first,
+          )
+        : passages.lastWhere(
+            (each) => each.line < line || (each.line == line && each.start < offset),
+            orElse: () => passages.last,
+          );
+    final id = _doc[next.line].id;
+    setSelection(DocSelection(DocPosition(id, next.start), DocPosition(id, next.end)));
+    reveal(id);
+    review.show(focus: next.id);
+    return true;
+  }
+
   static String? _threadUnder(LineHandle handle, LineTextController line, Offset global) {
     final render = handle.render;
     if (render == null) return null;

@@ -20,6 +20,7 @@ import '../model/line.dart';
 import '../model/selection.dart';
 import 'atom_block.dart';
 import 'block_handle.dart';
+import 'thread_margin.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
@@ -125,19 +126,31 @@ class LineBody extends StatelessWidget {
     for (final rail in shape.rails.reversed) {
       body = _RailBox(rail: rail, palette: palette, child: body);
     }
+    final review = editor.review;
+    final line = handle.controller;
+    final top = shape.calloutTitle != null ? Space.sm : inset;
     return Padding(
       padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: EdgeInsets.only(top: shape.calloutTitle != null ? Space.sm : inset),
+            padding: EdgeInsets.only(top: top),
             // A page that can't be edited has no handles, only their gutter.
             child: editor.editable
                 ? BlockHandle(editor: editor, lineId: handle.lineId)
                 : const SizedBox(width: handleGutter),
           ),
           Expanded(child: body),
+          Padding(
+            padding: EdgeInsets.only(top: top),
+            child: SizedBox(
+              width: threadGutter,
+              child: review == null || line == null
+                  ? null
+                  : ThreadMargin(review: review, line: line),
+            ),
+          ),
         ],
       ),
     );

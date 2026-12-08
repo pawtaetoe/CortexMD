@@ -1,7 +1,8 @@
 // The editor's keys, seen by the focused line before its EditableText: what crosses lines,
 // the undo log, open menus and whole blocks (Ctrl+Shift+Up/Down moves, Ctrl+D copies,
-// Ctrl+/ opens the block menu) is handled here; the rest (typing, moves within a line) is
-// left to it. Nothing is handled while an input method composes.
+// Ctrl+/ opens the block menu), and Alt+Up/Down between review threads, is handled here; the
+// rest (typing, moves within a line) is left to it. Nothing is handled while an input method
+// composes.
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -37,6 +38,14 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
       case LogicalKeyboardKey.escape:
         editor.closeMenu();
         return KeyEventResult.handled;
+    }
+  }
+
+  // Alt+↓ and Alt+↑ step through the page's review threads, on any page that has them.
+  if (keys.isAltPressed && !command && !shift) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.arrowUp:
+        return done(editor.stepThread(key == LogicalKeyboardKey.arrowDown ? 1 : -1));
     }
   }
 

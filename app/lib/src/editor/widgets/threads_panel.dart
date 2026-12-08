@@ -1,12 +1,13 @@
 // The page's review threads in a sheet along the editor's right edge: each thread's
-// passage, its proposed change, its comments by writer, and a reply with Resolve (and
-// Accept for a change); or a new thread on the selected passage. Closed, a quiet button at
+// passage, its proposed change, its comments by writer (the user's own with Delete), and a
+// reply with Resolve (and Accept for a change); or a new thread on the selected passage. Closed, a quiet button at
 // the top right opens it. It listens to the review alone, so opening it or hovering a card
 // rebuilds neither the page nor its rows.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/review.dart';
 import '../../ui/buttons.dart';
+import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
@@ -320,6 +321,19 @@ class _ThreadCardState extends State<ThreadCard> {
     if (await _review.reply(widget.thread.id, text)) _reply.clear();
   }
 
+  Future<void> _delete(int index) async {
+    final last = widget.thread.comments.length == 1;
+    final sure = await confirm(
+      context,
+      title: 'Delete your comment?',
+      body: last
+          ? 'It’s the only comment, so the thread goes too. Its passage stays as plain text.'
+          : 'It’s removed for everyone who sees this page.',
+      action: 'Delete',
+    );
+    if (sure) await _review.deleteComment(widget.thread.id, index);
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
@@ -384,11 +398,29 @@ class _ThreadCardState extends State<ThreadCard> {
                 ),
               ),
             ],
-            for (final comment in thread.comments) ...[
+            for (final (index, comment) in thread.comments.indexed) ...[
               const SizedBox(height: Space.sm),
-              Text(
-                comment.writer,
-                style: small.copyWith(fontWeight: FontWeight.w600, color: palette.text),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      comment.writer,
+                      style: small.copyWith(fontWeight: FontWeight.w600, color: palette.text),
+                    ),
+                  ),
+                  ValueListenableBuilder<String?>(
+                    valueListenable: _review.me,
+                    builder: (context, me, _) => me != null && me == comment.writer
+                        ? Pressable(
+                            label: 'Delete your comment',
+                            onPressed: () => _delete(index),
+                            padding: const EdgeInsets.all(2),
+                            radius: Space.xs,
+                            child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
               const SizedBox(height: 2),
               SelectableText(comment.text, style: body),

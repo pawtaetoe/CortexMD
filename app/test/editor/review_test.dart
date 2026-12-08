@@ -5,7 +5,9 @@ import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
+import 'package:cortexmd/src/editor/review.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
@@ -144,6 +146,96 @@ void main() {
 
     expect(backend.threadOps, ['start $editorPage First: Why first?']);
     expect(find.byType(ThreadCard), findsOneWidget);
+  });
+
+  testWidgets('a line with a thread shows its icon in the margin, which opens it', (tester) async {
+    await openPage(tester, _body, backend: _reviewed());
+    expect(find.byType(ThreadIcon), findsOneWidget);
+    expect(find.bySemanticsLabel('Open comment on “this passage”'), findsOneWidget);
+
+    await tester.tap(find.byType(ThreadIcon));
+    await tester.pumpAndSettle();
+    expect(find.byType(ThreadCard), findsOneWidget);
+  });
+
+  testWidgets('Alt+↓ and Alt+↑ step through the threads from the caret, wrapping', (tester) async {
+    final backend = _reviewed();
+    backend.threads['review'] = [
+      _thread,
+      const ReviewThread(id: 'c2', title: '“line”', comments: []),
+    ];
+    final body = {
+      'type': 'doc',
+      'content': [
+        ...(_body['content']! as List).take(2),
+        {
+          'type': 'paragraph',
+          'content': [_text('Last '), _text('line', 'c2'), _text('.')],
+        },
+      ],
+    };
+    final (editor, _) = await openPage(tester, body, backend: backend);
+    expect(find.byType(ThreadIcon), findsNWidgets(2));
+    await caret(tester, editor, 0, 2);
+    final review = editor.review!;
+    (String?, int, int) shown() {
+      final selection = editor.selection!;
+      final open = review.view.value;
+      return (
+        open is ThreadsOpen ? open.focus : null,
+        editor.document.indexOf(selection.base.line),
+        selection.extent.offset,
+      );
+    }
+
+    final counts = BuildCounts()..start();
+    await press(tester, LogicalKeyboardKey.arrowDown, alt: true);
+    counts.stop();
+    expect(shown(), ('c1', 1, 17));
+    expect(counts.of(LineBody), 0);
+    expect(counts.of(PageBody), 0);
+    await press(tester, LogicalKeyboardKey.arrowDown, alt: true);
+    expect(shown(), ('c2', 2, 9));
+    await press(tester, LogicalKeyboardKey.arrowDown, alt: true);
+    expect(shown(), ('c1', 1, 17));
+    await press(tester, LogicalKeyboardKey.arrowUp, alt: true);
+    expect(shown(), ('c2', 2, 9));
+  });
+
+  testWidgets('your own comment can be deleted, once confirmed', (tester) async {
+    final backend = _reviewed(
+      rights: const PageRights(access: EditAccess.comment, startsThreads: true),
+    )..paired = true;
+    backend.threads['review'] = [
+      const ReviewThread(
+        id: 'c1',
+        title: '“this passage”',
+        comments: [
+          ThreadComment(writer: 'grace', text: 'Shorter, perhaps?'),
+          ThreadComment(writer: 'ada', text: 'Agreed.'),
+        ],
+      ),
+    ];
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    editor.review!.show();
+    await tester.pumpAndSettle();
+
+    // Only ada's own comment offers Delete.
+    final delete = find.bySemanticsLabel('Delete your comment');
+    expect(delete, findsOneWidget);
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete your comment?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.threadOps, isEmpty);
+
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(backend.threadOps, ['delete $editorPage c1 1']);
+    expect(find.text('Comment deleted.'), findsOneWidget);
   });
 
   testWidgets('read-only: selection and copy only', (tester) async {

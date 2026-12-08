@@ -40,10 +40,13 @@ Future<void> press(
   LogicalKeyboardKey key, {
   bool shift = false,
   bool control = false,
+  bool alt = false,
 }) async {
   if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
   if (control) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  if (alt) await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
   await tester.sendKeyEvent(key);
+  if (alt) await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
   if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
   await tester.pump();

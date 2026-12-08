@@ -55,4 +55,10 @@ abstract interface class EditorBackend implements MarkdownCodec {
   Future<PageDoc> resolveThread(String path, String rev, String id);
 
   Future<PageDoc> acceptChange(String path, String rev, String id);
+
+  // Deletes the user's own comment `index` of thread `id` on a space or shared page.
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index);
+
+  // The user name the server knows this device by, which signs its comments; null unpaired.
+  Future<String?> signedInUser();
 }

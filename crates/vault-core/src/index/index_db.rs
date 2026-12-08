@@ -80,8 +80,8 @@ const SCHEMA: &str = "
 // are never hits (docs/01 §1).
 const HIT_COLUMNS: &str =
     "n.path, n.title, n.type, n.status, n.write_policy, n.open_reviews, n.rev_hash";
-const HIT_FILTER: &str =
-    "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4) AND NOT n.template";
+const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.status = ?4)
+    AND (?5 IS NULL OR n.path LIKE ?5 ESCAPE '\\') AND NOT n.template";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
 // Trigram matching needs at least three characters.
@@ -155,11 +155,13 @@ pub struct SearchHit {
     pub rev_hash: RevHash,
 }
 
-// Frontmatter values a search keeps to; `None` matches any.
+// Frontmatter values a search keeps to, and the path prefix it keeps under; `None` matches
+// any.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SearchFilter<'a> {
     pub note_type: Option<&'a str>,
     pub status: Option<&'a str>,
+    pub under: Option<&'a str>,
 }
 
 // Disposable search and link index in `.cortex/index.db` (docs/02 §2).
@@ -303,6 +305,9 @@ impl IndexDb {
     ) -> Result<Vec<SearchHit>> {
         let limit = limit as i64;
         let (note_type, status) = (filter.note_type, filter.status);
+        let under = filter
+            .under
+            .map(|prefix| format!("{}%", escape_like(prefix)));
         if !query.chars().any(is_cjk) {
             return match fts_query(query) {
                 Some(fts) => self.hits(
@@ -312,7 +317,7 @@ impl IndexDb {
                          WHERE notes_fts MATCH ?1 AND {HIT_FILTER}
                          ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2"
                     ),
-                    params![fts, limit, note_type, status],
+                    params![fts, limit, note_type, status, under],
                 ),
                 None => Ok(Vec::new()),
             };
@@ -325,7 +330,7 @@ impl IndexDb {
                      FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
                      WHERE notes_cjk MATCH ?1 AND {HIT_FILTER} ORDER BY rank LIMIT ?2"
                 ),
-                params![quote_phrase(query), limit, note_type, status],
+                params![quote_phrase(query), limit, note_type, status, under],
             );
         }
         self.hits(
@@ -334,7 +339,7 @@ impl IndexDb {
                  WHERE n.title LIKE '%' || ?1 || '%' ESCAPE '\\' AND {HIT_FILTER}
                  ORDER BY n.title LIMIT ?2"
             ),
-            params![escape_like(query), limit, note_type, status],
+            params![escape_like(query), limit, note_type, status, under],
         )
     }
 
@@ -790,7 +795,7 @@ fn escape_like(text: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x3040..=0x30FF // Hiragana, Katakana.
         | 0x3400..=0x4DBF // CJK Extension A.
@@ -860,7 +865,11 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 3);
         let filtered = |note_type, status| {
-            let filter = SearchFilter { note_type, status };
+            let filter = SearchFilter {
+                note_type,
+                status,
+                under: None,
+            };
             paths(db.search_filtered("consensus", &filter, 10).unwrap())
         };
         assert_eq!(filtered(Some("essay"), None), vec!["essay.md"]);
@@ -869,6 +878,16 @@ mod tests {
             filtered(Some("essay"), Some("active")),
             Vec::<String>::new()
         );
+        // A prefix keeps to paths starting with it, `_` and `%` matching only themselves.
+        let under = |prefix| {
+            let filter = SearchFilter {
+                under: Some(prefix),
+                ..SearchFilter::default()
+            };
+            paths(db.search_filtered("consensus", &filter, 10).unwrap())
+        };
+        assert_eq!(under("pla"), vec!["plan.md"]);
+        assert_eq!(under("p_an"), Vec::<String>::new());
 
         let hit = &db
             .search_filtered("raft", &SearchFilter::default(), 10)

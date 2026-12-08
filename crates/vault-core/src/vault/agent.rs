@@ -292,22 +292,7 @@ impl Vault {
         actor: &Actor,
     ) -> Result<RevHash> {
         let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
-        let frontmatter = Envelope::split(&text).frontmatter_map().unwrap_or_default();
-        let current = EventDates::from_frontmatter(&frontmatter)
-            .ok_or_else(|| VaultError::NotFound(format!("an event date on {}", path.as_str())))?;
-        let rejected = |problem: &str| VaultError::FrontmatterRejected {
-            path: path.as_str().to_owned(),
-            problem: problem.to_owned(),
-        };
-        let shift = days_between(&current.date, date)
-            .ok_or_else(|| rejected("would set date to something other than a YYYY-MM-DD day"))?;
-        let mut edits = vec![("date", Some(Value::from(date)))];
-        if frontmatter.contains_key("end") {
-            let end = shifted_date(&current.end, shift)
-                .ok_or_else(|| rejected("would set end past the year 9999"))?;
-            edits.push(("end", Some(Value::from(end))));
-        }
-        let edited = with_properties(path, &text, &edits)?;
+        let edited = moved_event(path, &text, date)?;
         self.save(path, edited.as_bytes(), Some(expected), actor)
     }
 
@@ -358,6 +343,26 @@ impl Vault {
         pages.dedup_by(|a, b| a.path == b.path);
         Ok(pages)
     }
+}
+
+// Event note `text` moved to start on `date`, its `end` shifted by as many days.
+pub(super) fn moved_event(path: &VaultPath, text: &str, date: &str) -> Result<String> {
+    let frontmatter = Envelope::split(text).frontmatter_map().unwrap_or_default();
+    let current = EventDates::from_frontmatter(&frontmatter)
+        .ok_or_else(|| VaultError::NotFound(format!("an event date on {}", path.as_str())))?;
+    let rejected = |problem: &str| VaultError::FrontmatterRejected {
+        path: path.as_str().to_owned(),
+        problem: problem.to_owned(),
+    };
+    let shift = days_between(&current.date, date)
+        .ok_or_else(|| rejected("would set date to something other than a YYYY-MM-DD day"))?;
+    let mut edits = vec![("date", Some(Value::from(date)))];
+    if frontmatter.contains_key("end") {
+        let end = shifted_date(&current.end, shift)
+            .ok_or_else(|| rejected("would set end past the year 9999"))?;
+        edits.push(("end", Some(Value::from(end))));
+    }
+    with_properties(path, text, &edits)
 }
 
 // `projects/<project>.md` for a kebab-case project name.

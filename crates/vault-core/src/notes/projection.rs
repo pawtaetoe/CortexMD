@@ -19,6 +19,7 @@ const TOKEN_MARK: char = '?';
 pub const TOKEN_LEN: usize = 16;
 // Opens the frontmatter block.
 const FENCE: &str = "---\n";
+const ATTACHMENTS_DIR: &str = ".attachments/";
 // Frontmatter keys whose value may name an attachment (docs/01 §2).
 const ATTACHMENT_KEYS: [&str; 2] = ["cover", "icon"];
 const MAX_EXT_CHARS: usize = 10;
@@ -121,6 +122,30 @@ pub struct Projection<'a> {
 }
 
 impl Projection<'_> {
+    // The owner's path for guest path `guest`, when the guest can see what is there: a note
+    // in the namespace, or a visible attachment.
+    pub fn owner_path(&self, guest: &str) -> Option<String> {
+        match guest.strip_prefix(ATTACHMENTS_DIR) {
+            Some(name) => self
+                .attachments
+                .iter()
+                .find(|(_, seen)| seen.as_str() == name)
+                .map(|(owner, _)| format!("{ATTACHMENTS_DIR}{owner}")),
+            None => self.scope.to_owner(guest),
+        }
+    }
+
+    // The guest's path for owner path `owner`, when they can see it.
+    pub fn guest_path(&self, owner: &str) -> Option<String> {
+        match owner.strip_prefix(ATTACHMENTS_DIR) {
+            Some(name) => self
+                .attachments
+                .get(name)
+                .map(|guest| format!("{ATTACHMENTS_DIR}{guest}")),
+            None => self.scope.to_guest(owner),
+        }
+    }
+
     // `text` as the guest sees it.
     pub fn project(&self, text: &str) -> String {
         let targets = spans(text).into_iter().filter_map(|link| {

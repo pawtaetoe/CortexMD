@@ -152,6 +152,35 @@ impl<'de> serde::Deserialize<'de> for ErrorCode {
 }
 
 impl VaultError {
+    // The error naming `path` wherever it names a file, so a guest never reads the owner's
+    // paths (docs/06 §10). Errors naming no file stay as they are.
+    pub fn naming(self, path: &str) -> Self {
+        let path = path.to_owned();
+        match self {
+            Self::NotFound(_) => Self::NotFound(path),
+            Self::PathInvalid { reason, .. } => Self::PathInvalid { path, reason },
+            Self::AlreadyExists(_) => Self::AlreadyExists(path),
+            Self::PolicyDenied { policy, .. } => Self::PolicyDenied { path, policy },
+            Self::StaleRev { current, .. } => Self::StaleRev { path, current },
+            Self::AmbiguousQuote { quote, matches, .. } => Self::AmbiguousQuote {
+                path,
+                quote,
+                matches,
+            },
+            Self::Conflict { current, .. } => Self::Conflict { path, current },
+            Self::NotAnImage(_) => Self::NotAnImage(path),
+            Self::FrontmatterRejected { problem, .. } => {
+                Self::FrontmatterRejected { path, problem }
+            }
+            Self::FileInUse(_) => Self::FileInUse(path),
+            Self::ReadOnlyFile(_) => Self::ReadOnlyFile(path),
+            Self::InsideVault(_) | Self::HoldsVault(_) | Self::ImportRefused(_) => {
+                Self::NotFound(path)
+            }
+            error => error,
+        }
+    }
+
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::NotFound(_) => ErrorCode::NotFound,

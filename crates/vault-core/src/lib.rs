@@ -59,5 +59,5 @@ pub use sync::server::sync_upload_dir;
 pub use vault::{
     Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, FOLDER_VIEW_LIMIT,
     FolderListing, Imported, LocalTime, LoggedSession, Moved, NoteDraft, NoteSlice, Outline,
-    OutlineLink, SharedFile, Vault, is_conflict_copy,
+    OutlineLink, ProjectedEdit, SharedFile, Vault, is_conflict_copy,
 };

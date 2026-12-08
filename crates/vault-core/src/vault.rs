@@ -37,6 +37,7 @@ mod across;
 mod agent;
 mod folder_view;
 mod gh_refs;
+mod guest;
 mod notion_import;
 mod review;
 mod shared;
@@ -45,6 +46,7 @@ mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
 pub use folder_view::{FOLDER_VIEW_LIMIT, FolderListing};
+pub use guest::ProjectedEdit;
 pub use shared::{CommentOp, Commented, SharedFile};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.

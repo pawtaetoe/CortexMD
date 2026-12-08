@@ -14,6 +14,9 @@ use crate::server_commands::{ServerInfo, info, open_server_side};
 use crate::server_link::{ServerLink, Session};
 
 const MAX_NAME_LEN: usize = 100;
+// The server's own limit for a display name.
+const MAX_DISPLAY_NAME_LEN: usize = 64;
+const DISPLAY_NAME_RULE: &str = "Use up to 64 characters, on one line.";
 
 pub(crate) const REFUSED: &str =
     "The server no longer accepts this device. Pair it again in Settings → Server.";
@@ -181,6 +184,31 @@ pub(crate) async fn me(link: &ServerLink) -> CommandResult<Me> {
     link.api().get(&session, "/api/v1/me").await.map_err(failed)
 }
 
+// The name others see for this account, as the server keeps it (docs/06 §3).
+pub(crate) async fn rename_me(link: &ServerLink, name: &str) -> CommandResult<Me> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CommandError::new(
+            ErrorCode::PathInvalid,
+            "Enter your name.",
+        ));
+    }
+    if name.chars().count() > MAX_DISPLAY_NAME_LEN || name.chars().any(char::is_control) {
+        return Err(CommandError::new(ErrorCode::PathInvalid, DISPLAY_NAME_RULE));
+    }
+    let session = session(link).await?;
+    let body = serde_json::json!({ "name": name });
+    link.api()
+        .patch(&session, "/api/v1/me", &body)
+        .await
+        .map_err(|error| match error {
+            ApiError::Code(ErrorCode::PolicyDenied, _) => {
+                CommandError::new(ErrorCode::PathInvalid, DISPLAY_NAME_RULE)
+            }
+            other => failed(other),
+        })
+}
+
 // Revokes a device; true when it was this one, which is then signed out here.
 pub(crate) async fn revoke_device(link: &ServerLink, device_id: &str) -> CommandResult<bool> {
     let session = session(link).await?;
@@ -220,6 +248,10 @@ pub(crate) async fn invite_person(
 impl App {
     pub async fn server_me(&self) -> CommandResult<Me> {
         me(&self.server).await
+    }
+
+    pub async fn server_rename_me(&self, name: String) -> CommandResult<Me> {
+        rename_me(&self.server, &name).await
     }
 
     pub async fn server_devices(&self) -> CommandResult<Vec<Device>> {
@@ -388,6 +420,37 @@ mod tests {
             serde_json::to_value(me).unwrap()["deviceId"],
             json!("alice-laptop")
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn renaming_sends_the_trimmed_name_and_refuses_unusable_ones_first() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&sent);
+        let routes = Router::new().route(
+            "/api/v1/me",
+            axum::routing::patch(move |axum::Json(body): axum::Json<Value>| async move {
+                kept.lock().unwrap().push(body.clone());
+                if body["name"] == "Taken" {
+                    let refusal = json!({ "code": "POLICY_DENIED" });
+                    return Err((axum::http::StatusCode::FORBIDDEN, axum::Json(refusal)));
+                }
+                Ok(axum::Json(json!({
+                    "user": "alice", "name": body["name"], "email": "alice@example.com",
+                    "admin": true, "guest": false, "deviceId": "alice-laptop", "canEmail": false,
+                })))
+            }),
+        );
+        let (link, _dir) = paired(routes).await;
+        let me = rename_me(&link, "  Alice Liddell ").await.unwrap();
+        assert_eq!(serde_json::to_value(me).unwrap()["name"], "Alice Liddell");
+
+        for bad in [" ".to_owned(), "a\nb".to_owned(), "x".repeat(65)] {
+            let error = rename_me(&link, &bad).await.unwrap_err();
+            assert_eq!(error.code(), ErrorCode::PathInvalid, "{bad:?}");
+        }
+        assert_eq!(*sent.lock().unwrap(), [json!({ "name": "Alice Liddell" })]);
+        let refused = rename_me(&link, "Taken").await.unwrap_err();
+        assert_eq!(refused.message(), Some(DISPLAY_NAME_RULE));
     }
 
     #[tokio::test(flavor = "multi_thread")]

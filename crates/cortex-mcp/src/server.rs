@@ -344,13 +344,7 @@ impl CortexMcp {
                                 annotations: &annotations,
                             };
                             let owner = lens.commentable(side, &path)?;
-                            vault.guest_edit(
-                                &owner,
-                                &edit,
-                                &expected?,
-                                &lens.projection,
-                                actor,
-                            )?
+                            vault.guest_edit(&owner, &edit, &expected?, &lens.projection, actor)?
                         }
                         None => vault.review_note(&path, &expected?, mode, &annotations, actor)?,
                     };

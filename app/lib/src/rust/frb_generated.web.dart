@@ -9,7 +9,10 @@
 import 'api/app.dart';
 import 'api/page.dart';
 import 'api/settings.dart';
+import 'api/sharing.dart';
+import 'api/spaces.dart';
 import 'api/tree.dart';
+import 'api/views.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -56,7 +59,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccessImpact dco_decode_access_impact(dynamic raw);
+
+  @protected
   Account dco_decode_account(dynamic raw);
+
+  @protected
+  AddedMember dco_decode_added_member(dynamic raw);
 
   @protected
   AgentTokenEntry dco_decode_agent_token_entry(dynamic raw);
@@ -71,10 +80,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  LinkChange dco_decode_box_autoadd_link_change(dynamic raw);
+
+  @protected
+  NewLink dco_decode_box_autoadd_new_link(dynamic raw);
+
+  @protected
   NoteBase dco_decode_box_autoadd_note_base(dynamic raw);
+
+  @protected
+  SentInvite dco_decode_box_autoadd_sent_invite(dynamic raw);
 
   @protected
   ServerState dco_decode_box_autoadd_server_state(dynamic raw);
@@ -86,7 +107,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeError dco_decode_bridge_error(dynamic raw);
 
   @protected
+  CalendarEvent dco_decode_calendar_event(dynamic raw);
+
+  @protected
+  CalendarRange dco_decode_calendar_range(dynamic raw);
+
+  @protected
+  CalendarTask dco_decode_calendar_task(dynamic raw);
+
+  @protected
+  ChangeDiff dco_decode_change_diff(dynamic raw);
+
+  @protected
   DeviceEntry dco_decode_device_entry(dynamic raw);
+
+  @protected
+  DiffLine dco_decode_diff_line(dynamic raw);
+
+  @protected
+  DirectAccess dco_decode_direct_access(dynamic raw);
+
+  @protected
+  FolderPage dco_decode_folder_page(dynamic raw);
+
+  @protected
+  FolderPages dco_decode_folder_pages(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -95,13 +140,46 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  InheritedAccess dco_decode_inherited_access(dynamic raw);
+
+  @protected
+  IssuedLink dco_decode_issued_link(dynamic raw);
+
+  @protected
+  LinkChange dco_decode_link_change(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
   List<AgentTokenEntry> dco_decode_list_agent_token_entry(dynamic raw);
 
   @protected
   List<BinEntry> dco_decode_list_bin_entry(dynamic raw);
 
   @protected
+  List<CalendarEvent> dco_decode_list_calendar_event(dynamic raw);
+
+  @protected
+  List<CalendarTask> dco_decode_list_calendar_task(dynamic raw);
+
+  @protected
   List<DeviceEntry> dco_decode_list_device_entry(dynamic raw);
+
+  @protected
+  List<DiffLine> dco_decode_list_diff_line(dynamic raw);
+
+  @protected
+  List<DirectAccess> dco_decode_list_direct_access(dynamic raw);
+
+  @protected
+  List<FolderPage> dco_decode_list_folder_page(dynamic raw);
+
+  @protected
+  List<InheritedAccess> dco_decode_list_inherited_access(dynamic raw);
+
+  @protected
+  List<List<DiffLine>> dco_decode_list_list_diff_line(dynamic raw);
 
   @protected
   List<MovedPage> dco_decode_list_moved_page(dynamic raw);
@@ -110,13 +188,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageVersion> dco_decode_list_page_version(dynamic raw);
 
   @protected
+  List<PickPerson> dco_decode_list_pick_person(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<PropertyEdit> dco_decode_list_property_edit(dynamic raw);
+
+  @protected
+  List<PublicLink> dco_decode_list_public_link(dynamic raw);
 
   @protected
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
 
   @protected
+  List<SharedMark> dco_decode_list_shared_mark(dynamic raw);
+
+  @protected
   List<SideTree> dco_decode_list_side_tree(dynamic raw);
+
+  @protected
+  List<SpaceChange> dco_decode_list_space_change(dynamic raw);
+
+  @protected
+  List<SpaceInfo> dco_decode_list_space_info(dynamic raw);
+
+  @protected
+  List<SpaceMember> dco_decode_list_space_member(dynamic raw);
 
   @protected
   List<TreeRow> dco_decode_list_tree_row(dynamic raw);
@@ -128,10 +227,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewAgentToken dco_decode_new_agent_token(dynamic raw);
 
   @protected
+  NewLink dco_decode_new_link(dynamic raw);
+
+  @protected
   NoteBase dco_decode_note_base(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -140,16 +245,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoteBase? dco_decode_opt_box_autoadd_note_base(dynamic raw);
 
   @protected
+  SentInvite? dco_decode_opt_box_autoadd_sent_invite(dynamic raw);
+
+  @protected
   ServerState? dco_decode_opt_box_autoadd_server_state(dynamic raw);
 
   @protected
+  PageAccess dco_decode_page_access(dynamic raw);
+
+  @protected
   PageDoc dco_decode_page_doc(dynamic raw);
+
+  @protected
+  PageLinkList dco_decode_page_link_list(dynamic raw);
 
   @protected
   PageMoves dco_decode_page_moves(dynamic raw);
 
   @protected
   PageVersion dco_decode_page_version(dynamic raw);
+
+  @protected
+  PickPerson dco_decode_pick_person(dynamic raw);
+
+  @protected
+  PropertyEdit dco_decode_property_edit(dynamic raw);
+
+  @protected
+  PublicLink dco_decode_public_link(dynamic raw);
 
   @protected
   SaveOutcome dco_decode_save_outcome(dynamic raw);
@@ -161,13 +284,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchHit dco_decode_search_hit(dynamic raw);
 
   @protected
+  SentInvite dco_decode_sent_invite(dynamic raw);
+
+  @protected
   ServerState dco_decode_server_state(dynamic raw);
+
+  @protected
+  SharedMark dco_decode_shared_mark(dynamic raw);
+
+  @protected
+  SharedWithPerson dco_decode_shared_with_person(dynamic raw);
 
   @protected
   SideKind dco_decode_side_kind(dynamic raw);
 
   @protected
   SideTree dco_decode_side_tree(dynamic raw);
+
+  @protected
+  SpaceChange dco_decode_space_change(dynamic raw);
+
+  @protected
+  SpaceInfo dco_decode_space_info(dynamic raw);
+
+  @protected
+  SpaceMember dco_decode_space_member(dynamic raw);
 
   @protected
   StartPaths dco_decode_start_paths(dynamic raw);
@@ -214,7 +355,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AccessImpact sse_decode_access_impact(SseDeserializer deserializer);
+
+  @protected
   Account sse_decode_account(SseDeserializer deserializer);
+
+  @protected
+  AddedMember sse_decode_added_member(SseDeserializer deserializer);
 
   @protected
   AgentTokenEntry sse_decode_agent_token_entry(SseDeserializer deserializer);
@@ -229,10 +376,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  LinkChange sse_decode_box_autoadd_link_change(SseDeserializer deserializer);
+
+  @protected
+  NewLink sse_decode_box_autoadd_new_link(SseDeserializer deserializer);
+
+  @protected
   NoteBase sse_decode_box_autoadd_note_base(SseDeserializer deserializer);
+
+  @protected
+  SentInvite sse_decode_box_autoadd_sent_invite(SseDeserializer deserializer);
 
   @protected
   ServerState sse_decode_box_autoadd_server_state(SseDeserializer deserializer);
@@ -244,7 +403,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
 
   @protected
+  CalendarEvent sse_decode_calendar_event(SseDeserializer deserializer);
+
+  @protected
+  CalendarRange sse_decode_calendar_range(SseDeserializer deserializer);
+
+  @protected
+  CalendarTask sse_decode_calendar_task(SseDeserializer deserializer);
+
+  @protected
+  ChangeDiff sse_decode_change_diff(SseDeserializer deserializer);
+
+  @protected
   DeviceEntry sse_decode_device_entry(SseDeserializer deserializer);
+
+  @protected
+  DiffLine sse_decode_diff_line(SseDeserializer deserializer);
+
+  @protected
+  DirectAccess sse_decode_direct_access(SseDeserializer deserializer);
+
+  @protected
+  FolderPage sse_decode_folder_page(SseDeserializer deserializer);
+
+  @protected
+  FolderPages sse_decode_folder_pages(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -253,13 +436,46 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  InheritedAccess sse_decode_inherited_access(SseDeserializer deserializer);
+
+  @protected
+  IssuedLink sse_decode_issued_link(SseDeserializer deserializer);
+
+  @protected
+  LinkChange sse_decode_link_change(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
   List<AgentTokenEntry> sse_decode_list_agent_token_entry(SseDeserializer deserializer);
 
   @protected
   List<BinEntry> sse_decode_list_bin_entry(SseDeserializer deserializer);
 
   @protected
+  List<CalendarEvent> sse_decode_list_calendar_event(SseDeserializer deserializer);
+
+  @protected
+  List<CalendarTask> sse_decode_list_calendar_task(SseDeserializer deserializer);
+
+  @protected
   List<DeviceEntry> sse_decode_list_device_entry(SseDeserializer deserializer);
+
+  @protected
+  List<DiffLine> sse_decode_list_diff_line(SseDeserializer deserializer);
+
+  @protected
+  List<DirectAccess> sse_decode_list_direct_access(SseDeserializer deserializer);
+
+  @protected
+  List<FolderPage> sse_decode_list_folder_page(SseDeserializer deserializer);
+
+  @protected
+  List<InheritedAccess> sse_decode_list_inherited_access(SseDeserializer deserializer);
+
+  @protected
+  List<List<DiffLine>> sse_decode_list_list_diff_line(SseDeserializer deserializer);
 
   @protected
   List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer);
@@ -268,13 +484,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageVersion> sse_decode_list_page_version(SseDeserializer deserializer);
 
   @protected
+  List<PickPerson> sse_decode_list_pick_person(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<PropertyEdit> sse_decode_list_property_edit(SseDeserializer deserializer);
+
+  @protected
+  List<PublicLink> sse_decode_list_public_link(SseDeserializer deserializer);
 
   @protected
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
 
   @protected
+  List<SharedMark> sse_decode_list_shared_mark(SseDeserializer deserializer);
+
+  @protected
   List<SideTree> sse_decode_list_side_tree(SseDeserializer deserializer);
+
+  @protected
+  List<SpaceChange> sse_decode_list_space_change(SseDeserializer deserializer);
+
+  @protected
+  List<SpaceInfo> sse_decode_list_space_info(SseDeserializer deserializer);
+
+  @protected
+  List<SpaceMember> sse_decode_list_space_member(SseDeserializer deserializer);
 
   @protected
   List<TreeRow> sse_decode_list_tree_row(SseDeserializer deserializer);
@@ -286,10 +523,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewAgentToken sse_decode_new_agent_token(SseDeserializer deserializer);
 
   @protected
+  NewLink sse_decode_new_link(SseDeserializer deserializer);
+
+  @protected
   NoteBase sse_decode_note_base(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -298,16 +541,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoteBase? sse_decode_opt_box_autoadd_note_base(SseDeserializer deserializer);
 
   @protected
+  SentInvite? sse_decode_opt_box_autoadd_sent_invite(SseDeserializer deserializer);
+
+  @protected
   ServerState? sse_decode_opt_box_autoadd_server_state(SseDeserializer deserializer);
 
   @protected
+  PageAccess sse_decode_page_access(SseDeserializer deserializer);
+
+  @protected
   PageDoc sse_decode_page_doc(SseDeserializer deserializer);
+
+  @protected
+  PageLinkList sse_decode_page_link_list(SseDeserializer deserializer);
 
   @protected
   PageMoves sse_decode_page_moves(SseDeserializer deserializer);
 
   @protected
   PageVersion sse_decode_page_version(SseDeserializer deserializer);
+
+  @protected
+  PickPerson sse_decode_pick_person(SseDeserializer deserializer);
+
+  @protected
+  PropertyEdit sse_decode_property_edit(SseDeserializer deserializer);
+
+  @protected
+  PublicLink sse_decode_public_link(SseDeserializer deserializer);
 
   @protected
   SaveOutcome sse_decode_save_outcome(SseDeserializer deserializer);
@@ -319,13 +580,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
 
   @protected
+  SentInvite sse_decode_sent_invite(SseDeserializer deserializer);
+
+  @protected
   ServerState sse_decode_server_state(SseDeserializer deserializer);
+
+  @protected
+  SharedMark sse_decode_shared_mark(SseDeserializer deserializer);
+
+  @protected
+  SharedWithPerson sse_decode_shared_with_person(SseDeserializer deserializer);
 
   @protected
   SideKind sse_decode_side_kind(SseDeserializer deserializer);
 
   @protected
   SideTree sse_decode_side_tree(SseDeserializer deserializer);
+
+  @protected
+  SpaceChange sse_decode_space_change(SseDeserializer deserializer);
+
+  @protected
+  SpaceInfo sse_decode_space_info(SseDeserializer deserializer);
+
+  @protected
+  SpaceMember sse_decode_space_member(SseDeserializer deserializer);
 
   @protected
   StartPaths sse_decode_start_paths(SseDeserializer deserializer);
@@ -374,7 +653,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_access_impact(AccessImpact self, SseSerializer serializer);
+
+  @protected
   void sse_encode_account(Account self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_added_member(AddedMember self, SseSerializer serializer);
 
   @protected
   void sse_encode_agent_token_entry(AgentTokenEntry self, SseSerializer serializer);
@@ -389,10 +674,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_link_change(LinkChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_new_link(NewLink self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_note_base(NoteBase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sent_invite(SentInvite self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_server_state(ServerState self, SseSerializer serializer);
@@ -404,7 +701,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
 
   @protected
+  void sse_encode_calendar_event(CalendarEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_calendar_range(CalendarRange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_calendar_task(CalendarTask self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_change_diff(ChangeDiff self, SseSerializer serializer);
+
+  @protected
   void sse_encode_device_entry(DeviceEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_diff_line(DiffLine self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_direct_access(DirectAccess self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folder_page(FolderPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folder_pages(FolderPages self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -413,13 +734,46 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_inherited_access(InheritedAccess self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_issued_link(IssuedLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_link_change(LinkChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_agent_token_entry(List<AgentTokenEntry> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_bin_entry(List<BinEntry> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_calendar_event(List<CalendarEvent> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_calendar_task(List<CalendarTask> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_device_entry(List<DeviceEntry> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_diff_line(List<DiffLine> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_direct_access(List<DirectAccess> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_folder_page(List<FolderPage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_inherited_access(List<InheritedAccess> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_list_diff_line(List<List<DiffLine>> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer);
@@ -428,13 +782,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_page_version(List<PageVersion> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_pick_person(List<PickPerson> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_property_edit(List<PropertyEdit> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_public_link(List<PublicLink> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_search_hit(List<SearchHit> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_shared_mark(List<SharedMark> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_side_tree(List<SideTree> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_space_change(List<SpaceChange> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_space_info(List<SpaceInfo> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_space_member(List<SpaceMember> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_tree_row(List<TreeRow> self, SseSerializer serializer);
@@ -446,10 +821,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_new_agent_token(NewAgentToken self, SseSerializer serializer);
 
   @protected
+  void sse_encode_new_link(NewLink self, SseSerializer serializer);
+
+  @protected
   void sse_encode_note_base(NoteBase self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(PlatformInt64? self, SseSerializer serializer);
@@ -458,16 +839,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_note_base(NoteBase? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_sent_invite(SentInvite? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_server_state(ServerState? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_page_access(PageAccess self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_link_list(PageLinkList self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_moves(PageMoves self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_version(PageVersion self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pick_person(PickPerson self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_property_edit(PropertyEdit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_public_link(PublicLink self, SseSerializer serializer);
 
   @protected
   void sse_encode_save_outcome(SaveOutcome self, SseSerializer serializer);
@@ -479,13 +878,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sent_invite(SentInvite self, SseSerializer serializer);
+
+  @protected
   void sse_encode_server_state(ServerState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shared_mark(SharedMark self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shared_with_person(SharedWithPerson self, SseSerializer serializer);
 
   @protected
   void sse_encode_side_kind(SideKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_side_tree(SideTree self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_space_change(SpaceChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_space_info(SpaceInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_space_member(SpaceMember self, SseSerializer serializer);
 
   @protected
   void sse_encode_start_paths(StartPaths self, SseSerializer serializer);

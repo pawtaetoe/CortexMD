@@ -154,6 +154,188 @@ pub(crate) struct MadeToken {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedEvent {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub date: String,
+    pub end: String,
+    pub time: Option<String>,
+    pub end_time: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedTask {
+    pub path: String,
+    pub title: String,
+    pub rev: String,
+    pub line: u32,
+    pub text: String,
+    pub date: String,
+    pub done: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedRange {
+    pub events: Vec<ListedEvent>,
+    pub tasks: Vec<ListedTask>,
+    pub overdue: Vec<ListedTask>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedFolderNote {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub rev: String,
+    pub properties: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedFolder {
+    pub notes: Vec<ListedFolderNote>,
+    pub more: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedShare {
+    pub user: String,
+    pub name: String,
+    pub email: String,
+    pub level: String,
+    #[serde(default)]
+    pub guest: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedVia {
+    pub path: String,
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedInherited {
+    pub user: String,
+    pub name: String,
+    pub level: String,
+    pub via: ListedVia,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedShares {
+    pub page_id: Option<String>,
+    pub direct: Vec<ListedShare>,
+    pub inherited: Vec<ListedInherited>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedInvite {
+    pub link: String,
+    pub emailed: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedImpact {
+    pub losing: Vec<String>,
+    pub gaining: Vec<String>,
+    pub links: u32,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedPeer {
+    pub name: String,
+    pub email: String,
+    pub user: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedPeers {
+    pub peers: Vec<ListedPeer>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedPerson {
+    pub user: String,
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedLink {
+    pub id: String,
+    pub level: String,
+    pub slug: String,
+    pub name: Option<String>,
+    pub scope: String,
+    pub show_preview: bool,
+    pub password: bool,
+    pub expires_at: Option<i64>,
+    pub created_at: i64,
+    pub active: bool,
+    pub via: Option<ListedVia>,
+    #[serde(default)]
+    pub copyable: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedLinks {
+    pub available: bool,
+    pub links: Vec<ListedLink>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SharedBadge {
+    pub path: String,
+    pub people: u32,
+    pub links: u32,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedMember {
+    pub user: String,
+    pub name: String,
+    pub email: String,
+    pub role: String,
+    #[serde(default)]
+    pub guest: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedChange {
+    pub commit: String,
+    pub at: i64,
+    pub path: String,
+    pub user: String,
+    #[serde(default)]
+    pub name: String,
+    pub actor: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedDiffLine {
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedDiff {
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub hunks: Vec<Vec<ListedDiffLine>>,
+}
+
+// An input refused before reaching app-core, in words for the user.
+pub(crate) fn invalid(message: &str) -> BridgeError {
+    BridgeError {
+        code: "PATH_INVALID".to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+#[derive(Deserialize)]
 struct CodedError {
     code: String,
     message: Option<String>,

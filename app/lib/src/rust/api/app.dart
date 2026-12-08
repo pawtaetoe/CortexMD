@@ -9,13 +9,24 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'page.dart';
 import 'settings.dart';
+import 'sharing.dart';
+import 'spaces.dart';
 import 'tree.dart';
+import 'views.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>>
 abstract class CortexApp implements RustOpaqueInterface {
   Future<Account> account();
+
+  Future<AddedMember> addSpaceMember({
+    required String slug,
+    String? user,
+    String? email,
+    String? name,
+    required String role,
+  });
 
   Future<List<AgentTokenEntry>> agentTokens();
 
@@ -25,13 +36,34 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> binPage({required String path});
 
+  Future<CalendarRange> calendar({required String from, required String to, required String today});
+
+  Future<String> copyLink({required String id});
+
   Future<NewAgentToken> createAgentToken({required String name});
+
+  Future<String> createEvent({
+    required String title,
+    required String date,
+    String? time,
+    String? endTime,
+    String? parent,
+    required String side,
+  });
+
+  Future<IssuedLink> createLink({required String path, required NewLink link});
 
   Future<String> createPage({required String side});
 
+  Future<SpaceInfo> createSpace({required String name});
+
   Future<List<DeviceEntry>> devices();
 
+  Future<String> editProperties({required String path, required List<PropertyEdit> edits});
+
   Stream<AppEvent> events();
+
+  Future<FolderPages> folderView({required String path});
 
   Future<void> foreground();
 
@@ -39,15 +71,27 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<PageVersion>> history({required String path});
 
+  Future<SpaceInfo> makeSpace({required String path, required String name});
+
   Future<PageMoves> movePage({required String path, String? parent, String? side});
 
+  Future<IssuedLink> newLinkCode({required String path, required String id});
+
   Future<String> openToday();
+
+  Future<PageAccess> pageAccess({required String path});
+
+  Future<PageLinkList> pageLinks({required String path});
 
   Future<List<SideTree>> pageTrees();
 
   Future<ServerState> pairServer({required String code, required String deviceName});
 
+  Future<List<PickPerson>> peopleToPick();
+
   Future<PageDoc> readPage({required String path});
+
+  Future<void> removeSpaceMember({required String slug, required String user});
 
   Future<String> restoreBinned({required String side, required PlatformInt64 id});
 
@@ -56,6 +100,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<void> revokeAgentToken({required String id});
 
   Future<ServerState?> revokeDevice({required String deviceId});
+
+  Future<void> revokeLink({required String path, required String id});
 
   Future<SaveOutcome> savePage({
     required String path,
@@ -69,8 +115,47 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<ServerState> setServer({required bool enabled, String? url});
 
+  Future<void> setSpaceRole({required String slug, required String user, required String role});
+
+  Future<String> setTaskDone({
+    required String path,
+    required String rev,
+    required int line,
+    required bool done,
+  });
+
+  Future<AccessImpact> shareImpact({required String path, required String to});
+
+  Future<SharedWithPerson> sharePage({
+    required String path,
+    String? user,
+    String? email,
+    String? name,
+    required String level,
+  });
+
+  List<SharedMark> sharedMarks();
+
+  Future<ChangeDiff> spaceChangeDiff({required String path, required String commit});
+
+  Future<List<SpaceChange>> spaceChanges({required String slug, String? before});
+
+  Future<List<SpaceMember>> spaceMembers({required String slug});
+
+  Future<String> spaceToPersonal({required String slug});
+
+  List<SpaceInfo> spaces();
+
   static Future<CortexApp> start({required StartPaths paths}) =>
       RustLib.instance.api.crateApiAppCortexAppStart(paths: paths);
+
+  Future<void> unsharePage({required String path, required String user});
+
+  Future<PublicLink> updateLink({
+    required String path,
+    required String id,
+    required LinkChange change,
+  });
 
   Future<String?> vaultRoot();
 }

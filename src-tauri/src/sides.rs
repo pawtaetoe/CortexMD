@@ -104,7 +104,7 @@ impl<'de> Deserialize<'de> for Side {
 }
 
 // An open space's vault, and whether this device may write to it: not as a viewer, nor in
-// an archived space it doesn't own (docs/06 §2).
+// an archived space, whoever owns it (docs/06 §2).
 pub struct SpaceRoot {
     pub service: VaultService,
     pub writable: Arc<AtomicBool>,

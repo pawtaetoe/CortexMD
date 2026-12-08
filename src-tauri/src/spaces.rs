@@ -51,9 +51,10 @@ pub struct Space {
 }
 
 impl Space {
-    // Viewers only read; an archived space is read-only to all but its owner (docs/06 §2).
+    // Viewers only read; an archived space is read-only to everyone, its owner too, as the
+    // server refuses every push to it (docs/06 §2, §6).
     pub fn writable(&self) -> bool {
-        self.role != "viewer" && (!self.archived || self.role == "owner")
+        self.role != "viewer" && !self.archived
     }
 
     pub fn owned(&self) -> bool {
@@ -802,11 +803,11 @@ pub(crate) mod tests {
             matches!(lock(&fake.heard).last(), Some(SpaceEvent::Listed(spaces)) if spaces.len() == 2)
         );
 
-        // An archived space is read-only to all but its owner.
+        // An archived space is read-only to everyone, its owner too.
         fake.list(&[("team", "editor", true), ("board", "owner", true)]);
         fake.manager.refresh().await.unwrap();
         assert!(!fake.roots.get("team").unwrap().writable());
-        assert!(fake.roots.get("board").unwrap().writable());
+        assert!(!fake.roots.get("board").unwrap().writable());
 
         let kept = SpaceRecord::load(fake.dir.path());
         assert_eq!(kept.user, "alice");
@@ -925,7 +926,7 @@ pub(crate) mod tests {
         assert!(space("owner", false).writable());
         assert!(space("editor", false).writable());
         assert!(!space("viewer", false).writable());
-        assert!(space("owner", true).writable());
+        assert!(!space("owner", true).writable());
         assert!(!space("editor", true).writable());
         assert!(!space("viewer", true).writable());
     }

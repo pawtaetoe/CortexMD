@@ -117,7 +117,21 @@ class LineTextController extends TextEditingController {
     }
     final before = value;
     super.value = next;
-    if (before != next) onChanged(this, before);
+    if (before == next) return;
+    // An error escaping here would leave EditableText's batch edit open, and the platform
+    // would never hear this line's text again; it is reported instead.
+    try {
+      onChanged(this, before);
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'editor',
+          context: ErrorDescription('while applying an edit to a line'),
+        ),
+      );
+    }
   }
 
   // Shows the model's `inline` and `selection`, as the editor changed them, without

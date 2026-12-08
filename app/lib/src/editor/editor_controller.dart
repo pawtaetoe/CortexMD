@@ -334,7 +334,11 @@ class EditorController {
     if (inserted.endsWith(' ') && line.selection.isCollapsed && inlineMenu.value == null) {
       final shortcut = Edit(_doc);
       final caret = markdownShortcut(shortcut, index, line.selection.extentOffset);
-      if (caret != null) _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
+      if (caret != null) {
+        _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
+        // The trigger left the line, so there is no typed character for a menu to follow.
+        return;
+      }
     }
     _trackMenu(line.lineId, prefix, inserted);
   }
@@ -863,7 +867,8 @@ class EditorController {
       _menuFollowsCaret();
       return;
     }
-    if (line.kind == LineKind.code || inserted.length != 1) return;
+    // The line may hold less than was typed (stray atom characters dropped).
+    if (line.kind == LineKind.code || inserted.length != 1 || prefix >= text.length) return;
     final spaced = prefix == 0 || text.codeUnitAt(prefix - 1) == 0x20;
     InlineMenu open(MenuKind kind, int start, String trigger) =>
         InlineMenu(kind: kind, lineId: lineId, start: start, trigger: trigger);

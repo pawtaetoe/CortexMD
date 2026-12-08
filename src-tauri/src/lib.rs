@@ -95,7 +95,7 @@ pub(crate) const VAULT_CHANGED: &str = "vault-changed";
 const GITHUB_STATUS: &str = "github-status";
 const GITHUB_CHANGED: &str = "github-changed";
 // The events the webview hears when the spaces are listed anew, when one is removed, and
-// when another member starts or stops editing a space page.
+// when someone else starts or stops editing a space or shared page.
 const SPACES_CHANGED: &str = "spaces-changed";
 const SPACE_REMOVED: &str = "space-removed";
 const PRESENCE: &str = "presence";
@@ -129,7 +129,7 @@ pub struct AppState {
     spaces: Arc<SpaceManager>,
     // The server's event stream, starting rounds on every root.
     events: Arc<ServerEvents>,
-    // Who is editing which space page.
+    // Who is editing which space or shared page.
     presence: Arc<Presence>,
     // Where the Server side's copy keeps its index if it ever opens read-only, apart from
     // the Local side's, as opening one vault clears the others' there.
@@ -815,6 +815,7 @@ pub fn run() {
             space_commands::set_editing,
             space_commands::space_presence,
             share_commands::shared_roots,
+            share_commands::shared_presence,
             share_commands::shared_pages,
             share_commands::page_shares,
             share_commands::share_page,

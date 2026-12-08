@@ -11,6 +11,7 @@ use crate::AppState;
 use crate::account_commands::{failed, segment, session};
 use crate::commands::{CommandError, CommandResult};
 use crate::invitee::{Invite, SentInvite, person_body};
+use crate::presence::PageEditors;
 use crate::server_api::{ApiError, ApiResult, ServerApi};
 use crate::server_link::{Reach, Session};
 use crate::sides::Side;
@@ -189,6 +190,12 @@ async fn own_shares(state: &AppState) -> CommandResult<OwnShares<'_>> {
 #[tauri::command]
 pub fn shared_roots(state: State<'_, AppState>) -> Vec<SharedRoot> {
     state.spaces.shared()
+}
+
+// Who else is editing which pages of the shared root `slug`, for the window's first look.
+#[tauri::command]
+pub fn shared_presence(state: State<'_, AppState>, slug: String) -> Vec<PageEditors> {
+    state.presence.of(&Side::Shared(slug))
 }
 
 // The user's own pages shared on their own, for their badges, as last listed.

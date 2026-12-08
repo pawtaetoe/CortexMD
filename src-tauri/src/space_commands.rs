@@ -360,7 +360,7 @@ pub async fn space_change_versions(
     change_versions(state.server.api(), &session, &vault_id, &page, &commit).await
 }
 
-// The space page the webview is editing, or null when none is.
+// The space or shared page the webview is editing, or null when none is.
 #[tauri::command]
 pub fn set_editing(state: State<'_, AppState>, path: Option<String>) {
     state.presence.set_editing(path.as_deref());
@@ -369,7 +369,7 @@ pub fn set_editing(state: State<'_, AppState>, path: Option<String>) {
 // Who else is editing which pages of the space, for the window's first look.
 #[tauri::command]
 pub fn space_presence(state: State<'_, AppState>, slug: String) -> Vec<PageEditors> {
-    state.presence.of(&slug)
+    state.presence.of(&Side::Space(slug))
 }
 
 #[cfg(test)]

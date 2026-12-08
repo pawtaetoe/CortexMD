@@ -1,7 +1,7 @@
-// Who is editing which space page (docs/06 §8, Presence), advisory only. While the webview
-// says a space page is being edited, a heartbeat goes to the server every 20 s, and it is
-// cleared when editing stops or moves to another space. Other members' presence comes from
-// the event stream and is kept per space for the webview's first look.
+// Who is editing which page of a space or share root (docs/06 §8, Presence; §10), advisory
+// only. While the webview says such a page is being edited, a heartbeat goes to the server
+// every 20 s, and it is cleared when editing stops or moves to another root. Others' presence
+// comes from the event stream and is kept per root for the webview's first look.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -35,7 +35,8 @@ pub struct PresenceEvent {
     pub users: Vec<PresenceUser>,
 }
 
-// Who is editing a space page; `path` as the webview names it.
+// Who is editing a page; `slug` names its space or share root, `path` is as the webview
+// names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Editing {
     pub slug: String,
@@ -52,15 +53,15 @@ pub struct PageEditors {
 
 pub type PresenceNotify = Arc<dyn Fn(Editing) + Send + Sync>;
 
-// The space page this device is editing.
-type EditingHere = Option<(String, VaultPath)>;
+// The space or share root page this device is editing.
+type EditingHere = Option<(Side, VaultPath)>;
 
 pub struct Presence {
     link: Arc<ServerLink>,
     spaces: Arc<SpaceManager>,
     editing: watch::Sender<EditingHere>,
-    // Other members' editing, by space slug, then by vault path.
-    others: Mutex<BTreeMap<String, BTreeMap<String, Vec<PresenceUser>>>>,
+    // Others' editing, by root, then by vault path.
+    others: Mutex<BTreeMap<Side, BTreeMap<String, Vec<PresenceUser>>>>,
     notify: PresenceNotify,
     stop: CancellationToken,
 }
@@ -90,10 +91,13 @@ impl Presence {
         self.stop.cancel();
     }
 
-    // The page the webview is editing, as it names it; anything but a space page clears.
+    // The page the webview is editing, as it names it; anything but a space or share root
+    // page clears.
     pub fn set_editing(&self, path: Option<&str>) {
         let editing = path.and_then(|path| match Side::of(path) {
-            (Side::Space(slug), rest) => VaultPath::parse(rest).ok().map(|path| (slug, path)),
+            (side, rest) if side.stands_apart() => {
+                VaultPath::parse(rest).ok().map(|path| (side, path))
+            }
             _ => None,
         });
         self.editing.send_if_modified(|now| {
@@ -103,13 +107,12 @@ impl Presence {
         });
     }
 
-    // Who else is editing pages of the space `slug`.
-    pub fn of(&self, slug: &str) -> Vec<PageEditors> {
+    // Who else is editing pages of the space or share root `side`.
+    pub fn of(&self, side: &Side) -> Vec<PageEditors> {
         let others = lock(&self.others);
-        let Some(pages) = others.get(slug) else {
+        let Some(pages) = others.get(side) else {
             return Vec::new();
         };
-        let side = Side::Space(slug.to_owned());
         pages
             .iter()
             .map(|(path, users)| PageEditors {
@@ -119,9 +122,12 @@ impl Presence {
             .collect()
     }
 
-    // A `presence` event from the server, about a space this device has.
+    // A `presence` event from the server, about a space or share root this device has.
     pub async fn heard(&self, event: PresenceEvent) {
-        let (Some(slug), Some(path)) = (self.spaces.slug_of(&event.vault_id), event.path) else {
+        let (Some(side), Some(path)) = (self.spaces.side_of(&event.vault_id), event.path) else {
+            return;
+        };
+        let (Side::Space(slug) | Side::Shared(slug)) = side.clone() else {
             return;
         };
         let me = self.link.settings().await.user;
@@ -132,31 +138,31 @@ impl Presence {
             .collect();
         {
             let mut others = lock(&self.others);
-            let pages = others.entry(slug.clone()).or_default();
+            let pages = others.entry(side.clone()).or_default();
             if users.is_empty() {
                 pages.remove(&path);
             } else {
                 pages.insert(path.clone(), users.clone());
             }
         }
-        let path = Side::Space(slug.clone()).qualify(&path);
+        let path = side.qualify(&path);
         (self.notify)(Editing { slug, path, users });
     }
 
     // Sends what this device is editing when it changes, and again every `HEARTBEAT` while it
-    // goes on; stopping, or moving to another space, clears it there.
+    // goes on; stopping, or moving to another root, clears it there.
     async fn heartbeats(self: Arc<Self>) {
         let mut watching = self.editing.subscribe();
         let mut sent: EditingHere = None;
         loop {
             let now = watching.borrow_and_update().clone();
-            if let Some((slug, _)) = &sent
-                && now.as_ref().is_none_or(|(other, _)| other != slug)
+            if let Some((side, _)) = &sent
+                && now.as_ref().is_none_or(|(other, _)| other != side)
             {
-                self.send(slug, None).await;
+                self.send(side, None).await;
             }
-            if let Some((slug, path)) = &now {
-                self.send(slug, Some(path)).await;
+            if let Some((side, path)) = &now {
+                self.send(side, Some(path)).await;
             }
             sent = now;
             let beat = async {
@@ -174,8 +180,8 @@ impl Presence {
     }
 
     // `POST /api/v1/vaults/{id}/presence { path }`, best effort.
-    async fn send(&self, slug: &str, path: Option<&VaultPath>) {
-        let Some(vault_id) = self.spaces.vault_of(&Side::Space(slug.to_owned())) else {
+    async fn send(&self, side: &Side, path: Option<&VaultPath>) {
+        let Some(vault_id) = self.spaces.vault_of(side) else {
             return;
         };
         let Some(Ok(session)) = self.link.session().await else {
@@ -199,7 +205,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::spaces::tests::fake;
+    use crate::spaces::tests::{fake, share};
     use crate::sync_runner::tests::eventually;
 
     fn editors(heard: &Mutex<Vec<Editing>>) -> Vec<Editing> {
@@ -281,7 +287,7 @@ mod tests {
             path: "space:team:plan.md".to_owned(),
             users: vec![user("bea")],
         };
-        assert_eq!(presence.of("team"), [page]);
+        assert_eq!(presence.of(&Side::Space("team".to_owned())), [page]);
 
         presence
             .heard(PresenceEvent {
@@ -290,7 +296,86 @@ mod tests {
                 users: vec![],
             })
             .await;
-        assert!(presence.of("team").is_empty());
+        assert!(presence.of(&Side::Space("team".to_owned())).is_empty());
         assert!(lock(&heard).last().unwrap().users.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn editing_a_shared_page_is_sent_to_its_root() {
+        let fake = fake(&[("team", "editor", false)]).await;
+        fake.list_shared(
+            &[("team", "editor", false)],
+            &[share("0123456789ab", "acme", "comment")],
+        );
+        fake.manager.refresh().await.unwrap();
+        let presence = Presence::new(
+            Arc::clone(&fake.link),
+            Arc::clone(&fake.manager),
+            Arc::new(|_| {}),
+        );
+        presence.start(&tokio::runtime::Handle::current());
+        let sent = |count: usize| {
+            let posted = Arc::clone(&fake.posted);
+            async move || lock(&posted).len() >= count
+        };
+
+        // A shared root not listed sends nothing.
+        presence.set_editing(Some("shared:other:x.md"));
+        presence.set_editing(Some("shared:acme:acme/plan.md"));
+        eventually("the first presence", sent(1)).await;
+        presence.set_editing(Some("space:team:list.md"));
+        eventually("moving to a space", sent(3)).await;
+        presence.set_editing(None);
+        eventually("stopping", sent(4)).await;
+        let posted = lock(&fake.posted).clone();
+        let expected: [(&str, Value); 4] = [
+            ("p-0123456789ab", json!({ "path": "acme/plan.md" })),
+            ("p-0123456789ab", json!({ "path": null })),
+            ("s-team", json!({ "path": "list.md" })),
+            ("s-team", json!({ "path": null })),
+        ];
+        let expected: Vec<(String, Value)> = expected
+            .into_iter()
+            .map(|(id, body)| (id.to_owned(), body))
+            .collect();
+        assert_eq!(posted, expected);
+        presence.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn others_on_a_shared_page_are_kept_apart_from_a_space_of_the_same_slug() {
+        let fake = fake(&[("acme", "editor", false)]).await;
+        fake.list_shared(
+            &[("acme", "editor", false)],
+            &[share("0123456789ab", "acme", "view")],
+        );
+        fake.manager.refresh().await.unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&heard);
+        let notify: PresenceNotify = Arc::new(move |editing| lock(&into).push(editing));
+        let presence = Presence::new(Arc::clone(&fake.link), Arc::clone(&fake.manager), notify);
+        let bea = PresenceUser {
+            user: "bea".to_owned(),
+            name: "Bea".to_owned(),
+        };
+        presence
+            .heard(PresenceEvent {
+                vault_id: "p-0123456789ab".to_owned(),
+                path: Some("acme.md".to_owned()),
+                users: vec![bea.clone()],
+            })
+            .await;
+        let editing = Editing {
+            slug: "acme".to_owned(),
+            path: "shared:acme:acme.md".to_owned(),
+            users: vec![bea.clone()],
+        };
+        assert_eq!(editors(&heard), [editing]);
+        let page = PageEditors {
+            path: "shared:acme:acme.md".to_owned(),
+            users: vec![bea],
+        };
+        assert_eq!(presence.of(&Side::Shared("acme".to_owned())), [page]);
+        assert!(presence.of(&Side::Space("acme".to_owned())).is_empty());
     }
 }

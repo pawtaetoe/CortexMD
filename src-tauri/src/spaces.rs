@@ -436,11 +436,14 @@ impl SpaceManager {
         Some(place.vault_id)
     }
 
-    // The slug of the space with `vault_id`.
-    pub fn slug_of(&self, vault_id: &str) -> Option<String> {
+    // The space or share root with `vault_id`.
+    pub fn side_of(&self, vault_id: &str) -> Option<Side> {
         let record = lock(&self.record);
-        let kept = record.spaces.iter().find(|kept| kept.vault_id == vault_id);
-        kept.map(|kept| kept.space.slug.clone())
+        let places = record.places();
+        let place = places
+            .into_iter()
+            .find(|place| place.vault_id == vault_id)?;
+        Some(place.side)
     }
 
     pub fn syncer(&self, side: &Side) -> Option<Arc<Syncer>> {
@@ -448,15 +451,7 @@ impl SpaceManager {
     }
 
     pub fn syncer_for_vault(&self, vault_id: &str) -> Option<Arc<Syncer>> {
-        let side = {
-            let record = lock(&self.record);
-            let places = record.places();
-            places
-                .into_iter()
-                .find(|place| place.vault_id == vault_id)?
-                .side
-        };
-        self.syncer(&side)
+        self.syncer(&self.side_of(vault_id)?)
     }
 
     // The listed roots agents may reach, open here or not, and whether they may write there.
@@ -1040,7 +1035,7 @@ pub(crate) mod tests {
     }
 
     // A share root as `/vaults` lists it to a guest: `p-<id>`, its slug, title and level.
-    fn share(id: &str, slug: &str, level: &str) -> Value {
+    pub(crate) fn share(id: &str, slug: &str, level: &str) -> Value {
         json!({
             "vault_id": format!("p-{id}"), "role": level, "kind": "shared",
             "name": format!("Page {slug}"), "slug": slug, "sharer": "Bea",
@@ -1054,7 +1049,7 @@ pub(crate) mod tests {
         }
 
         // Lists `spaces` and the share roots `shared`.
-        fn list_shared(&self, spaces: &[(&str, &str, bool)], shared: &[Value]) {
+        pub(crate) fn list_shared(&self, spaces: &[(&str, &str, bool)], shared: &[Value]) {
             let mut listed = listing(spaces);
             let vaults = listed["vaults"].as_array_mut().unwrap();
             vaults.extend(shared.iter().cloned());
@@ -1099,7 +1094,8 @@ pub(crate) mod tests {
         assert!(fake.space("team").unwrap().writable());
         assert!(!fake.space("board").unwrap().writable());
         assert!(fake.folder("team").join(".cortex").is_dir());
-        assert_eq!(fake.manager.slug_of("s-board").as_deref(), Some("board"));
+        let board = Side::Space("board".to_owned());
+        assert_eq!(fake.manager.side_of("s-board"), Some(board));
         assert!(
             matches!(lock(&fake.heard).last(), Some(SpaceEvent::Listed(spaces)) if spaces.len() == 2)
         );

@@ -4,90 +4,55 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'app.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
-class Block {
-  final BlockKind kind;
-  final List<Span> spans;
-  final int level;
-  final PlatformInt64 number;
-  final bool checked;
-  final String language;
-  final List<String> cells;
-  final bool header;
-  final int indent;
-  final List<Rail> rails;
+String markdownOf({required String docJson}) =>
+    RustLib.instance.api.crateApiPageMarkdownOf(docJson: docJson);
 
-  const Block({
-    required this.kind,
-    required this.spans,
-    required this.level,
-    required this.number,
-    required this.checked,
-    required this.language,
-    required this.cells,
-    required this.header,
-    required this.indent,
-    required this.rails,
+String docOf({required String markdown}) =>
+    RustLib.instance.api.crateApiPageDocOf(markdown: markdown);
+
+class NoteBase {
+  final String frontmatter;
+  final String body;
+  final String review;
+  final String rev;
+
+  const NoteBase({
+    required this.frontmatter,
+    required this.body,
+    required this.review,
+    required this.rev,
   });
 
   @override
-  int get hashCode =>
-      kind.hashCode ^
-      spans.hashCode ^
-      level.hashCode ^
-      number.hashCode ^
-      checked.hashCode ^
-      language.hashCode ^
-      cells.hashCode ^
-      header.hashCode ^
-      indent.hashCode ^
-      rails.hashCode;
+  int get hashCode => frontmatter.hashCode ^ body.hashCode ^ review.hashCode ^ rev.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is Block &&
+      other is NoteBase &&
           runtimeType == other.runtimeType &&
-          kind == other.kind &&
-          spans == other.spans &&
-          level == other.level &&
-          number == other.number &&
-          checked == other.checked &&
-          language == other.language &&
-          cells == other.cells &&
-          header == other.header &&
-          indent == other.indent &&
-          rails == other.rails;
-}
-
-enum BlockKind {
-  paragraph,
-  heading,
-  bullet,
-  numbered,
-  task,
-  code,
-  calloutTitle,
-  toggle,
-  rule,
-  math,
-  embed,
-  tableRow,
+          frontmatter == other.frontmatter &&
+          body == other.body &&
+          review == other.review &&
+          rev == other.rev;
 }
 
 class PageDoc {
   final String path;
   final String? title;
-  final List<Block> blocks;
+  final NoteBase note;
+  final String docJson;
 
-  const PageDoc({required this.path, this.title, required this.blocks});
+  const PageDoc({required this.path, this.title, required this.note, required this.docJson});
 
   @override
-  int get hashCode => path.hashCode ^ title.hashCode ^ blocks.hashCode;
+  int get hashCode => path.hashCode ^ title.hashCode ^ note.hashCode ^ docJson.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -96,72 +61,30 @@ class PageDoc {
           runtimeType == other.runtimeType &&
           path == other.path &&
           title == other.title &&
-          blocks == other.blocks;
+          note == other.note &&
+          docJson == other.docJson;
 }
 
-class Rail {
-  final String? callout;
+class SaveOutcome {
+  final SaveStatus status;
+  final NoteBase? note;
+  final String? docJson;
+  final String? copy;
 
-  const Rail({this.callout});
+  const SaveOutcome({required this.status, this.note, this.docJson, this.copy});
 
   @override
-  int get hashCode => callout.hashCode;
+  int get hashCode => status.hashCode ^ note.hashCode ^ docJson.hashCode ^ copy.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is Rail && runtimeType == other.runtimeType && callout == other.callout;
-}
-
-class Span {
-  final String text;
-  final bool bold;
-  final bool italic;
-  final bool strike;
-  final bool underline;
-  final bool code;
-  final bool math;
-  final String? link;
-  final String? pageLink;
-
-  const Span({
-    required this.text,
-    required this.bold,
-    required this.italic,
-    required this.strike,
-    required this.underline,
-    required this.code,
-    required this.math,
-    this.link,
-    this.pageLink,
-  });
-
-  static Future<Span> default_() => RustLib.instance.api.crateApiPageSpanDefault();
-
-  @override
-  int get hashCode =>
-      text.hashCode ^
-      bold.hashCode ^
-      italic.hashCode ^
-      strike.hashCode ^
-      underline.hashCode ^
-      code.hashCode ^
-      math.hashCode ^
-      link.hashCode ^
-      pageLink.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is Span &&
+      other is SaveOutcome &&
           runtimeType == other.runtimeType &&
-          text == other.text &&
-          bold == other.bold &&
-          italic == other.italic &&
-          strike == other.strike &&
-          underline == other.underline &&
-          code == other.code &&
-          math == other.math &&
-          link == other.link &&
-          pageLink == other.pageLink;
+          status == other.status &&
+          note == other.note &&
+          docJson == other.docJson &&
+          copy == other.copy;
 }
+
+enum SaveStatus { saved, merged, conflict, deleted }

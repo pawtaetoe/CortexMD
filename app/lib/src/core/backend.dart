@@ -1,13 +1,15 @@
 // What the window asks of app-core. The app talks to `RustBackend`; widget tests give the
 // shell an in-memory one. Sides are named as app-core's commands take them: `local`,
 // `server`, `space:<slug>` or `shared:<root-slug>`.
+import '../editor/markdown_codec.dart';
 import '../rust/api/app.dart';
 import '../rust/api/page.dart';
+import '../rust/api/page.dart' as rust_page show docOf, markdownOf;
 import '../rust/api/settings.dart';
 import '../rust/api/tree.dart';
 import 'device_store.dart';
 
-abstract interface class Backend {
+abstract interface class Backend implements MarkdownCodec {
   // What the window keeps on this device.
   DeviceStore get device;
 
@@ -18,6 +20,9 @@ abstract interface class Backend {
   Future<List<SideTree>> pageTrees();
 
   Future<PageDoc> readPage(String path);
+
+  // Saves `body` over `base`, merging writes made since (docs/03 §2).
+  Future<SaveOutcome> savePage(String path, NoteBase base, String body);
 
   Future<List<SearchHit>> search(String query);
 
@@ -88,6 +93,16 @@ class RustBackend implements Backend {
 
   @override
   Future<PageDoc> readPage(String path) => _app.readPage(path: path);
+
+  @override
+  Future<SaveOutcome> savePage(String path, NoteBase base, String body) =>
+      _app.savePage(path: path, base: base, body: body);
+
+  @override
+  String markdownOf(String docJson) => rust_page.markdownOf(docJson: docJson);
+
+  @override
+  String docOf(String markdown) => rust_page.docOf(markdown: markdown);
 
   @override
   Future<List<SearchHit>> search(String query) => _app.search(query: query);

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::api::app::BridgeError;
+use crate::api::page::NoteBase;
 use crate::runtime::runtime;
 
 #[derive(Deserialize)]
@@ -27,8 +28,29 @@ pub(crate) struct ServerActive {
 
 #[derive(Deserialize)]
 pub(crate) struct NoteBody {
+    pub frontmatter: String,
     pub body: String,
+    pub review: String,
+    pub rev: String,
     pub properties: Option<serde_json::Value>,
+}
+
+// The parts a later save starts from.
+pub(crate) fn base_of(note: NoteBody) -> NoteBase {
+    NoteBase {
+        frontmatter: note.frontmatter,
+        body: note.body,
+        review: note.review,
+        rev: note.rev,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub(crate) enum NoteSaved {
+    Saved { note: NoteBody, merged: bool },
+    Conflict { note: NoteBody, copy: String },
+    Deleted { copy: String },
 }
 
 #[derive(Deserialize)]

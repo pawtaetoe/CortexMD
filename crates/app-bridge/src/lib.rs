@@ -2,7 +2,6 @@
 // is what flutter_rust_bridge exposes to Dart; `frb_generated` is its generated glue.
 
 pub mod api;
-mod blocks;
 mod core_calls;
 mod events;
 mod frb_generated;

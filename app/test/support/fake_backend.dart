@@ -1,6 +1,9 @@
 // An in-memory app-core for widget tests: Local pages (and Server ones once paired) of one
-// paragraph each, title search, moves, the Bins, history, and the server settings.
+// paragraph each, title search, moves, the Bins, history, the server settings, and saves
+// kept in `saved`. md-codec is not loaded here, so "Markdown" is the document's JSON
+// itself: tests see exactly what the editor sent.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
@@ -18,28 +21,19 @@ TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => 
   descendants: descendants,
 );
 
-Block paragraph(String text) => Block(
-  kind: BlockKind.paragraph,
-  spans: [
-    Span(
-      text: text,
-      bold: false,
-      italic: false,
-      strike: false,
-      underline: false,
-      code: false,
-      math: false,
-    ),
+// A Tiptap document of one paragraph per text.
+String docJson(List<String> paragraphs) => jsonEncode({
+  'type': 'doc',
+  'content': [
+    for (final text in paragraphs)
+      {
+        'type': 'paragraph',
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      },
   ],
-  level: 0,
-  number: 0,
-  checked: false,
-  language: '',
-  cells: const [],
-  header: false,
-  indent: 0,
-  rails: const [],
-);
+});
 
 SideTree tree(String id, SideKind kind, String name, List<TreeRow> rows) =>
     SideTree(id: id, kind: kind, name: name, archived: false, writable: true, rows: rows);
@@ -74,12 +68,18 @@ List<TreeRow> rowsOf(Map<String, String> pages, String prefix) {
 }
 
 class FakeBackend implements Backend {
-  FakeBackend({this.paired = false, DeviceStore? device})
+  FakeBackend({this.paired = false, DeviceStore? device, Map<String, String>? bodies})
     : device = device ?? MemoryDeviceStore(),
+      bodies = bodies ?? {},
       pages = {
         'local': {...localPages},
         if (paired) 'server': {...serverPages},
       };
+
+  // Page bodies as documents, by path; one paragraph "Body of <title>." otherwise.
+  final Map<String, String> bodies;
+  // Bodies saved, in order.
+  final saved = <String>[];
 
   @override
   final DeviceStore device;
@@ -116,8 +116,34 @@ class FakeBackend implements Backend {
     if (title == null) {
       throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.');
     }
-    return PageDoc(path: path, title: title, blocks: [paragraph('Body of $title.')]);
+    final doc = bodies[path] ?? docJson(['Body of $title.']);
+    return PageDoc(
+      path: path,
+      title: title,
+      note: NoteBase(frontmatter: '', body: doc, review: '', rev: 'rev-0'),
+      docJson: doc,
+    );
   }
+
+  @override
+  Future<SaveOutcome> savePage(String path, NoteBase base, String body) async {
+    saved.add(body);
+    return SaveOutcome(
+      status: SaveStatus.saved,
+      note: NoteBase(
+        frontmatter: base.frontmatter,
+        body: body,
+        review: '',
+        rev: 'rev-${saved.length}',
+      ),
+    );
+  }
+
+  @override
+  String markdownOf(String docJson) => docJson;
+
+  @override
+  String docOf(String markdown) => markdown;
 
   @override
   Future<List<SearchHit>> search(String query) async => [

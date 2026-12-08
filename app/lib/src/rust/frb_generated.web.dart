@@ -68,16 +68,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BinEntry dco_decode_bin_entry(dynamic raw);
 
   @protected
-  Block dco_decode_block(dynamic raw);
-
-  @protected
-  BlockKind dco_decode_block_kind(dynamic raw);
-
-  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  NoteBase dco_decode_box_autoadd_note_base(dynamic raw);
 
   @protected
   ServerState dco_decode_box_autoadd_server_state(dynamic raw);
@@ -98,16 +95,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
-  List<String> dco_decode_list_String(dynamic raw);
-
-  @protected
   List<AgentTokenEntry> dco_decode_list_agent_token_entry(dynamic raw);
 
   @protected
   List<BinEntry> dco_decode_list_bin_entry(dynamic raw);
-
-  @protected
-  List<Block> dco_decode_list_block(dynamic raw);
 
   @protected
   List<DeviceEntry> dco_decode_list_device_entry(dynamic raw);
@@ -122,16 +113,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
-  List<Rail> dco_decode_list_rail(dynamic raw);
-
-  @protected
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
 
   @protected
   List<SideTree> dco_decode_list_side_tree(dynamic raw);
-
-  @protected
-  List<Span> dco_decode_list_span(dynamic raw);
 
   @protected
   List<TreeRow> dco_decode_list_tree_row(dynamic raw);
@@ -143,10 +128,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewAgentToken dco_decode_new_agent_token(dynamic raw);
 
   @protected
+  NoteBase dco_decode_note_base(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  NoteBase? dco_decode_opt_box_autoadd_note_base(dynamic raw);
 
   @protected
   ServerState? dco_decode_opt_box_autoadd_server_state(dynamic raw);
@@ -161,7 +152,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageVersion dco_decode_page_version(dynamic raw);
 
   @protected
-  Rail dco_decode_rail(dynamic raw);
+  SaveOutcome dco_decode_save_outcome(dynamic raw);
+
+  @protected
+  SaveStatus dco_decode_save_status(dynamic raw);
 
   @protected
   SearchHit dco_decode_search_hit(dynamic raw);
@@ -174,9 +168,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SideTree dco_decode_side_tree(dynamic raw);
-
-  @protected
-  Span dco_decode_span(dynamic raw);
 
   @protected
   StartPaths dco_decode_start_paths(dynamic raw);
@@ -235,16 +226,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BinEntry sse_decode_bin_entry(SseDeserializer deserializer);
 
   @protected
-  Block sse_decode_block(SseDeserializer deserializer);
-
-  @protected
-  BlockKind sse_decode_block_kind(SseDeserializer deserializer);
-
-  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  NoteBase sse_decode_box_autoadd_note_base(SseDeserializer deserializer);
 
   @protected
   ServerState sse_decode_box_autoadd_server_state(SseDeserializer deserializer);
@@ -265,16 +253,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
-  List<String> sse_decode_list_String(SseDeserializer deserializer);
-
-  @protected
   List<AgentTokenEntry> sse_decode_list_agent_token_entry(SseDeserializer deserializer);
 
   @protected
   List<BinEntry> sse_decode_list_bin_entry(SseDeserializer deserializer);
-
-  @protected
-  List<Block> sse_decode_list_block(SseDeserializer deserializer);
 
   @protected
   List<DeviceEntry> sse_decode_list_device_entry(SseDeserializer deserializer);
@@ -289,16 +271,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  List<Rail> sse_decode_list_rail(SseDeserializer deserializer);
-
-  @protected
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
 
   @protected
   List<SideTree> sse_decode_list_side_tree(SseDeserializer deserializer);
-
-  @protected
-  List<Span> sse_decode_list_span(SseDeserializer deserializer);
 
   @protected
   List<TreeRow> sse_decode_list_tree_row(SseDeserializer deserializer);
@@ -310,10 +286,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewAgentToken sse_decode_new_agent_token(SseDeserializer deserializer);
 
   @protected
+  NoteBase sse_decode_note_base(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  NoteBase? sse_decode_opt_box_autoadd_note_base(SseDeserializer deserializer);
 
   @protected
   ServerState? sse_decode_opt_box_autoadd_server_state(SseDeserializer deserializer);
@@ -328,7 +310,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageVersion sse_decode_page_version(SseDeserializer deserializer);
 
   @protected
-  Rail sse_decode_rail(SseDeserializer deserializer);
+  SaveOutcome sse_decode_save_outcome(SseDeserializer deserializer);
+
+  @protected
+  SaveStatus sse_decode_save_status(SseDeserializer deserializer);
 
   @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
@@ -341,9 +326,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SideTree sse_decode_side_tree(SseDeserializer deserializer);
-
-  @protected
-  Span sse_decode_span(SseDeserializer deserializer);
 
   @protected
   StartPaths sse_decode_start_paths(SseDeserializer deserializer);
@@ -404,16 +386,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bin_entry(BinEntry self, SseSerializer serializer);
 
   @protected
-  void sse_encode_block(Block self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_block_kind(BlockKind self, SseSerializer serializer);
-
-  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_note_base(NoteBase self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_server_state(ServerState self, SseSerializer serializer);
@@ -434,16 +413,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_String(List<String> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_list_agent_token_entry(List<AgentTokenEntry> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_bin_entry(List<BinEntry> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_block(List<Block> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_device_entry(List<DeviceEntry> self, SseSerializer serializer);
@@ -458,16 +431,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_rail(List<Rail> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_list_search_hit(List<SearchHit> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_side_tree(List<SideTree> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_span(List<Span> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_tree_row(List<TreeRow> self, SseSerializer serializer);
@@ -479,10 +446,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_new_agent_token(NewAgentToken self, SseSerializer serializer);
 
   @protected
+  void sse_encode_note_base(NoteBase self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(PlatformInt64? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_note_base(NoteBase? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_server_state(ServerState? self, SseSerializer serializer);
@@ -497,7 +470,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_page_version(PageVersion self, SseSerializer serializer);
 
   @protected
-  void sse_encode_rail(Rail self, SseSerializer serializer);
+  void sse_encode_save_outcome(SaveOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_save_status(SaveStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);
@@ -510,9 +486,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_side_tree(SideTree self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_span(Span self, SseSerializer serializer);
 
   @protected
   void sse_encode_start_paths(StartPaths self, SseSerializer serializer);

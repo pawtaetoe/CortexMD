@@ -7,18 +7,18 @@ use std::sync::Arc;
 use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
-use crate::api::page::PageDoc;
+use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus};
 use crate::api::tree::SideTree;
-use crate::blocks::blocks_of;
 use crate::core_calls::{
-    Binned, Created, Found, History, ListedNote, Moves, NoteBody, ServerActive, VaultOpen,
-    on_runtime, side_named, stores, typed,
+    Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved, ServerActive,
+    VaultOpen, base_of, on_runtime, side_named, stores, typed,
 };
 use crate::events::DartEvents;
 use crate::frb_generated::StreamSink;
 use crate::page_tree::Listed;
 use crate::runtime::runtime;
 use crate::side_trees::{Roots, side_trees};
+use app_core::commands::NoteParts;
 
 // Where the app keeps things on this device, from the platform's folders (path_provider).
 // - `default_vault`: `<home>/CortexMD` on desktop, inside `data_dir` on mobile.
@@ -161,7 +161,7 @@ impl CortexApp {
         .await
     }
 
-    // The page at `path`, its body as blocks.
+    // The page at `path`, its body as md-codec's document.
     pub async fn read_page(&self, path: String) -> Result<PageDoc, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
@@ -175,7 +175,53 @@ impl CortexApp {
             Ok(PageDoc {
                 path,
                 title,
-                blocks: blocks_of(&note.body),
+                doc_json: md_codec::parse_to_json(&note.body),
+                note: base_of(note),
+            })
+        })
+        .await
+    }
+
+    // Saves `body` over `base`, merging writes made since it loaded (docs/03 §2, Editor
+    // Saves); the frontmatter is kept as `base` has it.
+    pub async fn save_page(
+        &self,
+        path: String,
+        base: NoteBase,
+        body: String,
+    ) -> Result<SaveOutcome, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let parts: NoteParts = typed(serde_json::json!({
+                "frontmatter": base.frontmatter,
+                "body": base.body,
+                "review": base.review,
+            }))?;
+            let frontmatter = base.frontmatter.clone();
+            let saved: NoteSaved = typed(app.save_note(path, parts, frontmatter, body).await?)?;
+            Ok(match saved {
+                NoteSaved::Saved { note, merged } => SaveOutcome {
+                    status: if merged {
+                        SaveStatus::Merged
+                    } else {
+                        SaveStatus::Saved
+                    },
+                    doc_json: merged.then(|| md_codec::parse_to_json(&note.body)),
+                    note: Some(base_of(note)),
+                    copy: None,
+                },
+                NoteSaved::Conflict { note, copy } => SaveOutcome {
+                    status: SaveStatus::Conflict,
+                    doc_json: Some(md_codec::parse_to_json(&note.body)),
+                    note: Some(base_of(note)),
+                    copy: Some(copy),
+                },
+                NoteSaved::Deleted { copy } => SaveOutcome {
+                    status: SaveStatus::Deleted,
+                    note: None,
+                    doc_json: None,
+                    copy: Some(copy),
+                },
             })
         })
         .await
@@ -322,6 +368,7 @@ impl CortexApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::page::{doc_of, markdown_of};
 
     fn started(dir: &std::path::Path) -> CortexApp {
         let paths = StartPaths {
@@ -416,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_page_shows_in_the_local_tree_and_reads_back_as_blocks() {
+    fn a_new_page_shows_in_the_local_tree_and_reads_back_as_a_document() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("CortexMD/plans")).unwrap();
         std::fs::write(
@@ -439,7 +486,73 @@ mod tests {
         let paths: Vec<_> = trees[0].rows.iter().map(|row| row.path.clone()).collect();
         assert!(paths.contains(&Some(created)));
         assert_eq!(page.title.as_deref(), Some("Q3 plan"));
-        assert_eq!(page.blocks.len(), 2);
+        assert_eq!(page.note.frontmatter, "---\ntitle: Q3 plan\n---\n");
+        assert_eq!(page.note.body, "# Goals\n\n- ship\n");
+        let doc: serde_json::Value = serde_json::from_str(&page.doc_json).unwrap();
+        let kinds: Vec<_> = doc["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, vec!["heading", "bulletList"]);
+    }
+
+    #[test]
+    fn a_save_over_the_loaded_note_writes_the_body_and_keeps_the_frontmatter() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("CortexMD/plan.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "---\ntitle: Plan\n---\nOld text\n").unwrap();
+        let app = started(dir.path());
+        let outcome = runtime().block_on(async {
+            let page = app.read_page("plan.md".to_owned()).await.unwrap();
+            app.save_page("plan.md".to_owned(), page.note, "New text\n".to_owned())
+                .await
+                .unwrap()
+        });
+        assert_eq!(outcome.status, SaveStatus::Saved);
+        assert_eq!(outcome.doc_json, None);
+        let note = outcome.note.unwrap();
+        assert_eq!(note.body, "New text\n");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "---\ntitle: Plan\n---\nNew text\n"
+        );
+    }
+
+    #[test]
+    fn a_save_after_another_writer_merges_and_returns_the_merged_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("CortexMD/plan.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "one\n\ntwo\n\nthree\n").unwrap();
+        let app = started(dir.path());
+        let outcome = runtime().block_on(async {
+            let page = app.read_page("plan.md".to_owned()).await.unwrap();
+            std::fs::write(&file, "ONE\n\ntwo\n\nthree\n").unwrap();
+            app.save_page(
+                "plan.md".to_owned(),
+                page.note,
+                "one\n\ntwo\n\nTHREE\n".to_owned(),
+            )
+            .await
+            .unwrap()
+        });
+        assert_eq!(outcome.status, SaveStatus::Merged);
+        assert_eq!(outcome.note.unwrap().body, "ONE\n\ntwo\n\nTHREE\n");
+        let doc: serde_json::Value = serde_json::from_str(&outcome.doc_json.unwrap()).unwrap();
+        assert_eq!(doc["content"][0]["content"][0]["text"], "ONE");
+    }
+
+    #[test]
+    fn markdown_round_trips_through_the_document() {
+        let markdown = "## Plan\n\n- [ ] ship **it**\n";
+        assert_eq!(markdown_of(doc_of(markdown.to_owned())).unwrap(), markdown);
+        assert_eq!(
+            markdown_of("not json".to_owned()).unwrap_err().code,
+            "INTERNAL"
+        );
     }
 
     #[test]

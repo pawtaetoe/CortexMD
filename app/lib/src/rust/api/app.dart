@@ -57,6 +57,12 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<ServerState?> revokeDevice({required String deviceId});
 
+  Future<SaveOutcome> savePage({
+    required String path,
+    required NoteBase base,
+    required String body,
+  });
+
   Future<List<SearchHit>> search({required String query});
 
   Future<ServerState> serverState();

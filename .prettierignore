@@ -1,4 +1,5 @@
 dist/
+dist-webview/
 target/
 node_modules/
 .claude/

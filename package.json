@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && yarn build:webview",
+    "build:webview": "vite build --mode webview",
     "test": "vitest run",
     "test:watch": "vitest",
     "bench": "node scripts/bench.mjs",

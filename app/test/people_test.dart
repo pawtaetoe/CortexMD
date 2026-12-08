@@ -267,7 +267,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.github.repos, ['octo/notes', 'octo/site']);
 
-      await tester.tap(find.byType(Switch).last);
+      await tester.tap(
+        find
+            .descendant(of: find.byTooltip('Agents may write here'), matching: find.byType(Switch))
+            .last,
+      );
       await tester.pumpAndSettle();
       expect(fake.github.agentRepos, ['octo/site']);
     });

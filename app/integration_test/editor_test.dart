@@ -1,8 +1,10 @@
 // The block editor over the real app-core and md-codec, in a throwaway home folder:
 // - An edit saves the Markdown md-codec writes for the document, and opening saves nothing.
-// - Open, keystroke and selection change on a 5,000-line note against docs/05 §6's
-//   budgets; BENCH_BUDGET_FACTOR=3 allows 3× on noisy machines.
-// - With SHOT_DIR set, editor-selection.png and editor-edited.png are written there.
+// - Open, keystroke, selection change, toolbar and slash menu on a 5,000-line note against
+//   docs/05 §6's budgets, and math and Mermaid render times (no budget yet);
+//   BENCH_BUDGET_FACTOR=3 allows 3× on noisy machines.
+// - With SHOT_DIR set, editor-selection.png, editor-edited.png, and the slash menu,
+//   toolbar and rich blocks in light and dark are written there.
 // Run in profile mode (README).
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -10,11 +12,15 @@ import 'dart:ui' as ui;
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/inline.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
+import 'package:cortexmd/src/editor/widgets/editor_overlay.dart';
+import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -25,7 +31,42 @@ const _settle = Duration(milliseconds: 300);
 const _notes = 10;
 const _rounds = 20;
 
-const _budgets = {'Open a 5,000-line note': 200.0, 'Keystroke': 16.0, 'Selection change': 16.0};
+// p95 budgets in ms; null where docs/05 §6 sets none and the time is only reported.
+const _budgets = <String, double?>{
+  'Open a 5,000-line note': 200,
+  'Keystroke': 16,
+  'Selection change': 16,
+  'Toolbar shown': 16,
+  'Slash menu open': 50,
+  'Math render': null,
+  'Mermaid render': null,
+};
+
+const _rich = r'''# Blocks
+
+Euler wrote $e^{i\pi} + 1 = 0$ in a line, and water is $\ce{H2O}$.
+
+$$
+\int_0^1 x^2\,dx = \frac{1}{3}
+$$
+
+```mermaid
+flowchart LR
+  A[Write] --> B{Review}
+  B -->|ok| C[Publish]
+  B -->|changes| A
+```
+
+| Part | State |
+| --- | --- |
+| Editor | Done |
+| Bench | Running |
+
+> [!TIP] A callout
+> With a line of text.
+
+Last line.
+''';
 
 const _sample = '''# Round trip
 
@@ -105,6 +146,29 @@ void _type(EditorController editor, String typed) {
     ),
     SelectionChangedCause.keyboard,
   );
+}
+
+// The focused line's text set to `text`, the caret at its end.
+void _setLine(EditorController editor, String text) {
+  final handle = editor.handleOf(editor.selection!.extent.line)!;
+  handle.editableKey.currentState!.userUpdateTextEditingValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    ),
+    SelectionChangedCause.keyboard,
+  );
+}
+
+// Runs the slash menu's `label` item from an empty line at `index`; the new block's line.
+Future<int> _slash(WidgetTester tester, EditorController editor, int index, String label) async {
+  await _caret(tester, editor, index, 0);
+  _type(editor, '/');
+  await tester.pump(_settle);
+  final items = editor.inlineMenu.value!.items;
+  editor.runMenu(items.indexWhere((item) => item.label == label));
+  await tester.pump(_settle);
+  return editor.idAt(index);
 }
 
 Future<void> _caret(WidgetTester tester, EditorController editor, int index, int offset) async {
@@ -210,6 +274,84 @@ void main() {
       await tester.pump(_settle);
     }
 
+    // Words selected in one line, from a caret: the toolbar placed over them.
+    final toolbar = find.byType(ToolbarCard);
+    for (var round = 0; round < _rounds; round++) {
+      await _caret(tester, editor, paragraph, 0);
+      final id = editor.idAt(paragraph);
+      await timer.time(
+        'Toolbar shown',
+        () => editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 4 + round % 5))),
+        () => toolbar.evaluate().isNotEmpty,
+      );
+      await tester.pump(_settle);
+    }
+
+    // An empty line under the paragraph, for the slash menu and the blocks it puts in.
+    await _caret(tester, editor, paragraph, editor.lineAt(paragraph).length);
+    editor.splitLineAtCaret();
+    await tester.pump(_settle);
+    final empty = paragraph + 1;
+    final slashMenu = find.byType(SlashMenuCard);
+    for (var round = 0; round < _rounds; round++) {
+      await _caret(tester, editor, empty, 0);
+      await timer.time(
+        'Slash menu open',
+        () => _type(editor, '/'),
+        () => slashMenu.evaluate().isNotEmpty,
+      );
+      await tester.pump(_settle);
+      editor.closeMenu();
+      _setLine(editor, '');
+      await tester.pump(_settle);
+    }
+
+    // A new TeX each round, so none is laid out already.
+    final math = await _slash(tester, editor, empty, 'Math equation');
+    for (var round = 0; round < _rounds; round++) {
+      final tex = '\\sum_{k=1}^{${round + 2}} \\frac{k^2}{\\sqrt{k + $round}}';
+      await timer.time(
+        'Math render',
+        () => editor.replaceAtom(math, {
+          'type': 'blockMath',
+          'attrs': {'latex': tex},
+        }),
+        () => find
+            .byWidgetPredicate(
+              (widget) => widget is Semantics && widget.properties.label == 'Equation $tex',
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tester.pump(_settle);
+    }
+
+    // A new diagram each round, drawn on a bridge worker, until its picture is in the page.
+    final diagram = await _slash(tester, editor, empty, 'Mermaid diagram');
+    for (var round = 0; round < _rounds; round++) {
+      final source = 'flowchart TD\n  A$round[Start] --> B{Check $round}\n  B --> C[Done]';
+      final before = find
+          .byType(SvgPicture)
+          .evaluate()
+          .map((element) => element.widget.key)
+          .toSet();
+      await timer.time(
+        'Mermaid render',
+        () => editor.replaceAtom(diagram, {
+          'type': 'codeBlock',
+          'attrs': {'language': 'mermaid'},
+          'content': [
+            {'type': 'text', 'text': source},
+          ],
+        }),
+        () => find
+            .byType(SvgPicture)
+            .evaluate()
+            .any((element) => !before.contains(element.widget.key)),
+      );
+      await tester.pump(_settle);
+    }
+
     final samples = await timer.collect();
     final over = <String>[];
     final table = StringBuffer()
@@ -220,11 +362,16 @@ void main() {
       final times = samples[label]!;
       final p50 = percentile(times, 0.5);
       final p95 = percentile(times, 0.95);
-      final ok = p95 <= budget * factor;
+      final ok = budget == null || p95 <= budget * factor;
       if (!ok) over.add(label);
       table.writeln(
         '| $label | ${times.length} | ${p50.toStringAsFixed(1)} | ${p95.toStringAsFixed(1)} '
-        '| < ${budget.toStringAsFixed(0)} | ${ok ? 'within' : 'OVER'} |',
+        '| ${budget == null ? '—' : '< ${budget.toStringAsFixed(0)}'} '
+        '| ${budget == null
+            ? ''
+            : ok
+            ? 'within'
+            : 'OVER'} |',
       );
     }
     // ignore: avoid_print
@@ -267,5 +414,40 @@ void main() {
     }
     await tester.pump(_settle);
     await _shoot(boundary, '$shots/editor-edited.png');
+  }, skip: shots == null);
+
+  testWidgets('screenshots of the menus and rich blocks, light and dark', (tester) async {
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Blocks.md').writeAsStringSync(_rich);
+    final boundary = GlobalKey();
+    final workspace = await startRealApp(tester, home, boundary: boundary);
+    final editor = await _open(tester, workspace, 'Blocks.md');
+    final last = editor.document.lines.indexWhere((line) => line.text == 'Last line.');
+    final euler = editor.document.lines.indexWhere((line) => line.text.startsWith('Euler'));
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      workspace.appearance.setTheme(theme);
+      await tester.pump(_settle);
+      // Mermaid draws on a bridge worker.
+      await tester.pump(const Duration(seconds: 2));
+      final name = theme.name;
+      await _shoot(boundary, '$shots/editor-blocks-$name.png');
+
+      final id = editor.idAt(euler);
+      editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 11)));
+      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-toolbar-$name.png');
+
+      await _caret(tester, editor, last, editor.lineAt(last).length);
+      editor.splitLineAtCaret();
+      await tester.pump(_settle);
+      _type(editor, '/');
+      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-slash-$name.png');
+      editor.closeMenu();
+      editor.undo();
+      editor.undo();
+      await tester.pump(_settle);
+    }
   }, skip: shots == null);
 }

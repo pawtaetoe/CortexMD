@@ -1,8 +1,8 @@
-// What a space's sync does beyond the Server side's (docs/06 §7):
-// - After each clean round with no edits meanwhile, its files' hashes are kept, so a space
+// What a space's or share root's sync does beyond the Server side's (docs/06 §7, §10):
+// - After each clean round with no edits meanwhile, its files' hashes are kept, so a root
 //   this device loses can tell its unsynced edits from what the server already has.
-// - A read-only member's edits made outside the app are refused by the server; the edited
-//   copy goes to `orphaned/<slug>/` and the server's copy takes its place.
+// - A read-only member's or guest's edits made outside the app are refused by the server;
+//   the edited copy goes to `orphaned/` and the server's copy takes its place.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,25 +23,28 @@ use crate::server_link::SyncTarget;
 use crate::sides::Side;
 use crate::vault_place::write_data;
 
-// Each space's last synced hashes, one file per slug, in the app's data folder.
+// Each root's last synced hashes, one file per root's folder name, in the app's data folder.
 const SYNCED_FOLDER: &str = "space-sync";
 
 pub struct SpaceSync {
-    pub slug: String,
+    pub side: Side,
     pub vault_id: String,
     pub writable: Arc<AtomicBool>,
-    // Where this space's last synced hashes are kept.
+    // Where this root's last synced hashes are kept.
     pub synced: PathBuf,
     pub orphans: Arc<Orphans>,
+    // The folder under `orphaned/` its refused edits go to.
+    pub orphaned_as: String,
 }
 
-pub fn synced_file(data_dir: &Path, slug: &str) -> PathBuf {
-    data_dir.join(SYNCED_FOLDER).join(format!("{slug}.json"))
+// `folder` is the root's folder name: `s-<slug>` or `p-<page_id>`.
+pub fn synced_file(data_dir: &Path, folder: &str) -> PathBuf {
+    data_dir.join(SYNCED_FOLDER).join(format!("{folder}.json"))
 }
 
 impl SpaceSync {
     pub fn side(&self) -> Side {
-        Side::Space(self.slug.clone())
+        self.side.clone()
     }
 
     // After a round that reached the server: a read-only member's refused edits are put
@@ -64,7 +67,7 @@ impl SpaceSync {
             let edits = Arc::clone(edits);
             let steady = move || edits.load(Ordering::Relaxed) == edits_at_start;
             if let Err(error) = record_synced(vault, root, &self.synced, steady).await {
-                eprintln!("Couldn't keep what {} last synced: {error}", self.slug);
+                eprintln!("Couldn't keep what {} last synced: {error}", self.side);
             }
         }
         put_back
@@ -91,7 +94,10 @@ impl SpaceSync {
                 continue;
             };
             if let Some((bytes, _)) = &local
-                && let Err(error) = self.orphans.keep(&self.slug, &path, bytes.clone()).await
+                && let Err(error) = self
+                    .orphans
+                    .keep(&self.orphaned_as, &path, bytes.clone())
+                    .await
             {
                 eprintln!(
                     "Left {} as edited, as it couldn't be kept: {error}",

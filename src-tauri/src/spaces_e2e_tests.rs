@@ -13,9 +13,9 @@ use crate::lock;
 use crate::orphans::Orphans;
 use crate::server_link::tests::{Running, serve};
 use crate::server_link::{ServerLink, Session};
-use crate::sides::{SpaceRoot, SpaceRoots};
+use crate::sides::{Side, SyncedRoot, SyncedRoots};
 use crate::space_moves::create_space;
-use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup, space_folder};
+use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup, root_folder};
 use crate::sync_runner::RunOutcome;
 use crate::sync_runner::tests::{put, text};
 
@@ -24,7 +24,7 @@ struct Device {
     dir: tempfile::TempDir,
     link: Arc<ServerLink>,
     personal: VaultService,
-    roots: Arc<SpaceRoots>,
+    roots: Arc<SyncedRoots>,
     manager: Arc<SpaceManager>,
     heard: Arc<Mutex<Vec<SpaceEvent>>>,
 }
@@ -40,7 +40,7 @@ async fn device(server: &Running, user: &str, name: &str) -> Device {
     std::fs::create_dir(dir.path().join("me")).unwrap();
     let vault = Vault::open(dir.path().join("me"), &dir.path().join("me-cache")).unwrap();
     let personal = VaultService::start(Some(vault)).unwrap();
-    let roots = Arc::new(SpaceRoots::default());
+    let roots = Arc::new(SyncedRoots::default());
     let heard = Arc::new(Mutex::new(Vec::new()));
     let into = Arc::clone(&heard);
     let manager = SpaceManager::new(SpaceSetup {
@@ -68,12 +68,12 @@ impl Device {
         self.link.session().await.unwrap().unwrap()
     }
 
-    fn team(&self) -> Arc<SpaceRoot> {
-        self.roots.get("team").unwrap()
+    fn team(&self) -> Arc<SyncedRoot> {
+        self.roots.get(&team()).unwrap()
     }
 
     async fn sync(&self) -> RunOutcome {
-        self.manager.syncer("team").unwrap().sync_and_wait().await
+        self.manager.syncer(&team()).unwrap().sync_and_wait().await
     }
 
     async fn root(&self) -> PathBuf {
@@ -99,11 +99,15 @@ impl Device {
     fn removed(&self) -> Vec<(String, usize)> {
         let heard = lock(&self.heard);
         let removed = heard.iter().filter_map(|event| match event {
-            SpaceEvent::Removed { slug, kept, .. } => Some((slug.clone(), *kept)),
+            SpaceEvent::Removed { side, kept, .. } => Some((side.to_string(), *kept)),
             _ => None,
         });
         removed.collect()
     }
+}
+
+fn team() -> Side {
+    Side::Space("team".to_owned())
 }
 
 // The server's own copy of `at` in the space.
@@ -171,10 +175,10 @@ async fn a_space_is_shared_read_only_with_a_viewer_then_left_and_archived() {
     let route = format!("/api/v1/vaults/s-team/members/{bob_name}");
     api.delete(&session, &route).await.unwrap();
     bob.manager.refresh().await.unwrap();
-    assert!(bob.roots.get("team").is_none());
+    assert!(bob.roots.get(&team()).is_none());
     assert!(bob.manager.list().is_empty());
-    assert!(!space_folder(bob.dir.path(), "team").exists());
-    assert_eq!(bob.removed(), [("team".to_owned(), 1)]);
+    assert!(!root_folder(bob.dir.path(), "s-team").exists());
+    assert_eq!(bob.removed(), [("space:team".to_owned(), 1)]);
     let kept = text(&bob.personal, "orphaned/team/draft.md").await;
     assert_eq!(kept.as_deref(), Some("Never synced\n"));
 

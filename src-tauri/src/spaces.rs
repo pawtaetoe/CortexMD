@@ -1,7 +1,9 @@
-// The spaces on this device (docs/06 §1, §7, docs/agent/phase7-plan.md 7b): the last known
-// list from `/api/v1/vaults`, kept in the app's data folder; each listed space open as a
-// synced root in `<app data>/server-vaults/s-<slug>/` with its own syncer; and a space no
-// longer listed closed and its folder deleted, its unsynced edits kept first (`orphans`).
+// The spaces and pages shared with this user on this device (docs/06 §1, §7, §10;
+// docs/agent/phase7-plan.md 7b, 7c): the last known list from `/api/v1/vaults`, kept in the
+// app's data folder; each listed space open as a synced root in
+// `<app data>/server-vaults/s-<slug>/`, and each share root in `.../p-<page_id>/`, with its
+// own syncer; and a root no longer listed closed and its folder deleted, its unsynced edits
+// kept first (`orphans`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,7 +25,7 @@ use crate::orphans::Orphans;
 use crate::server_api::{ApiError, ApiResult};
 use crate::server_commands::open_copy;
 use crate::server_link::{ServerLink, Session};
-use crate::sides::{SpaceRoot, SpaceRoots, valid_slug};
+use crate::sides::{Side, SyncedRoot, SyncedRoots, valid_root_slug, valid_slug};
 use crate::space_sync::{SpaceSync, synced_file, unsynced};
 use crate::sync_runner::{RunOutcome, SyncEvent, Syncer};
 use crate::vault_place::write_data;
@@ -32,10 +34,17 @@ const RECORD_FILE: &str = "spaces.json";
 const SERVER_VAULTS_FOLDER: &str = "server-vaults";
 // A space's vault id on the server, and its folder here, is `s-<slug>`.
 const SPACE_FOLDER_PREFIX: &str = "s-";
+// A share root's vault id, and its folder here, is `p-<page_id>`, the id 12 hex digits.
+const SHARE_FOLDER_PREFIX: &str = "p-";
+const PAGE_ID_LEN: usize = 12;
+// A share root's orphaned files go under `orphaned/shared/<root-slug>/`.
+const SHARED_ORPHANS: &str = "shared";
 const ROLES: [&str; 3] = ["owner", "editor", "viewer"];
+pub const LEVELS: [&str; 3] = ["view", "comment", "edit"];
 pub const AGENT_ACCESS: [&str; 3] = ["read_write", "read_only", "none"];
 // Spaces let members' agents read and write until the owner says otherwise (docs/06 §4).
 const DEFAULT_AGENTS: &str = "read_write";
+const AGENTS_NONE: &str = "none";
 
 // A space as the webview lists it. `role` is `owner`, `editor` or `viewer`; `agents` is
 // `read_write`, `read_only` or `none`.
@@ -60,6 +69,46 @@ impl Space {
     pub fn owned(&self) -> bool {
         self.role == "owner"
     }
+
+    // None when members' agents may not reach the space, else whether they may write there:
+    // not as a viewer, nor in an archived space, nor where agents may only read.
+    pub fn for_agents(&self) -> Option<bool> {
+        (self.agents != AGENTS_NONE).then(|| self.writable() && self.agents == DEFAULT_AGENTS)
+    }
+}
+
+// A page shared with this user, as the webview lists it: `slug` is its root page's file
+// slug, `sharer` its owner's name, `level` `view`, `comment` or `edit`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedRoot {
+    pub slug: String,
+    pub title: String,
+    pub sharer: String,
+    pub level: String,
+}
+
+impl SharedRoot {
+    // Only Can edit writes pages; Can comment comments through the server (docs/06 §10).
+    pub fn writable(&self) -> bool {
+        self.level == "edit"
+    }
+}
+
+// One of the user's own Server pages shared on its own, for its badge (docs/06 §10, Shared
+// Badge): `path` as the webview names it, `people` with access, `links` its public links.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedPage {
+    pub path: String,
+    pub people: u32,
+    pub links: u32,
+}
+
+// An open root agents may reach, and whether they may write there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentRoot {
+    pub side: Side,
+    pub writable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,14 +119,77 @@ struct KeptSpace {
     space: Space,
 }
 
-// The last known spaces, with the server and user they belong to, so a folder is never
-// synced with another server's space of the same name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeptShared {
+    vault_id: String,
+    agents: String,
+    #[serde(flatten)]
+    root: SharedRoot,
+}
+
+impl KeptShared {
+    fn for_agents(&self) -> Option<bool> {
+        (self.agents != AGENTS_NONE).then(|| self.root.writable() && self.agents == DEFAULT_AGENTS)
+    }
+}
+
+// Where and how a root of either kind opens, syncs and is removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RootPlace {
+    side: Side,
+    vault_id: String,
+    // Its folder's name under `server-vaults/`.
+    folder: String,
+    writable: bool,
+    name: String,
+    // The folder under `orphaned/` its unsynced edits go to.
+    orphaned_as: String,
+}
+
+impl KeptSpace {
+    fn place(&self) -> RootPlace {
+        let slug = &self.space.slug;
+        RootPlace {
+            side: Side::Space(slug.clone()),
+            vault_id: self.vault_id.clone(),
+            folder: format!("{SPACE_FOLDER_PREFIX}{slug}"),
+            writable: self.space.writable(),
+            name: self.space.name.clone(),
+            orphaned_as: slug.clone(),
+        }
+    }
+}
+
+impl KeptShared {
+    // Its folder is named by the page's id, which, unlike its slug, never changes.
+    fn place(&self) -> RootPlace {
+        let slug = &self.root.slug;
+        RootPlace {
+            side: Side::Shared(slug.clone()),
+            vault_id: self.vault_id.clone(),
+            folder: self.vault_id.clone(),
+            writable: self.root.writable(),
+            name: self.root.title.clone(),
+            orphaned_as: format!("{SHARED_ORPHANS}/{slug}"),
+        }
+    }
+}
+
+// The last known spaces and share roots, with the server and user they belong to, so a
+// folder is never synced with another server's root of the same name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SpaceRecord {
     url: String,
     user: String,
     spaces: Vec<KeptSpace>,
+    // Absent from records kept before pages could be shared.
+    #[serde(default)]
+    shared: Vec<KeptShared>,
+    // The user's own shared pages, for their badges offline too.
+    #[serde(default)]
+    pages: Vec<SharedPage>,
 }
 
 impl SpaceRecord {
@@ -102,10 +214,30 @@ impl SpaceRecord {
     fn find(&self, slug: &str) -> Option<&KeptSpace> {
         self.spaces.iter().find(|kept| kept.space.slug == slug)
     }
+
+    // Every root, spaces first.
+    fn places(&self) -> Vec<RootPlace> {
+        let spaces = self.spaces.iter().map(KeptSpace::place);
+        spaces
+            .chain(self.shared.iter().map(KeptShared::place))
+            .collect()
+    }
 }
 
-// `GET /api/v1/vaults`, as far as spaces need it. `agent_access` and `members` are read
-// when the server sends them.
+// Whether `vault_id` can name a share root's folder: `p-` and 12 lower-case hex digits.
+fn valid_share_vault(vault_id: &str) -> bool {
+    vault_id
+        .strip_prefix(SHARE_FOLDER_PREFIX)
+        .is_some_and(|id| {
+            id.len() == PAGE_ID_LEN
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+// `GET /api/v1/vaults`, as far as spaces and share roots need it. `agent_access`, `members`
+// and `sharer` are read when the server sends them.
 #[derive(Deserialize)]
 struct Listed {
     vaults: Vec<ListedVault>,
@@ -122,6 +254,7 @@ struct ListedVault {
     archived: bool,
     agent_access: Option<String>,
     members: Option<u32>,
+    sharer: Option<String>,
 }
 
 impl ListedVault {
@@ -130,6 +263,33 @@ impl ListedVault {
             Some(kind) => kind == "personal",
             None => self.role == "owner",
         }
+    }
+
+    // As a kept share root, if it is one this build can name and keep apart.
+    fn shared(self) -> Option<KeptShared> {
+        if self.kind.as_deref() != Some("shared") || !valid_share_vault(&self.vault_id) {
+            return None;
+        }
+        let slug = self.slug.filter(|slug| valid_root_slug(slug))?;
+        // A level this build doesn't know only views.
+        let level = match LEVELS.contains(&self.role.as_str()) {
+            true => self.role,
+            false => LEVELS[0].to_owned(),
+        };
+        let agents = self
+            .agent_access
+            .filter(|agents| AGENT_ACCESS.contains(&agents.as_str()))
+            .unwrap_or_else(|| DEFAULT_AGENTS.to_owned());
+        Some(KeptShared {
+            vault_id: self.vault_id,
+            agents,
+            root: SharedRoot {
+                title: self.name.unwrap_or_else(|| slug.clone()),
+                slug,
+                sharer: self.sharer.unwrap_or_default(),
+                level,
+            },
+        })
     }
 }
 
@@ -145,20 +305,24 @@ pub struct Member {
     pub guest: bool,
 }
 
-// What the window hears from the spaces.
+// What the window hears from the spaces and share roots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpaceEvent {
-    // The list changed.
+    // The list of spaces changed.
     Listed(Vec<Space>),
-    // A space closed as no longer listed; `kept` files with unsynced edits went to orphans.
+    // The list of pages shared with the user changed.
+    SharedListed(Vec<SharedRoot>),
+    // The user's own shared pages changed.
+    SharedPages(Vec<SharedPage>),
+    // A root closed as no longer listed; `kept` files with unsynced edits went to orphans.
     Removed {
-        slug: String,
+        side: Side,
         name: String,
         kept: usize,
     },
-    // Paths a space's sync wrote, as the webview names them.
+    // Paths a root's sync wrote, as the webview names them.
     Changed(Vec<String>),
-    // A space's folder opened, so its attachments may load.
+    // A root's folder opened, so its attachments may load.
     Opened(PathBuf),
 }
 
@@ -166,7 +330,7 @@ pub type SpaceNotify = Arc<dyn Fn(SpaceEvent) + Send + Sync>;
 
 pub struct SpaceManager {
     link: Arc<ServerLink>,
-    roots: Arc<SpaceRoots>,
+    roots: Arc<SyncedRoots>,
     orphans: Arc<Orphans>,
     data_dir: PathBuf,
     // Where a space's index goes if its copy ever opens read-only.
@@ -175,8 +339,8 @@ pub struct SpaceManager {
     runtime: Handle,
     notify: SpaceNotify,
     record: Mutex<SpaceRecord>,
-    syncers: Mutex<BTreeMap<String, Arc<Syncer>>>,
-    // Held while spaces open or close, so a refresh never overlaps another.
+    syncers: Mutex<BTreeMap<Side, Arc<Syncer>>>,
+    // Held while roots open or close, so a refresh never overlaps another.
     changing: tokio::sync::Mutex<()>,
     // Asks the refresh loop for one more refresh; requests meanwhile share it.
     wanted: Notify,
@@ -185,7 +349,7 @@ pub struct SpaceManager {
 
 pub struct SpaceSetup {
     pub link: Arc<ServerLink>,
-    pub roots: Arc<SpaceRoots>,
+    pub roots: Arc<SyncedRoots>,
     pub orphans: Arc<Orphans>,
     pub data_dir: PathBuf,
     pub index_cache: PathBuf,
@@ -254,27 +418,64 @@ impl SpaceManager {
         lock(&self.record).find(slug).map(|kept| kept.space.clone())
     }
 
-    pub fn vault_id(&self, slug: &str) -> Option<String> {
-        lock(&self.record)
-            .find(slug)
-            .map(|kept| kept.vault_id.clone())
+    // The pages shared with the user, as last listed.
+    pub fn shared(&self) -> Vec<SharedRoot> {
+        shared_of(&lock(&self.record))
     }
 
+    // The user's own shared pages, as last listed.
+    pub fn shared_pages(&self) -> Vec<SharedPage> {
+        lock(&self.record).pages.clone()
+    }
+
+    // The server's vault id of the space or share root `side`.
+    pub fn vault_of(&self, side: &Side) -> Option<String> {
+        let record = lock(&self.record);
+        let places = record.places();
+        let place = places.into_iter().find(|place| place.side == *side)?;
+        Some(place.vault_id)
+    }
+
+    // The slug of the space with `vault_id`.
     pub fn slug_of(&self, vault_id: &str) -> Option<String> {
         let record = lock(&self.record);
         let kept = record.spaces.iter().find(|kept| kept.vault_id == vault_id);
         kept.map(|kept| kept.space.slug.clone())
     }
 
-    pub fn syncer(&self, slug: &str) -> Option<Arc<Syncer>> {
-        lock(&self.syncers).get(slug).cloned()
+    pub fn syncer(&self, side: &Side) -> Option<Arc<Syncer>> {
+        lock(&self.syncers).get(side).cloned()
     }
 
     pub fn syncer_for_vault(&self, vault_id: &str) -> Option<Arc<Syncer>> {
-        self.syncer(&self.slug_of(vault_id)?)
+        let side = {
+            let record = lock(&self.record);
+            let places = record.places();
+            places
+                .into_iter()
+                .find(|place| place.vault_id == vault_id)?
+                .side
+        };
+        self.syncer(&side)
     }
 
-    // Asks each open space for a round.
+    // The listed roots agents may reach, open here or not, and whether they may write there.
+    pub fn for_agents(&self) -> Vec<AgentRoot> {
+        let record = lock(&self.record);
+        let spaces = record.spaces.iter().filter_map(|kept| {
+            let writable = kept.space.for_agents()?;
+            let side = Side::Space(kept.space.slug.clone());
+            Some(AgentRoot { side, writable })
+        });
+        let shared = record.shared.iter().filter_map(|kept| {
+            let writable = kept.for_agents()?;
+            let side = Side::Shared(kept.root.slug.clone());
+            Some(AgentRoot { side, writable })
+        });
+        spaces.chain(shared).collect()
+    }
+
+    // Asks each open root for a round.
     pub fn request_all(&self) {
         let syncers: Vec<Arc<Syncer>> = lock(&self.syncers).values().cloned().collect();
         for syncer in syncers {
@@ -299,7 +500,7 @@ impl SpaceManager {
         };
         if let Some(record) = changed {
             self.keep(&record);
-            if let Some(root) = self.roots.get(slug)
+            if let Some(root) = self.roots.get(&Side::Space(slug.to_owned()))
                 && let Some(kept) = record.find(slug)
             {
                 root.writable
@@ -309,8 +510,8 @@ impl SpaceManager {
         }
     }
 
-    // At launch: opens the kept spaces of the server and user paired now, without asking
-    // the server, so they work offline.
+    // At launch: opens the kept roots of the server and user paired now, without asking the
+    // server, so they work offline.
     pub async fn open_kept(self: &Arc<Self>) {
         let _changing = self.changing.lock().await;
         let settings = self.link.settings().await;
@@ -324,23 +525,25 @@ impl SpaceManager {
         if !record.belongs_to(&url, &user) {
             return;
         }
-        for kept in &record.spaces {
-            if let Err(error) = self.open(kept, false).await {
-                eprintln!("The space {} didn't open: {error}", kept.space.slug);
+        for place in record.places() {
+            if let Err(error) = self.open(&place, false).await {
+                eprintln!("{} didn't open: {error}", place.side);
             }
         }
     }
 
-    // Closes every space, keeping their folders, as when the server is turned off.
+    // Closes every root, keeping their folders, as when the server is turned off.
     async fn close_open(&self) {
-        let open: Vec<String> = self.roots.all().into_iter().map(|(slug, _)| slug).collect();
-        for slug in open {
-            self.close(&slug).await;
+        let open: Vec<Side> = self.roots.all().into_iter().map(|(side, _)| side).collect();
+        for side in open {
+            self.close(&side).await;
         }
     }
 
-    // Lists the spaces with the server: each listed space opens or takes its new role, and
-    // each one no longer listed is removed. Without a pairing every space closes.
+    // Lists the spaces and share roots with the server: each listed root opens or takes its
+    // new role or level, and each one no longer listed is removed. A share root whose slug
+    // changed opens under its new one, from the same folder. Without a pairing every root
+    // closes.
     pub async fn refresh(self: &Arc<Self>) -> ApiResult<()> {
         let _changing = self.changing.lock().await;
         let session = match self.link.session().await {
@@ -352,58 +555,107 @@ impl SpaceManager {
             }
         };
         let listed: Listed = self.link.api().get(&session, "/api/v1/vaults").await?;
-        self.orphans
-            .set_has_personal(listed.vaults.iter().any(ListedVault::is_personal));
+        let personal = listed.vaults.iter().find(|vault| vault.is_personal());
+        let personal = personal.map(|vault| vault.vault_id.clone());
+        self.orphans.set_has_personal(personal.is_some());
         let mut record = lock(&self.record).clone();
         if !record.belongs_to(&session.url, &session.user) {
-            // Another server or user: its spaces close, their folders left as they are.
+            // Another server or user: its roots close, their folders left as they are.
             self.close_open().await;
             record = SpaceRecord {
                 url: session.url.clone(),
                 user: session.user.clone(),
-                spaces: Vec::new(),
+                ..SpaceRecord::default()
             };
         }
-        let mut next = Vec::new();
+        let mut next = SpaceRecord {
+            url: session.url.clone(),
+            user: session.user.clone(),
+            ..SpaceRecord::default()
+        };
         for vault in listed.vaults {
-            if let Some(kept) = self.listed_space(&session, &record, vault).await {
-                next.push(kept);
+            match vault.kind.as_deref() {
+                Some("space") => next
+                    .spaces
+                    .extend(self.listed_space(&session, &record, vault).await),
+                Some("shared") => next.shared.extend(vault.shared()),
+                _ => {}
             }
         }
-        for gone in &record.spaces {
-            let still = next.iter().any(|kept| kept.vault_id == gone.vault_id);
-            if !still {
+        // A guest has no pages of their own to share.
+        if let Some(vault_id) = &personal {
+            next.pages = self
+                .own_shared_pages(&session, vault_id)
+                .await
+                .unwrap_or_else(|| record.pages.clone());
+        }
+        let (before, after) = (record.places(), next.places());
+        for gone in &before {
+            if !after.iter().any(|place| place.vault_id == gone.vault_id) {
                 self.remove(gone).await;
             }
         }
-        for kept in &next {
-            let ours = record
-                .find(&kept.space.slug)
-                .is_some_and(|before| before.vault_id == kept.vault_id);
-            if let Err(error) = self.open(kept, !ours).await {
-                eprintln!("The space {} didn't open: {error}", kept.space.slug);
+        for was in &before {
+            let moved = after
+                .iter()
+                .any(|place| place.vault_id == was.vault_id && place.side != was.side);
+            if moved {
+                self.close(&was.side).await;
             }
         }
-        let changed = record.spaces != next;
-        record.spaces = next;
-        self.keep(&record);
-        *lock(&self.record) = record.clone();
-        if changed {
-            (self.notify)(SpaceEvent::Listed(spaces_of(&record)));
+        for place in &after {
+            let ours = before
+                .iter()
+                .any(|was| was.vault_id == place.vault_id && was.folder == place.folder);
+            if let Err(error) = self.open(place, !ours).await {
+                eprintln!("{} didn't open: {error}", place.side);
+            }
+        }
+        self.keep(&next);
+        *lock(&self.record) = next.clone();
+        if record.spaces != next.spaces {
+            (self.notify)(SpaceEvent::Listed(spaces_of(&next)));
+        }
+        if record.shared != next.shared {
+            (self.notify)(SpaceEvent::SharedListed(shared_of(&next)));
+        }
+        if record.pages != next.pages {
+            (self.notify)(SpaceEvent::SharedPages(next.pages));
         }
         Ok(())
     }
 
-    // A listed vault as a kept space, if it is a space this build can name.
+    // `GET /api/v1/vaults/<personal>/shared-pages`, paths as the webview names them; None
+    // when it couldn't be asked, so the last known stay. A server without page sharing
+    // shares none.
+    async fn own_shared_pages(&self, session: &Session, vault_id: &str) -> Option<Vec<SharedPage>> {
+        let route = format!("/api/v1/vaults/{}/shared-pages", segment(vault_id));
+        let listed: ApiResult<Vec<SharedPage>> = self.link.api().get(session, &route).await;
+        match listed {
+            Ok(pages) => Some(
+                pages
+                    .into_iter()
+                    .map(|page| SharedPage {
+                        path: Side::Server.qualify(&page.path),
+                        ..page
+                    })
+                    .collect(),
+            ),
+            Err(ApiError::Code(vault_core::ErrorCode::NotFound, _)) => Some(Vec::new()),
+            Err(error) => {
+                eprintln!("Couldn't list the shared pages: {error:?}");
+                None
+            }
+        }
+    }
+
+    // A listed space as a kept one, if it is a space this build can name.
     async fn listed_space(
         &self,
         session: &Session,
         record: &SpaceRecord,
         vault: ListedVault,
     ) -> Option<KeptSpace> {
-        if vault.kind.as_deref() != Some("space") {
-            return None;
-        }
         let slug = vault.slug.filter(|slug| valid_slug(slug))?;
         let before = record
             .find(&slug)
@@ -451,17 +703,17 @@ impl SpaceManager {
         }
     }
 
-    // Opens `kept` if it isn't open, else gives it its role now. A folder that isn't known
-    // to be this space's (`fresh`) is moved aside first, never synced with it.
-    async fn open(self: &Arc<Self>, kept: &KeptSpace, fresh: bool) -> io::Result<()> {
-        let slug = kept.space.slug.clone();
-        let writable = kept.space.writable();
-        if let Some(root) = self.roots.get(&slug) {
+    // Opens the root at `place` if it isn't open, else gives it its role or level now. A
+    // folder that isn't known to be this root's (`fresh`) is moved aside first, never synced
+    // with it.
+    async fn open(self: &Arc<Self>, place: &RootPlace, fresh: bool) -> io::Result<()> {
+        let writable = place.writable;
+        if let Some(root) = self.roots.get(&place.side) {
             root.writable
                 .store(writable, std::sync::atomic::Ordering::Relaxed);
             return Ok(());
         }
-        let folder = space_folder(&self.data_dir, &slug);
+        let folder = root_folder(&self.data_dir, &place.folder);
         let index_cache = self.index_cache.clone();
         let opening = folder.clone();
         let vault = tokio::task::spawn_blocking(move || {
@@ -478,18 +730,19 @@ impl SpaceManager {
         let flag = Arc::new(AtomicBool::new(writable));
         let queue = service.queue();
         self.roots.insert(
-            slug.clone(),
-            Arc::new(SpaceRoot {
+            place.side.clone(),
+            Arc::new(SyncedRoot {
                 service,
                 writable: Arc::clone(&flag),
             }),
         );
         let space = SpaceSync {
-            slug: slug.clone(),
-            vault_id: kept.vault_id.clone(),
+            side: place.side.clone(),
+            vault_id: place.vault_id.clone(),
             writable: flag,
-            synced: synced_file(&self.data_dir, &slug),
+            synced: synced_file(&self.data_dir, &place.folder),
             orphans: Arc::clone(&self.orphans),
+            orphaned_as: place.orphaned_as.clone(),
         };
         let syncer = Syncer::for_space(
             Arc::clone(&self.link),
@@ -500,13 +753,13 @@ impl SpaceManager {
             space,
         );
         syncer.start();
-        lock(&self.syncers).insert(slug, Arc::clone(&syncer));
+        lock(&self.syncers).insert(place.side.clone(), Arc::clone(&syncer));
         syncer.opened().await;
         Ok(())
     }
 
-    // A space's sync: its writes go to the window, and a failed round lists the spaces
-    // again, as it fails once the user is no longer in the space.
+    // A root's sync: its writes go to the window, and a failed round lists the roots again,
+    // as it fails once the user is no longer in the space or the page's share ended.
     fn sync_notify(self: &Arc<Self>) -> Arc<dyn Fn(SyncEvent) + Send + Sync> {
         let manager: Weak<Self> = Arc::downgrade(self);
         let notify = Arc::clone(&self.notify);
@@ -521,46 +774,46 @@ impl SpaceManager {
         })
     }
 
-    // Stops a space's sync and closes its vault; its folder stays.
-    async fn close(&self, slug: &str) {
-        if let Some(syncer) = lock(&self.syncers).remove(slug) {
+    // Stops a root's sync and closes its vault; its folder stays.
+    async fn close(&self, side: &Side) {
+        if let Some(syncer) = lock(&self.syncers).remove(side) {
             syncer.stop();
         }
-        if let Some(root) = self.roots.remove(slug) {
+        if let Some(root) = self.roots.remove(side) {
             let vault = root.service.with_slot(Option::take).await.ok().flatten();
             // Closing joins the vault's workers, off the async workers.
             let _ = tokio::task::spawn_blocking(move || drop(vault)).await;
         }
     }
 
-    // A space no longer listed: closed, its unsynced edits kept in orphans, then its folder
+    // A root no longer listed: closed, its unsynced edits kept in orphans, then its folder
     // deleted. If any couldn't be kept, the folder stays.
-    async fn remove(&self, gone: &KeptSpace) {
-        let slug = gone.space.slug.clone();
-        self.close(&slug).await;
-        let folder = space_folder(&self.data_dir, &slug);
-        let synced = synced_file(&self.data_dir, &slug);
+    async fn remove(&self, gone: &RootPlace) {
+        let side = &gone.side;
+        self.close(side).await;
+        let folder = root_folder(&self.data_dir, &gone.folder);
+        let synced = synced_file(&self.data_dir, &gone.folder);
         let reading = (folder.clone(), synced.clone());
         let read =
             tokio::task::spawn_blocking(move || unsynced_files(&reading.0, &reading.1)).await;
         let files = match read {
             Ok(Ok(files)) => files,
             Ok(Err(error)) => {
-                eprintln!("Left the folder of {slug}, as its edits couldn't be read: {error}");
+                eprintln!("Left the folder of {side}, as its edits couldn't be read: {error}");
                 return;
             }
             Err(error) => {
-                eprintln!("Left the folder of {slug}: {error}");
+                eprintln!("Left the folder of {side}: {error}");
                 return;
             }
         };
         let mut kept = 0;
         let mut all_kept = true;
         for (path, bytes) in files {
-            match self.orphans.keep(&slug, &path, bytes).await {
+            match self.orphans.keep(&gone.orphaned_as, &path, bytes).await {
                 Ok(()) => kept += 1,
                 Err(error) => {
-                    eprintln!("Couldn't keep {} from {slug}: {error}", path.as_str());
+                    eprintln!("Couldn't keep {} from {side}: {error}", path.as_str());
                     all_kept = false;
                 }
             }
@@ -575,12 +828,12 @@ impl SpaceManager {
             })
             .await;
             if let Ok(Err(error)) = deleted {
-                eprintln!("Couldn't delete the folder of {slug}: {error}");
+                eprintln!("Couldn't delete the folder of {side}: {error}");
             }
         }
         (self.notify)(SpaceEvent::Removed {
-            slug,
-            name: gone.space.name.clone(),
+            side: side.clone(),
+            name: gone.name.clone(),
             kept,
         });
     }
@@ -594,13 +847,16 @@ fn spaces_of(record: &SpaceRecord) -> Vec<Space> {
         .collect()
 }
 
-pub fn space_folder(data_dir: &Path, slug: &str) -> PathBuf {
-    data_dir
-        .join(SERVER_VAULTS_FOLDER)
-        .join(format!("{SPACE_FOLDER_PREFIX}{slug}"))
+fn shared_of(record: &SpaceRecord) -> Vec<SharedRoot> {
+    record.shared.iter().map(|kept| kept.root.clone()).collect()
 }
 
-// Moves a folder this device can't tell is the space's out of its way, kept as it is.
+// The folder of a root named `folder` (`s-<slug>` or `p-<page_id>`).
+pub fn root_folder(data_dir: &Path, folder: &str) -> PathBuf {
+    data_dir.join(SERVER_VAULTS_FOLDER).join(folder)
+}
+
+// Moves a folder this device can't tell is the root's out of its way, kept as it is.
 fn move_aside(folder: &Path) -> io::Result<()> {
     if !folder.exists() {
         return Ok(());
@@ -652,12 +908,14 @@ pub(crate) mod tests {
     // presence sent.
     pub(crate) struct Fake {
         vaults: Arc<Mutex<Value>>,
+        // What `shared-pages` answers for the personal vault.
+        pages: Arc<Mutex<Value>>,
         pub(crate) posted: Arc<Mutex<Vec<(String, Value)>>>,
         dir: tempfile::TempDir,
         personal: VaultService,
         pub(crate) link: Arc<ServerLink>,
         pub(crate) manager: Arc<SpaceManager>,
-        roots: Arc<SpaceRoots>,
+        roots: Arc<SyncedRoots>,
         heard: Arc<Mutex<Vec<SpaceEvent>>>,
     }
 
@@ -677,6 +935,8 @@ pub(crate) mod tests {
     pub(crate) async fn fake(spaces: &[(&str, &str, bool)]) -> Fake {
         let vaults = Arc::new(Mutex::new(listing(spaces)));
         let listed = Arc::clone(&vaults);
+        let pages = Arc::new(Mutex::new(json!([])));
+        let own = Arc::clone(&pages);
         let posted = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&posted);
         let app = Router::new()
@@ -694,6 +954,21 @@ pub(crate) mod tests {
                     let listed = lock(&listed).clone();
                     async move { axum::Json(listed) }
                 }),
+            )
+            .route(
+                "/api/v1/vaults/{id}/shared-pages",
+                get(
+                    move |axum::extract::Path(id): axum::extract::Path<String>| {
+                        let pages = lock(&own).clone();
+                        async move {
+                            use axum::response::IntoResponse;
+                            match id.as_str() {
+                                "u-alice" => axum::Json(pages).into_response(),
+                                _ => axum::http::StatusCode::FORBIDDEN.into_response(),
+                            }
+                        }
+                    },
+                ),
             )
             .route(
                 "/api/v1/vaults/{id}/presence",
@@ -715,7 +990,7 @@ pub(crate) mod tests {
         std::fs::create_dir(dir.path().join("me")).unwrap();
         let vault = Vault::open(dir.path().join("me"), &dir.path().join("me-cache")).unwrap();
         let personal = VaultService::start(Some(vault)).unwrap();
-        let roots = Arc::new(SpaceRoots::default());
+        let roots = Arc::new(SyncedRoots::default());
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&heard);
         let manager = SpaceManager::new(SpaceSetup {
@@ -730,6 +1005,7 @@ pub(crate) mod tests {
         });
         Fake {
             vaults,
+            pages,
             posted,
             dir,
             personal,
@@ -763,9 +1039,34 @@ pub(crate) mod tests {
             .map(|(bytes, _)| String::from_utf8(bytes).unwrap())
     }
 
+    // A share root as `/vaults` lists it to a guest: `p-<id>`, its slug, title and level.
+    fn share(id: &str, slug: &str, level: &str) -> Value {
+        json!({
+            "vault_id": format!("p-{id}"), "role": level, "kind": "shared",
+            "name": format!("Page {slug}"), "slug": slug, "sharer": "Bea",
+            "agent_access": "read_write",
+        })
+    }
+
     impl Fake {
         fn list(&self, spaces: &[(&str, &str, bool)]) {
             *lock(&self.vaults) = listing(spaces);
+        }
+
+        // Lists `spaces` and the share roots `shared`.
+        fn list_shared(&self, spaces: &[(&str, &str, bool)], shared: &[Value]) {
+            let mut listed = listing(spaces);
+            let vaults = listed["vaults"].as_array_mut().unwrap();
+            vaults.extend(shared.iter().cloned());
+            *lock(&self.vaults) = listed;
+        }
+
+        fn space(&self, slug: &str) -> Option<Arc<SyncedRoot>> {
+            self.roots.get(&Side::Space(slug.to_owned()))
+        }
+
+        fn shared_root(&self, slug: &str) -> Option<Arc<SyncedRoot>> {
+            self.roots.get(&Side::Shared(slug.to_owned()))
         }
 
         fn removed(&self) -> Vec<(String, usize)> {
@@ -773,14 +1074,14 @@ pub(crate) mod tests {
             heard
                 .iter()
                 .filter_map(|event| match event {
-                    SpaceEvent::Removed { slug, kept, .. } => Some((slug.clone(), *kept)),
+                    SpaceEvent::Removed { side, kept, .. } => Some((side.to_string(), *kept)),
                     _ => None,
                 })
                 .collect()
         }
 
         fn folder(&self, slug: &str) -> PathBuf {
-            space_folder(self.dir.path(), slug)
+            root_folder(self.dir.path(), &format!("s-{slug}"))
         }
     }
 
@@ -795,8 +1096,8 @@ pub(crate) mod tests {
             json!({ "slug": "team", "name": "Team team", "role": "editor",
                     "agents": "read_only", "archived": false, "members": 3 }),
         );
-        assert!(fake.roots.get("team").unwrap().writable());
-        assert!(!fake.roots.get("board").unwrap().writable());
+        assert!(fake.space("team").unwrap().writable());
+        assert!(!fake.space("board").unwrap().writable());
         assert!(fake.folder("team").join(".cortex").is_dir());
         assert_eq!(fake.manager.slug_of("s-board").as_deref(), Some("board"));
         assert!(
@@ -806,8 +1107,8 @@ pub(crate) mod tests {
         // An archived space is read-only to everyone, its owner too.
         fake.list(&[("team", "editor", true), ("board", "owner", true)]);
         fake.manager.refresh().await.unwrap();
-        assert!(!fake.roots.get("team").unwrap().writable());
-        assert!(!fake.roots.get("board").unwrap().writable());
+        assert!(!fake.space("team").unwrap().writable());
+        assert!(!fake.space("board").unwrap().writable());
 
         let kept = SpaceRecord::load(fake.dir.path());
         assert_eq!(kept.user, "alice");
@@ -819,7 +1120,7 @@ pub(crate) mod tests {
     async fn a_space_no_longer_listed_keeps_only_its_unsynced_edits() {
         let fake = fake(&[("team", "editor", false)]).await;
         fake.manager.refresh().await.unwrap();
-        let team = fake.roots.get("team").unwrap();
+        let team = fake.space("team").unwrap();
         put(&team.service, "synced.md", "As on the server\n").await;
         put(&team.service, "edited.md", "Before\n").await;
         let root = team
@@ -827,7 +1128,7 @@ pub(crate) mod tests {
             .run(|vault| vault.root().to_path_buf())
             .await
             .unwrap();
-        let synced = synced_file(fake.dir.path(), "team");
+        let synced = synced_file(fake.dir.path(), "s-team");
         record_synced(&team.service.queue(), &root, &synced, || true)
             .await
             .unwrap();
@@ -837,10 +1138,10 @@ pub(crate) mod tests {
 
         fake.list(&[]);
         fake.manager.refresh().await.unwrap();
-        assert!(fake.roots.get("team").is_none());
+        assert!(fake.space("team").is_none());
         assert!(fake.manager.list().is_empty());
         assert!(!fake.folder("team").exists());
-        assert_eq!(fake.removed(), [("team".to_owned(), 2)]);
+        assert_eq!(fake.removed(), [("space:team".to_owned(), 2)]);
         let kept = text(&fake.personal, "orphaned/team/edited.md").await;
         assert_eq!(kept.as_deref(), Some("My edit\n"));
         let kept = text(&fake.personal, "orphaned/team/new.md").await;
@@ -853,10 +1154,10 @@ pub(crate) mod tests {
     async fn a_space_never_synced_keeps_every_file() {
         let fake = fake(&[("team", "editor", false)]).await;
         fake.manager.refresh().await.unwrap();
-        put(&fake.roots.get("team").unwrap().service, "a.md", "A\n").await;
+        put(&fake.space("team").unwrap().service, "a.md", "A\n").await;
         fake.list(&[]);
         fake.manager.refresh().await.unwrap();
-        assert_eq!(fake.removed(), [("team".to_owned(), 1)]);
+        assert_eq!(fake.removed(), [("space:team".to_owned(), 1)]);
         assert!(text(&fake.personal, "orphaned/team/a.md").await.is_some());
         fake.manager.stop();
     }
@@ -865,15 +1166,15 @@ pub(crate) mod tests {
     async fn a_folder_that_cant_be_kept_from_is_left_in_place() {
         let fake = fake(&[("team", "editor", false)]).await;
         fake.manager.refresh().await.unwrap();
-        put(&fake.roots.get("team").unwrap().service, "a.md", "A\n").await;
+        put(&fake.space("team").unwrap().service, "a.md", "A\n").await;
         // The personal vault is gone and the app data folder takes no files.
         fake.personal.with_slot(|slot| slot.take()).await.unwrap();
         std::fs::write(fake.dir.path().join("orphaned"), "").unwrap();
         fake.list(&[]);
         fake.manager.refresh().await.unwrap();
-        assert!(fake.roots.get("team").is_none());
+        assert!(fake.space("team").is_none());
         assert!(fake.folder("team").join("a.md").is_file());
-        assert_eq!(fake.removed(), [("team".to_owned(), 0)]);
+        assert_eq!(fake.removed(), [("space:team".to_owned(), 0)]);
         fake.manager.stop();
     }
 
@@ -901,15 +1202,170 @@ pub(crate) mod tests {
         let url = link.settings().await.url;
         link.set(false, url.clone()).await.unwrap();
         fake.manager.refresh().await.unwrap();
-        assert!(fake.roots.get("team").is_none());
+        assert!(fake.space("team").is_none());
         assert!(fake.folder("team").is_dir());
         fake.manager.open_kept().await;
-        assert!(fake.roots.get("team").is_none());
+        assert!(fake.space("team").is_none());
 
         link.set(true, url).await.unwrap();
         fake.manager.open_kept().await;
-        let team = fake.roots.get("team").unwrap();
+        let team = fake.space("team").unwrap();
         assert!(!team.writable.load(Ordering::Relaxed));
+        fake.manager.stop();
+    }
+
+    const ACME: &str = "0123456789ab";
+    const PLAN: &str = "ba9876543210";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_users_own_shared_pages_are_kept_for_their_badges() {
+        let fake = fake(&[]).await;
+        *lock(&fake.pages) = json!([{ "path": "work/acme.md", "people": 2, "links": 1 }]);
+        fake.manager.refresh().await.unwrap();
+        let badges = json!([{ "path": "server:work/acme.md", "people": 2, "links": 1 }]);
+        assert_eq!(json!(fake.manager.shared_pages()), badges);
+        // Heard once: a refresh with nothing new stays quiet.
+        fake.manager.refresh().await.unwrap();
+        let heard = |fake: &Fake| {
+            let heard = lock(&fake.heard);
+            let pages = heard.iter().filter_map(|event| match event {
+                SpaceEvent::SharedPages(pages) => Some(json!(pages)),
+                _ => None,
+            });
+            pages.collect::<Vec<_>>()
+        };
+        assert_eq!(heard(&fake), [badges]);
+        *lock(&fake.pages) = json!([]);
+        fake.manager.refresh().await.unwrap();
+        assert!(fake.manager.shared_pages().is_empty());
+        assert_eq!(heard(&fake).len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pages_shared_with_the_user_open_at_their_level_beside_spaces() {
+        let fake = fake(&[("acme", "editor", false)]).await;
+        let shared = [share(ACME, "acme", "edit"), share(PLAN, "plan", "comment")];
+        fake.list_shared(&[("acme", "editor", false)], &shared);
+        fake.manager.refresh().await.unwrap();
+        assert_eq!(
+            json!(fake.manager.shared()),
+            json!([
+                { "slug": "acme", "title": "Page acme", "sharer": "Bea", "level": "edit" },
+                { "slug": "plan", "title": "Page plan", "sharer": "Bea", "level": "comment" },
+            ]),
+        );
+        // A space and a share root of one slug are two roots.
+        assert!(fake.space("acme").unwrap().writable());
+        assert!(fake.shared_root("acme").unwrap().writable());
+        assert!(!fake.shared_root("plan").unwrap().writable());
+        let folder = root_folder(fake.dir.path(), &format!("p-{ACME}"));
+        assert!(folder.join(".cortex").is_dir());
+        let acme = Side::Shared("acme".to_owned());
+        assert_eq!(fake.manager.vault_of(&acme), Some(format!("p-{ACME}")));
+        assert!(
+            fake.manager
+                .syncer_for_vault(&format!("p-{PLAN}"))
+                .is_some()
+        );
+        assert!(matches!(
+            lock(&fake.heard).last(),
+            Some(SpaceEvent::SharedListed(roots)) if roots.len() == 2
+        ));
+        let kept = SpaceRecord::load(fake.dir.path());
+        assert_eq!((kept.spaces.len(), kept.shared.len()), (1, 2));
+        fake.manager.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_share_root_whose_page_was_renamed_reopens_under_its_new_slug() {
+        let fake = fake(&[]).await;
+        fake.list_shared(&[], &[share(ACME, "acme", "edit")]);
+        fake.manager.refresh().await.unwrap();
+        put(&fake.shared_root("acme").unwrap().service, "acme.md", "A\n").await;
+
+        fake.list_shared(&[], &[share(ACME, "acme-corp", "view")]);
+        fake.manager.refresh().await.unwrap();
+        assert!(fake.shared_root("acme").is_none());
+        let renamed = fake.shared_root("acme-corp").unwrap();
+        assert!(!renamed.writable());
+        // The same folder, never moved aside nor removed.
+        assert_eq!(
+            text(&renamed.service, "acme.md").await.as_deref(),
+            Some("A\n")
+        );
+        assert!(fake.removed().is_empty());
+        fake.manager.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_share_that_ended_keeps_its_unsynced_edits_under_orphaned_shared() {
+        let fake = fake(&[]).await;
+        fake.list_shared(&[], &[share(ACME, "acme", "edit")]);
+        fake.manager.refresh().await.unwrap();
+        put(
+            &fake.shared_root("acme").unwrap().service,
+            "acme/notes.md",
+            "Mine\n",
+        )
+        .await;
+
+        fake.list_shared(&[], &[]);
+        fake.manager.refresh().await.unwrap();
+        assert!(fake.shared_root("acme").is_none());
+        assert!(!root_folder(fake.dir.path(), &format!("p-{ACME}")).exists());
+        assert_eq!(fake.removed(), [("shared:acme".to_owned(), 1)]);
+        let kept = text(&fake.personal, "orphaned/shared/acme/acme/notes.md").await;
+        assert_eq!(kept.as_deref(), Some("Mine\n"));
+        assert!(matches!(
+            lock(&fake.heard).last(),
+            Some(SpaceEvent::SharedListed(roots)) if roots.is_empty()
+        ));
+        fake.manager.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn share_roots_this_build_cant_keep_apart_are_left_out() {
+        let fake = fake(&[]).await;
+        let odd = [
+            share("0123", "short", "edit"),
+            share("0123456789AB", "upper", "edit"),
+            share(ACME, "a/b", "edit"),
+            share(PLAN, "plan", "owner"),
+        ];
+        fake.list_shared(&[], &odd);
+        fake.manager.refresh().await.unwrap();
+        let listed = fake.manager.shared();
+        // Only the last, and its unknown level only views.
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].slug.as_str(), listed[0].level.as_str()),
+            ("plan", "view")
+        );
+        fake.manager.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn agents_reach_roots_as_their_access_and_level_allow() {
+        let fake = fake(&[("team", "editor", false)]).await;
+        let mut hidden = share(PLAN, "plan", "edit");
+        hidden["agent_access"] = json!("none");
+        let shared = [share(ACME, "acme", "comment"), hidden];
+        fake.list_shared(&[("team", "editor", false)], &shared);
+        fake.manager.refresh().await.unwrap();
+        assert_eq!(
+            fake.manager.for_agents(),
+            [
+                // The listing's spaces let agents only read.
+                AgentRoot {
+                    side: Side::Space("team".to_owned()),
+                    writable: false
+                },
+                AgentRoot {
+                    side: Side::Shared("acme".to_owned()),
+                    writable: false
+                },
+            ],
+        );
         fake.manager.stop();
     }
 

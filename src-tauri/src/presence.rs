@@ -175,7 +175,7 @@ impl Presence {
 
     // `POST /api/v1/vaults/{id}/presence { path }`, best effort.
     async fn send(&self, slug: &str, path: Option<&VaultPath>) {
-        let Some(vault_id) = self.spaces.vault_id(slug) else {
+        let Some(vault_id) = self.spaces.vault_of(&Side::Space(slug.to_owned())) else {
             return;
         };
         let Some(Ok(session)) = self.link.session().await else {

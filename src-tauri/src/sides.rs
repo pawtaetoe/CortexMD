@@ -1,8 +1,9 @@
-// The Local and Server sides (docs/02 §4) and each open space (docs/06 §1): each its own
-// vault on its own thread, with its own writer, index, history and Bin. The webview names a
-// Server page by its path with `server:` in front, a page in a space with `space:<slug>:`,
-// and a Local page by its plain path, so with no server everything reads as before. `:` is
-// never in a vault path, so a prefix can't be taken for a folder.
+// The Local and Server sides (docs/02 §4), each open space (docs/06 §1) and each page shared
+// with this user (docs/06 §10): each its own vault on its own thread, with its own writer,
+// index, history and Bin. The webview names a Server page by its path with `server:` in
+// front, a page in a space with `space:<slug>:`, a page shared with the user with
+// `shared:<root-slug>:`, and a Local page by its plain path, so with no server everything
+// reads as before. `:` is never in a vault path, so a prefix can't be taken for a folder.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -15,6 +16,7 @@ use vault_core::{Actor, Moved, RevHash, Vault, VaultError, VaultGone, VaultPath,
 
 pub const SERVER_PREFIX: &str = "server:";
 pub const SPACE_PREFIX: &str = "space:";
+pub const SHARED_PREFIX: &str = "shared:";
 // A space's slug: kebab case, as the server makes it from the space's name.
 const MAX_SLUG_LEN: usize = 64;
 
@@ -25,6 +27,8 @@ pub enum Side {
     Server,
     // An open space, by its slug.
     Space(String),
+    // An open share root, by its root page's file slug.
+    Shared(String),
 }
 
 // Whether `slug` can name a space: lower-case letters, digits and single hyphens, so it is
@@ -40,9 +44,16 @@ pub fn valid_slug(slug: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+// Whether `slug` can name a share root: its root page's file name without `.md`, one path
+// segment with no colon, so it names no folder and ends no prefix.
+pub fn valid_root_slug(slug: &str) -> bool {
+    !slug.contains([':', '/', '\\'])
+        && VaultPath::parse(&format!("{slug}.md")).is_ok_and(|path| path.is_note())
+}
+
 impl Side {
-    // The side a webview path names, and the vault path on it. A malformed space prefix
-    // reads as a Local path, which then fails as no vault path holds a colon.
+    // The side a webview path names, and the vault path on it. A malformed space or shared
+    // prefix reads as a Local path, which then fails as no vault path holds a colon.
     pub fn of(path: &str) -> (Side, &str) {
         if let Some(rest) = path.strip_prefix(SERVER_PREFIX) {
             return (Side::Server, rest);
@@ -54,6 +65,13 @@ impl Side {
         {
             return (Side::Space(slug.to_owned()), rest);
         }
+        if let Some((slug, rest)) = path
+            .strip_prefix(SHARED_PREFIX)
+            .and_then(|named| named.split_once(':'))
+            .filter(|(slug, _)| valid_root_slug(slug))
+        {
+            return (Side::Shared(slug.to_owned()), rest);
+        }
         (Side::Local, path)
     }
 
@@ -63,21 +81,35 @@ impl Side {
             Side::Local => path.to_owned(),
             Side::Server => format!("{SERVER_PREFIX}{path}"),
             Side::Space(slug) => format!("{SPACE_PREFIX}{slug}:{path}"),
+            Side::Shared(slug) => format!("{SHARED_PREFIX}{slug}:{path}"),
         }
     }
 
     pub fn is_space(&self) -> bool {
         matches!(self, Side::Space(_))
     }
+
+    // A space or a share root: a root of its own, whose pages never move to or link with
+    // another's (docs/06 §5, §10).
+    pub fn stands_apart(&self) -> bool {
+        matches!(self, Side::Space(_) | Side::Shared(_))
+    }
+
+    // The shared page itself, on a share root: `<root-slug>.md` at its top. Guests can't
+    // move, rename or bin it (docs/06 §10, Guest Edits).
+    pub fn is_shared_root(&self, path: &VaultPath) -> bool {
+        matches!(self, Side::Shared(slug) if path.as_str() == format!("{slug}.md"))
+    }
 }
 
-// Commands take a side as `"local"`, `"server"` or `"space:<slug>"`.
+// Commands take a side as `"local"`, `"server"`, `"space:<slug>"` or `"shared:<root-slug>"`.
 impl fmt::Display for Side {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Side::Local => out.write_str("local"),
             Side::Server => out.write_str("server"),
             Side::Space(slug) => write!(out, "{SPACE_PREFIX}{slug}"),
+            Side::Shared(slug) => write!(out, "{SHARED_PREFIX}{slug}"),
         }
     }
 }
@@ -94,70 +126,81 @@ impl<'de> Deserialize<'de> for Side {
         match text.as_str() {
             "local" => Ok(Side::Local),
             "server" => Ok(Side::Server),
-            named => named
-                .strip_prefix(SPACE_PREFIX)
-                .filter(|slug| valid_slug(slug))
-                .map(|slug| Side::Space(slug.to_owned()))
-                .ok_or_else(|| serde::de::Error::custom("not a side")),
+            named => {
+                let space = named
+                    .strip_prefix(SPACE_PREFIX)
+                    .filter(|slug| valid_slug(slug))
+                    .map(|slug| Side::Space(slug.to_owned()));
+                let shared = || {
+                    named
+                        .strip_prefix(SHARED_PREFIX)
+                        .filter(|slug| valid_root_slug(slug))
+                        .map(|slug| Side::Shared(slug.to_owned()))
+                };
+                space
+                    .or_else(shared)
+                    .ok_or_else(|| serde::de::Error::custom("not a side"))
+            }
         }
     }
 }
 
-// An open space's vault, and whether this device may write to it: not as a viewer, nor in
-// an archived space, whoever owns it (docs/06 §2).
-pub struct SpaceRoot {
+// An open space's or share root's vault, and whether this device may write to it: not as a
+// space viewer, in an archived space, or on a page shared to view or comment (docs/06 §2,
+// §10).
+pub struct SyncedRoot {
     pub service: VaultService,
     pub writable: Arc<AtomicBool>,
 }
 
-impl SpaceRoot {
+impl SyncedRoot {
     pub fn writable(&self) -> bool {
         self.writable.load(Ordering::Relaxed)
     }
 }
 
-// The open spaces by slug, opened and closed by `spaces::SpaceManager`.
+// The open spaces and share roots by side, opened and closed by `spaces::SpaceManager`.
 #[derive(Default)]
-pub struct SpaceRoots(RwLock<BTreeMap<String, Arc<SpaceRoot>>>);
+pub struct SyncedRoots(RwLock<BTreeMap<Side, Arc<SyncedRoot>>>);
 
-impl SpaceRoots {
-    pub fn get(&self, slug: &str) -> Option<Arc<SpaceRoot>> {
-        self.read().get(slug).cloned()
+impl SyncedRoots {
+    pub fn get(&self, side: &Side) -> Option<Arc<SyncedRoot>> {
+        self.read().get(side).cloned()
     }
 
-    pub fn insert(&self, slug: String, root: Arc<SpaceRoot>) {
+    pub fn insert(&self, side: Side, root: Arc<SyncedRoot>) {
         self.0
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(slug, root);
+            .insert(side, root);
     }
 
-    pub fn remove(&self, slug: &str) -> Option<Arc<SpaceRoot>> {
+    pub fn remove(&self, side: &Side) -> Option<Arc<SyncedRoot>> {
         self.0
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(slug)
+            .remove(side)
     }
 
-    // Every open space, by slug.
-    pub fn all(&self) -> Vec<(String, Arc<SpaceRoot>)> {
+    // Every open root: spaces by slug, then share roots by slug.
+    pub fn all(&self) -> Vec<(Side, Arc<SyncedRoot>)> {
         let open = self.read();
         open.iter()
-            .map(|(slug, root)| (slug.clone(), Arc::clone(root)))
+            .map(|(side, root)| (side.clone(), Arc::clone(root)))
             .collect()
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<String, Arc<SpaceRoot>>> {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<Side, Arc<SyncedRoot>>> {
         self.0
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-// One side's vault thread, borrowed from `Sides` or held with its open space.
+// One side's vault thread, borrowed from `Sides` or held with its open root.
 pub enum SideVault<'a> {
     Own(&'a VaultService),
-    Space(Arc<SpaceRoot>),
+    Synced(Arc<SyncedRoot>),
 }
 
 impl Deref for SideVault<'_> {
@@ -166,21 +209,22 @@ impl Deref for SideVault<'_> {
     fn deref(&self) -> &VaultService {
         match self {
             SideVault::Own(service) => service,
-            SideVault::Space(root) => &root.service,
+            SideVault::Synced(root) => &root.service,
         }
     }
 }
 
-// A write to a space this device may only read, refused before it reaches the vault.
+// A write to a root this device may only read, refused before it reaches the vault.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ReadOnlySpace;
+pub struct ReadOnlyRoot;
 
 pub struct Sides {
     pub local: VaultService,
     // Empty until a server is paired, and again once it is turned off.
     pub server: VaultService,
-    pub spaces: Arc<SpaceRoots>,
-    // Answers for a space that isn't open: no vault, as for a closed Server side.
+    // The open spaces and share roots.
+    pub roots: Arc<SyncedRoots>,
+    // Answers for a root that isn't open: no vault, as for a closed Server side.
     closed: VaultService,
     // Held while a page moves across, so two moves never wait on each other's threads.
     across: tokio::sync::Mutex<()>,
@@ -191,7 +235,7 @@ impl Sides {
         Ok(Self {
             local,
             server,
-            spaces: Arc::default(),
+            roots: Arc::default(),
             closed: VaultService::start(None)?,
             across: tokio::sync::Mutex::new(()),
         })
@@ -201,33 +245,33 @@ impl Sides {
         match side {
             Side::Local => SideVault::Own(&self.local),
             Side::Server => SideVault::Own(&self.server),
-            Side::Space(slug) => match self.spaces.get(slug) {
-                Some(root) => SideVault::Space(root),
+            Side::Space(_) | Side::Shared(_) => match self.roots.get(side) {
+                Some(root) => SideVault::Synced(root),
                 None => SideVault::Own(&self.closed),
             },
         }
     }
 
-    // As `get`, for a write: refused for a space this device may only read.
-    pub fn writing(&self, side: &Side) -> Result<SideVault<'_>, ReadOnlySpace> {
+    // As `get`, for a write: refused for a root this device may only read.
+    pub fn writing(&self, side: &Side) -> Result<SideVault<'_>, ReadOnlyRoot> {
         match self.get(side) {
-            SideVault::Space(root) if !root.writable() => Err(ReadOnlySpace),
+            SideVault::Synced(root) if !root.writable() => Err(ReadOnlyRoot),
             vault => Ok(vault),
         }
     }
 
-    // Every side with a vault to ask: Local, Server, then each open space by slug. A side
-    // that isn't open answers with no vault.
+    // Every side with a vault to ask: Local, Server, then each open space and share root. A
+    // side that isn't open answers with no vault.
     pub fn all(&self) -> Vec<(Side, SideVault<'_>)> {
         let mut sides = vec![
             (Side::Local, SideVault::Own(&self.local)),
             (Side::Server, SideVault::Own(&self.server)),
         ];
         sides.extend(
-            self.spaces
+            self.roots
                 .all()
                 .into_iter()
-                .map(|(slug, root)| (Side::Space(slug), SideVault::Space(root))),
+                .map(|(side, root)| (side, SideVault::Synced(root))),
         );
         sides
     }
@@ -355,6 +399,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_shared_path_names_its_root() {
+        let acme = Side::Shared("acme".to_owned());
+        assert_eq!(
+            Side::of("shared:acme:acme/x.md"),
+            (acme.clone(), "acme/x.md")
+        );
+        assert_eq!(acme.qualify("acme.md"), "shared:acme:acme.md");
+        // A root slug is a file slug, so it may hold letters beyond ASCII.
+        let (side, _) = Side::of("shared:日記:日記.md");
+        assert_eq!(side, Side::Shared("日記".to_owned()));
+        for odd in ["shared::a.md", "shared:a.md", "shared:../x:a.md"] {
+            let (side, rest) = Side::of(odd);
+            assert_eq!(side, Side::Local, "{odd}");
+            assert!(VaultPath::parse(rest).is_err(), "{odd}");
+        }
+    }
+
+    #[test]
+    fn only_the_shared_page_itself_is_the_root() {
+        let acme = Side::Shared("acme".to_owned());
+        let path = |text: &str| VaultPath::parse(text).unwrap();
+        assert!(acme.is_shared_root(&path("acme.md")));
+        assert!(!acme.is_shared_root(&path("acme/plan.md")));
+        assert!(!acme.is_shared_root(&path("acme.conflict-bob-laptop.md")));
+        assert!(!Side::Server.is_shared_root(&path("acme.md")));
+        assert!(!Side::Space("acme".to_owned()).is_shared_root(&path("acme.md")));
+    }
+
+    #[test]
+    fn a_root_slug_is_one_file_name() {
+        for good in ["acme", "Q4 Plan", "日記", "a.b"] {
+            assert!(valid_root_slug(good), "{good}");
+        }
+        for bad in ["", "a/b", "a:b", "..", ".hidden", "a\\b"] {
+            assert!(!valid_root_slug(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn only_kebab_case_names_a_space() {
         for good in ["a", "team-alpha", "q3-2", "x9"] {
             assert!(valid_slug(good), "{good}");
@@ -385,8 +468,13 @@ pub(crate) mod tests {
         assert!(side("space:").is_err());
         assert!(side("space:Team").is_err());
         assert!(side("Server").is_err());
+        let acme = Side::Shared("acme".to_owned());
+        assert_eq!(side("shared:acme").unwrap(), acme);
+        assert!(side("shared:").is_err());
+        assert!(side("shared:a/b").is_err());
         let named = serde_json::to_value(Side::Space("team".to_owned())).unwrap();
         assert_eq!(named, "space:team");
+        assert_eq!(serde_json::to_value(acme).unwrap(), "shared:acme");
         assert_eq!(serde_json::to_value(Side::Local).unwrap(), "local");
     }
 
@@ -397,8 +485,8 @@ pub(crate) mod tests {
         VaultService::start(Some(Vault::open(&root, &cache).unwrap())).unwrap()
     }
 
-    pub(crate) fn space(service: VaultService, writable: bool) -> Arc<SpaceRoot> {
-        Arc::new(SpaceRoot {
+    pub(crate) fn space(service: VaultService, writable: bool) -> Arc<SyncedRoot> {
+        Arc::new(SyncedRoot {
             service,
             writable: Arc::new(AtomicBool::new(writable)),
         })
@@ -445,27 +533,48 @@ pub(crate) mod tests {
         assert!(sides.get(&team).run(|_| ()).await.is_err());
 
         sides
-            .spaces
-            .insert("team".to_owned(), space(opened(&dir, "team"), true));
+            .roots
+            .insert(team.clone(), space(opened(&dir, "team"), true));
         put(&sides.writing(&team).unwrap(), "notes.md").await;
         assert_eq!(listed(&sides.get(&team)).await, ["notes.md"]);
         let named: Vec<Side> = sides.all().into_iter().map(|(side, _)| side).collect();
         assert_eq!(named, [Side::Local, Side::Server, team.clone()]);
 
         sides
-            .spaces
-            .get("team")
+            .roots
+            .get(&team)
             .unwrap()
             .writable
             .store(false, Ordering::Relaxed);
-        assert!(matches!(sides.writing(&team), Err(ReadOnlySpace)));
+        assert!(matches!(sides.writing(&team), Err(ReadOnlyRoot)));
         // Reading goes on.
         assert_eq!(listed(&sides.get(&team)).await, ["notes.md"]);
         // Local and Server are never read-only here.
         assert!(sides.writing(&Side::Server).is_ok());
 
-        sides.spaces.remove("team");
+        sides.roots.remove(&team);
         assert!(sides.get(&team).run(|_| ()).await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_share_root_and_a_space_of_one_slug_stay_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server")).unwrap();
+        let (team, shared) = (
+            Side::Space("acme".to_owned()),
+            Side::Shared("acme".to_owned()),
+        );
+        sides
+            .roots
+            .insert(team.clone(), space(opened(&dir, "team"), true));
+        sides
+            .roots
+            .insert(shared.clone(), space(opened(&dir, "shared"), false));
+        put(&sides.writing(&team).unwrap(), "notes.md").await;
+        assert!(listed(&sides.get(&shared)).await.is_empty());
+        assert!(matches!(sides.writing(&shared), Err(ReadOnlyRoot)));
+        let named: Vec<Side> = sides.all().into_iter().map(|(side, _)| side).collect();
+        assert_eq!(named, [Side::Local, Side::Server, team, shared]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -504,11 +613,11 @@ pub(crate) mod tests {
     async fn a_page_moves_from_the_server_side_into_a_space() {
         let dir = tempfile::tempdir().unwrap();
         let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server")).unwrap();
-        sides
-            .spaces
-            .insert("team".to_owned(), space(opened(&dir, "team"), true));
-        let rev = put(&sides.server, "plan.md").await;
         let team = Side::Space("team".to_owned());
+        sides
+            .roots
+            .insert(team.clone(), space(opened(&dir, "team"), true));
+        let rev = put(&sides.server, "plan.md").await;
         let path = VaultPath::parse("plan.md").unwrap();
         sides
             .move_across((&Side::Server, &team), path, rev, None, me())

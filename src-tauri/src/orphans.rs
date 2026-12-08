@@ -1,6 +1,7 @@
-// Files a space can no longer hold (docs/06 §7): unsynced edits in a space this device lost,
-// and a viewer's edits made outside the app. They go to the user's personal vault under
-// `orphaned/<slug>/`, or for a guest, who has none, to `<app data>/orphaned/<slug>/`.
+// Files a space or share root can no longer hold (docs/06 §7, §10): unsynced edits in a root
+// this device lost, and a viewer's edits made outside the app. They go to the user's
+// personal vault under `orphaned/<slug>/` (`orphaned/shared/<root-slug>/` for a share root),
+// or for a guest, who has none, to the same folder under `<app data>/`.
 
 use std::fs;
 use std::io;
@@ -35,8 +36,8 @@ impl Orphans {
         self.has_personal.store(has, Ordering::Relaxed);
     }
 
-    // Keeps `bytes`, once `path` in the space `slug`; an error only when it could be kept
-    // nowhere. The same bytes kept before aren't kept twice.
+    // Keeps `bytes`, once `path` in a root, under `orphaned/<slug>/`; an error only when it
+    // could be kept nowhere. The same bytes kept before aren't kept twice.
     pub async fn keep(&self, slug: &str, path: &VaultPath, bytes: Vec<u8>) -> io::Result<()> {
         if self.has_personal.load(Ordering::Relaxed) {
             match self.keep_in_vault(slug, path, bytes.clone()).await {

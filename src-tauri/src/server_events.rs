@@ -169,7 +169,7 @@ mod tests {
     use super::*;
     use crate::orphans::Orphans;
     use crate::presence::PresenceUser;
-    use crate::sides::SpaceRoots;
+    use crate::sides::SyncedRoots;
     use crate::spaces::SpaceSetup;
     use crate::sync_runner::tests::{eventually, paired, put, text};
 
@@ -180,7 +180,7 @@ mod tests {
         let data_dir = paired.dir.path().to_path_buf();
         let spaces = SpaceManager::new(SpaceSetup {
             link: Arc::clone(&paired.link),
-            roots: Arc::new(SpaceRoots::default()),
+            roots: Arc::new(SyncedRoots::default()),
             orphans: Arc::new(Orphans::new(paired.copy.queue(), data_dir.clone())),
             index_cache: data_dir.join("cache"),
             data_dir,

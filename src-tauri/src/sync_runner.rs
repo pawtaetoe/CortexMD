@@ -703,9 +703,9 @@ pub(crate) mod tests {
         let root = paired.dir.path().join("server-vaults/s-team");
         let copy = open_copy(&root, &paired.dir.path().join("cache")).unwrap();
         let copy = VaultService::start(Some(copy)).unwrap();
-        let synced = paired.dir.path().join("space-sync/team.json");
+        let synced = paired.dir.path().join("space-sync/s-team.json");
         let space = SpaceSync {
-            slug: "team".to_owned(),
+            side: Side::Space("team".to_owned()),
             vault_id: paired.vault_id.clone(),
             writable: Arc::new(AtomicBool::new(writable)),
             synced: synced.clone(),
@@ -713,6 +713,7 @@ pub(crate) mod tests {
                 paired.copy.queue(),
                 paired.dir.path().to_path_buf(),
             )),
+            orphaned_as: "team".to_owned(),
         };
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&heard);

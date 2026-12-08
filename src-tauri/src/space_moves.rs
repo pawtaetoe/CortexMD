@@ -139,7 +139,7 @@ impl SpaceMoves<'_> {
         self.step(1, MAKE_STEPS);
         self.spaces.refresh().await.map_err(failed)?;
         let space = Side::Space(slug.clone());
-        if self.sides.spaces.get(&slug).is_none() {
+        if self.sides.roots.get(&space).is_none() {
             return Err(CommandError::new(
                 ErrorCode::Internal,
                 "The new space didn’t open here. Try again; the page is still in your Server pages.",
@@ -163,7 +163,7 @@ impl SpaceMoves<'_> {
         };
         relink(self.sides, &slug, Relink::Into(moves)).await;
         self.step(3, MAKE_STEPS);
-        if let Some(syncer) = self.spaces.syncer(&slug)
+        if let Some(syncer) = self.spaces.syncer(&space)
             && syncer.sync_and_wait().await == (RunOutcome::Synced { settled: true })
         {
             end_job(self.data_dir);
@@ -190,7 +190,7 @@ impl SpaceMoves<'_> {
         }
         let vault_id = self
             .spaces
-            .vault_id(slug)
+            .vault_of(&Side::Space(slug.to_owned()))
             .ok_or_else(|| CommandError::coded(ErrorCode::NotFound))?;
         let _moving = MOVING.lock().await;
         self.step(0, BACK_STEPS);

@@ -288,7 +288,7 @@ fn note_path(path: &str) -> CommandResult<VaultPath> {
 }
 
 // The side the webview's `path` is on, and the note there.
-fn side_note(path: &str) -> CommandResult<(Side, VaultPath)> {
+pub(crate) fn side_note(path: &str) -> CommandResult<(Side, VaultPath)> {
     let (side, path) = Side::of(path);
     Ok((side, note_path(path)?))
 }
@@ -331,7 +331,7 @@ fn not_shared_root(side: &Side, path: &VaultPath) -> CommandResult<()> {
 
 // `work` on the Local side, then on the Server side and each open space and share root
 // (docs/03 §4, Spanning Both).
-async fn each_side<T: Send + 'static>(
+pub(crate) async fn each_side<T: Send + 'static>(
     sides: &Sides,
     work: impl Fn(&mut Vault) -> T + Clone + Send + 'static,
 ) -> CommandResult<Vec<(Side, T)>> {

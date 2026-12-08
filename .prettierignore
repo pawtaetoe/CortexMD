@@ -1,5 +1,6 @@
 dist/
 dist-webview/
+src/webview/codec/
 target/
 node_modules/
 .claude/

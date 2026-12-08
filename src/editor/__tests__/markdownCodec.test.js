@@ -1,145 +1,167 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { codec as wasmCodec, loadCodecFrom } from '../../webview/codec.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 
 const FIXTURES_DIR = join(import.meta.dirname, 'fixtures')
-const codec = new MarkdownCodec()
-const roundTrip = (markdown) => codec.serialize(codec.parse(markdown))
+loadCodecFrom(readFileSync(join(import.meta.dirname, '../../webview/codec/md_codec_bg.wasm')))
 
-describe('canonical fixtures round-trip byte-for-byte', () => {
+// The JS codec the app's editor writes with, and md-codec's WASM build the web view uses,
+// pass the same cases.
+describe.each([
+  ['JS', new MarkdownCodec()],
+  ['WASM', wasmCodec],
+])('%s codec', (_name, codec) => {
+  const roundTrip = (markdown) => codec.serialize(codec.parse(markdown))
+
+  describe('canonical fixtures round-trip byte-for-byte', () => {
+    const fixtures = readdirSync(FIXTURES_DIR).filter((name) => name.endsWith('.md'))
+
+    it.each(fixtures)('%s', (name) => {
+      const markdown = readFileSync(join(FIXTURES_DIR, name), 'utf8')
+      expect(roundTrip(markdown)).toBe(markdown)
+    })
+  })
+
+  describe('non-canonical input normalizes, then stays stable', () => {
+    const cases = [
+      ['underscore emphasis', '_em_ and __strong__\n', '*em* and **strong**\n'],
+      ['lowercase callout kind', '> [!info] Note\n> Body\n', '> [!INFO] Note\n> Body\n'],
+      ['missing final newline', 'Text', 'Text\n'],
+      ['extra final newlines', 'Text\n\n\n', 'Text\n'],
+      [
+        'unpadded agent table',
+        '| a | bb |\n| --- | --- |\n| ccc | d |\n',
+        '| a   | bb  |\n| --- | --- |\n| ccc | d   |\n',
+      ],
+    ]
+
+    it.each(cases)('%s', (_label, input, canonical) => {
+      expect(roundTrip(input)).toBe(canonical)
+      expect(roundTrip(canonical)).toBe(canonical)
+    })
+  })
+
+  describe('prose is never misread as syntax', () => {
+    it.each([
+      ['dollar amounts', 'It costs $5 and $10 per seat.\n'],
+      ['empty document', ''],
+    ])('%s', (_label, markdown) => {
+      expect(roundTrip(markdown)).toBe(markdown)
+    })
+  })
+
+  describe('toggles', () => {
+    const types = (node) => [node.type, ...(node.content ?? []).flatMap(types)]
+
+    it('parse into a summary and a body', () => {
+      const doc = codec.parse(
+        '<details>\n<summary>Title *here*</summary>\n\nBody\n\n<details>\n<summary>Inner</summary>\n\n</details>\n\n</details>\n',
+      )
+      expect(doc.content).toHaveLength(1)
+      const [summary, body] = doc.content[0].content
+      expect(summary).toMatchObject({ type: 'detailsSummary', content: [{ text: 'Title ' }, {}] })
+      expect(body.content.map((block) => block.type)).toEqual(['paragraph', 'details'])
+    })
+
+    it('stay text when never closed', () => {
+      const doc = codec.parse('<details>\n<summary>Open</summary>\n\nNo end\n')
+      expect(types(doc)).not.toContain('details')
+    })
+
+    it.each([
+      ['toggle', '- a\n  <details>\n  <summary>x</summary>\n  \n  y\n  \n  </details>\n'],
+      ['callout', '- a\n  > [!INFO]\n  > y\n'],
+    ])('and callouts keep paragraphs in a list item: %s', (_label, markdown) => {
+      const body = codec.parse(markdown).content[0].content[0].content[1]
+      expect(types(body).slice(-2)).toEqual(['paragraph', 'text'])
+      expect(roundTrip(markdown)).toBe(markdown)
+    })
+
+    it('ignore the `:::` syntax of the upstream extension', () => {
+      const markdown = ':::detailsSummary\nText\n:::\n'
+      expect(types(codec.parse(markdown))).not.toContain('detailsSummary')
+    })
+  })
+
+  // Text typed in the editor must come back as the same text, never as syntax.
+  describe('literal text survives serialize then parse', () => {
+    const literals = [
+      '# not a heading',
+      '1. not a list',
+      '1) not a list',
+      '- not a list',
+      '+ not a list',
+      '> not a quote',
+      '---',
+      '===',
+      '$$ not block math',
+      '$$x$$ typed literally',
+      'a $$ b mid-line',
+      'It costs $5 and $10 per seat.',
+      'Formula $x$ typed literally',
+      'snake_case_name and _leading underscore',
+      'array[0] and dict["k"]',
+      '[decision] tagged text',
+      '[link text](not-a-link)',
+      '[ ] fake checkbox',
+      '[[not a wikilink]]',
+      '![[not-an-embed.png]]',
+      'C:\\Users\\me and \\* star',
+      'about ~5 minutes',
+      '~~not struck~~',
+      'a * b * c',
+      '`not code`',
+      '<mark data-c="c1">fake</mark>',
+      '<b>not html</b> & &amp; literal',
+      '<details>',
+      '</details>',
+    ]
+    const paragraphDoc = (text) => ({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+    })
+    const textOf = (node) => node.text ?? (node.content ?? []).map(textOf).join('')
+
+    it.each(literals)('%s', (text) => {
+      const markdown = codec.serialize(paragraphDoc(text))
+      const reparsed = codec.parse(markdown)
+      expect(reparsed.content).toHaveLength(1)
+      expect(reparsed.content[0].type).toBe('paragraph')
+      expect(textOf(reparsed)).toBe(text)
+      expect(roundTrip(markdown)).toBe(markdown)
+    })
+
+    it('block lookalike after a hard break', () => {
+      const doc = {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'First line' },
+              { type: 'hardBreak' },
+              { type: 'text', text: '# second line' },
+            ],
+          },
+        ],
+      }
+      const markdown = codec.serialize(doc)
+      expect(codec.parse(markdown)).toEqual(doc)
+    })
+  })
+})
+
+// The web view hands the editor what the WASM codec reads and saves what the editor holds, so
+// each fixture must read as the JS codec reads it and save from the editor's JSON unchanged.
+describe('the WASM codec matches the JS codec through the editor', () => {
+  const js = new MarkdownCodec()
   const fixtures = readdirSync(FIXTURES_DIR).filter((name) => name.endsWith('.md'))
 
   it.each(fixtures)('%s', (name) => {
     const markdown = readFileSync(join(FIXTURES_DIR, name), 'utf8')
-    expect(roundTrip(markdown)).toBe(markdown)
-  })
-})
-
-describe('non-canonical input normalizes, then stays stable', () => {
-  const cases = [
-    ['underscore emphasis', '_em_ and __strong__\n', '*em* and **strong**\n'],
-    ['lowercase callout kind', '> [!info] Note\n> Body\n', '> [!INFO] Note\n> Body\n'],
-    ['missing final newline', 'Text', 'Text\n'],
-    ['extra final newlines', 'Text\n\n\n', 'Text\n'],
-    [
-      'unpadded agent table',
-      '| a | bb |\n| --- | --- |\n| ccc | d |\n',
-      '| a   | bb  |\n| --- | --- |\n| ccc | d   |\n',
-    ],
-  ]
-
-  it.each(cases)('%s', (_label, input, canonical) => {
-    expect(roundTrip(input)).toBe(canonical)
-    expect(roundTrip(canonical)).toBe(canonical)
-  })
-})
-
-describe('prose is never misread as syntax', () => {
-  it.each([
-    ['dollar amounts', 'It costs $5 and $10 per seat.\n'],
-    ['empty document', ''],
-  ])('%s', (_label, markdown) => {
-    expect(roundTrip(markdown)).toBe(markdown)
-  })
-})
-
-describe('toggles', () => {
-  const types = (node) => [node.type, ...(node.content ?? []).flatMap(types)]
-
-  it('parse into a summary and a body', () => {
-    const doc = codec.parse(
-      '<details>\n<summary>Title *here*</summary>\n\nBody\n\n<details>\n<summary>Inner</summary>\n\n</details>\n\n</details>\n',
-    )
-    expect(doc.content).toHaveLength(1)
-    const [summary, body] = doc.content[0].content
-    expect(summary).toMatchObject({ type: 'detailsSummary', content: [{ text: 'Title ' }, {}] })
-    expect(body.content.map((block) => block.type)).toEqual(['paragraph', 'details'])
-  })
-
-  it('stay text when never closed', () => {
-    const doc = codec.parse('<details>\n<summary>Open</summary>\n\nNo end\n')
-    expect(types(doc)).not.toContain('details')
-  })
-
-  it.each([
-    ['toggle', '- a\n  <details>\n  <summary>x</summary>\n  \n  y\n  \n  </details>\n'],
-    ['callout', '- a\n  > [!INFO]\n  > y\n'],
-  ])('and callouts keep paragraphs in a list item: %s', (_label, markdown) => {
-    const body = codec.parse(markdown).content[0].content[0].content[1]
-    expect(types(body).slice(-2)).toEqual(['paragraph', 'text'])
-    expect(roundTrip(markdown)).toBe(markdown)
-  })
-
-  it('ignore the `:::` syntax of the upstream extension', () => {
-    const markdown = ':::detailsSummary\nText\n:::\n'
-    expect(types(codec.parse(markdown))).not.toContain('detailsSummary')
-  })
-})
-
-// Text typed in the editor must come back as the same text, never as syntax.
-describe('literal text survives serialize then parse', () => {
-  const literals = [
-    '# not a heading',
-    '1. not a list',
-    '1) not a list',
-    '- not a list',
-    '+ not a list',
-    '> not a quote',
-    '---',
-    '===',
-    '$$ not block math',
-    '$$x$$ typed literally',
-    'a $$ b mid-line',
-    'It costs $5 and $10 per seat.',
-    'Formula $x$ typed literally',
-    'snake_case_name and _leading underscore',
-    'array[0] and dict["k"]',
-    '[decision] tagged text',
-    '[link text](not-a-link)',
-    '[ ] fake checkbox',
-    '[[not a wikilink]]',
-    '![[not-an-embed.png]]',
-    'C:\\Users\\me and \\* star',
-    'about ~5 minutes',
-    '~~not struck~~',
-    'a * b * c',
-    '`not code`',
-    '<mark data-c="c1">fake</mark>',
-    '<b>not html</b> & &amp; literal',
-    '<details>',
-    '</details>',
-  ]
-  const paragraphDoc = (text) => ({
-    type: 'doc',
-    content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
-  })
-  const textOf = (node) => node.text ?? (node.content ?? []).map(textOf).join('')
-
-  it.each(literals)('%s', (text) => {
-    const markdown = codec.serialize(paragraphDoc(text))
-    const reparsed = codec.parse(markdown)
-    expect(reparsed.content).toHaveLength(1)
-    expect(reparsed.content[0].type).toBe('paragraph')
-    expect(textOf(reparsed)).toBe(text)
-    expect(roundTrip(markdown)).toBe(markdown)
-  })
-
-  it('block lookalike after a hard break', () => {
-    const doc = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            { type: 'text', text: 'First line' },
-            { type: 'hardBreak' },
-            { type: 'text', text: '# second line' },
-          ],
-        },
-      ],
-    }
-    const markdown = codec.serialize(doc)
-    expect(codec.parse(markdown)).toEqual(doc)
+    expect(wasmCodec.serialize(js.parse(markdown))).toBe(markdown)
+    expect(js.serialize(wasmCodec.parse(markdown))).toBe(markdown)
   })
 })

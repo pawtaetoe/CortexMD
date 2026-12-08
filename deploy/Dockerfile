@@ -3,6 +3,39 @@
 # public-link web view's built files. Build from the repository root:
 # docker build -f deploy/Dockerfile -t cortex-server .
 
+# md-codec's WASM build for the web view (docs/06 §10, One Codec), as
+# scripts/build-codec-wasm.mjs makes it: wasm-bindgen-cli at the version Cargo.lock pins,
+# then the module and its glue. The workspace loads from its manifests and stub sources.
+FROM docker.io/library/rust:1.100-slim-trixie AS codec
+WORKDIR /src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-bindgen-cli --version 0.2.130 --locked
+COPY Cargo.toml Cargo.lock ./
+COPY crates/vault-core/Cargo.toml crates/vault-core/
+COPY crates/cortex-mcp/Cargo.toml crates/cortex-mcp/
+COPY crates/cortex-server/Cargo.toml crates/cortex-server/
+COPY crates/cortex-sync-client/Cargo.toml crates/cortex-sync-client/
+COPY crates/github-sync/Cargo.toml crates/github-sync/
+COPY crates/app-core/Cargo.toml crates/app-core/
+COPY crates/app-bridge/Cargo.toml crates/app-bridge/
+COPY src-tauri/Cargo.toml src-tauri/
+RUN mkdir -p crates/vault-core/src/bin crates/cortex-mcp/src crates/cortex-server/src src-tauri/src \
+        crates/cortex-sync-client/src crates/github-sync/src crates/app-core/src crates/app-bridge/src \
+    && touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs src-tauri/src/lib.rs \
+        crates/cortex-server/src/lib.rs crates/cortex-sync-client/src/lib.rs \
+        crates/github-sync/src/lib.rs crates/app-core/src/lib.rs crates/app-bridge/src/lib.rs \
+    && echo 'fn main() {}' > crates/vault-core/src/bin/cortex-extract.rs \
+    && echo 'fn main() {}' > crates/cortex-server/src/main.rs
+COPY crates/md-codec crates/md-codec
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --locked -p md-codec --lib --features wasm --target wasm32-unknown-unknown \
+        --profile wasm \
+    && wasm-bindgen --target web --out-dir /out/codec --out-name md_codec \
+        --remove-name-section --remove-producers-section \
+        target/wasm32-unknown-unknown/wasm/md_codec.wasm
+
 # The web view (docs/06 §10, Web View): only what its Vite entry needs, dependencies first
 # so they stay cached until the lockfile changes.
 FROM docker.io/library/node:24-slim AS webview
@@ -12,7 +45,9 @@ RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
     yarn install --frozen-lockfile --ignore-scripts --network-timeout 600000
 COPY vite.config.js webview.html ./
 COPY src src
-RUN yarn build:webview
+COPY --from=codec /out/codec src/webview/codec
+# The codec is built above, so only Vite's half of `yarn build:webview` runs here.
+RUN yarn vite build --mode webview
 
 FROM docker.io/library/rust:1.100-slim-trixie AS build
 WORKDIR /src

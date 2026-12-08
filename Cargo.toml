@@ -13,3 +13,12 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# md-codec's WASM build for the web view (scripts/build-codec-wasm.mjs): small over fast,
+# as it downloads with the page.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

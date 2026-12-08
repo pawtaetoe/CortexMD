@@ -12,11 +12,8 @@ import { PagePicker } from '../editor/extensions/pagePicker.js'
 import { ReadOnlyDocument } from '../editor/extensions/readOnlyDocument.js'
 import { ReviewMarks } from '../editor/extensions/reviewMarks.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
-import { MarkdownCodec } from '../editor/markdownCodec.js'
+import { codec } from './codec.js'
 import { embedOf, linkEmbeds } from './linkFiles.js'
-
-// The one Markdown codec the app writes with (docs/06 §10, One Codec).
-export const codec = new MarkdownCodec()
 
 // Pages whose title holds `query`, for the `[[` and `@` picker; every page for none.
 export function findPages(tree, query) {

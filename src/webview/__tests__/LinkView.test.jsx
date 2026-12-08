@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadCodecFrom } from '../codec.js'
 import { LinkApi } from '../linkApi.js'
 import { LinkIdentity } from '../linkIdentity.js'
 import { LinkView } from '../LinkView.jsx'
@@ -15,6 +18,8 @@ vi.mock('@tauri-apps/api/event', () => {
 })
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+// As main.jsx does before the link opens, from the built module on disk.
+loadCodecFrom(readFileSync(join(import.meta.dirname, '../codec/md_codec_bg.wasm')))
 
 const LINK = 'q4-plan-k7Hq2mXa9P'
 const REVIEW = [

@@ -1,6 +1,7 @@
 // Settings' Server sections (docs/06, docs/05 §6) over app-core's server commands: the
-// address and pairing, then, once paired, the account, its devices and its agent tokens.
-// A new agent token shows once, until Done; it is never logged or kept.
+// address and pairing, then, once paired, the account and its devices. Agent tokens are
+// here too, shown under Settings → Advanced; a new one shows once, until Done, and is
+// never logged or kept.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
 import '../tokens.dart';
+import 'account_sections.dart';
 import 'settings_parts.dart';
 
 class ServerSettings extends StatefulWidget {
@@ -46,11 +48,13 @@ class _ServerSettingsState extends State<ServerSettings> {
   @override
   void initState() {
     super.initState();
+    _workspace.joinLink.addListener(_joined);
     _read();
   }
 
   @override
   void dispose() {
+    _workspace.joinLink.removeListener(_joined);
     _address.dispose();
     _code.dispose();
     _deviceName.dispose();
@@ -100,6 +104,27 @@ class _ServerSettingsState extends State<ServerSettings> {
     ),
     done: on ? 'Server turned on.' : 'Server turned off. Your Local pages stay here.',
   );
+
+  // An invite or sign-in link pasted as the address joins instead.
+  static bool _isLink(String text) {
+    final trimmed = text.trim();
+    return trimmed.startsWith('cortexmd://') ||
+        (Uri.tryParse(trimmed)?.queryParameters.containsKey('code') ?? false);
+  }
+
+  void _offerJoin() {
+    try {
+      _workspace.offerJoin(_address.text.trim());
+      _address.text = _state?.url ?? '';
+    } on Object catch (error) {
+      setState(() => _failure = failureWords(error));
+    }
+  }
+
+  // Joining from the sheet changes the server state shown here.
+  void _joined() {
+    if (_workspace.joinLink.value == null) _read();
+  }
 
   void _saveAddress() => _run(
     () => _backend.setServer(enabled: true, url: _address.text.trim()),
@@ -180,10 +205,17 @@ class _ServerSettingsState extends State<ServerSettings> {
                       ),
                     ),
                     const SizedBox(width: Space.sm),
-                    LabelButton('Save', busy: _busy, onPressed: _saveAddress),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _address,
+                      builder: (context, value, _) => _isLink(value.text)
+                          ? LabelButton('Join…', tone: ButtonTone.primary, onPressed: _offerJoin)
+                          : LabelButton('Save', busy: _busy, onPressed: _saveAddress),
+                    ),
                   ],
                 ),
               ],
+              if (state.enabled && !state.tokenSaved && state.url != null)
+                EmailSignIn(workspace: _workspace, server: state.url!),
               if (state.enabled && !state.tokenSaved) ...[
                 const SizedBox(height: Space.lg),
                 Text(
@@ -230,57 +262,10 @@ class _ServerSettingsState extends State<ServerSettings> {
         if (paired) ...[
           _AccountSection(backend: _backend),
           _DevicesSection(workspace: _workspace, onSignedOut: _read),
-          _TokensSection(workspace: _workspace),
+          PeopleSection(workspace: _workspace),
         ],
       ],
     );
-  }
-}
-
-// Reads `load` once, showing a failure with Try again.
-mixin _Loads<W extends StatefulWidget, T> on State<W> {
-  T? loaded;
-  String? failure;
-
-  Future<T> load();
-
-  @override
-  void initState() {
-    super.initState();
-    reload();
-  }
-
-  Future<void> reload() async {
-    setState(() => failure = null);
-    try {
-      final value = await load();
-      if (mounted) setState(() => loaded = value);
-    } on Object catch (error) {
-      if (mounted) setState(() => failure = failureWords(error));
-    }
-  }
-
-  List<Widget> loadState(BuildContext context) {
-    final palette = Palette.of(context);
-    if (failure != null) {
-      return [
-        FailureLine(failure!),
-        const SizedBox(height: Space.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: LabelButton('Try again', onPressed: reload),
-        ),
-      ];
-    }
-    if (loaded == null) {
-      return [
-        Text(
-          'Reading…',
-          style: TextStyle(fontSize: Font.ui, color: palette.muted),
-        ),
-      ];
-    }
-    return const [];
   }
 }
 
@@ -293,9 +278,120 @@ class _AccountSection extends StatefulWidget {
   State<_AccountSection> createState() => _AccountSectionState();
 }
 
-class _AccountSectionState extends State<_AccountSection> with _Loads<_AccountSection, Account> {
+class _AccountSectionState extends State<_AccountSection> with Loads<_AccountSection, Account> {
+  // The name being typed; null while it shows read-only.
+  TextEditingController? _editing;
+  // Keeps the field focused after a refusal, so the name can be fixed or Esc'd.
+  final _nameFocus = FocusNode();
+  String? _nameFailure;
+  var _saving = false;
+
   @override
   Future<Account> load() => widget.backend.account();
+
+  @override
+  void dispose() {
+    _editing?.dispose();
+    _nameFocus.dispose();
+    super.dispose();
+  }
+
+  void _edit(String name) {
+    setState(() {
+      _nameFailure = null;
+      _editing = TextEditingController(text: name)
+        ..selection = TextSelection(baseOffset: 0, extentOffset: name.length);
+    });
+  }
+
+  void _cancel() {
+    final editing = _editing;
+    setState(() {
+      _editing = null;
+      _nameFailure = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => editing?.dispose());
+  }
+
+  Future<void> _save() async {
+    final editing = _editing;
+    if (editing == null || _saving) return;
+    final name = editing.text.trim();
+    if (name.isEmpty) {
+      setState(() => _nameFailure = 'Enter your name.');
+      return;
+    }
+    if (name == loaded?.name) return _cancel();
+    setState(() {
+      _saving = true;
+      _nameFailure = null;
+    });
+    try {
+      final account = await widget.backend.renameAccount(name);
+      if (!mounted) return;
+      setState(() => loaded = account);
+      _cancel();
+      SemanticsService.sendAnnouncement(View.of(context), 'Name saved', Directionality.of(context));
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _nameFailure = failureWords(error));
+      _nameFocus.requestFocus();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _nameRow(Account account) {
+    final editing = _editing;
+    if (editing == null) {
+      return SettingsRow(
+        label: 'Name',
+        detail: 'What others see beside your comments and shares.',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: SettingsValue(account.name),
+            ),
+            const SizedBox(width: Space.sm),
+            LabelButton('Edit', onPressed: () => _edit(account.name)),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancel},
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: SettingsField(
+                    controller: editing,
+                    focusNode: _nameFocus,
+                    label: 'Name',
+                    autofocus: true,
+                    maxLength: 64,
+                    onSubmitted: (_) => _save(),
+                  ),
+                ),
+                const SizedBox(width: Space.sm),
+                LabelButton('Save', tone: ButtonTone.primary, busy: _saving, onPressed: _save),
+                const SizedBox(width: Space.sm),
+                LabelButton('Cancel', onPressed: _saving ? null : _cancel),
+              ],
+            ),
+            if (_nameFailure != null) FailureLine(_nameFailure!),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -312,25 +408,13 @@ class _AccountSectionState extends State<_AccountSection> with _Loads<_AccountSe
       children: [
         ...loadState(context),
         if (account != null) ...[
-          SettingsRow(label: 'Name', child: _Value(account.name)),
-          SettingsRow(label: 'Email', child: _Value(account.email)),
-          SettingsRow(label: 'Role', child: _Value(role)),
+          _nameRow(account),
+          SettingsRow(label: 'Email', child: SettingsValue(account.email)),
+          SettingsRow(label: 'Role', child: SettingsValue(role)),
         ],
       ],
     );
   }
-}
-
-class _Value extends StatelessWidget {
-  const _Value(this.words);
-
-  final String words;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    words,
-    style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
-  );
 }
 
 class _DevicesSection extends StatefulWidget {
@@ -344,7 +428,7 @@ class _DevicesSection extends StatefulWidget {
 }
 
 class _DevicesSectionState extends State<_DevicesSection>
-    with _Loads<_DevicesSection, List<DeviceEntry>> {
+    with Loads<_DevicesSection, List<DeviceEntry>> {
   String? _revoking;
 
   @override
@@ -400,22 +484,23 @@ class _DevicesSectionState extends State<_DevicesSection>
                 onPressed: () => _revoke(device),
               ),
             ),
+        AddDeviceCode(workspace: widget.workspace),
       ],
     );
   }
 }
 
-class _TokensSection extends StatefulWidget {
-  const _TokensSection({required this.workspace});
+class AgentTokensSection extends StatefulWidget {
+  const AgentTokensSection({super.key, required this.workspace});
 
   final Workspace workspace;
 
   @override
-  State<_TokensSection> createState() => _TokensSectionState();
+  State<AgentTokensSection> createState() => _AgentTokensSectionState();
 }
 
-class _TokensSectionState extends State<_TokensSection>
-    with _Loads<_TokensSection, List<AgentTokenEntry>> {
+class _AgentTokensSectionState extends State<AgentTokensSection>
+    with Loads<AgentTokensSection, List<AgentTokenEntry>> {
   final _name = TextEditingController();
   // The token just made, shown once until Done; never kept beyond this view.
   NewAgentToken? _made;

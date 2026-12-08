@@ -1,0 +1,253 @@
+// The phone layout (docs/03 §5, Phone Layout): one view at a time over a bottom bar of
+// Pages, Search, Calendar, Issues and Settings, inside the screen's safe area. Pages has a
+// top bar whose button opens the page tree in a drawer; with nothing open the tree is the
+// view itself. The bottom bar steps aside while the keyboard is up, and Back walks out of
+// Search, the drawer and the other places before it leaves the app.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../state/phone_nav.dart';
+import '../../state/tabs_state.dart';
+import '../../state/workspace.dart';
+import '../history/history_sheet.dart';
+import '../join_sheet.dart';
+import '../layout.dart';
+import '../notice_layer.dart';
+import '../page/breadcrumbs.dart';
+import '../page/page_menu.dart';
+import '../palette/command_palette.dart';
+import '../popup.dart';
+import '../pressable.dart';
+import '../shell.dart';
+import '../sidebar/sidebar.dart';
+import '../tokens.dart';
+import 'bottom_nav.dart';
+
+// The drawer's width: most of the screen, as Material's navigation drawer.
+const _drawerWidth = 320.0;
+
+class PhoneShell extends StatefulWidget {
+  const PhoneShell({super.key, required this.workspace, required this.onOpen});
+
+  final Workspace workspace;
+  final void Function(String path, String title) onOpen;
+
+  @override
+  State<PhoneShell> createState() => _PhoneShellState();
+}
+
+class _PhoneShellState extends State<PhoneShell> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+
+  PhoneNav get _nav => widget.workspace.phoneNav;
+
+  @override
+  void initState() {
+    super.initState();
+    _nav.shown = true;
+  }
+
+  @override
+  void dispose() {
+    _nav.shown = false;
+    super.dispose();
+  }
+
+  // A row in the drawer opens its page and puts the drawer away.
+  void _openFromDrawer(String path, String title) {
+    _scaffold.currentState?.closeDrawer();
+    widget.onOpen(path, title);
+  }
+
+  void _openDrawer() => _scaffold.currentState?.openDrawer();
+
+  // Pages again opens its list; the others have nothing more to show.
+  void _reselected(Destination place) {
+    if (place == Destination.pages) _openDrawer();
+  }
+
+  void _back() {
+    final scaffold = _scaffold.currentState;
+    if (scaffold?.isDrawerOpen ?? false) {
+      scaffold!.closeDrawer();
+    } else if (widget.workspace.palette.open.value) {
+      widget.workspace.palette.hide();
+    } else if (widget.workspace.history.value != null) {
+      widget.workspace.history.value = null;
+    } else if (_nav.current.value != Destination.pages) {
+      _nav.go(Destination.pages);
+    } else {
+      SystemNavigator.pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final workspace = widget.workspace;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _back();
+      },
+      child: Scaffold(
+        key: _scaffold,
+        backgroundColor: palette.page,
+        drawer: Drawer(
+          width: _drawerWidth,
+          backgroundColor: palette.sidebar,
+          shape: const RoundedRectangleBorder(),
+          child: SafeArea(
+            right: false,
+            child: Sidebar(workspace: workspace, onOpen: _openFromDrawer, phone: true),
+          ),
+        ),
+        body: SafeArea(
+          bottom: false,
+          child: Stack(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PagesBar(workspace: workspace, onOpenList: _openDrawer),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: MainArea(
+                            workspace: workspace,
+                            pageTools: false,
+                            empty: Sidebar(
+                              workspace: workspace,
+                              onOpen: widget.onOpen,
+                              phone: true,
+                            ),
+                          ),
+                        ),
+                        Positioned.fill(child: HistoryLayer(workspace: workspace)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              Positioned.fill(
+                child: PaletteLayer(
+                  palette: workspace.palette,
+                  onOpen: widget.onOpen,
+                  fullScreen: true,
+                ),
+              ),
+              Positioned.fill(
+                child: NoticeLayer(notices: workspace.notices, importing: workspace.notionProgress),
+              ),
+              Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
+            ],
+          ),
+        ),
+        bottomNavigationBar: _AboveKeyboard(
+          child: BottomNav(nav: _nav, onReselect: _reselected),
+        ),
+      ),
+    );
+  }
+}
+
+// Shows its child unless the keyboard is up, so typing gets the whole screen; the only
+// widget the keyboard's rise rebuilds.
+class _AboveKeyboard extends StatelessWidget {
+  const _AboveKeyboard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      MediaQuery.viewInsetsOf(context).bottom > 0 ? const SizedBox.shrink() : child;
+}
+
+// Pages' top bar: the button that opens the page tree, the open page's title, and its
+// History and menu. Other places draw their own headings.
+class _PagesBar extends StatelessWidget {
+  const _PagesBar({required this.workspace, required this.onOpenList});
+
+  final Workspace workspace;
+  final VoidCallback onOpenList;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueListenableBuilder<TabTarget>(
+      valueListenable: workspace.tabs.current,
+      builder: (context, target, _) {
+        // With nothing open the tree is the view, and needs no bar above it.
+        if (destinationOf(target) != Destination.pages || target is NewTabTarget) {
+          return const SizedBox.shrink();
+        }
+        final path = target is PageTarget ? target.path : null;
+        return Container(
+          height: touchTarget + Space.xs,
+          padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: palette.border)),
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Pages',
+                onPressed: onOpenList,
+                icon: Icon(Icons.menu, color: palette.muted),
+              ),
+              // The page's parent, then its title.
+              Expanded(
+                child: Row(
+                  children: [
+                    if (path != null)
+                      Flexible(
+                        child: ParentCrumb(workspace: workspace, path: path),
+                      ),
+                    Flexible(
+                      child: Text(
+                        _barTitle(target),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          fontWeight: FontWeight.w500,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (path != null) ...[
+                IconButton(
+                  tooltip: 'History',
+                  onPressed: workspace.openHistory,
+                  icon: Icon(Icons.history, color: palette.muted),
+                ),
+                Builder(
+                  builder: (button) => Pressable(
+                    onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
+                    label: 'Page menu',
+                    padding: const EdgeInsets.all(Space.md),
+                    child: Icon(Icons.more_horiz, size: 20, color: palette.muted),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  String _barTitle(TabTarget target) => switch (target) {
+    PageTarget(:final path, :final title) =>
+      workspace.sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title),
+    BinTarget() => 'Bin',
+    ChangesTarget(:final name) => 'Changes in $name',
+    AdminTarget(:final repo) => repo,
+    IssuesTarget() => 'Issues',
+    _ => '',
+  };
+}

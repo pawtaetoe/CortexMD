@@ -40,10 +40,13 @@ Future<void> press(
   LogicalKeyboardKey key, {
   bool shift = false,
   bool control = false,
+  bool alt = false,
 }) async {
   if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
   if (control) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  if (alt) await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
   await tester.sendKeyEvent(key);
+  if (alt) await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
   if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
   await tester.pump();
@@ -60,6 +63,41 @@ Future<void> typeInto(WidgetTester tester, String text, int caret) async {
   await tester.pump();
 }
 
+// Types `keys` one character at a time as a desktop input method does, and returns the
+// text the platform holds after. The platform keeps its own editing state: what it last
+// sent, unless the framework sent it a newer one. So a change the framework never sent
+// shows as stale text on the next key. The framework speaks last before the first key
+// (the caret was placed or moved).
+Future<String> typeAsPlatform(WidgetTester tester, String keys) async {
+  final input = tester.testTextInput;
+  TextEditingValue fromFramework() {
+    final state = input.editingState!;
+    return TextEditingValue(
+      text: state['text']! as String,
+      selection: TextSelection(
+        baseOffset: state['selectionBase']! as int,
+        extentOffset: state['selectionExtent']! as int,
+      ),
+    );
+  }
+
+  var platform = fromFramework();
+  for (final key in keys.split('')) {
+    final heard = input.log.length;
+    final selection = platform.selection;
+    platform = TextEditingValue(
+      text: platform.text.replaceRange(selection.start, selection.end, key),
+      selection: TextSelection.collapsed(offset: selection.start + key.length),
+    );
+    input.updateEditingValue(platform);
+    await tester.pump();
+    if (input.log.skip(heard).any((call) => call.method == 'TextInput.setEditingState')) {
+      platform = fromFramework();
+    }
+  }
+  return platform.text;
+}
+
 TextSelection sliceOf(EditorController editor, int index) =>
     editor.handleOf(editor.idAt(index))!.controller!.selection;
 
@@ -73,7 +111,8 @@ class FakeClipboard {
         case 'Clipboard.setData':
           text = (call.arguments as Map)['text'] as String?;
         case 'Clipboard.getData':
-          return {'text': text};
+          // As the platform answers when the clipboard holds no text.
+          return text == null ? null : {'text': text};
       }
       return null;
     });

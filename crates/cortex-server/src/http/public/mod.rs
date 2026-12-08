@@ -33,8 +33,11 @@ use crate::domain::shares::{self, Grant, ShareView};
 use crate::domain::vault_host::HostedVault;
 use crate::http::{ApiError, AppState, blocking, log_request};
 
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-                   object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+// `wasm-unsafe-eval` lets the page compile md-codec's WASM module from its own origin, which
+// browsers refuse under `script-src 'self'` alone; it allows no `eval` of JavaScript.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+                   style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
+                   frame-ancestors 'none'; form-action 'self'";
 // The one answer for a revoked, expired or unknown link's API routes.
 const GONE: &str = r#"{"code":"NOT_FOUND"}"#;
 const ROBOTS: &str = "User-agent: *\nDisallow: /\n";

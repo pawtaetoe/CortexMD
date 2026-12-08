@@ -1,7 +1,7 @@
 // The shared-element title (docs/03 §4, Shared Elements): a page's title flies from the
 // sidebar row or palette result clicked to its place atop the opened page, by transform
 // only, so the eye follows what was clicked. None under reduced motion.
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import 'motion.dart';
 
@@ -147,7 +147,12 @@ class _MorphTargetState extends State<MorphTarget> with SingleTickerProviderStat
             ),
           );
         },
-        child: Text(widget.text, maxLines: 1, softWrap: false, style: style),
+        // An overlay entry has no Material above it: without one, the text takes the debug
+        // style (yellow underlines) as it flies.
+        child: Material(
+          type: MaterialType.transparency,
+          child: Text(widget.text, maxLines: 1, softWrap: false, style: style),
+        ),
       ),
     );
     overlay.insert(_entry!);

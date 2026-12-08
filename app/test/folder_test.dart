@@ -85,6 +85,18 @@ void main() {
     expect(shellWorkspace(tester).views.of('Projects.md').value.name, 'table');
   });
 
+  testWidgets('menu entries sit on a Material, so their text keeps the theme', (tester) async {
+    await pumpShell(tester, backend: _projects());
+    await tester.tap(find.text('Projects'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Page menu'));
+    await tester.pumpAndSettle();
+    final entry = find.text('Show as table');
+    expect(find.ancestor(of: entry, matching: find.byType(Material)), findsWidgets);
+    final style = DefaultTextStyle.of(tester.element(entry)).style;
+    expect(style.decoration, isNot(TextDecoration.underline));
+  });
+
   testWidgets('a header sorts, again to reverse, and the filter narrows the rows', (tester) async {
     await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'table');

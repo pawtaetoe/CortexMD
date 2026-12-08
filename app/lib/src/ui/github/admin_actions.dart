@@ -1,0 +1,381 @@
+// Actions runs and workflows, and webhooks with their deliveries (docs/04 §5). A webhook's
+// secret goes in a masked field once and is never shown again.
+import 'package:flutter/material.dart';
+
+import '../../rust/api/github_admin.dart';
+import '../../state/workspace.dart';
+import '../buttons.dart';
+import '../confirm.dart';
+import '../motion.dart';
+import '../popup.dart';
+import '../settings/settings_parts.dart';
+import '../tokens.dart';
+import 'admin_details.dart';
+import 'admin_view.dart';
+
+class ActionsArea extends StatefulWidget {
+  const ActionsArea({super.key, required this.workspace, required this.repo});
+
+  final Workspace workspace;
+  final String repo;
+
+  @override
+  State<ActionsArea> createState() => _ActionsAreaState();
+}
+
+class _ActionsAreaState extends State<ActionsArea>
+    with Loads<ActionsArea, (WorkflowRuns, List<RepoWorkflow>)> {
+  var _page = 1;
+
+  @override
+  Future<(WorkflowRuns, List<RepoWorkflow>)> load() async {
+    final admin = widget.workspace.backend.repoAdmin;
+    return (await admin.runs(widget.repo, _page), await admin.workflows(widget.repo));
+  }
+
+  static String _state(WorkflowRun run) => switch ((run.status, run.conclusion)) {
+    (_, 'success') => 'Succeeded',
+    (_, 'failure') => 'Failed',
+    (_, 'cancelled') => 'Cancelled',
+    (_, final String other) => other.replaceAll('_', ' '),
+    ('in_progress', _) => 'Running',
+    ('queued', _) => 'Queued',
+    _ => 'Waiting',
+  };
+
+  Future<void> _rerun(WorkflowRun run) async {
+    await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.rerunFailed(widget.repo, run.id),
+      'Re-running the failed jobs of ${run.name ?? 'the run'}.',
+    );
+    await reload();
+  }
+
+  Future<void> _cancel(WorkflowRun run) async {
+    final sure = await confirm(
+      context,
+      title: 'Cancel ${run.name ?? 'this run'}?',
+      body: 'The run on ${run.branch ?? 'its branch'} stops where it is.',
+      action: 'Cancel run',
+    );
+    if (!sure) return;
+    await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.cancelRun(widget.repo, run.id),
+      'Cancelling ${run.name ?? 'the run'}.',
+    );
+    await reload();
+  }
+
+  Future<void> _dispatch(RepoWorkflow workflow) async {
+    final sent = await showPanel<(String, List<(String, String)>)>(
+      context,
+      (context) => _DispatchPanel(workflow: workflow),
+    );
+    if (sent == null) return;
+    await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.dispatch(widget.repo, workflow.id, sent.$1, sent.$2),
+      'Started ${workflow.name} on ${sent.$1}.',
+    );
+    await reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final loaded = this.loaded;
+    return AreaColumn(
+      title: 'Actions',
+      note: 'Recent workflow runs, newest first, and the workflows you can start by hand.',
+      children: [
+        ...loadState(context),
+        if (loaded != null) ...[
+          for (final workflow in loaded.$2.where((workflow) => workflow.dispatchable))
+            SettingsRow(
+              label: workflow.name,
+              detail: workflow.path,
+              child: LabelButton('Run workflow…', onPressed: () => _dispatch(workflow)),
+            ),
+          if (loaded.$2.any((workflow) => workflow.dispatchable)) const SizedBox(height: Space.lg),
+          if (loaded.$1.runs.isEmpty) const NoneYet('No runs yet.'),
+          for (final run in loaded.$1.runs)
+            SettingsRow(
+              label: '${run.name ?? 'Run'}: ${_state(run)}',
+              detail: '${run.branch ?? ''} ${run.event}, ${isoDate(context, run.createdAt)}'.trim(),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (run.conclusion == 'failure')
+                    LabelButton('Re-run failed jobs', onPressed: () => _rerun(run)),
+                  if (run.status == 'in_progress' || run.status == 'queued')
+                    LabelButton('Cancel…', onPressed: () => _cancel(run)),
+                ],
+              ),
+            ),
+          Row(
+            children: [
+              if (_page > 1)
+                LabelButton(
+                  'Newer',
+                  onPressed: () {
+                    _page--;
+                    reload();
+                  },
+                ),
+              const SizedBox(width: Space.sm),
+              if (loaded.$1.more)
+                LabelButton(
+                  'Older',
+                  onPressed: () {
+                    _page++;
+                    reload();
+                  },
+                ),
+              const Spacer(),
+              Text(
+                'Page $_page',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// The branch and inputs to start a workflow with; pops with them.
+class _DispatchPanel extends StatefulWidget {
+  const _DispatchPanel({required this.workflow});
+
+  final RepoWorkflow workflow;
+
+  @override
+  State<_DispatchPanel> createState() => _DispatchPanelState();
+}
+
+class _DispatchPanelState extends State<_DispatchPanel> {
+  final _ref = TextEditingController(text: 'main');
+  late final _inputs = {
+    for (final input in widget.workflow.inputs)
+      input.name: TextEditingController(text: input.default_ ?? ''),
+  };
+  String? _failure;
+
+  @override
+  void dispose() {
+    _ref.dispose();
+    for (final field in _inputs.values) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  void _start() {
+    final missing = widget.workflow.inputs.where(
+      (input) => input.required_ && _inputs[input.name]!.text.trim().isEmpty,
+    );
+    if (_ref.text.trim().isEmpty || missing.isNotEmpty) {
+      setState(
+        () => _failure = missing.isEmpty
+            ? 'Name the branch or tag to run on.'
+            : 'Fill in ${missing.first.name}.',
+      );
+      return;
+    }
+    Navigator.of(context).pop((
+      _ref.text.trim(),
+      [
+        for (final MapEntry(:key, :value) in _inputs.entries)
+          if (value.text.isNotEmpty) (key, value.text),
+      ],
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => PanelCard(
+    label: 'Run ${widget.workflow.name}',
+    child: Padding(
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PanelHeading('Run ${widget.workflow.name}', onClose: () => Navigator.of(context).pop()),
+          const SizedBox(height: Space.md),
+          SettingsField(controller: _ref, label: 'Branch or tag', autofocus: true),
+          for (final input in widget.workflow.inputs) ...[
+            const SizedBox(height: Space.md),
+            SettingsField(
+              controller: _inputs[input.name]!,
+              label: '${input.name}${input.required_ ? '' : ' (optional)'}',
+              hint: input.options.isEmpty ? input.description : input.options.join(', '),
+            ),
+          ],
+          if (_failure != null) FailureLine(_failure!),
+          const SizedBox(height: Space.xl),
+          Align(
+            alignment: Alignment.centerRight,
+            child: LabelButton('Run workflow', tone: ButtonTone.primary, onPressed: _start),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class WebhooksArea extends StatefulWidget {
+  const WebhooksArea({super.key, required this.workspace, required this.repo});
+
+  final Workspace workspace;
+  final String repo;
+
+  @override
+  State<WebhooksArea> createState() => _WebhooksAreaState();
+}
+
+class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, List<RepoHook>> {
+  final _url = TextEditingController();
+  final _secret = TextEditingController();
+  final _events = TextEditingController(text: 'push');
+  var _busy = false;
+  // The webhook whose deliveries show, by id.
+  int? _viewing;
+
+  @override
+  Future<List<RepoHook>> load() => widget.workspace.backend.repoAdmin.hooks(widget.repo);
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _secret.clear();
+    _secret.dispose();
+    _events.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final url = _url.text.trim();
+    final events = [
+      for (final event in _events.text.split(','))
+        if (event.trim().isNotEmpty) event.trim(),
+    ];
+    if (url.isEmpty || events.isEmpty) {
+      widget.workspace.notices.error('Give the webhook an address and at least one event.');
+      return;
+    }
+    setState(() => _busy = true);
+    final secret = _secret.text.isEmpty ? null : _secret.text;
+    if (await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.addHook(
+        widget.repo,
+        url,
+        secret: secret,
+        events: events,
+      ),
+      'Added the webhook to $url.',
+    )) {
+      _url.clear();
+    }
+    _secret.clear();
+    if (mounted) setState(() => _busy = false);
+    await reload();
+  }
+
+  Future<void> _delete(RepoHook hook) async {
+    final sure = await confirm(
+      context,
+      title: 'Delete the webhook to ${hook.url ?? 'this address'}?',
+      body: 'GitHub stops telling it about ${hook.events.join(', ')} in ${widget.repo}.',
+      action: 'Delete webhook',
+    );
+    if (!sure) return;
+    await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.deleteHook(widget.repo, hook.id),
+      'Deleted the webhook.',
+    );
+    await reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hooks = loaded;
+    return AreaColumn(
+      title: 'Webhooks',
+      note: 'Addresses GitHub tells when something happens in this repository.',
+      children: [
+        ...loadState(context),
+        if (hooks != null && hooks.isEmpty) const NoneYet('No webhooks yet.'),
+        if (hooks != null)
+          for (final hook in hooks) ...[
+            SettingsRow(
+              label: hook.url ?? 'A webhook',
+              detail:
+                  '${hook.events.join(', ')}${hook.active ? '' : ', off'}'
+                  '${hook.lastStatus == null ? '' : ', last answered ${hook.lastStatus}'}',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LabelButton(
+                    'Ping',
+                    onPressed: () => adminAct(
+                      widget.workspace,
+                      () => widget.workspace.backend.repoAdmin.pingHook(widget.repo, hook.id),
+                      'Sent a ping to ${hook.url ?? 'the webhook'}.',
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Semantics(
+                    expanded: _viewing == hook.id,
+                    child: LabelButton(
+                      _viewing == hook.id ? 'Hide deliveries' : 'Deliveries',
+                      onPressed: () =>
+                          setState(() => _viewing = _viewing == hook.id ? null : hook.id),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  LabelButton('Delete…', onPressed: () => _delete(hook)),
+                ],
+              ),
+            ),
+            AnimatedSize(
+              duration: Motion.switchFor(context),
+              curve: Motion.curve,
+              alignment: Alignment.topCenter,
+              child: _viewing == hook.id
+                  ? HookDeliveries(
+                      key: ValueKey(hook.id),
+                      workspace: widget.workspace,
+                      repo: widget.repo,
+                      hook: hook,
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
+        AddRow(
+          children: [
+            Expanded(
+              flex: 2,
+              child: SettingsField(
+                controller: _url,
+                label: 'Address',
+                hint: 'https://hooks.example.com',
+              ),
+            ),
+            Expanded(
+              child: SettingsField(controller: _secret, label: 'Secret (optional)', obscure: true),
+            ),
+            Expanded(
+              child: SettingsField(controller: _events, label: 'Events', hint: 'push, issues'),
+            ),
+            LabelButton('Add webhook', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
+          ],
+        ),
+      ],
+    );
+  }
+}

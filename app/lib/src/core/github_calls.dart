@@ -1,0 +1,136 @@
+// What the window asks of the GitHub Work tier (docs/04 §2–§4): Settings → GitHub, the
+// Issues view from this device's mirror, and writes queued until the next refresh. Issues
+// are named `owner/repo#12`, or `owner/repo#local-<uuid>` until GitHub numbers them.
+import '../rust/api/app.dart';
+import '../rust/api/github.dart';
+
+abstract interface class GitHubCalls {
+  // The token's state (none, saved or session) and the repositories mirrored; never the token.
+  Future<GitHubSettings> settings();
+
+  // Keeps the work token, never logged; refused in words when it isn't one.
+  Future<GitHubSettings> setToken(String token);
+
+  Future<GitHubSettings> removeToken();
+
+  // The repositories to mirror, or with `agents` those agents may write to.
+  Future<GitHubSettings> setRepos(List<String> repos, {bool agents = false});
+
+  Future<RepoChoices> availableRepos();
+
+  Future<GitHubStatus> status();
+
+  // Sends queued edits and refreshes now.
+  Future<GitHubStatus> refresh();
+
+  Future<List<IssueProject>> projects(String repo);
+
+  // `state` open, closed or all.
+  Future<List<IssueSummary>> issues(String repo, String state, {String? label});
+
+  // A project's items by Status, or with none the open issues by label.
+  Future<IssueBoard> board(String repo, {String? project});
+
+  Future<IssueDetail> issue(String issue);
+
+  Future<QueuedWrite> createIssue(String repo, String title, String body);
+
+  Future<QueuedWrite> editIssue(String issue, IssueEdit edit, String baseUpdatedAt);
+
+  Future<QueuedWrite> comment(String issue, String body);
+
+  Future<QueuedWrite> setStatus(String issue, String project, String? status);
+
+  // Settles a conflicted edit: `mine` sends it again, else it's dropped.
+  Future<void> resolve(String opId, {required bool mine});
+
+  // A page titled as the issue, linking back to it.
+  Future<LinkedNote> issueNote(String issue);
+}
+
+class RustGitHubCalls implements GitHubCalls {
+  RustGitHubCalls(this._app);
+
+  final CortexApp _app;
+
+  @override
+  Future<GitHubSettings> settings() => _app.githubSettings();
+
+  @override
+  Future<GitHubSettings> setToken(String token) => _app.githubSetToken(token: token);
+
+  @override
+  Future<GitHubSettings> removeToken() => _app.githubRemoveToken();
+
+  @override
+  Future<GitHubSettings> setRepos(List<String> repos, {bool agents = false}) =>
+      _app.githubSetRepos(repos: repos, agents: agents);
+
+  @override
+  Future<RepoChoices> availableRepos() => _app.githubAvailableRepos();
+
+  @override
+  Future<GitHubStatus> status() => _app.githubStatus();
+
+  @override
+  Future<GitHubStatus> refresh() => _app.githubRefresh();
+
+  @override
+  Future<List<IssueProject>> projects(String repo) => _app.githubProjects(repo: repo);
+
+  @override
+  Future<List<IssueSummary>> issues(String repo, String state, {String? label}) =>
+      _app.githubIssues(repo: repo, state: state, label: label);
+
+  @override
+  Future<IssueBoard> board(String repo, {String? project}) =>
+      _app.githubBoard(repo: repo, project: project);
+
+  @override
+  Future<IssueDetail> issue(String issue) => _app.githubIssue(issue: issue);
+
+  @override
+  Future<QueuedWrite> createIssue(String repo, String title, String body) =>
+      _app.githubCreateIssue(repo: repo, title: title, body: body);
+
+  @override
+  Future<QueuedWrite> editIssue(String issue, IssueEdit edit, String baseUpdatedAt) =>
+      _app.githubEditIssue(issue: issue, edit: edit, baseUpdatedAt: baseUpdatedAt);
+
+  @override
+  Future<QueuedWrite> comment(String issue, String body) =>
+      _app.githubComment(issue: issue, body: body);
+
+  @override
+  Future<QueuedWrite> setStatus(String issue, String project, String? status) =>
+      _app.githubSetStatus(issue: issue, project: project, status: status);
+
+  @override
+  Future<void> resolve(String opId, {required bool mine}) =>
+      _app.githubResolve(opId: opId, mine: mine);
+
+  @override
+  Future<LinkedNote> issueNote(String issue) => _app.githubIssueNote(issue: issue);
+}
+
+// `owner/repo#12` → `#12`, or "new" while GitHub hasn't numbered one made offline.
+String issueNumber(String issue) {
+  final number = issue.substring(issue.lastIndexOf('#') + 1);
+  return number.startsWith('local-') ? 'new' : '#$number';
+}
+
+// `owner/repo#12` → `owner/repo`.
+String issueRepo(String issue) => issue.substring(0, issue.lastIndexOf('#'));
+
+// The words Settings and the Issues view show for a refresh's problem.
+String? problemWords(GitHubProblem? problem) => switch (problem?.kind) {
+  null => null,
+  'noToken' => 'Add a GitHub token in Settings to bring in issues.',
+  'badToken' => 'GitHub refused this token. It may have expired or been revoked. Replace it.',
+  'missingScope' =>
+    'GitHub refused access to ${problem!.repo ?? 'a repository'}. Check the name, and that '
+        'the token has the repo and project scopes.',
+  'offline' => 'GitHub can’t be reached. Showing the issues as last refreshed.',
+  'rateLimited' => 'GitHub asked CortexMD to slow down. It will refresh again shortly.',
+  _ => 'Refreshing from GitHub failed. ${problem!.message ?? ''}'.trim(),
+};

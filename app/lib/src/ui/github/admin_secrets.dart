@@ -1,0 +1,412 @@
+// Secrets and variables (docs/04 §5). A secret's value goes in a masked field, is sent once
+// and cleared, and is never shown, logged or copied; GitHub only lists names.
+import 'package:flutter/material.dart';
+
+import '../../rust/api/github_admin.dart';
+import '../../state/workspace.dart';
+import '../buttons.dart';
+import '../choice_strip.dart';
+import '../confirm.dart';
+import '../popup.dart';
+import '../pressable.dart';
+import '../settings/settings_parts.dart';
+import '../tokens.dart';
+import 'admin_view.dart';
+
+// The repository's own, or one of its Actions environments'.
+class _EnvironmentButton extends StatelessWidget {
+  const _EnvironmentButton({
+    required this.environments,
+    required this.chosen,
+    required this.onChosen,
+  });
+
+  final List<String> environments;
+  final String? chosen;
+  final ValueChanged<String?> onChosen;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Pressable(
+      label: 'Where: ${chosen ?? 'Repository'}',
+      onPressed: () => showMenuFrom(context, [
+        MenuEntry('Repository', () => onChosen(null), checked: chosen == null),
+        for (final each in environments)
+          MenuEntry('Environment $each', () => onChosen(each), checked: each == chosen),
+      ]),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            chosen == null ? 'Repository' : 'Environment $chosen',
+            style: TextStyle(fontSize: Font.ui, color: palette.text),
+          ),
+          Icon(Icons.expand_more, size: 16, color: palette.muted),
+        ],
+      ),
+    );
+  }
+}
+
+class SecretsArea extends StatefulWidget {
+  const SecretsArea({super.key, required this.workspace, required this.repo});
+
+  final Workspace workspace;
+  final String repo;
+
+  @override
+  State<SecretsArea> createState() => _SecretsAreaState();
+}
+
+class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<SecretName>> {
+  var _kind = 'actions';
+  String? _environment;
+  var _environments = <String>[];
+  final _name = TextEditingController();
+  final _value = TextEditingController();
+  var _busy = false;
+
+  SecretPlace get _place =>
+      SecretPlace(kind: _kind, environment: _kind == 'actions' ? _environment : null);
+
+  @override
+  Future<List<SecretName>> load() async {
+    final admin = widget.workspace.backend.repoAdmin;
+    if (_environments.isEmpty) {
+      try {
+        _environments = await admin.environments(widget.repo);
+      } on Object {
+        // Without environments, only the repository's own secrets are offered.
+      }
+    }
+    return admin.secrets(widget.repo, _place);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _value.clear();
+    _value.dispose();
+    super.dispose();
+  }
+
+  String get _where => _place.environment == null
+      ? '${_kind == 'actions' ? 'Actions' : 'Dependabot'} secrets'
+      : 'the ${_place.environment} environment';
+
+  Future<void> _set(String name, String value) async {
+    if (name.isEmpty || value.isEmpty) {
+      widget.workspace.notices.error('Give the secret a name and a value.');
+      return;
+    }
+    setState(() => _busy = true);
+    final done = await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.setSecret(widget.repo, _place, name, value),
+      'Saved the secret $name.',
+    );
+    _value.clear();
+    if (done) _name.clear();
+    if (mounted) setState(() => _busy = false);
+    await reload();
+  }
+
+  Future<void> _replace(SecretName secret) async {
+    final value = await showPanel<String>(context, (context) => _NewValuePanel(name: secret.name));
+    if (value != null) await _set(secret.name, value);
+  }
+
+  Future<void> _delete(SecretName secret) async {
+    final sure = await confirm(
+      context,
+      title: 'Delete the secret ${secret.name}?',
+      body:
+          'It’s removed from $_where in ${widget.repo}. Workflows that use it fail until it’s '
+          'added again.',
+      action: 'Delete secret',
+    );
+    if (!sure) return;
+    await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.deleteSecret(widget.repo, _place, secret.name),
+      'Deleted the secret ${secret.name}.',
+    );
+    await reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secrets = loaded;
+    return AreaColumn(
+      title: 'Secrets',
+      note: 'Values workflows read, such as deploy keys. GitHub never shows a value again once saved.',
+      children: [
+        Row(
+          children: [
+            ChoiceStrip<String>(
+              label: 'Secrets for',
+              values: const ['actions', 'dependabot'],
+              nameOf: (kind) => kind == 'actions' ? 'Actions' : 'Dependabot',
+              chosen: _kind,
+              onChosen: (kind) {
+                setState(() => _kind = kind);
+                reload();
+              },
+            ),
+            const SizedBox(width: Space.md),
+            if (_kind == 'actions' && _environments.isNotEmpty)
+              Builder(
+                builder: (context) => _EnvironmentButton(
+                  environments: _environments,
+                  chosen: _environment,
+                  onChosen: (environment) {
+                    setState(() => _environment = environment);
+                    reload();
+                  },
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: Space.md),
+        ...loadState(context),
+        if (secrets != null && secrets.isEmpty) NoneYet('No secrets in $_where yet.'),
+        if (secrets != null)
+          for (final secret in secrets)
+            SettingsRow(
+              label: secret.name,
+              detail: 'Updated ${isoDate(context, secret.updatedAt)}',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LabelButton('Replace…', onPressed: () => _replace(secret)),
+                  const SizedBox(width: Space.sm),
+                  LabelButton('Delete…', onPressed: () => _delete(secret)),
+                ],
+              ),
+            ),
+        AddRow(
+          children: [
+            Expanded(
+              child: SettingsField(
+                controller: _name,
+                label: 'Name',
+                hint: 'DEPLOY_TOKEN',
+                monospace: true,
+              ),
+            ),
+            Expanded(
+              child: SettingsField(controller: _value, label: 'Value', obscure: true),
+            ),
+            LabelButton(
+              'Add secret',
+              tone: ButtonTone.primary,
+              busy: _busy,
+              onPressed: () => _set(_name.text.trim(), _value.text),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// A new value for a secret, masked; what it pops with.
+class _NewValuePanel extends StatefulWidget {
+  const _NewValuePanel({required this.name});
+
+  final String name;
+
+  @override
+  State<_NewValuePanel> createState() => _NewValuePanelState();
+}
+
+class _NewValuePanelState extends State<_NewValuePanel> {
+  final _value = TextEditingController();
+
+  @override
+  void dispose() {
+    _value.clear();
+    _value.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (_value.text.isNotEmpty) Navigator.of(context).pop(_value.text);
+  }
+
+  @override
+  Widget build(BuildContext context) => PanelCard(
+    label: 'Replace ${widget.name}',
+    child: Padding(
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PanelHeading('Replace ${widget.name}', onClose: () => Navigator.of(context).pop()),
+          const SizedBox(height: Space.md),
+          SettingsField(
+            controller: _value,
+            label: 'New value',
+            obscure: true,
+            autofocus: true,
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: Space.xl),
+          Align(
+            alignment: Alignment.centerRight,
+            child: LabelButton('Save secret', tone: ButtonTone.primary, onPressed: _save),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class VariablesArea extends StatefulWidget {
+  const VariablesArea({super.key, required this.workspace, required this.repo});
+
+  final Workspace workspace;
+  final String repo;
+
+  @override
+  State<VariablesArea> createState() => _VariablesAreaState();
+}
+
+class _VariablesAreaState extends State<VariablesArea>
+    with Loads<VariablesArea, List<ActionsVariable>> {
+  String? _environment;
+  var _environments = <String>[];
+  final _name = TextEditingController();
+  final _value = TextEditingController();
+  var _busy = false;
+
+  @override
+  Future<List<ActionsVariable>> load() async {
+    final admin = widget.workspace.backend.repoAdmin;
+    if (_environments.isEmpty) {
+      try {
+        _environments = await admin.environments(widget.repo);
+      } on Object {
+        // Without environments, only the repository's own variables are offered.
+      }
+    }
+    return admin.variables(widget.repo, _environment);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _value.dispose();
+    super.dispose();
+  }
+
+  Future<void> _set(String name, String value) async {
+    if (name.isEmpty) {
+      widget.workspace.notices.error('Give the variable a name.');
+      return;
+    }
+    setState(() => _busy = true);
+    if (await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.setVariable(widget.repo, _environment, name, value),
+      'Saved the variable $name.',
+    )) {
+      _name.clear();
+      _value.clear();
+    }
+    if (mounted) setState(() => _busy = false);
+    await reload();
+  }
+
+  Future<void> _delete(ActionsVariable variable) async {
+    final sure = await confirm(
+      context,
+      title: 'Delete the variable ${variable.name}?',
+      body:
+          'Workflows in ${widget.repo} that read ${variable.name} get nothing until it’s added again.',
+      action: 'Delete variable',
+    );
+    if (!sure) return;
+    await adminAct(
+      widget.workspace,
+      () => widget.workspace.backend.repoAdmin.deleteVariable(
+        widget.repo,
+        _environment,
+        variable.name,
+      ),
+      'Deleted the variable ${variable.name}.',
+    );
+    await reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final variables = loaded;
+    return AreaColumn(
+      title: 'Variables',
+      note: 'Plain settings workflows read, shown here as they are.',
+      children: [
+        if (_environments.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Builder(
+              builder: (context) => _EnvironmentButton(
+                environments: _environments,
+                chosen: _environment,
+                onChosen: (environment) {
+                  setState(() => _environment = environment);
+                  reload();
+                },
+              ),
+            ),
+          ),
+        const SizedBox(height: Space.sm),
+        ...loadState(context),
+        if (variables != null && variables.isEmpty) const NoneYet('No variables yet.'),
+        if (variables != null)
+          for (final variable in variables)
+            SettingsRow(
+              label: variable.name,
+              detail: variable.value,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LabelButton(
+                    'Edit',
+                    onPressed: () {
+                      _name.text = variable.name;
+                      _value.text = variable.value;
+                    },
+                  ),
+                  const SizedBox(width: Space.sm),
+                  LabelButton('Delete…', onPressed: () => _delete(variable)),
+                ],
+              ),
+            ),
+        AddRow(
+          children: [
+            Expanded(
+              child: SettingsField(
+                controller: _name,
+                label: 'Name',
+                hint: 'NODE_VERSION',
+                monospace: true,
+              ),
+            ),
+            Expanded(
+              child: SettingsField(controller: _value, label: 'Value'),
+            ),
+            LabelButton(
+              'Save variable',
+              tone: ButtonTone.primary,
+              busy: _busy,
+              onPressed: () => _set(_name.text.trim(), _value.text),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

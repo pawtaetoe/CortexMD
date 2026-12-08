@@ -1,8 +1,9 @@
-// The formatting toolbar over selected text: bold, italic, strike, code, link and math,
+// The formatting toolbar over selected text: bold, italic, underline, strike, code, link and math,
 // each lit when all the selection has it. It follows the selection and the scroll on its
 // own, so showing or moving it rebuilds nothing else. Clicks never take the focus.
 import 'package:flutter/material.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -27,6 +28,10 @@ class FormatToolbar extends StatelessWidget {
           if (editor.panel.value != null || editor.inlineMenu.value != null) {
             return const SizedBox.shrink();
           }
+          final comments = editor.review?.rights.startsThreads ?? false;
+          if (!editor.editable && !comments) return const SizedBox.shrink();
+          // A phone's keyboard bar has the marks; the toolbar stays for commenting alone.
+          if (editor.editable && isPhone(context)) return const SizedBox.shrink();
           final rect = selection == null || selection.isCollapsed ? null : editor.selectionRect();
           if (rect == null) return const SizedBox.shrink();
           return Anchored(
@@ -50,6 +55,7 @@ class ToolbarCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final review = editor.review;
     Widget button(String label, IconData icon, String? mark, VoidCallback onPressed) {
       final on = mark != null && editor.selectionHasMark(mark);
       return Tooltip(
@@ -84,22 +90,47 @@ class ToolbarCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            button('Bold (Ctrl+B)', Icons.format_bold, 'bold', () => editor.toggleMark(Mark.bold)),
-            button(
-              'Italic (Ctrl+I)',
-              Icons.format_italic,
-              'italic',
-              () => editor.toggleMark(Mark.italic),
-            ),
-            button(
-              'Strikethrough (Ctrl+Shift+S)',
-              Icons.format_strikethrough,
-              'strike',
-              () => editor.toggleMark(Mark.strike),
-            ),
-            button('Inline code (Ctrl+E)', Icons.code, 'code', () => editor.toggleMark(Mark.code)),
-            button('Link', Icons.link, 'link', () => editor.openPanel(LinkPanel(anchor))),
-            button('Math', Icons.functions, null, editor.selectionToMath),
+            if (editor.editable) ...[
+              button(
+                'Bold (Ctrl+B)',
+                Icons.format_bold,
+                'bold',
+                () => editor.toggleMark(Mark.bold),
+              ),
+              button(
+                'Italic (Ctrl+I)',
+                Icons.format_italic,
+                'italic',
+                () => editor.toggleMark(Mark.italic),
+              ),
+              button(
+                'Underline (Ctrl+U)',
+                Icons.format_underlined,
+                'underline',
+                () => editor.toggleMark(Mark.underline),
+              ),
+              button(
+                'Strikethrough (Ctrl+Shift+S)',
+                Icons.format_strikethrough,
+                'strike',
+                () => editor.toggleMark(Mark.strike),
+              ),
+              button(
+                'Inline code (Ctrl+E)',
+                Icons.code,
+                'code',
+                () => editor.toggleMark(Mark.code),
+              ),
+              button('Link', Icons.link, 'link', () => editor.openPanel(LinkPanel(anchor))),
+              button('Math', Icons.functions, null, editor.selectionToMath),
+            ],
+            if (review != null && review.rights.startsThreads)
+              button(
+                'Comment',
+                Icons.add_comment_outlined,
+                null,
+                () => review.draft(editor.selectedPassage()),
+              ),
           ],
         ),
       ),

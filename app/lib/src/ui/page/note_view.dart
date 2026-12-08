@@ -7,13 +7,18 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../editor/editor_controller.dart';
+import '../../editor/file_import.dart';
 import '../../editor/model/document.dart';
+import '../../editor/model/edits.dart';
 import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
+import '../../editor/review.dart';
+import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
 import '../../state/page_store.dart';
+import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
@@ -26,6 +31,7 @@ class NoteView extends StatelessWidget {
     required this.title,
     required this.pages,
     required this.backend,
+    this.spelling,
     this.onOpenPage,
   });
 
@@ -34,6 +40,8 @@ class NoteView extends StatelessWidget {
   final String title;
   final PageStore pages;
   final Backend backend;
+  // Checks the page's spelling; none leaves it unchecked.
+  final SpellSource? spelling;
   // Opens a page a link in this one points to.
   final void Function(String path, String title)? onOpenPage;
 
@@ -48,6 +56,7 @@ class NoteView extends StatelessWidget {
           listedTitle: title,
           backend: backend,
           pages: pages,
+          spelling: spelling,
           onOpenPage: onOpenPage,
         ),
         PageLoading() => _PageSkeleton(title: title),
@@ -71,8 +80,8 @@ class _NoteColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = ((constraints.maxWidth - Space.noteWidth) / 2).clamp(
-          Space.xxl,
+        final side = ((constraints.maxWidth - NoteWidth.of(context)) / 2).clamp(
+          viewSide(context),
           double.infinity,
         );
         return ListView.builder(
@@ -95,6 +104,7 @@ class PageBody extends StatefulWidget {
     required this.listedTitle,
     required this.backend,
     required this.pages,
+    this.spelling,
     this.onOpenPage,
   });
 
@@ -102,6 +112,7 @@ class PageBody extends StatefulWidget {
   final String listedTitle;
   final Backend backend;
   final PageStore pages;
+  final SpellSource? spelling;
   final void Function(String path, String title)? onOpenPage;
 
   @override
@@ -111,40 +122,88 @@ class PageBody extends StatefulWidget {
 class _PageBodyState extends State<PageBody> {
   late final EditorController _editor;
   late final NoteSaver _saver;
+  late final PageReview _review;
+  late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final Widget _view;
+  late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
+
+  bool _unsaved() => _saver.hasUnsaved;
 
   @override
   void initState() {
     super.initState();
     final doc = widget.doc;
+    final backend = widget.backend;
+    final rights = backend.pageRights(doc.path);
     _editor = EditorController(
       document: EditorDocument.fromJson((jsonDecode(doc.docJson) as Map).cast<String, Object?>()),
-      backend: widget.backend,
+      backend: backend,
       look: const NoteInlineLook(),
       pagePath: doc.path,
       onOpenPage: widget.onOpenPage,
+      access: rights.access,
+      spelling: widget.spelling,
     );
     _saver = NoteSaver(
       path: doc.path,
       page: doc,
-      backend: widget.backend,
+      backend: backend,
       editor: _editor,
       onSaved: widget.pages.saved,
     );
-    _editor.onEdited = _saver.schedule;
+    _review = PageReview(
+      backend: backend,
+      path: doc.path,
+      rights: rights,
+      review: _saver.review,
+      write: _saver.exclusive,
+    );
+    final editable = _editor.editable;
+    _files = editable
+        ? FileImport(backend: backend, path: doc.path, editor: _editor, write: _saver.exclusive)
+        : null;
+    _editor
+      ..onEdited = _saver.schedule
+      ..review = _review
+      ..pasteFile = _files?.paste
+      ..insertContent = _files?.inserted;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
+    widget.pages.editing(doc.path, _edits);
     _view = EditorView(
       editor: _editor,
+      files: _files,
       header: _Header(
         path: doc.path,
         title: _title,
+        renaming: widget.pages.renaming,
         saving: _saver.state,
+        editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,
-        properties: PropertyBar(saver: _saver),
+        // Shown as they are where the page can't be edited.
+        properties: IgnorePointer(
+          ignoring: !editable,
+          child: PropertyBar(saver: _saver),
+        ),
       ),
     );
+    widget.pages.reveal.addListener(_revealAsked);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealAsked());
+  }
+
+  // The task line the Tasks view opened this page at: the selection goes to its end and it
+  // scrolls into view, without taking the focus (and a phone's keyboard).
+  void _revealAsked() {
+    final asked = widget.pages.reveal.value;
+    if (!mounted || asked == null || asked.path != widget.doc.path) return;
+    widget.pages.reveal.value = null;
+    final doc = _editor.document;
+    final at = taskLineAt(doc, asked.words);
+    if (at < 0) return;
+    final line = doc[at];
+    _editor.setSelection(DocSelection.collapsed(DocPosition(line.id, line.length)), focus: false);
+    _editor.reveal(line.id);
   }
 
   // Enter in the title goes to the start of the page's first line.
@@ -165,8 +224,12 @@ class _PageBodyState extends State<PageBody> {
 
   @override
   void dispose() {
+    widget.pages.closed(widget.doc.path, _edits);
+    widget.pages.reveal.removeListener(_revealAsked);
     _saver.leave();
     _editor.dispose();
+    _review.dispose();
+    _files?.dispose();
     _title.dispose();
     super.dispose();
   }
@@ -175,11 +238,33 @@ class _PageBodyState extends State<PageBody> {
   Widget build(BuildContext context) => _view;
 }
 
+// The first line of the first to-do item holding all of `words` (the Tasks view's text, its
+// dates and priority left out) in order; -1 when none does.
+@visibleForTesting
+int taskLineAt(EditorDocument doc, String words) {
+  final wanted = words.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
+  for (var at = 0; at < doc.length; at++) {
+    final line = doc[at];
+    final depth = line.itemDepth;
+    if (!line.isText || depth < 0 || line.path[depth].type != 'taskItem') continue;
+    if (!startsFrame(doc, at, depth)) continue;
+    final have = line.text.split(RegExp(r'\s+'));
+    var next = 0;
+    for (final word in have) {
+      if (next < wanted.length && word == wanted[next]) next++;
+    }
+    if (next == wanted.length) return at;
+  }
+  return -1;
+}
+
 class _Header extends StatelessWidget {
   const _Header({
     required this.path,
     required this.title,
+    required this.renaming,
     required this.saving,
+    required this.editable,
     required this.onTitle,
     required this.onEnter,
     required this.properties,
@@ -188,7 +273,9 @@ class _Header extends StatelessWidget {
   // The sidebar or palette title morphs into this page's.
   final String path;
   final ValueListenable<String> title;
+  final ValueNotifier<String?> renaming;
   final ValueListenable<SaveState> saving;
+  final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
   final Widget properties;
@@ -199,7 +286,14 @@ class _Header extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SaveLine(saving: saving),
-        _TitleField(title: title, path: path, onChanged: onTitle, onEnter: onEnter),
+        _TitleField(
+          title: title,
+          renaming: renaming,
+          path: path,
+          readOnly: !editable,
+          onChanged: onTitle,
+          onEnter: onEnter,
+        ),
         properties,
       ],
     );
@@ -207,17 +301,21 @@ class _Header extends StatelessWidget {
 }
 
 // The title, edited in place as the page's `title` property; the sidebar or palette title
-// morphs into it.
+// morphs into it. Rename puts the cursor in it with the title selected, so typing replaces it.
 class _TitleField extends StatefulWidget {
   const _TitleField({
     required this.title,
+    required this.renaming,
     required this.path,
+    required this.readOnly,
     required this.onChanged,
     required this.onEnter,
   });
 
   final ValueListenable<String> title;
+  final ValueNotifier<String?> renaming;
   final String path;
+  final bool readOnly;
   final ValueChanged<String> onChanged;
   final VoidCallback onEnter;
 
@@ -233,6 +331,9 @@ class _TitleFieldState extends State<_TitleField> {
   void initState() {
     super.initState();
     widget.title.addListener(_shown);
+    widget.renaming.addListener(_rename);
+    // Asked for before the page showed.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _rename());
   }
 
   // Another app's change shows unless the title is being typed in.
@@ -240,8 +341,16 @@ class _TitleFieldState extends State<_TitleField> {
     if (!_focus.hasFocus && _text.text != widget.title.value) _text.text = widget.title.value;
   }
 
+  void _rename() {
+    if (!mounted || widget.readOnly || widget.renaming.value != widget.path) return;
+    widget.renaming.value = null;
+    _focus.requestFocus();
+    _text.selection = TextSelection(baseOffset: 0, extentOffset: _text.text.length);
+  }
+
   @override
   void dispose() {
+    widget.renaming.removeListener(_rename);
     widget.title.removeListener(_shown);
     _text.dispose();
     _focus.dispose();
@@ -269,6 +378,7 @@ class _TitleFieldState extends State<_TitleField> {
           child: TextField(
             controller: _text,
             focusNode: _focus,
+            readOnly: widget.readOnly,
             style: style,
             maxLines: null,
             cursorColor: palette.text,

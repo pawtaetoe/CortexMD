@@ -12,6 +12,7 @@ import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../layout.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
@@ -98,7 +99,7 @@ class _CalendarViewState extends State<CalendarView> {
       explicitChildNodes: true,
       label: 'Calendar',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(Space.xxl, Space.xl, Space.xxl, Space.lg),
+        padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -188,52 +189,79 @@ class _Toolbar extends StatelessWidget {
           CalendarMode.week => 'week',
           CalendarMode.agenda => '30 days',
         };
-        return Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                liveRegion: true,
-                child: Text(
-                  _title(context),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.5,
-                    color: palette.text,
-                  ),
-                ),
+        final phone = isPhone(context);
+        final title = Expanded(
+          child: Semantics(
+            header: true,
+            liveRegion: true,
+            child: Text(
+              _title(context),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: phone ? 22 : 26,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.5,
+                color: palette.text,
               ),
             ),
-            Pressable(
-              onPressed: () => calendar.step(-1),
-              label: 'Previous $unit',
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.chevron_left, size: 18, color: palette.muted),
-            ),
-            LabelButton('Today', onPressed: calendar.showToday),
-            Pressable(
-              onPressed: () => calendar.step(1),
-              label: 'Next $unit',
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.chevron_right, size: 18, color: palette.muted),
-            ),
+          ),
+        );
+        final stepper = [
+          Pressable(
+            onPressed: () => calendar.step(-1),
+            label: 'Previous $unit',
+            padding: EdgeInsets.all(phone ? Space.md : 6),
+            child: Icon(Icons.chevron_left, size: phone ? 22 : 18, color: palette.muted),
+          ),
+          LabelButton('Today', onPressed: calendar.showToday),
+          Pressable(
+            onPressed: () => calendar.step(1),
+            label: 'Next $unit',
+            padding: EdgeInsets.all(phone ? Space.md : 6),
+            child: Icon(Icons.chevron_right, size: phone ? 22 : 18, color: palette.muted),
+          ),
+        ];
+        final modes = ChoiceStrip<CalendarMode>(
+          label: 'Calendar view',
+          values: CalendarMode.values,
+          nameOf: (mode) => switch (mode) {
+            CalendarMode.month => 'Month',
+            CalendarMode.week => 'Week',
+            CalendarMode.agenda => 'Agenda',
+          },
+          chosen: mode,
+          onChosen: calendar.setMode,
+        );
+        final newEvent = LabelButton('New event', tone: ButtonTone.primary, onPressed: onNewEvent);
+        // A phone stacks the title and New event over the stepper and the views.
+        if (phone) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [title, newEvent]),
+              const SizedBox(height: Space.sm),
+              // The views drop under the stepper where they don't fit beside it.
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: Space.sm,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: stepper),
+                  modes,
+                ],
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            title,
+            ...stepper,
             const SizedBox(width: Space.md),
-            ChoiceStrip<CalendarMode>(
-              label: 'Calendar view',
-              values: CalendarMode.values,
-              nameOf: (mode) => switch (mode) {
-                CalendarMode.month => 'Month',
-                CalendarMode.week => 'Week',
-                CalendarMode.agenda => 'Agenda',
-              },
-              chosen: mode,
-              onChosen: calendar.setMode,
-            ),
+            modes,
             const SizedBox(width: Space.md),
-            LabelButton('New event', tone: ButtonTone.primary, onPressed: onNewEvent),
+            newEvent,
           ],
         );
       },
@@ -249,12 +277,17 @@ class EventChip extends StatelessWidget {
     required this.calendar,
     required this.onOpen,
     this.showTime = true,
+    this.fills = false,
   });
 
   final CalendarEvent event;
   final CalendarState calendar;
   final ValueChanged<CalendarEvent> onOpen;
   final bool showTime;
+  // Fills a Week block: the time on its own line, the title wrapped below as far as fits.
+  final bool fills;
+
+  static const _lineHeight = 1.3;
 
   void _moveBy(int days) => calendar.moveEvent(event, addDays(event.date, days));
 
@@ -263,6 +296,56 @@ class EventChip extends StatelessWidget {
     final palette = Palette.of(context);
     final allDay = event.time == null;
     final words = [if (showTime && !allDay) event.time!, event.title].join(' ');
+    final style = TextStyle(fontSize: Font.small, height: _lineHeight, color: palette.text);
+    Widget oneLine() => Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    // As many lines as the block's height holds; the time alone on the first when two fit. A
+    // lane too narrow for the time gives every line to the title (the tooltip has both).
+    Widget wrapped() => LayoutBuilder(
+      builder: (context, size) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final line = scaler.scale(Font.small) * _lineHeight;
+        final lines = ((size.maxHeight - 4) / line).floor().clamp(1, 99);
+        final timed = showTime && !allDay;
+        var timeFits = timed;
+        if (timed) {
+          final time = TextPainter(
+            text: TextSpan(text: event.time, style: style),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+          )..layout();
+          timeFits = time.width <= size.maxWidth;
+          time.dispose();
+        }
+        if (timed && !timeFits) {
+          return Text(
+            event.title,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
+            style: style.copyWith(fontWeight: FontWeight.w500),
+          );
+        }
+        if (lines < 2 || !timed) {
+          return Text(words, maxLines: lines, overflow: TextOverflow.ellipsis, style: style);
+        }
+        return Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: '${event.time!}\n',
+                style: TextStyle(color: palette.muted),
+              ),
+              TextSpan(
+                text: event.title,
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+          maxLines: lines,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+      },
+    );
     Widget chip({bool lifted = false}) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -270,12 +353,7 @@ class EventChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         border: lifted ? Border.all(color: palette.focus) : null,
       ),
-      child: Text(
-        words,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: Font.small, color: palette.text),
-      ),
+      child: fills && !lifted ? wrapped() : oneLine(),
     );
     return CallbackShortcuts(
       bindings: {
@@ -299,7 +377,10 @@ class EventChip extends StatelessWidget {
           label: '$words, ${_dayTitle(context, event.date)}. Alt and arrows move it.',
           padding: EdgeInsets.zero,
           radius: 4,
-          child: chip(),
+          // A block's title may be cut; hovering shows it whole.
+          child: fills
+              ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
+              : chip(),
         ),
       ),
     );
@@ -567,71 +648,239 @@ class _WeekColumns extends StatelessWidget {
     final events = calendar.data.value.events;
     final today = calendar.today;
     final words = MaterialLocalizations.of(context);
+    final line = BorderSide(color: palette.border);
+    // A row of seven day cells beside the hour gutter.
+    Widget week(Widget Function(int at, String day) cell) => Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(width: _gutter),
+        for (final (at, day) in days.indexed)
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(border: Border(left: line)),
+              child: cell(at, day),
+            ),
+          ),
+      ],
+    );
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: palette.border),
         borderRadius: BorderRadius.circular(Space.radius),
       ),
-      child: Row(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final (at, day) in days.indexed)
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    right: at == 6 ? BorderSide.none : BorderSide(color: palette.border),
+          ExcludeSemantics(
+            child: SizedBox(
+              height: 36,
+              child: week(
+                (at, day) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                  child: Row(
+                    children: [
+                      Text(
+                        words.narrowWeekdays[weekday(day)],
+                        style: TextStyle(fontSize: Font.small, color: palette.faint),
+                      ),
+                      const SizedBox(width: Space.xs),
+                      _DayNumber(day: day, today: day == today, dim: false),
+                    ],
                   ),
                 ),
-                child: Semantics(
-                  label: '${_dayTitle(context, day)}${day == today ? ', today' : ''}',
-                  container: true,
-                  explicitChildNodes: true,
-                  child: _DayCell(
-                    day: day,
-                    calendar: calendar,
-                    onNewEvent: onNewEvent,
-                    child: Padding(
-                      padding: const EdgeInsets.all(Space.sm),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ExcludeSemantics(
-                            child: Row(
-                              children: [
-                                Text(
-                                  words.narrowWeekdays[weekday(day)],
-                                  style: TextStyle(fontSize: Font.small, color: palette.faint),
-                                ),
-                                const SizedBox(width: Space.xs),
-                                _DayNumber(day: day, today: day == today, dim: false),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: Space.sm),
-                          Expanded(
-                            child: ListView(
-                              children: [
-                                for (final event in eventsOn(events, day))
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 4),
-                                    child: EventChip(
-                                      event: event,
-                                      calendar: calendar,
-                                      onOpen: onOpen,
-                                    ),
+              ),
+            ),
+          ),
+          // All-day and multi-day events, over the hours.
+          DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(top: line, bottom: line),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 28, maxHeight: 96),
+              child: IntrinsicHeight(
+                child: week(
+                  (at, day) => Semantics(
+                    label: '${_dayTitle(context, day)}${day == today ? ', today' : ''}',
+                    container: true,
+                    explicitChildNodes: true,
+                    child: _DayCell(
+                      day: day,
+                      calendar: calendar,
+                      onNewEvent: onNewEvent,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final event in eventsOn(events, day))
+                              if (event.time == null || isMultiDay(event))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 2),
+                                  child: EventChip(
+                                    event: event,
+                                    calendar: calendar,
+                                    onOpen: onOpen,
                                   ),
-                              ],
-                            ),
-                          ),
-                        ],
+                                ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
+          ),
+          Expanded(
+            child: _HourGrid(
+              days: days,
+              events: events,
+              calendar: calendar,
+              onNewEvent: onNewEvent,
+              onOpen: onOpen,
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+// Week's hour gutter width and hour height.
+const _gutter = 48.0;
+const _hour = 44.0;
+
+// The 24 hours of a week, opened at 7:00: timed events sized by their length (an hour when
+// they have no end), overlapping ones side by side.
+class _HourGrid extends StatefulWidget {
+  const _HourGrid({
+    required this.days,
+    required this.events,
+    required this.calendar,
+    required this.onNewEvent,
+    required this.onOpen,
+  });
+
+  final List<String> days;
+  final List<CalendarEvent> events;
+  final CalendarState calendar;
+  final ValueChanged<String> onNewEvent;
+  final ValueChanged<CalendarEvent> onOpen;
+
+  @override
+  State<_HourGrid> createState() => _HourGridState();
+}
+
+class _HourGridState extends State<_HourGrid> {
+  final _scroll = ScrollController(initialScrollOffset: 7 * _hour);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final line = BorderSide(color: palette.border);
+    return SingleChildScrollView(
+      controller: _scroll,
+      child: SizedBox(
+        height: 24 * _hour,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: _gutter,
+              child: ExcludeSemantics(
+                child: Stack(
+                  children: [
+                    for (var hour = 1; hour < 24; hour++)
+                      Positioned(
+                        top: hour * _hour - 7,
+                        right: Space.sm,
+                        child: Text(
+                          // As the event chips write times.
+                          '${hour.toString().padLeft(2, '0')}:00',
+                          style: TextStyle(fontSize: 11, color: palette.faint),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            for (final day in widget.days)
+              Expanded(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(border: Border(left: line)),
+                  // The day's cell with its ring and + sits in the all-day row.
+                  child: DragTarget<CalendarEvent>(
+                    onWillAcceptWithDetails: (details) => details.data.date != day,
+                    onAcceptWithDetails: (details) => widget.calendar.moveEvent(details.data, day),
+                    builder: (context, candidates, _) => LayoutBuilder(
+                      builder: (context, size) => Stack(
+                        children: [
+                          if (candidates.isNotEmpty)
+                            Positioned.fill(child: ColoredBox(color: palette.accent.withAlpha(24))),
+                          for (var hour = 1; hour < 24; hour++)
+                            Positioned(
+                              top: hour * _hour,
+                              left: 0,
+                              right: 0,
+                              child: Divider(height: 1, thickness: 1, color: palette.border),
+                            ),
+                          for (final slot in timedSlots(eventsOn(widget.events, day)))
+                            Positioned(
+                              top: slot.start / 60 * _hour + 1,
+                              height: (slot.end - slot.start) / 60 * _hour - 2,
+                              left: 2 + slot.lane * (size.maxWidth - 4) / slot.lanes,
+                              width: (size.maxWidth - 4) / slot.lanes - 2,
+                              child: _TimedBlock(
+                                event: slot.event,
+                                calendar: widget.calendar,
+                                onOpen: widget.onOpen,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// A timed event's block: its chip on a tinted fill that spans its length.
+class _TimedBlock extends StatelessWidget {
+  const _TimedBlock({required this.event, required this.calendar, required this.onOpen});
+
+  final CalendarEvent event;
+  final CalendarState calendar;
+  final ValueChanged<CalendarEvent> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.codeFill,
+        borderRadius: BorderRadius.circular(4),
+        border: Border(left: BorderSide(color: palette.accent, width: 2)),
+      ),
+      // Clear of the accent edge, which the chip's fill would cover.
+      child: Padding(
+        padding: const EdgeInsets.only(left: 2),
+        child: SizedBox.expand(
+          child: EventChip(event: event, calendar: calendar, onOpen: onOpen, fills: true),
+        ),
       ),
     );
   }

@@ -3,6 +3,8 @@ target
 node_modules
 dist
 dist-webview
+# Built in the image from crates/md-codec, never taken from a local build.
+src/webview/codec
 src-tauri/binaries
 src-tauri/gen
 .git

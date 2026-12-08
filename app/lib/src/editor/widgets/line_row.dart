@@ -11,6 +11,7 @@ import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
+import '../file_import.dart';
 import '../inline_menu.dart';
 import '../line_handle.dart';
 import '../line_shape.dart';
@@ -19,6 +20,7 @@ import '../model/line.dart';
 import '../model/selection.dart';
 import 'atom_block.dart';
 import 'block_handle.dart';
+import 'thread_margin.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
@@ -124,16 +126,31 @@ class LineBody extends StatelessWidget {
     for (final rail in shape.rails.reversed) {
       body = _RailBox(rail: rail, palette: palette, child: body);
     }
+    final review = editor.review;
+    final line = handle.controller;
+    final top = shape.calloutTitle != null ? Space.sm : inset;
     return Padding(
       padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: EdgeInsets.only(top: shape.calloutTitle != null ? Space.sm : inset),
-            child: BlockHandle(editor: editor, lineId: handle.lineId),
+            padding: EdgeInsets.only(top: top),
+            // A page that can't be edited has no handles, only their gutter.
+            child: editor.editable
+                ? BlockHandle(editor: editor, lineId: handle.lineId)
+                : const SizedBox(width: handleGutter),
           ),
           Expanded(child: body),
+          Padding(
+            padding: EdgeInsets.only(top: top),
+            child: SizedBox(
+              width: threadGutter,
+              child: review == null || line == null
+                  ? null
+                  : ThreadMargin(review: review, line: line),
+            ),
+          ),
         ],
       ),
     );
@@ -199,10 +216,13 @@ class LineBody extends StatelessWidget {
       behavior: HitTestBehavior.translucent,
       child: MouseRegion(
         cursor: SystemMouseCursors.text,
+        onHover: editor.review == null ? null : (event) => editor.hoverAt(handle, event.position),
+        onExit: editor.review == null ? null : (_) => editor.hoverAt(handle, null),
         child: EditableText(
           key: handle.editableKey,
           controller: handle.controller!,
           focusNode: handle.focusNode!,
+          readOnly: !editor.editable,
           style: _style(context, palette),
           cursorColor: palette.text,
           backgroundCursorColor: palette.faint,
@@ -214,6 +234,12 @@ class LineBody extends StatelessWidget {
           showSelectionHandles: false,
           autocorrect: false,
           enableSuggestions: false,
+          contentInsertionConfiguration: editor.insertContent == null
+              ? null
+              : ContentInsertionConfiguration(
+                  onContentInserted: editor.insertContent!,
+                  allowedMimeTypes: insertableImages,
+                ),
           onTapOutside: (_) {},
         ),
       ),
@@ -223,7 +249,9 @@ class LineBody extends StatelessWidget {
         text: '',
         label: shape.language,
         palette: palette,
-        onLabel: (anchor) => editor.openPanel(LanguagePanel(anchor, handle.lineId)),
+        onLabel: editor.editable
+            ? (anchor) => editor.openPanel(LanguagePanel(anchor, handle.lineId))
+            : null,
         child: editable,
       ),
       LineKind.heading => Semantics(header: true, child: editable),
@@ -238,7 +266,7 @@ class LineBody extends StatelessWidget {
       Marker.task => Align(
         alignment: Alignment.topLeft,
         child: Pressable(
-          onPressed: () => editor.toggleTask(shape.item!),
+          onPressed: editor.editable ? () => editor.toggleTask(shape.item!) : null,
           label: shape.checked ? 'Done' : 'Not done',
           padding: const EdgeInsets.all(2),
           radius: Space.xs,
@@ -288,19 +316,54 @@ class _LineGestures extends TextSelectionGestureDetectorBuilder {
   void onSingleTapUp(TapDragUpDetails details) {
     if (_extended) return;
     super.onSingleTapUp(details);
+    _editor.tappedAt(_id, details.globalPosition);
+  }
+
+  // A right-click on a misspelled word opens its suggestions in place of the usual toolbar.
+  Offset? _secondaryAt;
+
+  @override
+  void onSecondaryTapDown(TapDownDetails details) {
+    _secondaryAt = details.globalPosition;
+    super.onSecondaryTapDown(details);
+  }
+
+  @override
+  void onSecondaryTap() {
+    final at = _secondaryAt;
+    if (at != null && _editor.openSpellMenu(_id, at)) return;
+    super.onSecondaryTap();
+  }
+
+  // A long press (a phone's) on a misspelled word opens its suggestions too.
+  @override
+  void onSingleLongTapStart(LongPressStartDetails details) {
+    super.onSingleLongTapStart(details);
+    _editor.openSpellMenu(_id, details.globalPosition);
   }
 
   @override
   void onDragSelectionStart(TapDragStartDetails details) {
     super.onDragSelectionStart(details);
     editableText.requestKeyboard();
-    _editor.dragStarted(DocPosition(_id, renderEditable.selection?.baseOffset ?? 0));
+    // Where the pointer went down; the line's own selection may not show it yet.
+    final at = renderEditable.getPositionForPoint(details.globalPosition).offset;
+    _editor.dragStarted(DocPosition(_id, at));
   }
 
   @override
   void onDragSelectionUpdate(TapDragUpdateDetails details) {
+    _editor.edgeScroll?.call(details.globalPosition);
     if (_editor.dragged(details.globalPosition)) return;
     super.onDragSelectionUpdate(details);
+  }
+
+  @override
+  void onDragSelectionEnd(TapDragEndDetails details) {
+    _editor
+      ..edgeScroll?.call(null)
+      ..dragEnded();
+    super.onDragSelectionEnd(details);
   }
 }
 
@@ -352,10 +415,12 @@ class _CalloutTitle extends StatelessWidget {
       builder: (context) => Pressable(
         label: 'Callout $named, edit its kind and title',
         padding: EdgeInsets.zero,
-        onPressed: () {
-          final box = context.findRenderObject()! as RenderBox;
-          editor.openPanel(CalloutPanel(box.localToGlobal(Offset.zero) & box.size, frame));
-        },
+        onPressed: editor.editable
+            ? () {
+                final box = context.findRenderObject()! as RenderBox;
+                editor.openPanel(CalloutPanel(box.localToGlobal(Offset.zero) & box.size, frame));
+              }
+            : null,
         child: Row(
           children: [
             Icon(

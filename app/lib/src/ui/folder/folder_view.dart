@@ -11,6 +11,7 @@ import '../../state/page_views.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../tokens.dart';
@@ -66,7 +67,7 @@ class _FolderViewState extends State<FolderView> {
       explicitChildNodes: true,
       label: '${widget.title}, ${widget.view == PageMode.table ? 'table' : 'board'}',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(Space.xxl, 56, Space.xxl, Space.lg),
+        padding: EdgeInsets.fromLTRB(viewSide(context), 56, viewSide(context), Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

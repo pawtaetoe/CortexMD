@@ -4,16 +4,18 @@
 use super::agent::moved_event;
 use super::{NoteSlice, Outline, OutlineLink, Vault, slug_of};
 use crate::error::{Result, VaultError};
-use crate::index::index_db::{CalendarEvent, CalendarTask, SearchFilter, SearchHit, is_cjk};
+use crate::index::index_db::{
+    CalendarEvent, CalendarTask, ListedTask, SearchFilter, SearchHit, TaskQuery, is_cjk,
+};
 use crate::index::links::link_line;
 use crate::notes::actor::Actor;
-use crate::notes::calendar::set_task_done;
 use crate::notes::envelope::Envelope;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
 use crate::notes::projection::Projection;
 use crate::notes::review::{self, Annotation, ReviewMode};
 use crate::notes::section::{self, SectionMode, slice_lines};
+use crate::notes::tasks::set_task_done;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
 
@@ -184,6 +186,33 @@ impl Vault {
             seen.push(task);
         }
         Ok((events, seen))
+    }
+
+    // `tasks` keeping the namespace's, at guest paths, with projected titles, text and revs;
+    // `query.page` is a guest path.
+    pub fn guest_tasks(&self, query: &TaskQuery, view: &Projection) -> Result<Vec<ListedTask>> {
+        let owner = query.page.map(|page| view.scope.to_owner(page));
+        let page = match owner {
+            Some(None) => return Ok(Vec::new()),
+            Some(Some(owner)) => Some(owner),
+            None => None,
+        };
+        let query = TaskQuery {
+            page: page.as_deref(),
+            ..*query
+        };
+        let mut seen = Vec::new();
+        for mut listed in self.tasks(&query)? {
+            let Some(guest) = view.scope.to_guest(&listed.path) else {
+                continue;
+            };
+            listed.rev_hash = self.guest_rev(&VaultPath::parse(&listed.path)?, view)?;
+            listed.path = guest;
+            listed.title = view.project(&listed.title);
+            listed.task.text = view.project(&listed.task.text);
+            seen.push(listed);
+        }
+        Ok(seen)
     }
 
     // Applies `edit` to the projected text of note `owner` read at projected rev `expected`,

@@ -15,10 +15,17 @@ const _resultExtent = 52.0;
 const _shownResults = 8;
 
 class PaletteLayer extends StatelessWidget {
-  const PaletteLayer({super.key, required this.palette, required this.onOpen});
+  const PaletteLayer({
+    super.key,
+    required this.palette,
+    required this.onOpen,
+    this.fullScreen = false,
+  });
 
   final PaletteState palette;
   final void Function(String path, String title) onOpen;
+  // A phone's Search: the whole screen above the bottom bar, with no backdrop.
+  final bool fullScreen;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +33,8 @@ class PaletteLayer extends StatelessWidget {
       valueListenable: palette.open,
       builder: (context, open, _) => _PaletteMotion(
         open: open,
-        child: CommandPalette(palette: palette, onOpen: onOpen),
+        grow: !fullScreen,
+        child: CommandPalette(palette: palette, onOpen: onOpen, fullScreen: fullScreen),
       ),
     );
   }
@@ -34,9 +42,11 @@ class PaletteLayer extends StatelessWidget {
 
 // Keeps the palette up while it fades out, then takes it away.
 class _PaletteMotion extends StatefulWidget {
-  const _PaletteMotion({required this.open, required this.child});
+  const _PaletteMotion({required this.open, required this.grow, required this.child});
 
   final bool open;
+  // Whether it grows from 0.98 as it fades in.
+  final bool grow;
   final Widget child;
 
   @override
@@ -69,7 +79,7 @@ class _PaletteMotionState extends State<_PaletteMotion> with SingleTickerProvide
 
   @override
   Widget build(BuildContext context) {
-    final reduced = Motion.reduced(context);
+    final reduced = Motion.reduced(context) || !widget.grow;
     return AnimatedBuilder(
       animation: _motion,
       child: widget.child,
@@ -89,10 +99,16 @@ class _PaletteMotionState extends State<_PaletteMotion> with SingleTickerProvide
 }
 
 class CommandPalette extends StatefulWidget {
-  const CommandPalette({super.key, required this.palette, required this.onOpen});
+  const CommandPalette({
+    super.key,
+    required this.palette,
+    required this.onOpen,
+    this.fullScreen = false,
+  });
 
   final PaletteState palette;
   final void Function(String path, String title) onOpen;
+  final bool fullScreen;
 
   @override
   State<CommandPalette> createState() => _CommandPaletteState();
@@ -155,9 +171,56 @@ class _CommandPaletteState extends State<CommandPalette> {
     return KeyEventResult.handled;
   }
 
+  Widget _field(Palette colours, {Widget? leading}) => Focus(
+    onKeyEvent: _key,
+    child: TextField(
+      controller: _query,
+      focusNode: _focus,
+      onChanged: _palette.search,
+      textInputAction: TextInputAction.search,
+      style: TextStyle(fontSize: Font.body, color: colours.text),
+      decoration: InputDecoration(
+        hintText: 'Search pages and commands',
+        hintStyle: TextStyle(color: colours.faint),
+        border: InputBorder.none,
+        prefixIcon: leading,
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 14),
+      ),
+    ),
+  );
+
+  // A phone's Search: the field under a back button, the results filling the rest.
+  Widget _screen(Palette colours) => Semantics(
+    scopesRoute: true,
+    namesRoute: true,
+    explicitChildNodes: true,
+    label: 'Search',
+    child: Material(
+      color: colours.page,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _field(
+            colours,
+            leading: IconButton(
+              tooltip: 'Back',
+              onPressed: _palette.hide,
+              icon: Icon(Icons.arrow_back, color: colours.muted),
+            ),
+          ),
+          Divider(height: 1, thickness: 1, color: colours.border),
+          Expanded(
+            child: _Results(palette: _palette, onChoose: _choose, fill: true),
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
+    if (widget.fullScreen) return _screen(colours);
     return Stack(
       children: [
         Positioned.fill(
@@ -191,24 +254,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Focus(
-                      onKeyEvent: _key,
-                      child: TextField(
-                        controller: _query,
-                        focusNode: _focus,
-                        onChanged: _palette.search,
-                        style: TextStyle(fontSize: Font.body, color: colours.text),
-                        decoration: InputDecoration(
-                          hintText: 'Search pages and commands',
-                          hintStyle: TextStyle(color: colours.faint),
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: Space.lg,
-                            vertical: 14,
-                          ),
-                        ),
-                      ),
-                    ),
+                    _field(colours),
                     Divider(height: 1, thickness: 1, color: colours.border),
                     _Results(palette: _palette, onChoose: _choose),
                   ],
@@ -223,10 +269,12 @@ class _CommandPaletteState extends State<CommandPalette> {
 }
 
 class _Results extends StatelessWidget {
-  const _Results({required this.palette, required this.onChoose});
+  const _Results({required this.palette, required this.onChoose, this.fill = false});
 
   final PaletteState palette;
   final ValueChanged<PaletteItem> onChoose;
+  // Whether the list takes all the height it is given, as a phone's Search does.
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -248,6 +296,25 @@ class _Results extends StatelessWidget {
           _ => null,
         };
         final items = results.items;
+        final list = ListView.builder(
+          shrinkWrap: !fill,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          itemExtent: _resultExtent,
+          itemCount: items.length,
+          // A drag through a phone's results puts its keyboard away.
+          keyboardDismissBehavior: fill
+              ? ScrollViewKeyboardDismissBehavior.onDrag
+              : ScrollViewKeyboardDismissBehavior.manual,
+          itemBuilder: (context, index) => ValueSelector<int, bool>(
+            listenable: palette.selected,
+            select: (selected) => selected == index,
+            builder: (context, selected, _) => ResultRow(
+              item: items[index],
+              selected: selected,
+              onTap: () => onChoose(items[index]),
+            ),
+          ),
+        );
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -258,26 +325,14 @@ class _Results extends StatelessWidget {
                 child: Semantics(liveRegion: true, child: hint),
               ),
             if (items.isNotEmpty)
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxHeight: _resultExtent * _shownResults + Space.md,
-                ),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  itemExtent: _resultExtent,
-                  itemCount: items.length,
-                  itemBuilder: (context, index) => ValueSelector<int, bool>(
-                    listenable: palette.selected,
-                    select: (selected) => selected == index,
-                    builder: (context, selected, _) => ResultRow(
-                      item: items[index],
-                      selected: selected,
-                      onTap: () => onChoose(items[index]),
+              fill
+                  ? Expanded(child: list)
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxHeight: _resultExtent * _shownResults + Space.md,
+                      ),
+                      child: list,
                     ),
-                  ),
-                ),
-              ),
           ],
         );
       },
@@ -291,6 +346,7 @@ IconData _commandIcon(String id) => switch (id) {
   'settings' => Icons.settings_outlined,
   'bin' => Icons.delete_outline,
   'history' => Icons.history,
+  'move' => Icons.drive_file_move_outline,
   _ => Icons.swap_vert,
 };
 
@@ -341,10 +397,28 @@ class ResultRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     switch (item) {
-                      PageItem(:final path) => MorphSource(
-                        path: path,
-                        fontSize: Font.ui,
-                        child: titleText,
+                      PageItem(:final path, :final place) => Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Flexible(
+                            child: MorphSource(path: path, fontSize: Font.ui, child: titleText),
+                          ),
+                          if (place.isNotEmpty) ...[
+                            const SizedBox(width: Space.sm),
+                            // Capped, so a deep place never squeezes the title out.
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 220),
+                              child: Text(
+                                place,
+                                semanticsLabel: ', in $place',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: Font.small, color: colours.muted),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       CommandItem() => titleText,
                     },

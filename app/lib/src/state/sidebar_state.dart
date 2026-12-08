@@ -150,6 +150,8 @@ class SidebarState {
   final sections = ValueNotifier<List<Section>>(const []);
   final status = ValueNotifier<TreesStatus>(TreesStatus.loading);
   final filter = ValueNotifier<String>('');
+  // Counts the trees shown, for what reads them (the breadcrumbs).
+  final treesShown = ValueNotifier<int>(0);
   // Bumped each time the trees change, so rows slide once per change; rows first built a
   // while after it (scrolled to) just show.
   var generation = 0;
@@ -181,6 +183,17 @@ class SidebarState {
     return tree?.rows.where((row) => row.path == path).firstOrNull?.title;
   }
 
+  // Where `path` sits, as "Local / Projects": its side while two or more show, then the
+  // titles of the pages holding it, outermost first; '' at a lone side's top level.
+  String placeOf(String path) {
+    final holders = <String>[];
+    for (var at = parentOf(path); at != null; at = parentOf(at)) {
+      holders.insert(0, titleOf(at) ?? plainPath(at).split('/').last);
+    }
+    final side = sections.value.length > 1 ? section(sideOf(path))?.name : null;
+    return [?side, ...holders].join(' / ');
+  }
+
   Section? section(String id) => sections.value.where((section) => section.id == id).firstOrNull;
 
   // Shows `trees`; rows that `moves` or a re-sort shifted slide, and rows new to a section
@@ -198,7 +211,11 @@ class SidebarState {
       _refresh(tree.id, moves: first ? null : moves);
     }
     status.value = TreesStatus.ready;
+    treesShown.value++;
   }
+
+  // The side `id`'s pages as app-core listed them, in the sidebar's order.
+  SideTree? treeOf(String id) => _trees[id];
 
   void showFailure(String words) {
     failure = words;
@@ -211,6 +228,11 @@ class SidebarState {
   void toggle(String key) {
     if (!_expanded.remove(key)) _expanded.add(key);
     _refresh(sideOf(key));
+  }
+
+  // Unfolds the page at `path`, so a sub-page just made shows under it.
+  void unfold(String path) {
+    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), ''))) _refresh(sideOf(path));
   }
 
   // Folds or unfolds a whole section, kept on the device; folding is instant.

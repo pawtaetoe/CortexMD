@@ -34,7 +34,11 @@ class BlockHandle extends StatelessWidget {
         data: lineId,
         // Vertical drags only, so a click still opens the menu.
         affinity: Axis.vertical,
-        onDragEnd: (_) => editor.dropAt.value = null,
+        onDragUpdate: (details) => editor.edgeScroll?.call(details.globalPosition),
+        onDragEnd: (_) {
+          editor.dropAt.value = null;
+          editor.edgeScroll?.call(null);
+        },
         feedback: Material(
           color: palette.raised,
           elevation: 4,

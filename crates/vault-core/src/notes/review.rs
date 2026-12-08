@@ -82,6 +82,25 @@ pub fn review_entries(review: &str) -> Vec<ReviewEntry> {
         .collect()
 }
 
+// The open threads of a review block in file order, each comment with its writer.
+pub fn review_threads(review: &str) -> Vec<Thread> {
+    entry_spans(review)
+        .into_iter()
+        .filter_map(|span| {
+            let entry = &review[span.range];
+            let title = entry.lines().next().and_then(parse_heading)?.1.to_owned();
+            Some(Thread {
+                id: span.id,
+                title,
+                comments: thread_comments(entry)
+                    .into_iter()
+                    .map(|(comment, _)| comment)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
 // Marks each annotation's quote and adds its entry to the review block, numbering past every
 // id the file already uses; returns the file and the ids given, in order. All or nothing.
 pub fn add_review(
@@ -135,17 +154,9 @@ pub fn reply_as(path: &str, text: &str, id: &str, writer: &str, reply: &str) -> 
 // Thread `id` of a file, if it is still open.
 pub fn thread(text: &str, id: &str) -> Option<Thread> {
     let review = Envelope::split(text).review?;
-    let span = entry_spans(review).into_iter().find(|span| span.id == id)?;
-    let entry = &review[span.range];
-    let title = entry.lines().next().and_then(parse_heading)?.1.to_owned();
-    Some(Thread {
-        id: id.to_owned(),
-        title,
-        comments: thread_comments(entry)
-            .into_iter()
-            .map(|(comment, _)| comment)
-            .collect(),
-    })
+    review_threads(review)
+        .into_iter()
+        .find(|thread| thread.id == id)
 }
 
 // Removes comment `index` of thread `id`, which must be `writer`'s (`Ok(None)` when it
@@ -740,6 +751,42 @@ mod tests {
 
     fn entries(text: &str) -> Vec<ReviewEntry> {
         review_entries(Envelope::split(text).review.unwrap_or_default())
+    }
+
+    #[test]
+    fn threads_list_each_comment_with_its_writer_in_file_order() {
+        let text = note("One passage and another.\n");
+        let (text, first) = start_thread("essay.md", &text, "One", "alice", "Why?").unwrap();
+        let text = reply_as(
+            "essay.md",
+            &text,
+            &first,
+            "Bob (guest via link)",
+            "Because.\nSee.",
+        )
+        .unwrap();
+        let (text, _) = start_thread("essay.md", &text, "another", "bob", "Typo.").unwrap();
+        let threads = review_threads(Envelope::split(&text).review.unwrap());
+        let said: Vec<Vec<(&str, &str)>> = threads
+            .iter()
+            .map(|thread| {
+                let comments = thread.comments.iter();
+                comments
+                    .map(|c| (c.writer.as_str(), c.text.as_str()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                vec![
+                    ("alice", "Why?"),
+                    ("Bob (guest via link)", "Because.\nSee.")
+                ],
+                vec![("bob", "Typo.")],
+            ]
+        );
+        assert_eq!(threads[0].title, "“One”");
     }
 
     #[test]

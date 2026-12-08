@@ -56,6 +56,33 @@ void main() {
       expect(isTime('23:59'), isTrue);
     });
 
+    test('Week places timed events by length, overlapping ones side by side', () {
+      final day = '2026-12-08';
+      CalendarEvent at(String path, String time, [String? endTime]) =>
+          CalendarEvent(path: path, title: path, date: day, end: day, time: time, endTime: endTime);
+      final slots = timedSlots([
+        _event('All day.md', day),
+        at('Standup', '09:00', '09:15'),
+        at('Review', '09:00'),
+        at('Lunch', '12:00', '13:30'),
+        at('Call', '12:30', '13:00'),
+        at('Late', '13:30'),
+      ]);
+      String place(String path) {
+        final slot = slots.singleWhere((each) => each.event.path == path);
+        return '${slot.start}-${slot.end} ${slot.lane}/${slot.lanes}';
+      }
+
+      expect(slots, hasLength(5));
+      // An hour without an end; at least 20 minutes tall.
+      expect(place('Review'), '540-600 0/2');
+      expect(place('Standup'), '540-560 1/2');
+      expect(place('Lunch'), '720-810 0/2');
+      expect(place('Call'), '750-780 1/2');
+      // Starts as Lunch ends, so it has the column to itself.
+      expect(place('Late'), '810-870 0/1');
+    });
+
     test('events on a day include those it falls within, timed after all-day', () {
       final events = [
         _event('Late.md', '2026-12-08', time: '18:00'),
@@ -159,11 +186,57 @@ void main() {
 
     await tester.tap(find.text('Week'));
     await tester.pumpAndSettle();
-    expect(find.text('09:30 Journal'), findsOneWidget);
+    // An hour-long block has room for the time above the title.
+    expect(find.text('09:30\nJournal'), findsOneWidget);
+    // Opened at 7:00, an hour-long block sits two and a half hours down, under its hour.
+    final hour = tester.getTopLeft(find.text('09:00')).dy + 7;
+    final block = tester.getRect(
+      find.ancestor(of: find.text('09:30\nJournal'), matching: find.byType(Positioned)).first,
+    );
+    expect(block.top, closeTo(hour + 22 + 1, 1));
+    expect(block.height, closeTo(44 - 2, 1));
     await tester.tap(find.text('Agenda'));
     await tester.pumpAndSettle();
     expect(find.text('09:30 Journal'), findsOneWidget);
     expect(find.textContaining('today'), findsWidgets);
+  });
+
+  testWidgets('Week shows long titles in narrow overlapping blocks, whole on hover', (
+    tester,
+  ) async {
+    final today = todayDay();
+    const long = 'Quarterly planning review with the whole design team';
+    final backend = FakeBackend()
+      ..properties['$long.md'] = {'date': today, 'time': '10:00', 'end_time': '11:30'}
+      ..properties['Standup.md'] = {'date': today, 'time': '10:00', 'end_time': '10:30'}
+      ..properties['Lunch.md'] = {'date': today, 'time': '10:15', 'end_time': '11:00'};
+    backend.pages['local']!.addAll({
+      '$long.md': long,
+      'Standup.md': 'Standup',
+      'Lunch.md': 'Lunch',
+    });
+    await pumpShell(tester, backend: backend);
+    await _openCalendar(tester);
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
+
+    // Three lanes in a seventh of the view, too narrow for the time: the title takes every
+    // line the block holds, cut with an ellipsis only where the block ends.
+    final title = find.descendant(of: find.byType(EventChip), matching: find.text(long));
+    expect(title, findsOneWidget);
+    final text = tester.widget<Text>(title);
+    expect(text.overflow, TextOverflow.ellipsis);
+    final block = tester.getRect(find.ancestor(of: title, matching: find.byType(Positioned)).first);
+    expect(text.maxLines, ((block.height - 8) / (12 * 1.3)).floor());
+    expect(text.maxLines, greaterThan(2));
+    // A half-hour block keeps its one line for the title too.
+    expect(
+      find.descendant(of: find.byType(EventChip), matching: find.text('Standup')),
+      findsOneWidget,
+    );
+
+    expect(find.byTooltip('10:00 $long'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^10:00 $long, ')), findsOneWidget);
   });
 
   testWidgets('the + on a day makes a dated page and offers to open it', (tester) async {
@@ -198,7 +271,7 @@ void main() {
     await tester.tap(find.text('Week'));
     await tester.pumpAndSettle();
 
-    final chip = find.text('09:30 Journal');
+    final chip = find.text('09:30\nJournal');
     final from = tester.getCenter(chip);
     final gesture = await tester.startGesture(from);
     await tester.pump(const Duration(milliseconds: 50));

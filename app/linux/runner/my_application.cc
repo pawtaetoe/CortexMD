@@ -1,9 +1,6 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
-#ifdef GDK_WINDOWING_X11
-#include <gdk/gdkx.h>
-#endif
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -13,6 +10,30 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// Whether the session is GNOME, on X11 or Wayland.
+static gboolean desktop_is_gnome() {
+  const gchar* desktop = g_getenv("XDG_CURRENT_DESKTOP");
+  return desktop != nullptr && g_strrstr(desktop, "GNOME") != nullptr;
+}
+
+// Draws GTK's header bar dark when GNOME's style is dark.
+static void follow_gnome_dark_style() {
+  GSettingsSchemaSource* source = g_settings_schema_source_get_default();
+  if (source == nullptr) return;
+  g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup(
+      source, "org.gnome.desktop.interface", TRUE);
+  if (schema == nullptr || !g_settings_schema_has_key(schema, "color-scheme")) {
+    return;
+  }
+  g_autoptr(GSettings) settings =
+      g_settings_new("org.gnome.desktop.interface");
+  g_autofree gchar* scheme = g_settings_get_string(settings, "color-scheme");
+  if (g_strcmp0(scheme, "prefer-dark") == 0) {
+    g_object_set(gtk_settings_get_default(),
+                 "gtk-application-prefer-dark-theme", TRUE, nullptr);
+  }
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -25,31 +46,18 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
-  // Use a header bar when running in GNOME as this is the common style used
-  // by applications and is the setup most users will be using (e.g. Ubuntu
-  // desktop).
-  // If running on X and not using GNOME then just use a traditional title bar
-  // in case the window manager does more exotic layout, e.g. tiling.
-  // If running on Wayland assume the header bar will work (may need changing
-  // if future cases occur).
-  gboolean use_header_bar = TRUE;
-#ifdef GDK_WINDOWING_X11
-  GdkScreen* screen = gtk_window_get_screen(window);
-  if (GDK_IS_X11_SCREEN(screen)) {
-    const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
-    if (g_strcmp0(wm_name, "GNOME Shell") != 0) {
-      use_header_bar = FALSE;
-    }
-  }
-#endif
-  if (use_header_bar) {
+  // A header bar only on GNOME, whose windows all have one. Elsewhere (KDE,
+  // tiling window managers) the window manager draws its own title bar, in the
+  // desktop's theme, instead of GTK's light Adwaita one.
+  if (desktop_is_gnome()) {
+    follow_gnome_dark_style();
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "cortexmd");
+    gtk_header_bar_set_title(header_bar, "CortexMD");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "cortexmd");
+    gtk_window_set_title(window, "CortexMD");
   }
 
   gtk_window_set_default_size(window, 1280, 720);

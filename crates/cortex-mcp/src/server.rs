@@ -7,8 +7,9 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
-    Actor, ActorKind, Annotation, EventDates, Moved, NoteDraft, ProjectedEdit, RevHash, ReviewMode,
-    SearchFilter, SectionMode, SessionLog, Vault, VaultError, VaultPath, YamlMapping, is_date,
+    Actor, ActorKind, Annotation, DueFilter, EventDates, ListedTask, Moved, NoteDraft,
+    ProjectedEdit, RevHash, ReviewMode, SearchFilter, SectionMode, SessionLog, TaskQuery,
+    TaskStatus, Vault, VaultError, VaultPath, YamlMapping, is_date,
 };
 
 use crate::clock::Clock;
@@ -17,11 +18,13 @@ use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode, PatchSectionParams, PathParams,
-    ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams,
+    ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams, TaskStatusParam,
+    TasksParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
 const MAX_SEARCH_LIMIT: usize = 50;
+const MAX_TASK_LIMIT: usize = 500;
 // Where project notes live, as vault-core keeps them (docs/02 §3).
 const PROJECTS_DIR: &str = "projects";
 const SNIPPET_LINES: usize = 2;
@@ -479,6 +482,74 @@ impl CortexMcp {
     }
 
     #[tool(
+        description = "Task lines (`- [ ] text`, `- [x] done`) across the vault, open ones first by due day, undated last, filtered by status (open, done, all), due range or no_due, page and #tag. Each has path, title, rev_hash, line, text, done, and due, scheduled (⏳), start (🛫), priority and tags when it has them. Tick one with cal_set_task_done."
+    )]
+    async fn kb_tasks(&self, Parameters(params): Parameters<TasksParams>) -> CallToolResult {
+        let dates = [&params.due_from, &params.due_to];
+        if dates
+            .iter()
+            .any(|day| day.as_deref().is_some_and(|day| !is_date(day)))
+        {
+            let message = "due_from and due_to must be YYYY-MM-DD days";
+            return reply::text(Err(ToolError::Invalid(message.to_owned())));
+        }
+        if params.no_due && dates.iter().any(|day| day.is_some()) {
+            let message = "no_due lists undated tasks, so it takes no due_from or due_to";
+            return reply::text(Err(ToolError::Invalid(message.to_owned())));
+        }
+        let limit = params.limit.min(MAX_TASK_LIMIT);
+        let list =
+            move |vault: &mut Vault, side: &Side, lens: Option<&GuestLens>, page: Option<&str>| {
+                let query = TaskQuery {
+                    status: match params.status {
+                        TaskStatusParam::Open => TaskStatus::Open,
+                        TaskStatusParam::Done => TaskStatus::Done,
+                        TaskStatusParam::All => TaskStatus::Any,
+                    },
+                    due: if params.no_due {
+                        DueFilter::None
+                    } else if params.due_from.is_none() && params.due_to.is_none() {
+                        DueFilter::Any
+                    } else {
+                        DueFilter::Within {
+                            from: params.due_from.as_deref(),
+                            to: params.due_to.as_deref(),
+                        }
+                    },
+                    page,
+                    tag: params.tag.as_deref().map(|tag| tag.trim_start_matches('#')),
+                    limit,
+                };
+                let listed = match lens {
+                    Some(lens) => vault.guest_tasks(&query, &lens.projection)?,
+                    None => vault.tasks(&query)?,
+                };
+                Ok::<_, VaultError>(
+                    listed
+                        .iter()
+                        .map(|listed| task_json(side, listed))
+                        .collect(),
+                )
+            };
+        let result = match params.page.clone() {
+            Some(page) => {
+                self.on_parsed(&page, Access::Read, move |vault, _, side, path, lens| {
+                    Ok(list(vault, side, lens, Some(path.as_str()))?)
+                })
+                .await
+            }
+            None => self
+                .on_every_side(move |vault, side, lens| list(vault, side, lens, None))
+                .await
+                .map(|per_side: Vec<Vec<Value>>| per_side.concat()),
+        };
+        reply::json(result.map(|mut tasks| {
+            tasks.truncate(limit);
+            json!({ "tasks": tasks })
+        }))
+    }
+
+    #[tool(
         description = "Creates an event page: kb_create_note with date, and optional end, time and end_time properties. Returns path and rev_hash."
     )]
     async fn cal_create_event(
@@ -811,6 +882,40 @@ fn rev_hash(input: &str) -> ToolResult<RevHash> {
             "rev_hash must be the 64-hex rev_hash kb_read or kb_outline gave".to_owned(),
         )
     })
+}
+
+// A listed task; dates, priority and tags only when it has them.
+fn task_json(side: &Side, listed: &ListedTask) -> Value {
+    let task = &listed.task;
+    let mut entry = json!({
+        "path": side.name(&listed.path),
+        "title": listed.title,
+        "rev_hash": listed.rev_hash.as_str(),
+        "line": task.line,
+        "text": task.text,
+        "done": task.done,
+    });
+    let optional = [
+        ("due", task.due.clone().map(Value::from)),
+        ("scheduled", task.scheduled.clone().map(Value::from)),
+        ("start", task.start.clone().map(Value::from)),
+        (
+            "priority",
+            task.priority.map(|priority| priority.as_str().into()),
+        ),
+        (
+            "tags",
+            (!task.tags.is_empty()).then(|| task.tags.clone().into()),
+        ),
+    ];
+    if let Some(fields) = entry.as_object_mut() {
+        for (key, value) in optional {
+            if let Some(value) = value {
+                fields.insert(key.to_owned(), value);
+            }
+        }
+    }
+    entry
 }
 
 fn written(side: &Side, path: &VaultPath, rev: &RevHash) -> Value {

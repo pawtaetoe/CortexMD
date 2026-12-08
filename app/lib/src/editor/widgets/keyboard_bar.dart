@@ -1,0 +1,168 @@
+// A phone's formatting bar, riding on the keyboard while a line has the focus: insert a
+// block, the block's menu, bold, italic, underline, strike, code, link, undo, redo, and a button that
+// puts the keyboard away. It takes the place of the toolbar over a selection and of the
+// block handle a mouse would hover. Taps never take the focus from the line.
+import 'package:flutter/material.dart';
+
+import '../../ui/layout.dart';
+import '../../ui/tokens.dart';
+import '../editor_controller.dart';
+import '../inline_menu.dart';
+import '../model/inline.dart';
+
+const keyboardBarHeight = touchTarget;
+
+class KeyboardBar extends StatelessWidget {
+  const KeyboardBar({super.key, required this.editor});
+
+  final EditorController editor;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([FocusManager.instance, editor.selectionNotifier, editor.panel]),
+      builder: (context, _) {
+        final shown = editor.editable && editor.panel.value == null && editor.lineFocused;
+        return shown ? KeyboardBarRow(editor: editor) : const SizedBox.shrink();
+      },
+    );
+  }
+}
+
+// The bar's buttons; public so render-scope tests can count its builds.
+class KeyboardBarRow extends StatelessWidget {
+  const KeyboardBarRow({super.key, required this.editor});
+
+  final EditorController editor;
+
+  void _blockMenu() {
+    final at = editor.selection?.extent;
+    final caret = editor.caretRect();
+    if (at != null && caret != null) editor.openPanel(BlockMenuPanel(caret, at.line));
+  }
+
+  void _link() {
+    final rect = editor.selectionRect();
+    if (rect != null) editor.openPanel(LinkPanel(rect));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final selected = !(editor.selection?.isCollapsed ?? true);
+    return Semantics(
+      container: true,
+      label: 'Formatting',
+      child: Container(
+        height: keyboardBarHeight,
+        decoration: BoxDecoration(
+          color: palette.raised,
+          border: Border(top: BorderSide(color: palette.border)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+                children: [
+                  _BarButton('Insert block', Icons.add, onPressed: editor.openSlashMenu),
+                  _BarButton('Block menu', Icons.drag_indicator, onPressed: _blockMenu),
+                  _BarButton(
+                    'Bold',
+                    Icons.format_bold,
+                    on: editor.selectionHasMark('bold'),
+                    onPressed: () => editor.toggleMark(Mark.bold),
+                  ),
+                  _BarButton(
+                    'Italic',
+                    Icons.format_italic,
+                    on: editor.selectionHasMark('italic'),
+                    onPressed: () => editor.toggleMark(Mark.italic),
+                  ),
+                  _BarButton(
+                    'Underline',
+                    Icons.format_underlined,
+                    on: editor.selectionHasMark('underline'),
+                    onPressed: () => editor.toggleMark(Mark.underline),
+                  ),
+                  _BarButton(
+                    'Strikethrough',
+                    Icons.format_strikethrough,
+                    on: editor.selectionHasMark('strike'),
+                    onPressed: () => editor.toggleMark(Mark.strike),
+                  ),
+                  _BarButton(
+                    'Inline code',
+                    Icons.code,
+                    on: editor.selectionHasMark('code'),
+                    onPressed: () => editor.toggleMark(Mark.code),
+                  ),
+                  _BarButton(
+                    'Link',
+                    Icons.link,
+                    on: editor.selectionHasMark('link'),
+                    onPressed: selected ? _link : null,
+                  ),
+                  _BarButton('Undo', Icons.undo, onPressed: editor.undo),
+                  _BarButton('Redo', Icons.redo, onPressed: editor.redo),
+                ],
+              ),
+            ),
+            VerticalDivider(width: 1, thickness: 1, color: palette.border),
+            _BarButton(
+              'Hide keyboard',
+              Icons.keyboard_hide_outlined,
+              onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BarButton extends StatelessWidget {
+  const _BarButton(this.label, this.icon, {required this.onPressed, this.on = false});
+
+  final String label;
+  final IconData icon;
+  // Null greys the button out, as Link with nothing selected.
+  final VoidCallback? onPressed;
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final colour = onPressed == null
+        ? palette.faint
+        : on
+        ? palette.accent
+        : palette.text;
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      toggled: on ? true : null,
+      label: label,
+      excludeSemantics: true,
+      child: InkResponse(
+        canRequestFocus: false,
+        onTap: onPressed,
+        radius: touchTarget / 2,
+        child: Container(
+          width: touchTarget,
+          height: touchTarget,
+          alignment: Alignment.center,
+          child: Container(
+            padding: const EdgeInsets.all(Space.xs),
+            decoration: BoxDecoration(
+              color: on ? palette.selected : null,
+              borderRadius: BorderRadius.circular(Space.radiusSm),
+            ),
+            child: Icon(icon, size: 22, color: colour),
+          ),
+        ),
+      ),
+    );
+  }
+}

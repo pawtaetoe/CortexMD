@@ -1,11 +1,12 @@
 use serde_norway::{Mapping, Value};
 
 use crate::index::links::{code_free_lines, gh_links, note_links, space_links};
-use crate::notes::calendar::{DatedTask, EventDates, dated_tasks};
+use crate::notes::calendar::EventDates;
 use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
+use crate::notes::tasks::{Task, tasks};
 use crate::vault::is_conflict_copy;
 
 const EMBED_OPEN: &str = "![[";
@@ -35,7 +36,8 @@ pub struct NoteFacts {
     pub observations: Vec<Observation>,
     // Set when the frontmatter has a `date` (docs/01 §7).
     pub event: Option<EventDates>,
-    pub tasks: Vec<DatedTask>,
+    // Every task line, dated or not (docs/01 §7).
+    pub tasks: Vec<Task>,
     // The frontmatter as a JSON object, for folder views (docs/03 §4 item 3).
     pub properties: String,
     // The frontmatter `id`; a conflict copy's is ignored (docs/01 §2, Page Id).
@@ -107,7 +109,7 @@ impl NoteFacts {
                 .filter_map(|(_, line)| observation(line))
                 .collect(),
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
-            tasks: dated_tasks(envelope.body, envelope.body_line()),
+            tasks: tasks(envelope.body, envelope.body_line()),
             properties: json_properties(frontmatter.as_ref()),
             page_id: field(PAGE_ID_KEY).filter(|_| !is_conflict_copy(path)),
         }
@@ -308,12 +310,17 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
     }
 
     #[test]
-    fn events_and_dated_tasks_count_lines_from_the_top_of_the_file() {
+    fn events_and_tasks_count_lines_from_the_top_of_the_file() {
         let path = VaultPath::parse("trip.md").unwrap();
-        let text = "---\ntitle: Trip\ndate: 2026-12-10\n---\n\n- [ ] Pack 📅 2026-12-09\n";
+        let text =
+            "---\ntitle: Trip\ndate: 2026-12-10\n---\n\n- [ ] Pack 📅 2026-12-09\n- [ ] Book\n";
         let facts = NoteFacts::extract(&path, text);
         assert_eq!(facts.event.unwrap().date, "2026-12-10");
         assert_eq!(facts.tasks[0].line, 6);
+        assert_eq!(
+            (facts.tasks[1].line, facts.tasks[1].due.as_deref()),
+            (7, None)
+        );
         let plain = NoteFacts::extract(&path, "- [x] Pack 📅 2026-12-09\n");
         assert_eq!(plain.event, None);
         assert_eq!((plain.tasks[0].line, plain.tasks[0].done), (1, true));

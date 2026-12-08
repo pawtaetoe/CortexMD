@@ -6,17 +6,26 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/files.dart';
+import 'package:cortexmd/src/rust/api/import.dart';
 import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
+import 'package:cortexmd/src/rust/api/share.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
+
+import 'fake_github.dart';
+import 'fake_spell.dart';
 
 TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => TreeRow(
   key: path.replaceFirst(RegExp(r'\.md$'), ''),
@@ -39,6 +48,70 @@ String docJson(List<String> paragraphs) => jsonEncode({
       },
   ],
 });
+
+// A task line as the index lists it.
+TaskItem taskItem(
+  String path,
+  String title,
+  String text, {
+  int line = 1,
+  String rev = 'r1',
+  bool done = false,
+  String? due,
+  List<String> tags = const [],
+  String? priority,
+}) => TaskItem(
+  path: path,
+  title: title,
+  rev: rev,
+  line: line,
+  text: text,
+  done: done,
+  due: due,
+  priority: priority,
+  tags: tags,
+);
+
+// Tasks over the sample pages, due around `today`, for screenshots and the Tasks view's tests.
+List<TaskItem> sampleTasks([String? today]) {
+  final day = today ?? todayDay();
+  return [
+    taskItem(
+      'Projects/Native app.md',
+      'Native app',
+      'Send the beta build to Sam',
+      line: 4,
+      due: addDays(day, -2),
+      priority: 'high',
+    ),
+    taskItem('Journal.md', 'Journal', 'Call Mum about the weekend', line: 6, due: day),
+    taskItem(
+      'Projects/Editor spike.md',
+      'Editor spike',
+      'Try the table drag handles #editor',
+      line: 9,
+      due: day,
+      tags: const ['editor'],
+    ),
+    taskItem(
+      'Reading list.md',
+      'Reading list',
+      'Finish Middlemarch',
+      line: 3,
+      due: addDays(day, 1),
+    ),
+    taskItem(
+      'Projects.md',
+      'Projects',
+      'Plan the garden beds #home',
+      line: 12,
+      due: addDays(day, 20),
+      tags: const ['home'],
+    ),
+    taskItem('Journal.md', 'Journal', 'Fix the bookshelf #home', line: 8, tags: const ['home']),
+    taskItem('Projects.md', 'Projects', 'Write the release notes', line: 14, priority: 'low'),
+  ];
+}
 
 SideTree tree(String id, SideKind kind, String name, List<TreeRow> rows) =>
     SideTree(id: id, kind: kind, name: name, archived: false, writable: true, rows: rows);
@@ -91,6 +164,44 @@ class FakeBackend implements Backend {
 
   @override
   final DeviceStore device;
+
+  @override
+  late final FakeGitHub github = FakeGitHub(onNote: (path, title) => pages['local']![path] = title);
+
+  @override
+  final FakeRepoAdmin repoAdmin = FakeRepoAdmin();
+
+  @override
+  late final FakePeople people = FakePeople(
+    onJoined: (server) {
+      serverUrl = server;
+      paired = true;
+      pages['server'] = {...serverPages};
+      return _server;
+    },
+  );
+
+  @override
+  final FakeSpellCalls spell = FakeSpellCalls();
+
+  // Holds a Notion import until completed, to see its progress.
+  Completer<void>? importGate;
+  final imported = <String>[];
+
+  @override
+  Future<NotionImportDone> importNotion(String zip) async {
+    imported.add(zip);
+    await importGate?.future;
+    pages['local']!['Notion import.md'] = 'Notion import';
+    return const NotionImportDone(
+      page: 'Notion import.md',
+      pages: 340,
+      unresolved: 2,
+      unsupported: 1,
+      leftOut: 0,
+    );
+  }
+
   bool paired;
   // Each side's pages, path to title.
   final Map<String, Map<String, String>> pages;
@@ -123,10 +234,22 @@ class FakeBackend implements Backend {
         badge: space.role,
         archived: space.archived,
         writable: space.role != 'viewer',
-        rows: const [],
+        rows: rowsOf(pages['space:${space.slug}'] ?? const {}, 'space:${space.slug}:'),
+      ),
+    for (final MapEntry(key: id, value: writable) in sharedRoots.entries)
+      SideTree(
+        id: id,
+        kind: SideKind.shared,
+        name: 'Shared',
+        archived: false,
+        writable: writable,
+        rows: rowsOf(pages[id] ?? const {}, '$id:'),
       ),
     tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '')),
   ];
+
+  // Pages shared with the user, by side (`shared:<slug>`), and whether they take changes.
+  final sharedRoots = <String, bool>{};
 
   @override
   Future<PageDoc> readPage(String path) async {
@@ -142,7 +265,7 @@ class FakeBackend implements Backend {
       note: NoteBase(
         frontmatter: '---\n$json\n---\n',
         body: doc,
-        review: '',
+        review: reviews[path] ?? '',
         rev: 'rev-0',
         properties: json,
       ),
@@ -159,7 +282,7 @@ class FakeBackend implements Backend {
       note: NoteBase(
         frontmatter: frontmatter,
         body: body,
-        review: '',
+        review: base.review,
         rev: 'rev-${saved.length}',
         properties: _jsonIn(frontmatter),
       ),
@@ -250,11 +373,56 @@ class FakeBackend implements Backend {
   }
 
   @override
+  Future<String> createSubPage(String parent) async {
+    created++;
+    final path = '${_key(parent)}/Untitled $created.md';
+    _side(sideOf(parent))[path] = 'Untitled';
+    return path;
+  }
+
+  @override
+  Future<String> duplicatePage(String path) async {
+    final side = _side(sideOf(path));
+    final copy = '${_key(path)}-copy';
+    final inside = side.keys.where((each) => isWithin(each, path)).toList();
+    for (final each in inside) {
+      final title = side[each]!;
+      side['$copy${_key(each).substring(_key(path).length)}.md'] = each == path
+          ? '$title (copy)'
+          : title;
+    }
+    return '$copy.md';
+  }
+
+  @override
   Future<String> openToday() async {
     const path = 'Inbox/2026-12-08.md';
     pages['local']!.putIfAbsent('Inbox.md', () => 'Inbox');
     pages['local']!.putIfAbsent(path, () => '2026-12-08');
     return path;
+  }
+
+  // Text shared in from other apps, as (page, text).
+  final sharedIn = <(String, String)>[];
+
+  @override
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  }) async {
+    var path = page;
+    if (path == null) {
+      created++;
+      path = '${_prefix(side)}$title.md';
+      _side(side)[path] = title;
+    } else if (_titleOf(path) == null) {
+      throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.');
+    }
+    sharedIn.add((path, text));
+    return SharedPage(path: path, rev: 'rev-shared-${sharedIn.length}');
   }
 
   @override
@@ -351,8 +519,36 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<Account> account() async =>
-      const Account(name: 'Ada', email: 'ada@example.com', admin: true, guest: false);
+  Future<Account> account() async => Account(
+    name: accountName,
+    email: 'ada@example.com',
+    admin: !guest,
+    guest: guest,
+    canEmail: canEmail,
+  );
+
+  // The signed-in user is a guest, who sees only what's shared with them.
+  var guest = false;
+
+  var accountName = 'Ada';
+  // Names sent to the server, in order.
+  final renames = <String>[];
+
+  @override
+  Future<Account> renameAccount(String name) async {
+    renames.add(name);
+    if (name == 'Refused') {
+      throw const BridgeError(
+        code: 'PATH_INVALID',
+        message: 'Use up to 64 characters, on one line.',
+      );
+    }
+    accountName = name;
+    return account();
+  }
+
+  // The server can send email, so sign-in by emailed link shows.
+  var canEmail = true;
 
   @override
   Future<List<DeviceEntry>> devices() async => [
@@ -434,20 +630,88 @@ class FakeBackend implements Backend {
     );
   }
 
+  // Ticks asked for, as (path, rev, line, done); a failure message fails the next one.
+  final ticks = <(String, String, int, bool)>[];
+  String? failTick;
+
   @override
   Future<String> setTaskDone(String path, String rev, int line, bool done) async {
+    final failing = failTick;
+    if (failing != null) {
+      failTick = null;
+      throw StateError(failing);
+    }
+    ticks.add((path, rev, line, done));
     final at = tasks.indexWhere((task) => task.path == path && task.line == line);
-    final task = tasks[at];
-    tasks[at] = CalendarTask(
-      path: path,
-      title: task.title,
-      rev: '$rev+',
-      line: line,
-      text: task.text,
-      date: task.date,
-      done: done,
-    );
+    if (at >= 0) {
+      final task = tasks[at];
+      tasks[at] = CalendarTask(
+        path: path,
+        title: task.title,
+        rev: '$rev+',
+        line: line,
+        text: task.text,
+        date: task.date,
+        done: done,
+      );
+    }
+    for (final (index, item) in taskItems.indexed) {
+      if (item.path != path) continue;
+      taskItems[index] = taskItem(
+        path,
+        item.title,
+        item.text,
+        line: item.line,
+        rev: '$rev+',
+        done: item.line == line ? done : item.done,
+        due: item.due,
+        tags: item.tags,
+        priority: item.priority,
+      );
+    }
     return '$rev+';
+  }
+
+  // Every task line for the Tasks view, in the index's order; reads and adds as asked.
+  final taskItems = <TaskItem>[];
+  final taskReads = <TaskFilter>[];
+  final addedTasks = <(String, String?, String?)>[];
+
+  @override
+  Future<TaskList> listTasks(TaskFilter filter) async {
+    taskReads.add(filter);
+    bool keeps(TaskItem task) {
+      final due = task.due;
+      if (filter.status == 'open' && task.done) return false;
+      if (filter.status == 'done' && !task.done) return false;
+      if (filter.noDue && due != null) return false;
+      if (filter.dueFrom != null && (due == null || due.compareTo(filter.dueFrom!) < 0)) {
+        return false;
+      }
+      if (filter.dueTo != null && (due == null || due.compareTo(filter.dueTo!) > 0)) {
+        return false;
+      }
+      if (filter.page != null && task.path != filter.page) return false;
+      return filter.tag == null || task.tags.contains(filter.tag);
+    }
+
+    return TaskList(
+      tasks: [
+        for (final task in taskItems)
+          if (keeps(task)) task,
+      ],
+      more: false,
+    );
+  }
+
+  @override
+  Future<String> addTask(String text, {String? due, String? page}) async {
+    addedTasks.add((text, due, page));
+    final path = page ?? await openToday();
+    taskItems.add(
+      taskItem(path, _titleOf(path) ?? 'Untitled', text, line: 100 + addedTasks.length, due: due),
+    );
+    return path;
   }
 
   @override
@@ -504,7 +768,7 @@ class FakeBackend implements Backend {
   final shares = <String, List<DirectAccess>>{};
   final links = <String, List<PublicLink>>{};
   var linksAvailable = true;
-  final people = [
+  final pickable = [
     const PickPerson(name: 'Grace Hopper', email: 'grace@example.com', user: 'grace', peer: true),
     const PickPerson(name: 'Alan Turing', email: 'alan@example.com', user: 'alan', peer: false),
   ];
@@ -522,7 +786,7 @@ class FakeBackend implements Backend {
     String? name,
     required String level,
   }) async {
-    final known = people.where((each) => each.user == user || each.email == email).firstOrNull;
+    final known = pickable.where((each) => each.user == user || each.email == email).firstOrNull;
     final access = DirectAccess(
       user: user ?? known?.user ?? 'guest-${email.hashCode}',
       name: known?.name ?? name ?? email ?? '',
@@ -551,7 +815,7 @@ class FakeBackend implements Backend {
   Future<AccessImpact> shareImpact(String path, String to) async => impact;
 
   @override
-  Future<List<PickPerson>> peopleToPick() async => people;
+  Future<List<PickPerson>> peopleToPick() async => pickable;
 
   @override
   Future<PageLinkList> pageLinks(String path) async =>
@@ -613,8 +877,10 @@ class FakeBackend implements Backend {
   Future<void> revokeLink(String path, String id) async =>
       links[path]?.removeWhere((each) => each.id == id);
 
+  var marks = <SharedMark>[];
+
   @override
-  List<SharedMark> sharedMarks() => const [];
+  List<SharedMark> sharedMarks() => marks;
 
   final spaceList = <SpaceInfo>[];
   final members = <String, List<SpaceMember>>{};
@@ -718,6 +984,89 @@ class FakeBackend implements Backend {
 
   @override
   void foreground() {}
+
+  // Rights by page path (Edit, no new threads otherwise); review blocks by page path, and
+  // the threads each block holds, keyed by the block's text.
+  final rights = <String, PageRights>{};
+  final reviews = <String, String>{};
+  final threads = <String, List<ReviewThread>>{};
+  // Thread operations, as `op path args…`, in order; `answerThreads` makes each one's page.
+  final threadOps = <String>[];
+  PageDoc Function(String path)? answerThreads;
+  // Fails the next thread operation or import with this message.
+  String? failNext;
+  // Imports, as (path, rev, at, name, size); `fileGate` holds them until completed.
+  final imports = <(String, String, int?, String?, int)>[];
+  Completer<void>? fileGate;
+  Uint8List? clipboardPng;
+  final pdfReads = <String>[];
+
+  void _maybeFail() {
+    final failing = failNext;
+    if (failing == null) return;
+    failNext = null;
+    throw BridgeError(code: 'CONFLICT', message: failing);
+  }
+
+  Future<PageDoc> _threadOp(String op) async {
+    _maybeFail();
+    threadOps.add(op);
+    final path = op.split(' ')[1];
+    return answerThreads?.call(path) ?? await readPage(path);
+  }
+
+  @override
+  PageRights pageRights(String path) =>
+      rights[path] ?? const PageRights(access: EditAccess.edit, startsThreads: false);
+
+  @override
+  List<ReviewThread> reviewThreads(String review) => threads[review] ?? const [];
+
+  @override
+  Future<ThreadAnswer> startThread(String path, String anchor, String text) async =>
+      ThreadAnswer(queued: false, page: await _threadOp('start $path $anchor: $text'));
+
+  @override
+  Future<PageDoc> replyThread(String path, String rev, String id, String text) =>
+      _threadOp('reply $path $id: $text');
+
+  @override
+  Future<PageDoc> resolveThread(String path, String rev, String id) =>
+      _threadOp('resolve $path $id');
+
+  @override
+  Future<PageDoc> acceptChange(String path, String rev, String id) => _threadOp('accept $path $id');
+
+  @override
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) async =>
+      ThreadAnswer(queued: false, page: await _threadOp('delete $path $id $index'));
+
+  @override
+  Future<String?> signedInUser() async => _server.user;
+
+  @override
+  Future<PdfPage> pdfFirstPage(String file, int width) async {
+    pdfReads.add(file);
+    return PdfPage(png: Uint8List(0), width: width, height: width * 4 ~/ 3);
+  }
+
+  @override
+  Future<ImportedEmbed> importFile(
+    String path,
+    String rev, {
+    int? at,
+    String? name,
+    required Uint8List bytes,
+  }) async {
+    await fileGate?.future;
+    _maybeFail();
+    imports.add((path, rev, at, name, bytes.length));
+    final src = 'file-${imports.length}.png';
+    return ImportedEmbed(src: src, name: name, page: await readPage(path));
+  }
+
+  @override
+  Future<Uint8List?> clipboardImage() async => clipboardPng;
 }
 
 // A Bin item that remembers what it held, to put back.

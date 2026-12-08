@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && yarn build:webview",
-    "build:webview": "vite build --mode webview",
-    "test": "vitest run",
+    "build:codec": "node scripts/build-codec-wasm.mjs",
+    "build:webview": "yarn build:codec && vite build --mode webview",
+    "test": "yarn build:codec && vitest run",
     "test:watch": "vitest",
     "bench": "node scripts/bench.mjs",
     "bench:vault": "cargo run -q -p vault-core --release --example bench",

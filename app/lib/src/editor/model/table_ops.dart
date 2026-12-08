@@ -70,6 +70,39 @@ Node setCell(Node table, int row, int column, List<Object?>? content) {
   return _table(table, rows);
 }
 
+// Each column's width in pixels as its first-row cell keeps it (md-codec's `colwidth`, the
+// `<!-- column-widths: … -->` comment), null where none is set.
+List<double?> columnWidths(Node table) {
+  final rows = _rows(table);
+  final first = rows.isEmpty ? const <Node>[] : _cells(rows.first);
+  return [
+    for (var column = 0; column < columnCount(table); column++)
+      column < first.length
+          ? (((first[column]['attrs'] as Map?)?['colwidth'] as List?)?.firstOrNull as num?)
+                ?.toDouble()
+          : null,
+  ];
+}
+
+// Column `column` `width` pixels wide, kept on its cell in every row as md-codec reads it.
+Node setColumnWidth(Node table, int column, double width) => _table(table, [
+  for (final row in _rows(table))
+    () {
+      final cells = _cells(row);
+      if (column < cells.length) {
+        final attrs = (cells[column]['attrs'] as Map?)?.cast<String, Object?>();
+        cells[column] = {
+          ...cells[column],
+          'attrs': {
+            ...?attrs,
+            'colwidth': [width.round()],
+          },
+        };
+      }
+      return {...row, 'content': cells};
+    }(),
+]);
+
 // A body row of empty cells at `at`.
 Node addRow(Node table, int at) {
   final rows = _rows(table)

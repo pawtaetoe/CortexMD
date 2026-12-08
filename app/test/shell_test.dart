@@ -3,6 +3,8 @@ import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
+import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:cortexmd/src/ui/tokens.dart';
@@ -133,6 +135,13 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('CortexMD 0.0.0-test'),
+      400,
+      scrollable: find
+          .descendant(of: find.byType(MainArea), matching: find.byType(Scrollable))
+          .first,
+    );
     expect(find.text('CortexMD 0.0.0-test'), findsOneWidget);
     // The foot button and the Bin tab, beside the Settings tab.
     expect(find.text('Bin'), findsNWidgets(2));
@@ -149,6 +158,37 @@ void main() {
 
     await press(tester, LogicalKeyboardKey.keyT, shift: true);
     expect(find.text('Body of Journal.'), findsOneWidget);
+  });
+
+  testWidgets('a palette result shows the pages holding it', (tester) async {
+    await pumpShell(tester);
+    await press(tester, LogicalKeyboardKey.keyK);
+    await tester.enterText(find.byType(TextField).last, 'native');
+    await tester.pumpAndSettle();
+    final palette = find.byType(CommandPalette);
+    expect(find.descendant(of: palette, matching: find.text('Native app')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Projects')), findsOneWidget);
+  });
+
+  testWidgets('Ctrl+1 to 8 show that tab, Ctrl+9 the last', (tester) async {
+    await pumpShell(tester);
+    final tabs = shellWorkspace(tester).tabs;
+    for (final title in ['Journal', 'Projects', 'Reading list']) {
+      await tester.tap(sidebarRow(title));
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.keyT);
+    }
+    await press(tester, LogicalKeyboardKey.keyW);
+
+    await press(tester, LogicalKeyboardKey.digit1);
+    expect(tabs.currentPath.value, 'Journal.md');
+    await press(tester, LogicalKeyboardKey.digit9);
+    expect(tabs.currentPath.value, 'Reading list.md');
+    await press(tester, LogicalKeyboardKey.digit2);
+    expect(tabs.currentPath.value, 'Projects.md');
+    // No fourth tab: nothing changes.
+    await press(tester, LogicalKeyboardKey.digit4);
+    expect(tabs.currentPath.value, 'Projects.md');
   });
 
   testWidgets('a page dragged onto another moves inside it, and Undo moves it back', (
@@ -284,6 +324,9 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(field('Pairing code'), 'WRONG');
+    // Below Appearance's rows, out of a 900 px window.
+    await tester.ensureVisible(find.text('Pair'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Pair'));
     await tester.pumpAndSettle();
     expect(find.text('That pairing code isn’t valid.'), findsOneWidget);
@@ -295,13 +338,20 @@ void main() {
     expect(sidebarRow('Roadmap'), findsOneWidget);
     expect(find.text('ada@example.com'), findsOneWidget);
     expect(find.text('Laptop (this device)'), findsOneWidget);
+    expect(find.text('Agent tokens'), findsNothing);
 
-    await tester.enterText(field('New token’s name'), 'Helper');
-    await tester.drag(
-      find.ancestor(of: find.text('Account'), matching: find.byType(Scrollable)).first,
-      const Offset(0, -600),
-    );
+    // Agent tokens are under Settings → Advanced, folded until opened.
+    final settings = find
+        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
+    await tester.ensureVisible(find.text('Advanced'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Create token'), 300, scrollable: settings);
+    await tester.pumpAndSettle();
+    await tester.enterText(field('New token’s name'), 'Helper');
     await tester.tap(find.text('Create token'));
     await tester.pumpAndSettle();
     expect(find.text('cmd_agent_secret_token-1'), findsOneWidget);

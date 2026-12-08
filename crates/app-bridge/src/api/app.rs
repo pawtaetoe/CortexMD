@@ -8,7 +8,7 @@ use app_core::sides::Side;
 use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
-use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus};
+use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus, page_doc};
 use crate::api::tree::SideTree;
 use crate::core_calls::{
     AttachmentInfo, Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved,
@@ -176,18 +176,7 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
             let note: NoteBody = typed(app.read_note(path.clone()).await?)?;
-            let title = note
-                .properties
-                .as_ref()
-                .and_then(|properties| properties.get("title"))
-                .and_then(|title| title.as_str())
-                .map(str::to_owned);
-            Ok(PageDoc {
-                path,
-                title,
-                doc_json: md_codec::parse_to_json(&note.body),
-                note: base_of(note),
-            })
+            Ok(page_doc(path, note))
         })
         .await
     }
@@ -284,6 +273,27 @@ impl CortexApp {
         on_runtime(async move {
             let created: Created = typed(app.create_note(None, None, Some(side)).await?)?;
             Ok(created.path)
+        })
+        .await
+    }
+
+    // A new Untitled page inside the page at `parent`, on its side; its path.
+    pub async fn create_sub_page(&self, parent: String) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let created: Created = typed(app.create_sub_page(parent, String::new(), None).await?)?;
+            Ok(created.path)
+        })
+        .await
+    }
+
+    // Copies the page at `path` and its sub-pages beside it, titled "<title> (copy)"; the
+    // copy's path.
+    pub async fn duplicate_page(&self, path: String) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let copy: Created = typed(app.duplicate_page(path).await?)?;
+            Ok(copy.path)
         })
         .await
     }
@@ -399,12 +409,13 @@ impl CortexApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::page::{doc_of, markdown_of, set_properties};
     use crate::api::views::PropertyEdit;
 
-    fn started(dir: &std::path::Path) -> CortexApp {
+    // An app over `dir` with no OS keyring and no agent endpoint.
+    pub(crate) fn started(dir: &std::path::Path) -> CortexApp {
         let paths = StartPaths {
             data_dir: dir.join("data").display().to_string(),
             cache_dir: dir.join("cache").display().to_string(),
@@ -447,6 +458,62 @@ mod tests {
         assert_eq!(inside.moves[0].to, "a/b.md");
         assert!(inside.notice.is_none());
         assert_eq!(back.moves[0].to, "b.md");
+    }
+
+    #[test]
+    fn a_sub_page_is_made_inside_its_parent_on_its_side() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "A");
+        let app = started(dir.path());
+        let (made, trees) = runtime().block_on(async {
+            let made = app.create_sub_page("a.md".to_owned()).await.unwrap();
+            (made, app.page_trees().await.unwrap())
+        });
+        assert_eq!(made, "a/untitled.md");
+        let rows: Vec<_> = trees[0]
+            .rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.depth))
+            .collect();
+        assert_eq!(rows, vec![("A", 0), ("Untitled", 1)]);
+    }
+
+    #[test]
+    fn a_sub_page_outside_the_vault_is_refused_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let error = runtime()
+            .block_on(app.create_sub_page("../a.md".to_owned()))
+            .unwrap_err();
+        assert_eq!(error.code, "PATH_INVALID");
+    }
+
+    #[test]
+    fn a_duplicate_copies_the_page_and_its_sub_pages_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "A");
+        write(dir.path(), "a/b.md", "B");
+        let app = started(dir.path());
+        let copy = runtime()
+            .block_on(app.duplicate_page("a.md".to_owned()))
+            .unwrap();
+        assert_eq!(copy, "a-copy.md");
+        let copied = std::fs::read_to_string(dir.path().join("CortexMD/a-copy.md")).unwrap();
+        assert!(copied.contains("title: A (copy)"), "{copied}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("CortexMD/a-copy/b.md")).unwrap(),
+            "---\ntitle: B\n---\nText of B.\n"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_of_a_missing_page_is_refused_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let error = runtime()
+            .block_on(app.duplicate_page("gone.md".to_owned()))
+            .unwrap_err();
+        assert_eq!(error.code, "NOT_FOUND");
     }
 
     #[test]

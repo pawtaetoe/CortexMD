@@ -1,0 +1,205 @@
+// The phone layout at two common phone sizes: the bottom bar's five places, the page list
+// as Pages' first view and in a drawer, full-screen Search and dialogs, Back walking out,
+// the keyboard's formatting bar, and a switch of place rebuilding only what changed.
+import 'package:cortexmd/src/editor/widgets/keyboard_bar.dart';
+import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/state/phone_nav.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
+import 'package:cortexmd/src/ui/confirm.dart';
+import 'package:cortexmd/src/ui/github/issues_view.dart';
+import 'package:cortexmd/src/ui/palette/command_palette.dart';
+import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
+import 'package:cortexmd/src/ui/phone/phone_shell.dart';
+import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
+import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/shell_harness.dart';
+
+const _phones = {'390×844': Size(390, 844), '360×800': Size(360, 800)};
+
+Finder _place(String label) =>
+    find.descendant(of: find.byType(BottomNav), matching: find.bySemanticsLabel(label));
+
+// Goes to a place, whose view must fit the phone.
+Future<void> _go(WidgetTester tester, String label) async {
+  await tester.tap(_place(label));
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull, reason: '$label should lay out without overflow');
+}
+
+Destination _current(WidgetTester tester) => shellWorkspace(tester).phoneNav.current.value;
+
+void main() {
+  for (final MapEntry(key: name, value: size) in _phones.entries) {
+    group('on a $name phone', () {
+      testWidgets('the page list and the bottom bar replace the sidebar and tabs', (tester) async {
+        await pumpShell(tester, size: size);
+        expect(find.byType(PhoneShell), findsOneWidget);
+        expect(find.byType(TabStrip), findsNothing);
+        expect(find.byType(BottomNav), findsOneWidget);
+        for (final place in Destination.values) {
+          expect(_place(place.label), findsOneWidget);
+        }
+        // With nothing open, the page list is Pages' view.
+        expect(find.bySemanticsLabel('Pages').evaluate(), isNotEmpty);
+        expect(find.text('Journal'), findsOneWidget);
+        expect(tester.getSize(find.byType(NavItem).first).height, greaterThanOrEqualTo(48));
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a page opens from the list, and its bar opens the list in a drawer', (
+        tester,
+      ) async {
+        await pumpShell(tester, size: size);
+        await tester.tap(find.text('Journal'));
+        await tester.pumpAndSettle();
+        expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
+        expect(find.byTooltip('History'), findsOneWidget);
+        expect(find.bySemanticsLabel('Page menu'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Pages'));
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsOneWidget);
+        await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('Projects')));
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsNothing);
+        expect(shellWorkspace(tester).tabs.currentPath.value, 'Projects.md');
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('each place shows its view, and Pages comes back to the page left', (
+        tester,
+      ) async {
+        await pumpShell(tester, size: size);
+        await tester.tap(find.text('Journal'));
+        await tester.pumpAndSettle();
+
+        await _go(tester, 'Calendar');
+        expect(find.byType(CalendarView), findsOneWidget);
+        expect(_current(tester), Destination.calendar);
+        await _go(tester, 'Tasks');
+        expect(find.byType(TasksView), findsOneWidget);
+        expect(_current(tester), Destination.tasks);
+        await _go(tester, 'Settings');
+        expect(find.byType(SettingsView), findsOneWidget);
+
+        await _go(tester, 'Pages');
+        expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
+        expect(_current(tester), Destination.pages);
+      });
+
+      testWidgets('Issues, off the bottom bar, opens under Pages with its own title', (
+        tester,
+      ) async {
+        await pumpShell(tester, size: size);
+        shellWorkspace(tester).openIssues();
+        await tester.pumpAndSettle();
+        expect(find.byType(IssuesView), findsOneWidget);
+        expect(_current(tester), Destination.pages);
+        expect(find.text('Issues'), findsWidgets);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('Search fills the screen and opens what it finds under Pages', (tester) async {
+        await pumpShell(tester, size: size);
+        await _go(tester, 'Calendar');
+        await _go(tester, 'Search');
+        expect(_current(tester), Destination.search);
+        final palette = tester.getSize(find.byType(CommandPalette));
+        expect(palette.width, size.width);
+        await tester.enterText(find.byType(EditableText).last, 'reading');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Reading list').last);
+        await tester.pumpAndSettle();
+        expect(shellWorkspace(tester).tabs.currentPath.value, 'Reading list.md');
+        expect(_current(tester), Destination.pages);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('Back leaves Search, then the other places, for Pages', (tester) async {
+        await pumpShell(tester, size: size);
+        await _go(tester, 'Settings');
+        await _go(tester, 'Search');
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(_current(tester), Destination.settings);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(_current(tester), Destination.pages);
+      });
+
+      testWidgets('a dialog takes the whole screen', (tester) async {
+        await pumpShell(tester, size: size);
+        final context = tester.element(find.byType(Shell));
+        confirm(context, title: 'Delete forever?', body: 'It can’t be undone.', action: 'Delete');
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byType(PanelCard)), size);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('typing on a page shows the formatting bar over the keyboard', (tester) async {
+        await pumpShell(tester, size: size);
+        await tester.tap(find.text('Journal'));
+        await tester.pumpAndSettle();
+        expect(find.byType(KeyboardBarRow), findsNothing);
+
+        await tester.tap(find.byType(LineRow).first);
+        await tester.pumpAndSettle();
+        expect(find.byType(KeyboardBarRow), findsOneWidget);
+        expect(find.byType(BottomNav), findsOneWidget);
+
+        // The keyboard rising hides the bottom bar; the formatting bar stays above it.
+        tester.view.viewInsets = FakeViewPadding(bottom: size.height / 3);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomNav), findsNothing);
+        final bar = tester.getRect(find.byType(KeyboardBarRow));
+        expect(bar.bottom, moreOrLessEquals(size.height * 2 / 3));
+
+        await tester.tap(find.bySemanticsLabel('Insert block'));
+        await tester.pumpAndSettle();
+        expect(find.text('Heading 1'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    });
+  }
+
+  testWidgets('a wide window keeps the sidebar and tabs', (tester) async {
+    await pumpShell(tester);
+    expect(find.byType(PhoneShell), findsNothing);
+    expect(find.byType(Sidebar), findsOneWidget);
+    expect(find.byType(TabStrip), findsOneWidget);
+  });
+
+  group('render scope', () {
+    testWidgets('a switch of place rebuilds the two items whose mark moved', (tester) async {
+      await pumpShell(tester, size: _phones['390×844']!);
+      await _go(tester, 'Calendar');
+      final counts = BuildCounts()..start();
+      await _go(tester, 'Tasks');
+      expect(counts.of(NavItem), 2);
+      expect(counts.of(BottomNav), 0);
+      expect(counts.of(PhoneShell), 0);
+      expect(counts.of(Sidebar), 0);
+    });
+
+    testWidgets('opening Search rebuilds no view under it', (tester) async {
+      await pumpShell(tester, size: _phones['390×844']!);
+      await tester.tap(find.text('Journal'));
+      await tester.pumpAndSettle();
+      final counts = BuildCounts()..start();
+      await _go(tester, 'Search');
+      expect(counts.of(NavItem), 2);
+      expect(counts.of(MainArea), 0);
+      expect(counts.of(LineRow), 0);
+      expect(shellWorkspace(tester).tabs.current.value, isA<PageTarget>());
+    });
+  });
+}

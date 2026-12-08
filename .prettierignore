@@ -1,5 +1,6 @@
 dist/
 dist-webview/
+src/webview/codec/
 target/
 node_modules/
 .claude/
@@ -10,6 +11,8 @@ src-tauri/gen/
 app/build/
 **/.dart_tool/
 app/rust_builder/
+# Xcode's asset catalogues, as Flutter generates them.
+app/ios/Runner/Assets.xcassets/
 # Recorded GitHub exchanges hold `{{var}}` placeholders, so they aren't JSON until filled.
 crates/github-sync/tests/fixtures/
 # Codec fixtures must stay byte-exact; docs keep their own layout.

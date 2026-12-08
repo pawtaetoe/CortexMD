@@ -1,0 +1,412 @@
+// The Issues view and the repository admin screens over fakes (docs/04 §3–§5), with their
+// render scope (docs/05 §6).
+import 'package:cortexmd/src/core/presence.dart';
+import 'package:cortexmd/src/rust/api/github.dart';
+import 'package:cortexmd/src/ui/github/admin_details.dart';
+import 'package:cortexmd/src/ui/github/admin_view.dart';
+import 'package:cortexmd/src/ui/github/issue_parts.dart';
+import 'package:cortexmd/src/ui/github/issues_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/selector.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
+import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+// Issues is off the main navigation, so tests open it as the palette and Settings do.
+Future<FakeBackend> _openIssues(WidgetTester tester, {FakeBackend? backend}) async {
+  final fake = await pumpShell(tester, backend: backend);
+  tester.widget<Shell>(find.byType(Shell)).workspace.openIssues();
+  await tester.pumpAndSettle();
+  return fake;
+}
+
+Future<FakeBackend> _openAdmin(WidgetTester tester, {FakeBackend? backend}) async {
+  final fake = await _openIssues(tester, backend: backend);
+  await tester.tap(find.text('Manage repository'));
+  await tester.pumpAndSettle();
+  return fake;
+}
+
+void main() {
+  group('Issues', () {
+    testWidgets('lists the open issues from the mirror, then the closed ones', (tester) async {
+      await _openIssues(tester);
+      expect(find.byType(IssueRow), findsNWidgets(5));
+      expect(find.text('Old sync bug'), findsNothing);
+
+      await tester.tap(find.text('Closed'));
+      await tester.pumpAndSettle();
+      expect(find.byType(IssueRow), findsOneWidget);
+      expect(find.text('Old sync bug'), findsOneWidget);
+    });
+
+    testWidgets('without a token it says where to add one', (tester) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await _openIssues(tester, backend: fake);
+      expect(
+        find.text('Add a GitHub token in Settings → Advanced to bring in issues.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Open Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsView), findsOneWidget);
+    });
+
+    testWidgets('with no repositories chosen it says so', (tester) async {
+      final fake = FakeBackend();
+      fake.github.repos = [];
+      await _openIssues(tester, backend: fake);
+      expect(
+        find.text('Choose the repositories to bring in, in Settings → Advanced.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opening the Board rebuilds the listing alone', (tester) async {
+      await _openIssues(tester);
+
+      final counts = BuildCounts()..start();
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+      counts.stop();
+
+      expect(find.text('In progress  2'), findsOneWidget);
+      // Todo 2, In progress 2, Done 1.
+      expect(counts.of(IssueCard), 5);
+      expect(counts.of(IssueRow), 0);
+      expect(counts.of(IssuesView), 0);
+      expect(counts.of(Sidebar), 0);
+      expect(counts.of(TabStrip), 0);
+      expect(counts.of(MainArea), 0);
+    });
+
+    testWidgets('a Board card dragged to another column moves there at once', (tester) async {
+      final fake = await _openIssues(tester);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+
+      final card = find.text('Calendar week view drops all-day events');
+      final gesture = await tester.startGesture(tester.getCenter(card));
+      await tester.pump(const Duration(milliseconds: 50));
+      final done = tester.getCenter(find.text('Done  1'));
+      await gesture.moveTo(done.translate(0, 40));
+      await tester.pump();
+      // Hovering tints the column alone: no card, row or listing redraws.
+      final counts = BuildCounts()..start();
+      await gesture.moveTo(done.translate(10, 60));
+      await tester.pump();
+      counts.stop();
+      expect(counts.of(IssueCard), 0);
+      expect(counts.of(IssuesListing), 0);
+
+      final dropping = BuildCounts()..start();
+      await gesture.up();
+      await tester.pump();
+      dropping.stop();
+      // The Board's columns redraw with the card in its new place, marked as waiting; the
+      // view around them doesn't.
+      expect(find.text('Done  2'), findsOneWidget);
+      expect(find.text('Todo  1'), findsOneWidget);
+      expect(dropping.of(IssueCard), 5);
+      expect(dropping.of(IssuesListing), 0);
+      expect(dropping.of(IssuesView), 0);
+      expect(dropping.of(Sidebar), 0);
+      expect(dropping.of(TabStrip), 0);
+      await tester.pumpAndSettle();
+      expect(fake.github.statusMoves, [('octo/notes#12', 'Done')]);
+      expect(
+        find.text('Moving #12 to Done. It reaches GitHub on the next refresh.'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.ancestor(of: card, matching: find.byType(IssueCard)),
+          matching: find.byType(PendingMark),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a card that can’t move goes back and says why', (tester) async {
+      final fake = FakeBackend();
+      fake.github.failStatus = 'The project can’t be changed with this token.';
+      await _openIssues(tester, backend: fake);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+
+      await tester.drag(
+        find.text('Calendar week view drops all-day events'),
+        tester.getCenter(find.text('Done  1')) -
+            tester.getCenter(find.text('Calendar week view drops all-day events')) +
+            const Offset(0, 40),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.github.statusMoves, isEmpty);
+      expect(find.text('Todo  2'), findsOneWidget);
+      expect(find.text('Done  1'), findsOneWidget);
+      expect(
+        find.text('Couldn’t move #12 to Done. The project can’t be changed with this token.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('selecting an issue redraws its row and opens it beside the list', (tester) async {
+      await _openIssues(tester);
+
+      final counts = BuildCounts()..start();
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+      counts.stop();
+
+      expect(
+        find.text('Steps to see it:\n\n1. Open the calendar.\n2. Switch to Week.'),
+        findsOneWidget,
+      );
+      expect(counts.of(ValueSelector<String?, bool>), 1);
+      expect(counts.of(IssueRow), 0);
+      expect(counts.of(IssuesListing), 0);
+    });
+
+    testWidgets('closing an issue queues the edit', (tester) async {
+      final fake = await _openIssues(tester);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close issue'));
+      await tester.pumpAndSettle();
+
+      expect(fake.github.edits.single.$1, 'octo/notes#9');
+      expect(fake.github.edits.single.$2.state, 'closed');
+      expect(find.text('Closing #9. It reaches GitHub on the next refresh.'), findsOneWidget);
+    });
+
+    testWidgets('a conflicted edit names both sides and keeps mine', (tester) async {
+      final fake = FakeBackend();
+      fake.github.changes = const [
+        QueuedChange(
+          opId: 'op-7',
+          kind: 'edit_issue',
+          status: 'conflict',
+          conflicts: [ChangeConflict(field: 'title', mine: 'Ship it', theirs: 'Ship the board')],
+        ),
+      ];
+      await _openIssues(tester, backend: fake);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'GitHub changed the title while your edit waited. Yours: Ship it. GitHub’s: Ship the board.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Keep mine'));
+      await tester.pumpAndSettle();
+      expect(fake.github.resolved, [('op-7', true)]);
+    });
+
+    testWidgets('Create linked page opens a page titled as the issue', (tester) async {
+      await _openIssues(tester);
+      await tester.tap(find.text('Peers picker shows GitHub logins'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create linked page'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Body of Peers picker shows GitHub logins.'), findsOneWidget);
+    });
+
+    testWidgets('New issue queues it and opens it beside the list', (tester) async {
+      final fake = await _openIssues(tester);
+      await tester.tap(find.text('New issue'));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+      await tester.enterText(fields.first, 'Week view hour grid');
+      await tester.tap(find.text('Create issue'));
+      await tester.pumpAndSettle();
+
+      expect(fake.github.created.single, ('octo/notes', 'Week view hour grid', ''));
+      expect(
+        find.text('Queued “Week view hour grid”. It reaches GitHub on the next refresh.'),
+        findsOneWidget,
+      );
+      expect(find.byType(PendingMark), findsWidgets);
+    });
+
+    testWidgets('a refresh problem shows in words', (tester) async {
+      final fake = FakeBackend();
+      fake.github.problem = const GitHubProblem(kind: 'offline');
+      await _openIssues(tester, backend: fake);
+      expect(
+        find.text('GitHub can’t be reached. Showing the issues as last refreshed.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('Repository admin', () {
+    testWidgets('opening it rebuilds the main area and the tab, not the sidebar', (tester) async {
+      await _openIssues(tester);
+
+      final counts = BuildCounts()..start();
+      await tester.tap(find.text('Manage repository'));
+      await tester.pumpAndSettle();
+      counts.stop();
+
+      expect(find.text('DEPLOY_KEY'), findsOneWidget);
+      // Once as it opens, once with the admin settings read.
+      expect(counts.of(AdminView), 2);
+      // It opens in a new tab: the Issues tab goes quiet and the new one shows.
+      expect(counts.of(TabFace), 2);
+      expect(counts.of(Sidebar), 0);
+      expect(counts.of(IssuesView), 0);
+    });
+
+    testWidgets('deleting a secret asks first, naming it', (tester) async {
+      final fake = await _openAdmin(tester);
+      await tester.tap(find.text('Delete…').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Delete the secret NPM_TOKEN?'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, isEmpty);
+
+      await tester.tap(find.text('Delete…').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete secret'));
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, ['delete secret NPM_TOKEN']);
+      expect(find.text('NPM_TOKEN'), findsNothing);
+    });
+
+    testWidgets('a new secret is sent from a masked field and cleared', (tester) async {
+      final fake = await _openAdmin(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'DEPLOY_TOKEN'), 'API_KEY');
+      final value = find.byWidgetPredicate((widget) => widget is TextField && widget.obscureText);
+      await tester.enterText(value, 'hunter2');
+      await tester.tap(find.text('Add secret'));
+      await tester.pumpAndSettle();
+
+      expect(fake.repoAdmin.calls, ['set secret API_KEY']);
+      expect(tester.widget<TextField>(value).controller!.text, isEmpty);
+      expect(find.text('hunter2'), findsNothing);
+    });
+
+    testWidgets('removing a collaborator asks first', (tester) async {
+      final fake = await _openAdmin(tester);
+      await tester.tap(find.text('Collaborators'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove…').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove grace from octo/notes?'), findsOneWidget);
+      await tester.tap(find.text('Remove').last);
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, ['remove grace']);
+    });
+
+    testWidgets('a ruleset unfolds its target and rules in words', (tester) async {
+      await _openAdmin(tester);
+      await tester.tap(find.text('Rulesets'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View rules'));
+      await tester.pumpAndSettle();
+
+      Finder shown(String words) =>
+          find.descendant(of: find.byType(RulesetDetail), matching: find.text(words));
+      expect(shown('the default branch, release/*'), findsOneWidget);
+      expect(shown('Block deletion'), findsOneWidget);
+      expect(shown('Block force pushes'), findsOneWidget);
+      expect(shown('Require a pull request before merging'), findsOneWidget);
+      expect(shown('Required approving review count: 1'), findsOneWidget);
+      expect(shown('Dismiss stale reviews on push: Yes'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^Rules of Protect main')), findsOneWidget);
+
+      await tester.tap(find.text('Hide rules'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RulesetDetail), findsNothing);
+    });
+
+    testWidgets('a webhook lists its deliveries, each sent again on Redeliver', (tester) async {
+      final fake = await _openAdmin(tester);
+      await tester.tap(find.text('Webhooks'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deliveries'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Answered 500'), findsOneWidget);
+      expect(find.textContaining('Answered 200'), findsOneWidget);
+      await tester.tap(find.text('Redeliver').first);
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, ['redeliver 902 to hook 7']);
+      expect(find.text('Sent the push delivery again.'), findsOneWidget);
+    });
+
+    testWidgets('making the repository public needs its name typed', (tester) async {
+      final fake = await _openAdmin(tester);
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('private'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('public'));
+      await tester.pumpAndSettle();
+      expect(find.text('Make octo/notes public?'), findsOneWidget);
+
+      await tester.tap(find.text('Make public'));
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, isEmpty);
+
+      await tester.enterText(find.widgetWithText(TextField, 'octo/notes'), 'octo/notes');
+      await tester.pump();
+      await tester.tap(find.text('Make public'));
+      await tester.pumpAndSettle();
+      expect(fake.repoAdmin.calls, ['update public']);
+    });
+
+    testWidgets('on a locked phone it unlocks once the person is confirmed', (tester) async {
+      final fake = FakeBackend();
+      fake.repoAdmin.locked = true;
+      await _openIssues(tester, backend: fake);
+      shellWorkspace(tester).confirmPresence = () async => true;
+      await tester.tap(find.text('Manage repository'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Unlock to manage repositories. It stays unlocked for 5 minutes.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Unlock'));
+      await tester.pumpAndSettle();
+      expect(find.text('DEPLOY_KEY'), findsOneWidget);
+    });
+
+    testWidgets('a cancelled unlock stays locked and says why', (tester) async {
+      final fake = FakeBackend();
+      fake.repoAdmin.locked = true;
+      await _openAdmin(tester, backend: fake);
+      await tester.tap(find.text('Unlock'));
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock was cancelled.'), findsOneWidget);
+      expect(find.text('DEPLOY_KEY'), findsNothing);
+    });
+
+    testWidgets('a phone that can’t ask says what to do and stays locked', (tester) async {
+      final fake = FakeBackend();
+      fake.repoAdmin.locked = true;
+      await _openIssues(tester, backend: fake);
+      shellWorkspace(tester).confirmPresence = () async =>
+          throw const PresenceUnavailable('Set a screen lock on this phone first.');
+      await tester.tap(find.text('Manage repository'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unlock'));
+      await tester.pumpAndSettle();
+      expect(find.text('Set a screen lock on this phone first.'), findsOneWidget);
+      expect(find.text('DEPLOY_KEY'), findsNothing);
+    });
+  });
+}

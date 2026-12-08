@@ -5,7 +5,7 @@
   "identifier": "md.cortex.app",
   "build": {
     "beforeDevCommand": "yarn sidecar && yarn dev",
-    "beforeBuildCommand": "yarn sidecar --release && yarn build",
+    "beforeBuildCommand": "yarn sidecar --release && yarn vite build",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },

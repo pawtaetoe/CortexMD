@@ -13,6 +13,7 @@ import '../model/table_ops.dart';
 import 'floating_menu.dart';
 import 'format_toolbar.dart';
 import 'math_view.dart';
+import 'spell_menu.dart';
 
 class EditorOverlay extends StatelessWidget {
   const EditorOverlay({super.key, required this.editor, required this.scroll});
@@ -128,6 +129,8 @@ class _PanelLayer extends StatelessWidget {
       valueListenable: editor.panel,
       builder: (context, panel, _) {
         if (panel == null) return const SizedBox.shrink();
+        // Placed from the layer's box, which is laid out; the Stack built below isn't yet.
+        final anchor = localRect(context, panel.anchor);
         return Stack(
           children: [
             // A click outside closes it.
@@ -135,10 +138,7 @@ class _PanelLayer extends StatelessWidget {
               child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: editor.closePanel),
             ),
             Positioned.fill(
-              child: Builder(
-                builder: (context) =>
-                    Anchored(anchor: localRect(context, panel.anchor), child: _panel(panel)),
-              ),
+              child: Anchored(anchor: anchor, child: _panel(panel)),
             ),
           ],
         );
@@ -161,6 +161,7 @@ class _PanelLayer extends StatelessWidget {
       offset: offset,
     ),
     LinkPanel() => _LinkEditor(editor: editor),
+    final SpellPanel spell => SpellMenu(editor: editor, panel: spell),
     TablePanel(:final lineId, :final row, :final column) => _TableMenu(
       editor: editor,
       lineId: lineId,

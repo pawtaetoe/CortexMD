@@ -128,6 +128,34 @@ void main() {
       );
     });
 
+    testWidgets('Underline sits between Italic and Strikethrough, and toggles', (tester) async {
+      final (editor, _) = await openPage(tester, doc([p('alpha beta')]));
+      final id = editor.idAt(0);
+      editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 5)));
+      await tester.pumpAndSettle();
+
+      final italic = tester.getCenter(find.byTooltip('Italic (Ctrl+I)')).dx;
+      final underline = tester.getCenter(find.byTooltip('Underline (Ctrl+U)')).dx;
+      final strike = tester.getCenter(find.byTooltip('Strikethrough (Ctrl+Shift+S)')).dx;
+      expect(italic < underline && underline < strike, isTrue);
+
+      await tester.tap(find.byTooltip('Underline (Ctrl+U)'));
+      await tester.pump();
+      expect(
+        bodyOf(editor),
+        doc([
+          node('paragraph', [
+            text('alpha', ['underline']),
+            text(' beta'),
+          ]),
+        ]),
+      );
+
+      await tester.tap(find.byTooltip('Underline (Ctrl+U)'));
+      await tester.pump();
+      expect(bodyOf(editor), doc([p('alpha beta')]));
+    });
+
     testWidgets('a link with a scheme other than http, https or mailto is refused', (tester) async {
       final (editor, _) = await openPage(tester, doc([p('alpha')]));
       final id = editor.idAt(0);
@@ -310,6 +338,30 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(cells(bodyOf(editor)), ['A', 'B', '', '1', '2', '']);
+    });
+
+    testWidgets('a dragged border sets its column’s width on every row', (tester) async {
+      final (editor, _) = await openPage(tester, doc([table()]));
+      final cellA = tester.getRect(find.text('A'));
+      final cellB = tester.getRect(find.text('B'));
+      // Column A's right border, just left of B's padding.
+      final border = Offset(cellB.left - 10, cellA.center.dy);
+
+      final drag = await tester.startGesture(border);
+      await drag.moveBy(const Offset(-40, 0));
+      await drag.moveBy(const Offset(-40, 0));
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      final rows = ((bodyOf(editor)['content'] as List).first as Map)['content'] as List;
+      final widths = [
+        for (final row in rows)
+          for (final cell in (row as Map)['content'] as List)
+            ((cell as Map)['attrs'] as Map?)?['colwidth'],
+      ];
+      final first = widths[0]! as List;
+      expect(widths, [first, null, first, null]);
+      expect(tester.getRect(find.text('B')).left, lessThan(cellB.left - 60));
     });
   });
 

@@ -17,7 +17,8 @@ pub use error::{ErrorCode, Result, VaultError};
 pub use import::{ImportTarget, NotionImported, import_notion};
 pub use index::extract::{Embed, NoteFacts, Observation};
 pub use index::index_db::{
-    CalendarEvent, CalendarTask, FolderNote, NoteListing, SearchFilter, SearchHit,
+    CalendarEvent, CalendarTask, DueFilter, FolderNote, ListedTask, NoteListing, SearchFilter,
+    SearchHit, TaskQuery, TaskStatus,
 };
 pub use index::indexer::{Indexer, ScanReport};
 pub use notes::actor::{Actor, ActorKind};
@@ -37,9 +38,11 @@ pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
 pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
 pub use notes::review::{
     Annotation, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment, review_entries,
+    review_threads,
 };
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};
+pub use notes::tasks::{Priority, Task};
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
 pub use store::hash::RevHash;
 pub use store::service::{VaultGone, VaultQueue, VaultService};

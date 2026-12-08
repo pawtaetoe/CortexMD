@@ -14,4 +14,5 @@ pub(crate) mod projection;
 pub(crate) mod review;
 pub(crate) mod schema;
 pub(crate) mod section;
+pub(crate) mod tasks;
 pub(crate) mod template;

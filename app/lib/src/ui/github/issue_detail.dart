@@ -1,0 +1,414 @@
+// An issue beside the listing (docs/04 §3): its body, status on the project board,
+// sub-issues and comments, its edits waiting to send with any conflict to settle, and Close,
+// Comment and Create linked page. Read again whenever the mirror changes.
+import 'package:flutter/material.dart';
+
+import '../../core/backend.dart';
+import '../../core/github_calls.dart';
+import '../../rust/api/github.dart';
+import '../../state/workspace.dart';
+import '../buttons.dart';
+import '../layout.dart';
+import '../popup.dart';
+import '../pressable.dart';
+import '../settings/settings_parts.dart';
+import '../tokens.dart';
+import 'issue_parts.dart';
+
+class IssueDetailPane extends StatefulWidget {
+  const IssueDetailPane({super.key, required this.workspace, required this.issue});
+
+  final Workspace workspace;
+  final String issue;
+
+  @override
+  State<IssueDetailPane> createState() => _IssueDetailPaneState();
+}
+
+class _IssueDetailPaneState extends State<IssueDetailPane> {
+  IssueDetail? _detail;
+  String? _failure;
+  var _busy = false;
+  final _comment = TextEditingController();
+
+  GitHubCalls get _github => widget.workspace.backend.github;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.workspace.issues.revision.addListener(_read);
+    _read();
+  }
+
+  @override
+  void dispose() {
+    widget.workspace.issues.revision.removeListener(_read);
+    _comment.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    try {
+      final detail = await _github.issue(widget.issue);
+      if (!mounted) return;
+      setState(() {
+        _detail = detail;
+        _failure = null;
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _failure = failureWords(error));
+    }
+  }
+
+  // Runs a queued write, then reads the issue and the listing again.
+  Future<void> _write(Future<Object?> Function() write, String done) async {
+    setState(() => _busy = true);
+    try {
+      await write();
+      widget.workspace.notices.say(done);
+      widget.workspace.issues.mirrorChanged();
+    } on Object catch (error) {
+      widget.workspace.notices.error(failureWords(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _setState(IssueDetail detail, String state) => _write(
+    () => _github.editIssue(widget.issue, IssueEdit(state: state), detail.summary.updatedAt),
+    state == 'closed'
+        ? 'Closing ${issueNumber(widget.issue)}. It reaches GitHub on the next refresh.'
+        : 'Reopening ${issueNumber(widget.issue)}. It reaches GitHub on the next refresh.',
+  );
+
+  void _sendComment() {
+    final body = _comment.text.trim();
+    if (body.isEmpty) return;
+    _write(() async {
+      await _github.comment(widget.issue, body);
+      _comment.clear();
+      return null;
+    }, 'Comment queued. It reaches GitHub on the next refresh.');
+  }
+
+  Future<void> _linkedPage() async {
+    setState(() => _busy = true);
+    try {
+      final note = await _github.issueNote(widget.issue);
+      await widget.workspace.refreshTrees();
+      await widget.workspace.openPage(note.path, note.title);
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t make the page. ${failureWords(error)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final detail = _detail;
+    final phone = isPhone(context);
+    return Container(
+      // A phone's pane takes the listing's place, at its full width.
+      width: phone ? null : 420,
+      margin: EdgeInsets.only(left: phone ? 0 : Space.md, bottom: Space.lg),
+      decoration: BoxDecoration(
+        color: palette.raised,
+        borderRadius: BorderRadius.circular(Space.radius + 2),
+        border: Border.all(color: palette.border),
+      ),
+      child: Semantics(
+        container: true,
+        label: 'Issue ${issueNumber(widget.issue)}',
+        child: ListView(
+          padding: const EdgeInsets.all(Space.lg),
+          children: [
+            PanelHeading(
+              detail?.summary.title ?? issueNumber(widget.issue),
+              onClose: () => widget.workspace.issues.selected.value = null,
+            ),
+            if (_failure != null) FailureLine(_failure!),
+            if (detail == null && _failure == null)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.md),
+                child: Text(
+                  'Reading…',
+                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                ),
+              ),
+            if (detail != null) ..._shown(context, detail),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _shown(BuildContext context, IssueDetail detail) {
+    final palette = Palette.of(context);
+    final summary = detail.summary;
+    final meta = TextStyle(fontSize: Font.small, color: palette.muted);
+    return [
+      const SizedBox(height: Space.xs),
+      Row(
+        children: [
+          IssueStateIcon(state: summary.state),
+          const SizedBox(width: Space.xs),
+          Text(
+            '${issueNumber(summary.issue)}, ${summary.state == 'open' ? 'open' : 'closed'}'
+            '${detail.author == null ? '' : ', opened by ${detail.author}'}',
+            style: meta,
+          ),
+        ],
+      ),
+      if (detail.changes.isNotEmpty) ...[
+        const SizedBox(height: Space.md),
+        QueuedChanges(workspace: widget.workspace, changes: detail.changes),
+      ],
+      if (summary.labels.isNotEmpty || summary.assignees.isNotEmpty) ...[
+        const SizedBox(height: Space.md),
+        Wrap(
+          spacing: Space.xs,
+          runSpacing: Space.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final label in summary.labels) LabelPill(label),
+            if (summary.assignees.isNotEmpty)
+              Text('Assigned to ${summary.assignees.join(', ')}', style: meta),
+          ],
+        ),
+      ],
+      for (final status in detail.statuses) ...[
+        const SizedBox(height: Space.sm),
+        _StatusRow(workspace: widget.workspace, issue: widget.issue, status: status),
+      ],
+      const SizedBox(height: Space.md),
+      SelectableText(
+        detail.body.isEmpty ? 'No description.' : detail.body,
+        style: TextStyle(fontSize: Font.ui, height: 1.55, color: palette.text),
+      ),
+      if (detail.subIssues.isNotEmpty) ...[
+        const SizedBox(height: Space.lg),
+        Text(
+          'Sub-issues',
+          style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
+        ),
+        for (final sub in detail.subIssues)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xs),
+            child: Row(
+              children: [
+                IssueStateIcon(state: sub.state),
+                const SizedBox(width: Space.xs),
+                Expanded(
+                  child: Text(
+                    sub.title,
+                    style: TextStyle(fontSize: Font.ui, color: palette.text),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      const SizedBox(height: Space.lg),
+      Wrap(
+        spacing: Space.sm,
+        runSpacing: Space.sm,
+        children: [
+          LabelButton(
+            summary.state == 'open' ? 'Close issue' : 'Reopen issue',
+            busy: _busy,
+            onPressed: () => _setState(detail, summary.state == 'open' ? 'closed' : 'open'),
+          ),
+          LabelButton('Create linked page', busy: _busy, onPressed: _linkedPage),
+        ],
+      ),
+      const SizedBox(height: Space.lg),
+      for (final comment in detail.comments)
+        Container(
+          margin: const EdgeInsets.only(bottom: Space.sm),
+          padding: const EdgeInsets.all(Space.md),
+          decoration: BoxDecoration(
+            color: palette.codeFill,
+            borderRadius: BorderRadius.circular(Space.radius),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${comment.author ?? 'Someone'}${comment.pending ? ', waiting to send' : ''}',
+                style: meta.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: Space.xs),
+              SelectableText(
+                comment.body,
+                style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text),
+              ),
+            ],
+          ),
+        ),
+      SettingsField(
+        controller: _comment,
+        label: 'Comment',
+        hint: 'Write a comment',
+        onSubmitted: (_) => _sendComment(),
+      ),
+      const SizedBox(height: Space.sm),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: LabelButton(
+          'Comment',
+          tone: ButtonTone.primary,
+          busy: _busy,
+          onPressed: _sendComment,
+        ),
+      ),
+    ];
+  }
+}
+
+// The issue's place on a project board, moved from a menu of its Status options.
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.workspace, required this.issue, required this.status});
+
+  final Workspace workspace;
+  final String issue;
+  final IssueStatusIn status;
+
+  Future<void> _move(String? to) async {
+    try {
+      await workspace.backend.github.setStatus(issue, status.projectId, to);
+      workspace.notices.say(
+        'Moving to ${to ?? 'no status'}. It reaches GitHub on the next refresh.',
+      );
+      workspace.issues.mirrorChanged();
+    } on Object catch (error) {
+      workspace.notices.error(failureWords(error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final project = workspace.issues.projects.value
+        .where((each) => each.id == status.projectId)
+        .firstOrNull;
+    final movable = project != null && project.canUpdate;
+    return Row(
+      children: [
+        Text(
+          '${status.project}: ',
+          style: TextStyle(fontSize: Font.ui, color: palette.muted),
+        ),
+        Builder(
+          builder: (context) => Pressable(
+            label: 'Status: ${status.status}',
+            onPressed: !movable
+                ? null
+                : () => showMenuFrom(context, [
+                    for (final option in project.statusOptions)
+                      MenuEntry(option, () => _move(option), checked: option == status.status),
+                    null,
+                    MenuEntry('No status', () => _move(null)),
+                  ]),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  status.status,
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                ),
+                if (movable) Icon(Icons.expand_more, size: 16, color: palette.muted),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// An issue's edits not yet on GitHub: how many wait, those that failed and why, and
+// conflicts to settle with Keep mine or Keep theirs.
+class QueuedChanges extends StatelessWidget {
+  const QueuedChanges({super.key, required this.workspace, required this.changes});
+
+  final Workspace workspace;
+  final List<QueuedChange> changes;
+
+  Future<void> _settle(QueuedChange change, {required bool mine}) async {
+    try {
+      await workspace.backend.github.resolve(change.opId, mine: mine);
+      workspace.notices.say(mine ? 'Your edit will be sent again.' : 'Kept GitHub’s version.');
+      workspace.issues.mirrorChanged();
+    } on Object catch (error) {
+      workspace.notices.error(failureWords(error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final waiting = changes.where((change) => change.status == 'pending').length;
+    final words = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    return Container(
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(
+        color: palette.codeFill,
+        borderRadius: BorderRadius.circular(Space.radius),
+        border: Border.all(color: palette.border),
+      ),
+      child: Semantics(
+        liveRegion: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (waiting > 0)
+              Text(
+                waiting == 1
+                    ? '1 change is waiting to send to GitHub.'
+                    : '$waiting changes are waiting to send to GitHub.',
+                style: words,
+              ),
+            for (final change in changes.where((change) => change.status == 'failed'))
+              Padding(
+                padding: const EdgeInsets.only(top: Space.xs),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.error_outline, size: 16, color: palette.error),
+                    const SizedBox(width: Space.xs),
+                    Expanded(
+                      child: Text(
+                        'A change couldn’t be sent. ${change.error ?? ''}'.trim(),
+                        style: words.copyWith(color: palette.error),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            for (final change in changes.where((change) => change.status == 'conflict')) ...[
+              for (final conflict in change.conflicts)
+                Padding(
+                  padding: const EdgeInsets.only(top: Space.xs),
+                  child: Text(
+                    'GitHub changed the ${conflict.field} while your edit waited. Yours: '
+                    '${conflict.mine}. GitHub’s: ${conflict.theirs}.',
+                    style: words,
+                  ),
+                ),
+              const SizedBox(height: Space.sm),
+              Row(
+                children: [
+                  LabelButton('Keep mine', onPressed: () => _settle(change, mine: true)),
+                  const SizedBox(width: Space.sm),
+                  LabelButton('Keep theirs', onPressed: () => _settle(change, mine: false)),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

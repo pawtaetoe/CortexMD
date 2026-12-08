@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-webview/
+# md-codec's WASM build and glue for the web view, from `yarn build:codec`.
+src/webview/codec/
 target/
 .cortex/
 *.log

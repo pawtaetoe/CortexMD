@@ -1,7 +1,9 @@
 // The pieces Settings' sections share: a section with its heading and note, a labelled row,
-// a text field, and a line saying what failed.
+// a text field, a line saying what failed, and a mixin reading what a section shows.
 import 'package:flutter/material.dart';
 
+import '../../core/backend.dart';
+import '../buttons.dart';
 import '../tokens.dart';
 
 class SettingsSection extends StatelessWidget {
@@ -101,9 +103,14 @@ class SettingsField extends StatelessWidget {
     this.monospace = false,
     this.autofocus = false,
     this.obscure = false,
+    this.maxLength,
+    this.focusNode,
   });
 
   final TextEditingController controller;
+  final FocusNode? focusNode;
+  // Stops typing past this many characters.
+  final int? maxLength;
   final bool autofocus;
   // Hides what's typed, for passwords.
   final bool obscure;
@@ -130,9 +137,12 @@ class SettingsField extends StatelessWidget {
         const SizedBox(height: Space.xs),
         TextField(
           controller: controller,
+          focusNode: focusNode,
           onSubmitted: onSubmitted,
           autofocus: autofocus,
           obscureText: obscure,
+          maxLength: maxLength,
+          buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,
           enableSuggestions: false,
           style: TextStyle(
@@ -176,6 +186,66 @@ class FailureLine extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+// A read-only value beside its label.
+class SettingsValue extends StatelessWidget {
+  const SettingsValue(this.words, {super.key});
+
+  final String words;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    words,
+    style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
+  );
+}
+
+// Reads `load` once, showing a failure with Try again.
+mixin Loads<W extends StatefulWidget, T> on State<W> {
+  T? loaded;
+  String? failure;
+
+  Future<T> load();
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    setState(() => failure = null);
+    try {
+      final value = await load();
+      if (mounted) setState(() => loaded = value);
+    } on Object catch (error) {
+      if (mounted) setState(() => failure = failureWords(error));
+    }
+  }
+
+  List<Widget> loadState(BuildContext context) {
+    final palette = Palette.of(context);
+    if (failure != null) {
+      return [
+        FailureLine(failure!),
+        const SizedBox(height: Space.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: LabelButton('Try again', onPressed: reload),
+        ),
+      ];
+    }
+    if (loaded == null) {
+      return [
+        Text(
+          'Reading…',
+          style: TextStyle(fontSize: Font.ui, color: palette.muted),
+        ),
+      ];
+    }
+    return const [];
   }
 }
 

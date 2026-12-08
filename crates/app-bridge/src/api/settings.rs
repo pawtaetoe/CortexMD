@@ -19,11 +19,13 @@ pub struct ServerState {
     pub token_saved: bool,
 }
 
+// `can_email`: the server can send email, so sign-in by emailed link is offered.
 pub struct Account {
     pub name: String,
     pub email: String,
     pub admin: bool,
     pub guest: bool,
+    pub can_email: bool,
 }
 
 // A device paired as the user; times in unix seconds.
@@ -49,7 +51,7 @@ pub struct NewAgentToken {
     pub token: String,
 }
 
-fn server_state(server: Server) -> ServerState {
+pub(crate) fn server_state(server: Server) -> ServerState {
     ServerState {
         enabled: server.enabled,
         url: server.url,
@@ -57,6 +59,16 @@ fn server_state(server: Server) -> ServerState {
         device_id: server.device_id,
         active: server.active,
         token_saved: server.token_saved,
+    }
+}
+
+fn account(me: Me) -> Account {
+    Account {
+        name: me.name,
+        email: me.email,
+        admin: me.admin,
+        guest: me.guest,
+        can_email: me.can_email,
     }
 }
 
@@ -95,16 +107,13 @@ impl CortexApp {
 
     pub async fn account(&self) -> Result<Account, BridgeError> {
         let app = Arc::clone(&self.app);
-        on_runtime(async move {
-            let me: Me = typed(app.server_me().await?)?;
-            Ok(Account {
-                name: me.name,
-                email: me.email,
-                admin: me.admin,
-                guest: me.guest,
-            })
-        })
-        .await
+        on_runtime(async move { Ok(account(typed(app.server_me().await?)?)) }).await
+    }
+
+    // Sets the name others see; a refusal comes back in words.
+    pub async fn rename_account(&self, name: String) -> Result<Account, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(account(typed(app.server_rename_me(name).await?)?)) }).await
     }
 
     pub async fn devices(&self) -> Result<Vec<DeviceEntry>, BridgeError> {

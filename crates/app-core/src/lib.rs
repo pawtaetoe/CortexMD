@@ -59,6 +59,7 @@ pub mod spaces;
 #[cfg(test)]
 mod spaces_e2e_tests;
 pub mod sync_runner;
+pub mod task_commands;
 pub mod templates;
 pub mod vault_commands;
 mod vault_place;

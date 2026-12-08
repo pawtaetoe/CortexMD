@@ -1,6 +1,7 @@
 // The column the views besides a page share (New tab, Settings, the Bin), and the New tab.
 import 'package:flutter/material.dart';
 
+import '../layout.dart';
 import '../tokens.dart';
 
 class ViewColumn extends StatelessWidget {
@@ -17,11 +18,11 @@ class ViewColumn extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = ((constraints.maxWidth - Space.noteWidth) / 2).clamp(
-          Space.xxl,
+          viewSide(context),
           double.infinity,
         );
         return ListView(
-          padding: EdgeInsets.fromLTRB(side, 56, side, 120),
+          padding: EdgeInsets.fromLTRB(side, isPhone(context) ? Space.xl : 56, side, 120),
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,

@@ -1,6 +1,8 @@
 // Notices at the bottom of the window (docs/03 §4): what an action did, with Undo or Open
 // where it can, and errors in red. Each fades and rises 8 px in over 120 ms (a fade alone
-// under reduced motion) and is read out as it shows.
+// under reduced motion) and is read out as it shows. A running Notion import shows its
+// progress above them.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../state/notices.dart';
@@ -9,30 +11,103 @@ import 'pressable.dart';
 import 'tokens.dart';
 
 class NoticeLayer extends StatelessWidget {
-  const NoticeLayer({super.key, required this.notices});
+  const NoticeLayer({super.key, required this.notices, required this.importing});
 
   final Notices notices;
+  // Import from Notion's pages done and in all, shown above the notices while it runs.
+  final ValueListenable<(int, int)?> importing;
 
   @override
   Widget build(BuildContext context) {
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: Space.xl),
-        child: ValueListenableBuilder<List<Notice>>(
-          valueListenable: notices.shown,
-          builder: (context, shown, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final notice in shown)
-                _NoticeCard(
-                  key: ValueKey(notice.id),
-                  notice: notice,
-                  onAct: () => notices.act(notice),
-                  onClose: () => notices.dismiss(notice.id),
-                ),
-            ],
-          ),
+        // Clear of a phone's edges too.
+        padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ValueListenableBuilder<(int, int)?>(
+              valueListenable: importing,
+              builder: (context, progress, _) => AnimatedSwitcher(
+                duration: Motion.switchFor(context),
+                child: progress == null
+                    ? const SizedBox.shrink()
+                    : ImportProgressCard(done: progress.$1, total: progress.$2),
+              ),
+            ),
+            ValueListenableBuilder<List<Notice>>(
+              valueListenable: notices.shown,
+              builder: (context, shown, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final notice in shown)
+                    _NoticeCard(
+                      key: ValueKey(notice.id),
+                      notice: notice,
+                      onAct: () => notices.act(notice),
+                      onClose: () => notices.dismiss(notice.id),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// "Importing from Notion… 120 of 340 pages" over a bar that fills as pages come in.
+class ImportProgressCard extends StatelessWidget {
+  const ImportProgressCard({super.key, required this.done, required this.total});
+
+  final int done;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final words = total == 0
+        ? 'Importing from Notion…'
+        : 'Importing from Notion… $done of $total pages';
+    return Semantics(
+      liveRegion: true,
+      label: words,
+      child: Container(
+        width: double.infinity,
+        constraints: const BoxConstraints(maxWidth: 360),
+        margin: const EdgeInsets.only(top: Space.sm),
+        padding: const EdgeInsets.all(Space.md),
+        decoration: BoxDecoration(
+          color: palette.raised,
+          borderRadius: BorderRadius.circular(Space.radius + 2),
+          border: Border.all(color: palette.border),
+          boxShadow: const [
+            BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(
+              child: Text(
+                words,
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+              ),
+            ),
+            const SizedBox(height: Space.sm),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: total == 0 ? null : done / total,
+                minHeight: 4,
+                color: palette.accent,
+                backgroundColor: palette.codeFill,
+              ),
+            ),
+          ],
         ),
       ),
     );

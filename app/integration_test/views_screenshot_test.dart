@@ -1,7 +1,8 @@
 // Screenshots of the 8f views in SHOT_DIR, light then dark: calendar-<theme>.png (Month),
 // table-<theme>.png and kanban-<theme>.png over a generated vault in the real app-core, and
-// share-<theme>.png over the test FakeBackend, as the real app here has no server. Skips
-// when SHOT_DIR is unset (README).
+// share-<theme>.png over the test FakeBackend, as the real app here has no server, and
+// tasks-list/board/empty-<theme>.png and settings-advanced-closed/open-<theme>.png over it
+// too. Skips when SHOT_DIR is unset (README).
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -9,8 +10,10 @@ import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/page_views.dart';
+import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/app.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/rendering.dart';
@@ -113,6 +116,69 @@ void main() {
       await tester.pump(_settle);
       await _shoot(boundary, '$out/share-${theme.name}.png');
       Navigator.of(shell).pop();
+      await tester.pump(_settle);
+    }
+  }, skip: out == null);
+
+  testWidgets('screenshots of Tasks and Settings → Advanced', (tester) async {
+    final backend = FakeBackend()..taskItems.addAll(sampleTasks());
+    final boundary = GlobalKey();
+    tester.view
+      ..physicalSize = const Size(1440, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundary,
+        child: CortexMdApp(start: () async => backend),
+      ),
+    );
+    await tester.pump(_settle);
+    final workspace = tester.widget<Shell>(find.byType(Shell)).workspace;
+    final tasks = workspace.tasks;
+    final all = [...backend.taskItems];
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      final name = theme.name;
+      workspace.appearance.setTheme(theme);
+      backend.taskItems
+        ..clear()
+        ..addAll(all);
+      workspace.openTasks();
+      tasks.showLayout(TasksLayout.list);
+      await tasks.reload();
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/tasks-list-$name.png');
+
+      tasks.showLayout(TasksLayout.board);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/tasks-board-$name.png');
+
+      backend.taskItems.clear();
+      tasks.showLayout(TasksLayout.list);
+      await tasks.reload();
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/tasks-empty-$name.png');
+
+      workspace.openSettings();
+      await tester.pump(_settle);
+      final advanced = find.text('Advanced');
+      await tester.scrollUntilVisible(
+        advanced,
+        300,
+        scrollable: find
+            .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.ensureVisible(advanced);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/settings-advanced-closed-$name.png');
+      await tester.tap(advanced);
+      await tester.pump(_settle);
+      await tester.ensureVisible(find.text('Open issues'));
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/settings-advanced-open-$name.png');
+      await tester.tap(advanced);
       await tester.pump(_settle);
     }
   }, skip: out == null);

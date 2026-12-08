@@ -44,6 +44,8 @@ pub enum DirectoryError {
     InvalidEmail,
     #[error("a name can't be empty")]
     EmptyName,
+    #[error("a name is at most 64 characters, without line breaks or control characters")]
+    InvalidDisplayName,
     #[error("a GitHub username is 1-39 letters, digits and inner dashes")]
     InvalidGitHubLogin,
     #[error("someone on this server already has that email address")]
@@ -366,6 +368,17 @@ impl Directory {
                 user: stored_user(tx, id)?,
                 code,
             })
+        })
+    }
+
+    // Sets the name people see for `user_id`; their user name stays.
+    pub fn rename_user(&self, user_id: i64, name: &str) -> DirectoryResult<UserRow> {
+        let display_name = checked_display_name(name)?;
+        self.db().in_transaction(|tx| {
+            if !users::set_display_name(tx, user_id, &display_name)? {
+                return Err(DirectoryError::UnknownUser(user_id.to_string()));
+            }
+            stored_user(tx, user_id)
         })
     }
 
@@ -773,6 +786,18 @@ pub(super) fn label(name: &str) -> String {
         .collect()
 }
 
+// A display name someone typed: trimmed, refused rather than cut or cleaned.
+fn checked_display_name(name: &str) -> DirectoryResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(DirectoryError::EmptyName);
+    }
+    if name.chars().count() > MAX_LABEL_CHARS || name.chars().any(char::is_control) {
+        return Err(DirectoryError::InvalidDisplayName);
+    }
+    Ok(name.to_owned())
+}
+
 // An email address as stored and compared: trimmed and ASCII lower-cased, as SQLite's
 // `lower()` is.
 pub(super) fn normalize_email(email: &str) -> DirectoryResult<String> {
@@ -890,5 +915,30 @@ mod tests {
         assert_eq!(label("  Laptop\n"), "Laptop");
         assert_eq!(label("a\u{7}b"), "ab");
         assert_eq!(label(&"x".repeat(100)).chars().count(), 64);
+    }
+
+    #[test]
+    fn display_names_are_trimmed_and_refused_when_unusable() {
+        assert_eq!(checked_display_name("  Zoë Ng ").unwrap(), "Zoë Ng");
+        assert_eq!(
+            checked_display_name(&"é".repeat(64))
+                .unwrap()
+                .chars()
+                .count(),
+            64
+        );
+        assert!(matches!(
+            checked_display_name(" \t "),
+            Err(DirectoryError::EmptyName)
+        ));
+        for bad in ["a\nb".to_owned(), "a\u{7}b".to_owned(), "x".repeat(65)] {
+            assert!(
+                matches!(
+                    checked_display_name(&bad),
+                    Err(DirectoryError::InvalidDisplayName)
+                ),
+                "{bad:?}"
+            );
+        }
     }
 }

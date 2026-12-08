@@ -5,15 +5,22 @@
 import 'dart:io';
 
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
+import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
+import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/fake_backend.dart';
+import '../test/support/fake_github.dart';
+import '../test/support/shell_harness.dart';
 import 'support/bench_vault.dart';
 import 'support/frame_timer.dart';
 import 'support/real_app.dart';
@@ -32,6 +39,7 @@ const _budgets = {
   'Section fold': 50.0,
   // A view change reading the index, as a page switch reads a page.
   'Calendar month switch': 100.0,
+  'Tasks view open': 100.0,
   'Table sort': 50.0,
   'Share dialog open': 50.0,
 };
@@ -155,6 +163,23 @@ void main() {
       await rest();
     }
 
+    // Tasks view open, from a page tab: its 1,000 task lines read from the index and listed.
+    final pageTab = tabs.activeId.value;
+    for (var round = 0; round < _rounds; round++) {
+      tabs.select(pageTab);
+      await rest();
+      final before = workspace.tasks.shown.value;
+      await timer.time(
+        'Tasks view open',
+        workspace.openTasks,
+        () =>
+            workspace.tasks.shown.value != before &&
+            workspace.tasks.shown.value is TasksLoaded &&
+            find.byType(TaskRow).evaluate().isNotEmpty,
+      );
+      await rest();
+    }
+
     // Table sort: the Board's 200 rows by priority, then reversed.
     final board = sidebar.rowsOf('local').value.firstWhere((shown) => shown.row.title == 'Board');
     await workspace.openPage(board.row.path!, 'Board');
@@ -207,4 +232,76 @@ void main() {
     print(table);
     expect(over, isEmpty, reason: 'p95 over budget: ${over.join(', ')}');
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // GitHub needs a token and the network, so these time the window over the in-memory
+  // GitHub and admin calls: the drawing, not GitHub.
+  testWidgets('GitHub screens stay within budget on 300 issues', (tester) async {
+    final factor = _budgetFactor();
+    final fake = FakeBackend();
+    fake.github.list
+      ..clear()
+      ..addAll([
+        for (var number = 300; number > 0; number--)
+          summaryOf(number, 'Issue $number', labels: number % 3 == 0 ? const ['bug'] : const []),
+      ]);
+    await pumpShell(tester, backend: fake);
+    final workspace = shellWorkspace(tester);
+    final timer = FrameTimer();
+    Future<void> rest() => tester.pump(_settle);
+
+    // Issues board open: from the List, each round.
+    workspace.openIssues();
+    await tester.pumpAndSettle();
+    final issues = workspace.issues;
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Issues board open',
+        () => issues.showMode(IssuesMode.board),
+        () => issues.shown.value is IssuesBoard && find.byType(IssueCard).evaluate().isNotEmpty,
+      );
+      await rest();
+      issues.showMode(IssuesMode.list);
+      await rest();
+    }
+
+    // Admin screen open: a new tab reading the admin settings and the secrets.
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Admin screen open',
+        () => workspace.openAdmin('octo/notes'),
+        () => find.text('NPM_TOKEN').evaluate().isNotEmpty,
+      );
+      await rest();
+      workspace.tabs.close(workspace.tabs.activeId.value);
+      await rest();
+    }
+
+    final samples = await timer.collect();
+    final over = <String>[];
+    final table = StringBuffer()
+      ..writeln('GitHub screens on 300 issues, $_rounds rounds, ms (budget ×$factor):')
+      ..writeln('| Interaction | p50 | p95 | Budget (p95) | |')
+      ..writeln('| :--- | ---: | ---: | ---: | :--- |');
+    for (final MapEntry(key: label, value: budget) in _githubBudgets.entries) {
+      final times = samples[label]!;
+      final p50 = percentile(times, 0.5);
+      final p95 = percentile(times, 0.95);
+      final ok = p95 <= budget * factor;
+      if (!ok) over.add(label);
+      table.writeln(
+        '| $label | ${p50.toStringAsFixed(1)} | ${p95.toStringAsFixed(1)} '
+        '| < ${budget.toStringAsFixed(0)} | ${ok ? 'within' : 'OVER'} |',
+      );
+    }
+    // ignore: avoid_print
+    print(table);
+    expect(over, isEmpty, reason: 'p95 over budget: ${over.join(', ')}');
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }
+
+const _githubBudgets = {
+  // A view change, as Table sort.
+  'Issues board open': 50.0,
+  // A new tab reading its data, as a page switch.
+  'Admin screen open': 100.0,
+};

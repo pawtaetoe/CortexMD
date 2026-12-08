@@ -55,6 +55,67 @@ async fn devices_lists_the_users_own_with_this_one_marked() {
 }
 
 #[tokio::test]
+async fn renaming_changes_only_the_callers_display_name() {
+    let server = TestServer::start(&["bob"], idle_worker()).await;
+    let bob = server.paired_token("bob", "Laptop").await;
+    let admins = server.directory.user(ADMIN).unwrap().display_name;
+    let renamed = ok_json(
+        &server,
+        Method::PATCH,
+        "/api/v1/me",
+        &bob,
+        Some(json!({ "name": "  Robert Zoë " })),
+    )
+    .await;
+    assert_eq!(renamed["name"], "Robert Zoë");
+    assert_eq!(renamed["user"], "bob");
+    assert_eq!(renamed["deviceId"], "bob-laptop");
+    assert_eq!(
+        server.directory.user("bob").unwrap().display_name,
+        "Robert Zoë"
+    );
+    assert_eq!(server.directory.user(ADMIN).unwrap().display_name, admins);
+
+    // Each refusal leaves the name as it was.
+    for name in [json!(" "), json!("a\nb"), json!("x".repeat(65))] {
+        let refused = server
+            .call(
+                Method::PATCH,
+                "/api/v1/me",
+                Some(&bob),
+                Some(json!({ "name": name })),
+            )
+            .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{name}");
+        assert_eq!(json(refused).await["code"], "POLICY_DENIED");
+    }
+    // Only the name can change, never the user name or rights.
+    let sneaky = server
+        .call(
+            Method::PATCH,
+            "/api/v1/me",
+            Some(&bob),
+            Some(json!({ "name": "Bob", "admin": true })),
+        )
+        .await;
+    assert!(sneaky.status().is_client_error());
+    let unsigned = server
+        .call(
+            Method::PATCH,
+            "/api/v1/me",
+            None,
+            Some(json!({ "name": "Mallory" })),
+        )
+        .await;
+    assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
+    let user = server.directory.user("bob").unwrap();
+    assert_eq!(
+        (user.display_name.as_str(), user.admin),
+        ("Robert Zoë", false)
+    );
+}
+
+#[tokio::test]
 async fn revoking_this_device_signs_it_out() {
     let server = TestServer::start(&[], idle_worker()).await;
     let laptop = server.paired_token(ADMIN, "Laptop").await;

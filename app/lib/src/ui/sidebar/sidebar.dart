@@ -4,8 +4,11 @@
 import 'package:flutter/material.dart';
 
 import '../../rust/api/tree.dart';
+import '../../state/page_actions.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/workspace.dart';
+import '../page/page_menu.dart';
+import '../popup.dart';
 import '../pressable.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
@@ -13,11 +16,13 @@ import 'section_heading.dart';
 import 'tree_row.dart';
 
 class Sidebar extends StatelessWidget {
-  const Sidebar({super.key, required this.workspace, required this.onOpen});
+  const Sidebar({super.key, required this.workspace, required this.onOpen, this.phone = false});
 
   final Workspace workspace;
   // Opens a page, its title morphing from the row.
   final void Function(String path, String title) onOpen;
+  // On a phone the bottom bar has the Calendar, Tasks and Settings, and rows are taller.
+  final bool phone;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +31,7 @@ class Sidebar extends StatelessWidget {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: 'Sidebar',
+      label: phone ? 'Pages' : 'Sidebar',
       child: ColoredBox(
         color: palette.sidebar,
         child: Padding(
@@ -39,14 +44,21 @@ class Sidebar extends StatelessWidget {
               _SearchField(onChanged: sidebar.search),
               const SizedBox(height: Space.md),
               Expanded(
-                child: _Trees(workspace: workspace, onOpen: onOpen),
+                child: _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
-              _FootButton(
-                icon: Icons.calendar_month_outlined,
-                label: 'Calendar',
-                onPressed: workspace.openCalendar,
-              ),
+              if (!phone) ...[
+                _FootButton(
+                  icon: Icons.calendar_month_outlined,
+                  label: 'Calendar',
+                  onPressed: workspace.openCalendar,
+                ),
+                _FootButton(
+                  icon: Icons.check_circle_outline,
+                  label: 'Tasks',
+                  onPressed: workspace.openTasks,
+                ),
+              ],
               // Each side's heading has its own Bin while more than one shows.
               ValueListenableBuilder<List<Section>>(
                 valueListenable: sidebar.sections,
@@ -58,11 +70,12 @@ class Sidebar extends StatelessWidget {
                         onPressed: () => workspace.openBin(),
                       ),
               ),
-              _FootButton(
-                icon: Icons.settings_outlined,
-                label: 'Settings',
-                onPressed: workspace.openSettings,
-              ),
+              if (!phone)
+                _FootButton(
+                  icon: Icons.settings_outlined,
+                  label: 'Settings',
+                  onPressed: workspace.openSettings,
+                ),
             ],
           ),
         ),
@@ -147,10 +160,11 @@ class _SearchField extends StatelessWidget {
 // The sections in one lazy scrolling list; a group heading leads the shared pages and the
 // spaces.
 class _Trees extends StatelessWidget {
-  const _Trees({required this.workspace, required this.onOpen});
+  const _Trees({required this.workspace, required this.onOpen, required this.touch});
 
   final Workspace workspace;
   final void Function(String path, String title) onOpen;
+  final bool touch;
 
   @override
   Widget build(BuildContext context) {
@@ -192,7 +206,7 @@ class _Trees extends StatelessWidget {
                     SliverToBoxAdapter(
                       child: SectionHeading(workspace: workspace, section: section),
                     ),
-                  SideSection(workspace: workspace, section: section, onOpen: onOpen),
+                  SideSection(workspace: workspace, section: section, onOpen: onOpen, touch: touch),
                 ],
               ],
             );
@@ -226,11 +240,13 @@ class SideSection extends StatelessWidget {
     required this.workspace,
     required this.section,
     required this.onOpen,
+    this.touch = false,
   });
 
   final Workspace workspace;
   final Section section;
   final void Function(String path, String title) onOpen;
+  final bool touch;
 
   @override
   Widget build(BuildContext context) {
@@ -251,20 +267,25 @@ class SideSection extends StatelessWidget {
         final recent =
             DateTime.now().difference(sidebar.changedAt) < const Duration(milliseconds: 300);
         return SliverFixedExtentList(
-          itemExtent: rowExtent,
+          itemExtent: touch ? touchRowExtent : rowExtent,
           delegate: SliverChildBuilderDelegate(
             (context, index) {
               final shown = rows[index];
               return TreeRowTile(
                 key: ValueKey(shown.row.key),
+                touch: touch,
                 shown: shown,
                 generation: sidebar.generation,
                 animate: recent,
                 currentPath: workspace.tabs.currentPath,
+                sharedMarks: workspace.sharedMarks,
                 writable: section.writable,
                 onOpen: onOpen,
                 onToggle: sidebar.toggle,
                 onDrop: (page, parent) => workspace.movePage(page, parent: parent),
+                onMenu: (anchor, path, {at}) =>
+                    showMenuFrom(anchor, pageMenu(anchor, workspace, path), at: at),
+                onAddInside: workspace.newSubPage,
               );
             },
             childCount: rows.length,

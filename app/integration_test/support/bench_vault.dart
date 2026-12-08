@@ -73,10 +73,16 @@ List<BenchPage> vaultPages(int count, {int seed = 0x5eedc0de}) {
 
 const _statuses = ['active', 'review', 'backlog', 'done', 'archived'];
 
-// The calendar's and folder views' pages, beside the generated ones: `events` pages dated
-// two a day around `today`, and a Board page with `rows` sub-pages holding a status, tags
-// and a priority.
-void writeViewPages(Directory vault, String today, {int events = 300, int rows = 200}) {
+// The calendar's, folder views' and Tasks view's pages, beside the generated ones: `events`
+// pages dated two a day around `today`, a Board page with `rows` sub-pages holding a status,
+// tags and a priority, and `tasks` to-do lines over pages of ten, due around `today` or not.
+void writeViewPages(
+  Directory vault,
+  String today, {
+  int events = 300,
+  int rows = 200,
+  int tasks = 1000,
+}) {
   final day = DateTime.parse(today);
   String dated(int offset) => day.add(Duration(days: offset)).toIso8601String().substring(0, 10);
   void page(String path, String frontmatter) {
@@ -99,6 +105,16 @@ void writeViewPages(Directory vault, String today, {int events = 300, int rows =
       'title: Item $index\nstatus: ${_statuses[index % _statuses.length]}\n'
           'tags: [${_words[index % _words.length]}]\npriority: ${index * 7 % 31}\n',
     );
+  }
+  for (var first = 0; first < tasks; first += 10) {
+    final lines = [
+      for (var index = first; index < first + 10 && index < tasks; index++)
+        '- [${index % 4 == 0 ? 'x' : ' '}] Task $index #${_words[index % _words.length]}'
+            '${index % 3 == 0 ? '' : ' 📅 ${dated(index % 40 - 10)}'}',
+    ];
+    File('${vault.path}/Tasks/List ${first ~/ 10}.md')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('---\ntitle: List ${first ~/ 10}\n---\n\n${lines.join('\n')}\n');
   }
 }
 

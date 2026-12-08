@@ -153,6 +153,9 @@ impl From<DirectoryError> for ApiError {
             DirectoryError::PeerEmailTaken => exists("A peer already has that email address."),
             DirectoryError::InvalidEmail => Self::denied("That email address doesn't look right."),
             DirectoryError::EmptyName => Self::denied("Enter a name."),
+            DirectoryError::InvalidDisplayName => Self::denied(
+                "A name is at most 64 characters, without line breaks or control characters.",
+            ),
             DirectoryError::InvalidGitHubLogin => Self::denied(
                 "A GitHub username is up to 39 letters, digits and dashes, not starting or ending with a dash.",
             ),

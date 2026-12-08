@@ -11,8 +11,10 @@ import 'line_handle.dart';
 import 'line_shape.dart';
 import 'line_text_controller.dart';
 import '../rust/api/app.dart';
+import '../rust/api/review.dart';
 import 'editor_backend.dart';
 import 'inline_menu.dart';
+import 'review.dart';
 import 'model/blocks.dart';
 import 'model/table_ops.dart';
 import 'model/document.dart';
@@ -21,6 +23,8 @@ import 'model/history.dart';
 import 'model/inline.dart';
 import 'model/line.dart';
 import 'model/selection.dart';
+import 'spell/spell_lines.dart';
+import 'spell/speller.dart';
 
 const _noSelection = TextSelection.collapsed(offset: -1);
 
@@ -31,8 +35,13 @@ class EditorController {
     required this.look,
     this.pagePath = '',
     this.onOpenPage,
+    this.access = EditAccess.edit,
+    SpellSource? spelling,
   }) : _doc = document,
-       _shapes = shapesOf(document, const {});
+       _shapes = shapesOf(document, const {}) {
+    // Only pages that can be edited are checked.
+    if (spelling != null && editable) _spell = SpellLines(this, spelling);
+  }
 
   final EditorBackend backend;
   final InlineLook look;
@@ -40,10 +49,36 @@ class EditorController {
   final String pagePath;
   // Opens a linked page.
   final void Function(String path, String title)? onOpenPage;
+  // What the page's role or share level allows: under Edit the document can't change,
+  // though it can still be selected and copied (docs/06, "Can comment").
+  final EditAccess access;
   // Told after every change to the document, for saving.
   VoidCallback? onEdited;
   // Scrolls line `index` into view when its row isn't built; set by the view.
   void Function(int index)? revealIndex;
+  // Scrolls the page while a drag nears its top or bottom edge; null when it ends. Set by
+  // the view.
+  void Function(Offset? global)? edgeScroll;
+  // Takes a paste that is a file (the clipboard's image, or an image file's path as
+  // `text`); true when it did. Set by the page.
+  Future<bool> Function(String? text)? pasteFile;
+  // Takes an image a phone's keyboard inserts (pasted from its clipboard, or a GIF or
+  // sticker); set by the page where it can be edited.
+  void Function(KeyboardInsertedContent content)? insertContent;
+  PageReview? _review;
+  String? _hoveredThread;
+  SpellLines? _spell;
+
+  bool get editable => access == EditAccess.edit;
+
+  PageReview? get review => _review;
+
+  // The page's review threads, whose marks restyle as the pointer moves over them.
+  set review(PageReview? next) {
+    _review?.hovered.removeListener(_hoverMoved);
+    _review = next;
+    next?.hovered.addListener(_hoverMoved);
+  }
 
   EditorDocument _doc;
   List<LineShape> _shapes;
@@ -107,6 +142,9 @@ class EditorController {
 
   LineHandle? handleOf(int id) => _handles[id];
 
+  // The lines whose rows are built.
+  Iterable<int> get mountedLines => _handles.keys;
+
   // ---- Rows ----
 
   // The row of line `id` is being built.
@@ -130,6 +168,7 @@ class EditorController {
         keyHandler?.call(handle, event) ?? KeyEventResult.ignored;
     handle.selected.value = !line.isText && (_range()?.contains(index) ?? false);
     _handles[id] = handle;
+    if (line.isText) _spell?.mounted(id);
     if (_focusOnMount == id) {
       _focusOnMount = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -295,7 +334,11 @@ class EditorController {
     if (inserted.endsWith(' ') && line.selection.isCollapsed && inlineMenu.value == null) {
       final shortcut = Edit(_doc);
       final caret = markdownShortcut(shortcut, index, line.selection.extentOffset);
-      if (caret != null) _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
+      if (caret != null) {
+        _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
+        // The trigger left the line, so there is no typed character for a menu to follow.
+        return;
+      }
     }
     _trackMenu(line.lineId, prefix, inserted);
   }
@@ -347,7 +390,7 @@ class EditorController {
     LineTextController? typed,
     bool focus = true,
   }) {
-    if (edit.isEmpty) return;
+    if (edit.isEmpty || !editable) return;
     final done = Transaction(edit.steps, before, after, kind, DateTime.now());
     if (_joinNextTyping && kind == EditKind.typing) {
       _history.extendLast(done);
@@ -397,7 +440,9 @@ class EditorController {
     for (final id in touched) {
       final controller = _handles[id]?.controller;
       final index = _doc.indexOf(id);
-      if (controller == null || index < 0 || identical(controller, typed)) continue;
+      if (controller == null || index < 0) continue;
+      _spell?.edited(id);
+      if (identical(controller, typed)) continue;
       controller.show(_doc[index].inline, _sliceFor(index));
     }
     if (relisted) layout.value++;
@@ -517,7 +562,7 @@ class EditorController {
     return replaceText(edit, at, offset, offset, text, _doc[at].inline.marksAt(offset));
   });
 
-  // Bold, italic, code or strike on the selection; with none, on what is typed next.
+  // Bold, italic, underline, code or strike on the selection; with none, on what is typed next.
   void toggleMark(Mark mark) {
     final range = _range();
     final selection = _selection;
@@ -749,6 +794,12 @@ class EditorController {
     return render.localToGlobal(first.topLeft) & first.size;
   }
 
+  // Whether the caret's line has the focus, so a phone's keyboard is typing into the page.
+  bool get lineFocused {
+    final at = _selection?.extent;
+    return at != null && (_handles[at.line]?.focusNode?.hasFocus ?? false);
+  }
+
   // The caret's place on screen, in global coordinates.
   Rect? caretRect() {
     final at = _selection?.extent;
@@ -771,6 +822,7 @@ class EditorController {
   // ---- Floating menus ----
 
   void openPanel(EditorPanel next) {
+    if (!editable) return;
     closeMenu();
     panel.value = next;
   }
@@ -785,6 +837,25 @@ class EditorController {
 
   void closeMenu() => inlineMenu.value = null;
 
+  // Opens the slash menu at the caret as typing `/` there does, a space first mid-word: the
+  // phone keyboard bar's `+`. False where no menu can open (code, a selection, read-only).
+  bool openSlashMenu() {
+    final selection = _selection;
+    if (!editable || selection == null || !selection.isCollapsed) return false;
+    final at = selection.extent;
+    final line = _doc.byId(at.line);
+    if (line == null || line.kind == LineKind.code || line.kind == LineKind.atom) return false;
+    final spaced = at.offset == 0 || line.text.codeUnitAt(at.offset - 1) == 0x20;
+    if (!insertText(spaced ? '/' : ' /')) return false;
+    inlineMenu.value = InlineMenu(
+      kind: MenuKind.slash,
+      lineId: at.line,
+      start: at.offset + (spaced ? 0 : 1),
+      trigger: '/',
+    );
+    return true;
+  }
+
   // After typing `inserted` at `prefix` in line `lineId`: a `/` at a line's start or after
   // a space opens the slash menu, `[[` or `@` the page-link menu; an open menu follows
   // what is typed after its trigger.
@@ -796,7 +867,8 @@ class EditorController {
       _menuFollowsCaret();
       return;
     }
-    if (line.kind == LineKind.code || inserted.length != 1) return;
+    // The line may hold less than was typed (stray atom characters dropped).
+    if (line.kind == LineKind.code || inserted.length != 1 || prefix >= text.length) return;
     final spaced = prefix == 0 || text.codeUnitAt(prefix - 1) == 0x20;
     InlineMenu open(MenuKind kind, int start, String trigger) =>
         InlineMenu(kind: kind, lineId: lineId, start: start, trigger: trigger);
@@ -1050,7 +1122,9 @@ class EditorController {
   // Pastes the clipboard's Markdown, read through md-codec: one paragraph goes into the
   // line at the caret; more blocks split the line around them, inside its containers.
   Future<void> paste() async {
+    if (!editable) return;
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (await pasteFile?.call(text) ?? false) return;
     if (text == null || text.isEmpty) return;
     _edit((edit, range) {
       final caret = _collapsed(range) ? null : deleteRange(edit, range);
@@ -1088,6 +1162,156 @@ class EditorController {
     });
   }
 
+  // The selected text of one paragraph-like line, a thread's passage; null otherwise.
+  String? selectedPassage() {
+    final range = _range();
+    if (range == null || _collapsed(range) || range.startLine != range.endLine) return null;
+    final line = _doc[range.startLine];
+    if (!line.isText || line.kind == LineKind.code) return null;
+    return line.inline.slice(range.startOffset, range.endOffset).text.replaceAll(atomChar, '');
+  }
+
+  // The page through the top-level block holding the caret, as a document's JSON, for a
+  // file put in after that block; null with no caret.
+  String? jsonThroughCaret() {
+    final range = _range();
+    if (range == null) return null;
+    var end = range.endLine + 1;
+    final top = _doc[range.endLine].path.firstOrNull;
+    while (top != null && end < _doc.length && identical(_doc[end].path.firstOrNull, top)) {
+      end++;
+    }
+    return jsonEncode({'type': 'doc', 'content': nodesOf(_doc.lines.sublist(0, end))});
+  }
+
+  // ---- Review marks ----
+
+  // The pointer at `global` over line `handle`, or leaving it (null): the thread whose
+  // mark it is over shows as hovered.
+  void hoverAt(LineHandle handle, Offset? global) {
+    final review = _review;
+    final line = handle.controller;
+    if (review == null || line == null) return;
+    final id = global == null ? null : _threadUnder(handle, line, global);
+    if (id != review.hovered.value) review.hovered.value = id;
+  }
+
+  // A click at `global` in line `lineId`: a thread's mark there opens it in the panel.
+  void tappedAt(int lineId, Offset global) {
+    final handle = _handles[lineId];
+    final line = handle?.controller;
+    if (_review == null || line == null) return;
+    final id = _threadUnder(handle!, line, global);
+    if (id != null) _review!.show(focus: id);
+  }
+
+  // Alt+↓ (`step` 1) or Alt+↑ (-1): the thread whose passage comes next after the caret, or
+  // before it, wrapping around, opens with its passage selected. False on a page without any.
+  bool stepThread(int step) {
+    final review = _review;
+    if (review == null) return false;
+    final passages = <({int line, String id, int start, int end})>[];
+    for (var index = 0; index < _doc.length; index++) {
+      for (final passage in threadsIn(_doc[index].inline)) {
+        if (passages.any((seen) => seen.id == passage.id)) continue;
+        passages.add((line: index, id: passage.id, start: passage.start, end: passage.end));
+      }
+    }
+    if (passages.isEmpty) return false;
+    final range = _range();
+    final line = range?.startLine ?? -1;
+    final offset = range?.startOffset ?? 0;
+    final next = step > 0
+        ? passages.firstWhere(
+            (each) => each.line > line || (each.line == line && each.start > offset),
+            orElse: () => passages.first,
+          )
+        : passages.lastWhere(
+            (each) => each.line < line || (each.line == line && each.start < offset),
+            orElse: () => passages.last,
+          );
+    final id = _doc[next.line].id;
+    setSelection(DocSelection(DocPosition(id, next.start), DocPosition(id, next.end)));
+    reveal(id);
+    review.show(focus: next.id);
+    return true;
+  }
+
+  static String? _threadUnder(LineHandle handle, LineTextController line, Offset global) {
+    final render = handle.render;
+    if (render == null) return null;
+    final position = render.getPositionForPoint(global);
+    final offset = position.affinity == TextAffinity.upstream
+        ? position.offset - 1
+        : position.offset;
+    return threadAt(line.committed, offset);
+  }
+
+  // Only the lines holding the thread hovered before or now restyle.
+  void _hoverMoved() {
+    final now = _review?.hovered.value;
+    final ids = {?_hoveredThread, ?now};
+    _hoveredThread = now;
+    for (final handle in _handles.values) {
+      final line = handle.controller;
+      if (line != null && marksAny(line.committed, ids)) line.restyle();
+    }
+  }
+
+  // ---- Spelling ----
+
+  // A right-click or long press at `global` in line `lineId`: on a misspelled word, its
+  // suggestions open under it. False elsewhere, for the gesture to do what it does.
+  bool openSpellMenu(int lineId, Offset global) {
+    final handle = _handles[lineId];
+    final line = handle?.controller;
+    final render = handle?.render;
+    if (_spell == null || line == null || render == null) return false;
+    final range = line.misspellingAt(render.getPositionForPoint(global).offset);
+    if (range == null) return false;
+    final boxes = render.getBoxesForSelection(
+      TextSelection(baseOffset: range.start, extentOffset: range.end),
+    );
+    final box = boxes.isEmpty
+        ? Rect.fromLTWH(0, 0, 0, render.preferredLineHeight)
+        : boxes.first.toRect();
+    openPanel(
+      SpellPanel(
+        render.localToGlobal(box.topLeft) & box.size,
+        lineId,
+        range,
+        range.textInside(line.text),
+      ),
+    );
+    return true;
+  }
+
+  Future<List<String>> spellingSuggestions(String word) =>
+      _spell?.suggest(word) ?? Future.value(const []);
+
+  // `word` at `range` of line `lineId` replaced by `replacement`, keeping its marks; nothing
+  // when the line no longer holds it there.
+  void replaceWord(int lineId, TextRange range, String word, String replacement) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0) return;
+    final line = _doc[index];
+    if (range.end > line.length || range.textInside(line.text) != word) return;
+    final edit = Edit(_doc);
+    final caret = replaceText(
+      edit,
+      index,
+      range.start,
+      range.end,
+      replacement,
+      line.inline.marksAt(range.start + 1),
+    );
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
+  }
+
+  Future<void> addToDictionary(String word) => _spell?.add(word) ?? Future.value();
+
+  void ignoreWord(String word) => _spell?.ignore(word);
+
   // ---- Pointer ----
 
   // The text position under `global`, in the nearest built text line.
@@ -1112,6 +1336,8 @@ class EditorController {
   }
 
   void dragStarted(DocPosition at) => _dragAnchor = at;
+
+  void dragEnded() => _dragAnchor = null;
 
   // A drag from one line reaching `global`; true when it reached another line, which this
   // then selects across.
@@ -1208,6 +1434,8 @@ class EditorController {
   void forgetGoal() => _goalX = null;
 
   void dispose() {
+    review = null;
+    _spell?.dispose();
     for (final handle in _handles.values) {
       handle.dispose();
     }

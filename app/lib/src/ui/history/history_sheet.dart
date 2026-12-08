@@ -147,7 +147,9 @@ class _HistorySheetState extends State<HistorySheet> {
           explicitChildNodes: true,
           label: 'History of $title',
           child: Container(
-            width: _sheetWidth,
+            // As wide as a phone's screen allows.
+            width: double.infinity,
+            constraints: const BoxConstraints(maxWidth: _sheetWidth),
             margin: const EdgeInsets.all(Space.sm),
             decoration: BoxDecoration(
               color: palette.raised,

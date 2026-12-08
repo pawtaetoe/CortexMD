@@ -3,6 +3,11 @@
 // opens a New tab. A tab drags to a new place, a bar marking where it lands, or moves with
 // Alt+←/→; the tabs slide into place (FLIP). Each chip listens to its own tab, and to
 // whether it is active, and is kept across reorders, so a move rebuilds no tab's face.
+// Tabs narrow as more open, as a browser's do; past their narrowest the strip scrolls
+// sideways (wheel, shift-wheel or trackpad) with fading ends, the active tab is scrolled
+// into view, and "⌄" lists every open tab.
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -10,11 +15,24 @@ import 'package:flutter/services.dart';
 import '../../state/tabs_state.dart';
 import '../flip.dart';
 import '../motion.dart';
+import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
 
+// A tab's width with room to spare, and the narrowest it gets before the strip scrolls.
 const tabWidth = 200.0;
+const minTabWidth = 132.0;
+
+// What the drop slot after the tabs and each button at the end take.
+const _endDrop = Space.lg;
+const _endButton = 34.0;
+
+// The fades over hidden tabs at each end.
+const _fadeWidth = 28.0;
+
+// A scroll to the active tab, as long as a FLIP slide.
+const _reveal = Duration(milliseconds: 180);
 
 class TabStrip extends StatefulWidget {
   const TabStrip({super.key, required this.tabs});
@@ -32,6 +50,11 @@ class _TabStripState extends State<TabStrip> {
   var _order = <int>[];
   var _generation = 0;
   var _slides = <int, int>{};
+  final _scroll = ScrollController();
+  // Whether tabs hide past the start and the end, for the fades.
+  final _hidden = ValueNotifier<(bool, bool)>((false, false));
+  // Each tab's width as last laid out.
+  var _width = tabWidth;
 
   TabsState get _tabs => widget.tabs;
 
@@ -40,12 +63,64 @@ class _TabStripState extends State<TabStrip> {
     super.initState();
     _order = [for (final tab in _tabs.tabs.value) tab.id];
     _tabs.tabs.addListener(_moved);
+    _tabs.activeId.addListener(_revealActive);
   }
 
   @override
   void dispose() {
     _tabs.tabs.removeListener(_moved);
+    _tabs.activeId.removeListener(_revealActive);
+    _scroll.dispose();
+    _hidden.dispose();
     super.dispose();
+  }
+
+  // Once laid out, scrolls the active tab fully into view, if it isn't.
+  void _revealActive() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    final at = _tabs.tabs.value.indexWhere((tab) => tab.id == _tabs.activeId.value);
+    if (at < 0) return;
+    final position = _scroll.position;
+    // Clear of the fades, so its title and × show whole.
+    final start = at * _width - _fadeWidth;
+    final end = (at + 1) * _width + _fadeWidth;
+    final double to;
+    if (start < position.pixels) {
+      to = start;
+    } else if (end > position.pixels + position.viewportDimension) {
+      to = end - position.viewportDimension;
+    } else {
+      return;
+    }
+    final clamped = to.clamp(position.minScrollExtent, position.maxScrollExtent);
+    Motion.reduced(context)
+        ? _scroll.jumpTo(clamped)
+        : _scroll.animateTo(clamped, duration: _reveal, curve: Motion.curve);
+  });
+
+  // A vertical wheel turn scrolls the tabs sideways; a sideways one (shift-wheel, a
+  // trackpad) the list takes itself.
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dx != 0) return;
+    if (!_scroll.hasClients || _scroll.position.maxScrollExtent <= 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+      final position = _scroll.position;
+      _scroll.jumpTo(
+        (position.pixels + (event as PointerScrollEvent).scrollDelta.dy).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        ),
+      );
+    });
+  }
+
+  bool _measured(ScrollMetrics metrics) {
+    final hidden = (
+      metrics.pixels > metrics.minScrollExtent + 0.5,
+      metrics.pixels < metrics.maxScrollExtent - 0.5,
+    );
+    if (hidden != _hidden.value) _hidden.value = hidden;
+    return false;
   }
 
   void _moved() {
@@ -76,42 +151,149 @@ class _TabStripState extends State<TabStrip> {
           border: Border(bottom: BorderSide(color: palette.border)),
         ),
         padding: const EdgeInsets.only(left: Space.sm),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Flexible(
-              child: ValueListenableBuilder<List<TabEntry>>(
-                valueListenable: _tabs.tabs,
-                builder: (context, list, _) => ListView(
-                  scrollDirection: Axis.horizontal,
-                  shrinkWrap: true,
-                  children: [
-                    for (final tab in list)
-                      FlipSlide(
-                        key: ValueKey(tab.id),
-                        generation: _generation,
-                        from: Offset((_slides[tab.id] ?? 0) * tabWidth, 0),
-                        child: _chip(tab),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            _EndDrop(tabs: _tabs),
-            Padding(
-              padding: const EdgeInsets.only(left: Space.xs, bottom: Space.xs),
-              child: Pressable(
-                onPressed: () => _tabs.open(const NewTabTarget()),
-                label: 'New tab',
-                padding: const EdgeInsets.all(5),
-                child: Icon(Icons.add, size: 16, color: palette.muted),
-              ),
-            ),
-          ],
+        child: ValueListenableBuilder<List<TabEntry>>(
+          valueListenable: _tabs.tabs,
+          builder: (context, list, _) => LayoutBuilder(
+            builder: (context, constraints) {
+              // Tabs share the room the end buttons leave, down to their narrowest; past
+              // that the strip scrolls and "⌄" lists them.
+              var room = constraints.maxWidth - _endDrop - _endButton;
+              final overflows = list.length * minTabWidth > room;
+              if (overflows) room -= _endButton;
+              _width = (room / list.length).clamp(minTabWidth, tabWidth);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  SizedBox(
+                    width: (list.length * _width).clamp(0, room),
+                    child: _list(list, palette),
+                  ),
+                  _EndDrop(tabs: _tabs),
+                  _EndButton(
+                    onPressed: (_) => _tabs.open(const NewTabTarget()),
+                    label: 'New tab',
+                    icon: Icons.add,
+                  ),
+                  if (overflows)
+                    _EndButton(
+                      onPressed: _showAll,
+                      label: 'All open tabs',
+                      icon: Icons.expand_more,
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
+
+  Widget _list(List<TabEntry> list, Palette palette) => Stack(
+    children: [
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (note) => _measured(note.metrics),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (note) => _measured(note.metrics),
+          child: Listener(
+            onPointerSignal: _wheel,
+            // Every tab stays built, so scrolling builds none afresh.
+            child: SingleChildScrollView(
+              controller: _scroll,
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final tab in list)
+                    SizedBox(
+                      key: ValueKey(tab.id),
+                      width: _width,
+                      child: FlipSlide(
+                        generation: _generation,
+                        from: Offset((_slides[tab.id] ?? 0) * _width, 0),
+                        child: _chip(tab),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      ValueListenableBuilder<(bool, bool)>(
+        valueListenable: _hidden,
+        builder: (context, hidden, _) => Positioned.fill(
+          child: IgnorePointer(
+            child: Row(
+              children: [
+                _Fade(shown: hidden.$1, colour: palette.sidebar, from: Alignment.centerLeft),
+                const Spacer(),
+                _Fade(shown: hidden.$2, colour: palette.sidebar, from: Alignment.centerRight),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  // Every open tab, the active one checked; choosing one shows it.
+  void _showAll(BuildContext button) => showMenuFrom(button, [
+    for (final tab in _tabs.tabs.value)
+      MenuEntry(
+        tabTitle(tab.target.value),
+        () => _tabs.select(tab.id),
+        icon: tabIcon(tab.target.value),
+        checked: tab.id == _tabs.activeId.value,
+      ),
+  ]);
+}
+
+// A button after the tabs, a fixed width so the tabs' room is known.
+class _EndButton extends StatelessWidget {
+  const _EndButton({required this.onPressed, required this.label, required this.icon});
+
+  final ValueChanged<BuildContext> onPressed;
+  final String label;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return SizedBox(
+      width: _endButton,
+      child: Padding(
+        padding: const EdgeInsets.only(left: Space.xs, bottom: Space.xs),
+        child: Pressable(
+          onPressed: () => onPressed(context),
+          label: label,
+          padding: const EdgeInsets.all(5),
+          child: Icon(icon, size: 16, color: palette.muted),
+        ),
+      ),
+    );
+  }
+}
+
+// The strip's colour fading over tabs hidden past an end.
+class _Fade extends StatelessWidget {
+  const _Fade({required this.shown, required this.colour, required this.from});
+
+  final bool shown;
+  final Color colour;
+  final Alignment from;
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+    opacity: shown ? 1 : 0,
+    duration: Motion.colour,
+    curve: Motion.curve,
+    child: Container(
+      width: _fadeWidth,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: from, end: -from, colors: [colour, colour.withAlpha(0)]),
+      ),
+    ),
+  );
 }
 
 // After the last tab: a tab dropped here goes to the end.
@@ -160,7 +342,10 @@ String tabTitle(TabTarget target) => switch (target) {
   SettingsTarget() => 'Settings',
   BinTarget() => 'Bin',
   CalendarTarget() => 'Calendar',
+  TasksTarget() => 'Tasks',
   ChangesTarget(:final name) => 'Changes in $name',
+  IssuesTarget() => 'Issues',
+  AdminTarget(:final repo) => 'Manage $repo',
 };
 
 IconData tabIcon(TabTarget target) => switch (target) {
@@ -169,7 +354,10 @@ IconData tabIcon(TabTarget target) => switch (target) {
   SettingsTarget() => Icons.settings_outlined,
   BinTarget() => Icons.delete_outline,
   CalendarTarget() => Icons.calendar_month_outlined,
+  TasksTarget() => Icons.check_circle_outline,
   ChangesTarget() => Icons.update,
+  IssuesTarget() => Icons.adjust,
+  AdminTarget() => Icons.admin_panel_settings_outlined,
 };
 
 class TabChip extends StatefulWidget {
@@ -184,8 +372,15 @@ class TabChip extends StatefulWidget {
 
 class _TabChipState extends State<TabChip> {
   var _hovered = false;
+  final _ghostWidth = ValueNotifier<double>(tabWidth);
 
   TabEntry get _tab => widget.tab;
+
+  @override
+  void dispose() {
+    _ghostWidth.dispose();
+    super.dispose();
+  }
 
   // Alt+←/→ moves the focused tab, read out (docs/03 §4, Reordering).
   void _moveBy(int by) {
@@ -242,7 +437,8 @@ class _TabChipState extends State<TabChip> {
             Draggable<TabEntry>(
               data: _tab,
               axis: Axis.horizontal,
-              feedback: _TabGhost(tab: _tab),
+              feedback: _TabGhost(tab: _tab, width: _ghostWidth),
+              onDragStarted: () => _ghostWidth.value = context.size?.width ?? tabWidth,
               childWhenDragging: Opacity(opacity: 0.4, child: face),
               child: face,
             ),
@@ -259,21 +455,26 @@ class _TabChipState extends State<TabChip> {
 }
 
 class _TabGhost extends StatelessWidget {
-  const _TabGhost({required this.tab});
+  const _TabGhost({required this.tab, required this.width});
 
   final TabEntry tab;
+  // The tab's width when the drag began.
+  final ValueListenable<double> width;
 
   @override
   Widget build(BuildContext context) => Opacity(
     opacity: 0.9,
     child: Material(
       type: MaterialType.transparency,
-      child: TabFace(
-        target: tab.target.value,
-        active: true,
-        showClose: false,
-        onSelect: () {},
-        onClose: () {},
+      child: SizedBox(
+        width: width.value,
+        child: TabFace(
+          target: tab.target.value,
+          active: true,
+          showClose: false,
+          onSelect: () {},
+          onClose: () {},
+        ),
       ),
     ),
   );
@@ -304,8 +505,9 @@ class TabFace extends StatelessWidget {
       selected: active,
       label: title,
       hint: 'Alt and arrow keys move the tab',
+      // As wide as the strip gives it.
       child: SizedBox(
-        width: tabWidth,
+        width: double.infinity,
         height: Space.tabHeight - Space.xs,
         child: Stack(
           children: [

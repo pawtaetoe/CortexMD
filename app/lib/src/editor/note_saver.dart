@@ -72,7 +72,8 @@ class NoteSaver {
        _frontmatter = page.note.frontmatter,
        _loadedJson = page.docJson,
        _savedVersion = editor.version,
-       properties = ValueNotifier(propertiesOf(page.note.properties));
+       properties = ValueNotifier(propertiesOf(page.note.properties)),
+       review = ValueNotifier(page.note.review);
 
   final String path;
   final Backend backend;
@@ -83,6 +84,8 @@ class NoteSaver {
   final state = ValueNotifier<SaveState>(const SaveIdle());
   // The page's properties as edited; null when its frontmatter can't be read.
   final ValueNotifier<Map<String, Object?>?> properties;
+  // The note's review block as last read or saved, for its threads.
+  final ValueNotifier<String> review;
 
   NoteBase _base;
   // The frontmatter block as edited, saved with the body.
@@ -96,6 +99,8 @@ class NoteSaver {
   var _again = false;
   var _closed = false;
   var _retrying = false;
+  // A write of its own (a thread answered, a file put in) runs; saves wait for it.
+  var _held = false;
 
   bool get _dirty => editor.version != _savedVersion || _frontmatter != _base.frontmatter;
 
@@ -116,7 +121,7 @@ class NoteSaver {
 
   // Saves after a pause in edits.
   void schedule() {
-    if (_closed || _retrying) return;
+    if (_closed || _retrying || _held) return;
     _timer?.cancel();
     _timer = Timer(delay, flush);
   }
@@ -152,13 +157,42 @@ class NoteSaver {
       _closed = true;
       state.dispose();
       properties.dispose();
+      review.dispose();
     });
+  }
+
+  // Runs `write` from the note as saved, edits flushed first and saves held meanwhile, then
+  // shows the page it returns, as the React editor's answers to reviews do. Throws when
+  // edits couldn't be saved first, or when `write` does.
+  Future<void> exclusive(Future<PageDoc> Function(String rev) write) async {
+    if (_closed || _held) throw StateError('Wait for the change running to finish.');
+    await flush();
+    if (_closed) return;
+    if (_dirty) throw StateError('Your edits aren’t saved yet. Try again once they are.');
+    _held = true;
+    try {
+      final page = await write(_base.rev);
+      if (!_closed) _replaceWith(page);
+    } finally {
+      _held = false;
+      if (!_closed && _dirty) schedule();
+    }
+  }
+
+  void _replaceWith(PageDoc page) {
+    _adopt(page.note);
+    _show(page.docJson);
+    _loadedJson = page.docJson;
+    _shownBody = null;
+    onSaved(page);
   }
 
   // Shows `page`, read again after another app changed it, unless edits wait to be saved
   // (the next save merges it then); true when it showed it.
   bool adoptExternal(PageDoc page) {
-    if (_closed || _running != null || _dirty || page.note.rev == _base.rev) return false;
+    if (_closed || _held || _running != null || _dirty || page.note.rev == _base.rev) {
+      return false;
+    }
     _adopt(page.note);
     _show(page.docJson);
     _loadedJson = page.docJson;
@@ -170,6 +204,7 @@ class NoteSaver {
     _base = note;
     _frontmatter = note.frontmatter;
     properties.value = propertiesOf(note.properties);
+    review.value = note.review;
   }
 
   void _show(String docJson) {

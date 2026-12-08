@@ -12,11 +12,13 @@ use crate::notes::calendar::{DatedTask, EventDates};
 use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{WritePolicy, is_template};
+use crate::notes::tasks::{Priority, Task};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 10;
-// `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
+const SCHEMA_VERSION: i64 = 11;
+// - `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
+// - `tasks.tags`: a task's lowercased tags joined by spaces, for its tag filter.
 const SCHEMA: &str = "
     CREATE TABLE notes (
         id INTEGER PRIMARY KEY,
@@ -69,12 +71,16 @@ const SCHEMA: &str = "
         note_id INTEGER NOT NULL,
         line INTEGER NOT NULL,
         text TEXT NOT NULL,
-        date TEXT NOT NULL,
+        due TEXT,
+        scheduled TEXT,
+        start TEXT,
+        priority TEXT,
+        tags TEXT NOT NULL,
         done INTEGER NOT NULL
     );
     CREATE INDEX tasks_by_note ON tasks (note_id);
-    CREATE INDEX tasks_by_date ON tasks (date);
-    CREATE INDEX tasks_open_by_date ON tasks (date) WHERE done = 0;
+    CREATE INDEX tasks_by_due ON tasks (due);
+    CREATE INDEX tasks_open_by_due ON tasks (due) WHERE done = 0;
 ";
 // What every search query selects, before its snippet, and the filter it applies. Templates
 // are never hits (docs/01 §1).
@@ -139,6 +145,45 @@ pub struct CalendarTask {
     pub title: String,
     pub rev_hash: RevHash,
     pub task: DatedTask,
+}
+
+// A task line with its page, and the page's hash for ticking it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedTask {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub rev_hash: RevHash,
+    pub task: Task,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskStatus {
+    Open,
+    Done,
+    Any,
+}
+
+// Which due days a task list keeps: any, none (undated tasks), or a range of `YYYY-MM-DD`
+// days, inclusive, either end open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DueFilter<'a> {
+    Any,
+    None,
+    Within {
+        from: Option<&'a str>,
+        to: Option<&'a str>,
+    },
+}
+
+// What a task list keeps: `page` a note path, `tag` without its `#`, any case.
+#[derive(Clone, Copy, Debug)]
+pub struct TaskQuery<'a> {
+    pub status: TaskStatus,
+    pub due: DueFilter<'a>,
+    pub page: Option<&'a str>,
+    pub tag: Option<&'a str>,
+    pub limit: usize,
 }
 
 // A search match with what an agent needs to decide whether, and how, to edit it.
@@ -260,8 +305,19 @@ impl IndexDb {
         }
         for task in &facts.tasks {
             tx.execute(
-                "INSERT INTO tasks (note_id, line, text, date, done) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, task.line as i64, task.text, task.date, task.done],
+                "INSERT INTO tasks (note_id, line, text, due, scheduled, start, priority, tags, done)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id,
+                    task.line as i64,
+                    task.text,
+                    task.due,
+                    task.scheduled,
+                    task.start,
+                    task.priority.map(Priority::as_str),
+                    task.tags.join(" "),
+                    task.done,
+                ],
             )?;
         }
         tx.commit()?;
@@ -561,10 +617,10 @@ impl IndexDb {
     // Tasks due from `from` to `to` (inclusive), by day, page title, then line.
     pub fn tasks_between(&self, from: &str, to: &str) -> Result<Vec<CalendarTask>> {
         let mut statement = self.conn.prepare(
-            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
+            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.due, t.done
              FROM tasks t JOIN notes n ON n.id = t.note_id
-             WHERE t.date BETWEEN ?1 AND ?2 AND NOT n.template
-             ORDER BY t.date, n.title, n.path, t.line LIMIT ?3",
+             WHERE t.due BETWEEN ?1 AND ?2 AND NOT n.template
+             ORDER BY t.due, n.title, n.path, t.line LIMIT ?3",
         )?;
         let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], calendar_task)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -573,12 +629,78 @@ impl IndexDb {
     // Tasks not done and due before `day`, oldest first, then by page title and line.
     pub fn overdue_tasks(&self, day: &str) -> Result<Vec<CalendarTask>> {
         let mut statement = self.conn.prepare(
-            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.date, t.done
+            "SELECT n.path, n.title, n.rev_hash, t.line, t.text, t.due, t.done
              FROM tasks t JOIN notes n ON n.id = t.note_id
-             WHERE t.done = 0 AND t.date < ?1 AND NOT n.template
-             ORDER BY t.date, n.title, n.path, t.line LIMIT ?2",
+             WHERE t.done = 0 AND t.due < ?1 AND NOT n.template
+             ORDER BY t.due, n.title, n.path, t.line LIMIT ?2",
         )?;
         let rows = statement.query_map(params![day, CALENDAR_LIMIT], calendar_task)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Task lines matching `query`: open ones first, then by due day (undated last), page
+    // title and line. Templates hold no tasks.
+    pub fn tasks(&self, query: &TaskQuery) -> Result<Vec<ListedTask>> {
+        // 0 any due day, 1 none, 2 one from `from` to `to` (either open-ended).
+        let (due_mode, from, to) = match query.due {
+            DueFilter::Any => (0, None, None),
+            DueFilter::None => (1, None, None),
+            DueFilter::Within { from, to } => (2, from, to),
+        };
+        let done = match query.status {
+            TaskStatus::Open => Some(false),
+            TaskStatus::Done => Some(true),
+            TaskStatus::Any => None,
+        };
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, n.title, n.icon, n.rev_hash, t.line, t.text, t.done, t.due,
+                    t.scheduled, t.start, t.priority, t.tags
+             FROM tasks t JOIN notes n ON n.id = t.note_id
+             WHERE NOT n.template
+               AND (?1 IS NULL OR t.done = ?1)
+               AND CASE ?2
+                   WHEN 0 THEN 1
+                   WHEN 1 THEN t.due IS NULL
+                   ELSE t.due IS NOT NULL AND (?3 IS NULL OR t.due >= ?3)
+                        AND (?4 IS NULL OR t.due <= ?4)
+               END
+               AND (?5 IS NULL OR n.path = ?5)
+               AND (?6 IS NULL OR instr(' ' || t.tags || ' ', ' ' || ?6 || ' ') > 0)
+             ORDER BY t.done, t.due IS NULL, t.due, n.title COLLATE NOCASE, n.path, t.line
+             LIMIT ?7",
+        )?;
+        let tag = query.tag.map(str::to_lowercase);
+        let rows = statement.query_map(
+            params![
+                done,
+                due_mode,
+                from,
+                to,
+                query.page,
+                tag,
+                query.limit as i64,
+            ],
+            |row| {
+                let priority: Option<String> = row.get(10)?;
+                let tags: String = row.get(11)?;
+                Ok(ListedTask {
+                    path: row.get(0)?,
+                    title: row.get(1)?,
+                    icon: row.get(2)?,
+                    rev_hash: RevHash::from_stored(row.get(3)?),
+                    task: Task {
+                        line: row.get::<_, i64>(4)? as usize,
+                        text: row.get(5)?,
+                        done: row.get(6)?,
+                        due: row.get(7)?,
+                        scheduled: row.get(8)?,
+                        start: row.get(9)?,
+                        priority: priority.as_deref().and_then(Priority::parse),
+                        tags: tags.split_whitespace().map(str::to_owned).collect(),
+                    },
+                })
+            },
+        )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1231,7 +1353,7 @@ mod tests {
             .conn
             .prepare(
                 "EXPLAIN QUERY PLAN SELECT t.line FROM tasks t JOIN notes n ON n.id = t.note_id
-                 WHERE t.done = 0 AND t.date < ?1 ORDER BY t.date, n.title, n.path, t.line",
+                 WHERE t.done = 0 AND t.due < ?1 ORDER BY t.due, n.title, n.path, t.line",
             )
             .unwrap();
         let plan: Vec<String> = statement
@@ -1240,9 +1362,144 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert!(
-            plan.iter().any(|step| step.contains("tasks_open_by_date")),
+            plan.iter().any(|step| step.contains("tasks_open_by_due")),
             "{plan:?}"
         );
+    }
+
+    fn task_query(status: TaskStatus, due: DueFilter<'static>) -> TaskQuery<'static> {
+        TaskQuery {
+            status,
+            due,
+            page: None,
+            tag: None,
+            limit: 100,
+        }
+    }
+
+    // `(path, text)` of each task `query` lists, in order.
+    fn listed(db: &IndexDb, query: &TaskQuery) -> Vec<(String, String)> {
+        db.tasks(query)
+            .unwrap()
+            .into_iter()
+            .map(|listed| (listed.path, listed.task.text))
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+            .collect()
+    }
+
+    fn task_vault() -> (tempfile::TempDir, IndexDb) {
+        let (dir, mut db) = open();
+        index_note(
+            &mut db,
+            "work.md",
+            "---\ntitle: Work\n---\n- [ ] Ship ⏫ 📅 2026-12-09 #Release\n- [ ] Plan #ops\n\
+             - [x] Done 📅 2026-12-01 #ops\n",
+        );
+        index_note(
+            &mut db,
+            "home.md",
+            "- [ ] Rent 📅 2026-12-01\n- [ ] Paint\n",
+        );
+        index_note(&mut db, "templates/daily.md", "- [ ] From a template\n");
+        (dir, db)
+    }
+
+    #[test]
+    fn lists_every_task_open_first_by_due_day_undated_last() {
+        let (_dir, db) = task_vault();
+        let all = listed(&db, &task_query(TaskStatus::Any, DueFilter::Any));
+        assert_eq!(
+            all,
+            pairs(&[
+                ("home.md", "Rent"),
+                ("work.md", "Ship #Release"),
+                ("home.md", "Paint"),
+                ("work.md", "Plan #ops"),
+                ("work.md", "Done #ops"),
+            ])
+        );
+        let first = &db
+            .tasks(&task_query(TaskStatus::Open, DueFilter::Any))
+            .unwrap()[1];
+        assert_eq!(first.title, "Work");
+        assert_eq!(first.task.priority, Some(Priority::High));
+        assert_eq!(first.task.tags, vec!["release"]);
+        assert_eq!(first.task.line, 4);
+    }
+
+    #[test]
+    fn filters_tasks_by_status() {
+        let (_dir, db) = task_vault();
+        let done = listed(&db, &task_query(TaskStatus::Done, DueFilter::Any));
+        assert_eq!(done, pairs(&[("work.md", "Done #ops")]));
+        let open = listed(&db, &task_query(TaskStatus::Open, DueFilter::Any));
+        assert_eq!(open.len(), 4);
+    }
+
+    #[test]
+    fn filters_tasks_by_due_day() {
+        let (_dir, db) = task_vault();
+        let undated = listed(&db, &task_query(TaskStatus::Any, DueFilter::None));
+        assert_eq!(
+            undated,
+            pairs(&[("home.md", "Paint"), ("work.md", "Plan #ops")])
+        );
+        // Both ends inclusive, either end open.
+        let within = |from, to| {
+            listed(
+                &db,
+                &task_query(TaskStatus::Open, DueFilter::Within { from, to }),
+            )
+        };
+        assert_eq!(
+            within(Some("2026-12-01"), Some("2026-12-01")),
+            pairs(&[("home.md", "Rent")])
+        );
+        assert_eq!(
+            within(Some("2026-12-02"), None),
+            pairs(&[("work.md", "Ship #Release")])
+        );
+        assert_eq!(within(None, Some("2026-11-30")), vec![]);
+        assert_eq!(within(None, None).len(), 2);
+    }
+
+    #[test]
+    fn filters_tasks_by_page_and_by_tag_in_any_case() {
+        let (_dir, db) = task_vault();
+        let on_page = TaskQuery {
+            page: Some("home.md"),
+            ..task_query(TaskStatus::Any, DueFilter::Any)
+        };
+        assert_eq!(
+            listed(&db, &on_page),
+            pairs(&[("home.md", "Rent"), ("home.md", "Paint")])
+        );
+        let tagged = |tag| TaskQuery {
+            tag: Some(tag),
+            ..task_query(TaskStatus::Any, DueFilter::Any)
+        };
+        assert_eq!(
+            listed(&db, &tagged("OPS")),
+            pairs(&[("work.md", "Plan #ops"), ("work.md", "Done #ops")])
+        );
+        // A whole tag only, never part of one.
+        assert_eq!(listed(&db, &tagged("op")), vec![]);
+    }
+
+    #[test]
+    fn a_task_list_stops_at_its_limit() {
+        let (_dir, db) = task_vault();
+        let query = TaskQuery {
+            limit: 2,
+            ..task_query(TaskStatus::Any, DueFilter::Any)
+        };
+        assert_eq!(db.tasks(&query).unwrap().len(), 2);
     }
 
     #[test]

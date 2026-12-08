@@ -1,5 +1,5 @@
-// Pumps the whole app over a FakeBackend at a desktop window size, and counts widget
-// builds by type through Flutter's debug rebuild hook.
+// Pumps the whole app over a FakeBackend at a desktop window size (or a phone's), and counts
+// widget builds by type through Flutter's debug rebuild hook.
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -8,10 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 
-Future<FakeBackend> pumpShell(WidgetTester tester, {FakeBackend? backend}) async {
+Future<FakeBackend> pumpShell(
+  WidgetTester tester, {
+  FakeBackend? backend,
+  Size size = const Size(1440, 900),
+}) async {
   final fake = backend ?? FakeBackend();
   tester.view
-    ..physicalSize = const Size(1440, 900)
+    ..physicalSize = size
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(CortexMdApp(start: () async => fake));

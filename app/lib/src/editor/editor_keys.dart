@@ -1,7 +1,8 @@
 // The editor's keys, seen by the focused line before its EditableText: what crosses lines,
 // the undo log, open menus and whole blocks (Ctrl+Shift+Up/Down moves, Ctrl+D copies,
-// Ctrl+/ opens the block menu) is handled here; the rest (typing, moves within a line) is
-// left to it. Nothing is handled while an input method composes.
+// Ctrl+/ opens the block menu), and Alt+Up/Down between review threads, is handled here; the
+// rest (typing, moves within a line) is left to it. Nothing is handled while an input method
+// composes.
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -38,6 +39,44 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
         editor.closeMenu();
         return KeyEventResult.handled;
     }
+  }
+
+  // Alt+↓ and Alt+↑ step through the page's review threads, on any page that has them.
+  if (keys.isAltPressed && !command && !shift) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.arrowUp:
+        return done(editor.stepThread(key == LogicalKeyboardKey.arrowDown ? 1 : -1));
+    }
+  }
+
+  // A page that can't be edited takes moves, selection and copying; every other key that
+  // would change it is swallowed, as EditableText refuses the text input itself.
+  if (!editor.editable) {
+    if (command && key == LogicalKeyboardKey.keyC) {
+      editor.copy();
+      return KeyEventResult.handled;
+    }
+    if (command && key == LogicalKeyboardKey.keyA) return done(editor.selectAll());
+    // Ctrl+V, X, Z and the rest; within one line, EditableText's own refuse to edit.
+    if (command) return done(acrossLines);
+    return switch (key) {
+      LogicalKeyboardKey.arrowLeft ||
+      LogicalKeyboardKey.arrowRight ||
+      LogicalKeyboardKey.arrowUp ||
+      LogicalKeyboardKey.arrowDown => _arrow(
+        editor,
+        handle,
+        key,
+        shift: shift,
+        acrossLines: acrossLines,
+      ),
+      LogicalKeyboardKey.enter ||
+      LogicalKeyboardKey.numpadEnter ||
+      LogicalKeyboardKey.backspace ||
+      LogicalKeyboardKey.delete ||
+      LogicalKeyboardKey.tab => KeyEventResult.handled,
+      _ => KeyEventResult.ignored,
+    };
   }
 
   if (command && shift && !keys.isAltPressed) {
@@ -79,6 +118,9 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyI:
         editor.toggleMark(Mark.italic);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyU when !shift:
+        editor.toggleMark(Mark.underline);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyE:
         editor.toggleMark(Mark.code);

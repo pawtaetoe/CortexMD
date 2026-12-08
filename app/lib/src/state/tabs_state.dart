@@ -51,6 +51,10 @@ class CalendarTarget extends TabTarget {
   const CalendarTarget();
 }
 
+class TasksTarget extends TabTarget {
+  const TasksTarget();
+}
+
 // A space's Recent changes ("Changes in Team").
 class ChangesTarget extends TabTarget {
   const ChangesTarget(this.slug, this.name);
@@ -63,6 +67,23 @@ class ChangesTarget extends TabTarget {
 
   @override
   int get hashCode => slug.hashCode;
+}
+
+class IssuesTarget extends TabTarget {
+  const IssuesTarget();
+}
+
+// A repository's admin screens (docs/04 §5).
+class AdminTarget extends TabTarget {
+  const AdminTarget(this.repo);
+
+  final String repo;
+
+  @override
+  bool operator ==(Object other) => other is AdminTarget && other.repo == repo;
+
+  @override
+  int get hashCode => repo.hashCode;
 }
 
 class TabEntry {
@@ -167,6 +188,16 @@ class TabsState {
     if (closing == _active) _activate(list[at < list.length ? at : list.length - 1]);
   }
 
+  // Closes the tabs of `page` and its sub-pages, as they went to the Bin, and drops them
+  // from the reopen list; the active one gives way as `close` says.
+  void closeWithin(String page) {
+    bool gone(TabTarget target) => target is PageTarget && isWithin(target.path, page);
+    for (final tab in [...tabs.value]) {
+      if (gone(tab.target.value)) close(tab.id);
+    }
+    _closed.removeWhere((closed) => gone(closed.$2));
+  }
+
   // Reopens the last closed tab where it was; false when none is left.
   bool reopen() {
     if (_closed.isEmpty) return false;
@@ -180,6 +211,16 @@ class TabsState {
     final list = tabs.value;
     final at = list.indexOf(active);
     _activate(list[(at + by) % list.length]);
+  }
+
+  // Shows the `number`th tab (1 first), or the last for 9, as Ctrl+1 to 9 do.
+  void showNumbered(int number) {
+    final list = tabs.value;
+    if (number == 9) {
+      _activate(list.last);
+    } else if (number <= list.length) {
+      _activate(list[number - 1]);
+    }
   }
 
   // Moves the tab `id` to position `to` among the tabs (0 first).
@@ -240,7 +281,10 @@ class TabsState {
     SettingsTarget() => {'view': 'settings'},
     BinTarget(:final side) => {'view': 'bin', 'side': side},
     CalendarTarget() => {'view': 'calendar'},
+    TasksTarget() => {'view': 'tasks'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
+    IssuesTarget() => {'view': 'issues'},
+    AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
 
   static TabTarget? _target(Object? saved) {
@@ -252,10 +296,13 @@ class TabsState {
       'settings' => const SettingsTarget(),
       'bin' => BinTarget(saved['side'] as String? ?? 'local'),
       'calendar' => const CalendarTarget(),
+      'tasks' => const TasksTarget(),
       'changes' when saved['slug'] is String => ChangesTarget(
         saved['slug'] as String,
         saved['name'] as String? ?? '',
       ),
+      'issues' => const IssuesTarget(),
+      'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,
     };
   }

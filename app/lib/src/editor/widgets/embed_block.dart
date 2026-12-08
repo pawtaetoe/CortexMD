@@ -1,18 +1,64 @@
 // An `![[…]]` embed: an image shows in the page, scaled down to fit and decoded at the
-// size shown; any other file (a PDF too, for now) is a card with its name and size. The
-// file is looked up once per page and name.
+// size shown; a PDF shows its first page, drawn natively by hayro in Rust, over its name
+// and size; any other file is a card with its name and size. Each file is looked up once
+// per page and name, and a missing one again once the vault's files change.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../../rust/api/app.dart';
+import '../../rust/api/files.dart';
+import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
+import '../editor_backend.dart';
 import '../editor_controller.dart';
 
 const _images = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 const _maxHeight = 480.0;
+// A PDF's first page shows this wide at most, and this tall before it is drawn (A4).
+const _pdfWidth = 360.0;
+const _pdfAspect = 1 / 1.414;
 
-final _found = <(String, String), Future<Attachment>>{};
+// Files embeds name, and PDF pages drawn, kept for the session.
+abstract final class EmbedLookups {
+  static final _found = <(String, String), Future<Attachment>>{};
+  static final _missing = <(String, String)>{};
+  static final _pages = <(String, int), Future<PdfPage>>{};
+  // Bumped when missing files are looked up again, for their embeds to.
+  static final retried = ValueNotifier(0);
+
+  static Future<Attachment> find(EditorBackend backend, String page, String src) {
+    final key = (page, src);
+    return _found.putIfAbsent(key, () {
+      final found = backend.attachment(page, src);
+      found.then<void>(
+        (_) {},
+        onError: (Object _) {
+          _missing.add(key);
+        },
+      );
+      return found;
+    });
+  }
+
+  static Future<PdfPage> firstPage(EditorBackend backend, String file, int width) =>
+      _pages.putIfAbsent((file, width), () => backend.pdfFirstPage(file, width));
+
+  // Another vault opened: what was found was found in the last one.
+  static void vaultOpened() {
+    _found.clear();
+    _missing.clear();
+    _pages.clear();
+  }
+
+  // The vault's files changed: embeds whose file was missing look again.
+  static void vaultChanged() {
+    if (_missing.isEmpty) return;
+    _missing.forEach(_found.remove);
+    _missing.clear();
+    retried.value++;
+  }
+}
 
 class EmbedBlock extends StatelessWidget {
   const EmbedBlock({super.key, required this.editor, required this.src, this.name});
@@ -21,61 +67,124 @@ class EmbedBlock extends StatelessWidget {
   final String src;
   final String? name;
 
-  bool get _isImage => _images.contains(src.split('.').last.toLowerCase());
+  String get _type => src.split('.').last.toLowerCase();
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final shown = name ?? src.split('/').last;
-    final found = _found.putIfAbsent((
-      editor.pagePath,
-      src,
-    ), () => editor.backend.attachment(editor.pagePath, src));
-    return FutureBuilder<Attachment>(
-      future: found,
-      builder: (context, snapshot) {
-        final file = snapshot.data;
-        if (snapshot.hasError) {
-          return _Card(name: shown, note: 'File not found', palette: palette, missing: true);
-        }
-        if (file == null) return _Card(name: shown, note: '', palette: palette);
-        if (!_isImage) {
-          final pdf = src.toLowerCase().endsWith('.pdf');
-          return _Card(
-            name: shown,
-            note: '${pdf ? 'PDF · ' : ''}${_size(file.size.toInt())}',
-            palette: palette,
-          );
-        }
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final ratio = MediaQuery.devicePixelRatioOf(context);
-            final width = constraints.maxWidth;
-            final aspect = file.width != null && file.height != null && file.height! > 0
-                ? file.width! / file.height!
-                : null;
-            final height = aspect == null ? null : (width / aspect).clamp(0.0, _maxHeight);
+    return ValueListenableBuilder<int>(
+      valueListenable: EmbedLookups.retried,
+      builder: (context, _, _) => FutureBuilder<Attachment>(
+        future: EmbedLookups.find(editor.backend, editor.pagePath, src),
+        builder: (context, snapshot) {
+          final file = snapshot.data;
+          if (snapshot.hasError) {
+            return _Card(name: shown, note: 'File not found', palette: palette, missing: true);
+          }
+          if (file == null) return _Card(name: shown, note: '', palette: palette);
+          if (_type == 'pdf') {
+            return _PdfPreview(backend: editor.backend, file: file, name: shown);
+          }
+          if (!_images.contains(_type)) {
+            return _Card(name: shown, note: _size(file.size.toInt()), palette: palette);
+          }
+          return _image(file, shown, palette);
+        },
+      ),
+    );
+  }
+
+  Widget _image(Attachment file, String shown, Palette palette) => LayoutBuilder(
+    builder: (context, constraints) {
+      final ratio = MediaQuery.devicePixelRatioOf(context);
+      final width = constraints.maxWidth;
+      final aspect = file.width != null && file.height != null && file.height! > 0
+          ? file.width! / file.height!
+          : null;
+      final height = aspect == null ? null : (width / aspect).clamp(0.0, _maxHeight);
+      return Semantics(
+        image: true,
+        label: shown,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(Space.radius),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: _maxHeight),
+            child: Image.file(
+              File(file.path),
+              height: height,
+              fit: BoxFit.contain,
+              alignment: Alignment.centerLeft,
+              cacheWidth: (width * ratio).round(),
+              errorBuilder: (context, _, _) => _Card(
+                name: shown,
+                note: 'This image can’t be shown',
+                palette: palette,
+                missing: true,
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+String _size(int bytes) => switch (bytes) {
+  < 1024 => '$bytes B',
+  < 1024 * 1024 => '${(bytes / 1024).toStringAsFixed(0)} KB',
+  _ => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+};
+
+// A PDF's first page as a sheet of paper over its name and size; the sheet keeps an A4
+// shape while it is drawn, and a page that can't be drawn leaves the card alone.
+class _PdfPreview extends StatelessWidget {
+  const _PdfPreview({required this.backend, required this.file, required this.name});
+
+  final EditorBackend backend;
+  final Attachment file;
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final card = _Card(name: name, note: 'PDF · ${_size(file.size.toInt())}', palette: palette);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.clamp(0.0, _pdfWidth);
+        final pixels = (width * MediaQuery.devicePixelRatioOf(context)).round();
+        return FutureBuilder<PdfPage>(
+          future: EmbedLookups.firstPage(backend, file.path, pixels),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) return card;
+            final page = snapshot.data;
+            final aspect = page == null || page.height == 0 ? _pdfAspect : page.width / page.height;
             return Semantics(
               image: true,
-              label: shown,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(Space.radius),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: _maxHeight),
-                  child: Image.file(
-                    File(file.path),
-                    height: height,
-                    fit: BoxFit.contain,
-                    alignment: Alignment.centerLeft,
-                    cacheWidth: (width * ratio).round(),
-                    errorBuilder: (context, _, _) => _Card(
-                      name: shown,
-                      note: 'This image can’t be shown',
-                      palette: palette,
-                      missing: true,
+              label: 'First page of $name',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: width,
+                    height: width / aspect,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: palette.codeFill,
+                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      border: Border.all(color: palette.border),
+                    ),
+                    child: AnimatedOpacity(
+                      opacity: page == null ? 0 : 1,
+                      duration: Motion.reduced(context) ? Duration.zero : Motion.view,
+                      child: page == null || page.png.isEmpty
+                          ? null
+                          : Image.memory(page.png, fit: BoxFit.fill, gaplessPlayback: true),
                     ),
                   ),
-                ),
+                  const SizedBox(height: Space.sm),
+                  SizedBox(width: width, child: card),
+                ],
               ),
             );
           },
@@ -83,12 +192,6 @@ class EmbedBlock extends StatelessWidget {
       },
     );
   }
-
-  static String _size(int bytes) => switch (bytes) {
-    < 1024 => '$bytes B',
-    < 1024 * 1024 => '${(bytes / 1024).toStringAsFixed(0)} KB',
-    _ => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
-  };
 }
 
 class _Card extends StatelessWidget {

@@ -2,23 +2,49 @@
 // shell an in-memory one. Sides are named as app-core's commands take them: `local`,
 // `server`, `space:<slug>` or `shared:<root-slug>`.
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../editor/editor_backend.dart';
 import '../rust/api/app.dart';
 import '../rust/api/diagram.dart' as rust_diagram;
+import '../rust/api/files.dart';
+import '../rust/api/files.dart' as rust_files show clipboardImage, pdfFirstPage;
+import '../rust/api/import.dart';
+import '../rust/api/review.dart';
+import '../rust/api/review.dart' as rust_review show reviewThreads;
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
 import '../rust/api/settings.dart';
+import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
+import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
 import '../rust/api/views.dart';
 import 'device_store.dart';
+import 'github_calls.dart';
+import 'people_calls.dart';
+import 'repo_admin_calls.dart';
+import 'spell_calls.dart';
 
 abstract interface class Backend implements EditorBackend {
   // What the window keeps on this device.
   DeviceStore get device;
+
+  // The GitHub Work tier, the repository admin screens, and people and join links.
+  GitHubCalls get github;
+
+  RepoAdminCalls get repoAdmin;
+
+  PeopleCalls get people;
+
+  // Spell checking with the device's dictionaries or its own checker.
+  SpellCalls get spell;
+
+  // Imports the Notion export at `zip` where New page puts pages; again on the same zip
+  // resumes. Progress comes as `notion-import-progress` events.
+  Future<NotionImportDone> importNotion(String zip);
 
   // The open vault's folder, which keys what is kept per vault; null with none open.
   Future<String?> vaultRoot();
@@ -31,17 +57,30 @@ abstract interface class Backend implements EditorBackend {
   // Saves `frontmatter` and `body` over `base`, merging writes made since (docs/03 §2).
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body);
 
-  // As `markdownOf`, worked out off the UI thread, for saves.
-  Future<String> pageMarkdown(String docJson);
-
   // `frontmatter` with `edits` (key to JSON value, `null` removes); refuses a wrong shape.
   EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits);
 
   // A new Untitled page at the top of `side`; its path.
   Future<String> createPage(String side);
 
+  // A new Untitled page inside `parent`; its path.
+  Future<String> createSubPage(String parent);
+
+  // Copies `path` and its sub-pages beside it, titled "<title> (copy)"; the copy's path.
+  Future<String> duplicatePage(String path);
+
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
+
+  // Text shared from another app, as a paragraph at the end of `page`, or of a new page
+  // `title` at the top of `side`; that page and its rev.
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  });
 
   // Moves `path` inside `parent`, or to the top level of `side` (its own when null).
   Future<PageMoves> movePage(String path, {String? parent, String? side});
@@ -67,6 +106,9 @@ abstract interface class Backend implements EditorBackend {
 
   Future<Account> account();
 
+  // Sets the name others see; the account after.
+  Future<Account> renameAccount(String name);
+
   Future<List<DeviceEntry>> devices();
 
   // Revoking this device signs out here; the server settings after, else null.
@@ -83,8 +125,14 @@ abstract interface class Backend implements EditorBackend {
   // Events and dated tasks from `from` to `to` (`YYYY-MM-DD`), and those overdue on `today`.
   Future<CalendarRange> calendar(String from, String to, String today);
 
-  // Ticks a dated task on its page still at `rev`; the page's new rev.
+  // Ticks a task line on its page still at `rev`; the page's new rev.
   Future<String> setTaskDone(String path, String rev, int line, bool done);
+
+  // Task lines on every open side matching `filter`, open first by due day, undated last.
+  Future<TaskList> listTasks(TaskFilter filter);
+
+  // A new open task at the end of `page`, or of today's note when null; the page's path.
+  Future<String> addTask(String text, {String? due, String? page});
 
   // A new event page, its dates written with it; its path.
   Future<String> createEvent({
@@ -175,12 +223,30 @@ abstract interface class Backend implements EditorBackend {
 
 // app-core through flutter_rust_bridge.
 class RustBackend implements Backend {
-  RustBackend(this._app, this.device);
+  RustBackend(this._app, this.device, this.spell)
+    : github = RustGitHubCalls(_app),
+      repoAdmin = RustRepoAdminCalls(_app),
+      people = RustPeopleCalls(_app);
 
   final CortexApp _app;
 
   @override
   final DeviceStore device;
+
+  @override
+  final GitHubCalls github;
+
+  @override
+  final RepoAdminCalls repoAdmin;
+
+  @override
+  final PeopleCalls people;
+
+  @override
+  final SpellCalls spell;
+
+  @override
+  Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);
 
   @override
   Future<String?> vaultRoot() => _app.vaultRoot();
@@ -233,7 +299,22 @@ class RustBackend implements Backend {
   Future<String> createPage(String side) => _app.createPage(side: side);
 
   @override
+  Future<String> createSubPage(String parent) => _app.createSubPage(parent: parent);
+
+  @override
+  Future<String> duplicatePage(String path) => _app.duplicatePage(path: path);
+
+  @override
   Future<String> openToday() => _app.openToday();
+
+  @override
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  }) => _app.shareInto(page: page, side: side, title: title, text: text, subject: subject);
 
   @override
   Future<PageMoves> movePage(String path, {String? parent, String? side}) =>
@@ -273,6 +354,9 @@ class RustBackend implements Backend {
   Future<Account> account() => _app.account();
 
   @override
+  Future<Account> renameAccount(String name) => _app.renameAccount(name: name);
+
+  @override
   Future<List<DeviceEntry>> devices() => _app.devices();
 
   @override
@@ -297,6 +381,13 @@ class RustBackend implements Backend {
   @override
   Future<String> setTaskDone(String path, String rev, int line, bool done) =>
       _app.setTaskDone(path: path, rev: rev, line: line, done: done);
+
+  @override
+  Future<TaskList> listTasks(TaskFilter filter) => _app.tasks(filter: filter);
+
+  @override
+  Future<String> addTask(String text, {String? due, String? page}) =>
+      _app.addTask(text: text, due: due, page: page);
 
   @override
   Future<String> createEvent({
@@ -411,6 +502,51 @@ class RustBackend implements Backend {
 
   @override
   void foreground() => _app.foreground();
+
+  @override
+  Future<PdfPage> pdfFirstPage(String file, int width) =>
+      rust_files.pdfFirstPage(file: file, width: width);
+
+  @override
+  Future<ImportedEmbed> importFile(
+    String path,
+    String rev, {
+    int? at,
+    String? name,
+    required Uint8List bytes,
+  }) => _app.importFile(path: path, rev: rev, at: at, name: name, bytes: bytes);
+
+  @override
+  Future<Uint8List?> clipboardImage() => rust_files.clipboardImage();
+
+  @override
+  PageRights pageRights(String path) => _app.pageRights(path: path);
+
+  @override
+  List<ReviewThread> reviewThreads(String review) => rust_review.reviewThreads(review: review);
+
+  @override
+  Future<ThreadAnswer> startThread(String path, String anchor, String text) =>
+      _app.startThread(path: path, anchor: anchor, text: text);
+
+  @override
+  Future<PageDoc> replyThread(String path, String rev, String id, String text) =>
+      _app.replyThread(path: path, rev: rev, id: id, text: text);
+
+  @override
+  Future<PageDoc> resolveThread(String path, String rev, String id) =>
+      _app.resolveThread(path: path, rev: rev, id: id);
+
+  @override
+  Future<PageDoc> acceptChange(String path, String rev, String id) =>
+      _app.acceptChange(path: path, rev: rev, id: id);
+
+  @override
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) =>
+      _app.deleteThreadComment(path: path, id: id, index: index);
+
+  @override
+  Future<String?> signedInUser() async => (await serverState()).user;
 }
 
 // Words for a failed call: app-core's own, else a plain fallback.

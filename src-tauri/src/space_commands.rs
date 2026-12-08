@@ -24,9 +24,13 @@ const MEMBER_ROLES: [&str; 2] = ["editor", "viewer"];
 
 const NOT_HERE: &str = "That space isn’t on this device anymore.";
 
-// A failed space call in words for the user.
-fn space_failed(error: ApiError) -> CommandError {
+// A failed space call in words for the user: the server's own, when it says which rule
+// refused, else ours.
+pub(crate) fn space_failed(error: ApiError) -> CommandError {
     match error {
+        ApiError::Code(code @ (ErrorCode::PolicyDenied | ErrorCode::AlreadyExists), Some(said)) => {
+            CommandError::new(code, said)
+        }
         ApiError::Code(ErrorCode::PolicyDenied, _) => CommandError::new(
             ErrorCode::PolicyDenied,
             "Only the space’s owner can do that.",
@@ -400,6 +404,29 @@ mod tests {
         );
         let member = said(ErrorCode::AlreadyExists);
         assert_eq!(member["message"], "They’re already in this space.");
+        let offline = serde_json::to_value(space_failed(ApiError::Offline)).unwrap();
+        assert_eq!(offline["code"], "SERVER_OFFLINE");
+    }
+
+    #[test]
+    fn the_servers_own_words_reach_the_user() {
+        let said = |code, words: &str| {
+            let error = ApiError::Code(code, Some(words.to_owned()));
+            serde_json::to_value(space_failed(error)).unwrap()
+        };
+        assert_eq!(
+            said(ErrorCode::PolicyDenied, "A guest can't own a space."),
+            json!({ "code": "POLICY_DENIED", "message": "A guest can't own a space." }),
+        );
+        let member = said(
+            ErrorCode::AlreadyExists,
+            "They're already a member of this space.",
+        );
+        assert_eq!(member["message"], "They're already a member of this space.");
+        // "space does not exist" is the server's, not for people.
+        let gone = said(ErrorCode::NotFound, "space does not exist");
+        assert_eq!(gone["code"], "NOT_FOUND");
+        assert_ne!(gone["message"], "space does not exist");
     }
 
     #[test]

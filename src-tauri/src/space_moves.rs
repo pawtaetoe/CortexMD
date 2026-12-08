@@ -13,9 +13,10 @@ use vault_core::{ErrorCode, RevHash, Vault, VaultError, VaultPath, VaultService}
 
 use crate::account_commands::{failed, segment};
 use crate::commands::{CommandError, CommandResult, human, page_draft};
-use crate::server_api::ServerApi;
+use crate::server_api::{ApiError, ServerApi};
 use crate::server_link::Session;
 use crate::sides::{Side, Sides};
+use crate::space_commands::space_failed;
 use crate::space_sync::copy_synced;
 use crate::spaces::{Space, SpaceManager};
 use crate::sync_runner::{RunOutcome, Syncer};
@@ -76,11 +77,11 @@ pub async fn create_space(
     api.post(session, "/api/v1/spaces", &body)
         .await
         .map_err(|error| match error {
-            crate::server_api::ApiError::Code(ErrorCode::PolicyDenied, _) => CommandError::new(
+            ApiError::Code(ErrorCode::PolicyDenied, None) => CommandError::new(
                 ErrorCode::PolicyDenied,
                 "Guests can’t make spaces. Ask the server’s admin to make you a full user.",
             ),
-            other => failed(other),
+            other => space_failed(other),
         })
 }
 
@@ -220,7 +221,7 @@ impl SpaceMoves<'_> {
         self.api
             .post_done(&self.session, &route)
             .await
-            .map_err(failed)?;
+            .map_err(space_failed)?;
         end_job(self.data_dir);
         self.spaces.refresh_soon();
         self.step(BACK_STEPS, BACK_STEPS);

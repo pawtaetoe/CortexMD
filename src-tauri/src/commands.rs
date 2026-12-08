@@ -783,7 +783,7 @@ pub async fn compare_version(
     Ok(hunk_views(hunks))
 }
 
-fn hunk_views(hunks: Vec<Vec<DiffLine>>) -> Vec<Vec<DiffLineView>> {
+pub(crate) fn hunk_views(hunks: Vec<Vec<DiffLine>>) -> Vec<Vec<DiffLineView>> {
     hunks
         .into_iter()
         .map(|hunk| {

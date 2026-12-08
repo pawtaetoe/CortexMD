@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
-use vault_core::ErrorCode;
+use vault_core::{ErrorCode, VaultPath};
 
 use crate::AppState;
 use crate::account_commands::{checked_name, failed, invalid, segment, session};
@@ -15,6 +15,7 @@ use crate::presence::PageEditors;
 use crate::server_api::ApiError;
 use crate::server_commands::server_answers;
 use crate::sides::Side;
+use crate::space_history::{ChangeVersions, change_versions};
 use crate::space_moves::{Progress, SpaceMoves, create_space as create_on_server};
 use crate::spaces::{AGENT_ACCESS, Member, Space};
 
@@ -368,6 +369,30 @@ pub async fn space_changes(
         .await
         .map_err(space_failed)?;
     Ok(qualified(slug, changes))
+}
+
+// What the change at `commit` did to the space page at `path` (as the webview names it),
+// from the server's history: `{ before, after, hunks }`, `before` null where the change made
+// the page and `after` null where it deleted it.
+#[tauri::command]
+pub async fn space_change_versions(
+    state: State<'_, AppState>,
+    path: String,
+    commit: String,
+) -> CommandResult<ChangeVersions> {
+    let (slug, page) = match Side::of(&path) {
+        (Side::Space(slug), page) => (slug, VaultPath::parse(page)?),
+        _ => {
+            let message = "Only a space’s pages have changes on the server.";
+            return Err(CommandError::new(ErrorCode::PathInvalid, message));
+        }
+    };
+    let vault_id = state
+        .spaces
+        .vault_id(&slug)
+        .ok_or_else(|| CommandError::new(ErrorCode::NotFound, NOT_HERE))?;
+    let session = session(&state.server).await?;
+    change_versions(state.server.api(), &session, &vault_id, &page, &commit).await
 }
 
 // The space page the webview is editing, or null when none is.

@@ -38,6 +38,7 @@ mod server_link;
 mod share_inbox;
 mod sides;
 mod space_commands;
+mod space_history;
 mod space_links;
 mod space_moves;
 mod space_sync;
@@ -781,6 +782,7 @@ pub fn run() {
             space_commands::make_space,
             space_commands::space_to_personal,
             space_commands::space_changes,
+            space_commands::space_change_versions,
             space_commands::set_editing,
             space_commands::space_presence,
             peer_commands::peers_list,

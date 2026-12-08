@@ -56,6 +56,13 @@ export const onSpaceCopyProgress = (handler) =>
 // `[{ commit, at, path, user, name, actor }]`, `path` as the app names pages.
 export const spaceChanges = (slug, before) => invoke('space_changes', { slug, before })
 
+// What the change at `commit` did to the space page at `path`, from the server's history:
+// `{ before, after, hunks }`, `before` null where it made the page and `after` null where it
+// deleted it; `hunks` as `compareVersion` gives them, `removed` lines only before and
+// `added` lines only after.
+export const spaceChangeVersions = (path, commit) =>
+  invoke('space_change_versions', { path, commit })
+
 // Says which space page is being edited here (`null`: none), so its other members see it.
 export const setEditing = (path) => invoke('set_editing', { path })
 

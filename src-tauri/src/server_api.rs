@@ -57,6 +57,16 @@ impl ServerApi {
         read(self.send(self.request(session, Method::GET, path)).await?).await
     }
 
+    // `GET <path>` with the device token, its body as bytes.
+    pub async fn get_bytes(&self, session: &Session, path: &str) -> ApiResult<Vec<u8>> {
+        let response = self.send(self.request(session, Method::GET, path)).await?;
+        let bytes = response.bytes().await.map_err(|error| {
+            eprintln!("The server's answer didn't arrive whole: {error}");
+            ApiError::Offline
+        })?;
+        Ok(bytes.to_vec())
+    }
+
     // `POST <path>` with `body` and the device token, read as `T`.
     pub async fn post<B: Serialize, T: DeserializeOwned>(
         &self,

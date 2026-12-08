@@ -4,8 +4,8 @@ import { formatWhen } from '../pages/history.js'
 import { DiffHunks, DiffSkeleton } from '../panels/DiffHunks.jsx'
 import { smallButton } from '../panels/settingsControls.js'
 import { plainPath } from '../vault/sides.js'
-import { compareVersion, errorMessage, noteHistory } from '../vault/vault.js'
-import { spaceChanges } from '../vault/spaces.js'
+import { errorMessage } from '../vault/vault.js'
+import { spaceChangeVersions, spaceChanges } from '../vault/spaces.js'
 import { spacePage } from './useSpaces.js'
 
 // How many changes the server sends at a time.
@@ -18,18 +18,12 @@ export function changeAuthor(change, self) {
   return change.user === self ? 'Your agent' : `${name}’s agent`
 }
 
-// The version a change replaced, from the page's history here (vault.js `noteHistory`
-// entries, newest first): the first one replaced at or after the change, as a change from
-// another device lands here once synced. Null when none is kept, as for a page it made.
-export function versionBefore(entries, at) {
-  return entries.findLast((entry) => entry.replacedAt >= at) ?? null
+// What a change did to its page in a line, before its diff.
+export function changeSummary({ before, after }) {
+  if (before === null) return 'This change made the page.'
+  if (after === null) return 'This change deleted the page.'
+  return 'Green lines are what this change added, red ones what it removed.'
 }
-
-// Compared with the page now, lines there now read as added and lines gone as removed;
-// `compareVersion` gives them the other way round, as restoring sees them.
-const SWAP = { added: 'removed', removed: 'added', same: 'same' }
-const fromVersion = (hunks) =>
-  hunks.map((hunk) => hunk.map((line) => ({ ...line, kind: SWAP[line.kind] })))
 
 // A space's Recent changes (docs/06 §8), in a tab of its own: the newest changes, who made
 // them, to which page and when, each opening its diff on click, with older ones on demand.
@@ -158,7 +152,7 @@ function ChangeRow({ change, self, titles, onOpen }) {
       </button>
       {open && (
         <div id={`${id}-diff`} className="fade-enter space-y-3 px-3 pt-1 pb-3">
-          <ChangeDiff path={change.path} at={change.at} />
+          <ChangeDiff path={change.path} commit={change.commit} />
           {listed ? (
             <button
               type="button"
@@ -176,26 +170,21 @@ function ChangeRow({ change, self, titles, onOpen }) {
   )
 }
 
-// What a change did, against the page now, from the page's history here.
-function ChangeDiff({ path, at }) {
-  // null while loading, `{ hunks }`, `{ none: true }` or `{ error }`.
+// What a change did, from the space's history on the server.
+function ChangeDiff({ path, commit }) {
+  // null while loading, `{ before, after, hunks }` or `{ error }`.
   const [diff, setDiff] = useState(null)
   const [tries, setTries] = useState(0)
   useEffect(() => {
     let current = true
-    const load = async () => {
-      const before = versionBefore((await noteHistory(path)).entries, at)
-      if (!before) return { none: true }
-      return { hunks: fromVersion(await compareVersion(path, before.hash)) }
-    }
-    load().then(
+    spaceChangeVersions(path, commit).then(
       (found) => current && setDiff(found),
       (error) => current && setDiff({ error: errorMessage(error) }),
     )
     return () => {
       current = false
     }
-  }, [path, at, tries])
+  }, [path, commit, tries])
 
   if (!diff) return <DiffSkeleton />
   if (diff.error) {
@@ -215,26 +204,16 @@ function ChangeDiff({ path, at }) {
       </div>
     )
   }
-  if (diff.none) {
-    return (
-      <p className="text-sm text-stone-500 dark:text-stone-400">
-        No earlier version of this page is kept on this device, so there’s nothing to compare.
-      </p>
-    )
-  }
   if (!diff.hunks.length) {
     return (
       <p className="text-sm text-stone-500 dark:text-stone-400">
-        The page reads the same now as before this change.
+        The page’s text reads the same after this change as before it.
       </p>
     )
   }
   return (
     <div className="space-y-2">
-      <p className="text-sm text-stone-500 dark:text-stone-400">
-        Compared with the page now: green lines are in it now, red ones were there before this
-        change.
-      </p>
+      <p className="text-sm text-stone-500 dark:text-stone-400">{changeSummary(diff)}</p>
       <DiffHunks hunks={diff.hunks} />
     </div>
   )

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ChangesView, changeAuthor, versionBefore } from '../ChangesView.jsx'
+import { ChangesView, changeAuthor, changeSummary } from '../ChangesView.jsx'
 import { MembersSheet, memberSuggestions } from '../MembersSheet.jsx'
 import { SpaceMenu } from '../SpaceMenu.jsx'
 import { editingText } from '../useSpaces.js'
@@ -193,15 +193,10 @@ describe('recent changes', () => {
     expect(changeAuthor(change, 'bob')).toBe('You')
   })
 
-  it('compares with the version the change replaced', () => {
-    const entries = [
-      { hash: 'c', replacedAt: 300 },
-      { hash: 'b', replacedAt: 200 },
-      { hash: 'a', replacedAt: 100 },
-    ]
-    expect(versionBefore(entries, 150).hash).toBe('b')
-    expect(versionBefore(entries, 200).hash).toBe('b')
-    expect(versionBefore(entries, 400)).toBeNull()
+  it('says whether a change made, deleted or edited its page', () => {
+    expect(changeSummary({ before: null, after: 'Plan\n' })).toBe('This change made the page.')
+    expect(changeSummary({ before: 'Plan\n', after: null })).toBe('This change deleted the page.')
+    expect(changeSummary({ before: 'Plan\n', after: 'Plan\nSteps\n' })).toContain('added')
   })
 
   it('lists them and opens a page from its diff', async () => {
@@ -222,10 +217,25 @@ describe('recent changes', () => {
     )
     expect(invoke).toHaveBeenCalledWith('space_changes', { slug: 'team' })
     expect(document.body.textContent).toContain('Bob’s agent')
-    answers.note_history = { entries: [] }
+    answers.space_change_versions = {
+      before: 'Plan\n',
+      after: 'Plan\nSteps\n',
+      hunks: [
+        [
+          { kind: 'same', text: 'Plan' },
+          { kind: 'added', text: 'Steps' },
+        ],
+      ],
+    }
     await act(async () => document.querySelector('[aria-expanded="false"]').click())
     await act(async () => {})
-    expect(document.body.textContent).toContain('No earlier version of this page is kept')
+    // The diff comes from the server's history of that commit, not this device's.
+    expect(invoke).toHaveBeenCalledWith('space_change_versions', {
+      path: 'space:team:Plan.md',
+      commit: 'x1',
+    })
+    expect(document.body.textContent).toContain('what this change added')
+    expect(document.body.textContent).toContain('Steps')
     await act(async () => button('Open Plan').click())
     expect(onOpen).toHaveBeenCalledWith({ path: 'space:team:Plan.md', title: 'Plan' })
   })

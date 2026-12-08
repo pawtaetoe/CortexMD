@@ -39,6 +39,16 @@ function type(text) {
   }
 }
 
+describe('chemistry', () => {
+  it('draws \\ce formulas instead of an error', () => {
+    open('$\\ce{H2SO4 -> 2H+ + SO4^2-}$')
+    const rendered = editor.view.dom.querySelector('[data-type="inline-math"]')
+    expect(rendered.querySelector('.katex')).not.toBeNull()
+    expect(rendered.querySelector('.katex-error')).toBeNull()
+    expect(markdown()).toBe('$\\ce{H2SO4 -> 2H+ + SO4^2-}$\n')
+  })
+})
+
 describe('setMathBlock', () => {
   it('replaces an empty paragraph with an empty equation and asks to edit it', () => {
     const edits = open('Intro\n\n')

@@ -1,6 +1,8 @@
 import { Extension, InputRule } from '@tiptap/core'
 import { BlockMath, InlineMath } from '@tiptap/extension-mathematics'
 import { NodeSelection, Plugin, PluginKey, Selection } from '@tiptap/pm/state'
+// Adds `\ce` and `\pu` chemistry to the shared KaTeX instance.
+import 'katex/contrib/mhchem'
 
 // Pandoc rule: `$` hugs non-space content; closing `$` not followed by a digit.
 export const INLINE_MATH_PATTERN = /^\$([^\s$](?:[^$\n]*[^\s$])?)\$(?![0-9$])/

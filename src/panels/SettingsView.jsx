@@ -1,6 +1,9 @@
+import { useState } from 'react'
 import { FONT_SIZES, FONT_STYLES } from '../pages/noteFont.js'
 import { NOTE_WIDTHS } from '../pages/noteWidth.js'
 import { GitHubSettings } from '../github/GitHubSettings.jsx'
+import { PeersSettings } from '../peers/PeersSettings.jsx'
+import { AccountSettings } from '../server/AccountSettings.jsx'
 import { AgentAccessSettings } from './AgentAccessSettings.jsx'
 import { ServerSettings } from './ServerSettings.jsx'
 import { SettingsSection } from './SettingsSection.jsx'
@@ -13,20 +16,30 @@ import { SegmentedControl } from '../ui/SegmentedControl.jsx'
 // - `font`, `onFont(kind, id)`: every note's default `{ style, size }` (noteFont.js); a
 //   page's ⋯ menu can set its own.
 // - `onServerChange(info)`: Server was turned on or off or paired (vault.js `serverInfo`).
+// - `serverVersion`: goes up when the server changed elsewhere (a join link), reading the
+//   server's sections again.
 // - `onManageRepos()`: opens the Repository admin tab.
 // - `onImportNotion()`, `importing`: starts Import from Notion (desktop only), and whether
 //   one is running.
-// Server, GitHub and Agent access load and change their own settings.
+// Server, the account sections, Peers, GitHub and Agent access load and change their own
+// settings; the account sections show while the server is on and this device paired.
 export function SettingsView({
   width,
   onWidth,
   font,
   onFont,
   onServerChange,
+  serverVersion = 0,
   onManageRepos,
   onImportNotion,
   importing,
 }) {
+  // The server settings Server shows (vault.js `serverInfo`), null until read.
+  const [server, setServer] = useState(null)
+  // Goes up when this device signed itself out, reading Server again.
+  const [signedOut, setSignedOut] = useState(0)
+  const paired = Boolean(server?.enabled && server?.deviceId)
+  const serverKey = `${server?.url}:${paired && server.deviceId}`
   const choices = [
     {
       label: 'Note width',
@@ -70,7 +83,21 @@ export function SettingsView({
             </div>
           ))}
         </SettingsSection>
-        <ServerSettings onChange={onServerChange} />
+        <ServerSettings
+          key={`${serverVersion}:${signedOut}`}
+          onChange={onServerChange}
+          onInfo={setServer}
+        />
+        {paired && (
+          <AccountSettings
+            key={`${serverKey}:${serverVersion}`}
+            onSignedOut={(info) => {
+              onServerChange(info)
+              setSignedOut((count) => count + 1)
+            }}
+          />
+        )}
+        {server && <PeersSettings version={`${serverKey}:${serverVersion}`} />}
         <GitHubSettings onManage={onManageRepos} />
         {/* Coding agents don't run on phones, so there is no endpoint (docs/02 §6). */}
         {!isMobile && <AgentAccessSettings />}

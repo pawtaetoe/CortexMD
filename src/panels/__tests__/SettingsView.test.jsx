@@ -5,12 +5,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsView } from '../SettingsView.jsx'
 
 vi.mock('../AgentAccessSettings.jsx', () => ({ AgentAccessSettings: () => null }))
-vi.mock('../ServerSettings.jsx', () => ({ ServerSettings: () => null }))
+// Server reports `serverNow` as read, as the real one does.
+vi.mock('../ServerSettings.jsx', async () => {
+  const { useEffect } = await import('react')
+  return {
+    ServerSettings: ({ onInfo }) => {
+      useEffect(() => {
+        if (serverNow) onInfo(serverNow)
+      }, [onInfo])
+      return null
+    },
+  }
+})
 vi.mock('../../github/GitHubSettings.jsx', () => ({ GitHubSettings: () => null }))
+vi.mock('../../server/AccountSettings.jsx', () => ({
+  AccountSettings: () => <p>Account sections</p>,
+}))
+vi.mock('../../peers/PeersSettings.jsx', () => ({ PeersSettings: () => <p>Peers section</p> }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, onWidth, onFont, onImportNotion
+let root, container, onWidth, onFont, onImportNotion, serverNow
 
 function mount(width = 'm', importing = false) {
   act(() =>
@@ -33,6 +48,7 @@ beforeEach(() => {
   onWidth = vi.fn()
   onFont = vi.fn()
   onImportNotion = vi.fn()
+  serverNow = null
 })
 
 afterEach(() => {
@@ -47,6 +63,22 @@ const key = (element, name) =>
   act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })))
 
 describe('SettingsView', () => {
+  it('shows Peers once Server is read, and the account sections only while paired', () => {
+    mount()
+    expect(container.textContent).not.toContain('Peers section')
+    act(() => root.unmount())
+    root = createRoot(container)
+    serverNow = { enabled: true, url: 'https://notes.example.com', deviceId: null }
+    mount()
+    expect(container.textContent).toContain('Peers section')
+    expect(container.textContent).not.toContain('Account sections')
+    act(() => root.unmount())
+    root = createRoot(container)
+    serverNow = { ...serverNow, deviceId: 'laptop' }
+    mount()
+    expect(container.textContent).toContain('Account sections')
+  })
+
   it('is a page titled Settings with the appearance choices in a named section', () => {
     mount()
     expect(container.querySelector('h1').textContent).toBe('Settings')

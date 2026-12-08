@@ -1,6 +1,6 @@
 import { ancestorPages } from '../pages/noteTree.js'
 import { isModShortcut } from '../ui/keys.js'
-import { SIDE_LABELS, plainPath, sideOf } from '../vault/sides.js'
+import { plainPath, sideLabel, sideOf } from '../vault/sides.js'
 import { searchDetail } from './search.js'
 
 // What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
@@ -137,7 +137,7 @@ export function templateCommands(templates, labelSides = false) {
       id: `template:${encodeURIComponent(template.path)}`,
       title: `New from template: ${template.title}`,
       hint: labelSides
-        ? `A new page from this ${SIDE_LABELS[sideOf(template.path)]} template`
+        ? `A new page from this ${sideLabel(sideOf(template.path))} template`
         : 'A new page from this template, its placeholders filled',
       keywords: ['new', 'template', 'create', 'page'],
       action: { kind: 'template', path: template.path, title: template.title },
@@ -204,7 +204,7 @@ export function paletteOptions(noteResults, recent, commands, titles, labelSides
     id,
     group,
     title: note.title,
-    side: labelSides ? SIDE_LABELS[sideOf(note.path)] : null,
+    side: labelSides ? sideLabel(sideOf(note.path)) : null,
     parent: parentPath(note.path, titles),
     hint,
     action: { kind: 'open', path: note.path, title: note.title },

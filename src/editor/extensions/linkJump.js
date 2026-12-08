@@ -2,7 +2,7 @@ import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { plainPath } from '../../vault/sides.js'
-import { targetPath } from '../pageLinks.js'
+import { spaceLinkTarget, targetPath } from '../pageLinks.js'
 import { toWikilinkMarkdown } from './wikilink.js'
 
 const LINK_FLASH_KEY = new PluginKey('linkFlash')
@@ -18,11 +18,14 @@ const leafMarkdown = (leaf) => (leaf.type.name === 'wikilink' ? toWikilinkMarkdo
 // - The first page link to `path`, matched as the index does (any case, heading or alias).
 // - Else the start of the first text block holding `snippet`, the link's line in Linked from.
 export function linkSpot(doc, path, snippet) {
-  const wanted = plainPath(path).toLowerCase()
+  // A space page is linked as `@<slug>/…` from outside its space.
+  const wanted = [plainPath(path), spaceLinkTarget(path) && `${spaceLinkTarget(path)}.md`]
+    .filter(Boolean)
+    .map((each) => each.toLowerCase())
   let spot = null
   doc.descendants((node, pos) => {
     const linked = node.type.name === 'wikilink' && targetPath(node.attrs.target).toLowerCase()
-    if (!spot && linked === wanted) spot = { caret: pos, block: doc.resolve(pos).before() }
+    if (!spot && wanted.includes(linked)) spot = { caret: pos, block: doc.resolve(pos).before() }
     return !spot
   })
   if (spot) return spot

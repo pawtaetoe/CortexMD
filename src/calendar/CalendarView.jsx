@@ -15,7 +15,7 @@ import {
 } from './calendarDates.js'
 import { createEvent, moveEvent } from './calendarEdits.js'
 import { calendarRange, errorMessage, setTaskDone } from '../vault/vault.js'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { sideLabel, sideOf } from '../vault/sides.js'
 import { CalendarAgenda } from './CalendarAgenda.jsx'
 import { MonthGrid, WeekGrid, cellKey, cellTime } from './CalendarGrids.jsx'
 import { NewEventDialog } from './NewEventDialog.jsx'
@@ -231,9 +231,9 @@ export function CalendarView({
     moveFocus,
     open: (item) => onOpen({ path: item.path, title: item.title }, 'body'),
     // The side an item's page is on, as shown, else null.
-    side: (item) => (labelSides ? SIDE_LABELS[sideOf(item.path)] : null),
+    side: (item) => (labelSides ? sideLabel(sideOf(item.path)) : null),
     // ", on Server" for screen readers, else ''.
-    sideWords: (item) => (labelSides ? `, on ${SIDE_LABELS[sideOf(item.path)]}` : ''),
+    sideWords: (item) => (labelSides ? `, on ${sideLabel(sideOf(item.path))}` : ''),
     // `hour`: the clicked week cell's (ALL_DAY for the all-day row), null in Month.
     newEvent: (day, hour, opener) => {
       if (readOnly) return

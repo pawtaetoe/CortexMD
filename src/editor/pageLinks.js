@@ -1,10 +1,33 @@
-import { onSide, plainPath, sideOf } from '../vault/sides.js'
+import {
+  isSpaceSide,
+  onSide,
+  plainPath,
+  sideLabel,
+  sideOf,
+  spaceOf,
+  spaceSide,
+} from '../vault/sides.js'
 
 // Notes shown when nothing is typed yet.
 const RECENT_LIMIT = 8
 
-// `[[target]]` of a note path: the path inside its side's vault without `.md` (docs/01 §1).
-export const linkTarget = (path) => plainPath(path).replace(/\.md$/, '')
+// A link into a space from outside it: `[[@<slug>/<path>]]` (docs/06 §5).
+const SPACE_LINK = /^@([^/]+)\/(.+)$/
+
+// `[[target]]` of a note path from the page at `from` (the note itself when left out): the
+// path inside its side's vault without `.md` (docs/01 §1), with `@<slug>/` in front for a
+// space page linked from outside that space.
+export function linkTarget(path, from = path) {
+  const target = plainPath(path).replace(/\.md$/, '')
+  const slug = spaceOf(path)
+  return slug !== null && sideOf(from) !== sideOf(path) ? `@${slug}/${target}` : target
+}
+
+// The same as `linkTarget` from outside its space, for a space page; null for other pages.
+export function spaceLinkTarget(path) {
+  const slug = spaceOf(path)
+  return slug === null ? null : `@${slug}/${linkTarget(path)}`
+}
 
 // Where a link may be typed: not in code, where `[[` and `@` are literal.
 export function linkAllowedAt($pos) {
@@ -14,23 +37,25 @@ export function linkAllowedAt($pos) {
 }
 
 // Picker choices for `query`: matching notes other than `currentPath`, then "Create" for a
-// title no note has yet.
+// title no note has yet. A page in a space offers only that space's pages, as its links
+// never reach outside it (docs/06 §5).
 // - `notes`: `{ path, title }` hits, best first, possibly repeating a path.
 export function pagePickerItems(query, notes, currentPath) {
   const seen = new Set([currentPath])
   const matches = []
+  const inSpace = isSpaceSide(sideOf(currentPath))
   for (const note of notes) {
     if (seen.has(note.path)) continue
     seen.add(note.path)
+    if (inSpace && sideOf(note.path) !== sideOf(currentPath)) continue
+    const side = sideOf(note.path)
     matches.push({
       id: `note:${note.path}`,
       kind: 'note',
       path: note.path,
       title: note.title,
       hint:
-        sideOf(note.path) === 'server'
-          ? `Server · ${linkTarget(note.path)}`
-          : linkTarget(note.path),
+        side === 'local' ? linkTarget(note.path) : `${sideLabel(side)} · ${linkTarget(note.path)}`,
     })
   }
   const title = query.trim()
@@ -46,16 +71,25 @@ export function pagePickerItems(query, notes, currentPath) {
 // The note path a `[[target]]` or `[[target#heading]]` points at, inside its side's vault.
 export const targetPath = (target) => `${target.split('#')[0].trim()}.md`
 
-// The page a `[[target]]` in the page at `from` opens: on `from`'s own side if it has one
-// there, else on the other side if that has one, else (missing) on its own side.
-// - `titles`: page path to title, both sides' pages.
+// The page a `[[target]]` in the page at `from` opens:
+// - `[[@slug/path]]`: that page in the space, from anywhere; missing while it isn't open.
+// - In a space: the page in the same space, never outside it.
+// - Else on `from`'s own side if it has one there, else on the other side if that has one,
+//   else (missing) on its own side.
+// - `titles`: page path to title, every open root's pages.
 export function linkedPath(target, titles, from) {
   const path = targetPath(target)
+  const space = SPACE_LINK.exec(path)
+  if (space) return onSide(spaceSide(space[1]), space[2])
   const side = sideOf(from)
   const own = onSide(side, path)
+  if (isSpaceSide(side)) return own
   const other = onSide(side === 'server' ? 'local' : 'server', path)
   return titles.has(own) || !titles.has(other) ? own : other
 }
+
+// Whether `[[target]]` links into a space from outside it.
+export const isSpaceLink = (target) => SPACE_LINK.test(target)
 
 // What a link to `target` from the page at `from` shows: the page's title, else the last
 // part of its path.
@@ -77,10 +111,10 @@ export function isPageLinkLine(paragraph) {
   return links === 1 && !other
 }
 
-// Replaces the typed `[[query` or `@query` at `range` with a link to `path`, then a space
-// unless `trailingSpace` is false.
-export function insertPageLink(editor, range, path, { trailingSpace = true } = {}) {
-  const link = { type: 'wikilink', attrs: { target: linkTarget(path) } }
+// Replaces the typed `[[query` or `@query` at `range` with a link to `path` from the page at
+// `from`, then a space unless `trailingSpace` is false.
+export function insertPageLink(editor, range, path, { from = path, trailingSpace = true } = {}) {
+  const link = { type: 'wikilink', attrs: { target: linkTarget(path, from) } }
   return editor
     .chain()
     .focus()

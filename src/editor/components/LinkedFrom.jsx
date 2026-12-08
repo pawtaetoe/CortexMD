@@ -4,7 +4,7 @@ import { movedPath } from '../../pages/pageMoves.js'
 import { openOnClick } from '../../tabs/openIntent.js'
 import { refocus } from '../../ui/refocus.js'
 import { SideLabel } from '../../ui/SideLabel.jsx'
-import { SIDE_LABELS, sideOf } from '../../vault/sides.js'
+import { sideLabel, sideOf } from '../../vault/sides.js'
 import { linkedFrom } from '../../vault/vault.js'
 
 // Entries shown before "Show more", so a page many link to stays quick to draw.
@@ -124,7 +124,7 @@ export function LinkedFrom({ root, path, titles, labelSides = false, onOpen, onL
                   <span className="min-w-0 truncate text-sm font-medium text-stone-800 dark:text-stone-100">
                     {link.title}
                   </span>
-                  {labelSides && <SideLabel side={SIDE_LABELS[sideOf(link.path)]} />}
+                  {labelSides && <SideLabel side={sideLabel(sideOf(link.path))} />}
                 </span>
                 <span className="block truncate text-sm text-stone-500 dark:text-stone-400">
                   {link.snippet}

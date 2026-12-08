@@ -1,5 +1,5 @@
 import { copyText } from '../ui/clipboard.js'
-import { plainPath, sideOf } from '../vault/sides.js'
+import { plainPath, sideOf, spaceOf } from '../vault/sides.js'
 
 // Agents run outside the app, so asking for a review copies a prompt for the user's agent
 // (docs/02 §1, docs/03 §4 item 1); the agent reads the page itself for its rev_hash.
@@ -12,9 +12,12 @@ const MODE_STEPS = {
 }
 
 // The page's path as an agent's MCP tools name it (docs/02 §6): Server pages as they are,
-// Local ones under `@local/` while the Server side is open too.
+// space pages under `@<slug>/` (docs/06 §4), Local ones under `@local/` while the Server
+// side is open too.
 export function agentPath(path, serverActive) {
   if (sideOf(path) === 'server') return plainPath(path)
+  const slug = spaceOf(path)
+  if (slug !== null) return `@${slug}/${plainPath(path)}`
   return serverActive ? `@local/${path}` : path
 }
 

@@ -1,4 +1,4 @@
-import { sideOf } from '../vault/sides.js'
+import { isSpaceSide, sideOf } from '../vault/sides.js'
 
 // Moving pages between parents (docs/01 §1, Sub-Pages): where a page may go, and the move.
 // Paths compare case-insensitively, as the vault does.
@@ -20,10 +20,14 @@ export function parentOf(path) {
 }
 
 // Whether `page` may move inside `parent` (null: the top level of `side`, the page's own
-// when left out): never into itself or its sub-pages, and not where it already is.
+// when left out): never into itself or its sub-pages, not where it already is, and never
+// between a space and anything else (docs/06 §6: Make into a space… does that).
 export function canMoveTo(page, parent, side = sideOf(page)) {
+  const from = sideOf(page)
+  const to = parent === null ? side : sideOf(parent)
+  if (from !== to && (isSpaceSide(from) || isSpaceSide(to))) return false
   if (parent !== null && isWithin(parent, page)) return false
-  if (parent === null && side !== sideOf(page)) return true
+  if (parent === null && side !== from) return true
   const current = parentOf(page)
   return (current === null ? null : slug(current)) !== (parent === null ? null : slug(parent))
 }

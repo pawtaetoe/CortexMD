@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { IS_APPLE } from '../panels/palette.js'
 import { AdminIcon, CalendarIcon, IssuesIcon, SettingsIcon } from '../sidebar/Sidebar.jsx'
 import { FlipGroup } from '../ui/FlipGroup.jsx'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { sideLabel, sideOf } from '../vault/sides.js'
 
 // The drag data type of a tab, so other drags (pages, files, text) are ignored.
 const TAB_DRAG = 'application/x-cortex-tab'
@@ -109,7 +109,7 @@ export function TabStrip({
                 tab={tab}
                 title={tabTitle(tab, titles)}
                 icon={tab.kind === 'note' ? icons.get(tab.path) : null}
-                side={labelSides && tab.kind === 'note' ? SIDE_LABELS[sideOf(tab.path)] : null}
+                side={labelSides && tab.kind === 'note' ? sideLabel(sideOf(tab.path)) : null}
                 active={tab.id === state.active}
                 stop={tab.id === stop}
                 lifted={drag?.id === tab.id}

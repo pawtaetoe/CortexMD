@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { errorMessage, searchNotes } from '../vault/vault.js'
-import { SIDE_LABELS, sideOf } from '../vault/sides.js'
+import { sideLabel, sideOf } from '../vault/sides.js'
 
 // Wait after the last keystroke before searching.
 const SEARCH_DELAY_MS = 150
@@ -46,5 +46,5 @@ export function useNoteSearch(query) {
 // the hit's side, Server or Local, while `labelSides`.
 export function searchDetail(result, labelSides = false) {
   const detail = result.attachment ? `In ${result.attachment}: ${result.snippet}` : result.snippet
-  return labelSides ? `${SIDE_LABELS[sideOf(result.path)]} · ${detail}` : detail
+  return labelSides ? `${sideLabel(sideOf(result.path))} · ${detail}` : detail
 }

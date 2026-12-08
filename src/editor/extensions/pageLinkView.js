@@ -3,7 +3,7 @@ import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { issueTarget, mountIssueChip } from '../../github/issueChip.js'
 import { tabIntent } from '../../tabs/openIntent.js'
-import { isPageLinkLine, linkedPath, linkTitle } from '../pageLinks.js'
+import { isPageLinkLine, isSpaceLink, linkedPath, linkTitle } from '../pageLinks.js'
 
 export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
 
@@ -136,7 +136,11 @@ function linkView(node, decorations) {
     if (spec.icon) dom.setAttribute('data-icon', spec.icon)
     else dom.removeAttribute('data-icon')
     dom.classList.toggle('is-missing', Boolean(spec.missing))
-    dom.title = spec.missing ? 'No page with this name yet' : `Open ${title}`
+    dom.title = !spec.missing
+      ? `Open ${title}`
+      : isSpaceLink(current.attrs.target)
+        ? 'A page in a space you don’t have open'
+        : 'No page with this name yet'
   }
   render(node, decorations)
   return {

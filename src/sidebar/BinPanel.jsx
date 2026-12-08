@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { errorMessage, forgetBinned, listBin, restoreBinned } from '../vault/vault.js'
-import { SIDE_LABELS } from '../vault/sides.js'
+import { sideLabel } from '../vault/sides.js'
 import { usePopover } from '../ui/usePopover.js'
 
 const BINNED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -49,7 +49,7 @@ export function BinPanel({ anchor, opener, onRestored, onClose, side }) {
       onRestored(await restoreBinned(item.id, side))
     })
   const forget = (item) => run(item, () => forgetBinned(item.id, side))
-  const name = side ? `${SIDE_LABELS[side]} Bin` : 'Bin'
+  const name = side ? `${sideLabel(side)} Bin` : 'Bin'
 
   return (
     <div

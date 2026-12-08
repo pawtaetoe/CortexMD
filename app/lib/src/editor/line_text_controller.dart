@@ -233,13 +233,15 @@ class LineTextController extends TextEditingController {
     final end = start + text.length;
     bool touches(TextRange range) => range.isValid && range.end > start && range.start < end;
     final cuts = <int>{start, end};
+    var touched = false;
     for (final range in [composing, ...misspelled]) {
       if (!touches(range)) continue;
+      touched = true;
       cuts
         ..add(range.start.clamp(start, end))
         ..add(range.end.clamp(start, end));
     }
-    if (cuts.length == 2) {
+    if (!touched) {
       out.add(TextSpan(text: text, style: style));
       return;
     }

@@ -195,9 +195,11 @@ pub async fn server_status(state: State<'_, AppState>) -> CommandResult<SyncStat
     Ok(state.syncer.status())
 }
 
-// Syncs the Server side (docs/02 §4), joining a round under way, then reports.
+// Syncs the Server side (docs/02 §4), joining a round under way, then reports; the spaces
+// sync alongside.
 #[tauri::command]
 pub async fn sync_now(state: State<'_, AppState>) -> CommandResult<SyncStatus> {
+    state.spaces.request_all();
     state.syncer.sync_and_wait().await;
     Ok(state.syncer.status())
 }
@@ -269,9 +271,11 @@ pub async fn open_server_side(
     if open {
         state.syncer.opened().await;
     } else {
-        state.syncer.relinked();
         state.syncer.heard(None);
     }
+    // The stream follows the new pairing, and the spaces open or close with it.
+    state.events.relinked();
+    state.spaces.refresh_soon();
     Ok(())
 }
 

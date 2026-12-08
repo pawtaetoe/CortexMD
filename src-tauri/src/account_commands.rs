@@ -78,7 +78,7 @@ pub(crate) fn segment(text: &str) -> String {
     utf8_percent_encode(text, NON_ALPHANUMERIC).to_string()
 }
 
-fn checked_name(name: &str, what: &'static str) -> CommandResult<String> {
+pub(crate) fn checked_name(name: &str, what: &'static str) -> CommandResult<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(CommandError::new(ErrorCode::PathInvalid, what));

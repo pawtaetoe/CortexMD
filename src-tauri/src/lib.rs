@@ -25,15 +25,22 @@ mod join_link;
 // Desktop only: Import from Notion (docs/03 §6).
 #[cfg(desktop)]
 mod notion_import;
+mod orphans;
 mod peer_commands;
 mod peers;
+mod presence;
 mod secret_store;
 mod server_api;
 mod server_commands;
+mod server_events;
 mod server_link;
 #[cfg(any(mobile, test))]
 mod share_inbox;
 mod sides;
+mod space_commands;
+mod space_moves;
+mod space_sync;
+mod spaces;
 mod sync_runner;
 mod templates;
 mod vault_commands;
@@ -61,10 +68,14 @@ use crate::github::{GitHubEvent, GitHubWork};
 use crate::github_admin::GitHubAdmin;
 use crate::github_admin_gate::UnlockGate;
 use crate::join_link::PendingJoin;
+use crate::orphans::Orphans;
 use crate::peers::PeerBook;
+use crate::presence::{Editing, Presence};
 use crate::secret_store::SecretStore;
+use crate::server_events::ServerEvents;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::Sides;
+use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup};
 use crate::sync_runner::{SyncEvent, Syncer};
 #[cfg(desktop)]
 use crate::watcher::VaultWatcher;
@@ -76,6 +87,11 @@ pub(crate) const VAULT_CHANGED: &str = "vault-changed";
 // The events the webview hears with the GitHub mirror's status, and when the mirror changed.
 const GITHUB_STATUS: &str = "github-status";
 const GITHUB_CHANGED: &str = "github-changed";
+// The events the webview hears when the spaces are listed anew, when one is removed, and
+// when another member starts or stops editing a space page.
+const SPACES_CHANGED: &str = "spaces-changed";
+const SPACE_REMOVED: &str = "space-removed";
+const PRESENCE: &str = "presence";
 // The event the webview hears when the mobile app comes back to the foreground.
 #[cfg(mobile)]
 const APP_RESUMED: &str = "app-resumed";
@@ -97,6 +113,12 @@ pub struct AppState {
     server: Arc<ServerLink>,
     // Syncs the Server side with it.
     syncer: Arc<Syncer>,
+    // The spaces this user is in, each a synced root of its own (docs/06 §1).
+    spaces: Arc<SpaceManager>,
+    // The server's event stream, starting rounds on every root.
+    events: Arc<ServerEvents>,
+    // Who is editing which space page.
+    presence: Arc<Presence>,
     // Where the Server side's copy keeps its index if it ever opens read-only, apart from
     // the Local side's, as opening one vault clears the others' there.
     server_index_cache: PathBuf,
@@ -444,12 +466,25 @@ fn github_work(app: &AppHandle, sides: &Sides, data_dir: &Path) -> Arc<GitHubWor
 }
 
 // Sync for the Server side; the window hears its status, and its pulls as other apps' edits.
-fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &str) -> Arc<Syncer> {
+// After each of its rounds the spaces are listed again, as one may have been made, shared or
+// left meanwhile.
+fn syncer(
+    app: &AppHandle,
+    link: &Arc<ServerLink>,
+    sides: &Sides,
+    spaces: &Arc<SpaceManager>,
+    device_id: &str,
+) -> Arc<Syncer> {
     let window = app.clone();
+    let spaces = Arc::clone(spaces);
     let notify = Arc::new(move |event: SyncEvent| {
         let _ = match event {
             SyncEvent::Status(status) => window.emit(SYNC_STATUS, status),
             SyncEvent::Changed(paths) => window.emit(VAULT_CHANGED, paths),
+            SyncEvent::Finished(_) => {
+                spaces.refresh_soon();
+                Ok(())
+            }
         };
     });
     let runtime = tauri::async_runtime::handle().inner().clone();
@@ -460,6 +495,43 @@ fn syncer(app: &AppHandle, link: &Arc<ServerLink>, sides: &Sides, device_id: &st
         notify,
         runtime,
     )
+}
+
+// The spaces on this device; the window hears them listed, removed and synced. Unsynced
+// edits of a removed space go to the Server side, the user's personal vault.
+fn space_manager(
+    app: &AppHandle,
+    link: &Arc<ServerLink>,
+    sides: &Sides,
+    data_dir: &Path,
+    index_cache: &Path,
+    device_id: &str,
+) -> Arc<SpaceManager> {
+    let window = app.clone();
+    let notify = Arc::new(move |event: SpaceEvent| {
+        let _ = match event {
+            SpaceEvent::Listed(spaces) => window.emit(SPACES_CHANGED, spaces),
+            SpaceEvent::Removed { slug, name, kept } => window.emit(
+                SPACE_REMOVED,
+                serde_json::json!({ "slug": slug, "name": name, "kept": kept }),
+            ),
+            SpaceEvent::Changed(paths) => window.emit(VAULT_CHANGED, paths),
+            SpaceEvent::Opened(root) => {
+                allow_attachments(&window, &root);
+                Ok(())
+            }
+        };
+    });
+    SpaceManager::new(SpaceSetup {
+        link: Arc::clone(link),
+        roots: Arc::clone(&sides.spaces),
+        orphans: Arc::new(Orphans::new(sides.server.queue(), data_dir.to_path_buf())),
+        data_dir: data_dir.to_path_buf(),
+        index_cache: index_cache.to_path_buf(),
+        device_id: device_id.to_owned(),
+        runtime: tauri::async_runtime::handle().inner().clone(),
+        notify,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -502,10 +574,18 @@ pub fn run() {
             let server_index_cache = paths.app_cache_dir()?.join("server-read-only-indexes");
             let server_copy = open_server_at_launch(&data_dir, &server_index_cache);
             let server_root = server_copy.as_ref().map(|vault| vault.root().to_path_buf());
-            let sides = Sides::new(vault, VaultService::start(server_copy)?);
+            let sides = Sides::new(vault, VaultService::start(server_copy)?)?;
             let github = github_work(app.handle(), &sides, &data_dir);
             let github_admin = github_admin(&data_dir);
             let peers = PeerBook::load(&data_dir);
+            let spaces = space_manager(
+                app.handle(),
+                &server,
+                &sides,
+                &data_dir,
+                &server_index_cache,
+                &device_id,
+            );
             #[cfg(desktop)]
             let agents = Arc::new(agent_access(
                 app.handle(),
@@ -514,11 +594,28 @@ pub fn run() {
                 &device_id,
                 data_dir,
             ));
-            let syncer = syncer(app.handle(), &server, &sides, &device_id);
+            let syncer = syncer(app.handle(), &server, &sides, &spaces, &device_id);
+            let window = app.handle().clone();
+            let presence = Presence::new(
+                Arc::clone(&server),
+                Arc::clone(&spaces),
+                Arc::new(move |editing: Editing| {
+                    let _ = window.emit(PRESENCE, editing);
+                }),
+            );
+            let events = ServerEvents::new(
+                Arc::clone(&server),
+                Arc::clone(&syncer),
+                Arc::clone(&spaces),
+                Arc::clone(&presence),
+            );
             app.manage(AppState {
                 sides,
                 server,
                 syncer: Arc::clone(&syncer),
+                spaces: Arc::clone(&spaces),
+                events: Arc::clone(&events),
+                presence: Arc::clone(&presence),
                 server_index_cache,
                 device_id,
                 #[cfg(desktop)]
@@ -560,6 +657,13 @@ pub fn run() {
                 if launched {
                     syncer.opened().await;
                 }
+                // The kept spaces open offline, then are listed with the server.
+                spaces.open_kept().await;
+                spaces.start();
+                let runtime = tauri::async_runtime::handle().inner().clone();
+                events.start(&runtime);
+                presence.start(&runtime);
+                spaces.refresh_soon();
             });
             Ok(())
         })
@@ -568,6 +672,7 @@ pub fn run() {
             if let tauri::WindowEvent::Focused(true) = event {
                 let state = window.state::<AppState>();
                 state.syncer.request();
+                state.spaces.request_all();
                 state.github.foreground();
             }
         })
@@ -657,6 +762,21 @@ pub fn run() {
             account_commands::server_reinvite_person,
             account_commands::server_promote_person,
             account_commands::server_remove_person,
+            space_commands::list_spaces,
+            space_commands::create_space,
+            space_commands::rename_space,
+            space_commands::set_space_agents,
+            space_commands::delete_space,
+            space_commands::transfer_space,
+            space_commands::space_members,
+            space_commands::add_space_member,
+            space_commands::set_space_role,
+            space_commands::remove_space_member,
+            space_commands::make_space,
+            space_commands::space_to_personal,
+            space_commands::space_changes,
+            space_commands::set_editing,
+            space_commands::space_presence,
             peer_commands::peers_list,
             peer_commands::peer_add,
             peer_commands::peer_edit,
@@ -732,6 +852,7 @@ fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
     if let tauri::RunEvent::Resumed = event {
         let state = app.state::<AppState>();
         state.syncer.request();
+        state.spaces.request_all();
         state.github.foreground();
         let _ = app.emit(APP_RESUMED, ());
     }

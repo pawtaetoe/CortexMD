@@ -12,9 +12,11 @@ src-tauri/gen/schemas/
 # Tunnel tokens, auth keys and deploy keys for the compose files.
 deploy/*/secrets/
 deploy/*/.env
-# Phase 8 spike prototypes: Flutter and Cargo build output, rendered samples.
+# Phase 8 spike prototypes: Flutter and Cargo build output, Dart tool state, rendered samples.
 spikes/**/build/
 spikes/**/.dart_tool/
+spikes/**/.flutter-plugins-dependencies
+spikes/**/linux/flutter/ephemeral/
 spikes/**/target/
 spikes/**/out/
 spikes/math/vendor/ratex_flutter/

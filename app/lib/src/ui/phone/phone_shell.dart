@@ -13,6 +13,7 @@ import '../history/history_sheet.dart';
 import '../join_sheet.dart';
 import '../layout.dart';
 import '../notice_layer.dart';
+import '../page/breadcrumbs.dart';
 import '../page/page_menu.dart';
 import '../palette/command_palette.dart';
 import '../popup.dart';
@@ -195,16 +196,27 @@ class _PagesBar extends StatelessWidget {
                 onPressed: onOpenList,
                 icon: Icon(Icons.menu, color: palette.muted),
               ),
+              // The page's parent, then its title.
               Expanded(
-                child: Text(
-                  _barTitle(target),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Font.ui,
-                    fontWeight: FontWeight.w500,
-                    color: palette.muted,
-                  ),
+                child: Row(
+                  children: [
+                    if (path != null)
+                      Flexible(
+                        child: ParentCrumb(workspace: workspace, path: path),
+                      ),
+                    Flexible(
+                      child: Text(
+                        _barTitle(target),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          fontWeight: FontWeight.w500,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (path != null) ...[

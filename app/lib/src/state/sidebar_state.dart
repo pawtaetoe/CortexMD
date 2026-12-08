@@ -150,6 +150,8 @@ class SidebarState {
   final sections = ValueNotifier<List<Section>>(const []);
   final status = ValueNotifier<TreesStatus>(TreesStatus.loading);
   final filter = ValueNotifier<String>('');
+  // Counts the trees shown, for what reads them (the breadcrumbs).
+  final treesShown = ValueNotifier<int>(0);
   // Bumped each time the trees change, so rows slide once per change; rows first built a
   // while after it (scrolled to) just show.
   var generation = 0;
@@ -209,7 +211,11 @@ class SidebarState {
       _refresh(tree.id, moves: first ? null : moves);
     }
     status.value = TreesStatus.ready;
+    treesShown.value++;
   }
+
+  // The side `id`'s pages as app-core listed them, in the sidebar's order.
+  SideTree? treeOf(String id) => _trees[id];
 
   void showFailure(String words) {
     failure = words;

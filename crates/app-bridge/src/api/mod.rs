@@ -9,6 +9,7 @@ pub mod page;
 pub mod people;
 pub mod review;
 pub mod settings;
+pub mod share;
 pub mod sharing;
 pub mod spaces;
 pub mod tree;

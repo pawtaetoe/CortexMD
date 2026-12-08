@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1053733990;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 753509045;
 
 // Section: executor
 
@@ -7364,6 +7364,74 @@ fn wire__crate__api__app__CortexApp_share_impact_impl(
         },
     )
 }
+fn wire__crate__api__app__CortexApp_share_into_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CortexApp_share_into",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
+            >>::sse_decode(&mut deserializer);
+            let api_page = <Option<String>>::sse_decode(&mut deserializer);
+            let api_side = <String>::sse_decode(&mut deserializer);
+            let api_title = <String>::sse_decode(&mut deserializer);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            let api_subject = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::app::BridgeError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::app::CortexApp::share_into(
+                            &*api_that_guard,
+                            api_page,
+                            api_side,
+                            api_title,
+                            api_text,
+                            api_subject,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__app__CortexApp_share_page_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -10767,6 +10835,18 @@ impl SseDecode for crate::api::sharing::SharedMark {
     }
 }
 
+impl SseDecode for crate::api::share::SharedPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_path = <String>::sse_decode(deserializer);
+        let mut var_rev = <String>::sse_decode(deserializer);
+        return crate::api::share::SharedPage {
+            path: var_path,
+            rev: var_rev,
+        };
+    }
+}
+
 impl SseDecode for crate::api::sharing::SharedWithPerson {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11463,44 +11543,45 @@ fn pde_ffi_dispatcher_primary_impl(
         121 => {
             wire__crate__api__app__CortexApp_share_impact_impl(port, ptr, rust_vec_len, data_len)
         }
-        122 => wire__crate__api__app__CortexApp_share_page_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__app__CortexApp_sign_in_by_email_impl(
+        122 => wire__crate__api__app__CortexApp_share_into_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__app__CortexApp_share_page_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__app__CortexApp_sign_in_by_email_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        125 => wire__crate__api__app__CortexApp_space_change_diff_impl(
+        126 => wire__crate__api__app__CortexApp_space_change_diff_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => {
+        127 => {
             wire__crate__api__app__CortexApp_space_changes_impl(port, ptr, rust_vec_len, data_len)
         }
-        127 => {
+        128 => {
             wire__crate__api__app__CortexApp_space_members_impl(port, ptr, rust_vec_len, data_len)
         }
-        128 => wire__crate__api__app__CortexApp_space_to_personal_impl(
+        129 => wire__crate__api__app__CortexApp_space_to_personal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        130 => wire__crate__api__app__CortexApp_start_impl(port, ptr, rust_vec_len, data_len),
-        131 => {
+        131 => wire__crate__api__app__CortexApp_start_impl(port, ptr, rust_vec_len, data_len),
+        132 => {
             wire__crate__api__app__CortexApp_start_thread_impl(port, ptr, rust_vec_len, data_len)
         }
-        133 => {
+        134 => {
             wire__crate__api__app__CortexApp_unshare_page_impl(port, ptr, rust_vec_len, data_len)
         }
-        134 => wire__crate__api__app__CortexApp_update_link_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__app__CortexApp_vault_root_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__files__clipboard_image_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__page__page_markdown_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__files__pdf_first_page_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__diagram__render_mermaid_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__app__CortexApp_update_link_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__app__CortexApp_vault_root_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__files__clipboard_image_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__page__page_markdown_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__files__pdf_first_page_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__diagram__render_mermaid_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -11517,14 +11598,14 @@ fn pde_ffi_dispatcher_sync_impl(
         87 => wire__crate__api__app__CortexApp_join_link_arrived_impl(ptr, rust_vec_len, data_len),
         95 => wire__crate__api__app__CortexApp_page_rights_impl(ptr, rust_vec_len, data_len),
         101 => wire__crate__api__app__CortexApp_read_join_link_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__app__CortexApp_shared_marks_impl(ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__app__CortexApp_spaces_impl(ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__app__CortexApp_take_join_link_impl(ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__page__doc_of_impl(ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__page__markdown_of_impl(ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__math__math_layout_impl(ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__review__review_threads_impl(ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__page__set_properties_impl(ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__app__CortexApp_shared_marks_impl(ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__app__CortexApp_spaces_impl(ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__app__CortexApp_take_join_link_impl(ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__page__doc_of_impl(ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__page__markdown_of_impl(ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__math__math_layout_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__review__review_threads_impl(ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__page__set_properties_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13474,6 +13555,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::sharing::SharedMark>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::share::SharedPage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.path.into_into_dart().into_dart(),
+            self.rev.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::share::SharedPage {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::share::SharedPage>
+    for crate::api::share::SharedPage
+{
+    fn into_into_dart(self) -> crate::api::share::SharedPage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::sharing::SharedWithPerson {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -15391,6 +15490,14 @@ impl SseEncode for crate::api::sharing::SharedMark {
         <String>::sse_encode(self.path, serializer);
         <u32>::sse_encode(self.people, serializer);
         <u32>::sse_encode(self.links, serializer);
+    }
+}
+
+impl SseEncode for crate::api::share::SharedPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.path, serializer);
+        <String>::sse_encode(self.rev, serializer);
     }
 }
 

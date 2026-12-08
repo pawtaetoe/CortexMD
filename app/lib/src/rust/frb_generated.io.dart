@@ -14,6 +14,7 @@ import 'api/page.dart';
 import 'api/people.dart';
 import 'api/review.dart';
 import 'api/settings.dart';
+import 'api/share.dart';
 import 'api/sharing.dart';
 import 'api/spaces.dart';
 import 'api/tree.dart';
@@ -597,6 +598,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SharedMark dco_decode_shared_mark(dynamic raw);
+
+  @protected
+  SharedPage dco_decode_shared_page(dynamic raw);
 
   @protected
   SharedWithPerson dco_decode_shared_with_person(dynamic raw);
@@ -1211,6 +1215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SharedMark sse_decode_shared_mark(SseDeserializer deserializer);
+
+  @protected
+  SharedPage sse_decode_shared_page(SseDeserializer deserializer);
 
   @protected
   SharedWithPerson sse_decode_shared_with_person(SseDeserializer deserializer);
@@ -1830,6 +1837,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_shared_mark(SharedMark self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shared_page(SharedPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_shared_with_person(SharedWithPerson self, SseSerializer serializer);

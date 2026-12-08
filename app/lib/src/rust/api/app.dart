@@ -15,6 +15,7 @@ import 'page.dart';
 import 'people.dart';
 import 'review.dart';
 import 'settings.dart';
+import 'share.dart';
 import 'sharing.dart';
 import 'spaces.dart';
 import 'tree.dart';
@@ -383,6 +384,14 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<AccessImpact> shareImpact({required String path, required String to});
+
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  });
 
   Future<SharedWithPerson> sharePage({
     required String path,

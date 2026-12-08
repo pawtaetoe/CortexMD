@@ -16,6 +16,7 @@ import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
 import '../rust/api/settings.dart';
+import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tree.dart';
@@ -59,6 +60,16 @@ abstract interface class Backend implements EditorBackend {
 
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
+
+  // Text shared from another app, as a paragraph at the end of `page`, or of a new page
+  // `title` at the top of `side`; that page and its rev.
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  });
 
   // Moves `path` inside `parent`, or to the top level of `side` (its own when null).
   Future<PageMoves> movePage(String path, {String? parent, String? side});
@@ -266,6 +277,15 @@ class RustBackend implements Backend {
 
   @override
   Future<String> openToday() => _app.openToday();
+
+  @override
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  }) => _app.shareInto(page: page, side: side, title: title, text: text, subject: subject);
 
   @override
   Future<PageMoves> movePage(String path, {String? parent, String? side}) =>

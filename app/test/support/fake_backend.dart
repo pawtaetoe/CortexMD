@@ -15,6 +15,7 @@ import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
+import 'package:cortexmd/src/rust/api/share.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
@@ -295,6 +296,29 @@ class FakeBackend implements Backend {
     pages['local']!.putIfAbsent('Inbox.md', () => 'Inbox');
     pages['local']!.putIfAbsent(path, () => '2026-12-08');
     return path;
+  }
+
+  // Text shared in from other apps, as (page, text).
+  final sharedIn = <(String, String)>[];
+
+  @override
+  Future<SharedPage> shareInto({
+    String? page,
+    required String side,
+    required String title,
+    required String text,
+    String? subject,
+  }) async {
+    var path = page;
+    if (path == null) {
+      created++;
+      path = '${_prefix(side)}$title.md';
+      _side(side)[path] = title;
+    } else if (_titleOf(path) == null) {
+      throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.');
+    }
+    sharedIn.add((path, text));
+    return SharedPage(path: path, rev: 'rev-shared-${sharedIn.length}');
   }
 
   @override

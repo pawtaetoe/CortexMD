@@ -59,6 +59,18 @@ pub(crate) fn shared_capture(
     }
 }
 
+// A share as Markdown for a page of its own or the end of one: its text, then the link it
+// carries as `[source]`, as a capture writes it. None when nothing was shared.
+pub fn shared_markdown(text: &str, subject: Option<&str>) -> Option<String> {
+    let (words, link) = shared_capture(text, subject)?;
+    // A parsed URL serializes with `<`, `>` and spaces percent-encoded, so it can't leave
+    // the angle brackets.
+    Some(match link.and_then(|link| url::Url::parse(&link).ok()) {
+        Some(url) => format!("{words} ([source](<{url}>))"),
+        None => words,
+    })
+}
+
 fn is_web_link(word: &str) -> bool {
     url::Url::parse(word).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
@@ -224,5 +236,22 @@ mod tests {
     fn an_empty_share_captures_nothing() {
         assert_eq!(captured("  \n", None), None);
         assert_eq!(captured("", Some("  ")), None);
+    }
+
+    #[test]
+    fn shared_markdown_links_the_source_after_the_words() {
+        assert_eq!(
+            shared_markdown("https://example.com/a b", Some("Post")).as_deref(),
+            Some("https://example.com/a b"),
+        );
+        assert_eq!(
+            shared_markdown("https://example.com/<x>", Some("Post")).as_deref(),
+            Some("Post ([source](<https://example.com/%3Cx%3E>))"),
+        );
+        assert_eq!(
+            shared_markdown("Just words", None).as_deref(),
+            Some("Just words")
+        );
+        assert_eq!(shared_markdown(" ", None), None);
     }
 }

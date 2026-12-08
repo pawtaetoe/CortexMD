@@ -253,7 +253,7 @@ impl SpaceMoves<'_> {
             .await?;
         let copy = self.data_dir.join(COPIES_FOLDER).join(slug);
         let opening = copy.clone();
-        let vault = tauri::async_runtime::spawn_blocking(move || open_copy_of(&root, &opening))
+        let vault = tokio::task::spawn_blocking(move || open_copy_of(&root, &opening))
             .await
             .map_err(CommandError::internal)??;
         let service = VaultService::start(Some(vault)).map_err(CommandError::internal)?;
@@ -278,7 +278,7 @@ impl SpaceMoves<'_> {
                 page: Some(page.clone()),
             },
         )?;
-        tauri::async_runtime::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             drop(service);
             if let Err(error) = fs::remove_dir_all(&copy) {
                 eprintln!("Couldn't clear the space's copy: {error}");

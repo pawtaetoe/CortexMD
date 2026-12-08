@@ -3,22 +3,43 @@ use std::time::Duration;
 
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
-use tauri::{AppHandle, Emitter, Manager};
-use vault_core::{Vault, VaultError, in_hidden_folder};
+use std::sync::Arc;
 
-use crate::{AppState, LOCAL_USER, VAULT_CHANGED, report_unadopted};
+use tokio::runtime::Handle;
+use vault_core::{Vault, VaultError, VaultQueue, in_hidden_folder};
+
+use crate::LOCAL_USER;
+use crate::app::report_unadopted;
+use crate::events::{EventSink, VAULT_CHANGED, emit};
 
 // One rescan per burst of file events, such as an editor's save or a `git checkout`.
 const SETTLE: Duration = Duration::from_millis(250);
 
 // Watches the vault for edits made outside the app (docs/03 §2, External Editors) and tells
-// the webview which notes changed. Dropping it stops watching.
+// the window which notes changed. Dropping it stops watching.
 pub struct VaultWatcher {
     _debouncer: Debouncer<RecommendedWatcher>,
 }
 
+// What a rescan needs: the Local side's vault thread, the window, and the runtime to wait on.
+struct Rescan {
+    local: VaultQueue,
+    sink: Arc<dyn EventSink>,
+    runtime: Handle,
+}
+
 impl VaultWatcher {
-    pub fn start(app: AppHandle, root: &Path) -> notify_debouncer_mini::notify::Result<Self> {
+    pub fn start(
+        local: VaultQueue,
+        sink: Arc<dyn EventSink>,
+        runtime: Handle,
+        root: &Path,
+    ) -> notify_debouncer_mini::notify::Result<Self> {
+        let app = Rescan {
+            local,
+            sink,
+            runtime,
+        };
         let root_for_events = root.to_path_buf();
         let mut debouncer = new_debouncer(SETTLE, move |result: DebounceEventResult| {
             let relevant = match result {
@@ -42,18 +63,14 @@ impl VaultWatcher {
 }
 
 // Runs on the debouncer's thread, so it waits for the vault thread in place.
-fn rescan(app: &AppHandle, root: &Path) {
-    let state = app.state::<AppState>();
+fn rescan(app: &Rescan, root: &Path) {
     let root = root.to_path_buf();
-    let changed = tauri::async_runtime::block_on(
-        state
-            .sides
-            .local
-            .run(move |vault| rescan_vault(vault, &root)),
-    );
+    let changed = app
+        .runtime
+        .block_on(app.local.run(move |vault| rescan_vault(vault, &root)));
     match changed {
         Ok(Ok(Some(paths))) if !paths.is_empty() => {
-            let _ = app.emit(VAULT_CHANGED, paths);
+            emit(app.sink.as_ref(), VAULT_CHANGED, paths);
         }
         Ok(Ok(_)) => {}
         Ok(Err(error)) => eprintln!("Couldn't take in outside changes: {error}"),

@@ -665,7 +665,7 @@ mod tests {
 
     fn push(api: &FixtureApi, name: &str, vars: &[(&str, &str)]) {
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../crates/github-sync/tests/fixtures/{name}.json"));
+            .join(format!("../github-sync/tests/fixtures/{name}.json"));
         let mut json = fs::read_to_string(file).unwrap();
         for (key, value) in vars {
             json = json.replace(&format!("{{{{{key}}}}}"), value);

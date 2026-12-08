@@ -6,7 +6,7 @@
 
 use vault_core::{ErrorCode, VaultPath};
 
-use crate::AppState;
+use crate::App;
 use crate::account_commands::{failed, session};
 use crate::commands::{CommandError, CommandResult};
 use crate::comment_queue::{CommentOp, Sent};
@@ -32,7 +32,7 @@ fn comment_failed(error: ApiError) -> CommandError {
 
 // Refuses, before anything is queued, an operation the server would: on no space or share
 // root, on one only viewed, or with nothing to say.
-fn check(state: &AppState, side: &Side, op: &CommentOp) -> CommandResult<()> {
+fn check(state: &App, side: &Side, op: &CommentOp) -> CommandResult<()> {
     let may_comment = match side {
         Side::Space(slug) => state.spaces.space(slug).map(|space| space.writable()),
         Side::Shared(slug) => {
@@ -67,7 +67,7 @@ fn check(state: &AppState, side: &Side, op: &CommentOp) -> CommandResult<()> {
 // server doesn't answer; once delivered, syncs that root so the page reads as the server
 // left it.
 pub async fn answer(
-    state: &AppState,
+    state: &App,
     side: &Side,
     page: &VaultPath,
     op: CommentOp,

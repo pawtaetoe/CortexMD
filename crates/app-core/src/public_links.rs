@@ -53,10 +53,10 @@ pub trait LinkAddresses: Send + Sync {
 }
 
 // The OS credential store, one entry per link.
-#[cfg(desktop)]
+#[cfg(feature = "keyring")]
 pub struct KeyringAddresses;
 
-#[cfg(desktop)]
+#[cfg(feature = "keyring")]
 impl LinkAddresses for KeyringAddresses {
     fn of(&self, id: &str) -> Box<dyn SecretStore> {
         Box::new(crate::secret_store::Keyring::link_address(id))
@@ -64,12 +64,10 @@ impl LinkAddresses for KeyringAddresses {
 }
 
 // Files in the app's private data folder, as the device token on mobile.
-#[cfg(any(mobile, test))]
 pub struct FileAddresses {
     pub data_dir: std::path::PathBuf,
 }
 
-#[cfg(any(mobile, test))]
 impl LinkAddresses for FileAddresses {
     fn of(&self, id: &str) -> Box<dyn SecretStore> {
         Box::new(crate::secret_store::SecretFile::link_address(

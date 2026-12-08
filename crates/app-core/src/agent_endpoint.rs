@@ -141,9 +141,9 @@ impl AgentAccess {
 
     // Loads the token, then starts the endpoint if it is on. Settings asked meanwhile waits
     // for this, so it never shows a status from before.
-    pub fn launch(self: Arc<Self>) {
+    pub fn launch(self: Arc<Self>, runtime: &tokio::runtime::Handle) {
         let held = Arc::clone(&self.endpoint).try_lock_owned();
-        tauri::async_runtime::spawn(async move {
+        runtime.spawn(async move {
             let mut endpoint = match held {
                 Ok(endpoint) => endpoint,
                 Err(_) => Arc::clone(&self.endpoint).lock_owned().await,

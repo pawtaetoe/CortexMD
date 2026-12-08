@@ -1043,21 +1043,8 @@ dependencies = [
 name = "cortexmd"
 version = "0.1.0"
 dependencies = [
- "axum",
- "cortex-mcp",
- "cortex-server",
- "cortex-sync-client",
- "dunce",
- "getrandom 0.4.4",
- "github-sync",
- "http-body-util",
- "keyring",
- "notify-debouncer-mini",
- "percent-encoding",
- "reqwest",
- "serde",
+ "app-core",
  "serde_json",
- "subtle",
  "tauri",
  "tauri-build",
  "tauri-plugin-biometric",
@@ -1065,14 +1052,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
- "tempfile",
  "tokio",
- "tokio-util",
- "tower",
- "url",
- "uuid",
- "vault-core",
- "zip",
 ]
 
 [[package]]

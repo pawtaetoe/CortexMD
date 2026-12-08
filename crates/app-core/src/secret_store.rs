@@ -2,19 +2,15 @@
 // on mobile, for now, a file in the app's own data folder (docs/03 §5).
 
 use std::borrow::Cow;
-#[cfg(any(mobile, test))]
 use std::io;
-#[cfg(any(mobile, test))]
 use std::path::PathBuf;
 
-#[cfg(any(mobile, test))]
 use crate::vault_place::write_data;
 
-#[cfg(desktop)]
+#[cfg(feature = "keyring")]
 const KEYRING_SERVICE: &str = "CortexMD";
 // Each public link's full address, by link id (docs/06 §10, Code).
 const LINK_ADDRESS_PREFIX: &str = "public-link-";
-#[cfg(any(mobile, test))]
 const LINK_ADDRESS_FOLDER: &str = "public-links";
 
 pub trait SecretStore: Send + Sync {
@@ -27,12 +23,12 @@ pub trait SecretStore: Send + Sync {
 
 // Windows Credential Manager or the Linux Secret Service, one entry per secret. Calls may
 // wait on the OS (an unlock prompt), so they run off the async runtime.
-#[cfg(desktop)]
+#[cfg(feature = "keyring")]
 pub struct Keyring {
     user: Cow<'static, str>,
 }
 
-#[cfg(desktop)]
+#[cfg(feature = "keyring")]
 impl Keyring {
     // The local MCP endpoint's bearer token (docs/02 §6).
     pub const AGENT: Keyring = Keyring {
@@ -63,7 +59,7 @@ impl Keyring {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(feature = "keyring")]
 impl SecretStore for Keyring {
     fn load(&self) -> Result<Option<String>, String> {
         match self.entry().and_then(|entry| entry.get_password()) {
@@ -89,13 +85,11 @@ impl SecretStore for Keyring {
 
 // A secret in a file in the app's private data folder, which Android sandboxes per app.
 // Temporary on mobile until the Android Keystore holds it.
-#[cfg(any(mobile, test))]
 pub struct SecretFile {
     dir: PathBuf,
     name: Cow<'static, str>,
 }
 
-#[cfg(any(mobile, test))]
 impl SecretFile {
     // The Server side's device token, as `Keyring::DEVICE` keeps it on desktop.
     pub fn device(data_dir: PathBuf) -> Self {
@@ -131,7 +125,6 @@ impl SecretFile {
     }
 }
 
-#[cfg(any(mobile, test))]
 impl SecretStore for SecretFile {
     fn load(&self) -> Result<Option<String>, String> {
         match std::fs::read_to_string(self.dir.join(&*self.name)) {

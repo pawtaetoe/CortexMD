@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app-core", "crates/cortex-mcp", "crates/cortex-server", "crates/cortex-sync-client", "crates/github-sync", "crates/md-codec", "crates/vault-core", "src-tauri"]
+members = ["crates/app-bridge", "crates/app-core","crates/cortex-mcp", "crates/cortex-server", "crates/cortex-sync-client", "crates/github-sync", "crates/md-codec", "crates/vault-core", "src-tauri"]
 
 [workspace.package]
 edition = "2024"

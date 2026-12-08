@@ -8,7 +8,7 @@ use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
 use crate::notes::envelope::{page_id, with_page_id};
 use crate::notes::path::{VaultPath, fold};
-use crate::notes::projection::{Projection, ShareScope};
+use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
 use crate::notes::review::{self, Thread};
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
@@ -78,15 +78,28 @@ impl Vault {
         Ok(files)
     }
 
-    // File names (`<id>.<ext>`) of the attachments the namespace's notes embed.
+    // File names (`<id>.<ext>`) of the attachments the namespace's notes embed or name as
+    // their cover or icon.
     pub fn shared_embeds(&self, scope: &ShareScope) -> Result<HashSet<String>> {
-        Ok(self
+        let mut names: HashSet<String> = self
             .indexer
             .embeds_with_prefix(&scope.owner_prefix())?
             .into_iter()
             .filter(|(note, _)| scope.to_guest(note).is_some())
             .filter_map(|(_, file)| Some(file.strip_prefix(ATTACHMENTS_DIR)?.to_owned()))
-            .collect())
+            .collect();
+        for file in self.shared_notes(scope)? {
+            let text = match self.read_text(&file.owner) {
+                Err(VaultError::NotFound(_)) => continue,
+                result => result?.0,
+            };
+            names.extend(
+                frontmatter_attachments(&text)
+                    .into_iter()
+                    .map(str::to_owned),
+            );
+        }
+        Ok(names)
     }
 
     // Applies `op` by `writer` to note `path` in one compare-and-swap write. With `view`, the

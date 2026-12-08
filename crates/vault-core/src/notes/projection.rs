@@ -17,6 +17,11 @@ const CONFLICT_MARK: &str = ".conflict-";
 const TOKEN_MARK: char = '?';
 // Hex digits of every token.
 pub const TOKEN_LEN: usize = 16;
+// Opens the frontmatter block.
+const FENCE: &str = "---\n";
+// Frontmatter keys whose value may name an attachment (docs/01 §2).
+const ATTACHMENT_KEYS: [&str; 2] = ["cover", "icon"];
+const MAX_EXT_CHARS: usize = 10;
 
 // Where a share root sits in its owner's vault: the folder above it and its file stem. The
 // root's namespace is the page, its sub-page folder and their conflict copies.
@@ -118,7 +123,7 @@ pub struct Projection<'a> {
 impl Projection<'_> {
     // `text` as the guest sees it.
     pub fn project(&self, text: &str) -> String {
-        let targets = wikilinks(text).into_iter().filter_map(|link| {
+        let targets = spans(text).into_iter().filter_map(|link| {
             let projected = self.project_inner(&text[link.inner.clone()], link.embed)?;
             Some((link.inner, projected))
         });
@@ -131,7 +136,7 @@ impl Projection<'_> {
     pub fn unproject(&self, pushed: &str, known: &[&str]) -> String {
         let mut originals: HashMap<(bool, String), Vec<&str>> = HashMap::new();
         for text in known {
-            for link in wikilinks(text) {
+            for link in spans(text) {
                 let raw = &text[link.inner];
                 let projected = self
                     .project_inner(raw, link.embed)
@@ -148,7 +153,7 @@ impl Projection<'_> {
             .map(|(owner, guest)| (guest.as_str(), owner.as_str()))
             .collect();
         let mut used: HashMap<(bool, String), usize> = HashMap::new();
-        let targets = wikilinks(pushed).into_iter().filter_map(|link| {
+        let targets = spans(pushed).into_iter().filter_map(|link| {
             let inner = &pushed[link.inner.clone()];
             let key = (link.embed, inner.to_owned());
             if let Some(raws) = originals.get(&key) {
@@ -238,6 +243,72 @@ fn split_target(inner: &str, embed: bool) -> (&str, &str) {
 struct Wikilink {
     inner: Range<usize>,
     embed: bool,
+}
+
+// Every place projection rewrites, in order: wikilinks and embeds, and frontmatter values
+// naming an attachment, which are projected as embeds.
+fn spans(text: &str) -> Vec<Wikilink> {
+    let mut spans = wikilinks(text);
+    spans.extend(
+        attachment_values(text)
+            .into_iter()
+            .map(|inner| Wikilink { inner, embed: true }),
+    );
+    spans.sort_by_key(|span| span.inner.start);
+    spans
+}
+
+// The attachment names the frontmatter's `cover` and `icon` give, tokens left out.
+pub(crate) fn frontmatter_attachments(text: &str) -> Vec<&str> {
+    attachment_values(text)
+        .into_iter()
+        .map(|range| &text[range])
+        .filter(|name| !is_token(name))
+        .collect()
+}
+
+// Ranges of the leading frontmatter's `cover` and `icon` values, quotes left out, where they
+// name an attachment file or are a token.
+fn attachment_values(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let Some(rest) = text.strip_prefix(FENCE) else {
+        return ranges;
+    };
+    let mut offset = text.len() - rest.len();
+    for line in rest.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\n', '\r']);
+        if content == FENCE.trim_end() {
+            break;
+        }
+        if let Some((key, value)) = content.split_once(':')
+            && ATTACHMENT_KEYS.contains(&key)
+        {
+            let lead = value.len() - value.trim_start().len();
+            let trimmed = value.trim();
+            let unquoted = ['"', '\'']
+                .iter()
+                .find_map(|quote| trimmed.strip_prefix(*quote)?.strip_suffix(*quote));
+            let (name, quote) = unquoted.map_or((trimmed, 0), |name| (name, 1));
+            if is_attachment_name(name) || is_token(name) {
+                let start = offset + key.len() + 1 + lead + quote;
+                ranges.push(start..start + name.len());
+            }
+        }
+        offset += line.len();
+    }
+    ranges
+}
+
+// `<name>.<ext>` with no space, slash or link syntax: an attachment, as `cover` names one.
+fn is_attachment_name(value: &str) -> bool {
+    let Some((name, ext)) = value.rsplit_once('.') else {
+        return false;
+    };
+    let plain = !value.contains(|c: char| c.is_whitespace() || "/\\[]|#".contains(c));
+    plain
+        && !name.is_empty()
+        && (1..=MAX_EXT_CHARS).contains(&ext.len())
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 // `[[...]]` and `![[...]]` outside fenced and inline code, leaving out escaped `\[[`.
@@ -367,6 +438,52 @@ mod tests {
         assert_eq!(lines[0], "![[aaa.png|Logo]]");
         assert!(lines[1].starts_with("![[?") && !lines[1].contains("Salary"));
         assert_eq!(lines[2], "![[mine.png]]");
+    }
+
+    #[test]
+    fn covers_and_icons_naming_attachments_project_as_embeds() {
+        let scope = ShareScope::new("acme.md");
+        let visible = HashMap::from([
+            ("aaa.png".to_owned(), "aaa.png".to_owned()),
+            ("fresh01.png".to_owned(), "mine.png".to_owned()),
+        ]);
+        let p = projection(&scope, &visible);
+        let text =
+            |cover: &str, icon: &str| format!("---\ncover: {cover}\nicon: {icon}\n---\n# A\n");
+        assert_eq!(
+            p.project(&text("aaa.png", "\"fresh01.png\"")),
+            text("aaa.png", "\"mine.png\"")
+        );
+        assert_eq!(
+            p.project(&text("aaa.png", "\"🧠\"")),
+            text("aaa.png", "\"🧠\"")
+        );
+        // A hidden cover and a missing one look the same: a token of the typed name.
+        let hidden = p.project(&text("secret.jpg", "x"));
+        let missing = p.project(&text("nothing.jpg", "x"));
+        let token = |text: &str| {
+            text.lines()
+                .nth(1)
+                .unwrap()
+                .trim_start_matches("cover: ")
+                .to_owned()
+        };
+        assert!(
+            is_token(&token(&hidden)) && is_token(&token(&missing)),
+            "{hidden}"
+        );
+        assert_eq!(token(&hidden).len(), token(&missing).len());
+        assert!(!hidden.contains("secret"));
+        // Pushed back unchanged, the token is the owner's cover again; a typed hidden name
+        // becomes a token, and a visible guest name the owner's.
+        let raw = text("secret.jpg", "x");
+        assert_eq!(p.unproject(&p.project(&raw), &[&raw]), raw);
+        let typed = p.unproject(&text("secret.jpg", "mine.png"), &[]);
+        assert!(typed.starts_with("---\ncover: ?"), "{typed}");
+        assert!(typed.contains("icon: fresh01.png\n"), "{typed}");
+        // Outside the frontmatter, `cover:` is only text.
+        let body = "# A\ncover: secret.jpg\n";
+        assert_eq!(p.project(body), body);
     }
 
     #[test]

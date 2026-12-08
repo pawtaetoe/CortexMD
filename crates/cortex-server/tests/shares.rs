@@ -569,6 +569,73 @@ async fn embeds_and_uploads_never_reveal_hidden_files() {
 }
 
 #[tokio::test]
+async fn covers_follow_visible_attachments() {
+    let s = setup().await;
+    let (status, _) = push(
+        &s.server,
+        &s.alice,
+        &s.vault,
+        ".attachments/cover.png",
+        b"cover bytes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    s.server
+        .write(
+            "work/clients/acme/deep.md",
+            b"---\ncover: cover.png\n---\n# Deep\n",
+            ActorKind::Human,
+        )
+        .await;
+    let root = share_acme(&s, "edit").await;
+    let paths = manifest_paths(&s.server, &s.bob, &root).await;
+    assert!(
+        paths.contains(&".attachments/cover.png".to_owned()),
+        "{paths:?}"
+    );
+    assert!(!paths.contains(&".attachments/secret.pdf".to_owned()));
+    let (deep, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    assert!(deep.starts_with("---\ncover: cover.png\n"), "{deep}");
+    // A cover the guest types for a hidden id is stored as a token and shows nothing.
+    let typed = deep.replace("cover: cover.png", "cover: secret.pdf");
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme/deep.md",
+        typed.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = owner_text(&s.server, "work/clients/acme/deep.md");
+    assert!(stored.starts_with("---\ncover: ?"), "{stored}");
+    let (status, _, _) = fetch(&s.server, &s.bob, &root, ".attachments/secret.pdf").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The same typed for a missing id reads the same, a token of one length.
+    let (shown, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    let cover_line = |text: &str| text.lines().nth(1).unwrap().to_owned();
+    let missing = shown.replacen(&cover_line(&shown), "cover: nothing.pdf", 1);
+    let (status, _) = push(
+        &s.server,
+        &s.bob,
+        &root,
+        "acme/deep.md",
+        missing.as_bytes(),
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (again, _) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+    assert_eq!(cover_line(&again).len(), cover_line(&shown).len());
+    assert!(
+        !again.contains("nothing") && !again.contains("secret"),
+        "{again}"
+    );
+}
+
+#[tokio::test]
 async fn an_upload_is_seen_only_through_the_root_it_came_through() {
     let s = setup().await;
     let first = share_acme(&s, "edit").await;

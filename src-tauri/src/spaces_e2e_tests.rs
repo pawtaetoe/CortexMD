@@ -20,16 +20,16 @@ use crate::sync_runner::RunOutcome;
 use crate::sync_runner::tests::{put, text};
 
 // One member's device: its pairing, personal vault (for orphans) and spaces.
-struct Device {
-    dir: tempfile::TempDir,
-    link: Arc<ServerLink>,
-    personal: VaultService,
-    roots: Arc<SyncedRoots>,
-    manager: Arc<SpaceManager>,
-    heard: Arc<Mutex<Vec<SpaceEvent>>>,
+pub(crate) struct Device {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) link: Arc<ServerLink>,
+    pub(crate) personal: VaultService,
+    pub(crate) roots: Arc<SyncedRoots>,
+    pub(crate) manager: Arc<SpaceManager>,
+    pub(crate) heard: Arc<Mutex<Vec<SpaceEvent>>>,
 }
 
-async fn device(server: &Running, user: &str, name: &str) -> Device {
+pub(crate) async fn device(server: &Running, user: &str, name: &str) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let link = Arc::new(ServerLink::new(
         dir.path().to_path_buf(),
@@ -64,7 +64,7 @@ async fn device(server: &Running, user: &str, name: &str) -> Device {
 }
 
 impl Device {
-    async fn session(&self) -> Session {
+    pub(crate) async fn session(&self) -> Session {
         self.link.session().await.unwrap().unwrap()
     }
 

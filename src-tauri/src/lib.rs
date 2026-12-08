@@ -40,6 +40,8 @@ mod server_link;
 mod share_commands;
 #[cfg(any(mobile, test))]
 mod share_inbox;
+#[cfg(test)]
+mod shares_e2e_tests;
 mod sides;
 mod space_commands;
 mod space_history;

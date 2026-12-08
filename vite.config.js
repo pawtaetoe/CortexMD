@@ -24,6 +24,11 @@ export default defineConfig(({ mode }) => ({
   // Tauri expects a fixed dev port and must see Rust-side errors.
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: [WORKTREES] } },
-  test: { environment: 'node', exclude: [...configDefaults.exclude, WORKTREES] },
+  test: {
+    environment: 'node',
+    exclude: [...configDefaults.exclude, WORKTREES],
+    // A worker per core ran out of memory with several agent runs at once.
+    maxWorkers: '25%',
+  },
   ...(mode === 'webview' ? webview : {}),
 }))

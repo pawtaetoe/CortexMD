@@ -1,6 +1,12 @@
 # HTTPS for the server's main listener (docs/05 §2). Caddy appends the client's address
 # to X-Forwarded-For, which the server reads with CORTEX_TRUSTED_PROXY=caddy. No access
-# log is kept.
+# log is kept: neither block has a `log` directive.
 {$CORTEX_DOMAIN} {
 	reverse_proxy server:8080
 }
+
+# Public page links: the public listener only, which serves nothing but /s/, its assets
+# and /robots.txt. Keep it without a `log` directive, as /s/ paths carry link codes.
+# {$CORTEX_PUBLIC_DOMAIN} {
+# 	reverse_proxy server:8081
+# }

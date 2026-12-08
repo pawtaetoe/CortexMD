@@ -1,6 +1,7 @@
 # CortexMD server on a Tailscale tailnet (docs/05 §2). The server shares the Tailscale
 # container's network namespace, so it is reached at http://cortex:8080 on the tailnet
-# only; no port is published on the host.
+# only; no port is published on the host. Public page links stay off here: they need a
+# Cloudflare Tunnel or Caddy in front of the public listener, port 8081 (docs/05 §2).
 #
 # Setup:
 # - Make a Tailscale auth key, put it in ./secrets/ts_authkey.

@@ -1,6 +1,18 @@
 # The server image (docs/05 §2): cortex-server and its cortex-extract helper on a slim
-# Debian with git and OpenSSH for the Git worker's commits and backup pushes. Build from
-# the repository root: docker build -f deploy/Dockerfile -t cortex-server .
+# Debian with git and OpenSSH for the Git worker's commits and backup pushes, and the
+# public-link web view's built files. Build from the repository root:
+# docker build -f deploy/Dockerfile -t cortex-server .
+
+# The web view (docs/06 §10, Web View): only what its Vite entry needs, dependencies first
+# so they stay cached until the lockfile changes.
+FROM docker.io/library/node:24-slim AS webview
+WORKDIR /src
+COPY package.json yarn.lock ./
+RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
+    yarn install --frozen-lockfile --ignore-scripts --network-timeout 600000
+COPY vite.config.js webview.html ./
+COPY src src
+RUN yarn build:webview
 
 FROM docker.io/library/rust:1.100-slim-trixie AS build
 WORKDIR /src
@@ -44,11 +56,16 @@ RUN apt-get update \
     && chown cortex:cortex /data
 # The extractor sits beside the server, where vault-core looks for it.
 COPY --from=build /out/cortex-server /out/cortex-extract /usr/local/bin/
+# Read-only to the server: owned by root.
+COPY --from=webview /src/dist-webview /app/webview
 USER cortex
+# The public listener opens only with CORTEX_PUBLIC_LINKS=true.
 ENV CORTEX_DATA_DIR=/data \
     CORTEX_LISTEN=0.0.0.0:8080 \
+    CORTEX_PUBLIC_LISTEN=0.0.0.0:8081 \
+    CORTEX_WEBVIEW_DIR=/app/webview \
     RUST_LOG=info
 VOLUME /data
-EXPOSE 8080
+EXPOSE 8080 8081
 ENTRYPOINT ["cortex-server"]
 CMD ["serve"]

@@ -4,28 +4,52 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use app_core::sides::Side;
-use app_core::{App, AppPaths};
+use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
 use crate::api::page::PageDoc;
-use crate::api::tree::{SideKind, SideTree};
+use crate::api::tree::SideTree;
 use crate::blocks::blocks_of;
 use crate::core_calls::{
-    Binned, Created, Found, ListedNote, NoteBody, ServerActive, on_runtime, stores, typed,
+    Binned, Created, Found, History, ListedNote, Moves, NoteBody, ServerActive, VaultOpen,
+    on_runtime, side_named, stores, typed,
 };
 use crate::events::DartEvents;
 use crate::frb_generated::StreamSink;
-use crate::page_tree::{Listed, side_tree};
+use crate::page_tree::Listed;
 use crate::runtime::runtime;
+use crate::side_trees::{Roots, side_trees};
 
 // Where the app keeps things on this device, from the platform's folders (path_provider).
 // - `default_vault`: `<home>/CortexMD` on desktop, inside `data_dir` on mobile.
+// - `isolated`: for tests and benches: secrets in files under `data_dir`, never the OS
+//   keyring, and no agent endpoint, so no port is taken.
 pub struct StartPaths {
     pub data_dir: String,
     pub cache_dir: String,
     pub home: Option<String>,
     pub default_vault: String,
+    pub isolated: bool,
+}
+
+// A page that moved, from and to its paths as the app names them.
+pub struct MovedPage {
+    pub from: String,
+    pub to: String,
+}
+
+// What a move did; `notice` says why a move across sides hasn't reached the server yet.
+pub struct PageMoves {
+    pub moves: Vec<MovedPage>,
+    pub notice: Option<String>,
+}
+
+// One past version of a page, newest first; `replaced_at` in unix seconds, `actor` human,
+// agent or sync.
+pub struct PageVersion {
+    pub hash: String,
+    pub replaced_at: i64,
+    pub actor: String,
 }
 
 // An app-core event: its name and its JSON payload.
@@ -58,7 +82,7 @@ pub struct BinEntry {
 
 #[frb(opaque)]
 pub struct CortexApp {
-    app: Arc<App>,
+    pub(crate) app: Arc<App>,
     events: Arc<DartEvents>,
 }
 
@@ -66,18 +90,23 @@ impl CortexApp {
     // Opens the vaults and starts the app's background work; slow on a vault's first open,
     // as its index is built.
     pub fn start(paths: StartPaths) -> Result<CortexApp, BridgeError> {
+        let isolated = paths.isolated;
         let paths = AppPaths {
             data_dir: PathBuf::from(paths.data_dir),
             cache_dir: PathBuf::from(paths.cache_dir),
             home: paths.home.map(PathBuf::from),
             default_vault: PathBuf::from(paths.default_vault),
         };
-        let (platform, stores) = stores(&paths.data_dir);
+        let platform_stores = stores(&paths.data_dir, isolated);
+        let options = StartOptions {
+            agent_endpoint: !isolated,
+        };
         let events = Arc::new(DartEvents::default());
         let runtime = runtime();
         let _inside = runtime.enter();
         let sink: Arc<dyn app_core::EventSink> = events.clone();
-        let app = App::start(paths, platform, stores, sink, runtime.handle().clone())
+        let handle = runtime.handle().clone();
+        let app = App::start_with(paths, platform_stores, sink, handle, options)
             .map_err(BridgeError::internal)?;
         Ok(CortexApp {
             app: Arc::new(app),
@@ -95,33 +124,39 @@ impl CortexApp {
         self.app.foreground();
     }
 
-    // The Server side's tree first when it is open, then the Local side's (docs/03 §4).
+    // The open vault's folder, which keys what the window keeps per vault; None with none.
+    pub async fn vault_root(&self) -> Result<Option<String>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            Ok(match typed(app.vault_info().await?)? {
+                VaultOpen::Open { root } => Some(root),
+                VaultOpen::Failed {} => None,
+            })
+        })
+        .await
+    }
+
+    // Server, Shared with me and the spaces while the Server side is open, then Local
+    // (docs/03 §4).
     pub async fn page_trees(&self) -> Result<Vec<SideTree>, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
             let server_open = typed::<ServerActive>(app.server_info().await?)?.active;
             let notes: Vec<ListedNote> = typed(app.list_notes().await?)?;
-            let (mut local, mut server) = (Vec::new(), Vec::new());
-            for note in notes {
-                let listed = Listed {
+            let pages = notes
+                .into_iter()
+                .map(|note| Listed {
                     path: note.path,
                     title: note.title,
                     icon: note.icon,
-                };
-                match Side::of(&listed.path).0 {
-                    Side::Local => local.push(listed),
-                    Side::Server => server.push(listed),
-                    // Spaces and shared pages get their sections in a later slice.
-                    Side::Space(_) | Side::Shared(_) => {}
-                }
-            }
-            let mut trees = Vec::new();
-            if server_open {
-                let prefix = Side::Server.qualify("");
-                trees.push(side_tree(SideKind::Server, &prefix, server));
-            }
-            trees.push(side_tree(SideKind::Local, "", local));
-            Ok(trees)
+                })
+                .collect();
+            let roots = Roots {
+                server_open,
+                spaces: app.list_spaces(),
+                shared: app.shared_roots(),
+            };
+            Ok(side_trees(roots, pages))
         })
         .await
     }
@@ -163,13 +198,10 @@ impl CortexApp {
         .await
     }
 
-    // A new Untitled page at the top of `side`; its path.
-    pub async fn create_page(&self, side: SideKind) -> Result<String, BridgeError> {
+    // A new Untitled page at the top of the side `side` names; its path.
+    pub async fn create_page(&self, side: String) -> Result<String, BridgeError> {
         let app = Arc::clone(&self.app);
-        let side = match side {
-            SideKind::Local => Side::Local,
-            SideKind::Server => Side::Server,
-        };
+        let side = side_named(&side)?;
         on_runtime(async move {
             let created: Created = typed(app.create_note(None, None, Some(side)).await?)?;
             Ok(created.path)
@@ -177,11 +209,57 @@ impl CortexApp {
         .await
     }
 
-    // The Local side's Bin, newest first.
-    pub async fn bin(&self) -> Result<Vec<BinEntry>, BridgeError> {
+    // Today's inbox page, made from templates/daily.md when new (docs/03 §4 item 7).
+    pub async fn open_today(&self) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.open_today().await?) }).await
+    }
+
+    // Moves the page at `path`, with its sub-pages, inside `parent`, or to the top level of
+    // `side` (its own when None) when `parent` is None. Across sides the source goes to its
+    // own side's Bin, which undoes it (docs/03 §4, Moving Across).
+    pub async fn move_page(
+        &self,
+        path: String,
+        parent: Option<String>,
+        side: Option<String>,
+    ) -> Result<PageMoves, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let side = side.as_deref().map(side_named).transpose()?;
+        on_runtime(async move {
+            let base = app.read_note(path.clone()).await?;
+            let moved: Moves = typed(app.move_page(path, base, parent, side).await?)?;
+            Ok(PageMoves {
+                moves: moved
+                    .moves
+                    .into_iter()
+                    .map(|page| MovedPage {
+                        from: page.from,
+                        to: page.to,
+                    })
+                    .collect(),
+                notice: moved.notice,
+            })
+        })
+        .await
+    }
+
+    // Moves the page at `path`, with its sub-pages, to its side's Bin.
+    pub async fn bin_page(&self, path: String) -> Result<(), BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
-            let binned: Vec<Binned> = typed(app.list_bin(None).await?)?;
+            let base = app.read_note(path.clone()).await?;
+            Ok(app.bin_page(path, base).await?)
+        })
+        .await
+    }
+
+    // The Bin of the side `side` names, newest first.
+    pub async fn bin(&self, side: String) -> Result<Vec<BinEntry>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let side = side_named(&side)?;
+        on_runtime(async move {
+            let binned: Vec<Binned> = typed(app.list_bin(Some(side)).await?)?;
             Ok(binned
                 .into_iter()
                 .map(|item| BinEntry {
@@ -192,6 +270,50 @@ impl CortexApp {
                     binned_at: item.binned_at,
                 })
                 .collect())
+        })
+        .await
+    }
+
+    // Puts Bin item `id` of `side` back; the page's path, `-2`, … if its name was taken.
+    pub async fn restore_binned(&self, side: String, id: i64) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let side = side_named(&side)?;
+        on_runtime(async move { Ok(app.restore_binned(id, Some(side)).await?) }).await
+    }
+
+    // Deletes Bin item `id` of `side` for good.
+    pub async fn forget_binned(&self, side: String, id: i64) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        let side = side_named(&side)?;
+        on_runtime(async move { Ok(app.forget_binned(id, Some(side)).await?) }).await
+    }
+
+    // The page's past versions, newest first (docs/03 §4 item 5).
+    pub async fn history(&self, path: String) -> Result<Vec<PageVersion>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let history: History = typed(app.note_history(path).await?)?;
+            Ok(history
+                .entries
+                .into_iter()
+                .map(|version| PageVersion {
+                    hash: version.hash,
+                    replaced_at: version.replaced_at,
+                    actor: version.actor,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    // Writes version `hash` back over the page as it is now, as a new version, so nothing is
+    // lost.
+    pub async fn restore_version(&self, path: String, hash: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let base = app.read_note(path.clone()).await?;
+            app.restore_version(path, base, hash).await?;
+            Ok(())
         })
         .await
     }
@@ -207,8 +329,90 @@ mod tests {
             cache_dir: dir.join("cache").display().to_string(),
             home: Some(dir.display().to_string()),
             default_vault: dir.join("CortexMD").display().to_string(),
+            isolated: true,
         };
         CortexApp::start(paths).unwrap()
+    }
+
+    fn write(dir: &std::path::Path, path: &str, title: &str) {
+        let file = dir.join("CortexMD").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            file,
+            format!("---\ntitle: {title}\n---\nText of {title}.\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_moved_page_lands_inside_its_new_parent_and_moves_back() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "A");
+        write(dir.path(), "b.md", "B");
+        let app = started(dir.path());
+        let (inside, back) = runtime().block_on(async {
+            let inside = app
+                .move_page("b.md".to_owned(), Some("a.md".to_owned()), None)
+                .await
+                .unwrap();
+            let back = app
+                .move_page("a/b.md".to_owned(), None, None)
+                .await
+                .unwrap();
+            (inside, back)
+        });
+        assert_eq!(inside.moves.len(), 1);
+        assert_eq!(inside.moves[0].from, "b.md");
+        assert_eq!(inside.moves[0].to, "a/b.md");
+        assert!(inside.notice.is_none());
+        assert_eq!(back.moves[0].to, "b.md");
+    }
+
+    #[test]
+    fn a_binned_page_lists_in_the_bin_and_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "A");
+        let app = started(dir.path());
+        let (listed, restored, after) = runtime().block_on(async {
+            app.bin_page("a.md".to_owned()).await.unwrap();
+            let listed = app.bin("local".to_owned()).await.unwrap();
+            let restored = app
+                .restore_binned("local".to_owned(), listed[0].id)
+                .await
+                .unwrap();
+            let after = app.bin("local".to_owned()).await.unwrap();
+            (listed, restored, after)
+        });
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "A");
+        assert_eq!(restored, "a.md");
+        assert!(after.is_empty());
+    }
+
+    #[test]
+    fn a_bin_item_deleted_forever_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "A");
+        let app = started(dir.path());
+        let after = runtime().block_on(async {
+            app.bin_page("a.md".to_owned()).await.unwrap();
+            let id = app.bin("local".to_owned()).await.unwrap()[0].id;
+            app.forget_binned("local".to_owned(), id).await.unwrap();
+            app.bin("local".to_owned()).await.unwrap()
+        });
+        assert!(after.is_empty());
+        assert!(!dir.path().join("CortexMD/a.md").exists());
+    }
+
+    #[test]
+    fn an_unknown_side_is_refused_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let error = runtime()
+            .block_on(app.bin("space:".to_owned()))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "PATH_INVALID");
     }
 
     #[test]
@@ -222,13 +426,14 @@ mod tests {
         .unwrap();
         let app = started(dir.path());
         let (created, trees, page) = runtime().block_on(async {
-            let created = app.create_page(SideKind::Local).await.unwrap();
+            let created = app.create_page("local".to_owned()).await.unwrap();
             let trees = app.page_trees().await.unwrap();
             let page = app.read_page("plans/q3.md".to_owned()).await.unwrap();
             (created, trees, page)
         });
         assert_eq!(trees.len(), 1);
-        assert_eq!(trees[0].side, SideKind::Local);
+        assert_eq!(trees[0].id, "local");
+        assert_eq!(trees[0].kind, crate::api::tree::SideKind::Local);
         let titles: Vec<_> = trees[0].rows.iter().map(|row| row.title.as_str()).collect();
         assert_eq!(titles, vec!["plans", "Q3 plan", "Untitled"]);
         let paths: Vec<_> = trees[0].rows.iter().map(|row| row.path.clone()).collect();

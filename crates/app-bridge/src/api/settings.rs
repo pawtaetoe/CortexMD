@@ -1,0 +1,222 @@
+// Settings' Server, Account, Devices and Agent tokens sections (docs/03 §4) over app-core's
+// server commands. The device token never leaves app-core; a new agent token's secret is
+// handed to the window once and never logged.
+
+use std::sync::Arc;
+
+use crate::api::app::{BridgeError, CortexApp};
+use crate::core_calls::{Device, MadeToken, Me, Server, Token, on_runtime, typed};
+
+// What Settings → Server shows.
+// - `active`: the Server side is open.
+// - `token_saved`: false without a credential store, so pairing lasts this session.
+pub struct ServerState {
+    pub enabled: bool,
+    pub url: Option<String>,
+    pub user: Option<String>,
+    pub device_id: Option<String>,
+    pub active: bool,
+    pub token_saved: bool,
+}
+
+pub struct Account {
+    pub name: String,
+    pub email: String,
+    pub admin: bool,
+    pub guest: bool,
+}
+
+// A device paired as the user; times in unix seconds.
+pub struct DeviceEntry {
+    pub device_id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
+    pub current: bool,
+}
+
+pub struct AgentTokenEntry {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+// A token just made: the only time its secret is shown.
+pub struct NewAgentToken {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+}
+
+fn server_state(server: Server) -> ServerState {
+    ServerState {
+        enabled: server.enabled,
+        url: server.url,
+        user: server.user,
+        device_id: server.device_id,
+        active: server.active,
+        token_saved: server.token_saved,
+    }
+}
+
+impl CortexApp {
+    pub async fn server_state(&self) -> Result<ServerState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(server_state(typed(app.server_info().await?)?)) }).await
+    }
+
+    // Turns the server on or off at `url`; a plain http address outside a private tunnel is
+    // refused, saying why.
+    pub async fn set_server(
+        &self,
+        enabled: bool,
+        url: Option<String>,
+    ) -> Result<ServerState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(server_state(typed(app.set_server(enabled, url).await?)?)) })
+            .await
+    }
+
+    // Pairs this device with the code `cortex-server pair` printed.
+    pub async fn pair_server(
+        &self,
+        code: String,
+        device_name: String,
+    ) -> Result<ServerState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            Ok(server_state(typed(
+                app.pair_server(code, device_name).await?,
+            )?))
+        })
+        .await
+    }
+
+    pub async fn account(&self) -> Result<Account, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let me: Me = typed(app.server_me().await?)?;
+            Ok(Account {
+                name: me.name,
+                email: me.email,
+                admin: me.admin,
+                guest: me.guest,
+            })
+        })
+        .await
+    }
+
+    pub async fn devices(&self) -> Result<Vec<DeviceEntry>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let devices: Vec<Device> = typed(app.server_devices().await?)?;
+            Ok(devices
+                .into_iter()
+                .map(|device| DeviceEntry {
+                    device_id: device.device_id,
+                    name: device.name,
+                    created_at: device.created_at,
+                    last_seen_at: device.last_seen_at,
+                    current: device.current,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    // Revokes a device. Revoking this one signs out here and closes the Server side, giving
+    // the settings after; another, None.
+    pub async fn revoke_device(
+        &self,
+        device_id: String,
+    ) -> Result<Option<ServerState>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let after: Option<Server> = typed(app.server_revoke_device(device_id).await?)?;
+            Ok(after.map(server_state))
+        })
+        .await
+    }
+
+    pub async fn agent_tokens(&self) -> Result<Vec<AgentTokenEntry>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let tokens: Vec<Token> = typed(app.server_agent_tokens().await?)?;
+            Ok(tokens
+                .into_iter()
+                .map(|token| AgentTokenEntry {
+                    id: token.id,
+                    name: token.name,
+                    created_at: token.created_at,
+                    last_used_at: token.last_used_at,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn create_agent_token(&self, name: String) -> Result<NewAgentToken, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let made = app.server_create_agent_token(name).await?;
+            // Read without `typed`, whose failure log could quote the secret.
+            let made: MadeToken = serde_json::to_value(made)
+                .and_then(serde_json::from_value)
+                .map_err(|_| BridgeError::internal("A new agent token's answer didn't read."))?;
+            Ok(NewAgentToken {
+                id: made.id,
+                name: made.name,
+                token: made.token,
+            })
+        })
+        .await
+    }
+
+    pub async fn revoke_agent_token(&self, id: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.server_revoke_agent_token(id).await?) }).await
+    }
+
+    // The app's version, for Settings → About.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn app_version(&self) -> String {
+        env!("CARGO_PKG_VERSION").to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::app::StartPaths;
+    use crate::runtime::runtime;
+
+    #[test]
+    fn without_a_server_settings_say_to_pair_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CortexApp::start(StartPaths {
+            data_dir: dir.path().join("data").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+            home: Some(dir.path().display().to_string()),
+            default_vault: dir.path().join("CortexMD").display().to_string(),
+            isolated: true,
+        })
+        .unwrap();
+        let (state, account, refused) = runtime().block_on(async {
+            let state = app.server_state().await.unwrap();
+            let account = app.account().await.err().unwrap();
+            let refused = app
+                .set_server(true, Some("http://example.com".to_owned()))
+                .await
+                .err()
+                .unwrap();
+            (state, account, refused)
+        });
+        assert!(!state.enabled && !state.active);
+        assert_eq!(
+            account.message,
+            "Turn on Server and pair this device first."
+        );
+        assert_eq!(refused.code, "PATH_INVALID");
+    }
+}

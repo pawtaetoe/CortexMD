@@ -9,23 +9,52 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
-enum SideKind { local, server }
+enum SideKind { local, server, space, shared }
 
 class SideTree {
-  final SideKind side;
+  final String id;
+  final SideKind kind;
+  final String name;
+  final String? badge;
+  final bool archived;
+  final String? sharer;
+  final bool writable;
   final List<TreeRow> rows;
 
-  const SideTree({required this.side, required this.rows});
+  const SideTree({
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.badge,
+    required this.archived,
+    this.sharer,
+    required this.writable,
+    required this.rows,
+  });
 
   @override
-  int get hashCode => side.hashCode ^ rows.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      badge.hashCode ^
+      archived.hashCode ^
+      sharer.hashCode ^
+      writable.hashCode ^
+      rows.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SideTree &&
           runtimeType == other.runtimeType &&
-          side == other.side &&
+          id == other.id &&
+          kind == other.kind &&
+          name == other.name &&
+          badge == other.badge &&
+          archived == other.archived &&
+          sharer == other.sharer &&
+          writable == other.writable &&
           rows == other.rows;
 }
 

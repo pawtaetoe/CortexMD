@@ -8,28 +8,65 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'page.dart';
+import 'settings.dart';
 import 'tree.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>>
 abstract class CortexApp implements RustOpaqueInterface {
-  Future<List<BinEntry>> bin();
+  Future<Account> account();
 
-  Future<String> createPage({required SideKind side});
+  Future<List<AgentTokenEntry>> agentTokens();
+
+  String appVersion();
+
+  Future<List<BinEntry>> bin({required String side});
+
+  Future<void> binPage({required String path});
+
+  Future<NewAgentToken> createAgentToken({required String name});
+
+  Future<String> createPage({required String side});
+
+  Future<List<DeviceEntry>> devices();
 
   Stream<AppEvent> events();
 
   Future<void> foreground();
 
+  Future<void> forgetBinned({required String side, required PlatformInt64 id});
+
+  Future<List<PageVersion>> history({required String path});
+
+  Future<PageMoves> movePage({required String path, String? parent, String? side});
+
+  Future<String> openToday();
+
   Future<List<SideTree>> pageTrees();
+
+  Future<ServerState> pairServer({required String code, required String deviceName});
 
   Future<PageDoc> readPage({required String path});
 
+  Future<String> restoreBinned({required String side, required PlatformInt64 id});
+
+  Future<void> restoreVersion({required String path, required String hash});
+
+  Future<void> revokeAgentToken({required String id});
+
+  Future<ServerState?> revokeDevice({required String deviceId});
+
   Future<List<SearchHit>> search({required String query});
+
+  Future<ServerState> serverState();
+
+  Future<ServerState> setServer({required bool enabled, String? url});
 
   static Future<CortexApp> start({required StartPaths paths}) =>
       RustLib.instance.api.crateApiAppCortexAppStart(paths: paths);
+
+  Future<String?> vaultRoot();
 }
 
 class AppEvent {
@@ -99,6 +136,62 @@ class BridgeError implements FrbException {
           message == other.message;
 }
 
+class MovedPage {
+  final String from;
+  final String to;
+
+  const MovedPage({required this.from, required this.to});
+
+  @override
+  int get hashCode => from.hashCode ^ to.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MovedPage &&
+          runtimeType == other.runtimeType &&
+          from == other.from &&
+          to == other.to;
+}
+
+class PageMoves {
+  final List<MovedPage> moves;
+  final String? notice;
+
+  const PageMoves({required this.moves, this.notice});
+
+  @override
+  int get hashCode => moves.hashCode ^ notice.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageMoves &&
+          runtimeType == other.runtimeType &&
+          moves == other.moves &&
+          notice == other.notice;
+}
+
+class PageVersion {
+  final String hash;
+  final PlatformInt64 replacedAt;
+  final String actor;
+
+  const PageVersion({required this.hash, required this.replacedAt, required this.actor});
+
+  @override
+  int get hashCode => hash.hashCode ^ replacedAt.hashCode ^ actor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageVersion &&
+          runtimeType == other.runtimeType &&
+          hash == other.hash &&
+          replacedAt == other.replacedAt &&
+          actor == other.actor;
+}
+
 class SearchHit {
   final String path;
   final String title;
@@ -124,16 +217,23 @@ class StartPaths {
   final String cacheDir;
   final String? home;
   final String defaultVault;
+  final bool isolated;
 
   const StartPaths({
     required this.dataDir,
     required this.cacheDir,
     this.home,
     required this.defaultVault,
+    required this.isolated,
   });
 
   @override
-  int get hashCode => dataDir.hashCode ^ cacheDir.hashCode ^ home.hashCode ^ defaultVault.hashCode;
+  int get hashCode =>
+      dataDir.hashCode ^
+      cacheDir.hashCode ^
+      home.hashCode ^
+      defaultVault.hashCode ^
+      isolated.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -143,5 +243,6 @@ class StartPaths {
           dataDir == other.dataDir &&
           cacheDir == other.cacheDir &&
           home == other.home &&
-          defaultVault == other.defaultVault;
+          defaultVault == other.defaultVault &&
+          isolated == other.isolated;
 }

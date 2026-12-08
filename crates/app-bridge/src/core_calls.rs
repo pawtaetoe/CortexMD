@@ -5,6 +5,7 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
+use app_core::sides::Side;
 use app_core::{CommandError, Platform, Stores};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -50,6 +51,84 @@ pub(crate) struct Found {
     pub path: String,
     pub title: String,
     pub snippet: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Moves {
+    pub moves: Vec<Move>,
+    pub notice: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Move {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct History {
+    pub entries: Vec<Version>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Version {
+    pub hash: String,
+    pub replaced_at: i64,
+    pub actor: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub(crate) enum VaultOpen {
+    Open { root: String },
+    Failed {},
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Server {
+    pub enabled: bool,
+    pub url: Option<String>,
+    pub user: Option<String>,
+    pub device_id: Option<String>,
+    pub active: bool,
+    pub token_saved: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Me {
+    pub name: String,
+    pub email: String,
+    pub admin: bool,
+    pub guest: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Device {
+    pub device_id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
+    pub current: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Token {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MadeToken {
+    pub id: String,
+    pub name: String,
+    pub token: String,
 }
 
 #[derive(Deserialize)]
@@ -105,12 +184,24 @@ pub(crate) async fn on_runtime<T: Send + 'static>(
     runtime().spawn(work).await.map_err(BridgeError::internal)?
 }
 
-// The OS credential store on desktop.
+// The side a command names (`local`, `server`, `space:<slug>`, `shared:<root-slug>`).
+pub(crate) fn side_named(id: &str) -> Result<Side, BridgeError> {
+    serde_json::from_value(serde_json::Value::String(id.to_owned())).map_err(|_| BridgeError {
+        code: "PATH_INVALID".to_owned(),
+        message: coded_words("PATH_INVALID").to_owned(),
+    })
+}
+
+// The OS credential store on desktop; files in `data_dir` when `isolated`, so tests and
+// benches never touch the user's keyring.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) fn stores(_data_dir: &Path) -> (Platform, Stores) {
+pub(crate) fn stores(data_dir: &Path, isolated: bool) -> (Platform, Stores) {
     use app_core::public_links::KeyringAddresses;
     use app_core::secret_store::Keyring;
 
+    if isolated {
+        return (Platform::Desktop, Stores::in_files(data_dir));
+    }
     let stores = Stores {
         device_token: Arc::new(Keyring::DEVICE),
         github_token: Arc::new(Keyring::GITHUB),
@@ -123,17 +214,6 @@ pub(crate) fn stores(_data_dir: &Path) -> (Platform, Stores) {
 
 // Files in the app's private data folder until the platform keystores hold them.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(crate) fn stores(data_dir: &Path) -> (Platform, Stores) {
-    use app_core::public_links::FileAddresses;
-    use app_core::secret_store::SecretFile;
-
-    let stores = Stores {
-        device_token: Arc::new(SecretFile::device(data_dir.to_path_buf())),
-        github_token: Arc::new(SecretFile::github(data_dir.to_path_buf())),
-        github_admin_token: Arc::new(SecretFile::github_admin(data_dir.to_path_buf())),
-        link_addresses: Arc::new(FileAddresses {
-            data_dir: data_dir.to_path_buf(),
-        }),
-    };
-    (Platform::Mobile, stores)
+pub(crate) fn stores(data_dir: &Path, _isolated: bool) -> (Platform, Stores) {
+    (Platform::Mobile, Stores::in_files(data_dir))
 }

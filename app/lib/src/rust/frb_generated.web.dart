@@ -8,6 +8,7 @@
 
 import 'api/app.dart';
 import 'api/page.dart';
+import 'api/settings.dart';
 import 'api/tree.dart';
 
 import 'dart:async';
@@ -55,6 +56,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  Account dco_decode_account(dynamic raw);
+
+  @protected
+  AgentTokenEntry dco_decode_agent_token_entry(dynamic raw);
+
+  @protected
   AppEvent dco_decode_app_event(dynamic raw);
 
   @protected
@@ -70,10 +77,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  ServerState dco_decode_box_autoadd_server_state(dynamic raw);
+
+  @protected
   StartPaths dco_decode_box_autoadd_start_paths(dynamic raw);
 
   @protected
   BridgeError dco_decode_bridge_error(dynamic raw);
+
+  @protected
+  DeviceEntry dco_decode_device_entry(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -85,10 +101,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AgentTokenEntry> dco_decode_list_agent_token_entry(dynamic raw);
+
+  @protected
   List<BinEntry> dco_decode_list_bin_entry(dynamic raw);
 
   @protected
   List<Block> dco_decode_list_block(dynamic raw);
+
+  @protected
+  List<DeviceEntry> dco_decode_list_device_entry(dynamic raw);
+
+  @protected
+  List<MovedPage> dco_decode_list_moved_page(dynamic raw);
+
+  @protected
+  List<PageVersion> dco_decode_list_page_version(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -109,16 +137,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TreeRow> dco_decode_list_tree_row(dynamic raw);
 
   @protected
+  MovedPage dco_decode_moved_page(dynamic raw);
+
+  @protected
+  NewAgentToken dco_decode_new_agent_token(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  ServerState? dco_decode_opt_box_autoadd_server_state(dynamic raw);
+
+  @protected
   PageDoc dco_decode_page_doc(dynamic raw);
+
+  @protected
+  PageMoves dco_decode_page_moves(dynamic raw);
+
+  @protected
+  PageVersion dco_decode_page_version(dynamic raw);
 
   @protected
   Rail dco_decode_rail(dynamic raw);
 
   @protected
   SearchHit dco_decode_search_hit(dynamic raw);
+
+  @protected
+  ServerState dco_decode_server_state(dynamic raw);
 
   @protected
   SideKind dco_decode_side_kind(dynamic raw);
@@ -174,6 +223,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  Account sse_decode_account(SseDeserializer deserializer);
+
+  @protected
+  AgentTokenEntry sse_decode_agent_token_entry(SseDeserializer deserializer);
+
+  @protected
   AppEvent sse_decode_app_event(SseDeserializer deserializer);
 
   @protected
@@ -189,10 +244,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  ServerState sse_decode_box_autoadd_server_state(SseDeserializer deserializer);
+
+  @protected
   StartPaths sse_decode_box_autoadd_start_paths(SseDeserializer deserializer);
 
   @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
+
+  @protected
+  DeviceEntry sse_decode_device_entry(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -204,10 +268,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AgentTokenEntry> sse_decode_list_agent_token_entry(SseDeserializer deserializer);
+
+  @protected
   List<BinEntry> sse_decode_list_bin_entry(SseDeserializer deserializer);
 
   @protected
   List<Block> sse_decode_list_block(SseDeserializer deserializer);
+
+  @protected
+  List<DeviceEntry> sse_decode_list_device_entry(SseDeserializer deserializer);
+
+  @protected
+  List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer);
+
+  @protected
+  List<PageVersion> sse_decode_list_page_version(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -228,16 +304,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TreeRow> sse_decode_list_tree_row(SseDeserializer deserializer);
 
   @protected
+  MovedPage sse_decode_moved_page(SseDeserializer deserializer);
+
+  @protected
+  NewAgentToken sse_decode_new_agent_token(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  ServerState? sse_decode_opt_box_autoadd_server_state(SseDeserializer deserializer);
+
+  @protected
   PageDoc sse_decode_page_doc(SseDeserializer deserializer);
+
+  @protected
+  PageMoves sse_decode_page_moves(SseDeserializer deserializer);
+
+  @protected
+  PageVersion sse_decode_page_version(SseDeserializer deserializer);
 
   @protected
   Rail sse_decode_rail(SseDeserializer deserializer);
 
   @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
+
+  @protected
+  ServerState sse_decode_server_state(SseDeserializer deserializer);
 
   @protected
   SideKind sse_decode_side_kind(SseDeserializer deserializer);
@@ -295,6 +392,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account(Account self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_agent_token_entry(AgentTokenEntry self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_event(AppEvent self, SseSerializer serializer);
 
   @protected
@@ -310,10 +413,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_server_state(ServerState self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_start_paths(StartPaths self, SseSerializer serializer);
 
   @protected
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_device_entry(DeviceEntry self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -325,10 +437,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_agent_token_entry(List<AgentTokenEntry> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_bin_entry(List<BinEntry> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_block(List<Block> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_device_entry(List<DeviceEntry> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_page_version(List<PageVersion> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
@@ -349,16 +473,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_tree_row(List<TreeRow> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_moved_page(MovedPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_agent_token(NewAgentToken self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_i_64(PlatformInt64? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_server_state(ServerState? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_moves(PageMoves self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_version(PageVersion self, SseSerializer serializer);
 
   @protected
   void sse_encode_rail(Rail self, SseSerializer serializer);
 
   @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_state(ServerState self, SseSerializer serializer);
 
   @protected
   void sse_encode_side_kind(SideKind self, SseSerializer serializer);

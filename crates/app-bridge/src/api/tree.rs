@@ -15,14 +15,31 @@ pub struct TreeRow {
     pub descendants: u32,
 }
 
+// Which kind of root a tree is (docs/03 §4, docs/06 §1, §10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideKind {
     Local,
     Server,
+    Space,
+    Shared,
 }
 
+// One side's tree and what its heading shows.
+// - `id`: the side as app-core's commands take it: `local`, `server`, `space:<slug>` or
+//   `shared:<root-slug>`.
+// - `name`: Local, Server, the space's name or the shared page's title.
+// - `badge`: a space's role (`owner`, `editor`, `viewer`) or a shared page's level (`view`,
+//   `comment`, `edit`).
+// - `sharer`: who shared a shared page.
+// - `writable`: whether pages may be made, moved or binned here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SideTree {
-    pub side: SideKind,
+    pub id: String,
+    pub kind: SideKind,
+    pub name: String,
+    pub badge: Option<String>,
+    pub archived: bool,
+    pub sharer: Option<String>,
+    pub writable: bool,
     pub rows: Vec<TreeRow>,
 }

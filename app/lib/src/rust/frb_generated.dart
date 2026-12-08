@@ -5,6 +5,7 @@
 
 import 'api/app.dart';
 import 'api/page.dart';
+import 'api/settings.dart';
 import 'api/tree.dart';
 
 import 'dart:async';
@@ -66,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -819167417;
+  int get rustContentHash => -1922195228;
 
   static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
     stem: 'app_bridge',
@@ -77,24 +78,94 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<List<BinEntry>> crateApiAppCortexAppBin({required CortexApp that});
+  Future<Account> crateApiAppCortexAppAccount({required CortexApp that});
 
-  Future<String> crateApiAppCortexAppCreatePage({required CortexApp that, required SideKind side});
+  Future<List<AgentTokenEntry>> crateApiAppCortexAppAgentTokens({required CortexApp that});
+
+  String crateApiAppCortexAppAppVersion({required CortexApp that});
+
+  Future<List<BinEntry>> crateApiAppCortexAppBin({required CortexApp that, required String side});
+
+  Future<void> crateApiAppCortexAppBinPage({required CortexApp that, required String path});
+
+  Future<NewAgentToken> crateApiAppCortexAppCreateAgentToken({
+    required CortexApp that,
+    required String name,
+  });
+
+  Future<String> crateApiAppCortexAppCreatePage({required CortexApp that, required String side});
+
+  Future<List<DeviceEntry>> crateApiAppCortexAppDevices({required CortexApp that});
 
   Stream<AppEvent> crateApiAppCortexAppEvents({required CortexApp that});
 
   Future<void> crateApiAppCortexAppForeground({required CortexApp that});
 
+  Future<void> crateApiAppCortexAppForgetBinned({
+    required CortexApp that,
+    required String side,
+    required PlatformInt64 id,
+  });
+
+  Future<List<PageVersion>> crateApiAppCortexAppHistory({
+    required CortexApp that,
+    required String path,
+  });
+
+  Future<PageMoves> crateApiAppCortexAppMovePage({
+    required CortexApp that,
+    required String path,
+    String? parent,
+    String? side,
+  });
+
+  Future<String> crateApiAppCortexAppOpenToday({required CortexApp that});
+
   Future<List<SideTree>> crateApiAppCortexAppPageTrees({required CortexApp that});
 
+  Future<ServerState> crateApiAppCortexAppPairServer({
+    required CortexApp that,
+    required String code,
+    required String deviceName,
+  });
+
   Future<PageDoc> crateApiAppCortexAppReadPage({required CortexApp that, required String path});
+
+  Future<String> crateApiAppCortexAppRestoreBinned({
+    required CortexApp that,
+    required String side,
+    required PlatformInt64 id,
+  });
+
+  Future<void> crateApiAppCortexAppRestoreVersion({
+    required CortexApp that,
+    required String path,
+    required String hash,
+  });
+
+  Future<void> crateApiAppCortexAppRevokeAgentToken({required CortexApp that, required String id});
+
+  Future<ServerState?> crateApiAppCortexAppRevokeDevice({
+    required CortexApp that,
+    required String deviceId,
+  });
 
   Future<List<SearchHit>> crateApiAppCortexAppSearch({
     required CortexApp that,
     required String query,
   });
 
+  Future<ServerState> crateApiAppCortexAppServerState({required CortexApp that});
+
+  Future<ServerState> crateApiAppCortexAppSetServer({
+    required CortexApp that,
+    required bool enabled,
+    String? url,
+  });
+
   Future<CortexApp> crateApiAppCortexAppStart({required StartPaths paths});
+
+  Future<String?> crateApiAppCortexAppVaultRoot({required CortexApp that});
 
   Future<Span> crateApiPageSpanDefault();
 
@@ -114,7 +185,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<List<BinEntry>> crateApiAppCortexAppBin({required CortexApp that}) {
+  Future<Account> crateApiAppCortexAppAccount({required CortexApp that}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -126,21 +197,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1, port: port_);
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_list_bin_entry,
+          decodeSuccessData: sse_decode_account,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiAppCortexAppBinConstMeta,
+        constMeta: kCrateApiAppCortexAppAccountConstMeta,
         argValues: [that],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiAppCortexAppBinConstMeta =>
-      const TaskConstMeta(debugName: "CortexApp_bin", argNames: ["that"]);
+  TaskConstMeta get kCrateApiAppCortexAppAccountConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_account", argNames: ["that"]);
 
   @override
-  Future<String> crateApiAppCortexAppCreatePage({required CortexApp that, required SideKind side}) {
+  Future<List<AgentTokenEntry>> crateApiAppCortexAppAgentTokens({required CortexApp that}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -149,8 +220,141 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_side_kind(side, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_agent_token_entry,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppAgentTokensConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppAgentTokensConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_agent_tokens", argNames: ["that"]);
+
+  @override
+  String crateApiAppCortexAppAppVersion({required CortexApp that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_String, decodeErrorData: null),
+        constMeta: kCrateApiAppCortexAppAppVersionConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppAppVersionConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_app_version", argNames: ["that"]);
+
+  @override
+  Future<List<BinEntry>> crateApiAppCortexAppBin({required CortexApp that, required String side}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(side, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_bin_entry,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppBinConstMeta,
+        argValues: [that, side],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppBinConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_bin", argNames: ["that", "side"]);
+
+  @override
+  Future<void> crateApiAppCortexAppBinPage({required CortexApp that, required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppBinPageConstMeta,
+        argValues: [that, path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppBinPageConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_bin_page", argNames: ["that", "path"]);
+
+  @override
+  Future<NewAgentToken> crateApiAppCortexAppCreateAgentToken({
+    required CortexApp that,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_new_agent_token,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppCreateAgentTokenConstMeta,
+        argValues: [that, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppCreateAgentTokenConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_create_agent_token", argNames: ["that", "name"]);
+
+  @override
+  Future<String> crateApiAppCortexAppCreatePage({required CortexApp that, required String side}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(side, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -167,6 +371,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_create_page", argNames: ["that", "side"]);
 
   @override
+  Future<List<DeviceEntry>> crateApiAppCortexAppDevices({required CortexApp that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_device_entry,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppDevicesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppDevicesConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_devices", argNames: ["that"]);
+
+  @override
   Stream<AppEvent> crateApiAppCortexAppEvents({required CortexApp that}) {
     final sink = RustStreamSink<AppEvent>();
     unawaited(
@@ -179,7 +409,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               serializer,
             );
             sse_encode_StreamSink_app_event_Sse(sink, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9, port: port_);
           },
           codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: null),
           constMeta: kCrateApiAppCortexAppEventsConstMeta,
@@ -204,7 +434,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: null),
         constMeta: kCrateApiAppCortexAppForegroundConstMeta,
@@ -218,6 +448,130 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_foreground", argNames: ["that"]);
 
   @override
+  Future<void> crateApiAppCortexAppForgetBinned({
+    required CortexApp that,
+    required String side,
+    required PlatformInt64 id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(side, serializer);
+          sse_encode_i_64(id, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppForgetBinnedConstMeta,
+        argValues: [that, side, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppForgetBinnedConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_forget_binned", argNames: ["that", "side", "id"]);
+
+  @override
+  Future<List<PageVersion>> crateApiAppCortexAppHistory({
+    required CortexApp that,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_page_version,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppHistoryConstMeta,
+        argValues: [that, path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppHistoryConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_history", argNames: ["that", "path"]);
+
+  @override
+  Future<PageMoves> crateApiAppCortexAppMovePage({
+    required CortexApp that,
+    required String path,
+    String? parent,
+    String? side,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          sse_encode_opt_String(parent, serializer);
+          sse_encode_opt_String(side, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_page_moves,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppMovePageConstMeta,
+        argValues: [that, path, parent, side],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppMovePageConstMeta => const TaskConstMeta(
+    debugName: "CortexApp_move_page",
+    argNames: ["that", "path", "parent", "side"],
+  );
+
+  @override
+  Future<String> crateApiAppCortexAppOpenToday({required CortexApp that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppOpenTodayConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppOpenTodayConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_open_today", argNames: ["that"]);
+
+  @override
   Future<List<SideTree>> crateApiAppCortexAppPageTrees({required CortexApp that}) {
     return handler.executeNormal(
       NormalTask(
@@ -227,7 +581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_side_tree,
@@ -244,6 +598,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_page_trees", argNames: ["that"]);
 
   @override
+  Future<ServerState> crateApiAppCortexAppPairServer({
+    required CortexApp that,
+    required String code,
+    required String deviceName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(code, serializer);
+          sse_encode_String(deviceName, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_server_state,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppPairServerConstMeta,
+        argValues: [that, code, deviceName],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppPairServerConstMeta => const TaskConstMeta(
+    debugName: "CortexApp_pair_server",
+    argNames: ["that", "code", "deviceName"],
+  );
+
+  @override
   Future<PageDoc> crateApiAppCortexAppReadPage({required CortexApp that, required String path}) {
     return handler.executeNormal(
       NormalTask(
@@ -254,7 +642,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(path, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_page_doc,
@@ -271,6 +659,129 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_read_page", argNames: ["that", "path"]);
 
   @override
+  Future<String> crateApiAppCortexAppRestoreBinned({
+    required CortexApp that,
+    required String side,
+    required PlatformInt64 id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(side, serializer);
+          sse_encode_i_64(id, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppRestoreBinnedConstMeta,
+        argValues: [that, side, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppRestoreBinnedConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_restore_binned", argNames: ["that", "side", "id"]);
+
+  @override
+  Future<void> crateApiAppCortexAppRestoreVersion({
+    required CortexApp that,
+    required String path,
+    required String hash,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          sse_encode_String(hash, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppRestoreVersionConstMeta,
+        argValues: [that, path, hash],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppRestoreVersionConstMeta => const TaskConstMeta(
+    debugName: "CortexApp_restore_version",
+    argNames: ["that", "path", "hash"],
+  );
+
+  @override
+  Future<void> crateApiAppCortexAppRevokeAgentToken({required CortexApp that, required String id}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppRevokeAgentTokenConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppRevokeAgentTokenConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_revoke_agent_token", argNames: ["that", "id"]);
+
+  @override
+  Future<ServerState?> crateApiAppCortexAppRevokeDevice({
+    required CortexApp that,
+    required String deviceId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_String(deviceId, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_server_state,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppRevokeDeviceConstMeta,
+        argValues: [that, deviceId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppRevokeDeviceConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_revoke_device", argNames: ["that", "deviceId"]);
+
+  @override
   Future<List<SearchHit>> crateApiAppCortexAppSearch({
     required CortexApp that,
     required String query,
@@ -284,7 +795,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(query, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_search_hit,
@@ -301,13 +812,71 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_search", argNames: ["that", "query"]);
 
   @override
+  Future<ServerState> crateApiAppCortexAppServerState({required CortexApp that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_server_state,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppServerStateConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppServerStateConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_server_state", argNames: ["that"]);
+
+  @override
+  Future<ServerState> crateApiAppCortexAppSetServer({
+    required CortexApp that,
+    required bool enabled,
+    String? url,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          sse_encode_bool(enabled, serializer);
+          sse_encode_opt_String(url, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_server_state,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppSetServerConstMeta,
+        argValues: [that, enabled, url],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppSetServerConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_set_server", argNames: ["that", "enabled", "url"]);
+
+  @override
   Future<CortexApp> crateApiAppCortexAppStart({required StartPaths paths}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_start_paths(paths, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -325,12 +894,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CortexApp_start", argNames: ["paths"]);
 
   @override
+  Future<String?> crateApiAppCortexAppVaultRoot({required CortexApp that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCortexApp(
+            that,
+            serializer,
+          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppCortexAppVaultRootConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppCortexAppVaultRootConstMeta =>
+      const TaskConstMeta(debugName: "CortexApp_vault_root", argNames: ["that"]);
+
+  @override
   Future<Span> crateApiPageSpanDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_span, decodeErrorData: null),
         constMeta: kCrateApiPageSpanDefaultConstMeta,
@@ -394,6 +989,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Account dco_decode_account(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4) throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return Account(
+      name: dco_decode_String(arr[0]),
+      email: dco_decode_String(arr[1]),
+      admin: dco_decode_bool(arr[2]),
+      guest: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  AgentTokenEntry dco_decode_agent_token_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4) throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AgentTokenEntry(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      createdAt: dco_decode_i_64(arr[2]),
+      lastUsedAt: dco_decode_opt_box_autoadd_i_64(arr[3]),
+    );
+  }
+
+  @protected
   AppEvent dco_decode_app_event(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -447,6 +1068,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  ServerState dco_decode_box_autoadd_server_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_server_state(raw);
+  }
+
+  @protected
   StartPaths dco_decode_box_autoadd_start_paths(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_start_paths(raw);
@@ -458,6 +1091,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     final arr = raw as List<dynamic>;
     if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return BridgeError(code: dco_decode_String(arr[0]), message: dco_decode_String(arr[1]));
+  }
+
+  @protected
+  DeviceEntry dco_decode_device_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5) throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return DeviceEntry(
+      deviceId: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      createdAt: dco_decode_i_64(arr[2]),
+      lastSeenAt: dco_decode_opt_box_autoadd_i_64(arr[3]),
+      current: dco_decode_bool(arr[4]),
+    );
   }
 
   @protected
@@ -479,6 +1126,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AgentTokenEntry> dco_decode_list_agent_token_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_agent_token_entry).toList();
+  }
+
+  @protected
   List<BinEntry> dco_decode_list_bin_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_bin_entry).toList();
@@ -488,6 +1141,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Block> dco_decode_list_block(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_block).toList();
+  }
+
+  @protected
+  List<DeviceEntry> dco_decode_list_device_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_device_entry).toList();
+  }
+
+  @protected
+  List<MovedPage> dco_decode_list_moved_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_moved_page).toList();
+  }
+
+  @protected
+  List<PageVersion> dco_decode_list_page_version(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_page_version).toList();
   }
 
   @protected
@@ -527,9 +1198,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  MovedPage dco_decode_moved_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return MovedPage(from: dco_decode_String(arr[0]), to: dco_decode_String(arr[1]));
+  }
+
+  @protected
+  NewAgentToken dco_decode_new_agent_token(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return NewAgentToken(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      token: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  ServerState? dco_decode_opt_box_autoadd_server_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_server_state(raw);
   }
 
   @protected
@@ -541,6 +1244,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       path: dco_decode_String(arr[0]),
       title: dco_decode_opt_String(arr[1]),
       blocks: dco_decode_list_block(arr[2]),
+    );
+  }
+
+  @protected
+  PageMoves dco_decode_page_moves(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return PageMoves(
+      moves: dco_decode_list_moved_page(arr[0]),
+      notice: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  PageVersion dco_decode_page_version(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PageVersion(
+      hash: dco_decode_String(arr[0]),
+      replacedAt: dco_decode_i_64(arr[1]),
+      actor: dco_decode_String(arr[2]),
     );
   }
 
@@ -565,6 +1291,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ServerState dco_decode_server_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6) throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return ServerState(
+      enabled: dco_decode_bool(arr[0]),
+      url: dco_decode_opt_String(arr[1]),
+      user: dco_decode_opt_String(arr[2]),
+      deviceId: dco_decode_opt_String(arr[3]),
+      active: dco_decode_bool(arr[4]),
+      tokenSaved: dco_decode_bool(arr[5]),
+    );
+  }
+
+  @protected
   SideKind dco_decode_side_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return SideKind.values[raw as int];
@@ -574,8 +1315,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SideTree dco_decode_side_tree(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return SideTree(side: dco_decode_side_kind(arr[0]), rows: dco_decode_list_tree_row(arr[1]));
+    if (arr.length != 8) throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return SideTree(
+      id: dco_decode_String(arr[0]),
+      kind: dco_decode_side_kind(arr[1]),
+      name: dco_decode_String(arr[2]),
+      badge: dco_decode_opt_String(arr[3]),
+      archived: dco_decode_bool(arr[4]),
+      sharer: dco_decode_opt_String(arr[5]),
+      writable: dco_decode_bool(arr[6]),
+      rows: dco_decode_list_tree_row(arr[7]),
+    );
   }
 
   @protected
@@ -600,12 +1350,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StartPaths dco_decode_start_paths(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4) throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5) throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return StartPaths(
       dataDir: dco_decode_String(arr[0]),
       cacheDir: dco_decode_String(arr[1]),
       home: dco_decode_opt_String(arr[2]),
       defaultVault: dco_decode_String(arr[3]),
+      isolated: dco_decode_bool(arr[4]),
     );
   }
 
@@ -704,6 +1455,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Account sse_decode_account(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_email = sse_decode_String(deserializer);
+    var var_admin = sse_decode_bool(deserializer);
+    var var_guest = sse_decode_bool(deserializer);
+    return Account(name: var_name, email: var_email, admin: var_admin, guest: var_guest);
+  }
+
+  @protected
+  AgentTokenEntry sse_decode_agent_token_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    var var_lastUsedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    return AgentTokenEntry(
+      id: var_id,
+      name: var_name,
+      createdAt: var_createdAt,
+      lastUsedAt: var_lastUsedAt,
+    );
+  }
+
+  @protected
   AppEvent sse_decode_app_event(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
@@ -769,6 +1545,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  ServerState sse_decode_box_autoadd_server_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_server_state(deserializer));
+  }
+
+  @protected
   StartPaths sse_decode_box_autoadd_start_paths(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_start_paths(deserializer));
@@ -780,6 +1568,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_code = sse_decode_String(deserializer);
     var var_message = sse_decode_String(deserializer);
     return BridgeError(code: var_code, message: var_message);
+  }
+
+  @protected
+  DeviceEntry sse_decode_device_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_deviceId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    var var_lastSeenAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_current = sse_decode_bool(deserializer);
+    return DeviceEntry(
+      deviceId: var_deviceId,
+      name: var_name,
+      createdAt: var_createdAt,
+      lastSeenAt: var_lastSeenAt,
+      current: var_current,
+    );
   }
 
   @protected
@@ -807,6 +1612,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AgentTokenEntry> sse_decode_list_agent_token_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AgentTokenEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_agent_token_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<BinEntry> sse_decode_list_bin_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -826,6 +1643,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Block>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_block(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DeviceEntry> sse_decode_list_device_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DeviceEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_device_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MovedPage>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_moved_page(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PageVersion> sse_decode_list_page_version(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PageVersion>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_page_version(deserializer));
     }
     return ans_;
   }
@@ -898,11 +1751,50 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  MovedPage sse_decode_moved_page(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_from = sse_decode_String(deserializer);
+    var var_to = sse_decode_String(deserializer);
+    return MovedPage(from: var_from, to: var_to);
+  }
+
+  @protected
+  NewAgentToken sse_decode_new_agent_token(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_token = sse_decode_String(deserializer);
+    return NewAgentToken(id: var_id, name: var_name, token: var_token);
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ServerState? sse_decode_opt_box_autoadd_server_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_server_state(deserializer));
     } else {
       return null;
     }
@@ -915,6 +1807,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_opt_String(deserializer);
     var var_blocks = sse_decode_list_block(deserializer);
     return PageDoc(path: var_path, title: var_title, blocks: var_blocks);
+  }
+
+  @protected
+  PageMoves sse_decode_page_moves(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_moves = sse_decode_list_moved_page(deserializer);
+    var var_notice = sse_decode_opt_String(deserializer);
+    return PageMoves(moves: var_moves, notice: var_notice);
+  }
+
+  @protected
+  PageVersion sse_decode_page_version(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_hash = sse_decode_String(deserializer);
+    var var_replacedAt = sse_decode_i_64(deserializer);
+    var var_actor = sse_decode_String(deserializer);
+    return PageVersion(hash: var_hash, replacedAt: var_replacedAt, actor: var_actor);
   }
 
   @protected
@@ -934,6 +1843,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ServerState sse_decode_server_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_enabled = sse_decode_bool(deserializer);
+    var var_url = sse_decode_opt_String(deserializer);
+    var var_user = sse_decode_opt_String(deserializer);
+    var var_deviceId = sse_decode_opt_String(deserializer);
+    var var_active = sse_decode_bool(deserializer);
+    var var_tokenSaved = sse_decode_bool(deserializer);
+    return ServerState(
+      enabled: var_enabled,
+      url: var_url,
+      user: var_user,
+      deviceId: var_deviceId,
+      active: var_active,
+      tokenSaved: var_tokenSaved,
+    );
+  }
+
+  @protected
   SideKind sse_decode_side_kind(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -943,9 +1871,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   SideTree sse_decode_side_tree(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_side = sse_decode_side_kind(deserializer);
+    var var_id = sse_decode_String(deserializer);
+    var var_kind = sse_decode_side_kind(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_badge = sse_decode_opt_String(deserializer);
+    var var_archived = sse_decode_bool(deserializer);
+    var var_sharer = sse_decode_opt_String(deserializer);
+    var var_writable = sse_decode_bool(deserializer);
     var var_rows = sse_decode_list_tree_row(deserializer);
-    return SideTree(side: var_side, rows: var_rows);
+    return SideTree(
+      id: var_id,
+      kind: var_kind,
+      name: var_name,
+      badge: var_badge,
+      archived: var_archived,
+      sharer: var_sharer,
+      writable: var_writable,
+      rows: var_rows,
+    );
   }
 
   @protected
@@ -980,11 +1923,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_cacheDir = sse_decode_String(deserializer);
     var var_home = sse_decode_opt_String(deserializer);
     var var_defaultVault = sse_decode_String(deserializer);
+    var var_isolated = sse_decode_bool(deserializer);
     return StartPaths(
       dataDir: var_dataDir,
       cacheDir: var_cacheDir,
       home: var_home,
       defaultVault: var_defaultVault,
+      isolated: var_isolated,
     );
   }
 
@@ -1088,6 +2033,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_account(Account self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.email, serializer);
+    sse_encode_bool(self.admin, serializer);
+    sse_encode_bool(self.guest, serializer);
+  }
+
+  @protected
+  void sse_encode_agent_token_entry(AgentTokenEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastUsedAt, serializer);
+  }
+
+  @protected
   void sse_encode_app_event(AppEvent self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
@@ -1132,6 +2095,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_server_state(ServerState self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_server_state(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_start_paths(StartPaths self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_start_paths(self, serializer);
@@ -1142,6 +2117,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.code, serializer);
     sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_device_entry(DeviceEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.deviceId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastSeenAt, serializer);
+    sse_encode_bool(self.current, serializer);
   }
 
   @protected
@@ -1166,6 +2151,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_agent_token_entry(List<AgentTokenEntry> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_agent_token_entry(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_bin_entry(List<BinEntry> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -1180,6 +2174,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_block(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_device_entry(List<DeviceEntry> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_device_entry(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_moved_page(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_page_version(List<PageVersion> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_page_version(item, serializer);
     }
   }
 
@@ -1236,6 +2257,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_moved_page(MovedPage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.from, serializer);
+    sse_encode_String(self.to, serializer);
+  }
+
+  @protected
+  void sse_encode_new_agent_token(NewAgentToken self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.token, serializer);
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1246,11 +2282,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_i_64(PlatformInt64? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_server_state(ServerState? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_server_state(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.path, serializer);
     sse_encode_opt_String(self.title, serializer);
     sse_encode_list_block(self.blocks, serializer);
+  }
+
+  @protected
+  void sse_encode_page_moves(PageMoves self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_moved_page(self.moves, serializer);
+    sse_encode_opt_String(self.notice, serializer);
+  }
+
+  @protected
+  void sse_encode_page_version(PageVersion self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.hash, serializer);
+    sse_encode_i_64(self.replacedAt, serializer);
+    sse_encode_String(self.actor, serializer);
   }
 
   @protected
@@ -1268,6 +2339,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_server_state(ServerState self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.enabled, serializer);
+    sse_encode_opt_String(self.url, serializer);
+    sse_encode_opt_String(self.user, serializer);
+    sse_encode_opt_String(self.deviceId, serializer);
+    sse_encode_bool(self.active, serializer);
+    sse_encode_bool(self.tokenSaved, serializer);
+  }
+
+  @protected
   void sse_encode_side_kind(SideKind self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
@@ -1276,7 +2358,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_side_tree(SideTree self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_side_kind(self.side, serializer);
+    sse_encode_String(self.id, serializer);
+    sse_encode_side_kind(self.kind, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.badge, serializer);
+    sse_encode_bool(self.archived, serializer);
+    sse_encode_opt_String(self.sharer, serializer);
+    sse_encode_bool(self.writable, serializer);
     sse_encode_list_tree_row(self.rows, serializer);
   }
 
@@ -1301,6 +2389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.cacheDir, serializer);
     sse_encode_opt_String(self.home, serializer);
     sse_encode_String(self.defaultVault, serializer);
+    sse_encode_bool(self.isolated, serializer);
   }
 
   @protected
@@ -1355,21 +2444,76 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
         RustLib.instance.api.rust_arc_decrement_strong_count_CortexAppPtr,
   );
 
-  Future<List<BinEntry>> bin() => RustLib.instance.api.crateApiAppCortexAppBin(that: this);
+  Future<Account> account() => RustLib.instance.api.crateApiAppCortexAppAccount(that: this);
 
-  Future<String> createPage({required SideKind side}) =>
+  Future<List<AgentTokenEntry>> agentTokens() =>
+      RustLib.instance.api.crateApiAppCortexAppAgentTokens(that: this);
+
+  String appVersion() => RustLib.instance.api.crateApiAppCortexAppAppVersion(that: this);
+
+  Future<List<BinEntry>> bin({required String side}) =>
+      RustLib.instance.api.crateApiAppCortexAppBin(that: this, side: side);
+
+  Future<void> binPage({required String path}) =>
+      RustLib.instance.api.crateApiAppCortexAppBinPage(that: this, path: path);
+
+  Future<NewAgentToken> createAgentToken({required String name}) =>
+      RustLib.instance.api.crateApiAppCortexAppCreateAgentToken(that: this, name: name);
+
+  Future<String> createPage({required String side}) =>
       RustLib.instance.api.crateApiAppCortexAppCreatePage(that: this, side: side);
+
+  Future<List<DeviceEntry>> devices() =>
+      RustLib.instance.api.crateApiAppCortexAppDevices(that: this);
 
   Stream<AppEvent> events() => RustLib.instance.api.crateApiAppCortexAppEvents(that: this);
 
   Future<void> foreground() => RustLib.instance.api.crateApiAppCortexAppForeground(that: this);
 
+  Future<void> forgetBinned({required String side, required PlatformInt64 id}) =>
+      RustLib.instance.api.crateApiAppCortexAppForgetBinned(that: this, side: side, id: id);
+
+  Future<List<PageVersion>> history({required String path}) =>
+      RustLib.instance.api.crateApiAppCortexAppHistory(that: this, path: path);
+
+  Future<PageMoves> movePage({required String path, String? parent, String? side}) => RustLib
+      .instance
+      .api
+      .crateApiAppCortexAppMovePage(that: this, path: path, parent: parent, side: side);
+
+  Future<String> openToday() => RustLib.instance.api.crateApiAppCortexAppOpenToday(that: this);
+
   Future<List<SideTree>> pageTrees() =>
       RustLib.instance.api.crateApiAppCortexAppPageTrees(that: this);
+
+  Future<ServerState> pairServer({required String code, required String deviceName}) => RustLib
+      .instance
+      .api
+      .crateApiAppCortexAppPairServer(that: this, code: code, deviceName: deviceName);
 
   Future<PageDoc> readPage({required String path}) =>
       RustLib.instance.api.crateApiAppCortexAppReadPage(that: this, path: path);
 
+  Future<String> restoreBinned({required String side, required PlatformInt64 id}) =>
+      RustLib.instance.api.crateApiAppCortexAppRestoreBinned(that: this, side: side, id: id);
+
+  Future<void> restoreVersion({required String path, required String hash}) =>
+      RustLib.instance.api.crateApiAppCortexAppRestoreVersion(that: this, path: path, hash: hash);
+
+  Future<void> revokeAgentToken({required String id}) =>
+      RustLib.instance.api.crateApiAppCortexAppRevokeAgentToken(that: this, id: id);
+
+  Future<ServerState?> revokeDevice({required String deviceId}) =>
+      RustLib.instance.api.crateApiAppCortexAppRevokeDevice(that: this, deviceId: deviceId);
+
   Future<List<SearchHit>> search({required String query}) =>
       RustLib.instance.api.crateApiAppCortexAppSearch(that: this, query: query);
+
+  Future<ServerState> serverState() =>
+      RustLib.instance.api.crateApiAppCortexAppServerState(that: this);
+
+  Future<ServerState> setServer({required bool enabled, String? url}) =>
+      RustLib.instance.api.crateApiAppCortexAppSetServer(that: this, enabled: enabled, url: url);
+
+  Future<String?> vaultRoot() => RustLib.instance.api.crateApiAppCortexAppVaultRoot(that: this);
 }

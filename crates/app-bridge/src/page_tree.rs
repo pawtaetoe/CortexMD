@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::api::tree::{SideKind, SideTree, TreeRow};
+use crate::api::tree::TreeRow;
 
 // A listed page: its path as the app names it (side prefix kept) and its title and icon.
 pub(crate) struct Listed {
@@ -27,8 +27,8 @@ struct Nodes {
     roots: Vec<usize>,
 }
 
-// The tree of one side's pages; `prefix` is the side's path prefix, kept in keys and paths.
-pub(crate) fn side_tree(side: SideKind, prefix: &str, pages: Vec<Listed>) -> SideTree {
+// The rows of one side's pages; `prefix` is the side's path prefix, kept in keys and paths.
+pub(crate) fn tree_rows(prefix: &str, pages: Vec<Listed>) -> Vec<TreeRow> {
     let mut nodes = Nodes::default();
     for page in pages {
         let plain = page.path.strip_prefix(prefix).unwrap_or(&page.path);
@@ -45,7 +45,7 @@ pub(crate) fn side_tree(side: SideKind, prefix: &str, pages: Vec<Listed>) -> Sid
     for root in roots {
         flatten(root, 0, &mut nodes.all, &mut rows);
     }
-    SideTree { side, rows }
+    rows
 }
 
 impl Nodes {
@@ -116,9 +116,8 @@ mod tests {
         }
     }
 
-    fn outline(tree: &SideTree) -> Vec<(String, u32, u32, bool)> {
-        tree.rows
-            .iter()
+    fn outline(rows: &[TreeRow]) -> Vec<(String, u32, u32, bool)> {
+        rows.iter()
             .map(|row| {
                 let opens = row.path.is_some();
                 (row.title.clone(), row.depth, row.descendants, opens)
@@ -134,9 +133,9 @@ mod tests {
             listed("a.md", "Alpha"),
             listed("a/m.md", "mid"),
         ];
-        let tree = side_tree(SideKind::Local, "", pages);
+        let rows = tree_rows("", pages);
         assert_eq!(
-            outline(&tree),
+            outline(&rows),
             vec![
                 ("Alpha".to_owned(), 0, 2, true),
                 ("mid".to_owned(), 1, 0, true),
@@ -148,28 +147,27 @@ mod tests {
 
     #[test]
     fn a_folder_with_no_page_shows_its_name_and_opens_nothing() {
-        let tree = side_tree(SideKind::Local, "", vec![listed("notes/today.md", "Today")]);
+        let rows = tree_rows("", vec![listed("notes/today.md", "Today")]);
         assert_eq!(
-            outline(&tree),
+            outline(&rows),
             vec![
                 ("notes".to_owned(), 0, 1, false),
                 ("Today".to_owned(), 1, 0, true)
             ]
         );
-        assert_eq!(tree.rows[0].key, "notes");
+        assert_eq!(rows[0].key, "notes");
     }
 
     #[test]
     fn server_rows_keep_the_side_prefix_in_keys_and_paths() {
-        let pages = vec![listed("server:x/y.md", "Y")];
-        let tree = side_tree(SideKind::Server, "server:", pages);
-        assert_eq!(tree.rows[0].key, "server:x");
-        assert_eq!(tree.rows[1].key, "server:x/y");
-        assert_eq!(tree.rows[1].path.as_deref(), Some("server:x/y.md"));
+        let rows = tree_rows("server:", vec![listed("server:x/y.md", "Y")]);
+        assert_eq!(rows[0].key, "server:x");
+        assert_eq!(rows[1].key, "server:x/y");
+        assert_eq!(rows[1].path.as_deref(), Some("server:x/y.md"));
     }
 
     #[test]
     fn no_pages_make_no_rows() {
-        assert!(side_tree(SideKind::Local, "", Vec::new()).rows.is_empty());
+        assert!(tree_rows("", Vec::new()).is_empty());
     }
 }

@@ -222,16 +222,21 @@ class _Menu extends StatelessWidget {
                     BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
                   ],
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (at, entry) in entries.indexed)
-                      if (entry == null)
-                        Divider(height: 9, thickness: 1, color: palette.border)
-                      else
-                        _MenuRow(entry: entry, autofocus: at == 0),
-                  ],
+                // A dialog route has no Material of its own: without one, text falls back
+                // to the debug style (yellow underlines).
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (at, entry) in entries.indexed)
+                        if (entry == null)
+                          Divider(height: 9, thickness: 1, color: palette.border)
+                        else
+                          _MenuRow(entry: entry, autofocus: at == 0),
+                    ],
+                  ),
                 ),
               ),
             ),

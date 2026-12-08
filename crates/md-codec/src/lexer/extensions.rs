@@ -113,15 +113,15 @@ impl<'a> BlockStarts<'a> {
         }
     }
 
-    // First position at or after `from` that follows a line terminator and matches.
-    fn find_after(&mut self, slot: usize, needle: Needle, from: usize) -> Option<usize> {
+    // First position after `after` (a char boundary) that follows a line terminator and matches.
+    fn find_after(&mut self, slot: usize, needle: Needle, after: usize) -> Option<usize> {
         if let Some((searched, found)) = self.cache[slot]
-            && searched <= from
-            && found.is_none_or(|f| f >= from)
+            && searched <= after
+            && found.is_none_or(|f| f > after)
         {
             return found;
         }
-        let mut scan = from.saturating_sub(2);
+        let mut scan = after;
         let mut found = None;
         while let Some(offset) = self.base[scan..].find(needle.probe()) {
             let probe_at = scan + offset;
@@ -129,7 +129,7 @@ impl<'a> BlockStarts<'a> {
                 let Some(at) = probe_at.checked_sub(*back) else {
                     continue;
                 };
-                if at < from || at == 0 || !self.base.is_char_boundary(at) {
+                if at <= after || !self.base.is_char_boundary(at) {
                     continue;
                 }
                 let before = self.base[..at].chars().next_back();
@@ -145,7 +145,7 @@ impl<'a> BlockStarts<'a> {
                 scan += 1;
             }
         }
-        self.cache[slot] = Some((from, found));
+        self.cache[slot] = Some((after, found));
         found
     }
 
@@ -160,7 +160,7 @@ impl<'a> BlockStarts<'a> {
                 offer(0);
                 continue;
             }
-            if let Some(found) = self.find_after(slot, needle, at + 1) {
+            if let Some(found) = self.find_after(slot, needle, at) {
                 offer(found - at);
             }
         }

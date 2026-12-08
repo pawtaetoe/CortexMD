@@ -1,0 +1,595 @@
+// Settings' Server sections (docs/06, docs/05 §6) over app-core's server commands: the
+// address and pairing, then, once paired, the account, its devices and its agent tokens.
+// A new agent token shows once, until Done; it is never logged or kept.
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/backend.dart';
+import '../../rust/api/settings.dart';
+import '../../state/workspace.dart';
+import '../buttons.dart';
+import '../confirm.dart';
+import '../tokens.dart';
+import 'settings_parts.dart';
+
+class ServerSettings extends StatefulWidget {
+  const ServerSettings({super.key, required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  State<ServerSettings> createState() => _ServerSettingsState();
+}
+
+class _ServerSettingsState extends State<ServerSettings> {
+  ServerState? _state;
+  String? _failure;
+  var _busy = false;
+  final _address = TextEditingController();
+  final _code = TextEditingController();
+  final _deviceName = TextEditingController(text: _hostName());
+
+  Workspace get _workspace => widget.workspace;
+  Backend get _backend => _workspace.backend;
+
+  static String _hostName() {
+    try {
+      return Platform.localHostname;
+    } on Object {
+      return 'This computer';
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void dispose() {
+    _address.dispose();
+    _code.dispose();
+    _deviceName.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    setState(() => _failure = null);
+    try {
+      _show(await _backend.serverState());
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _failure = 'Couldn’t read the server settings. ${failureWords(error)}');
+    }
+  }
+
+  void _show(ServerState state) {
+    if (!mounted) return;
+    setState(() {
+      _state = state;
+      _address.text = state.url ?? _address.text;
+    });
+  }
+
+  // Runs a server command; the server side opening or closing redraws the sidebar.
+  Future<void> _run(Future<ServerState?> Function() command, {String? done}) async {
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      final state = await command();
+      if (state != null) _show(state);
+      await _workspace.refreshTrees();
+      if (done != null) _workspace.notices.say(done);
+    } on Object catch (error) {
+      if (mounted) setState(() => _failure = failureWords(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _turn(bool on) => _run(
+    () => _backend.setServer(
+      enabled: on,
+      url: _address.text.trim().isEmpty ? null : _address.text.trim(),
+    ),
+    done: on ? 'Server turned on.' : 'Server turned off. Your Local pages stay here.',
+  );
+
+  void _saveAddress() => _run(
+    () => _backend.setServer(enabled: true, url: _address.text.trim()),
+    done: 'Server address saved.',
+  );
+
+  void _pair() {
+    final code = _code.text.trim();
+    if (code.isEmpty) {
+      setState(() => _failure = 'Type the pairing code from the server first.');
+      return;
+    }
+    _run(() async {
+      final state = await _backend.pairServer(code, _deviceName.text.trim());
+      _code.clear();
+      return state;
+    }, done: 'Paired. Server pages show in the sidebar.');
+  }
+
+  Future<void> _signOut(ServerState state) async {
+    final sure = await confirm(
+      context,
+      title: 'Sign out of the server?',
+      body:
+          'This device stops syncing and its Server pages leave the sidebar. Your Local pages '
+          'stay. Pair again with a new code to come back.',
+      action: 'Sign out',
+    );
+    if (!sure || !mounted) return;
+    await _run(() => _backend.revokeDevice(state.deviceId!), done: 'Signed out of the server.');
+    await _read();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = _state;
+    final palette = Palette.of(context);
+    final paired = state != null && state.enabled && state.tokenSaved;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSection(
+          title: 'Server',
+          note:
+              'A CortexMD server keeps your pages on your other devices and lets you work on '
+              'pages with others. Local pages never leave this device.',
+          children: [
+            if (state == null && _failure == null)
+              Text(
+                'Reading…',
+                style: TextStyle(fontSize: Font.ui, color: palette.muted),
+              ),
+            if (state != null) ...[
+              SettingsRow(
+                label: 'Use a server',
+                detail: state.enabled
+                    ? paired
+                          ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
+                          : 'On, not paired yet'
+                    : 'Off',
+                child: Switch(
+                  value: state.enabled,
+                  onChanged: _busy ? null : _turn,
+                  activeTrackColor: palette.accentFill,
+                ),
+              ),
+              if (state.enabled) ...[
+                const SizedBox(height: Space.sm),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: SettingsField(
+                        controller: _address,
+                        label: 'Address',
+                        hint: 'https://cortex.example.com',
+                        onSubmitted: (_) => _saveAddress(),
+                      ),
+                    ),
+                    const SizedBox(width: Space.sm),
+                    LabelButton('Save', busy: _busy, onPressed: _saveAddress),
+                  ],
+                ),
+              ],
+              if (state.enabled && !state.tokenSaved) ...[
+                const SizedBox(height: Space.lg),
+                Text(
+                  'Pair this device: make a pairing code on the server (Settings → Devices on a '
+                  'paired device, or the server’s admin page), then type it here.',
+                  style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+                ),
+                const SizedBox(height: Space.sm),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: SettingsField(
+                        controller: _code,
+                        label: 'Pairing code',
+                        monospace: true,
+                        onSubmitted: (_) => _pair(),
+                      ),
+                    ),
+                    const SizedBox(width: Space.sm),
+                    Expanded(
+                      child: SettingsField(controller: _deviceName, label: 'This device’s name'),
+                    ),
+                    const SizedBox(width: Space.sm),
+                    LabelButton('Pair', tone: ButtonTone.primary, busy: _busy, onPressed: _pair),
+                  ],
+                ),
+              ],
+              if (paired) ...[
+                const SizedBox(height: Space.md),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LabelButton(
+                    'Sign out…',
+                    busy: _busy,
+                    onPressed: state.deviceId == null ? null : () => _signOut(state),
+                  ),
+                ),
+              ],
+            ],
+            if (_failure != null) FailureLine(_failure!),
+          ],
+        ),
+        if (paired) ...[
+          _AccountSection(backend: _backend),
+          _DevicesSection(workspace: _workspace, onSignedOut: _read),
+          _TokensSection(workspace: _workspace),
+        ],
+      ],
+    );
+  }
+}
+
+// Reads `load` once, showing a failure with Try again.
+mixin _Loads<W extends StatefulWidget, T> on State<W> {
+  T? loaded;
+  String? failure;
+
+  Future<T> load();
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    setState(() => failure = null);
+    try {
+      final value = await load();
+      if (mounted) setState(() => loaded = value);
+    } on Object catch (error) {
+      if (mounted) setState(() => failure = failureWords(error));
+    }
+  }
+
+  List<Widget> loadState(BuildContext context) {
+    final palette = Palette.of(context);
+    if (failure != null) {
+      return [
+        FailureLine(failure!),
+        const SizedBox(height: Space.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: LabelButton('Try again', onPressed: reload),
+        ),
+      ];
+    }
+    if (loaded == null) {
+      return [
+        Text(
+          'Reading…',
+          style: TextStyle(fontSize: Font.ui, color: palette.muted),
+        ),
+      ];
+    }
+    return const [];
+  }
+}
+
+class _AccountSection extends StatefulWidget {
+  const _AccountSection({required this.backend});
+
+  final Backend backend;
+
+  @override
+  State<_AccountSection> createState() => _AccountSectionState();
+}
+
+class _AccountSectionState extends State<_AccountSection> with _Loads<_AccountSection, Account> {
+  @override
+  Future<Account> load() => widget.backend.account();
+
+  @override
+  Widget build(BuildContext context) {
+    final account = loaded;
+    final role = account == null
+        ? ''
+        : account.admin
+        ? 'Admin'
+        : account.guest
+        ? 'Guest'
+        : 'Member';
+    return SettingsSection(
+      title: 'Account',
+      children: [
+        ...loadState(context),
+        if (account != null) ...[
+          SettingsRow(label: 'Name', child: _Value(account.name)),
+          SettingsRow(label: 'Email', child: _Value(account.email)),
+          SettingsRow(label: 'Role', child: _Value(role)),
+        ],
+      ],
+    );
+  }
+}
+
+class _Value extends StatelessWidget {
+  const _Value(this.words);
+
+  final String words;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    words,
+    style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
+  );
+}
+
+class _DevicesSection extends StatefulWidget {
+  const _DevicesSection({required this.workspace, required this.onSignedOut});
+
+  final Workspace workspace;
+  final VoidCallback onSignedOut;
+
+  @override
+  State<_DevicesSection> createState() => _DevicesSectionState();
+}
+
+class _DevicesSectionState extends State<_DevicesSection>
+    with _Loads<_DevicesSection, List<DeviceEntry>> {
+  String? _revoking;
+
+  @override
+  Future<List<DeviceEntry>> load() => widget.workspace.backend.devices();
+
+  Future<void> _revoke(DeviceEntry device) async {
+    final sure = await confirm(
+      context,
+      title: device.current ? 'Sign this device out?' : 'Revoke ${device.name}?',
+      body: device.current
+          ? 'This device stops syncing. Your Local pages stay.'
+          : '${device.name} stops syncing and has to be paired again to come back.',
+      action: device.current ? 'Sign out' : 'Revoke',
+    );
+    if (!sure || !mounted) return;
+    setState(() => _revoking = device.deviceId);
+    try {
+      await widget.workspace.backend.revokeDevice(device.deviceId);
+      widget.workspace.notices.say(
+        device.current ? 'Signed out of the server.' : 'Revoked ${device.name}.',
+      );
+      if (device.current) {
+        await widget.workspace.refreshTrees();
+        widget.onSignedOut();
+      } else {
+        await reload();
+      }
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t revoke ${device.name}. ${failureWords(error)}');
+    } finally {
+      if (mounted) setState(() => _revoking = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final devices = loaded;
+    return SettingsSection(
+      title: 'Devices',
+      note: 'The devices paired with your account. Revoke one you no longer use.',
+      children: [
+        ...loadState(context),
+        if (devices != null)
+          for (final device in devices)
+            SettingsRow(
+              label: device.current ? '${device.name} (this device)' : device.name,
+              detail: device.lastSeenAt != null
+                  ? 'Last seen ${dateOf(context, device.lastSeenAt!)}'
+                  : 'Added ${dateOf(context, device.createdAt)}',
+              child: LabelButton(
+                device.current ? 'Sign out…' : 'Revoke…',
+                busy: _revoking == device.deviceId,
+                onPressed: () => _revoke(device),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _TokensSection extends StatefulWidget {
+  const _TokensSection({required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  State<_TokensSection> createState() => _TokensSectionState();
+}
+
+class _TokensSectionState extends State<_TokensSection>
+    with _Loads<_TokensSection, List<AgentTokenEntry>> {
+  final _name = TextEditingController();
+  // The token just made, shown once until Done; never kept beyond this view.
+  NewAgentToken? _made;
+  var _creating = false;
+  String? _revoking;
+  String? _createFailure;
+
+  @override
+  Future<List<AgentTokenEntry>> load() => widget.workspace.backend.agentTokens();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _createFailure = 'Name the token first, such as the agent that will use it.');
+      return;
+    }
+    setState(() {
+      _creating = true;
+      _createFailure = null;
+    });
+    try {
+      final made = await widget.workspace.backend.createAgentToken(name);
+      _name.clear();
+      if (mounted) setState(() => _made = made);
+      await reload();
+    } on Object catch (error) {
+      if (mounted) setState(() => _createFailure = failureWords(error));
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  Future<void> _revoke(AgentTokenEntry token) async {
+    final sure = await confirm(
+      context,
+      title: 'Revoke ${token.name}?',
+      body: 'Agents using this token lose access at once.',
+      action: 'Revoke',
+    );
+    if (!sure || !mounted) return;
+    setState(() => _revoking = token.id);
+    try {
+      await widget.workspace.backend.revokeAgentToken(token.id);
+      widget.workspace.notices.say('Revoked ${token.name}.');
+      await reload();
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t revoke ${token.name}. ${failureWords(error)}');
+    } finally {
+      if (mounted) setState(() => _revoking = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final tokens = loaded;
+    final made = _made;
+    return SettingsSection(
+      title: 'Agent tokens',
+      note: 'Tokens let AI agents read and write your Server pages through the server.',
+      children: [
+        if (made != null) _MadeToken(made: made, onDone: () => setState(() => _made = null)),
+        ...loadState(context),
+        if (tokens != null && tokens.isEmpty)
+          Text(
+            'No agent tokens yet.',
+            style: TextStyle(fontSize: Font.ui, color: palette.muted),
+          ),
+        if (tokens != null)
+          for (final token in tokens)
+            SettingsRow(
+              label: token.name,
+              detail:
+                  'Created ${dateOf(context, token.createdAt)}'
+                  '${token.lastUsedAt != null ? ', last used ${dateOf(context, token.lastUsedAt!)}' : ', never used'}',
+              child: LabelButton(
+                'Revoke…',
+                busy: _revoking == token.id,
+                onPressed: () => _revoke(token),
+              ),
+            ),
+        const SizedBox(height: Space.md),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: SettingsField(
+                controller: _name,
+                label: 'New token’s name',
+                hint: 'Research agent',
+                onSubmitted: (_) => _create(),
+              ),
+            ),
+            const SizedBox(width: Space.sm),
+            LabelButton(
+              'Create token',
+              tone: ButtonTone.primary,
+              busy: _creating,
+              onPressed: _create,
+            ),
+          ],
+        ),
+        if (_createFailure != null) FailureLine(_createFailure!),
+      ],
+    );
+  }
+}
+
+class _MadeToken extends StatelessWidget {
+  const _MadeToken({required this.made, required this.onDone});
+
+  final NewAgentToken made;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: Space.md),
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(
+        color: palette.codeFill,
+        borderRadius: BorderRadius.circular(Space.radius),
+        border: Border.all(color: palette.accent),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              'Copy ${made.name}’s token now. It won’t show again.',
+              style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
+            ),
+          ),
+          const SizedBox(height: Space.sm),
+          SelectableText(
+            made.token,
+            style: TextStyle(
+              fontFamily: Font.mono,
+              fontFamilyFallback: Font.monoFallback,
+              fontSize: Font.ui,
+              color: palette.text,
+            ),
+          ),
+          const SizedBox(height: Space.md),
+          Row(
+            children: [
+              LabelButton(
+                'Copy token',
+                tone: ButtonTone.primary,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: made.token));
+                  if (context.mounted) {
+                    SemanticsService.sendAnnouncement(
+                      View.of(context),
+                      'Token copied',
+                      Directionality.of(context),
+                    );
+                  }
+                },
+              ),
+              const SizedBox(width: Space.sm),
+              LabelButton('Done', onPressed: onDone),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

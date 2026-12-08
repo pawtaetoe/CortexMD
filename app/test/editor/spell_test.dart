@@ -85,6 +85,11 @@ void main() {
 
     await rightClick(tester, wordAt(editor, 0, 'teh'));
     expect(find.byType(SpellMenu), findsOneWidget);
+    // Under the word, not off where the page sits in the window.
+    final word = wordAt(editor, 0, 'teh');
+    final menu = tester.getTopLeft(find.byType(SpellMenu));
+    expect(menu.dx, lessThan(word.dx));
+    expect(menu.dy - word.dy, inInclusiveRange(0, 30));
     expect(find.text('the'), findsOneWidget);
     expect(find.text('ten'), findsOneWidget);
     expect(find.text('Add to dictionary'), findsOneWidget);

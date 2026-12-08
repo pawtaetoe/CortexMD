@@ -6,8 +6,10 @@ import 'dart:convert';
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/line.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
+import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +53,34 @@ void main() {
       expect(editor.selection!.isCrossLine, isTrue);
       expect(editor.selection!.extent.line, editor.idAt(0));
       expect(sliceOf(editor, 1), const TextSelection(baseOffset: 2, extentOffset: 0));
+    });
+
+    testWidgets('a drag held at the bottom edge scrolls on and selects further', (tester) async {
+      final (editor, _) = await openPage(
+        tester,
+        doc([for (var line = 0; line < 80; line++) p('Line $line of a long page')]),
+      );
+      final list = find.descendant(of: find.byType(EditorView), matching: find.byType(Scrollable));
+      final scroll = tester.state<ScrollableState>(list.first).position;
+      final bottom = tester.getRect(list.first).bottom;
+      final start = tester.getTopLeft(find.text('Line 2 of a long page')) + const Offset(4, 8);
+
+      final mouse = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+      await mouse.moveBy(const Offset(40, 0));
+      await mouse.moveTo(Offset(start.dx + 40, bottom - 8));
+      await tester.pump(const Duration(milliseconds: 400));
+      final scrolled = scroll.pixels;
+      final reached = editor.selection!.extent.line;
+      await tester.pump(const Duration(milliseconds: 400));
+      await mouse.up();
+      await tester.pump();
+
+      expect(scrolled, greaterThan(0));
+      expect(scroll.pixels, greaterThan(scrolled));
+      expect(
+        editor.document.indexOf(editor.selection!.extent.line),
+        greaterThan(editor.document.indexOf(reached)),
+      );
     });
 
     testWidgets('a plain arrow collapses the selection to its end that way', (tester) async {

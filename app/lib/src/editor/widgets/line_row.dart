@@ -303,7 +303,9 @@ class _LineGestures extends TextSelectionGestureDetectorBuilder {
   void onDragSelectionStart(TapDragStartDetails details) {
     super.onDragSelectionStart(details);
     editableText.requestKeyboard();
-    _editor.dragStarted(DocPosition(_id, renderEditable.selection?.baseOffset ?? 0));
+    // Where the pointer went down; the line's own selection may not show it yet.
+    final at = renderEditable.getPositionForPoint(details.globalPosition).offset;
+    _editor.dragStarted(DocPosition(_id, at));
   }
 
   @override

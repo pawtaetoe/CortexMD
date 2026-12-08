@@ -6,8 +6,9 @@ node_modules/
 yarn.lock
 # The Android project is generated; each build writes its own files there.
 src-tauri/gen/
-# Flutter's build output, and cargokit as flutter_rust_bridge copies it in.
+# Flutter's build output and tool state, and cargokit as flutter_rust_bridge copies it in.
 app/build/
+**/.dart_tool/
 app/rust_builder/
 # Recorded GitHub exchanges hold `{{var}}` placeholders, so they aren't JSON until filled.
 crates/github-sync/tests/fixtures/

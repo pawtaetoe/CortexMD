@@ -7,16 +7,18 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
+import '../inline_menu.dart';
 import '../line_handle.dart';
 import '../line_shape.dart';
 import '../model/inline.dart';
 import '../model/line.dart';
 import '../model/selection.dart';
 import 'atom_block.dart';
-import 'inline_look.dart';
+import 'block_handle.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
@@ -52,10 +54,14 @@ class _LineRowState extends State<LineRow> implements TextSelectionGestureDetect
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<LineShape>(
-      valueListenable: handle.shape,
-      builder: (context, shape, _) =>
-          LineBody(shape: shape, handle: handle, editor: widget.editor, gestures: _gestures),
+    return BlockDropTarget(
+      editor: widget.editor,
+      lineId: widget.lineId,
+      child: ValueListenableBuilder<LineShape>(
+        valueListenable: handle.shape,
+        builder: (context, shape, _) =>
+            LineBody(shape: shape, handle: handle, editor: widget.editor, gestures: _gestures),
+      ),
     );
   }
 }
@@ -77,23 +83,27 @@ class LineBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // In a closed toggle: nothing shows.
+    if (shape.hidden) return const SizedBox.shrink();
     final palette = Palette.of(context);
     final gap = shape.gapAbove * Font.body;
     final callout = shape.rails.any((rail) => rail.callout != null);
     // A callout's fill reaches a little above its first line and below its last.
     final inset = callout ? Space.sm : 0.0;
-    final listed = shape.marker != Marker.none;
+    final marked = shape.marker != Marker.none;
+    final leading = marked ? _marker(palette) : (shape.toggle != null ? _caret(palette) : null);
     Widget body = Padding(
       padding: EdgeInsets.only(
-        left: (shape.indent - (listed ? 1 : 0)) * listGutter,
+        // A list marker stands in its list's indent; a toggle's caret in front of it.
+        left: (shape.indent - (marked ? 1 : 0)) * listGutter,
         top: shape.joinedAbove ? gap : inset,
         bottom: shape.joinedBelow ? 0 : inset,
       ),
-      child: listed
+      child: leading != null
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(width: listGutter, child: _marker(palette)),
+                SizedBox(width: listGutter, child: leading),
                 Expanded(child: _content(context, palette)),
               ],
             )
@@ -105,11 +115,7 @@ class LineBody extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: Space.sm),
-            child: _CalloutTitle(
-              title: title,
-              kind: shape.rails.last.callout ?? '',
-              editor: editor,
-            ),
+            child: _CalloutTitle(title: title, frame: shape.rails.last.frame, editor: editor),
           ),
           body,
         ],
@@ -120,9 +126,38 @@ class LineBody extends StatelessWidget {
     }
     return Padding(
       padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
-      child: body,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(top: shape.calloutTitle != null ? Space.sm : inset),
+            child: BlockHandle(editor: editor, lineId: handle.lineId),
+          ),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
+
+  // A toggle's caret: turns down when open; Enter or Space opens and closes it too.
+  Widget _caret(Palette palette) => Align(
+    alignment: Alignment.topLeft,
+    child: Pressable(
+      onPressed: () => editor.toggleOpen(shape.toggle!),
+      label: shape.open ? 'Close toggle' : 'Open toggle',
+      padding: const EdgeInsets.all(2),
+      radius: Space.xs,
+      child: Semantics(
+        expanded: shape.open,
+        child: AnimatedRotation(
+          turns: shape.open ? 0.25 : 0,
+          duration: Motion.colour,
+          curve: Motion.curve,
+          child: Icon(Icons.arrow_right, size: 20, color: palette.muted),
+        ),
+      ),
+    ),
+  );
 
   TextStyle _style(BuildContext context, Palette palette) {
     // The page's font from Settings, which EditableText doesn't take from around it.
@@ -152,7 +187,14 @@ class LineBody extends StatelessWidget {
   }
 
   Widget _content(BuildContext context, Palette palette) {
-    if (shape.kind == LineKind.atom) return AtomBlock(node: shape.atom!, selected: handle.selected);
+    if (shape.kind == LineKind.atom) {
+      return AtomBlock(
+        editor: editor,
+        lineId: handle.lineId,
+        node: shape.atom!,
+        selected: handle.selected,
+      );
+    }
     final editable = gestures.buildGestureDetector(
       behavior: HitTestBehavior.translucent,
       child: MouseRegion(
@@ -177,7 +219,13 @@ class LineBody extends StatelessWidget {
       ),
     );
     return switch (shape.kind) {
-      LineKind.code => CodeBox(text: '', label: shape.language, palette: palette, child: editable),
+      LineKind.code => CodeBox(
+        text: '',
+        label: shape.language,
+        palette: palette,
+        onLabel: (anchor) => editor.openPanel(LanguagePanel(anchor, handle.lineId)),
+        child: editable,
+      ),
       LineKind.heading => Semantics(header: true, child: editable),
       _ => editable,
     };
@@ -278,17 +326,19 @@ class _RailBox extends StatelessWidget {
   }
 }
 
-// A callout's title, read as Markdown through md-codec, or its kind's name when it has none.
+// A callout's title, read as Markdown through md-codec, or its kind's name when it has none;
+// a click opens its kind and title for editing.
 class _CalloutTitle extends StatelessWidget {
-  const _CalloutTitle({required this.title, required this.kind, required this.editor});
+  const _CalloutTitle({required this.title, required this.frame, required this.editor});
 
   final String title;
-  final String kind;
+  final Frame frame;
   final EditorController editor;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final kind = frame.attrs?['kind'] as String? ?? '';
     final style = TextStyle(
       fontSize: Font.body,
       height: Font.bodyHeight,
@@ -297,33 +347,53 @@ class _CalloutTitle extends StatelessWidget {
     );
     final named = kind.isEmpty ? 'Note' : kind[0].toUpperCase() + kind.substring(1).toLowerCase();
     final inline = title.isEmpty ? Inline.plain(named) : _inlineOf(title);
-    const look = NoteInlineLook();
-    return Row(
-      children: [
-        Icon(Icons.info_outline, size: 17, color: palette.callout(kind)),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text.rich(
-            TextSpan(
-              style: style,
-              children: [
-                for (final run in inline.runs)
-                  run.atom != null && run.text == atomChar
-                      ? look.atom(context, run, style)
-                      : TextSpan(
-                          text: run.text,
-                          style: run.marks.isEmpty ? null : look.markStyle(context, run.marks),
-                        ),
-              ],
+    final look = editor.look;
+    return Builder(
+      builder: (context) => Pressable(
+        label: 'Callout $named, edit its kind and title',
+        padding: EdgeInsets.zero,
+        onPressed: () {
+          final box = context.findRenderObject()! as RenderBox;
+          editor.openPanel(CalloutPanel(box.localToGlobal(Offset.zero) & box.size, frame));
+        },
+        child: Row(
+          children: [
+            Icon(
+              _icons[kind.toUpperCase()] ?? Icons.info_outline,
+              size: 17,
+              color: palette.callout(kind),
             ),
-          ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  style: style,
+                  children: [
+                    for (final run in inline.runs)
+                      run.atom != null && run.text == atomChar
+                          ? look.atom(context, run, style)
+                          : TextSpan(
+                              text: run.text,
+                              style: run.marks.isEmpty ? null : look.markStyle(context, run.marks),
+                            ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
+  static const _icons = {
+    'TIP': Icons.lightbulb_outline,
+    'WARNING': Icons.warning_amber_outlined,
+    'ERROR': Icons.error_outline,
+  };
+
   Inline _inlineOf(String markdown) {
-    final doc = (jsonDecode(editor.codec.docOf(markdown)) as Map).cast<String, Object?>();
+    final doc = (jsonDecode(editor.backend.docOf(markdown)) as Map).cast<String, Object?>();
     final first = (doc['content'] as List?)?.firstOrNull;
     return first is Map ? Inline.fromJson(first['content'] as List?) : Inline.plain(markdown);
   }

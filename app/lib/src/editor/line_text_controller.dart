@@ -12,7 +12,8 @@ typedef LineChanged = void Function(LineTextController line, TextEditingValue be
 abstract interface class InlineLook {
   TextStyle markStyle(BuildContext context, List<Mark> marks);
 
-  InlineSpan atom(BuildContext context, InlineRun atom, TextStyle style);
+  // `lineId` and `offset` say where an atom in a line stands, for clicks on it to act there.
+  InlineSpan atom(BuildContext context, InlineRun atom, TextStyle style, {int? lineId, int offset});
 }
 
 class LineTextController extends TextEditingController {
@@ -129,7 +130,15 @@ class LineTextController extends TextEditingController {
       final end = at + run.text.length;
       final runStyle = run.marks.isEmpty ? null : look.markStyle(context, run.marks);
       if (run.atom != null && run.text == atomChar) {
-        children.add(look.atom(context, run, (style ?? const TextStyle()).merge(runStyle)));
+        children.add(
+          look.atom(
+            context,
+            run,
+            (style ?? const TextStyle()).merge(runStyle),
+            lineId: lineId,
+            offset: at,
+          ),
+        );
       } else {
         _addText(children, run.text, at, runStyle, composingRange);
       }

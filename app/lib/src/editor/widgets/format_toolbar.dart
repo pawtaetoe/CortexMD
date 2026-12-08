@@ -1,0 +1,108 @@
+// The formatting toolbar over selected text: bold, italic, strike, code, link and math,
+// each lit when all the selection has it. It follows the selection and the scroll on its
+// own, so showing or moving it rebuilds nothing else. Clicks never take the focus.
+import 'package:flutter/material.dart';
+
+import '../../ui/tokens.dart';
+import '../editor_controller.dart';
+import '../inline_menu.dart';
+import '../model/inline.dart';
+import '../model/selection.dart';
+import 'editor_overlay.dart';
+import 'floating_menu.dart';
+
+class FormatToolbar extends StatelessWidget {
+  const FormatToolbar({super.key, required this.editor, required this.scroll});
+
+  final EditorController editor;
+  final ScrollController scroll;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<DocSelection?>(
+      valueListenable: editor.selectionNotifier,
+      builder: (context, selection, _) => ListenableBuilder(
+        listenable: Listenable.merge([scroll, editor.revision, editor.panel, editor.inlineMenu]),
+        builder: (context, _) {
+          if (editor.panel.value != null || editor.inlineMenu.value != null) {
+            return const SizedBox.shrink();
+          }
+          final rect = selection == null || selection.isCollapsed ? null : editor.selectionRect();
+          if (rect == null) return const SizedBox.shrink();
+          return Anchored(
+            anchor: localRect(context, rect),
+            above: true,
+            child: ToolbarCard(editor: editor, anchor: rect),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// The toolbar's buttons; public so render-scope tests can count its builds.
+class ToolbarCard extends StatelessWidget {
+  const ToolbarCard({super.key, required this.editor, required this.anchor});
+
+  final EditorController editor;
+  final Rect anchor;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    Widget button(String label, IconData icon, String? mark, VoidCallback onPressed) {
+      final on = mark != null && editor.selectionHasMark(mark);
+      return Tooltip(
+        message: label,
+        child: Semantics(
+          button: true,
+          toggled: mark == null ? null : on,
+          label: label,
+          excludeSemantics: true,
+          child: InkWell(
+            canRequestFocus: false,
+            borderRadius: BorderRadius.circular(Space.radiusSm),
+            onTap: onPressed,
+            child: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: on ? palette.selected : null,
+                borderRadius: BorderRadius.circular(Space.radiusSm),
+              ),
+              child: Icon(icon, size: 17, color: on ? palette.accent : palette.text),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Semantics(
+      container: true,
+      label: 'Formatting',
+      child: MenuCard(
+        width: null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            button('Bold (Ctrl+B)', Icons.format_bold, 'bold', () => editor.toggleMark(Mark.bold)),
+            button(
+              'Italic (Ctrl+I)',
+              Icons.format_italic,
+              'italic',
+              () => editor.toggleMark(Mark.italic),
+            ),
+            button(
+              'Strikethrough (Ctrl+Shift+S)',
+              Icons.format_strikethrough,
+              'strike',
+              () => editor.toggleMark(Mark.strike),
+            ),
+            button('Inline code (Ctrl+E)', Icons.code, 'code', () => editor.toggleMark(Mark.code)),
+            button('Link', Icons.link, 'link', () => editor.openPanel(LinkPanel(anchor))),
+            button('Math', Icons.functions, null, editor.selectionToMath),
+          ],
+        ),
+      ),
+    );
+  }
+}

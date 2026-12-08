@@ -12,83 +12,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../support/fake_backend.dart';
+import '../support/editor_harness.dart';
 import '../support/shell_harness.dart';
 import '../support/tiptap.dart';
-
-const _page = 'Journal.md';
-
-// Opens Journal with `body` and returns its editor.
-Future<(EditorController, FakeBackend)> openPage(
-  WidgetTester tester,
-  Map<String, Object?> body,
-) async {
-  final backend = await pumpShell(tester, backend: FakeBackend(bodies: {_page: jsonEncode(body)}));
-  await tester.tap(find.text('Journal'));
-  await tester.pumpAndSettle();
-  return (tester.widget<LineRow>(find.byType(LineRow).first).editor, backend);
-}
-
-Map<String, Object?> bodyOf(EditorController editor) =>
-    (jsonDecode(editor.toJsonString()) as Map).cast<String, Object?>();
-
-Future<void> caret(WidgetTester tester, EditorController editor, int index, int offset) async {
-  editor.setSelection(DocSelection.collapsed(DocPosition(editor.idAt(index), offset)));
-  await tester.pump();
-}
-
-Future<void> press(
-  WidgetTester tester,
-  LogicalKeyboardKey key, {
-  bool shift = false,
-  bool control = false,
-}) async {
-  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-  if (control) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyEvent(key);
-  if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.pump();
-}
-
-// What the input method or keyboard leaves in the focused line.
-Future<void> typeInto(WidgetTester tester, String text, int caret) async {
-  tester.testTextInput.updateEditingValue(
-    TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: caret),
-    ),
-  );
-  await tester.pump();
-}
-
-TextSelection sliceOf(EditorController editor, int index) =>
-    editor.handleOf(editor.idAt(index))!.controller!.selection;
-
-// A clipboard in memory, in place of the platform's.
-class FakeClipboard {
-  FakeClipboard(WidgetTester tester) {
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (
-      call,
-    ) async {
-      switch (call.method) {
-        case 'Clipboard.setData':
-          text = (call.arguments as Map)['text'] as String?;
-        case 'Clipboard.getData':
-          return {'text': text};
-      }
-      return null;
-    });
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
-  }
-
-  String? text;
-}
 
 void main() {
   final three = doc([p('alpha'), p('beta'), p('gamma')]);

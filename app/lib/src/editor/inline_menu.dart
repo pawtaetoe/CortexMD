@@ -1,0 +1,245 @@
+// The menus the editor floats over the page: the slash and page-link menus typed at the
+// caret, and the panels a click opens (block menu, code language, callout kind, inline
+// math, table cell). Their state lives on the controller so keys reach them from the line.
+import 'package:flutter/material.dart';
+
+import '../rust/api/app.dart';
+import 'model/blocks.dart';
+import 'model/line.dart';
+
+enum MenuKind { slash, link }
+
+// A menu typed at the caret: `trigger` (`/`, `[[` or `@`) stands at `start` in line
+// `lineId`, and `query` is what follows it up to the caret.
+@immutable
+class InlineMenu {
+  const InlineMenu({
+    required this.kind,
+    required this.lineId,
+    required this.start,
+    required this.trigger,
+    this.query = '',
+    this.index = 0,
+    this.hits = const [],
+  });
+
+  final MenuKind kind;
+  final int lineId;
+  final int start;
+  final String trigger;
+  final String query;
+  // The highlighted entry.
+  final int index;
+  // Pages found for a page-link menu's query.
+  final List<SearchHit> hits;
+
+  int get end => start + trigger.length + query.length;
+
+  List<SlashItem> get items => kind == MenuKind.slash ? slashItemsFor(query) : const [];
+
+  int get count => kind == MenuKind.slash ? items.length : hits.length;
+
+  InlineMenu copyWith({String? query, int? index, List<SearchHit>? hits}) => InlineMenu(
+    kind: kind,
+    lineId: lineId,
+    start: start,
+    trigger: trigger,
+    query: query ?? this.query,
+    index: index ?? this.index,
+    hits: hits ?? this.hits,
+  );
+}
+
+enum SlashAction { turnInto, divider, math, mermaid, table, pageLink }
+
+// One block the slash menu puts in (the React app's slash items, less pages and files).
+@immutable
+class SlashItem {
+  const SlashItem(this.label, this.icon, this.action, {this.type, this.keywords = const []});
+
+  final String label;
+  final IconData icon;
+  final SlashAction action;
+  // What `turnInto` makes.
+  final BlockType? type;
+  final List<String> keywords;
+
+  bool matches(String query) {
+    final words = query.trim().toLowerCase();
+    return words.isEmpty ||
+        label.toLowerCase().contains(words) ||
+        keywords.any((keyword) => keyword.startsWith(words));
+  }
+}
+
+const slashItems = [
+  SlashItem(
+    'Text',
+    Icons.notes,
+    SlashAction.turnInto,
+    type: BlockType.text,
+    keywords: ['paragraph', 'plain'],
+  ),
+  SlashItem(
+    'Heading 1',
+    Icons.title,
+    SlashAction.turnInto,
+    type: BlockType.heading1,
+    keywords: ['h1', 'title'],
+  ),
+  SlashItem(
+    'Heading 2',
+    Icons.title,
+    SlashAction.turnInto,
+    type: BlockType.heading2,
+    keywords: ['h2', 'subtitle'],
+  ),
+  SlashItem(
+    'Heading 3',
+    Icons.title,
+    SlashAction.turnInto,
+    type: BlockType.heading3,
+    keywords: ['h3'],
+  ),
+  SlashItem(
+    'Bulleted list',
+    Icons.format_list_bulleted,
+    SlashAction.turnInto,
+    type: BlockType.bulletList,
+    keywords: ['bullet', 'ul', 'list'],
+  ),
+  SlashItem(
+    'Numbered list',
+    Icons.format_list_numbered,
+    SlashAction.turnInto,
+    type: BlockType.orderedList,
+    keywords: ['number', 'ol', 'ordered'],
+  ),
+  SlashItem(
+    'To-do list',
+    Icons.check_box_outlined,
+    SlashAction.turnInto,
+    type: BlockType.taskList,
+    keywords: ['todo', 'task', 'checkbox'],
+  ),
+  SlashItem(
+    'Toggle',
+    Icons.arrow_right,
+    SlashAction.turnInto,
+    type: BlockType.toggle,
+    keywords: ['details', 'collapse', 'fold'],
+  ),
+  SlashItem(
+    'Quote',
+    Icons.format_quote,
+    SlashAction.turnInto,
+    type: BlockType.quote,
+    keywords: ['blockquote', 'citation'],
+  ),
+  SlashItem(
+    'Callout',
+    Icons.info_outline,
+    SlashAction.turnInto,
+    type: BlockType.callout,
+    keywords: ['note', 'info', 'warning', 'tip'],
+  ),
+  SlashItem(
+    'Divider',
+    Icons.horizontal_rule,
+    SlashAction.divider,
+    keywords: ['hr', 'rule', 'line', 'separator'],
+  ),
+  SlashItem(
+    'Code',
+    Icons.code,
+    SlashAction.turnInto,
+    type: BlockType.code,
+    keywords: ['codeblock', 'snippet', 'pre'],
+  ),
+  SlashItem(
+    'Math equation',
+    Icons.functions,
+    SlashAction.math,
+    keywords: ['math', 'latex', 'tex', 'formula', 'equation'],
+  ),
+  SlashItem(
+    'Mermaid diagram',
+    Icons.account_tree_outlined,
+    SlashAction.mermaid,
+    keywords: ['mermaid', 'diagram', 'flowchart', 'chart'],
+  ),
+  SlashItem(
+    'Table',
+    Icons.table_chart_outlined,
+    SlashAction.table,
+    keywords: ['grid', 'rows', 'columns'],
+  ),
+  SlashItem(
+    'Link to page',
+    Icons.link,
+    SlashAction.pageLink,
+    keywords: ['link', 'page', 'wikilink', 'mention'],
+  ),
+];
+
+List<SlashItem> slashItemsFor(String query) => [
+  for (final item in slashItems)
+    if (item.matches(query)) item,
+];
+
+// A menu or editor floating over the page, opened by a click at `anchor` (global).
+sealed class EditorPanel {
+  const EditorPanel(this.anchor);
+
+  final Rect anchor;
+}
+
+// The block menu of the block at line `lineId`.
+class BlockMenuPanel extends EditorPanel {
+  const BlockMenuPanel(super.anchor, this.lineId);
+
+  final int lineId;
+}
+
+// The block types the block at line `lineId` can turn into.
+class TurnIntoPanel extends EditorPanel {
+  const TurnIntoPanel(super.anchor, this.lineId);
+
+  final int lineId;
+}
+
+// The language picker of code line `lineId`.
+class LanguagePanel extends EditorPanel {
+  const LanguagePanel(super.anchor, this.lineId);
+
+  final int lineId;
+}
+
+// The kind and title of callout `frame`.
+class CalloutPanel extends EditorPanel {
+  const CalloutPanel(super.anchor, this.frame);
+
+  final Frame frame;
+}
+
+// The TeX of the inline math at `offset` in line `lineId`.
+class MathPanel extends EditorPanel {
+  const MathPanel(super.anchor, this.lineId, this.offset);
+
+  final int lineId;
+  final int offset;
+}
+
+// Rows and columns around cell (`row`, `column`) of table line `lineId`.
+class TablePanel extends EditorPanel {
+  const TablePanel(super.anchor, this.lineId, this.row, this.column);
+
+  final int lineId;
+  final int row;
+  final int column;
+}
+
+// The link URL for the selection.
+class LinkPanel extends EditorPanel {
+  const LinkPanel(super.anchor);
+}

@@ -1,10 +1,28 @@
 // How inline marks and atoms look inside a line's EditableText, in the note's palette:
-// page links and inline math as chips standing on their one character.
+// page links and inline math as chips standing on their one character. A page link opens
+// its page; one this device may not see (`[[?token]]`) is an inert "No access". Inline math
+// is laid out by RaTeX and opens its TeX for editing when clicked.
 import 'package:flutter/material.dart';
 
 import '../../ui/tokens.dart';
+import '../editor_controller.dart';
+import '../inline_menu.dart';
 import '../line_text_controller.dart';
 import '../model/inline.dart';
+import 'math_view.dart';
+
+// The editor a row belongs to, for chips inside its text to act on.
+class EditorScope extends InheritedWidget {
+  const EditorScope({super.key, required this.editor, required super.child});
+
+  final EditorController editor;
+
+  static EditorController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EditorScope>()?.editor;
+
+  @override
+  bool updateShouldNotify(EditorScope old) => !identical(old.editor, editor);
+}
 
 class NoteInlineLook implements InlineLook {
   const NoteInlineLook();
@@ -36,22 +54,30 @@ class NoteInlineLook implements InlineLook {
   }
 
   @override
-  InlineSpan atom(BuildContext context, InlineRun atom, TextStyle style) {
+  InlineSpan atom(
+    BuildContext context,
+    InlineRun atom,
+    TextStyle style, {
+    int? lineId,
+    int offset = 0,
+  }) {
     final node = atom.atom!;
     final attrs = (node['attrs'] as Map?) ?? const {};
     return switch (node['type']) {
       'wikilink' => WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
-        child: _PageLinkChip(
-          label: (attrs['alias'] as String?) ?? (attrs['target'] as String? ?? ''),
-          style: style,
-        ),
+        child: _PageLinkChip(attrs: attrs, style: style),
       ),
       'inlineMath' => WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
-        child: _MathChip(latex: attrs['latex'] as String? ?? '', style: style),
+        child: _MathChip(
+          latex: attrs['latex'] as String? ?? '',
+          style: style,
+          lineId: lineId,
+          offset: offset,
+        ),
       ),
       _ => const WidgetSpan(child: SizedBox.shrink()),
     };
@@ -59,24 +85,42 @@ class NoteInlineLook implements InlineLook {
 }
 
 class _PageLinkChip extends StatelessWidget {
-  const _PageLinkChip({required this.label, required this.style});
+  const _PageLinkChip({required this.attrs, required this.style});
 
-  final String label;
+  final Map<Object?, Object?> attrs;
   final TextStyle style;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final target = attrs['target'] as String? ?? '';
+    if (target.startsWith('?')) {
+      return Semantics(
+        label: 'No access',
+        child: ExcludeSemantics(
+          child: Text('No access', style: style.copyWith(color: palette.faint)),
+        ),
+      );
+    }
+    final label = (attrs['alias'] as String?) ?? target;
+    final editor = EditorScope.maybeOf(context);
     return Semantics(
       link: true,
       label: 'Page $label',
+      onTap: editor == null ? null : () => editor.openLink(attrs),
       child: ExcludeSemantics(
-        child: Text(
-          label,
-          style: style.copyWith(
-            color: palette.link,
-            decoration: TextDecoration.underline,
-            decorationColor: palette.linkLine,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: editor == null ? null : () => editor.openLink(attrs),
+            child: Text(
+              label,
+              style: style.copyWith(
+                color: palette.link,
+                decoration: TextDecoration.underline,
+                decorationColor: palette.linkLine,
+              ),
+            ),
           ),
         ),
       ),
@@ -85,25 +129,55 @@ class _PageLinkChip extends StatelessWidget {
 }
 
 class _MathChip extends StatelessWidget {
-  const _MathChip({required this.latex, required this.style});
+  const _MathChip({
+    required this.latex,
+    required this.style,
+    required this.lineId,
+    required this.offset,
+  });
 
   final String latex;
   final TextStyle style;
+  final int? lineId;
+  final int offset;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final editor = EditorScope.maybeOf(context);
+    final size = style.fontSize ?? Font.body;
+    final result = editor == null ? null : layoutMath(editor.backend, latex, display: false);
+    final shown = switch (result) {
+      (layout: final layout?, error: _) => MathPaint(
+        layout: layout,
+        fontSize: size * 1.1,
+        color: style.color ?? palette.text,
+      ),
+      _ => Text(
+        latex,
+        style: style.copyWith(
+          fontFamily: Font.mono,
+          fontFamilyFallback: Font.monoFallback,
+          fontSize: size * 0.9,
+          color: result == null ? null : palette.error,
+          backgroundColor: palette.codeFill,
+        ),
+      ),
+    };
+    void edit() {
+      final box = context.findRenderObject()! as RenderBox;
+      editor!.openPanel(MathPanel(box.localToGlobal(Offset.zero) & box.size, lineId!, offset));
+    }
+
+    final editable = editor != null && lineId != null;
     return Semantics(
       label: 'Math $latex',
+      button: editable,
+      onTap: editable ? edit : null,
       child: ExcludeSemantics(
-        child: Text(
-          latex,
-          style: style.copyWith(
-            fontFamily: Font.mono,
-            fontFamilyFallback: Font.monoFallback,
-            fontSize: (style.fontSize ?? Font.body) * 0.9,
-            backgroundColor: palette.codeFill,
-          ),
+        child: MouseRegion(
+          cursor: editable ? SystemMouseCursors.click : MouseCursor.defer,
+          child: GestureDetector(onTap: editable ? edit : null, child: shown),
         ),
       ),
     );

@@ -163,6 +163,7 @@ class MainArea extends StatelessWidget {
                         title: title,
                         pages: workspace.pages,
                         backend: workspace.backend,
+                        onOpenPage: workspace.openPage,
                       ),
                     )
                   : FolderView(

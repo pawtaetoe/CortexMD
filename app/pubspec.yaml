@@ -13,6 +13,8 @@ dependencies:
     sdk: flutter
   # Pinned with the codegen and the Rust crate (crates/app-bridge/Cargo.toml).
   flutter_rust_bridge: 2.13.0
+  # Draws the Mermaid SVGs app-bridge renders (paths only, no text or images).
+  flutter_svg: ^2.5.1
   path_provider: ^2.1.6
 
 dev_dependencies:

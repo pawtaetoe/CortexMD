@@ -1,10 +1,12 @@
-// The editor's keys, seen by the focused line before its EditableText: what crosses lines
-// or the undo log is handled here; the rest (typing, moves within a line) is left to it.
-// Nothing is handled while an input method composes.
+// The editor's keys, seen by the focused line before its EditableText: what crosses lines,
+// the undo log, open menus and whole blocks (Ctrl+Shift+Up/Down moves, Ctrl+D copies,
+// Ctrl+/ opens the block menu) is handled here; the rest (typing, moves within a line) is
+// left to it. Nothing is handled while an input method composes.
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'editor_controller.dart';
+import 'inline_menu.dart';
 import 'line_handle.dart';
 import 'model/inline.dart';
 import 'model/line.dart';
@@ -21,8 +23,40 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
   final acrossLines = editor.selection?.isCrossLine ?? false;
   KeyEventResult done(bool handled) => handled ? KeyEventResult.handled : KeyEventResult.ignored;
 
+  // An open slash or page-link menu takes the arrows, Enter, Tab and Esc.
+  if (editor.inlineMenu.value != null && !command) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowDown:
+        editor.moveMenu(1);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        editor.moveMenu(-1);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.tab:
+        return done(editor.runMenu());
+      case LogicalKeyboardKey.escape:
+        editor.closeMenu();
+        return KeyEventResult.handled;
+    }
+  }
+
+  if (command && shift && !keys.isAltPressed) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown:
+        editor.moveBlockStep(handle.lineId, key == LogicalKeyboardKey.arrowUp ? -1 : 1);
+        return KeyEventResult.handled;
+    }
+  }
+
   if (command && !keys.isAltPressed) {
     switch (key) {
+      case LogicalKeyboardKey.keyD when !shift:
+        editor.duplicate(handle.lineId);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.slash:
+        final caret = editor.caretRect();
+        if (caret != null) editor.openPanel(BlockMenuPanel(caret, handle.lineId));
+        return KeyEventResult.handled;
       case LogicalKeyboardKey.keyZ:
         shift ? editor.redo() : editor.undo();
         return KeyEventResult.handled;

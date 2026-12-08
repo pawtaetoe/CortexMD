@@ -1,12 +1,15 @@
 // The editor: the page's lines in a lazy list at the note's width, under a header (the
-// title). Rows are kept per line, so a change that adds or moves lines rebuilds only the
-// rows it touched.
+// title and properties), with its menus and toolbar floating over it. Rows are kept per
+// line, so a change that adds or moves lines rebuilds only the rows it touched.
 import 'package:flutter/material.dart';
 
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../editor_keys.dart';
 import '../model/selection.dart';
+import 'block_handle.dart';
+import 'editor_overlay.dart';
+import 'inline_look.dart';
 import 'line_row.dart';
 
 class EditorView extends StatefulWidget {
@@ -63,9 +66,14 @@ class _EditorViewState extends State<EditorView> {
     if (last >= 0) _editor.moveCaret(DocPosition(doc[last].id, doc[last].length));
   }
 
+  late final Widget _header = Padding(
+    padding: const EdgeInsets.only(left: handleGutter),
+    child: widget.header,
+  );
+
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
+    final list = ValueListenableBuilder<int>(
       valueListenable: _editor.layout,
       builder: (context, _, _) {
         if (_generation != _editor.generation) {
@@ -82,8 +90,9 @@ class _EditorViewState extends State<EditorView> {
             );
             return ListView.builder(
               controller: _scroll,
-              // The header's save line takes the top 20 of the page's usual 56.
-              padding: EdgeInsets.fromLTRB(side, 36, side, 0),
+              // The header's save line takes the top 20 of the page's usual 56; each row's
+              // block handle stands in the left margin.
+              padding: EdgeInsets.fromLTRB(side - handleGutter, 36, side, 0),
               itemCount: _editor.lineCount + 2,
               findChildIndexCallback: (key) {
                 if (key is! ValueKey<(int, int)>) return null;
@@ -93,7 +102,7 @@ class _EditorViewState extends State<EditorView> {
                 return index < 0 ? null : index + 1;
               },
               itemBuilder: (context, index) {
-                if (index == 0) return widget.header;
+                if (index == 0) return _header;
                 if (index > _editor.lineCount) {
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -107,6 +116,17 @@ class _EditorViewState extends State<EditorView> {
           },
         );
       },
+    );
+    return EditorScope(
+      editor: _editor,
+      child: Stack(
+        children: [
+          Positioned.fill(child: list),
+          Positioned.fill(
+            child: EditorOverlay(editor: _editor, scroll: _scroll),
+          ),
+        ],
+      ),
     );
   }
 }

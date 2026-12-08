@@ -3,8 +3,10 @@
 // `server`, `space:<slug>` or `shared:<root-slug>`.
 import 'dart:convert';
 
-import '../editor/markdown_codec.dart';
+import '../editor/editor_backend.dart';
 import '../rust/api/app.dart';
+import '../rust/api/diagram.dart' as rust_diagram;
+import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
 import '../rust/api/settings.dart';
@@ -14,7 +16,7 @@ import '../rust/api/tree.dart';
 import '../rust/api/views.dart';
 import 'device_store.dart';
 
-abstract interface class Backend implements MarkdownCodec {
+abstract interface class Backend implements EditorBackend {
   // What the window keeps on this device.
   DeviceStore get device;
 
@@ -34,11 +36,6 @@ abstract interface class Backend implements MarkdownCodec {
 
   // `frontmatter` with `edits` (key to JSON value, `null` removes); refuses a wrong shape.
   EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits);
-
-  // The file an `![[…]]` embed on `page` names.
-  Future<Attachment> attachment(String page, String src);
-
-  Future<List<SearchHit>> search(String query);
 
   // A new Untitled page at the top of `side`; its path.
   Future<String> createPage(String side);
@@ -214,6 +211,14 @@ class RustBackend implements Backend {
 
   @override
   Future<Attachment> attachment(String page, String src) => _app.attachment(page: page, src: src);
+
+  @override
+  rust_math.MathLayout mathLayout(String tex, {required bool display}) =>
+      rust_math.mathLayout(tex: tex, display: display);
+
+  @override
+  Future<String> mermaidSvg(String source, {required bool dark}) =>
+      rust_diagram.renderMermaid(source: source, dark: dark);
 
   @override
   String markdownOf(String docJson) => rust_page.markdownOf(docJson: docJson);

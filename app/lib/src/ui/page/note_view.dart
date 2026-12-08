@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../editor/editor_controller.dart';
 import '../../editor/model/document.dart';
+import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
@@ -16,6 +17,7 @@ import '../../state/page_store.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
+import 'property_bar.dart';
 
 class NoteView extends StatelessWidget {
   const NoteView({
@@ -24,6 +26,7 @@ class NoteView extends StatelessWidget {
     required this.title,
     required this.pages,
     required this.backend,
+    this.onOpenPage,
   });
 
   final String path;
@@ -31,6 +34,8 @@ class NoteView extends StatelessWidget {
   final String title;
   final PageStore pages;
   final Backend backend;
+  // Opens a page a link in this one points to.
+  final void Function(String path, String title)? onOpenPage;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +48,7 @@ class NoteView extends StatelessWidget {
           listedTitle: title,
           backend: backend,
           pages: pages,
+          onOpenPage: onOpenPage,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -89,12 +95,14 @@ class PageBody extends StatefulWidget {
     required this.listedTitle,
     required this.backend,
     required this.pages,
+    this.onOpenPage,
   });
 
   final PageDoc doc;
   final String listedTitle;
   final Backend backend;
   final PageStore pages;
+  final void Function(String path, String title)? onOpenPage;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -112,8 +120,10 @@ class _PageBodyState extends State<PageBody> {
     final doc = widget.doc;
     _editor = EditorController(
       document: EditorDocument.fromJson((jsonDecode(doc.docJson) as Map).cast<String, Object?>()),
-      codec: widget.backend,
+      backend: widget.backend,
       look: const NoteInlineLook(),
+      pagePath: doc.path,
+      onOpenPage: widget.onOpenPage,
     );
     _saver = NoteSaver(
       path: doc.path,
@@ -126,8 +136,22 @@ class _PageBodyState extends State<PageBody> {
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     _view = EditorView(
       editor: _editor,
-      header: _Header(path: doc.path, title: _title, saving: _saver.state),
+      header: _Header(
+        path: doc.path,
+        title: _title,
+        saving: _saver.state,
+        onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
+        onEnter: _toFirstLine,
+        properties: PropertyBar(saver: _saver),
+      ),
     );
+  }
+
+  // Enter in the title goes to the start of the page's first line.
+  void _toFirstLine() {
+    final doc = _editor.document;
+    final first = doc.textLineFrom(0, 1);
+    if (first >= 0) _editor.moveCaret(DocPosition(doc[first].id, 0));
   }
 
   @override
@@ -152,12 +176,22 @@ class _PageBodyState extends State<PageBody> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.path, required this.title, required this.saving});
+  const _Header({
+    required this.path,
+    required this.title,
+    required this.saving,
+    required this.onTitle,
+    required this.onEnter,
+    required this.properties,
+  });
 
   // The sidebar or palette title morphs into this page's.
   final String path;
   final ValueListenable<String> title;
   final ValueListenable<SaveState> saving;
+  final ValueChanged<String> onTitle;
+  final VoidCallback onEnter;
+  final Widget properties;
 
   @override
   Widget build(BuildContext context) {
@@ -165,11 +199,89 @@ class _Header extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SaveLine(saving: saving),
-        ValueListenableBuilder<String>(
-          valueListenable: title,
-          builder: (context, title, _) => _Title(title, path: path),
-        ),
+        _TitleField(title: title, path: path, onChanged: onTitle, onEnter: onEnter),
+        properties,
       ],
+    );
+  }
+}
+
+// The title, edited in place as the page's `title` property; the sidebar or palette title
+// morphs into it.
+class _TitleField extends StatefulWidget {
+  const _TitleField({
+    required this.title,
+    required this.path,
+    required this.onChanged,
+    required this.onEnter,
+  });
+
+  final ValueListenable<String> title;
+  final String path;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onEnter;
+
+  @override
+  State<_TitleField> createState() => _TitleFieldState();
+}
+
+class _TitleFieldState extends State<_TitleField> {
+  late final _text = TextEditingController(text: widget.title.value);
+  final _focus = FocusNode(debugLabel: 'title');
+
+  @override
+  void initState() {
+    super.initState();
+    widget.title.addListener(_shown);
+  }
+
+  // Another app's change shows unless the title is being typed in.
+  void _shown() {
+    if (!_focus.hasFocus && _text.text != widget.title.value) _text.text = widget.title.value;
+  }
+
+  @override
+  void dispose() {
+    widget.title.removeListener(_shown);
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final style = TextStyle(
+      fontSize: Font.title,
+      fontWeight: FontWeight.w600,
+      height: 1.2,
+      letterSpacing: -0.6,
+      color: palette.text,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.md),
+      child: Semantics(
+        header: true,
+        child: MorphTarget(
+          path: widget.path,
+          text: _text.text.isEmpty ? 'Untitled' : _text.text,
+          style: style,
+          child: TextField(
+            controller: _text,
+            focusNode: _focus,
+            style: style,
+            maxLines: null,
+            cursorColor: palette.text,
+            textInputAction: TextInputAction.next,
+            onChanged: widget.onChanged,
+            onSubmitted: (_) => widget.onEnter(),
+            decoration: InputDecoration.collapsed(
+              hintText: 'Untitled',
+              hintStyle: style.copyWith(color: palette.faint),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -223,12 +335,11 @@ class _SaveLine extends StatelessWidget {
   }
 }
 
-// The title; on an opened page (`path` given) the sidebar or palette title morphs into it.
+// The title of a page still loading.
 class _Title extends StatelessWidget {
-  const _Title(this.title, {this.path});
+  const _Title(this.title);
 
   final String title;
-  final String? path;
 
   @override
   Widget build(BuildContext context) {
@@ -241,15 +352,9 @@ class _Title extends StatelessWidget {
       letterSpacing: -0.6,
       color: title.isEmpty ? palette.faint : palette.text,
     );
-    final text = Text(shown, style: style);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.xl),
-      child: Semantics(
-        header: true,
-        child: path == null
-            ? text
-            : MorphTarget(path: path!, text: shown, style: style, child: text),
-      ),
+      child: Semantics(header: true, child: Text(shown, style: style)),
     );
   }
 }

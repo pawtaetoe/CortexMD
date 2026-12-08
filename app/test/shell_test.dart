@@ -114,7 +114,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(backend.created, 1);
-    expect(find.text('Untitled'), findsNWidgets(3));
+    // The sidebar row, the tab, the title field and its hidden hint.
+    expect(find.text('Untitled'), findsNWidgets(4));
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is EditableText && widget.controller.text == 'Untitled',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Bin and Settings open in their own tabs', (tester) async {

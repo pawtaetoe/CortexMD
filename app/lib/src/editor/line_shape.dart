@@ -41,6 +41,9 @@ class LineShape {
     required this.joinedBelow,
     required this.calloutTitle,
     required this.gapAbove,
+    this.toggle,
+    this.open = false,
+    this.hidden = false,
   });
 
   final LineKind kind;
@@ -64,6 +67,11 @@ class LineShape {
   final String? calloutTitle;
   // Space above, in ems of the body size.
   final double gapAbove;
+  // The toggle whose summary this is, and whether it is open.
+  final Frame? toggle;
+  final bool open;
+  // In the body of a closed toggle.
+  final bool hidden;
 
   bool get checked => item?.attrs?['checked'] == true;
 
@@ -84,7 +92,10 @@ class LineShape {
       other.joinedAbove == joinedAbove &&
       other.joinedBelow == joinedBelow &&
       other.calloutTitle == calloutTitle &&
-      other.gapAbove == gapAbove;
+      other.gapAbove == gapAbove &&
+      identical(other.toggle, toggle) &&
+      other.open == open &&
+      other.hidden == hidden;
 
   @override
   int get hashCode => Object.hash(kind, level, indent, marker, number, rails.length, gapAbove);
@@ -97,8 +108,8 @@ double _gapAbove(Line line, bool listLine) {
   return 0.75;
 }
 
-// The shapes of all `doc`'s lines, in order.
-List<LineShape> shapesOf(EditorDocument doc) {
+// The shapes of all `doc`'s lines, in order; toggles in `open` show their bodies.
+List<LineShape> shapesOf(EditorDocument doc, Set<Frame> open) {
   final shapes = <LineShape>[];
   // Items seen per ordered list, for numbers.
   final counts = <Frame, int>{};
@@ -129,7 +140,7 @@ List<LineShape> shapesOf(EditorDocument doc) {
         level: line.level,
         language: (line.attrs?['language'] as String?) ?? '',
         atom: line.node,
-        indent: line.path.where((frame) => frame.isList).length,
+        indent: line.path.where((frame) => frame.isList || frame.isToggleBody).length,
         marker: switch (list?.type) {
           'bulletList' => Marker.bullet,
           'orderedList' => Marker.number,
@@ -148,6 +159,11 @@ List<LineShape> shapesOf(EditorDocument doc) {
             ? (callout.attrs?['title'] as String? ?? '')
             : null,
         gapAbove: at == 0 ? 0 : _gapAbove(line, depth >= 0),
+        toggle: line.isSummary ? line.path.last : null,
+        open: line.isSummary && open.contains(line.path.last),
+        hidden: line.path.indexed.any(
+          (part) => part.$2.isToggleBody && part.$1 > 0 && !open.contains(line.path[part.$1 - 1]),
+        ),
       ),
     );
     previousRails = rails;

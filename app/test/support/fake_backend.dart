@@ -4,10 +4,12 @@
 // itself: tests see exactly what the editor sent.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
@@ -189,6 +191,41 @@ class FakeBackend implements Backend {
   Future<Attachment> attachment(String page, String src) async =>
       attachments[src] ??
       (throw const BridgeError(code: 'NOT_FOUND', message: 'That file isn’t there any more.'));
+
+  // TeX that "doesn't parse" here: anything with an unmatched brace.
+  @override
+  MathLayout mathLayout(String tex, {required bool display}) {
+    if ('{'.allMatches(tex).length != '}'.allMatches(tex).length) {
+      throw const BridgeError(code: 'MATH', message: 'Unmatched brace.');
+    }
+    // One filled box a little wider per character.
+    final width = 0.5 * tex.length;
+    return MathLayout(
+      width: width,
+      height: 0.7,
+      depth: 0.2,
+      paths: [
+        MathPath(
+          ops: Float32List.fromList([0, 0, 0, 1, width, 0, 1, width, 0.9, 1, 0, 0.9, 4]),
+          fill: true,
+        ),
+      ],
+    );
+  }
+
+  // Sources drawn, in order; one starting "oops" doesn't parse.
+  final drawn = <String>[];
+
+  @override
+  Future<String> mermaidSvg(String source, {required bool dark}) async {
+    drawn.add(source);
+    if (source.startsWith('oops')) {
+      throw const BridgeError(code: 'DIAGRAM', message: 'Unknown diagram type.');
+    }
+    final fill = dark ? '#ffffff' : '#000000';
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">'
+        '<rect width="80" height="40" fill="$fill"/></svg>';
+  }
 
   @override
   String markdownOf(String docJson) => docJson;

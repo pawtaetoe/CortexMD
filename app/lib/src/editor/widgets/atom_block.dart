@@ -1,9 +1,14 @@
-// Blocks this slice shows but does not edit: tables, toggles, block math, Mermaid, file
-// embeds, dividers and anything unknown, drawn from their nodes as they were read.
+// Blocks kept whole: tables, block math and Mermaid (each edited by its own widget), file
+// embeds, dividers, and anything unknown, drawn from their nodes.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
+import '../editor_controller.dart';
+import 'embed_block.dart';
+import 'source_block.dart';
+import 'table_block.dart';
 
 // The plain text inside `node`, block breaks as spaces.
 String plainText(Object? node) {
@@ -15,8 +20,16 @@ String plainText(Object? node) {
 }
 
 class AtomBlock extends StatelessWidget {
-  const AtomBlock({super.key, required this.node, required this.selected});
+  const AtomBlock({
+    super.key,
+    required this.editor,
+    required this.lineId,
+    required this.node,
+    required this.selected,
+  });
 
+  final EditorController editor;
+  final int lineId;
   final Map<String, Object?> node;
   // Whether a selection across lines holds it.
   final ValueListenable<bool> selected;
@@ -30,22 +43,24 @@ class AtomBlock extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: Space.sm),
         child: Divider(height: 1, thickness: 1, color: palette.border),
       ),
-      'blockMath' => CodeBox(
-        text: attrs['latex'] as String? ?? '',
-        label: 'Math',
-        palette: palette,
+      'blockMath' => SourceBlock(editor: editor, lineId: lineId, node: node, kind: SourceKind.math),
+      'codeBlock' when attrs['language'] == 'mermaid' => SourceBlock(
+        editor: editor,
+        lineId: lineId,
+        node: node,
+        kind: SourceKind.mermaid,
       ),
       'codeBlock' => CodeBox(
         text: plainText(node),
         label: attrs['language'] as String? ?? '',
         palette: palette,
       ),
-      'fileEmbed' => _Embed(
-        name: attrs['name'] as String? ?? attrs['src'] as String? ?? '',
-        palette: palette,
+      'fileEmbed' => EmbedBlock(
+        editor: editor,
+        src: attrs['src'] as String? ?? '',
+        name: attrs['name'] as String?,
       ),
-      'table' => _Table(node: node, palette: palette),
-      'details' => _Toggle(node: node, palette: palette),
+      'table' => TableBlock(editor: editor, lineId: lineId, node: node),
       _ => const SizedBox.shrink(),
     };
     return ValueListenableBuilder<bool>(
@@ -69,6 +84,7 @@ class CodeBox extends StatelessWidget {
     required this.label,
     required this.palette,
     this.child,
+    this.onLabel,
   });
 
   final String text;
@@ -76,9 +92,13 @@ class CodeBox extends StatelessWidget {
   final Palette palette;
   // The editable text in place of `text`, for a code block being edited.
   final Widget? child;
+  // Makes the label a button (the language picker), told where it is on screen.
+  final void Function(Rect anchor)? onLabel;
 
   @override
   Widget build(BuildContext context) {
+    final labelStyle = TextStyle(fontSize: Font.small, color: palette.muted);
+    final onLabel = this.onLabel;
     return Semantics(
       label: label.isEmpty ? 'Code' : '$label code',
       child: Container(
@@ -91,15 +111,31 @@ class CodeBox extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (label.isNotEmpty)
+            if (onLabel != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: Space.xs),
-                child: ExcludeSemantics(
-                  child: Text(
-                    label,
-                    style: TextStyle(fontSize: Font.small, color: palette.muted),
+                child: Builder(
+                  builder: (context) => Pressable(
+                    label: 'Code language: ${label.isEmpty ? 'none' : label}',
+                    padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+                    onPressed: () {
+                      final box = context.findRenderObject()! as RenderBox;
+                      onLabel(box.localToGlobal(Offset.zero) & box.size);
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(label.isEmpty ? 'Plain text' : label, style: labelStyle),
+                        Icon(Icons.expand_more, size: 14, color: palette.muted),
+                      ],
+                    ),
                   ),
                 ),
+              )
+            else if (label.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Space.xs),
+                child: ExcludeSemantics(child: Text(label, style: labelStyle)),
               ),
             child ?? Text(text, style: codeStyle(palette)),
           ],
@@ -116,99 +152,3 @@ TextStyle codeStyle(Palette palette) => TextStyle(
   height: 1.55,
   color: palette.text,
 );
-
-class _Embed extends StatelessWidget {
-  const _Embed({required this.name, required this.palette});
-
-  final String name;
-  final Palette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: palette.border),
-        borderRadius: BorderRadius.circular(Space.radius),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
-      child: Row(
-        children: [
-          Icon(Icons.attach_file, size: 16, color: palette.muted),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: Font.ui, color: palette.text),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Table extends StatelessWidget {
-  const _Table({required this.node, required this.palette});
-
-  final Map<String, Object?> node;
-  final Palette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = (node['content'] as List?) ?? const [];
-    final style = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text);
-    return Table(
-      border: TableBorder.all(color: palette.border, width: 0.5),
-      children: [
-        for (final row in rows)
-          TableRow(
-            children: [
-              for (final cell in ((row as Map)['content'] as List?) ?? const [])
-                Container(
-                  color: (cell as Map)['type'] == 'tableHeader' ? palette.sidebar : null,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Text(
-                    plainText(cell),
-                    style: cell['type'] == 'tableHeader'
-                        ? style.copyWith(fontWeight: FontWeight.w600)
-                        : style,
-                  ),
-                ),
-            ],
-          ),
-      ],
-    );
-  }
-}
-
-// A toggle's summary with its caret; its body opens once toggles are edited.
-class _Toggle extends StatelessWidget {
-  const _Toggle({required this.node, required this.palette});
-
-  final Map<String, Object?> node;
-  final Palette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    final parts = (node['content'] as List?) ?? const [];
-    final summary = parts.isEmpty ? '' : plainText(parts.first);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 24,
-          height: Font.body * Font.bodyHeight,
-          child: Icon(Icons.arrow_right, size: 18, color: palette.muted),
-        ),
-        Expanded(
-          child: Text(
-            summary,
-            style: TextStyle(fontSize: Font.body, height: Font.bodyHeight, color: palette.text),
-          ),
-        ),
-      ],
-    );
-  }
-}

@@ -13,6 +13,8 @@ import '../../ui/tokens.dart';
 import '../review.dart';
 
 const threadsWidth = 340.0;
+// Below the page's History and ⋯ tools at its top right, which stay usable over the sheet.
+const _belowTools = 44.0;
 
 class ThreadsLayer extends StatelessWidget {
   const ThreadsLayer({super.key, required this.review});
@@ -29,8 +31,8 @@ class ThreadsLayer extends StatelessWidget {
         return Stack(
           children: [
             Positioned(
-              top: Space.md,
-              right: Space.lg,
+              top: _belowTools,
+              right: Space.md,
               child: IgnorePointer(
                 ignoring: open,
                 child: AnimatedOpacity(
@@ -41,7 +43,7 @@ class ThreadsLayer extends StatelessWidget {
               ),
             ),
             Positioned(
-              top: 0,
+              top: _belowTools,
               bottom: 0,
               right: 0,
               width: threadsWidth,

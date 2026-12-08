@@ -7,6 +7,11 @@ use vault_core::{RevHash, VaultPath};
 
 use crate::domain::git::{Git, GitResult};
 
+// Entries a Recent Changes page holds (docs/06 §8).
+pub const RECENT_CHANGES: usize = 50;
+// How an agent's commits name their author.
+const AGENT_SUFFIX: &str = "'s agent";
+
 // One commit of a note, with the note's `rev_hash` there (`None` where it was deleted).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteVersion {
@@ -50,6 +55,52 @@ pub fn page(
         entries,
         next_before,
     })
+}
+
+// One file one commit changed, and who changed it (docs/06 §8, Activity).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultChange {
+    pub commit: String,
+    pub time: i64,
+    pub path: String,
+    pub user: String,
+    pub actor: String,
+}
+
+// The newest `RECENT_CHANGES` files changed, one per file per commit, in commits older
+// than `before` if given. A page ends at a commit's end, unless one commit alone is longer.
+pub fn recent_changes(git: &Git, repo: &Path, before: Option<&str>) -> GitResult<Vec<VaultChange>> {
+    let mut changes = Vec::new();
+    for commit in git.changes(repo, before, RECENT_CHANGES)? {
+        let room = RECENT_CHANGES - changes.len();
+        if commit.paths.len() > room && !changes.is_empty() {
+            break;
+        }
+        let (user, actor) = match (commit.user, commit.actor) {
+            (Some(user), Some(actor)) => (user, actor),
+            _ => from_author(&commit.author),
+        };
+        changes.extend(commit.paths.into_iter().take(room).map(|path| VaultChange {
+            commit: commit.commit.clone(),
+            time: commit.time,
+            path,
+            user: user.clone(),
+            actor: actor.clone(),
+        }));
+        if changes.len() == RECENT_CHANGES {
+            break;
+        }
+    }
+    Ok(changes)
+}
+
+// The user and actor of a commit made before trailers were written, from its author name
+// (`alice` or `alice's agent`).
+fn from_author(author: &str) -> (String, String) {
+    match author.strip_suffix(AGENT_SUFFIX) {
+        Some(user) => (user.to_owned(), "agent".to_owned()),
+        None => (author.to_owned(), "human".to_owned()),
+    }
 }
 
 // The note's bytes at `commit`, `None` if it wasn't there.

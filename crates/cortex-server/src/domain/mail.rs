@@ -123,6 +123,29 @@ impl Mail {
             .await
     }
 
+    // Tells `user`, who already has an account, that `by` added them to `space`.
+    pub async fn added_to_space(
+        &self,
+        user: &UserRow,
+        space: &str,
+        by: &str,
+    ) -> Result<(), MailError> {
+        let body = format!(
+            "Hi {name},\n\n\
+            {by} added you to the space \u{201c}{space}\u{201d} on the CortexMD server at \
+            {server}. It appears under Spaces in CortexMD the next time it syncs.\n",
+            name = user.display_name,
+            server = self.server_url,
+        );
+        self.mailer
+            .send(Email {
+                to: user.email.clone(),
+                subject: format!("You were added to \u{201c}{space}\u{201d}"),
+                body,
+            })
+            .await
+    }
+
     // Emails `user` a sign-in link for `code`, valid 15 minutes.
     pub async fn sign_in(&self, user: &UserRow, code: &str) -> Result<(), MailError> {
         let link = join_link(&self.server_url, code);

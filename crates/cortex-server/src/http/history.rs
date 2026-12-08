@@ -51,7 +51,7 @@ async fn target(
     vault_id: &str,
     path: &str,
 ) -> Result<(Arc<Git>, PathBuf, VaultPath), ApiError> {
-    let vault = accessible(state, session, vault_id).await?;
+    let (vault, _) = accessible(state, session, vault_id).await?;
     let path = VaultPath::parse(path)?;
     Ok((Arc::clone(&state.git), vault.root.clone(), path))
 }

@@ -14,36 +14,48 @@ pub const MAX_COMMITTED_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 const ATTACHMENTS_DIR: &str = ".attachments/";
 // Domain for authors with no known address; `.invalid` never resolves.
 const UNKNOWN_EMAIL_DOMAIN: &str = "users.cortexmd.invalid";
+// Commit trailers naming the writing user and actor.
+pub const USER_TRAILER: &str = "Cortex-User";
+pub const ACTOR_TRAILER: &str = "Cortex-Actor";
 
-// Whose writes a commit holds: a user, or that user's agent.
+// Whose writes a commit holds: a user and how they wrote (`human`, `agent`, `sync` or
+// `outside`), recorded in the commit as `(user, actor)` (docs/06 §8, Attribution).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Author {
     pub user: String,
-    pub agent: bool,
+    pub actor: &'static str,
 }
 
 impl Author {
     pub fn of(actor: &Actor) -> Self {
         Self {
             user: actor.user.clone(),
-            agent: actor.kind == ActorKind::Agent,
+            actor: actor.kind.as_str(),
         }
     }
 
     pub fn human(user: &str) -> Self {
         Self {
             user: user.to_owned(),
-            agent: false,
+            actor: ActorKind::Human.as_str(),
         }
     }
 
     // `alice` or `alice's agent`.
     pub fn display_name(&self) -> String {
-        if self.agent {
+        if self.actor == ActorKind::Agent.as_str() {
             format!("{}'s agent", self.user)
         } else {
             self.user.clone()
         }
+    }
+
+    // The trailers recording who wrote a commit, read back by Recent Changes.
+    pub fn trailers(&self) -> String {
+        format!(
+            "{USER_TRAILER}: {}\n{ACTOR_TRAILER}: {}",
+            self.user, self.actor
+        )
     }
 
     // `Name <email>` for `git commit --author`; `email` is the user's, if known.
@@ -91,11 +103,12 @@ pub fn group_by_author(
     groups
 }
 
-fn message(paths: &[String]) -> String {
-    match paths {
+fn message(paths: &[String], author: &Author) -> String {
+    let subject = match paths {
         [one] => format!("Update {one}"),
         many => format!("Update {} files", many.len()),
-    }
+    };
+    format!("{subject}\n\n{}", author.trailers())
 }
 
 // Commits the vault at `repo` as it is now, one commit per author; run under the vault's
@@ -119,7 +132,7 @@ pub fn stage_and_commit(
         paths.sort();
         git.add(repo, &paths)?;
         let signature = author.signature(email_of(&author.user).as_deref());
-        if git.commit(repo, &signature, &message(&paths))? {
+        if git.commit(repo, &signature, &message(&paths, &author))? {
             commits += 1;
         }
     }
@@ -166,10 +179,12 @@ mod tests {
     }
 
     fn author(user: &str, agent: bool) -> Author {
-        Author {
-            user: user.to_owned(),
-            agent,
-        }
+        let kind = if agent {
+            ActorKind::Agent
+        } else {
+            ActorKind::Human
+        };
+        Author::of(&Actor::new(user, kind))
     }
 
     #[test]
@@ -224,5 +239,15 @@ mod tests {
             author("bob", false).signature(None),
             "bob <bob@users.cortexmd.invalid>",
         );
+    }
+
+    #[test]
+    fn commit_messages_carry_the_user_and_actor_as_trailers() {
+        let syncing = Author::of(&Actor::new("bob", ActorKind::Sync));
+        assert_eq!(
+            message(&["a.md".to_owned()], &syncing),
+            "Update a.md\n\nCortex-User: bob\nCortex-Actor: sync",
+        );
+        assert_eq!(syncing.display_name(), "bob");
     }
 }

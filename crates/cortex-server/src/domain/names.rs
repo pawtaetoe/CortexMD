@@ -7,6 +7,10 @@ const MAX_DEVICE_SLUG_CHARS: usize = 32;
 const FALLBACK_DEVICE_SLUG: &str = "device";
 // The user name of a person whose name and address have no letters or digits.
 const FALLBACK_USER_NAME: &str = "user";
+// Keeps `@<slug>/` tool paths short.
+const MAX_SPACE_SLUG_CHARS: usize = 32;
+// The slug of a space whose name has no letters or digits.
+const FALLBACK_SPACE_SLUG: &str = "space";
 
 // Whether `name` can be a user name: 1–32 of `a-z`, `0-9` and inner single `-`.
 pub fn is_valid_user_name(name: &str) -> bool {
@@ -58,11 +62,28 @@ pub fn user_name_candidate(name: &str, email: &str, n: u32) -> String {
     .into_iter()
     .find(|slug| !slug.is_empty())
     .unwrap_or_else(|| FALLBACK_USER_NAME.to_owned());
+    numbered(&base, n, MAX_USER_CHARS)
+}
+
+// The `n`th candidate slug for a space called `name`: `team-alpha`, `team-alpha-2`, …;
+// `space` for a name with no letters or digits (docs/06 §4, Tool Paths).
+pub fn space_slug_candidate(name: &str, n: u32) -> String {
+    let slug = slugify(name, MAX_SPACE_SLUG_CHARS);
+    let base = if slug.is_empty() {
+        FALLBACK_SPACE_SLUG
+    } else {
+        &slug
+    };
+    numbered(base, n, MAX_SPACE_SLUG_CHARS)
+}
+
+// `base` for the first candidate, then `base-n` cut to fit `max` characters.
+fn numbered(base: &str, n: u32, max: usize) -> String {
     if n <= 1 {
-        return base;
+        return base.to_owned();
     }
     let suffix = format!("-{n}");
-    let kept = base[..base.len().min(MAX_USER_CHARS - suffix.len())].trim_end_matches('-');
+    let kept = base[..base.len().min(max - suffix.len())].trim_end_matches('-');
     format!("{kept}{suffix}")
 }
 
@@ -136,6 +157,18 @@ mod tests {
         for candidate in [second, numbered] {
             assert!(is_valid_user_name(&candidate), "{candidate}");
         }
+    }
+
+    #[test]
+    fn space_slugs_are_kebab_names_numbered_after_the_first() {
+        assert_eq!(space_slug_candidate("Team Alpha!", 1), "team-alpha");
+        assert_eq!(space_slug_candidate("Team Alpha", 2), "team-alpha-2");
+        assert_eq!(space_slug_candidate("☕", 1), "space");
+        assert_eq!(space_slug_candidate("☕", 3), "space-3");
+        assert_eq!(
+            space_slug_candidate(&"x".repeat(40), 12),
+            format!("{}-12", "x".repeat(29)),
+        );
     }
 
     #[test]

@@ -7,7 +7,6 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use vault_core::{Actor, ActorKind};
 
 use crate::domain::directory::DeviceSession;
 use crate::http::mcp::AgentContext;
@@ -70,23 +69,21 @@ pub async fn require_agent(
         Ok(None) => return ApiError::Unauthorized.into_response(),
         Err(error) => return error.into_response(),
     };
-    // An agent token reaches its user's personal vault (docs/02 §4, Agents); a guest has
-    // none until pages are shared with them (Phase 7c).
-    let Some(vault_id) = session.user.vault() else {
-        return ApiError::denied("A guest's agents have no vault to reach yet.").into_response();
-    };
-    let Some(vault) = state.vaults.get_or_open(vault_id).await else {
-        return ApiError::Internal(format!(
-            "vault {vault_id} of an agent token's user isn't open"
-        ))
-        .into_response();
-    };
-    request.extensions_mut().insert(AgentContext {
-        actor: Actor::new(&session.user.name, ActorKind::Agent),
-        user: session.user.name,
-        vault_id: vault.vault_id.clone(),
-        vault: Arc::clone(&vault.service),
-    });
+    // An agent token reaches its user's personal vault and spaces (docs/06 §4); a guest
+    // with no space has nothing to reach.
+    let directory = Arc::clone(&state.directory);
+    let user = session.user.clone();
+    match blocking(move || Ok(directory.vaults_of(&user)?)).await {
+        Ok(vaults) if vaults.is_empty() => {
+            return ApiError::denied("This account's agents have no vault to reach yet.")
+                .into_response();
+        }
+        Ok(_) => {}
+        Err(error) => return error.into_response(),
+    }
+    request
+        .extensions_mut()
+        .insert(AgentContext { user: session.user });
     next.run(request).await
 }
 

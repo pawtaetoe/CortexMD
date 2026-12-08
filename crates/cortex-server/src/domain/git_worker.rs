@@ -155,8 +155,7 @@ impl Worker {
         let authors = std::mem::take(&mut self.authors);
         let git = Arc::clone(&self.context.git);
         let owner = self.owner.clone();
-        let owner_email = self.context.owner.email.clone();
-        let owner_name = self.context.owner.name.clone();
+        let emails = self.emails(&authors).await;
         let pending = authors.clone();
         let result = self
             .context
@@ -164,7 +163,7 @@ impl Worker {
             .run(move |vault| {
                 vault.with_write_lock(|root| {
                     stage_and_commit(&git, root, &pending, &owner, |user| {
-                        (user == owner_name).then(|| owner_email.clone())
+                        emails.get(user).cloned()
                     })
                 })
             })
@@ -186,6 +185,34 @@ impl Worker {
         // New writes don't postpone the retry.
         self.commit_at = Some(Instant::now() + self.context.settings.debounce);
         self.commit_by = self.commit_at;
+    }
+
+    // The email of the owner and of each author still on the server, as a space has many.
+    async fn emails(&self, authors: &HashMap<String, Author>) -> HashMap<String, String> {
+        let owner = &self.context.owner;
+        let mut emails = HashMap::from([(owner.name.clone(), owner.email.clone())]);
+        let others: Vec<String> = authors
+            .values()
+            .map(|author| author.user.clone())
+            .filter(|user| !emails.contains_key(user))
+            .collect();
+        if others.is_empty() {
+            return emails;
+        }
+        let directory = Arc::clone(&self.context.directory);
+        let found = tokio::task::spawn_blocking(move || {
+            others
+                .into_iter()
+                .filter_map(|user| directory.user(&user).ok())
+                .map(|user| (user.name, user.email))
+                .collect::<Vec<_>>()
+        })
+        .await;
+        match found {
+            Ok(found) => emails.extend(found),
+            Err(error) => tracing::warn!(%error, "Couldn't look up commit authors' emails"),
+        }
+        emails
     }
 
     async fn push(&mut self) {

@@ -45,9 +45,9 @@ impl From<PersonRow> for Person {
 #[derive(Serialize)]
 pub struct Invite {
     user: String,
-    code: String,
+    pub(super) code: String,
     // Whether the invite went out by email; if not, the app shows the link to copy.
-    emailed: bool,
+    pub(super) emailed: bool,
 }
 
 #[derive(Deserialize)]
@@ -120,7 +120,7 @@ pub async fn remove(
 }
 
 // Emails the invite if the server can; a failure is logged and the link is shown instead.
-async fn send_invite(state: &AppState, login: LoginCode) -> Invite {
+pub(super) async fn send_invite(state: &AppState, login: LoginCode) -> Invite {
     let emailed = match &state.mail {
         Some(mail) => match mail.invite(&login.user, &login.code).await {
             Ok(()) => true,

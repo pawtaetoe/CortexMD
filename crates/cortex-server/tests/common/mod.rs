@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -20,6 +20,7 @@ use cortex_server::domain::git::Git;
 use cortex_server::domain::git_worker::WorkerSettings;
 use cortex_server::domain::github::ServerGitHub;
 use cortex_server::domain::mail::{Email, Mail, MailError, Mailer};
+use cortex_server::domain::presence::{Clock, Presence};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, router};
 use futures_util::future::BoxFuture;
@@ -41,7 +42,33 @@ pub struct TestServer {
     pub git: Arc<Git>,
     pub admin: UserRow,
     pub app: Router,
+    // Presence reads `clock`, which only `advance` moves.
+    pub presence: Arc<Presence>,
+    pub clock: Arc<ManualClock>,
     _dir: tempfile::TempDir,
+}
+
+// A clock that stands still until moved.
+pub struct ManualClock {
+    now: Mutex<Instant>,
+}
+
+impl ManualClock {
+    fn new() -> Self {
+        Self {
+            now: Mutex::new(Instant::now()),
+        }
+    }
+
+    pub fn advance(&self, by: Duration) {
+        *self.now.lock().unwrap() += by;
+    }
+}
+
+impl Clock for ManualClock {
+    fn now(&self) -> Instant {
+        *self.now.lock().unwrap()
+    }
 }
 
 // A mailer that keeps what it is given, or refuses it while `failing`.
@@ -166,6 +193,12 @@ impl TestServer {
         );
         // Revoked devices' event streams end within a test's patience.
         state.device_recheck = Duration::from_millis(100);
+        let clock = Arc::new(ManualClock::new());
+        let presence = Arc::new(Presence::new(
+            events.clone(),
+            Arc::clone(&clock) as Arc<dyn Clock>,
+        ));
+        state.presence = Arc::clone(&presence);
         state.github = github;
         if let Some(mailer) = mailer {
             // The sign-in task ends with the test's runtime.
@@ -181,6 +214,8 @@ impl TestServer {
             git,
             admin,
             app,
+            presence,
+            clock,
             _dir: dir,
         }
     }

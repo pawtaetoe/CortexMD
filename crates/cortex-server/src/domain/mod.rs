@@ -1,6 +1,7 @@
 // Server rules and orchestration, free of HTTP: accounts and tokens, hosted vaults, events,
 // Git history and the auto-commit worker, and the admin's GitHub mirror.
 
+pub mod agent_host;
 pub mod client_ip;
 pub mod directory;
 pub mod events;
@@ -13,9 +14,11 @@ pub mod mail;
 pub mod mirror_thread;
 pub mod names;
 pub mod peers;
+pub mod presence;
 pub mod rate_limit;
 pub mod secrets;
 pub mod sign_in;
+pub mod spaces;
 pub mod staging;
 pub mod vault_host;
 pub mod watcher;

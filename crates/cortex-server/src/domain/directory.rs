@@ -13,6 +13,7 @@ use vault_core::VaultError;
 use crate::db::agent_tokens::{self, AgentTokenRow};
 use crate::db::devices::{self, DeviceRow, NewDevice};
 use crate::db::login_codes::{self, LoginKind};
+use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
 use crate::db::{ServerDb, backup_remotes, now, pairing_codes};
 use crate::domain::names::{device_id, device_slug, is_valid_user_name, user_name_candidate};
@@ -65,6 +66,31 @@ pub enum DirectoryError {
     TooManyPeers(usize),
     #[error("no vault {0}")]
     UnknownVault(String),
+    // Missing, deleted, or not one the caller is a member of: one answer for all.
+    #[error("no space {0}")]
+    UnknownSpace(String),
+    #[error("only the space's owner can do that")]
+    NotSpaceOwner,
+    #[error("guests can't create spaces")]
+    GuestCreatingSpace,
+    #[error("a guest can't own a space")]
+    GuestOwner,
+    #[error("too many spaces named like this one")]
+    SpaceSlugTaken,
+    #[error("{0} is already a member")]
+    AlreadyMember(String),
+    #[error("{0} isn't a member")]
+    UnknownMember(String),
+    #[error("the owner's role changes only by transferring ownership")]
+    OwnerRole,
+    #[error("a member's role is editor or viewer")]
+    InvalidRole,
+    #[error("agent access is read_write, read_only or none")]
+    InvalidAgentAccess,
+    #[error("no one to add: give a user or an email address")]
+    NoMemberGiven,
+    #[error("space {0} has no owner left to restore it to")]
+    NoOwner(String),
     #[error("a backup remote is an SSH URL, like git@host:me/notes.git or ssh://host/notes.git")]
     InvalidRemote,
     // Unknown, expired or used: one answer, so a guess learns nothing.
@@ -130,19 +156,65 @@ pub struct LoginCode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultAccess {
     pub vault_id: String,
+    pub kind: VaultKind,
+    // The user's display name for their personal vault, else the space's name.
+    pub name: String,
+    // A space's slug, which its `@<slug>/` paths and `[[@<slug>/...]]` links use.
+    pub slug: Option<String>,
     pub role: Role,
     pub agent_access: AgentAccess,
+    pub archived: bool,
+}
+
+impl VaultAccess {
+    // Whether the user's devices may change the vault: not as a viewer, nor once archived.
+    pub fn writable(&self) -> bool {
+        self.role != Role::Viewer && !self.archived
+    }
+
+    // Whether the user's agents may change it, as far as the space allows.
+    pub fn agents_write(&self) -> bool {
+        self.writable() && self.agent_access == AgentAccess::ReadWrite
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultKind {
+    Personal,
+    Space,
+}
+
+impl VaultKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Personal => "personal",
+            Self::Space => "space",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Owner,
+    Editor,
+    Viewer,
 }
 
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Owner => "owner",
+            Self::Editor => "editor",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "owner" => Some(Self::Owner),
+            "editor" => Some(Self::Editor),
+            "viewer" => Some(Self::Viewer),
+            _ => None,
         }
     }
 }
@@ -150,12 +222,25 @@ impl Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentAccess {
     ReadWrite,
+    ReadOnly,
+    None,
 }
 
 impl AgentAccess {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ReadWrite => "read_write",
+            Self::ReadOnly => "read_only",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "read_write" => Some(Self::ReadWrite),
+            "read_only" => Some(Self::ReadOnly),
+            "none" => Some(Self::None),
+            _ => None,
         }
     }
 }
@@ -290,14 +375,27 @@ impl Directory {
         })
     }
 
-    // Removes `user` with their devices, agent tokens, codes and peers. Their vault folder
-    // is left on disk. The admin can't be removed.
+    // Removes `user` with their devices, agent tokens, codes, peers and memberships. Their
+    // vault folder is left on disk. Each space they own passes to another member (a full
+    // user, editors first), or is deleted if it has none. The admin can't be removed.
     pub fn remove_user(&self, user: &str) -> DirectoryResult<UserRow> {
         self.db().in_transaction(|tx| {
             let user = users::by_name(tx, user)?
                 .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
             if user.admin {
                 return Err(DirectoryError::RemovingAdmin);
+            }
+            for space in spaces::owned_by(tx, user.id)? {
+                match spaces::successor(tx, &space.vault_id, user.id)? {
+                    Some(heir) => {
+                        spaces::remove_member(tx, &space.vault_id, user.id)?;
+                        spaces::set_role(tx, &space.vault_id, heir, Role::Owner.as_str())?;
+                    }
+                    None if space.deleted_at.is_none() => {
+                        spaces::set_deleted(tx, &space.vault_id, Some(now()))?;
+                    }
+                    None => {}
+                }
             }
             users::delete(tx, user.id)?;
             Ok(user)
@@ -512,29 +610,59 @@ impl Directory {
         )
     }
 
-    // The vaults `user` can open: their personal vault until spaces arrive (Phase 7b); a
-    // guest has none until pages are shared with them (7c).
-    pub fn vaults_of(&self, user: &UserRow) -> Vec<VaultAccess> {
-        user.vault()
+    // The vaults `user` can open: their personal vault (a guest has none), then each space
+    // they are a member of that isn't deleted, by name.
+    pub fn vaults_of(&self, user: &UserRow) -> DirectoryResult<Vec<VaultAccess>> {
+        let personal = user.vault().map(|vault_id| VaultAccess {
+            vault_id: vault_id.to_owned(),
+            kind: VaultKind::Personal,
+            name: user.display_name.clone(),
+            slug: None,
+            role: Role::Owner,
+            agent_access: AgentAccess::ReadWrite,
+            archived: false,
+        });
+        let spaces = spaces::of_user(self.db().conn(), user.id)?;
+        let spaces = spaces
             .into_iter()
-            .map(|vault_id| VaultAccess {
-                vault_id: vault_id.to_owned(),
-                role: Role::Owner,
-                agent_access: AgentAccess::ReadWrite,
-            })
-            .collect()
+            .map(|(space, role)| space_access(space, &role));
+        personal.into_iter().map(Ok).chain(spaces).collect()
     }
 
     // `user`'s access to `vault_id`, if any.
-    pub fn access(&self, user: &UserRow, vault_id: &str) -> Option<VaultAccess> {
-        self.vaults_of(user)
-            .into_iter()
-            .find(|access| access.vault_id == vault_id)
+    pub fn access(&self, user: &UserRow, vault_id: &str) -> DirectoryResult<Option<VaultAccess>> {
+        if user.vault() == Some(vault_id) {
+            return Ok(self.vaults_of(user)?.into_iter().next());
+        }
+        let db = self.db();
+        let Some(space) = spaces::get(db.conn(), vault_id)? else {
+            return Ok(None);
+        };
+        let role = spaces::role_of(db.conn(), vault_id, user.id)?;
+        match role {
+            Some(role) if space.deleted_at.is_none() => space_access(space, &role).map(Some),
+            _ => Ok(None),
+        }
     }
 
+    // Whom a hosted vault's outside edits and unattributed commits count as: a personal
+    // vault's user, or a space's owner. Deleted spaces have none.
     pub fn vault_owner(&self, vault_id: &str) -> DirectoryResult<UserRow> {
-        users::by_vault(self.db().conn(), vault_id)?
-            .ok_or_else(|| DirectoryError::UnknownVault(vault_id.to_owned()))
+        let db = self.db();
+        if let Some(user) = users::by_vault(db.conn(), vault_id)? {
+            return Ok(user);
+        }
+        let live =
+            spaces::get(db.conn(), vault_id)?.is_some_and(|space| space.deleted_at.is_none());
+        let owner = match live {
+            true => spaces::owner_id(db.conn(), vault_id)?,
+            false => None,
+        };
+        match owner {
+            Some(id) => users::by_id(db.conn(), id)?,
+            None => None,
+        }
+        .ok_or_else(|| DirectoryError::UnknownVault(vault_id.to_owned()))
     }
 
     // Sets where `vault_id` is pushed after each commit (docs/02 §5, Off-Site Backup).
@@ -556,12 +684,36 @@ impl Directory {
     }
 }
 
-fn stored_user(tx: &Transaction, id: i64) -> DirectoryResult<UserRow> {
+// A member's access to a space as stored.
+pub(super) fn space_access(space: SpaceRow, role: &str) -> DirectoryResult<VaultAccess> {
+    let unreadable = |what: &str| {
+        DirectoryError::Db(rusqlite::Error::InvalidColumnName(format!(
+            "{what} of space {}",
+            space.vault_id
+        )))
+    };
+    Ok(VaultAccess {
+        role: Role::parse(role).ok_or_else(|| unreadable("role"))?,
+        agent_access: AgentAccess::parse(&space.agent_access)
+            .ok_or_else(|| unreadable("agent access"))?,
+        kind: VaultKind::Space,
+        vault_id: space.vault_id,
+        name: space.name,
+        slug: Some(space.slug),
+        archived: space.archived,
+    })
+}
+
+pub(super) fn stored_user(tx: &Transaction, id: i64) -> DirectoryResult<UserRow> {
     users::by_id(tx, id)?.ok_or(DirectoryError::Db(rusqlite::Error::QueryReturnedNoRows))
 }
 
 // The first free user name for a person called `display_name` at `email`.
-fn free_user_name(tx: &Transaction, display_name: &str, email: &str) -> DirectoryResult<String> {
+pub(super) fn free_user_name(
+    tx: &Transaction,
+    display_name: &str,
+    email: &str,
+) -> DirectoryResult<String> {
     for n in 1..=MAX_USER_SUFFIX {
         let candidate = user_name_candidate(display_name, email, n);
         if !users::name_taken(tx, &candidate)? {
@@ -572,7 +724,7 @@ fn free_user_name(tx: &Transaction, display_name: &str, email: &str) -> Director
 }
 
 // Stores `code` as `user_id`'s only open invite.
-fn replace_invite(tx: &Transaction, user_id: i64, code: &str) -> DirectoryResult<()> {
+pub(super) fn replace_invite(tx: &Transaction, user_id: i64, code: &str) -> DirectoryResult<()> {
     login_codes::delete_of_user(tx, user_id, LoginKind::Invite)?;
     login_codes::insert(
         tx,

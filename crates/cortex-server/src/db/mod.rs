@@ -9,6 +9,7 @@ pub mod login_codes;
 mod migrations;
 pub mod pairing_codes;
 pub mod peers;
+pub mod spaces;
 pub mod users;
 
 use std::path::Path;

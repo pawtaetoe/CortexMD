@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use github_sync::{ApiError, HttpApi, Mirror};
 use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{Config, GitHubConfig};
@@ -20,11 +21,14 @@ use crate::domain::github::ServerGitHub;
 use crate::domain::github_worker::{GitHubWorker, GitHubWorkerContext, REFRESH_EVERY};
 use crate::domain::mail::{Mail, SmtpMailer};
 use crate::domain::mirror_thread::MirrorThread;
+use crate::domain::presence::Presence;
 use crate::domain::vault_host::VaultHost;
 use crate::http::{AppState, router};
 
 // How long the stop waits for queued sign-in email.
 const MAIL_DRAIN: Duration = Duration::from_secs(20);
+// How often stale presence is dropped; an entry lasts at most this past its 45 s.
+const PRESENCE_SWEEP: Duration = Duration::from_secs(5);
 
 pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     let data = &config.data;
@@ -63,6 +67,7 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         stop.clone(),
     );
     state.github = github;
+    let sweeper = sweep_presence(Arc::clone(&state.presence), stop.clone());
     let sign_in_task = match (&config.smtp, &config.server_url) {
         (Some(smtp), Some(server_url)) => {
             let mailer = SmtpMailer::new(smtp)?;
@@ -85,6 +90,9 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     })
     .await?;
     tracing::info!("Stopping");
+    if let Err(error) = sweeper.await {
+        tracing::warn!(%error, "Presence sweeper stopped badly");
+    }
     // The router is gone, so the queue drains: sign-ins already asked for still go out.
     if let Some(task) = sign_in_task
         && tokio::time::timeout(MAIL_DRAIN, task).await.is_err()
@@ -150,6 +158,19 @@ async fn start_github(
     });
     tracing::info!(agent_repos = config.agent_repos.len(), "GitHub mirror on");
     Some((Arc::new(github), worker))
+}
+
+// Drops stale presence every few seconds until `stop`.
+fn sweep_presence(presence: Arc<Presence>, stop: CancellationToken) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(PRESENCE_SWEEP);
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                _ = every.tick() => presence.sweep(),
+            }
+        }
+    })
 }
 
 async fn shutdown_signal() {

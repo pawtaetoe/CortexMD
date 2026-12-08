@@ -9,10 +9,12 @@ mod events;
 mod history;
 pub mod mcp;
 mod me;
+mod members;
 mod pair;
 mod peers;
 mod people;
 mod sign_in;
+mod spaces;
 mod sync;
 mod vaults;
 
@@ -24,7 +26,7 @@ use axum::extract::{MatchedPath, Request};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -34,6 +36,7 @@ use crate::domain::events::EventBus;
 use crate::domain::git::Git;
 use crate::domain::github::ServerGitHub;
 use crate::domain::mail::Mail;
+use crate::domain::presence::{Presence, SystemClock};
 use crate::domain::rate_limit::RateLimiter;
 use crate::domain::sign_in::SignInQueue;
 use crate::domain::vault_host::VaultHost;
@@ -63,6 +66,8 @@ pub struct AppState {
     pub sign_in_ip_limit: Arc<RateLimiter>,
     pub sign_in_address_limit: Arc<RateLimiter<String>>,
     pub mcp: Arc<McpServices>,
+    // Who is editing which page (docs/06 §8).
+    pub presence: Arc<Presence>,
     // The admin's GitHub mirror, with GITHUB_SERVER_TOKEN; only their agents reach it.
     pub github: Option<Arc<ServerGitHub>>,
     // With SMTP: invite mail, and the queue email sign-in goes through. Set by `with_mail`.
@@ -85,6 +90,7 @@ impl AppState {
         Self {
             directory,
             vaults,
+            presence: Arc::new(Presence::new(events.clone(), Arc::new(SystemClock))),
             events,
             git,
             proxy,
@@ -133,6 +139,23 @@ pub fn router(state: AppState) -> Router {
         .route("/peers/import", post(peers::import))
         .route("/peers/{id}", delete(peers::remove).patch(peers::edit))
         .route("/vaults", get(vaults::list))
+        .route("/spaces", post(spaces::create))
+        .route(
+            "/vaults/{vault_id}",
+            patch(spaces::update).delete(spaces::delete),
+        )
+        .route("/vaults/{vault_id}/archive", post(spaces::archive))
+        .route("/vaults/{vault_id}/transfer", post(spaces::transfer))
+        .route(
+            "/vaults/{vault_id}/members",
+            get(members::list).post(members::add),
+        )
+        .route(
+            "/vaults/{vault_id}/members/{user}",
+            patch(members::set_role).delete(members::remove),
+        )
+        .route("/vaults/{vault_id}/presence", post(spaces::presence))
+        .route("/vaults/{vault_id}/changes", get(spaces::changes))
         .route("/events", get(events::stream))
         .route("/vaults/{vault_id}/history", get(history::page))
         .route("/vaults/{vault_id}/history/blob", get(history::blob))

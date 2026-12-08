@@ -1,6 +1,6 @@
 // `GET /api/v1/events`: Server-Sent Events for the user's vaults (docs/02 §1): `change`
-// when notes change, and backup warnings (`backup_failing`, `backup_ok`). Standing
-// warnings are sent first. A listener that fell behind gets a `change` with no paths per
+// when notes change, backup warnings (`backup_failing`, `backup_ok`), and `presence` with
+// who else is editing a page (docs/06 §8). Standing warnings and presence are sent first. A listener that fell behind gets a `change` with no paths per
 // vault, meaning "pull everything". The stream ends within 30 s of the device's revocation.
 
 use std::convert::Infallible;
@@ -13,21 +13,23 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::domain::directory::DeviceSession;
 use crate::domain::events::ServerEvent;
-use crate::http::{AppState, blocking};
+use crate::http::vaults::vaults_of;
+use crate::http::{ApiError, AppState, blocking};
 
 pub async fn stream(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let vault_ids: Vec<String> = state
-        .directory
-        .vaults_of(&session.user)
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let vault_ids: Vec<String> = vaults_of(&state, &session)
+        .await?
         .into_iter()
         .map(|access| access.vault_id)
         .collect();
-    // Subscribed before the warnings are read, so none falls between them.
+    // Subscribed before the standing events are read, so none falls between them.
     let receiver = state.events.subscribe();
-    let standing = state.events.warnings_for(&vault_ids);
+    let mut standing = state.events.warnings_for(&vault_ids);
+    standing.extend(state.presence.standing(&vault_ids));
+    let user = session.user.name.clone();
     let missed_all: Vec<ServerEvent> = vault_ids
         .iter()
         .map(|vault_id| ServerEvent::Change {
@@ -52,9 +54,9 @@ pub async fn stream(
             let mine = vault_ids.iter().any(|id| id == event.vault_id());
             async move { mine }
         })
-        .map(|event| Ok(to_sse(&event)))
+        .map(move |event| Ok(to_sse(&event.for_listener(&user))))
         .take_until(ended(&state, session.device_id));
-    Sse::new(events).keep_alive(KeepAlive::default())
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
 // Resolves when the server stops or the device is found revoked, checked every

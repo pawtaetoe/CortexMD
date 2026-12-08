@@ -82,6 +82,28 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     ) WITHOUT ROWID;
     CREATE UNIQUE INDEX peers_by_owner_email ON peers (owner, lower(email));",
+    // Phase 7b: shared spaces and their members (docs/06 §2, §4). A space's vault id is
+    // `s-<slug>`; a deleted one keeps its row (and folder) until purged after 30 days.
+    "CREATE TABLE spaces (
+        vault_id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        agent_access TEXT NOT NULL DEFAULT 'read_write'
+            CHECK (agent_access IN ('read_write', 'read_only', 'none')),
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        CHECK (vault_id = 's-' || slug)
+    ) WITHOUT ROWID;
+    CREATE TABLE members (
+        vault_id TEXT NOT NULL REFERENCES spaces (vault_id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (vault_id, user_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX members_by_user ON members (user_id);
+    CREATE UNIQUE INDEX members_one_owner ON members (vault_id) WHERE role = 'owner';",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its

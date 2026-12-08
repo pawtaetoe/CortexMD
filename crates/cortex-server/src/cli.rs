@@ -53,8 +53,22 @@ enum Command {
         #[command(subcommand)]
         command: BackupCommand,
     },
+    #[command(about = "List shared spaces, or restore a deleted one")]
+    Spaces {
+        #[command(subcommand)]
+        command: SpacesCommand,
+    },
     #[command(about = "Serve /api/v1 and /mcp")]
     Serve,
+}
+
+#[derive(Subcommand)]
+enum SpacesCommand {
+    List,
+    #[command(about = "Bring back a space deleted within the last 30 days")]
+    Restore {
+        slug: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -213,6 +227,31 @@ impl Cli {
                     "Vault {vault_id} will push to its backup remote after each commit"
                 )?;
             }
+            Command::Spaces { command } => match command {
+                SpacesCommand::List => {
+                    for summary in directory.space_summaries()? {
+                        let space = &summary.space;
+                        let state = match (space.deleted_at, space.archived) {
+                            (Some(at), _) => format!("deleted {at}"),
+                            (None, true) => "archived".to_owned(),
+                            (None, false) => "active".to_owned(),
+                        };
+                        writeln!(
+                            out,
+                            "{}\t{}\t{}\towner {}\t{} members\t{state}",
+                            space.slug,
+                            space.vault_id,
+                            space.name,
+                            summary.owner.as_deref().unwrap_or("-"),
+                            summary.members,
+                        )?;
+                    }
+                }
+                SpacesCommand::Restore { slug } => {
+                    let space = directory.restore_space(&slug)?;
+                    writeln!(out, "Restored {} ({})", space.name, space.vault_id)?;
+                }
+            },
             Command::Serve => unreachable!("served above"),
         }
         Ok(())

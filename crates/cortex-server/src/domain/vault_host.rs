@@ -34,6 +34,24 @@ pub fn create_vault(data: &DataDir, vault_id: &str) -> Result<(), VaultError> {
         })
 }
 
+// Removes a purged space's folder (its Git repository with it) and index cache.
+fn remove_vault_files(data: &DataDir, vault_id: &str) {
+    for path in [data.vault_root(vault_id), data.index_cache(vault_id)] {
+        let removed = match path.is_dir() {
+            true => fs::remove_dir_all(&path),
+            false => fs::remove_file(&path),
+        };
+        match removed {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(%vault_id, %error, "Couldn't remove a deleted space's files")
+            }
+        }
+    }
+    tracing::info!(%vault_id, "Deleted space purged after 30 days");
+}
+
 // Where a vault's commits and outside edits go: `/api/v1/events` and its Git worker.
 #[derive(Clone)]
 pub struct ChangeSink {
@@ -117,16 +135,45 @@ impl VaultHost {
             opening: tokio::sync::Mutex::new(()),
             running: Mutex::new(Running::default()),
         };
+        let mut opened: Vec<(UserRow, String)> = users
+            .into_iter()
+            .filter_map(|owner| {
+                let vault_id = owner.vault()?.to_owned();
+                Some((owner, vault_id))
+            })
+            .collect();
+        opened.extend(host.live_spaces().await?);
         let mut started = HashMap::new();
-        for owner in users {
-            if let Some(vault_id) = owner.vault().map(str::to_owned)
-                && let Some(vault) = host.open_logged(owner, vault_id.clone()).await
-            {
+        for (owner, vault_id) in opened {
+            if let Some(vault) = host.open_logged(owner, vault_id.clone()).await {
                 started.insert(vault_id, vault);
             }
         }
         host.started = started;
         Ok(host)
+    }
+
+    // Each live space with its owner, after forgetting spaces deleted over 30 days ago and
+    // removing their folders.
+    async fn live_spaces(&self) -> DirectoryResult<Vec<(UserRow, String)>> {
+        let directory = Arc::clone(&self.shared.directory);
+        let data = self.shared.data.clone();
+        tokio::task::spawn_blocking(move || {
+            for space in directory.purge_deleted_spaces()? {
+                remove_vault_files(&data, &space.vault_id);
+            }
+            directory
+                .space_summaries()?
+                .into_iter()
+                .filter(|summary| summary.space.deleted_at.is_none())
+                .map(|summary| {
+                    let vault_id = summary.space.vault_id;
+                    Ok((directory.vault_owner(&vault_id)?, vault_id))
+                })
+                .collect()
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 
     async fn open_logged(&self, owner: UserRow, vault_id: String) -> Option<Arc<HostedVault>> {

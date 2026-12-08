@@ -16,9 +16,9 @@ use cortex_mcp::{
 };
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
-use vault_core::{Actor, VaultService};
 
-use crate::domain::github::ServerGitHub;
+use crate::db::users::UserRow;
+use crate::domain::agent_host::AgentVaults;
 use crate::http::AppState;
 use crate::http::auth::require_agent;
 
@@ -27,17 +27,12 @@ const DEVICE_ID: &str = "server";
 
 type McpService = cortex_mcp::McpHttpService;
 
-// Who an agent request acts as and the vault it reaches, put in the request's extensions
-// by the agent-token check for the MCP service to read.
+// Who an agent request acts as, put in the request's extensions by the agent-token check
+// for the MCP service to read. Tool calls write as `user` with `ActorKind::Agent`.
 #[derive(Clone)]
 pub struct AgentContext {
     // The token's user.
-    pub user: String,
-    pub vault_id: String,
-    // The vault's single writer thread; every tool call goes through it.
-    pub vault: Arc<VaultService>,
-    // `user` with `ActorKind::Agent`, for writes and history (docs/06 §4).
-    pub actor: Actor,
+    pub user: UserRow,
 }
 
 // Each user's MCP service with its sessions, made on the user's first request.
@@ -56,19 +51,22 @@ impl McpServices {
     }
 
     // The admin's agents also get the GitHub mirror (docs/04 §4); others get none.
-    fn for_agent(&self, context: &AgentContext, github: Option<&Arc<ServerGitHub>>) -> McpService {
+    fn for_agent(&self, context: &AgentContext, state: &AppState) -> McpService {
+        let user = &context.user.name;
         let mut services = self.services.lock().unwrap_or_else(PoisonError::into_inner);
-        let service = services.entry(context.user.clone()).or_insert_with(|| {
+        let service = services.entry(user.clone()).or_insert_with(|| {
             let identity = AgentIdentity {
-                user: context.user.clone(),
+                user: user.clone(),
                 device_id: DEVICE_ID.to_owned(),
             };
-            let mut tools = CortexMcp::new(
-                Arc::new(context.vault.queue()),
-                identity,
-                Arc::new(SystemClock),
+            let host = AgentVaults::new(
+                context.user.clone(),
+                Arc::clone(&state.directory),
+                Arc::clone(&state.vaults),
             );
-            if let Some(github) = github.filter(|github| github.serves(&context.user)) {
+            let mut tools = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock));
+            let github = state.github.as_ref();
+            if let Some(github) = github.filter(|github| github.serves(user)) {
                 tools = tools.with_github(Arc::clone(github) as Arc<dyn GitHubHost>);
             }
             // Behind a proxy the Host is the server's own name, and the bearer token, not
@@ -94,7 +92,7 @@ async fn serve(
     Extension(context): Extension<AgentContext>,
     request: Request,
 ) -> Response {
-    let service = state.mcp.for_agent(&context, state.github.as_ref());
+    let service = state.mcp.for_agent(&context, &state);
     match service.oneshot(request).await {
         Ok(response) => response.into_response(),
         Err(never) => match never {},

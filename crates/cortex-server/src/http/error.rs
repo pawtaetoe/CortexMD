@@ -164,6 +164,23 @@ impl From<DirectoryError> for ApiError {
             DirectoryError::UnknownDevice(_) => Self::not_found("device"),
             DirectoryError::UnknownToken(_) => Self::not_found("agent token"),
             DirectoryError::UnknownPeer(_) => Self::not_found("peer"),
+            DirectoryError::UnknownSpace(_) => Self::not_found("space"),
+            DirectoryError::UnknownMember(_) => Self::not_found("member"),
+            DirectoryError::NotSpaceOwner => Self::denied("Only this space's owner can do that."),
+            DirectoryError::GuestCreatingSpace => Self::denied("Guests can't create spaces."),
+            DirectoryError::GuestOwner => Self::denied("A guest can't own a space."),
+            DirectoryError::SpaceSlugTaken => exists("Too many spaces are named like this one."),
+            DirectoryError::AlreadyMember(_) => exists("They're already a member of this space."),
+            DirectoryError::OwnerRole => {
+                Self::denied("The owner's role changes only by transferring ownership.")
+            }
+            DirectoryError::InvalidRole => Self::denied("A member's role is editor or viewer."),
+            DirectoryError::InvalidAgentAccess => {
+                Self::denied("Agent access is read_write, read_only or none.")
+            }
+            DirectoryError::NoMemberGiven => {
+                Self::denied("Choose a person or enter an email address.")
+            }
             DirectoryError::Vault(error) => Self::Vault(error),
             other => Self::Internal(other.to_string()),
         }

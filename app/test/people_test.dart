@@ -10,6 +10,7 @@ import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -124,6 +125,36 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('the display name edits in place, keeping it on a refusal', (tester) async {
+      final fake = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      final account = find.ancestor(of: find.text('Account'), matching: find.byType(SettingsSection));
+      await _scrollTo(tester, find.descendant(of: account, matching: find.text('Edit')));
+      await _tapShown(tester, find.descendant(of: account, matching: find.text('Edit')));
+
+      final field = find.descendant(of: account, matching: find.byType(TextField));
+      expect(tester.widget<TextField>(field).maxLength, 64);
+      await tester.enterText(field, 'Refused');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Use up to 64 characters, on one line.'), findsOneWidget);
+      expect(field, findsOneWidget);
+
+      // Esc puts the name back as it was, sending nothing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: account, matching: find.text('Ada')), findsOneWidget);
+      expect(fake.renames, ['Refused']);
+
+      await _tapShown(tester, find.descendant(of: account, matching: find.text('Edit')));
+      await tester.enterText(field, '  Ada Lovelace ');
+      await _tapShown(tester, find.descendant(of: account, matching: find.text('Save')));
+      expect(fake.renames.last, 'Ada Lovelace');
+      expect(field, findsNothing);
+      expect(find.descendant(of: account, matching: find.text('Ada Lovelace')), findsOneWidget);
     });
 
     testWidgets('Add device shows a code with Copy and New code', (tester) async {

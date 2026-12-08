@@ -95,6 +95,9 @@ abstract interface class Backend implements EditorBackend {
 
   Future<Account> account();
 
+  // Sets the name others see; the account after.
+  Future<Account> renameAccount(String name);
+
   Future<List<DeviceEntry>> devices();
 
   // Revoking this device signs out here; the server settings after, else null.
@@ -323,6 +326,9 @@ class RustBackend implements Backend {
 
   @override
   Future<Account> account() => _app.account();
+
+  @override
+  Future<Account> renameAccount(String name) => _app.renameAccount(name: name);
 
   @override
   Future<List<DeviceEntry>> devices() => _app.devices();

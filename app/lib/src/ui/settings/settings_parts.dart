@@ -103,9 +103,14 @@ class SettingsField extends StatelessWidget {
     this.monospace = false,
     this.autofocus = false,
     this.obscure = false,
+    this.maxLength,
+    this.focusNode,
   });
 
   final TextEditingController controller;
+  final FocusNode? focusNode;
+  // Stops typing past this many characters.
+  final int? maxLength;
   final bool autofocus;
   // Hides what's typed, for passwords.
   final bool obscure;
@@ -132,9 +137,12 @@ class SettingsField extends StatelessWidget {
         const SizedBox(height: Space.xs),
         TextField(
           controller: controller,
+          focusNode: focusNode,
           onSubmitted: onSubmitted,
           autofocus: autofocus,
           obscureText: obscure,
+          maxLength: maxLength,
+          buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,
           enableSuggestions: false,
           style: TextStyle(

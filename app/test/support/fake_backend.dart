@@ -415,8 +415,30 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<Account> account() async =>
-      Account(name: 'Ada', email: 'ada@example.com', admin: true, guest: false, canEmail: canEmail);
+  Future<Account> account() async => Account(
+    name: accountName,
+    email: 'ada@example.com',
+    admin: true,
+    guest: false,
+    canEmail: canEmail,
+  );
+
+  var accountName = 'Ada';
+  // Names sent to the server, in order.
+  final renames = <String>[];
+
+  @override
+  Future<Account> renameAccount(String name) async {
+    renames.add(name);
+    if (name == 'Refused') {
+      throw const BridgeError(
+        code: 'PATH_INVALID',
+        message: 'Use up to 64 characters, on one line.',
+      );
+    }
+    accountName = name;
+    return account();
+  }
 
   // The server can send email, so sign-in by emailed link shows.
   var canEmail = true;

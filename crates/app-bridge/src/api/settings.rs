@@ -62,6 +62,16 @@ pub(crate) fn server_state(server: Server) -> ServerState {
     }
 }
 
+fn account(me: Me) -> Account {
+    Account {
+        name: me.name,
+        email: me.email,
+        admin: me.admin,
+        guest: me.guest,
+        can_email: me.can_email,
+    }
+}
+
 impl CortexApp {
     pub async fn server_state(&self) -> Result<ServerState, BridgeError> {
         let app = Arc::clone(&self.app);
@@ -97,17 +107,13 @@ impl CortexApp {
 
     pub async fn account(&self) -> Result<Account, BridgeError> {
         let app = Arc::clone(&self.app);
-        on_runtime(async move {
-            let me: Me = typed(app.server_me().await?)?;
-            Ok(Account {
-                name: me.name,
-                email: me.email,
-                admin: me.admin,
-                guest: me.guest,
-                can_email: me.can_email,
-            })
-        })
-        .await
+        on_runtime(async move { Ok(account(typed(app.server_me().await?)?)) }).await
+    }
+
+    // Sets the name others see; a refusal comes back in words.
+    pub async fn rename_account(&self, name: String) -> Result<Account, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(account(typed(app.server_rename_me(name).await?)?)) }).await
     }
 
     pub async fn devices(&self) -> Result<Vec<DeviceEntry>, BridgeError> {

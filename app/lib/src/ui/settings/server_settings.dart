@@ -279,8 +279,119 @@ class _AccountSection extends StatefulWidget {
 }
 
 class _AccountSectionState extends State<_AccountSection> with Loads<_AccountSection, Account> {
+  // The name being typed; null while it shows read-only.
+  TextEditingController? _editing;
+  // Keeps the field focused after a refusal, so the name can be fixed or Esc'd.
+  final _nameFocus = FocusNode();
+  String? _nameFailure;
+  var _saving = false;
+
   @override
   Future<Account> load() => widget.backend.account();
+
+  @override
+  void dispose() {
+    _editing?.dispose();
+    _nameFocus.dispose();
+    super.dispose();
+  }
+
+  void _edit(String name) {
+    setState(() {
+      _nameFailure = null;
+      _editing = TextEditingController(text: name)
+        ..selection = TextSelection(baseOffset: 0, extentOffset: name.length);
+    });
+  }
+
+  void _cancel() {
+    final editing = _editing;
+    setState(() {
+      _editing = null;
+      _nameFailure = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => editing?.dispose());
+  }
+
+  Future<void> _save() async {
+    final editing = _editing;
+    if (editing == null || _saving) return;
+    final name = editing.text.trim();
+    if (name.isEmpty) {
+      setState(() => _nameFailure = 'Enter your name.');
+      return;
+    }
+    if (name == loaded?.name) return _cancel();
+    setState(() {
+      _saving = true;
+      _nameFailure = null;
+    });
+    try {
+      final account = await widget.backend.renameAccount(name);
+      if (!mounted) return;
+      setState(() => loaded = account);
+      _cancel();
+      SemanticsService.sendAnnouncement(View.of(context), 'Name saved', Directionality.of(context));
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _nameFailure = failureWords(error));
+      _nameFocus.requestFocus();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _nameRow(Account account) {
+    final editing = _editing;
+    if (editing == null) {
+      return SettingsRow(
+        label: 'Name',
+        detail: 'What others see beside your comments and shares.',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: SettingsValue(account.name),
+            ),
+            const SizedBox(width: Space.sm),
+            LabelButton('Edit', onPressed: () => _edit(account.name)),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancel},
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: SettingsField(
+                    controller: editing,
+                    focusNode: _nameFocus,
+                    label: 'Name',
+                    autofocus: true,
+                    maxLength: 64,
+                    onSubmitted: (_) => _save(),
+                  ),
+                ),
+                const SizedBox(width: Space.sm),
+                LabelButton('Save', tone: ButtonTone.primary, busy: _saving, onPressed: _save),
+                const SizedBox(width: Space.sm),
+                LabelButton('Cancel', onPressed: _saving ? null : _cancel),
+              ],
+            ),
+            if (_nameFailure != null) FailureLine(_nameFailure!),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -297,7 +408,7 @@ class _AccountSectionState extends State<_AccountSection> with Loads<_AccountSec
       children: [
         ...loadState(context),
         if (account != null) ...[
-          SettingsRow(label: 'Name', child: SettingsValue(account.name)),
+          _nameRow(account),
           SettingsRow(label: 'Email', child: SettingsValue(account.email)),
           SettingsRow(label: 'Role', child: SettingsValue(role)),
         ],

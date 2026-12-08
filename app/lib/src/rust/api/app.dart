@@ -340,6 +340,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> removeSpaceMember({required String slug, required String user});
 
+  Future<Account> renameAccount({required String name});
+
   Future<PageDoc> replyThread({
     required String path,
     required String rev,

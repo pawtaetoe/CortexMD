@@ -63,16 +63,7 @@ class _MovePickerState extends State<MovePicker> {
 
   bool _allowed(String path) => _workspace.writable(path) && canMoveTo(widget.path, path);
 
-  // The titles of the pages holding `path`, outermost first, and its side while two show.
-  String _hint(String path) {
-    final holders = <String>[];
-    for (var at = parentOf(path); at != null; at = parentOf(at)) {
-      holders.insert(0, _workspace.sidebar.titleOf(at) ?? plainPath(at).split('/').last);
-    }
-    final sections = _workspace.sidebar.sections.value;
-    final side = sections.length > 1 ? _workspace.sidebar.section(sideOf(path))?.name : null;
-    return [?side, ...holders].join(' / ');
-  }
+  String _hint(String path) => _workspace.sidebar.placeOf(path);
 
   _Target? get _topLevel =>
       canMoveTo(widget.path, null) ? const _Target(null, 'Top level', 'Not inside any page') : null;

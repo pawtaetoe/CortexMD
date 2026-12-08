@@ -159,6 +159,16 @@ void main() {
     expect(find.text('Body of Journal.'), findsOneWidget);
   });
 
+  testWidgets('a palette result shows the pages holding it', (tester) async {
+    await pumpShell(tester);
+    await press(tester, LogicalKeyboardKey.keyK);
+    await tester.enterText(find.byType(TextField).last, 'native');
+    await tester.pumpAndSettle();
+    final palette = find.byType(CommandPalette);
+    expect(find.descendant(of: palette, matching: find.text('Native app')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Projects')), findsOneWidget);
+  });
+
   testWidgets('Ctrl+1 to 8 show that tab, Ctrl+9 the last', (tester) async {
     await pumpShell(tester);
     final tabs = shellWorkspace(tester).tabs;

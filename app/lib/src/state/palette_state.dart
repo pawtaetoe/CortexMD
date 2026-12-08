@@ -27,10 +27,12 @@ sealed class PaletteItem {
 }
 
 class PageItem extends PaletteItem {
-  const PageItem(this.path, this.title, {this.snippet = '', this.recent = false});
+  const PageItem(this.path, this.title, {this.place = '', this.snippet = '', this.recent = false});
 
   final String path;
   final String title;
+  // Where it sits ("Projects / Native app"), so same-named pages tell apart.
+  final String place;
   final String snippet;
   final bool recent;
 }
@@ -56,13 +58,19 @@ class PaletteResults {
 }
 
 class PaletteState {
-  PaletteState(this._backend, {required this.commands, required this.recents});
+  PaletteState(
+    this._backend, {
+    required this.commands,
+    required this.recents,
+    required this.placeOf,
+  });
 
   final Backend _backend;
   // The commands that apply now (a side switch only while two sides show).
   final List<PaletteCommand> Function() commands;
   // The recent pages to list, the open one left out.
   final List<RecentPage> Function() recents;
+  final String Function(String path) placeOf;
   final open = ValueNotifier<bool>(false);
   final results = ValueNotifier<PaletteResults>(PaletteResults.empty);
   final selected = ValueNotifier<int>(0);
@@ -79,7 +87,8 @@ class PaletteState {
   void hide() => open.value = false;
 
   PaletteResults _idle() => PaletteResults('', [
-    for (final page in recents()) PageItem(page.path, page.title, recent: true),
+    for (final page in recents())
+      PageItem(page.path, page.title, place: placeOf(page.path), recent: true),
     for (final command in commands()) CommandItem(command),
   ]);
 
@@ -101,7 +110,8 @@ class PaletteState {
     try {
       final hits = await _backend.search(trimmed);
       found = PaletteResults(trimmed, [
-        for (final hit in hits) PageItem(hit.path, hit.title, snippet: hit.snippet),
+        for (final hit in hits)
+          PageItem(hit.path, hit.title, place: placeOf(hit.path), snippet: hit.snippet),
         ...matching,
       ]);
     } on Object catch (error) {

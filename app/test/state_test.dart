@@ -23,6 +23,7 @@ PaletteState palette(FakeBackend backend, {List<RecentPage> recents = const []})
   backend,
   commands: () => [PaletteCommand('settings', 'Open Settings', () async {})],
   recents: () => recents,
+  placeOf: (path) => path.contains('/') ? path.substring(0, path.lastIndexOf('/')) : '',
 );
 
 void main() {

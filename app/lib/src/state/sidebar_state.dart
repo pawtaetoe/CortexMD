@@ -181,6 +181,17 @@ class SidebarState {
     return tree?.rows.where((row) => row.path == path).firstOrNull?.title;
   }
 
+  // Where `path` sits, as "Local / Projects": its side while two or more show, then the
+  // titles of the pages holding it, outermost first; '' at a lone side's top level.
+  String placeOf(String path) {
+    final holders = <String>[];
+    for (var at = parentOf(path); at != null; at = parentOf(at)) {
+      holders.insert(0, titleOf(at) ?? plainPath(at).split('/').last);
+    }
+    final side = sections.value.length > 1 ? section(sideOf(path))?.name : null;
+    return [?side, ...holders].join(' / ');
+  }
+
   Section? section(String id) => sections.value.where((section) => section.id == id).firstOrNull;
 
   // Shows `trees`; rows that `moves` or a re-sort shifted slide, and rows new to a section

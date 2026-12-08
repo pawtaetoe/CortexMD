@@ -52,6 +52,7 @@ class Workspace {
       backend,
       commands: _commands,
       recents: () => recents.latest(tabs.currentPath.value),
+      placeOf: sidebar.placeOf,
     );
   }
 

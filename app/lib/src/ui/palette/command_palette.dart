@@ -397,10 +397,28 @@ class ResultRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     switch (item) {
-                      PageItem(:final path) => MorphSource(
-                        path: path,
-                        fontSize: Font.ui,
-                        child: titleText,
+                      PageItem(:final path, :final place) => Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Flexible(
+                            child: MorphSource(path: path, fontSize: Font.ui, child: titleText),
+                          ),
+                          if (place.isNotEmpty) ...[
+                            const SizedBox(width: Space.sm),
+                            // Capped, so a deep place never squeezes the title out.
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 220),
+                              child: Text(
+                                place,
+                                semanticsLabel: ', in $place',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: Font.small, color: colours.muted),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       CommandItem() => titleText,
                     },

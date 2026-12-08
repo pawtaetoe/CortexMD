@@ -258,8 +258,11 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
         assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        // WASM may compile; JavaScript may not be evaluated or inlined.
         assert!(
-            csp.contains("script-src 'self';") && !csp.contains("unsafe-eval"),
+            csp.contains("script-src 'self' 'wasm-unsafe-eval';")
+                && !csp.contains("'unsafe-eval'")
+                && !csp.contains("script-src 'self' 'unsafe-inline'"),
             "{csp}"
         );
         assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());

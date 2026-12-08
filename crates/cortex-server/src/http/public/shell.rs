@@ -253,6 +253,16 @@ mod tests {
     }
 
     #[test]
+    fn the_codec_module_is_served_as_wasm() {
+        // Browsers compile it while it downloads only with this type.
+        assert_eq!(content_type("md_codec_bg-Ab12.wasm"), "application/wasm");
+        assert_eq!(
+            content_type("webview-Ab12.js"),
+            "text/javascript; charset=utf-8"
+        );
+    }
+
+    #[test]
     fn a_preview_fills_the_title_and_open_graph_escaped() {
         let page = with_preview(SHELL_PAGE, "A <b> & \"c\"", "Hello");
         assert!(page.contains("<title>A &lt;b&gt; &amp; &quot;c&quot;</title>"));

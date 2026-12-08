@@ -1,58 +1,171 @@
 // One sidebar row: a caret for a page with sub-pages, its icon and title. Only its mark
-// listens to the open page, so a page switch rebuilds the two rows whose mark moved.
+// listens to the open page, so a page switch rebuilds the two rows whose mark moved. A page
+// drags onto another to move inside it; rows that moved slide to their places (FLIP).
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
+import '../flip.dart';
 import '../motion.dart';
 import '../pressable.dart';
 import '../selector.dart';
+import '../title_morph.dart';
 import '../tokens.dart';
 
 const _indent = 14.0;
 const _caretWidth = 20.0;
+// Every row's height, so the list lays out lazily.
+const rowExtent = 32.0;
+
+// A page being dragged in the sidebar.
+@immutable
+class DraggedPage {
+  const DraggedPage(this.path);
+
+  final String path;
+}
 
 class TreeRowTile extends StatelessWidget {
   const TreeRowTile({
     super.key,
     required this.shown,
+    required this.generation,
+    required this.animate,
     required this.currentPath,
+    required this.writable,
     required this.onOpen,
     required this.onToggle,
+    required this.onDrop,
   });
 
   final VisibleRow shown;
+  final int generation;
+  // Whether the row's slide or fade from the last change still plays.
+  final bool animate;
   final ValueListenable<String?> currentPath;
+  // Whether its section takes moves.
+  final bool writable;
   final void Function(String path, String title) onOpen;
   final void Function(String key) onToggle;
+  final void Function(String page, String parent) onDrop;
 
   @override
   Widget build(BuildContext context) {
     final row = shown.row;
     final path = row.path;
     final hasChildren = row.descendants > 0 && shown.parentTitle == null;
-    return Padding(
-      padding: EdgeInsets.only(left: shown.depth * _indent),
-      child: Row(
-        children: [
-          SizedBox(
-            width: _caretWidth,
-            child: hasChildren
-                ? _Caret(expanded: shown.expanded, title: row.title, onTap: () => onToggle(row.key))
-                : null,
-          ),
-          Expanded(
-            child: ValueSelector<String?, bool>(
-              listenable: currentPath,
-              select: (current) => path != null && current == path,
-              builder: (context, open, _) => RowBody(
-                shown: shown,
-                open: open,
-                onPressed: path == null ? () => onToggle(row.key) : () => onOpen(path, row.title),
-              ),
+    Widget body = ValueSelector<String?, bool>(
+      listenable: currentPath,
+      select: (current) => path != null && current == path,
+      builder: (context, open, _) => RowBody(
+        shown: shown,
+        open: open,
+        onPressed: path == null ? () => onToggle(row.key) : () => onOpen(path, row.title),
+      ),
+    );
+    if (path != null && writable) {
+      body = _Dragging(path: path, title: row.title, onDrop: onDrop, child: body);
+    }
+    return FlipSlide(
+      generation: generation,
+      from: animate ? Offset(0, shown.slide * rowExtent) : Offset.zero,
+      fadeIn: animate && shown.fresh,
+      child: Padding(
+        padding: EdgeInsets.only(left: shown.depth * _indent),
+        child: Row(
+          children: [
+            SizedBox(
+              width: _caretWidth,
+              child: hasChildren
+                  ? _Caret(
+                      expanded: shown.expanded,
+                      title: row.title,
+                      onTap: () => onToggle(row.key),
+                    )
+                  : null,
             ),
+            Expanded(child: body),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Drags the row's page, and takes another page dropped on it inside.
+class _Dragging extends StatelessWidget {
+  const _Dragging({
+    required this.path,
+    required this.title,
+    required this.onDrop,
+    required this.child,
+  });
+
+  final String path;
+  final String title;
+  final void Function(String page, String parent) onDrop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return DragTarget<DraggedPage>(
+      onWillAcceptWithDetails: (details) => canMoveTo(details.data.path, path),
+      onAcceptWithDetails: (details) => onDrop(details.data.path, path),
+      builder: (context, candidates, _) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+          border: Border.all(
+            color: candidates.isEmpty ? palette.focus.withAlpha(0) : palette.focus,
+            width: 2,
           ),
-        ],
+        ),
+        child: Draggable<DraggedPage>(
+          data: DraggedPage(path),
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: _DragFeedback(title: title),
+          childWhenDragging: Opacity(opacity: 0.4, child: child),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _DragFeedback extends StatelessWidget {
+  const _DragFeedback({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Transform.translate(
+      offset: const Offset(12, 4),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 240),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: palette.raised,
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+          border: Border.all(color: palette.border),
+          boxShadow: const [
+            BoxShadow(color: Color(0x221C1917), blurRadius: 12, offset: Offset(0, 4)),
+          ],
+        ),
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: Font.family,
+            fontSize: Font.ui,
+            color: palette.text,
+            decoration: TextDecoration.none,
+          ),
+        ),
       ),
     );
   }
@@ -72,6 +185,16 @@ class RowBody extends StatelessWidget {
     final row = shown.row;
     final folder = row.path == null;
     final parent = shown.parentTitle;
+    final title = Text(
+      row.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: Font.ui,
+        color: folder ? palette.muted : palette.text,
+        fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+      ),
+    );
     return Pressable(
       onPressed: onPressed,
       selected: open,
@@ -83,16 +206,7 @@ class RowBody extends StatelessWidget {
             const SizedBox(width: 6),
           ],
           Flexible(
-            child: Text(
-              row.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Font.ui,
-                color: folder ? palette.muted : palette.text,
-                fontWeight: open ? FontWeight.w500 : FontWeight.w400,
-              ),
-            ),
+            child: folder ? title : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
           ),
           if (parent != null) ...[
             const SizedBox(width: 6),

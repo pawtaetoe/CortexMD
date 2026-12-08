@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/page.dart';
 import '../../state/page_store.dart';
 import '../pressable.dart';
+import '../title_morph.dart';
 import '../tokens.dart';
 import 'block_view.dart';
 
@@ -70,7 +71,7 @@ class PageBody extends StatelessWidget {
       child: _NoteColumn(
         itemCount: blocks.length + 1,
         itemBuilder: (context, index) => index == 0
-            ? _Title(doc.title ?? listedTitle)
+            ? _Title(doc.title ?? listedTitle, path: doc.path)
             : BlockView(
                 block: blocks[index - 1],
                 previous: index > 1 ? blocks[index - 2] : null,
@@ -81,28 +82,32 @@ class PageBody extends StatelessWidget {
   }
 }
 
+// The title; on an opened page (`path` given) the sidebar or palette title morphs into it.
 class _Title extends StatelessWidget {
-  const _Title(this.title);
+  const _Title(this.title, {this.path});
 
   final String title;
+  final String? path;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final shown = title.isEmpty ? 'Untitled' : title;
+    final style = TextStyle(
+      fontSize: Font.title,
+      fontWeight: FontWeight.w600,
+      height: 1.2,
+      letterSpacing: -0.6,
+      color: title.isEmpty ? palette.faint : palette.text,
+    );
+    final text = Text(shown, style: style);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.xl),
       child: Semantics(
         header: true,
-        child: Text(
-          title.isEmpty ? 'Untitled' : title,
-          style: TextStyle(
-            fontSize: Font.title,
-            fontWeight: FontWeight.w600,
-            height: 1.2,
-            letterSpacing: -0.6,
-            color: title.isEmpty ? palette.faint : palette.text,
-          ),
-        ),
+        child: path == null
+            ? text
+            : MorphTarget(path: path!, text: shown, style: style, child: text),
       ),
     );
   }

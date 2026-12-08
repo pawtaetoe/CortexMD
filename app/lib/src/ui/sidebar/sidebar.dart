@@ -1,5 +1,6 @@
-// The sidebar (docs/03 §4 item 0): New page, the title search, the page trees (Server above
-// Local while a server is open), and Bin and Settings at the foot.
+// The sidebar (docs/03 §4 item 0): New page, the title search, the page trees (Server,
+// Shared with me and Spaces above Local while a server is open, each folding on its own),
+// and Settings at the foot, with the Bin there too when only Local shows.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/tree.dart';
@@ -7,40 +8,20 @@ import '../../state/sidebar_state.dart';
 import '../../state/workspace.dart';
 import '../pressable.dart';
 import '../tokens.dart';
+import 'section_heading.dart';
 import 'tree_row.dart';
 
-const _rowExtent = 32.0;
-
-class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.workspace});
+class Sidebar extends StatelessWidget {
+  const Sidebar({super.key, required this.workspace, required this.onOpen});
 
   final Workspace workspace;
-
-  @override
-  State<Sidebar> createState() => _SidebarState();
-}
-
-class _SidebarState extends State<Sidebar> {
-  // What New page last couldn't do, shown under the search box until the next try.
-  final _notice = ValueNotifier<String?>(null);
-
-  Workspace get _workspace => widget.workspace;
-
-  Future<void> _newPage(SideKind side) async {
-    _notice.value = null;
-    _notice.value = await _workspace.newPage(side);
-  }
-
-  @override
-  void dispose() {
-    _notice.dispose();
-    super.dispose();
-  }
+  // Opens a page, its title morphing from the row.
+  final void Function(String path, String title) onOpen;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final sidebar = _workspace.sidebar;
+    final sidebar = workspace.sidebar;
     return Semantics(
       container: true,
       explicitChildNodes: true,
@@ -52,36 +33,29 @@ class _SidebarState extends State<Sidebar> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _Header(
-                onNewPage: () {
-                  final sides = sidebar.sides.value;
-                  _newPage(sides.isEmpty ? SideKind.local : sides.first);
-                },
-              ),
+              _Header(onNewPage: () => workspace.newPage()),
               const SizedBox(height: Space.md),
               _SearchField(onChanged: sidebar.search),
-              ValueListenableBuilder<String?>(
-                valueListenable: _notice,
-                builder: (context, notice, _) => notice == null
-                    ? const SizedBox.shrink()
-                    : Padding(
-                        padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
-                        child: Text(
-                          notice,
-                          style: TextStyle(fontSize: Font.small, color: palette.error),
-                        ),
-                      ),
-              ),
               const SizedBox(height: Space.md),
               Expanded(
-                child: _Trees(workspace: _workspace, onNewPage: _newPage),
+                child: _Trees(workspace: workspace, onOpen: onOpen),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
-              _FootButton(icon: Icons.delete_outline, label: 'Bin', onPressed: _workspace.openBin),
+              // Each side's heading has its own Bin while more than one shows.
+              ValueListenableBuilder<List<Section>>(
+                valueListenable: sidebar.sections,
+                builder: (context, sections, _) => sections.length > 1
+                    ? const SizedBox.shrink()
+                    : _FootButton(
+                        icon: Icons.delete_outline,
+                        label: 'Bin',
+                        onPressed: () => workspace.openBin(),
+                      ),
+              ),
               _FootButton(
                 icon: Icons.settings_outlined,
                 label: 'Settings',
-                onPressed: _workspace.openSettings,
+                onPressed: workspace.openSettings,
               ),
             ],
           ),
@@ -164,12 +138,13 @@ class _SearchField extends StatelessWidget {
   }
 }
 
-// The sides' sections in one lazy scrolling list.
+// The sections in one lazy scrolling list; a group heading leads the shared pages and the
+// spaces.
 class _Trees extends StatelessWidget {
-  const _Trees({required this.workspace, required this.onNewPage});
+  const _Trees({required this.workspace, required this.onOpen});
 
   final Workspace workspace;
-  final ValueChanged<SideKind> onNewPage;
+  final void Function(String path, String title) onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -179,106 +154,99 @@ class _Trees extends StatelessWidget {
       builder: (context, status, _) => switch (status) {
         TreesStatus.loading => const _TreeSkeleton(),
         TreesStatus.failed => _TreeFailed(words: sidebar.failure, onRetry: workspace.refreshTrees),
-        TreesStatus.ready => ValueListenableBuilder<List<SideKind>>(
-          valueListenable: sidebar.sides,
-          builder: (context, sides, _) => CustomScrollView(
-            slivers: [
-              for (final side in sides) ...[
-                if (sides.length > 1)
-                  SliverToBoxAdapter(
-                    child: _SideHeading(side: side, onNewPage: () => onNewPage(side)),
-                  ),
-                SideSection(workspace: workspace, side: side, onNewPage: () => onNewPage(side)),
+        TreesStatus.ready => ValueListenableBuilder<List<Section>>(
+          valueListenable: sidebar.sections,
+          builder: (context, sections, _) {
+            final serverOpen = sections.any((section) => section.kind == SideKind.server);
+            final firstShared = sections.indexWhere((section) => section.kind == SideKind.shared);
+            final firstSpace = sections.indexWhere((section) => section.kind == SideKind.space);
+            final local = sections.indexWhere((section) => section.kind == SideKind.local);
+            return CustomScrollView(
+              slivers: [
+                for (final (at, section) in sections.indexed) ...[
+                  if (at == firstShared)
+                    const SliverToBoxAdapter(child: GroupHeading('Shared with me')),
+                  if (at == firstSpace || (at == local && serverOpen && firstSpace < 0)) ...[
+                    const SliverToBoxAdapter(child: GroupHeading('Spaces')),
+                    if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
+                  ],
+                  if (sections.length > 1)
+                    SliverToBoxAdapter(
+                      child: SectionHeading(workspace: workspace, section: section),
+                    ),
+                  SideSection(workspace: workspace, section: section, onOpen: onOpen),
+                ],
               ],
-            ],
-          ),
+            );
+          },
         ),
       },
     );
   }
 }
 
-String sideName(SideKind side) => switch (side) {
-  SideKind.server => 'Server',
-  SideKind.local => 'Local',
-};
-
-class _SideHeading extends StatelessWidget {
-  const _SideHeading({required this.side, required this.onNewPage});
-
-  final SideKind side;
-  final VoidCallback onNewPage;
+class _NoSpaces extends StatelessWidget {
+  const _NoSpaces();
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final name = sideName(side);
     return Padding(
-      padding: const EdgeInsets.only(top: Space.sm, bottom: Space.xs),
-      child: Row(
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: Space.sm),
-            child: Semantics(
-              header: true,
-              child: Text(
-                name,
-                style: TextStyle(
-                  fontSize: Font.small,
-                  fontWeight: FontWeight.w500,
-                  color: palette.muted,
-                ),
-              ),
-            ),
-          ),
-          const Spacer(),
-          Pressable(
-            onPressed: onNewPage,
-            label: 'New page in $name',
-            padding: const EdgeInsets.all(2),
-            child: Icon(Icons.add, size: 14, color: palette.muted),
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.sm),
+      child: Text(
+        'Spaces hold pages you work on with others.',
+        style: TextStyle(fontSize: Font.small, color: palette.muted),
       ),
     );
   }
 }
 
-// One side's rows; rebuilds when its own rows change, never for the other side.
+// One section's rows; rebuilds when its own rows change, never for another section.
 class SideSection extends StatelessWidget {
   const SideSection({
     super.key,
     required this.workspace,
-    required this.side,
-    required this.onNewPage,
+    required this.section,
+    required this.onOpen,
   });
 
   final Workspace workspace;
-  final SideKind side;
-  final VoidCallback onNewPage;
+  final Section section;
+  final void Function(String path, String title) onOpen;
 
   @override
   Widget build(BuildContext context) {
     final sidebar = workspace.sidebar;
     return ValueListenableBuilder<List<VisibleRow>>(
-      valueListenable: sidebar.rowsOf(side),
+      valueListenable: sidebar.rowsOf(section.id),
       builder: (context, rows, _) {
         if (rows.isEmpty) {
+          if (sidebar.foldedOf(section.id).value) return const SliverToBoxAdapter();
           return SliverToBoxAdapter(
-            child: _NoRows(searching: sidebar.filter.value.trim().isNotEmpty, onNewPage: onNewPage),
+            child: _NoRows(
+              searching: sidebar.filter.value.trim().isNotEmpty,
+              onNewPage: section.writable ? () => workspace.newPage(section.id) : null,
+            ),
           );
         }
+        // Rows first built a while after the change (scrolled to) just show.
+        final recent =
+            DateTime.now().difference(sidebar.changedAt) < const Duration(milliseconds: 300);
         return SliverFixedExtentList(
-          itemExtent: _rowExtent,
+          itemExtent: rowExtent,
           delegate: SliverChildBuilderDelegate(
             (context, index) {
               final shown = rows[index];
               return TreeRowTile(
                 key: ValueKey(shown.row.key),
                 shown: shown,
+                generation: sidebar.generation,
+                animate: recent,
                 currentPath: workspace.tabs.currentPath,
-                onOpen: workspace.openPage,
+                writable: section.writable,
+                onOpen: onOpen,
                 onToggle: sidebar.toggle,
+                onDrop: (page, parent) => workspace.movePage(page, parent: parent),
               );
             },
             childCount: rows.length,
@@ -297,7 +265,7 @@ class _NoRows extends StatelessWidget {
   const _NoRows({required this.searching, required this.onNewPage});
 
   final bool searching;
-  final VoidCallback onNewPage;
+  final VoidCallback? onNewPage;
 
   @override
   Widget build(BuildContext context) {
@@ -315,14 +283,16 @@ class _NoRows extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('No pages yet.', style: words),
-          const SizedBox(height: Space.xs),
-          Pressable(
-            onPressed: onNewPage,
-            child: Text(
-              'Make the first page',
-              style: TextStyle(fontSize: Font.ui, color: palette.link),
+          if (onNewPage != null) ...[
+            const SizedBox(height: Space.xs),
+            Pressable(
+              onPressed: onNewPage,
+              child: Text(
+                'Make the first page',
+                style: TextStyle(fontSize: Font.ui, color: palette.link),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

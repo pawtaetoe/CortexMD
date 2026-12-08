@@ -1,13 +1,13 @@
-// The command palette (Ctrl+K, docs/03 §4 item 6): a search box over app-core's search.
-// Its backdrop fades in and its panel grows from 0.98 over 120 ms (a fade alone under
-// reduced motion); ↑/↓ select, Enter opens, Esc closes.
+// The command palette (Ctrl+K, docs/03 §4 item 6): recent pages and commands, and a search
+// box over app-core's search. Its backdrop fades in and its panel grows from 0.98 over
+// 120 ms (a fade alone under reduced motion); ↑/↓ select, Enter opens or runs, Esc closes.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../rust/api/app.dart';
 import '../../state/palette_state.dart';
 import '../motion.dart';
 import '../selector.dart';
+import '../title_morph.dart';
 import '../tokens.dart';
 
 const _panelWidth = 576.0;
@@ -125,9 +125,16 @@ class _CommandPaletteState extends State<CommandPalette> {
     super.dispose();
   }
 
-  void _choose(SearchHit hit) {
-    _palette.hide();
-    widget.onOpen(hit.path, hit.title);
+  void _choose(PaletteItem item) {
+    switch (item) {
+      case PageItem(:final path, :final title):
+        // The title morphs from the result, which stays up while the palette fades.
+        widget.onOpen(path, title);
+        _palette.hide();
+      case CommandItem(:final command):
+        _palette.hide();
+        command.run();
+    }
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
@@ -138,8 +145,8 @@ class _CommandPaletteState extends State<CommandPalette> {
       case LogicalKeyboardKey.arrowUp:
         _palette.move(-1);
       case LogicalKeyboardKey.enter:
-        final hit = _palette.chosen;
-        if (hit != null) _choose(hit);
+        final item = _palette.chosen;
+        if (item != null) _choose(item);
       case LogicalKeyboardKey.escape:
         _palette.hide();
       default:
@@ -165,7 +172,7 @@ class _CommandPaletteState extends State<CommandPalette> {
             scopesRoute: true,
             namesRoute: true,
             explicitChildNodes: true,
-            label: 'Search pages',
+            label: 'Command palette',
             child: Container(
               width: _panelWidth,
               margin: const EdgeInsets.symmetric(horizontal: Space.lg),
@@ -192,7 +199,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                         onChanged: _palette.search,
                         style: TextStyle(fontSize: Font.body, color: colours.text),
                         decoration: InputDecoration(
-                          hintText: 'Search pages',
+                          hintText: 'Search pages and commands',
                           hintStyle: TextStyle(color: colours.faint),
                           border: InputBorder.none,
                           contentPadding: const EdgeInsets.symmetric(
@@ -219,7 +226,7 @@ class _Results extends StatelessWidget {
   const _Results({required this.palette, required this.onChoose});
 
   final PaletteState palette;
-  final ValueChanged<SearchHit> onChoose;
+  final ValueChanged<PaletteItem> onChoose;
 
   @override
   Widget build(BuildContext context) {
@@ -233,52 +240,85 @@ class _Results extends StatelessWidget {
             'Search failed. $failure',
             style: words.copyWith(color: colours.error),
           ),
-          PaletteResults(query: '') => Text('Type to search your pages.', style: words),
-          PaletteResults(hits: []) => Text('No pages match “${results.query}”.', style: words),
+          PaletteResults(query: '') => null,
+          PaletteResults(foundPages: false) => Text(
+            'No pages match “${results.query}”.',
+            style: words,
+          ),
           _ => null,
         };
-        if (hint != null) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 14),
-            child: Semantics(liveRegion: true, child: hint),
-          );
-        }
-        final hits = results.hits;
-        return ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: _resultExtent * _shownResults + Space.md),
-          child: ListView.builder(
-            shrinkWrap: true,
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            itemExtent: _resultExtent,
-            itemCount: hits.length,
-            itemBuilder: (context, index) => ValueSelector<int, bool>(
-              listenable: palette.selected,
-              select: (selected) => selected == index,
-              builder: (context, selected, _) => ResultRow(
-                hit: hits[index],
-                selected: selected,
-                onTap: () => onChoose(hits[index]),
+        final items = results.items;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (hint != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.lg, 14, Space.lg, 6),
+                child: Semantics(liveRegion: true, child: hint),
               ),
-            ),
-          ),
+            if (items.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxHeight: _resultExtent * _shownResults + Space.md,
+                ),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  itemExtent: _resultExtent,
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => ValueSelector<int, bool>(
+                    listenable: palette.selected,
+                    select: (selected) => selected == index,
+                    builder: (context, selected, _) => ResultRow(
+                      item: items[index],
+                      selected: selected,
+                      onTap: () => onChoose(items[index]),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         );
       },
     );
   }
 }
 
-// One found page; public so render-scope tests can count its rebuilds.
-class ResultRow extends StatelessWidget {
-  const ResultRow({super.key, required this.hit, required this.selected, required this.onTap});
+IconData _commandIcon(String id) => switch (id) {
+  'new-page' => Icons.add,
+  'today' => Icons.today_outlined,
+  'settings' => Icons.settings_outlined,
+  'bin' => Icons.delete_outline,
+  'history' => Icons.history,
+  _ => Icons.swap_vert,
+};
 
-  final SearchHit hit;
+// One page or command; public so render-scope tests can count its rebuilds.
+class ResultRow extends StatelessWidget {
+  const ResultRow({super.key, required this.item, required this.selected, required this.onTap});
+
+  final PaletteItem item;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
-    final snippet = hit.snippet.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final (IconData icon, String title, String detail) = switch (item) {
+      PageItem(:final title, :final snippet, :final recent) => (
+        recent ? Icons.history : Icons.description_outlined,
+        title.isEmpty ? 'Untitled' : title,
+        recent ? 'Recent' : snippet.replaceAll(RegExp(r'\s+'), ' ').trim(),
+      ),
+      CommandItem(:final command) => (_commandIcon(command.id), command.label, 'Command'),
+    };
+    final titleText = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: colours.text),
+    );
     return Semantics(
       button: true,
       selected: selected,
@@ -291,27 +331,33 @@ class ResultRow extends StatelessWidget {
             color: selected ? colours.codeFill : null,
             borderRadius: BorderRadius.circular(Space.radius),
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Text(
-                hit.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Font.ui,
-                  fontWeight: FontWeight.w500,
-                  color: colours.text,
+              Icon(icon, size: 16, color: colours.muted),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    switch (item) {
+                      PageItem(:final path) => MorphSource(
+                        path: path,
+                        fontSize: Font.ui,
+                        child: titleText,
+                      ),
+                      CommandItem() => titleText,
+                    },
+                    if (detail.isNotEmpty)
+                      Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: Font.small, color: colours.muted),
+                      ),
+                  ],
                 ),
               ),
-              if (snippet.isNotEmpty)
-                Text(
-                  snippet,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.small, color: colours.muted),
-                ),
             ],
           ),
         ),

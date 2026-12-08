@@ -39,7 +39,7 @@ MathResult layoutMath(EditorBackend backend, String tex, {required bool display}
   return _layouts[key] = result;
 }
 
-// An unfilled path's stroke in ems, as math.rs's STROKE_EM.
+// An unfilled path's stroke in ems (RaTeX's SVG export uses 1.5 at 40 px).
 const _strokeEm = 0.0375;
 
 final _paths = Expando<List<(ui.Path, bool, int?)>>();

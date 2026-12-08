@@ -19,8 +19,6 @@ use crate::api::app::BridgeError;
 
 // Longer TeX is refused rather than laid out, as note text is untrusted.
 const MAX_TEX: usize = 8 * 1024;
-// An unfilled path's stroke, in ems (RaTeX's SVG export uses 1.5 at 40 px).
-const STROKE_EM: f32 = 0.0375;
 
 // Path operations, each followed by its points in ems, y down from the formula's top.
 pub const OP_MOVE: f32 = 0.0;

@@ -8,10 +8,12 @@ import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -37,6 +39,7 @@ const _budgets = {
   'Section fold': 50.0,
   // A view change reading the index, as a page switch reads a page.
   'Calendar month switch': 100.0,
+  'Tasks view open': 100.0,
   'Table sort': 50.0,
   'Share dialog open': 50.0,
 };
@@ -156,6 +159,23 @@ void main() {
         'Calendar month switch',
         () => calendar.step(round.isEven ? 1 : -1),
         () => calendar.data.value != before,
+      );
+      await rest();
+    }
+
+    // Tasks view open, from a page tab: its 1,000 task lines read from the index and listed.
+    final pageTab = tabs.activeId.value;
+    for (var round = 0; round < _rounds; round++) {
+      tabs.select(pageTab);
+      await rest();
+      final before = workspace.tasks.shown.value;
+      await timer.time(
+        'Tasks view open',
+        workspace.openTasks,
+        () =>
+            workspace.tasks.shown.value != before &&
+            workspace.tasks.shown.value is TasksLoaded &&
+            find.byType(TaskRow).evaluate().isNotEmpty,
       );
       await rest();
     }

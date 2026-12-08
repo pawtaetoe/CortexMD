@@ -26,7 +26,7 @@ pub(crate) async fn capture_on_device(
     let side = sides.creating_side().await;
     let now = SystemClock.now();
     let path = sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.capture(&text, source_url.as_deref(), now.local_time(), &human()))
         .await??;
     Ok(side.qualify(path.as_str()))
@@ -98,7 +98,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn without_a_server_captures_go_to_the_local_inbox() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap());
+        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap()).unwrap();
         let link = Some("https://example.com/".to_owned());
         let path = capture_on_device(&sides, "A post".to_owned(), link)
             .await
@@ -115,7 +115,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn with_a_server_captures_go_to_its_inbox() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server"));
+        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server")).unwrap();
         let path = capture_on_device(&sides, "Idea".to_owned(), None)
             .await
             .unwrap();
@@ -136,7 +136,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn blank_text_is_not_captured() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap());
+        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap()).unwrap();
         let refused = capture_on_device(&sides, " \n".to_owned(), None).await;
         assert_eq!(refused.unwrap_err().code(), ErrorCode::PathInvalid);
         assert!(
@@ -155,7 +155,8 @@ mod tests {
         let sides = Sides::new(
             VaultService::start(None).unwrap(),
             VaultService::start(None).unwrap(),
-        );
+        )
+        .unwrap();
         let refused = capture_on_device(&sides, "Idea".to_owned(), None).await;
         assert_eq!(refused.unwrap_err().code(), ErrorCode::NoVault);
     }

@@ -99,7 +99,7 @@ async fn import_on_device(
     progress: impl FnMut(usize, usize) + Send + 'static,
 ) -> CommandResult<NotionImport> {
     let side = sides.creating_side().await;
-    let mut target = VaultThread(sides.get(side).queue());
+    let mut target = VaultThread(sides.get(&side).queue());
     let date = SystemClock.now().date;
     let imported = tauri::async_runtime::spawn_blocking(move || {
         vault_core::import_notion(&mut target, &zip, &date, &human(), progress)
@@ -164,7 +164,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn without_a_server_it_imports_into_local_telling_each_page() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap());
+        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap()).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let hearing = Arc::clone(&heard);
         let imported = import_on_device(&sides, export(&dir), move |done, total| {
@@ -189,7 +189,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn with_a_server_it_imports_into_the_server_side() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server"));
+        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server")).unwrap();
         let imported = import_on_device(&sides, export(&dir), |_, _| {})
             .await
             .unwrap();
@@ -202,7 +202,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_file_that_isnt_an_export_is_refused_in_plain_words() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap());
+        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap()).unwrap();
         let text = dir.path().join("notes.txt");
         std::fs::write(&text, "hello").unwrap();
         let refused = import_on_device(&sides, text, |_, _| {}).await.unwrap_err();
@@ -222,7 +222,8 @@ mod tests {
         let sides = Sides::new(
             VaultService::start(None).unwrap(),
             VaultService::start(None).unwrap(),
-        );
+        )
+        .unwrap();
         let refused = import_on_device(&sides, export(&dir), |_, _| {}).await;
         assert_eq!(refused.unwrap_err().code(), ErrorCode::NoVault);
     }

@@ -28,7 +28,7 @@ pub(crate) async fn new_from_template_on(
     let (template_side, template) = Side::of(&template);
     let template = VaultPath::parse(template)?;
     let text = sides
-        .get(template_side)
+        .get(&template_side)
         .run(move |vault| vault.template_text(&template))
         .await??;
     let side = sides.creating_side().await;
@@ -37,7 +37,7 @@ pub(crate) async fn new_from_template_on(
     let path = {
         let title = title.clone();
         sides
-            .get(side)
+            .get(&side)
             .run(move |vault| {
                 vault.create_from_template(&text, "", &title, now.local_time(), &human())
             })
@@ -55,7 +55,7 @@ pub(crate) async fn open_today_on(sides: &Sides) -> CommandResult<String> {
     let side = sides.creating_side().await;
     let now = SystemClock.now();
     let path = sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.open_today(now.local_time(), &human()))
         .await??;
     Ok(side.qualify(path.as_str()))
@@ -112,7 +112,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_local_template_makes_a_server_page_while_the_server_is_open() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server"));
+        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server")).unwrap();
         put(
             &sides.local,
             "templates/meeting.md",
@@ -137,7 +137,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_blank_title_is_untitled_and_only_templates_are_used() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap());
+        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap()).unwrap();
         put(&sides.local, "templates/a.md", "{{title}}\n").await;
         let made = new_from_template_on(&sides, "templates/a.md".into(), "".into())
             .await
@@ -151,7 +151,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn today_and_capture_share_one_page_in_either_order() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap());
+        let sides = Sides::new(opened(&dir, "local"), VaultService::start(None).unwrap()).unwrap();
         put(
             &sides.local,
             "templates/daily.md",
@@ -176,7 +176,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn today_is_on_the_server_while_it_is_open() {
         let dir = tempfile::tempdir().unwrap();
-        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server"));
+        let sides = Sides::new(opened(&dir, "local"), opened(&dir, "server")).unwrap();
         let path = open_today_on(&sides).await.unwrap();
         let (side, plain) = Side::of(&path);
         assert_eq!(side, Side::Server);

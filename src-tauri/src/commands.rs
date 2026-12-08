@@ -13,12 +13,16 @@ use vault_core::{
 };
 
 use crate::server_commands::{after_move_across, server_answers};
-use crate::sides::{Side, Sides};
+use crate::sides::{ReadOnlySpace, Side, SideVault, Sides};
 use crate::{ATTACHMENTS_FOLDER, AppState, LOCAL_USER, vault_place};
 
-// Every command names a page by its path, `server:` in front for a Server page (see
-// `Side`), and works on that page's side; one with no path takes a `side`, Local if left
-// out. Lists, search and the calendar span both sides while the Server side is open.
+// Every command names a page by its path, `server:` or `space:<slug>:` in front for a Server
+// or space page (see `Side`), and works on that page's side; one with no path takes a
+// `side`, Local if left out. Lists, search and the calendar span every open side. Writes to
+// a space this device may only read are refused before they reach its vault.
+
+const READ_ONLY_SPACE: &str = "You can only read this space, so nothing was changed.";
+const ACROSS_SPACES: &str = "Pages can’t move between a space and your own pages. Use Make into a space… or Move back to personal.";
 
 const SEARCH_LIMIT: usize = 50;
 const NEW_PAGE_TITLE: &str = "Untitled";
@@ -271,15 +275,26 @@ fn same_side(path: &str, other: &str) -> CommandResult<(Side, VaultPath, VaultPa
     Ok((side, path, other))
 }
 
-// `work` on the Local side, then on the Server side while it is open (docs/03 §4, Spanning
-// Both).
+// The vault of `side` for a write; a space this device may only read refuses it.
+pub(crate) fn writing<'a>(sides: &'a Sides, side: &Side) -> CommandResult<SideVault<'a>> {
+    sides
+        .writing(side)
+        .map_err(|ReadOnlySpace| CommandError::new(ErrorCode::ReadOnly, READ_ONLY_SPACE))
+}
+
+// `work` on the Local side, then on the Server side and each space while open (docs/03 §4,
+// Spanning Both).
 async fn each_side<T: Send + 'static>(
     sides: &Sides,
     work: impl Fn(&mut Vault) -> T + Clone + Send + 'static,
 ) -> CommandResult<Vec<(Side, T)>> {
-    let mut results = vec![(Side::Local, sides.local.run(work.clone()).await?)];
-    if let Ok(server) = sides.server.run(work).await {
-        results.push((Side::Server, server));
+    let mut results = Vec::new();
+    for (side, vault) in sides.all() {
+        match vault.run(work.clone()).await {
+            Ok(found) => results.push((side, found)),
+            Err(gone) if side == Side::Local => return Err(gone.into()),
+            Err(_) => {}
+        }
     }
     Ok(results)
 }
@@ -288,13 +303,13 @@ async fn each_side<T: Send + 'static>(
 pub async fn list_notes(state: State<'_, AppState>) -> CommandResult<Vec<NoteEntry>> {
     let mut entries = Vec::new();
     for (side, notes) in each_side(&state.sides, |vault| vault.notes()).await? {
-        entries.extend(note_entries(side, notes?));
+        entries.extend(note_entries(&side, notes?));
     }
     Ok(entries)
 }
 
 // Listed notes on `side`, each conflict copy with the note it was kept from.
-fn note_entries(side: Side, notes: Vec<NoteListing>) -> Vec<NoteEntry> {
+fn note_entries(side: &Side, notes: Vec<NoteListing>) -> Vec<NoteEntry> {
     let paths: Vec<_> = notes
         .iter()
         .map(|note| VaultPath::parse(&note.path).ok())
@@ -329,7 +344,7 @@ pub async fn read_note(state: State<'_, AppState>, path: String) -> CommandResul
         let path = path.clone();
         state
             .sides
-            .get(side)
+            .get(&side)
             .run(move |vault| vault.read(&path))
             .await??
     };
@@ -351,9 +366,7 @@ pub async fn save_note(
     let edited = base.assemble(&frontmatter, &body);
     let saved = {
         let path = path.clone();
-        state
-            .sides
-            .get(side)
+        writing(&state.sides, &side)?
             .run(move |vault| save(vault, &path, &base_text, &edited, &device_id))
             .await??
     };
@@ -399,9 +412,7 @@ pub async fn edit_properties(
     edits: Vec<(String, JsonValue)>,
 ) -> CommandResult<String> {
     let (side, path) = side_note(&path)?;
-    let rev = state
-        .sides
-        .get(side)
+    let rev = writing(&state.sides, &side)?
         .run(move |vault| {
             let edits = yaml_edits(&edits)?;
             vault.edit_properties(&path, &edits, &human())
@@ -505,7 +516,8 @@ pub struct LinkedFromEntry {
 
 // Other pages linking to the note at `path`, by title, each with the line holding the link.
 // A link resolves on its own side first, so pages on the other side count only while that
-// side has no page at the same path (docs/03 §4, Links).
+// side has no page at the same path (docs/03 §4, Links). A space's links resolve only inside
+// it, and no plain link reaches into one (docs/06 §5).
 #[tauri::command]
 pub async fn linked_from(
     state: State<'_, AppState>,
@@ -518,7 +530,8 @@ pub async fn linked_from(
     })
     .await?;
     for (on, (has_page, links)) in found {
-        if on != side && has_page {
+        let apart = on.is_space() || side.is_space();
+        if on != side && (has_page || apart) {
             continue;
         }
         linked.extend(links?.into_iter().map(|link| LinkedFromEntry {
@@ -557,7 +570,7 @@ pub struct TaskEntry {
 }
 
 impl TaskEntry {
-    fn on(side: Side, task: CalendarTask) -> Self {
+    fn on(side: &Side, task: CalendarTask) -> Self {
         TaskEntry {
             path: side.qualify(&task.path),
             title: task.title,
@@ -617,10 +630,10 @@ pub async fn calendar(
             }));
         range
             .tasks
-            .extend(tasks.into_iter().map(|task| TaskEntry::on(side, task)));
+            .extend(tasks.into_iter().map(|task| TaskEntry::on(&side, task)));
         range
             .overdue
-            .extend(overdue.into_iter().map(|task| TaskEntry::on(side, task)));
+            .extend(overdue.into_iter().map(|task| TaskEntry::on(&side, task)));
     }
     // Oldest first across both sides, as each side gives its own.
     range.overdue.sort_by(|a, b| a.date.cmp(&b.date));
@@ -639,9 +652,7 @@ pub async fn set_task_done(
 ) -> CommandResult<String> {
     let (side, path) = side_note(&path)?;
     let expected = version_hash(&rev)?;
-    let rev = state
-        .sides
-        .get(side)
+    let rev = writing(&state.sides, &side)?
         .run(move |vault| vault.set_task_done(&path, line, &expected, done, &human()))
         .await??;
     Ok(rev.as_str().to_owned())
@@ -671,7 +682,7 @@ pub async fn folder_view(state: State<'_, AppState>, path: String) -> CommandRes
     let (side, path) = side_note(&path)?;
     let listing = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.sub_pages(&path))
         .await??;
     let notes = listing
@@ -728,7 +739,7 @@ pub async fn note_history(state: State<'_, AppState>, path: String) -> CommandRe
     let (side, path) = side_note(&path)?;
     let (current, entries) = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| -> vault_core::Result<_> {
             let current = match vault.read(&path) {
                 Ok((_, rev)) => Some(rev),
@@ -765,7 +776,7 @@ pub async fn compare_version(
     let version = version_hash(&version)?;
     let hunks = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.compare_version(&path, &version))
         .await??;
     Ok(hunk_views(hunks))
@@ -796,7 +807,7 @@ pub async fn compare_notes(
     let (side, path, other) = same_side(&path, &other)?;
     let hunks = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.compare_notes(&path, &other))
         .await??;
     Ok(hunk_views(hunks))
@@ -821,9 +832,7 @@ pub async fn keep_copy(
     );
     let bytes = {
         let path = path.clone();
-        state
-            .sides
-            .get(side)
+        writing(&state.sides, &side)?
             .run(move |vault| -> vault_core::Result<Vec<u8>> {
                 vault.keep_copy(&path, &expected, &copy, &copy_expected, &human())?;
                 Ok(vault.read(&path)?.0)
@@ -850,9 +859,7 @@ pub async fn keep_theirs(
             .assemble(&copy_base.frontmatter, &copy_base.body)
             .as_bytes(),
     );
-    state
-        .sides
-        .get(side)
+    writing(&state.sides, &side)?
         .run(move |vault| vault.keep_theirs(&path, &expected, &copy, &copy_expected, &human()))
         .await??;
     Ok(())
@@ -916,9 +923,7 @@ async fn answer_review(
     let expected = version_hash(rev)?;
     let bytes = {
         let path = path.clone();
-        state
-            .sides
-            .get(side)
+        writing(&state.sides, &side)?
             .run(move |vault| -> vault_core::Result<Vec<u8>> {
                 answer(vault, &path, &expected)?;
                 Ok(vault.read(&path)?.0)
@@ -943,9 +948,7 @@ pub async fn restore_version(
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let bytes = {
         let path = path.clone();
-        state
-            .sides
-            .get(side)
+        writing(&state.sides, &side)?
             .run(move |vault| -> CommandResult<Vec<u8>> {
                 let old = vault.note_version(&path, &version)?;
                 NoteParts::from_bytes(&path, old)?;
@@ -971,9 +974,7 @@ pub async fn create_note(
     let side = side.unwrap_or_default();
     let draft = page_draft(title.as_deref().unwrap_or_default(), properties)?;
     let title = draft.title.clone();
-    let (path, _) = state
-        .sides
-        .get(side)
+    let (path, _) = writing(&state.sides, &side)?
         .run(move |vault| vault.create_titled_note("", &draft, &human()))
         .await??;
     Ok(NoteEntry {
@@ -993,7 +994,7 @@ pub(crate) fn page_title(title: &str) -> String {
 }
 
 // A new page titled as `page_title` says, with `properties` after the usual keys.
-fn page_draft(
+pub(crate) fn page_draft(
     title: &str,
     properties: Option<JsonMap<String, JsonValue>>,
 ) -> CommandResult<NoteDraft> {
@@ -1023,9 +1024,7 @@ pub async fn create_sub_page(
     let (side, parent) = side_note(&parent)?;
     let draft = page_draft(&title, properties)?;
     let title = draft.title.clone();
-    let (path, _) = state
-        .sides
-        .get(side)
+    let (path, _) = writing(&state.sides, &side)?
         .run(move |vault| vault.create_sub_page(&parent, &draft, &human()))
         .await??;
     Ok(NoteEntry {
@@ -1047,7 +1046,7 @@ pub async fn sub_page_path(
     let title = page_title(&title);
     let path = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.sub_page_path(&parent, &title))
         .await??;
     Ok(side.qualify(path.as_str()))
@@ -1083,9 +1082,7 @@ pub async fn move_blocks(
     let (side, path, target) = same_side(&path, &target)?;
     let bytes = {
         let path = path.clone();
-        state
-            .sides
-            .get(side)
+        writing(&state.sides, &side)?
             .run(move |vault| -> vault_core::Result<Vec<u8>> {
                 let target = match &title {
                     Some(title) => BlockTarget::NewPage {
@@ -1134,21 +1131,22 @@ pub async fn move_page(
     let (from, path) = side_note(&path)?;
     let (to, parent) = match parent.as_deref().map(side_note).transpose()? {
         Some((to, parent)) => (to, Some(parent)),
-        None => (side.unwrap_or(from), None),
+        None => (side.unwrap_or_else(|| from.clone()), None),
     };
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
     let (moved, notice) = if from == to {
-        let moved = state
-            .sides
-            .get(from)
+        let moved = writing(&state.sides, &from)?
             .run(move |vault| vault.move_page(&path, parent.as_ref(), &expected, &human()))
             .await??;
         (moved, None)
     } else {
+        if from.is_space() || to.is_space() {
+            return Err(CommandError::new(ErrorCode::PolicyDenied, ACROSS_SPACES));
+        }
         server_answers(&state).await?;
         let moved = state
             .sides
-            .move_across(from, path, expected, parent, human())
+            .move_across((&from, &to), path, expected, parent, human())
             .await??;
         let notice = match moved.is_empty() {
             true => None,
@@ -1176,9 +1174,7 @@ pub async fn bin_page(
 ) -> CommandResult<()> {
     let (side, path) = side_note(&path)?;
     let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
-    state
-        .sides
-        .get(side)
+    writing(&state.sides, &side)?
         .run(move |vault| vault.bin_page(&path, &expected, &human()))
         .await??;
     Ok(())
@@ -1204,7 +1200,7 @@ pub async fn list_bin(
     let side = side.unwrap_or_default();
     let entries = state
         .sides
-        .get(side)
+        .get(&side)
         .run(|vault| vault.bin_entries())
         .await??;
     Ok(entries
@@ -1230,9 +1226,7 @@ pub async fn restore_binned(
     side: Option<Side>,
 ) -> CommandResult<String> {
     let side = side.unwrap_or_default();
-    let path = state
-        .sides
-        .get(side)
+    let path = writing(&state.sides, &side)?
         .run(move |vault| vault.restore_binned(id, &human()))
         .await??;
     Ok(side.qualify(path.as_str()))
@@ -1246,7 +1240,7 @@ pub async fn forget_binned(
 ) -> CommandResult<()> {
     state
         .sides
-        .get(side.unwrap_or_default())
+        .get(&side.unwrap_or_default())
         .run(move |vault| vault.forget_binned(id))
         .await??;
     Ok(())
@@ -1256,7 +1250,7 @@ pub async fn forget_binned(
 #[tauri::command]
 pub async fn duplicate_page(state: State<'_, AppState>, path: String) -> CommandResult<NoteEntry> {
     let (side, path) = side_note(&path)?;
-    let vault = state.sides.get(side);
+    let vault = writing(&state.sides, &side)?;
     let copy = vault
         .run(move |vault| vault.duplicate_page(&path, &human()))
         .await??;
@@ -1285,7 +1279,7 @@ pub async fn page_info(state: State<'_, AppState>, path: String) -> CommandResul
     let (side, path) = side_note(&path)?;
     let (modified, words) = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.page_info(&path))
         .await??;
     Ok(PageInfo { modified, words })
@@ -1300,7 +1294,7 @@ pub async fn reveal_page(state: State<'_, AppState>, path: String) -> CommandRes
     let shown = path.as_str().to_owned();
     let file = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.file_path(&path))
         .await?;
     fs::metadata(&file).map_err(|error| missing_file(&shown, error))?;
@@ -1329,7 +1323,7 @@ async fn open_vault_attachment(state: &AppState, src: &str) -> CommandResult<Pat
     let (side, src) = Side::of(src);
     let attachments = state
         .sides
-        .get(side)
+        .get(&side)
         .run(|vault| vault.root().join(ATTACHMENTS_FOLDER))
         .await?;
     attachment_file(&attachments, src)
@@ -1428,9 +1422,7 @@ pub async fn import_attachment(
     let expected = version_hash(&target.rev)?;
     let bytes = bytes.clone();
     let name = target.name.clone();
-    let (stored, note) = state
-        .sides
-        .get(side)
+    let (stored, note) = writing(&state.sides, &side)?
         .run(move |vault| -> CommandResult<_> {
             let imported = vault.import_attachment(
                 &path,
@@ -1465,9 +1457,7 @@ pub async fn set_cover(
     let expected = version_hash(&target.rev)?;
     let bytes = bytes.clone();
     let name = target.name.clone();
-    let (stored, note) = state
-        .sides
-        .get(side)
+    let (stored, note) = writing(&state.sides, &side)?
         .run(move |vault| -> CommandResult<_> {
             let (stored, _) =
                 vault.set_cover(&path, &expected, (&bytes, name.as_deref()), &human())?;
@@ -1539,7 +1529,7 @@ mod tests {
             icon: None,
         };
         let entries = note_entries(
-            Side::Local,
+            &Side::Local,
             vec![
                 listing("plan.conflict-d.md"),
                 listing("plan.md"),
@@ -1566,7 +1556,7 @@ mod tests {
             icon: None,
         };
         let entries = note_entries(
-            Side::Server,
+            &Side::Server,
             vec![listing("a/plan.conflict-d.md"), listing("a/plan.md")],
         );
         assert_eq!(entries[0].path, "server:a/plan.conflict-d.md");

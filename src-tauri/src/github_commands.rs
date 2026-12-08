@@ -307,7 +307,7 @@ pub async fn github_issue_note(
     let side = state.sides.creating_side().await;
     let (path, _) = state
         .sides
-        .get(side)
+        .get(&side)
         .run(move |vault| vault.create_titled_note("", &draft, &human()))
         .await??;
     Ok(LinkedNote {

@@ -293,17 +293,30 @@ mod tests {
     use super::*;
     use crate::agent_host::AppVaultHost;
     use crate::agent_token::tests::MemoryStore;
+    use crate::sides::SpaceRoots;
+    use crate::sides::tests::{opened, space};
+    use crate::spaces::Space;
 
     // The tools over the Local and Server sides' vault threads, with what they told the window.
     fn tools(
         local: &VaultService,
         server: &VaultService,
     ) -> (CortexMcp, Arc<StdMutex<Vec<Vec<String>>>>) {
+        tools_with_spaces(local, server, Arc::default(), Vec::new())
+    }
+
+    // As `tools`, with the spaces in `roots` open and listed as `listed`.
+    fn tools_with_spaces(
+        local: &VaultService,
+        server: &VaultService,
+        roots: Arc<SpaceRoots>,
+        listed: Vec<Space>,
+    ) -> (CortexMcp, Arc<StdMutex<Vec<Vec<String>>>>) {
         let heard = Arc::new(StdMutex::new(Vec::new()));
         let told = Arc::clone(&heard);
         let host = AppVaultHost::new(
-            local.queue(),
-            server.queue(),
+            (local.queue(), server.queue()),
+            (roots, Arc::new(move || listed.clone())),
             Arc::new(move |paths| told.lock().unwrap().push(paths)),
         );
         let identity = AgentIdentity {
@@ -473,6 +486,77 @@ mod tests {
                 vec!["diary.md".to_owned()]
             ],
         );
+    }
+
+    fn space_entry(slug: &str, role: &str, agents: &str, archived: bool) -> Space {
+        Space {
+            slug: slug.to_owned(),
+            name: slug.to_owned(),
+            role: role.to_owned(),
+            agents: agents.to_owned(),
+            archived,
+            members: 2,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_open_space_is_served_under_its_slug_as_its_role_and_access_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, server) = (opened(&dir, "local"), opened(&dir, "server"));
+        let roots = Arc::new(SpaceRoots::default());
+        let cases = [
+            ("team", "editor", "read_write", false),
+            ("shown", "viewer", "read_write", false),
+            ("quiet", "owner", "read_only", false),
+            ("old", "owner", "read_write", true),
+            ("hidden", "editor", "none", false),
+        ];
+        for (slug, role, ..) in cases {
+            let writable = role != "viewer";
+            roots.insert(slug.to_owned(), space(opened(&dir, slug), writable));
+        }
+        let mut spaces: Vec<Space> = cases
+            .iter()
+            .map(|(slug, role, agents, archived)| space_entry(slug, role, agents, *archived))
+            .collect();
+        // Listed but not open here: not served.
+        spaces.push(space_entry("elsewhere", "editor", "read_write", false));
+        let (mcp, heard) = tools_with_spaces(&local, &server, Arc::clone(&roots), spaces);
+        let mut client = Client::connect(mcp).await;
+
+        let note = |path: &str| json!({ "path": path, "title": "Plan", "body": "Steps.\n" });
+        let (failed, reply) = client.call("kb_create_note", note("@team/plan")).await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply["path"], "@team/plan.md");
+        assert_eq!(listed_notes(&roots, "team").await, ["plan.md"]);
+        assert_eq!(
+            heard.lock().unwrap().last().unwrap(),
+            &vec!["space:team:plan.md".to_owned()]
+        );
+
+        for refused in ["@shown/plan", "@quiet/plan", "@old/plan"] {
+            let (failed, reply) = client.call("kb_create_note", note(refused)).await;
+            assert!(failed, "{refused}");
+            assert_eq!(reply["code"], "POLICY_DENIED", "{refused}");
+        }
+        for unserved in ["@hidden/plan", "@elsewhere/plan"] {
+            let (failed, reply) = client.call("kb_read", json!({ "path": unserved })).await;
+            assert!(failed, "{unserved}");
+            assert_eq!(reply["code"], "PATH_INVALID", "{unserved}");
+        }
+        // Read-only spaces are still read and searched.
+        let (failed, reply) = client.call("kb_search", json!({ "query": "steps" })).await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply[0]["path"], "@team/plan.md");
+        let (failed, reply) = client
+            .call("kb_search", json!({ "query": "steps", "space": "shown" }))
+            .await;
+        assert!(!failed, "{reply}");
+        assert_eq!(reply, json!([]));
+    }
+
+    async fn listed_notes(roots: &SpaceRoots, slug: &str) -> Vec<String> {
+        listed(&roots.get(slug).unwrap().service).await
     }
 
     #[tokio::test(flavor = "multi_thread")]

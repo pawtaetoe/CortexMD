@@ -370,7 +370,7 @@ fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
 #[cfg(desktop)]
 fn agent_access(
     app: &AppHandle,
-    sides: &Sides,
+    (sides, spaces): (&Sides, &Arc<SpaceManager>),
     github: &Arc<GitHubWork>,
     device_id: &str,
     data_dir: PathBuf,
@@ -383,7 +383,12 @@ fn agent_access(
         user: LOCAL_USER.to_owned(),
         device_id: device_id.to_owned(),
     };
-    let host = AppVaultHost::new(sides.local.queue(), sides.server.queue(), changed);
+    let spaces = Arc::clone(spaces);
+    let host = AppVaultHost::new(
+        (sides.local.queue(), sides.server.queue()),
+        (Arc::clone(&sides.spaces), Arc::new(move || spaces.list())),
+        changed,
+    );
     let mcp = CortexMcp::new(Arc::new(host), identity, Arc::new(SystemClock))
         .with_github(Arc::new(AppGitHubHost::new(github.handle())));
     AgentAccess::new(data_dir, mcp, Arc::new(secret_store::Keyring::AGENT))
@@ -590,7 +595,7 @@ pub fn run() {
             #[cfg(desktop)]
             let agents = Arc::new(agent_access(
                 app.handle(),
-                &sides,
+                (&sides, &spaces),
                 &github,
                 &device_id,
                 data_dir,

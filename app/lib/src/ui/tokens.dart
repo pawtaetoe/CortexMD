@@ -1,0 +1,153 @@
+// The app's look, from the React app's Tailwind classes (src/styles.css, src/sidebar,
+// src/tabs): warm stone neutrals, one indigo accent, 6-10 px radii, hairline borders.
+import 'package:flutter/widgets.dart';
+
+// Tailwind's stone, indigo and status colours the React app uses.
+abstract final class Hue {
+  static const stone50 = Color(0xFFFAFAF9);
+  static const stone100 = Color(0xFFF5F5F4);
+  static const stone200 = Color(0xFFE7E5E4);
+  static const stone300 = Color(0xFFD6D3D1);
+  static const stone400 = Color(0xFFA8A29E);
+  static const stone500 = Color(0xFF78716C);
+  static const stone600 = Color(0xFF57534E);
+  static const stone700 = Color(0xFF44403C);
+  static const stone800 = Color(0xFF292524);
+  static const stone900 = Color(0xFF1C1917);
+  static const stone950 = Color(0xFF0C0A09);
+  static const indigo200 = Color(0xFFC7D2FE);
+  static const indigo300 = Color(0xFFA5B4FC);
+  static const indigo400 = Color(0xFF818CF8);
+  static const indigo500 = Color(0xFF6366F1);
+  static const indigo700 = Color(0xFF4338CA);
+  static const indigo900 = Color(0xFF312E81);
+  static const emerald600 = Color(0xFF059669);
+  static const amber600 = Color(0xFFD97706);
+  static const rose600 = Color(0xFFE11D48);
+  static const red700 = Color(0xFFB91C1C);
+  static const red300 = Color(0xFFFCA5A5);
+}
+
+// The colours each surface takes, light or dark.
+@immutable
+class Palette {
+  const Palette({
+    required this.page,
+    required this.sidebar,
+    required this.raised,
+    required this.hover,
+    required this.selected,
+    required this.border,
+    required this.text,
+    required this.muted,
+    required this.faint,
+    required this.accent,
+    required this.focus,
+    required this.link,
+    required this.linkLine,
+    required this.codeFill,
+    required this.quoteRail,
+    required this.backdrop,
+    required this.error,
+  });
+
+  final Color page;
+  final Color sidebar;
+  final Color raised;
+  final Color hover;
+  final Color selected;
+  final Color border;
+  final Color text;
+  final Color muted;
+  final Color faint;
+  final Color accent;
+  final Color focus;
+  final Color link;
+  final Color linkLine;
+  final Color codeFill;
+  final Color quoteRail;
+  final Color backdrop;
+  final Color error;
+
+  static const light = Palette(
+    page: Color(0xFFFFFFFF),
+    sidebar: Hue.stone50,
+    raised: Color(0xFFFFFFFF),
+    hover: Color(0xB3E7E5E4),
+    selected: Hue.stone200,
+    border: Hue.stone200,
+    text: Hue.stone800,
+    muted: Hue.stone500,
+    faint: Hue.stone400,
+    accent: Hue.indigo500,
+    focus: Hue.indigo400,
+    link: Hue.indigo700,
+    linkLine: Hue.indigo300,
+    codeFill: Hue.stone100,
+    quoteRail: Hue.stone300,
+    backdrop: Color(0x4D0C0A09),
+    error: Hue.red700,
+  );
+
+  static const dark = Palette(
+    page: Hue.stone950,
+    sidebar: Hue.stone900,
+    raised: Hue.stone900,
+    hover: Hue.stone800,
+    selected: Hue.stone800,
+    border: Hue.stone800,
+    text: Hue.stone100,
+    muted: Hue.stone400,
+    faint: Hue.stone500,
+    accent: Hue.indigo400,
+    focus: Hue.indigo400,
+    link: Hue.indigo300,
+    linkLine: Hue.indigo900,
+    codeFill: Hue.stone900,
+    quoteRail: Hue.stone700,
+    backdrop: Color(0x80000000),
+    error: Hue.red300,
+  );
+
+  // A callout's accent by its kind, as src/styles.css tints them.
+  Color callout(String kind) => switch (kind.toUpperCase()) {
+    'TIP' => Hue.emerald600,
+    'WARNING' => Hue.amber600,
+    'ERROR' => Hue.rose600,
+    _ => accent,
+  };
+
+  static Palette of(BuildContext context) =>
+      MediaQuery.platformBrightnessOf(context) == Brightness.dark ? dark : light;
+}
+
+// Spacing on Tailwind's 4 px scale, and the shapes the React app uses.
+abstract final class Space {
+  static const xs = 4.0;
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 16.0;
+  static const xl = 24.0;
+  static const xxl = 32.0;
+  static const radiusSm = 6.0;
+  static const radius = 8.0;
+  static const radiusLg = 16.0;
+  // Sidebar width: 24 rem, narrower only in windows under 1280 px, never below 16 rem.
+  static const sidebarMax = 384.0;
+  static const sidebarMin = 256.0;
+  // Medium note width, the default (docs/03 §4, Note Width).
+  static const noteWidth = 864.0;
+  static const tabHeight = 40.0;
+  static const rowHeight = 30.0;
+}
+
+abstract final class Font {
+  static const family = 'Inter';
+  static const mono = 'monospace';
+  static const monoFallback = ['DejaVu Sans Mono', 'Menlo', 'Consolas'];
+  static const ui = 14.0;
+  static const small = 12.0;
+  static const body = 16.0;
+  static const bodyHeight = 1.65;
+  static const title = 34.0;
+}

@@ -435,7 +435,8 @@ pub async fn delete_file(
     .await
 }
 
-// A guest's move of a page below the root to another path below it.
+// A guest's move of a page below the root to another path below it. Links to it in pages
+// the guest can't see follow in the same commit; the guest's client mends the visible ones.
 pub async fn move_file(
     state: &AppState,
     user: &UserRow,
@@ -453,8 +454,9 @@ pub async fn move_file(
         }
         need(view, from_owner.as_str(), Level::Edit)?;
         need(view, to_owner.as_str(), Level::Edit)?;
+        let hidden = |owner: &str| view.guest_path(owner).is_none();
         let moved = vault
-            .sync_move(&from_owner, &to_owner, &actor)
+            .sync_move_rewriting(&from_owner, &to_owner, hidden, &actor)
             .map_err(|error| guest_error(error, to.as_str()))?;
         let mut reply = PushReply::from(&moved);
         let (bytes, _) = vault

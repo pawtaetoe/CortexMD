@@ -752,6 +752,40 @@ async fn moves_in_and_out_change_what_is_seen() {
 }
 
 #[tokio::test]
+async fn a_guest_move_mends_links_in_pages_the_guest_cannot_see() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let hidden = "work/index.md";
+    let visible = "work/clients/acme/notes.md";
+    let visible_text = "# Notes\n\nSee [[work/clients/acme/deep]].\n";
+    s.server
+        .write(
+            hidden,
+            b"# Index\n\n[[work/clients/acme/deep|Deep]] and [[Work/Clients/Acme/Deep#Plan]]\n",
+            ActorKind::Human,
+        )
+        .await;
+    s.server
+        .write(visible, visible_text.as_bytes(), ActorKind::Human)
+        .await;
+    let (status, body) = call(
+        &s.server,
+        Method::POST,
+        &format!("{VAULTS}/{root}/sync/move"),
+        &s.bob,
+        Some(json!({ "from": "acme/deep.md", "to": "acme/deeper.md" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        owner_text(&s.server, hidden),
+        "# Index\n\n[[work/clients/acme/deeper|Deep]] and [[work/clients/acme/deeper#Plan]]\n",
+    );
+    // A page the guest sees is mended by the guest's own client, as for any sync move.
+    assert_eq!(owner_text(&s.server, visible), visible_text);
+}
+
+#[tokio::test]
 async fn bin_suspends_a_share_and_restore_resumes_it() {
     let s = setup().await;
     let root = share_acme(&s, "view").await;

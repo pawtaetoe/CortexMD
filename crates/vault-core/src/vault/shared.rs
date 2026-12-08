@@ -3,14 +3,16 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::Vault;
+use super::{Moved, Vault, rewrite_body, slug_of};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
 use crate::notes::envelope::{page_id, with_page_id};
-use crate::notes::path::VaultPath;
+use crate::notes::path::{VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope};
 use crate::notes::review::{self, Thread};
 use crate::store::hash::RevHash;
+use crate::store::writer::Change;
+use crate::sync::protocol::Pushed;
 
 // Hex digits of a page id.
 const PAGE_ID_LEN: usize = 12;
@@ -136,6 +138,41 @@ impl Vault {
         };
         self.save(path, stored.as_bytes(), Some(&rev), actor)?;
         Ok(Commented::Thread(review::thread(&changed, &id)))
+    }
+
+    // A guest's sync move of one note that also rewrites the links to it in the referrers
+    // `hidden` picks (those the guest can't see, so can't mend), in the same commit, so the
+    // owner's links never break (docs/06 §10, Moves by Guests).
+    pub fn sync_move_rewriting(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        hidden: impl Fn(&str) -> bool,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        let (from_slug, to_slug) = (slug_of(from).to_owned(), slug_of(to).to_owned());
+        let moved = [Moved {
+            from: from.clone(),
+            to: to.clone(),
+        }];
+        let mut rewrites = Vec::new();
+        for referrer in self.referrers(&moved)? {
+            if !hidden(referrer.as_str()) {
+                continue;
+            }
+            let (text, rev) = self.read_text(&referrer)?;
+            // Only this note's own links: its sub-pages move, and are followed, on their own.
+            let rename = |slug: &str| (fold(slug) == fold(&from_slug)).then(|| to_slug.clone());
+            if let Some(rewritten) = rewrite_body(&text, rename) {
+                rewrites.push(Change::Write {
+                    path: referrer,
+                    bytes: rewritten.into_bytes(),
+                    expected: Some(rev),
+                    op: None,
+                });
+            }
+        }
+        self.sync_move_with(from, to, rewrites, actor)
     }
 }
 

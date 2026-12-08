@@ -174,6 +174,17 @@ impl Vault {
     // server's version, whatever edits it has; sub-pages and links follow as their own
     // moves and edits from the client.
     pub fn sync_move(&mut self, from: &VaultPath, to: &VaultPath, actor: &Actor) -> Result<Pushed> {
+        self.sync_move_with(from, to, Vec::new(), actor)
+    }
+
+    // `sync_move` committing `extra` changes in the same commit.
+    pub(crate) fn sync_move_with(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        extra: Vec<Change<'static>>,
+        actor: &Actor,
+    ) -> Result<Pushed> {
         self.serving()?;
         if !from.is_note() || !to.is_note() {
             return Err(VaultError::PathInvalid {
@@ -181,6 +192,8 @@ impl Vault {
                 reason: "only notes can be moved",
             });
         }
+        let mut refreshed = vec![from.clone(), to.clone()];
+        refreshed.extend(extra.iter().map(|change| change.path().clone()));
         let hash = self.writer_mut()?.locked(|locked| {
             let bytes = locked
                 .read(from)?
@@ -189,7 +202,7 @@ impl Vault {
                 return Err(VaultError::AlreadyExists(to.as_str().to_owned()));
             }
             let hash = RevHash::of(&bytes);
-            let changes = vec![
+            let mut changes = vec![
                 Change::Write {
                     path: to.clone(),
                     bytes,
@@ -202,6 +215,7 @@ impl Vault {
                     op: None,
                 },
             ];
+            changes.extend(extra);
             let effects = SyncEffects {
                 moves: vec![(from.clone(), to.clone())],
                 ..SyncEffects::default()
@@ -209,7 +223,7 @@ impl Vault {
             locked.commit_synced(changes, &effects, actor)?;
             Ok(hash)
         })?;
-        self.refresh_index(vec![from.clone(), to.clone()])?;
+        self.refresh_index(refreshed)?;
         Ok(Pushed::Accepted {
             hash: Some(hash),
             seq: self.logged_seq(to)?,

@@ -31,7 +31,8 @@ pub enum CommentOp {
     Resolve { thread: String },
 }
 
-// An operation waiting for the server, with the server and user it was made for.
+// An operation waiting for the server, with the server and user it was made for. `op_id`
+// goes with it, so the server applies it once however often it is sent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Queued {
@@ -40,8 +41,23 @@ struct Queued {
     user: String,
     vault_id: String,
     path: String,
+    #[serde(default = "new_op_id")]
+    op_id: String,
     #[serde(flatten)]
     op: CommentOp,
+}
+
+// The request body: the operation and its id.
+#[derive(Serialize)]
+struct Sending<'a> {
+    #[serde(flatten)]
+    op: &'a CommentOp,
+    #[serde(rename = "opId")]
+    op_id: &'a str,
+}
+
+fn new_op_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +108,7 @@ impl CommentQueue {
             user: session.user.clone(),
             vault_id: vault_id.to_owned(),
             path: path.as_str().to_owned(),
+            op_id: new_op_id(),
             op,
         });
         self.keep(&kept);
@@ -134,11 +151,15 @@ impl CommentQueue {
         answered
     }
 
-    // `POST /api/v1/vaults/<vault_id>/comments?path=<page> { op, ... }`.
+    // `POST /api/v1/vaults/<vault_id>/comments?path=<page> { op, ..., opId }`.
     async fn post(&self, session: &Session, queued: &Queued) -> ApiResult<()> {
         let (vault, page) = (segment(&queued.vault_id), segment(&queued.path));
         let route = format!("/api/v1/vaults/{vault}/comments?path={page}");
-        self.api.post_done_with(session, &route, &queued.op).await
+        let body = Sending {
+            op: &queued.op,
+            op_id: &queued.op_id,
+        };
+        self.api.post_done_with(session, &route, &body).await
     }
 
     fn keep(&self, kept: &Kept) {
@@ -276,15 +297,48 @@ mod tests {
             )
             .await;
         assert_eq!(sent, Ok(Sent::Delivered));
+        let (vault, query, mut body) = lock(&heard)[0].clone();
+        assert_eq!(vault, "p-0123456789ab");
+        assert_eq!(query, "path=acme%2Fplan%2Emd");
+        let op_id = body["opId"].take();
+        let op_id = op_id.as_str().unwrap();
+        assert!(op_id.len() == 32 && op_id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        body.as_object_mut().unwrap().remove("opId");
         assert_eq!(
-            lock(&heard)[0],
-            (
-                "p-0123456789ab".to_owned(),
-                "path=acme%2Fplan%2Emd".to_owned(),
-                json!({ "op": "start", "anchor": "the plan", "text": "Why?" }),
-            )
+            body,
+            json!({ "op": "start", "anchor": "the plan", "text": "Why?" })
         );
         assert!(load(dir.path()).ops.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_operation_keeps_its_id_until_the_server_answers() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, heard) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let at = session(&url);
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        for text in ["first", "second"] {
+            queue
+                .send(&at, "s-team", &page("plan.md"), start(text))
+                .await
+                .unwrap();
+        }
+        let kept: Vec<String> = load(dir.path())
+            .ops
+            .into_iter()
+            .map(|op| op.op_id)
+            .collect();
+        assert_ne!(kept[0], kept[1]);
+        down.store(false, Ordering::SeqCst);
+        CommentQueue::new(dir.path().to_path_buf())
+            .replay(&at)
+            .await;
+        let sent: Vec<Value> = lock(&heard)
+            .iter()
+            .map(|(_, _, body)| body["opId"].clone())
+            .collect();
+        assert_eq!(sent, [json!(kept[0]), json!(kept[1])]);
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ import { linkedFromAfterMoves } from './editor/components/LinkedFrom.jsx'
 import { NoteEditor } from './editor/components/NoteEditor.jsx'
 import { NotePicker } from './editor/components/NotePicker.jsx'
 import { PageMenu } from './sidebar/PageMenu.jsx'
+import { PageBarMenu } from './sidebar/pageBarMenu.js'
 import { RenamedNotice, hasRenames, renamedSummary, renamesOf } from './panels/RenamedNotice.jsx'
 import { SettingsView } from './panels/SettingsView.jsx'
 import { JoinPrompt } from './server/JoinPrompt.jsx'
@@ -1037,6 +1038,8 @@ export function App({ vault, initial, onSwitched }) {
     : menuOpener.closest('[data-pinned]')
       ? 'pinned'
       : 'tree'
+  // The page whose menu came from its page bar, if one did.
+  const pageBarMenu = pageMenu && !menuFrom ? pageMenu.path : null
   const closePageMenu = useCallback(
     (returnFocus) => {
       if (returnFocus) pageMenu?.opener.focus()
@@ -1552,253 +1555,256 @@ export function App({ vault, initial, onSwitched }) {
               </div>
             )}
             {/* A stable gutter: the page never shifts sideways when a scrollbar appears. */}
-            <main
-              ref={mainRef}
-              style={{
-                '--note-width': noteWidthSize(noteWidth),
-                ...fontStyleVars(fonts.fontOf(openedPath)),
-              }}
-              // Focused fields scroll clear of the note's pinned page bar.
-              className="min-h-0 min-w-0 flex-1 scroll-pt-11 overflow-y-auto [scrollbar-gutter:stable]"
-            >
-              {notice && vault?.unavailable && (
-                <div
-                  role="status"
-                  className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
-                >
-                  <span className="min-w-0 flex-1 basis-64">
-                    Couldn’t open “{vault.unavailable.name}”, so CortexMD opened “{vault.name}”
-                    instead. {vault.unavailable.reason}
-                    {notice.message && <span className="mt-1 block">{notice.message}</span>}
-                  </span>
-                  <span className="flex gap-1">
-                    <button
-                      type="button"
-                      className={noticeButton}
-                      onClick={(event) => {
-                        const button = event.currentTarget
-                        openVault(reopenVault).catch((error) => {
-                          setNotice({ message: errorMessage(error) })
-                          // The window took no focus while opening; it comes back once it does.
-                          requestAnimationFrame(() => button.isConnected && button.focus())
-                        })
-                      }}
-                    >
-                      Try again
-                    </button>
+            <PageBarMenu value={pageBarMenu}>
+              <main
+                ref={mainRef}
+                style={{
+                  '--note-width': noteWidthSize(noteWidth),
+                  ...fontStyleVars(fonts.fontOf(openedPath)),
+                }}
+                // Focused fields scroll clear of the note's pinned page bar.
+                className="min-h-0 min-w-0 flex-1 scroll-pt-11 overflow-y-auto [scrollbar-gutter:stable]"
+              >
+                {notice && vault?.unavailable && (
+                  <div
+                    role="status"
+                    className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+                  >
+                    <span className="min-w-0 flex-1 basis-64">
+                      Couldn’t open “{vault.unavailable.name}”, so CortexMD opened “{vault.name}”
+                      instead. {vault.unavailable.reason}
+                      {notice.message && <span className="mt-1 block">{notice.message}</span>}
+                    </span>
+                    <span className="flex gap-1">
+                      <button
+                        type="button"
+                        className={noticeButton}
+                        onClick={(event) => {
+                          const button = event.currentTarget
+                          openVault(reopenVault).catch((error) => {
+                            setNotice({ message: errorMessage(error) })
+                            // The window took no focus while opening; it comes back once it does.
+                            requestAnimationFrame(() => button.isConnected && button.focus())
+                          })
+                        }}
+                      >
+                        Try again
+                      </button>
+                      <button
+                        type="button"
+                        className={noticeButton}
+                        onClick={() => {
+                          const button = document.querySelector('[data-vault-button]')
+                          if (button) showVaultPanel(button, true)
+                        }}
+                      >
+                        Choose folder…
+                      </button>
+                      <button
+                        type="button"
+                        className={noticeButton}
+                        onClick={() => setNotice(null)}
+                      >
+                        Dismiss
+                      </button>
+                    </span>
+                  </div>
+                )}
+                {networkNotice && (
+                  <section
+                    aria-label="Network drive"
+                    className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+                  >
+                    <p className="min-w-0 flex-1 basis-64">{networkSummary(vault.name)}</p>
                     <button
                       type="button"
                       className={noticeButton}
                       onClick={() => {
-                        const button = document.querySelector('[data-vault-button]')
-                        if (button) showVaultPanel(button, true)
+                        focusPastNotice()
+                        dismissNetworkNotice(vault.root)
+                        setNetworkNotice(false)
                       }}
                     >
-                      Choose folder…
-                    </button>
-                    <button type="button" className={noticeButton} onClick={() => setNotice(null)}>
                       Dismiss
                     </button>
-                  </span>
-                </div>
-              )}
-              {networkNotice && (
-                <section
-                  aria-label="Network drive"
-                  className="mx-auto mt-6 flex max-w-(--note-width) flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
-                >
-                  <p className="min-w-0 flex-1 basis-64">{networkSummary(vault.name)}</p>
-                  <button
-                    type="button"
-                    className={noticeButton}
-                    onClick={() => {
+                  </section>
+                )}
+                {hasRenames(renames) && (
+                  <RenamedNotice
+                    renames={renames}
+                    onDismiss={() => {
                       focusPastNotice()
-                      dismissNetworkNotice(vault.root)
-                      setNetworkNotice(false)
+                      setRenames(renamesOf(null))
                     }}
+                  />
+                )}
+                {removedSpaces.map((removed) => (
+                  <SpaceRemovedNotice
+                    key={removed.slug}
+                    removed={removed}
+                    keptPage={keptPageOf(removed.slug)}
+                    onOpenKept={() => openNote(keptPageOf(removed.slug), 'body')}
+                    onDismiss={() => {
+                      focusPastNotice()
+                      setRemovedSpaces((list) => list.filter((each) => each.slug !== removed.slug))
+                    }}
+                  />
+                ))}
+                {openError && (
+                  <div
+                    role="alert"
+                    className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
                   >
-                    Dismiss
-                  </button>
-                </section>
-              )}
-              {hasRenames(renames) && (
-                <RenamedNotice
-                  renames={renames}
-                  onDismiss={() => {
-                    focusPastNotice()
-                    setRenames(renamesOf(null))
-                  }}
-                />
-              )}
-              {removedSpaces.map((removed) => (
-                <SpaceRemovedNotice
-                  key={removed.slug}
-                  removed={removed}
-                  keptPage={keptPageOf(removed.slug)}
-                  onOpenKept={() => openNote(keptPageOf(removed.slug), 'body')}
-                  onDismiss={() => {
-                    focusPastNotice()
-                    setRemovedSpaces((list) => list.filter((each) => each.slug !== removed.slug))
-                  }}
-                />
-              ))}
-              {openError && (
-                <div
-                  role="alert"
-                  className="mx-auto mt-6 flex max-w-(--note-width) items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
-                >
-                  <span aria-hidden="true">⚠</span>
-                  <span className="min-w-0 flex-1">{openError.message}</span>
-                  {openError.entry && (
-                    <button
-                      type="button"
-                      className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
-                      onClick={() => openNote(openError.entry)}
-                    >
-                      Retry
-                    </button>
-                  )}
-                </div>
-              )}
-              {calendarOpen ? (
-                <CalendarView
-                  version={notes.items}
-                  readOnly={readOnly}
-                  labelSides={serverActive}
-                  onOpen={openNote}
-                  onChanged={loadNotes}
-                  onNews={setNews}
-                />
-              ) : issuesOpen ? (
-                // The pane's height: the list and board scroll inside.
-                <div key={shownTab.id} className={`${enter} note-view h-full`}>
-                  <IssuesView
-                    version={githubVersion}
-                    status={githubStatus}
-                    onStatus={setGithubStatus}
-                    onOpenIssue={setShownIssue}
-                    onSettings={showSettings}
-                    onManage={adminTokenSet ? showAdmin : undefined}
-                    onNews={setNews}
-                  />
-                </div>
-              ) : settingsOpen ? (
-                <div key={shownTab.id} className={enter}>
-                  <SettingsView
-                    width={noteWidth}
-                    onWidth={chooseWidth}
-                    font={fonts.defaults}
-                    onFont={fonts.chooseDefault}
-                    onServerChange={serverChanged}
-                    serverVersion={joins}
-                    onManageRepos={() => showAdmin()}
-                    onImportNotion={importFromNotion}
-                    importing={Boolean(importing)}
-                  />
-                </div>
-              ) : adminOpen ? (
-                <div key={shownTab.id} className={enter}>
-                  <AdminView
-                    tokenSet={adminTokenSet}
-                    repo={adminRepo}
-                    onRepo={chooseAdminRepo}
-                    onSettings={showSettings}
-                  />
-                </div>
-              ) : changesOpen ? (
-                <div key={shownTab.id} className={`${enter} note-view`}>
-                  <ChangesView
-                    space={spaces.find((space) => spaceSide(space.slug) === shownTab.path) ?? null}
-                    slug={slugOfSide(shownTab.path)}
-                    self={account?.user ?? null}
-                    titles={titles}
+                    <span aria-hidden="true">⚠</span>
+                    <span className="min-w-0 flex-1">{openError.message}</span>
+                    {openError.entry && (
+                      <button
+                        type="button"
+                        className="rounded-md px-2 py-1 font-medium transition-colors duration-[120ms] hover:bg-red-100 dark:hover:bg-red-900"
+                        onClick={() => openNote(openError.entry)}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+                {calendarOpen ? (
+                  <CalendarView
                     version={notes.items}
+                    readOnly={readOnly}
+                    labelSides={serverActive}
                     onOpen={openNote}
-                  />
-                </div>
-              ) : open && folderShown ? (
-                // The pane's height: the Table and board scroll inside, under the page bar.
-                <div key={`${shownTab.id}:${open.path}`} className={`${enter} note-view h-full`}>
-                  <FolderView
-                    path={open.path}
-                    title={titles.get(open.path) ?? open.title}
-                    icon={icons.get(open.path)}
-                    view={pageView}
-                    onView={chooseView}
-                    titles={titles}
-                    version={notes.items}
-                    readOnly={openReadOnly}
-                    onOpen={openNote}
-                    onCreate={createAndOpen}
                     onChanged={loadNotes}
                     onNews={setNews}
-                    onPageMenu={showShownPageMenu}
-                    pageMenuOpen={Boolean(
-                      pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
-                    )}
                   />
-                </div>
-              ) : open ? (
-                // At least the pane's height, so the note's blank space below its text fills it.
-                // Keyed by tab too, so a page open in two tabs gets its own editor in each.
-                <div
-                  key={`${shownTab.id}:${open.path}`}
-                  className={`${enter} note-view flex min-h-full flex-col`}
-                  // Editing a space page tells its other members, until focus leaves it.
-                  onFocus={() =>
-                    spaceOf(open.path) !== null && !openReadOnly && sayEditing(open.path)
-                  }
-                  onBlur={(event) =>
-                    !event.currentTarget.contains(event.relatedTarget) && sayEditing(null)
-                  }
-                >
-                  <NoteEditor
-                    viewSwitch={viewSwitch}
-                    path={open.path}
-                    title={open.title}
-                    initialNote={open.note}
-                    focus={open.focus}
-                    historyOpen={historyOpen}
-                    onHistoryOpenChange={setHistoryOpen}
-                    onOpen={openNote}
-                    onOpenIssue={setShownIssue}
-                    issueRepos={openReadOnly ? undefined : issueRepos}
-                    onTitleSaved={loadNotes}
-                    onNoteCreated={loadNotes}
-                    onCopyBinned={copyBinned}
-                    titles={titles}
-                    icons={icons}
-                    saverRef={saverRef}
-                    pageRef={pageRef}
-                    outsideChanges={outsideChanges}
-                    folds={folds[open.path]}
-                    onFoldsChange={foldsChanged}
-                    foldsRef={foldsRef}
-                    root={root}
-                    readOnly={openReadOnly}
-                    labelSides={serverActive}
-                    editors={presence.get(open.path)}
-                    compareRequest={open.compare}
-                    copyOf={conflicts.get(open.path)}
-                    onCompareCopy={compareShownCopy}
-                    onPageMenu={showShownPageMenu}
-                    pageMenuOpen={Boolean(
-                      pageMenu && pageMenu.path === open.path && !pageMenu.opener.closest('nav'),
-                    )}
-                  />
-                </div>
-              ) : shownTab.kind !== 'note' ? (
-                <div key={shownTab.id} className={`${enter} note-view`}>
-                  <NewTabView
-                    recent={recentItems}
-                    titles={titles}
-                    labelSides={serverActive}
-                    onOpen={(entry) => openNote(entry, 'body')}
-                  />
-                </div>
-              ) : // A note tab whose note is loading, or couldn't be read and says why above.
-              null}
-            </main>
+                ) : issuesOpen ? (
+                  // The pane's height: the list and board scroll inside.
+                  <div key={shownTab.id} className={`${enter} note-view h-full`}>
+                    <IssuesView
+                      version={githubVersion}
+                      status={githubStatus}
+                      onStatus={setGithubStatus}
+                      onOpenIssue={setShownIssue}
+                      onSettings={showSettings}
+                      onManage={adminTokenSet ? showAdmin : undefined}
+                      onNews={setNews}
+                    />
+                  </div>
+                ) : settingsOpen ? (
+                  <div key={shownTab.id} className={enter}>
+                    <SettingsView
+                      width={noteWidth}
+                      onWidth={chooseWidth}
+                      font={fonts.defaults}
+                      onFont={fonts.chooseDefault}
+                      onServerChange={serverChanged}
+                      serverVersion={joins}
+                      onManageRepos={() => showAdmin()}
+                      onImportNotion={importFromNotion}
+                      importing={Boolean(importing)}
+                    />
+                  </div>
+                ) : adminOpen ? (
+                  <div key={shownTab.id} className={enter}>
+                    <AdminView
+                      tokenSet={adminTokenSet}
+                      repo={adminRepo}
+                      onRepo={chooseAdminRepo}
+                      onSettings={showSettings}
+                    />
+                  </div>
+                ) : changesOpen ? (
+                  <div key={shownTab.id} className={`${enter} note-view`}>
+                    <ChangesView
+                      space={
+                        spaces.find((space) => spaceSide(space.slug) === shownTab.path) ?? null
+                      }
+                      slug={slugOfSide(shownTab.path)}
+                      self={account?.user ?? null}
+                      titles={titles}
+                      version={notes.items}
+                      onOpen={openNote}
+                    />
+                  </div>
+                ) : open && folderShown ? (
+                  // The pane's height: the Table and board scroll inside, under the page bar.
+                  <div key={`${shownTab.id}:${open.path}`} className={`${enter} note-view h-full`}>
+                    <FolderView
+                      path={open.path}
+                      title={titles.get(open.path) ?? open.title}
+                      icon={icons.get(open.path)}
+                      view={pageView}
+                      onView={chooseView}
+                      titles={titles}
+                      version={notes.items}
+                      readOnly={openReadOnly}
+                      onOpen={openNote}
+                      onCreate={createAndOpen}
+                      onChanged={loadNotes}
+                      onNews={setNews}
+                      onPageMenu={showShownPageMenu}
+                      pageMenuOpen={pageBarMenu === open.path}
+                    />
+                  </div>
+                ) : open ? (
+                  // At least the pane's height, so the note's blank space below its text fills it.
+                  // Keyed by tab too, so a page open in two tabs gets its own editor in each.
+                  <div
+                    key={`${shownTab.id}:${open.path}`}
+                    className={`${enter} note-view flex min-h-full flex-col`}
+                    // Editing a space page tells its other members, until focus leaves it.
+                    onFocus={() =>
+                      spaceOf(open.path) !== null && !openReadOnly && sayEditing(open.path)
+                    }
+                    onBlur={(event) =>
+                      !event.currentTarget.contains(event.relatedTarget) && sayEditing(null)
+                    }
+                  >
+                    <NoteEditor
+                      viewSwitch={viewSwitch}
+                      path={open.path}
+                      title={open.title}
+                      initialNote={open.note}
+                      focus={open.focus}
+                      historyOpen={historyOpen}
+                      onHistoryOpenChange={setHistoryOpen}
+                      onOpen={openNote}
+                      onOpenIssue={setShownIssue}
+                      issueRepos={openReadOnly ? undefined : issueRepos}
+                      onTitleSaved={loadNotes}
+                      onNoteCreated={loadNotes}
+                      onCopyBinned={copyBinned}
+                      titles={titles}
+                      icons={icons}
+                      saverRef={saverRef}
+                      pageRef={pageRef}
+                      outsideChanges={outsideChanges}
+                      folds={folds[open.path]}
+                      onFoldsChange={foldsChanged}
+                      foldsRef={foldsRef}
+                      root={root}
+                      readOnly={openReadOnly}
+                      labelSides={serverActive}
+                      editors={presence.get(open.path)}
+                      compareRequest={open.compare}
+                      copyOf={conflicts.get(open.path)}
+                      onCompareCopy={compareShownCopy}
+                      onPageMenu={showShownPageMenu}
+                    />
+                  </div>
+                ) : shownTab.kind !== 'note' ? (
+                  <div key={shownTab.id} className={`${enter} note-view`}>
+                    <NewTabView
+                      recent={recentItems}
+                      titles={titles}
+                      labelSides={serverActive}
+                      onOpen={(entry) => openNote(entry, 'body')}
+                    />
+                  </div>
+                ) : // A note tab whose note is loading, or couldn't be read and says why above.
+                null}
+              </main>
+            </PageBarMenu>
           </div>
         </div>
         {compact && (

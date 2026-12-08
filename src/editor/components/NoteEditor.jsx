@@ -1,5 +1,5 @@
 import { EditorContent, useEditor } from '@tiptap/react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createGitHubIssue } from '../../github/github.js'
 import { transferBlocks } from '../blockTransfer.js'
 import { clickBelow } from '../clickBelow.js'
@@ -51,6 +51,7 @@ import {
 import { coverFileProblem } from './coverImage.js'
 import { BlockHandle } from './BlockHandle.jsx'
 import { Breadcrumbs } from '../../sidebar/Breadcrumbs.jsx'
+import { PageBarMenu } from '../../sidebar/pageBarMenu.js'
 import { editingText } from '../../spaces/useSpaces.js'
 import { ConflictCompare } from '../../panels/ConflictCompare.jsx'
 import { TableControls } from './TableControls.jsx'
@@ -113,7 +114,8 @@ const UNSAVED_BEFORE_RESTORE = {
 //   `titles` also reloads the Linked from list.
 // - `saverRef`: receives `{ saver, retarget(path) }`, so a page move can hold the note's
 //   saves and send later ones to the page's new path.
-// - `onPageMenu(button)`: opens the page's ⋯ menu; `pageMenuOpen` while it shows.
+// - `onPageMenu(button)`: opens the page's ⋯ menu, which shows it pressed while `PageBarMenu`
+//   is `path`.
 // - `outsideChanges`: counts changes other apps made to the note, so its history reloads.
 // - `pageRef`: receives, for the ⋯ menu, `{ missing(), add(key), menu(), pick(key, trigger) }`:
 //   the optional properties the page doesn't show (`{ key, label }`), and showing one,
@@ -151,7 +153,6 @@ export const NoteEditor = memo(function NoteEditor({
   icons,
   saverRef,
   onPageMenu,
-  pageMenuOpen,
   outsideChanges,
   pageRef,
   folds = [],
@@ -616,17 +617,7 @@ export const NoteEditor = memo(function NoteEditor({
             History
           </button>
         )}
-        <button
-          type="button"
-          aria-label="Page options"
-          title="Copy, pin and more"
-          aria-haspopup="menu"
-          aria-expanded={pageMenuOpen}
-          onClick={(event) => onPageMenu(event.currentTarget)}
-          className={`${headerButton} -ml-2 px-1.5 ${pageMenuOpen ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
-        >
-          <span aria-hidden="true">⋯</span>
-        </button>
+        <PageOptionsButton path={path} onPageMenu={onPageMenu} />
       </FlipGroup>
       {cover != null && (
         <PageCover
@@ -759,6 +750,24 @@ export const NoteEditor = memo(function NoteEditor({
     </>
   )
 })
+
+// The page bar's ⋯, pressed while the menu it opened shows (`PageBarMenu`).
+function PageOptionsButton({ path, onPageMenu }) {
+  const open = useContext(PageBarMenu) === path
+  return (
+    <button
+      type="button"
+      aria-label="Page options"
+      title="Copy, pin and more"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={(event) => onPageMenu(event.currentTarget)}
+      className={`${headerButton} -ml-2 px-1.5 ${open ? 'bg-stone-100 text-stone-800 dark:bg-stone-800 dark:text-stone-100' : ''}`}
+    >
+      <span aria-hidden="true">⋯</span>
+    </button>
+  )
+}
 
 function SaveStatus({ status, onRetry }) {
   if (status.kind === 'propertyRefused' || status.kind === 'actionFailed') {

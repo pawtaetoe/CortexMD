@@ -8,6 +8,7 @@ import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../flip.dart';
+import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
 import '../selector.dart';
@@ -16,8 +17,9 @@ import '../tokens.dart';
 
 const _indent = 14.0;
 const _caretWidth = 20.0;
-// Every row's height, so the list lays out lazily.
+// Every row's height, so the list lays out lazily; taller on a phone, for fingers.
 const rowExtent = 32.0;
+const touchRowExtent = touchTarget;
 
 // A page being dragged in the sidebar.
 @immutable
@@ -39,10 +41,13 @@ class TreeRowTile extends StatelessWidget {
     required this.onOpen,
     required this.onToggle,
     required this.onDrop,
+    this.touch = false,
   });
 
   final VisibleRow shown;
   final int generation;
+  // On a phone: taller rows, and a drag starts with a long press so a swipe scrolls.
+  final bool touch;
   // Whether the row's slide or fade from the last change still plays.
   final bool animate;
   final ValueListenable<String?> currentPath;
@@ -76,20 +81,23 @@ class TreeRowTile extends StatelessWidget {
             ),
     );
     if (path != null && writable) {
-      body = _Dragging(path: path, title: row.title, onDrop: onDrop, child: body);
+      body = _Dragging(path: path, title: row.title, onDrop: onDrop, touch: touch, child: body);
     }
     return FlipSlide(
       generation: generation,
-      from: animate ? Offset(0, shown.slide * rowExtent) : Offset.zero,
+      from: animate ? Offset(0, shown.slide * (touch ? touchRowExtent : rowExtent)) : Offset.zero,
       fadeIn: animate && shown.fresh,
       child: Padding(
         padding: EdgeInsets.only(left: shown.depth * _indent),
         child: Row(
+          // A phone's row takes a tap anywhere in its height.
+          crossAxisAlignment: touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
           children: [
             SizedBox(
-              width: _caretWidth,
+              width: touch ? touchTarget - Space.sm : _caretWidth,
               child: hasChildren
                   ? _Caret(
+                      touch: touch,
                       expanded: shown.expanded,
                       title: row.title,
                       onTap: () => onToggle(row.key),
@@ -110,12 +118,14 @@ class _Dragging extends StatelessWidget {
     required this.path,
     required this.title,
     required this.onDrop,
+    required this.touch,
     required this.child,
   });
 
   final String path;
   final String title;
   final void Function(String page, String parent) onDrop;
+  final bool touch;
   final Widget child;
 
   @override
@@ -133,13 +143,21 @@ class _Dragging extends StatelessWidget {
             width: 2,
           ),
         ),
-        child: Draggable<DraggedPage>(
-          data: DraggedPage(path),
-          dragAnchorStrategy: pointerDragAnchorStrategy,
-          feedback: _DragFeedback(title: title),
-          childWhenDragging: Opacity(opacity: 0.4, child: child),
-          child: child,
-        ),
+        child: touch
+            ? LongPressDraggable<DraggedPage>(
+                data: DraggedPage(path),
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: _DragFeedback(title: title),
+                childWhenDragging: Opacity(opacity: 0.4, child: child),
+                child: child,
+              )
+            : Draggable<DraggedPage>(
+                data: DraggedPage(path),
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: _DragFeedback(title: title),
+                childWhenDragging: Opacity(opacity: 0.4, child: child),
+                child: child,
+              ),
       ),
     );
   }
@@ -278,8 +296,15 @@ class SharedMarkIcon extends StatelessWidget {
 
 // Folding is instant; only the caret turns (docs/03 §4).
 class _Caret extends StatelessWidget {
-  const _Caret({required this.expanded, required this.title, required this.onTap});
+  const _Caret({
+    required this.touch,
+    required this.expanded,
+    required this.title,
+    required this.onTap,
+  });
 
+  // Its whole cell takes the tap on a phone.
+  final bool touch;
   final bool expanded;
   final String title;
   final VoidCallback onTap;
@@ -290,12 +315,12 @@ class _Caret extends StatelessWidget {
     return Pressable(
       onPressed: onTap,
       label: expanded ? 'Fold $title' : 'Unfold $title',
-      padding: const EdgeInsets.all(1),
+      padding: EdgeInsets.all(touch ? 9 : 1),
       child: AnimatedRotation(
         turns: expanded ? 0.25 : 0,
         duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
         curve: Motion.curve,
-        child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
+        child: Icon(Icons.chevron_right, size: touch ? 18 : 14, color: palette.faint),
       ),
     );
   }

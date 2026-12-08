@@ -774,6 +774,12 @@ class EditorController {
     return render.localToGlobal(first.topLeft) & first.size;
   }
 
+  // Whether the caret's line has the focus, so a phone's keyboard is typing into the page.
+  bool get lineFocused {
+    final at = _selection?.extent;
+    return at != null && (_handles[at.line]?.focusNode?.hasFocus ?? false);
+  }
+
   // The caret's place on screen, in global coordinates.
   Rect? caretRect() {
     final at = _selection?.extent;
@@ -810,6 +816,25 @@ class EditorController {
   }
 
   void closeMenu() => inlineMenu.value = null;
+
+  // Opens the slash menu at the caret as typing `/` there does, a space first mid-word: the
+  // phone keyboard bar's `+`. False where no menu can open (code, a selection, read-only).
+  bool openSlashMenu() {
+    final selection = _selection;
+    if (!editable || selection == null || !selection.isCollapsed) return false;
+    final at = selection.extent;
+    final line = _doc.byId(at.line);
+    if (line == null || line.kind == LineKind.code || line.kind == LineKind.atom) return false;
+    final spaced = at.offset == 0 || line.text.codeUnitAt(at.offset - 1) == 0x20;
+    if (!insertText(spaced ? '/' : ' /')) return false;
+    inlineMenu.value = InlineMenu(
+      kind: MenuKind.slash,
+      lineId: at.line,
+      start: at.offset + (spaced ? 0 : 1),
+      trigger: '/',
+    );
+    return true;
+  }
 
   // After typing `inserted` at `prefix` in line `lineId`: a `/` at a line's start or after
   // a space opens the slash menu, `[[` or `@` the page-link menu; an open menu follows

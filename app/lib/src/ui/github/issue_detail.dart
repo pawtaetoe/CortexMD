@@ -8,6 +8,7 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -107,9 +108,11 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final detail = _detail;
+    final phone = isPhone(context);
     return Container(
-      width: 420,
-      margin: const EdgeInsets.only(left: Space.md, bottom: Space.lg),
+      // A phone's pane takes the listing's place, at its full width.
+      width: phone ? null : 420,
+      margin: EdgeInsets.only(left: phone ? 0 : Space.md, bottom: Space.lg),
       decoration: BoxDecoration(
         color: palette.raised,
         borderRadius: BorderRadius.circular(Space.radius + 2),

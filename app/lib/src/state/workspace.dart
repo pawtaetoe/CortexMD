@@ -23,6 +23,7 @@ import 'page_paths.dart';
 import 'page_store.dart';
 import 'page_views.dart';
 import 'palette_state.dart';
+import 'phone_nav.dart';
 import 'recents.dart';
 import 'sidebar_state.dart';
 import 'tabs_state.dart';
@@ -61,6 +62,8 @@ class Workspace {
   final tabs = TabsState();
   final notices = Notices();
   late final PaletteState palette;
+  // The phone's bottom bar.
+  late final phoneNav = PhoneNav(tabs, palette);
   // The page whose history panel is open, if any.
   final history = ValueNotifier<String?>(null);
   // The spaces as the server last listed them.
@@ -113,6 +116,7 @@ class Workspace {
     _events?.cancel();
     _treesSoon?.cancel();
     tabs.changes.removeListener(_keepTabs);
+    phoneNav.dispose();
     notices.dispose();
     calendar.dispose();
     _vaultChanges.close();
@@ -234,6 +238,7 @@ class Workspace {
     sidebar.reveal(path);
     await pages.load(path);
     if (opening != _opening) return;
+    phoneNav.beforePageOpens();
     tabs.show(PageTarget(path, title));
     recents.opened(path, title);
   }

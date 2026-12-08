@@ -15,11 +15,13 @@ import 'github/admin_view.dart';
 import 'github/issues_view.dart';
 import 'history/history_sheet.dart';
 import 'join_sheet.dart';
+import 'layout.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
 import 'page/note_view.dart';
 import 'page/page_menu.dart';
 import 'palette/command_palette.dart';
+import 'phone/phone_shell.dart';
 import 'settings/settings_view.dart';
 import 'spaces/changes_view.dart';
 import 'sidebar/sidebar.dart';
@@ -73,49 +75,53 @@ class Shell extends StatelessWidget {
         autofocus: true,
         child: ColoredBox(
           color: palette.page,
-          child: Stack(
-            children: [
-              LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: sidebarWidth(constraints.maxWidth),
-                      child: Sidebar(workspace: workspace, onOpen: _open),
-                    ),
-                    VerticalDivider(width: 1, thickness: 1, color: palette.border),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TabStrip(tabs: tabs),
-                          Expanded(
-                            child: Stack(
-                              children: [
-                                Positioned.fill(child: MainArea(workspace: workspace)),
-                                Positioned.fill(child: HistoryLayer(workspace: workspace)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Positioned.fill(
-                child: PaletteLayer(palette: workspace.palette, onOpen: _open),
-              ),
-              Positioned.fill(
-                child: NoticeLayer(notices: workspace.notices, importing: workspace.notionProgress),
-              ),
-              Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
-            ],
-          ),
+          child: isPhone(context)
+              ? PhoneShell(workspace: workspace, onOpen: _open)
+              : _desktop(palette),
         ),
       ),
     );
   }
+
+  Widget _desktop(Palette palette) => Stack(
+    children: [
+      LayoutBuilder(
+        builder: (context, constraints) => Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: sidebarWidth(constraints.maxWidth),
+              child: Sidebar(workspace: workspace, onOpen: _open),
+            ),
+            VerticalDivider(width: 1, thickness: 1, color: palette.border),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TabStrip(tabs: workspace.tabs),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: MainArea(workspace: workspace)),
+                        Positioned.fill(child: HistoryLayer(workspace: workspace)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      Positioned.fill(
+        child: PaletteLayer(palette: workspace.palette, onOpen: _open),
+      ),
+      Positioned.fill(
+        child: NoticeLayer(notices: workspace.notices, importing: workspace.notionProgress),
+      ),
+      Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
+    ],
+  );
 
   void _togglePalette() {
     final palette = workspace.palette;
@@ -126,9 +132,13 @@ class Shell extends StatelessWidget {
 // The active tab's view, crossfading (opacity only) as it changes; instant under reduced
 // motion (docs/03 §4).
 class MainArea extends StatelessWidget {
-  const MainArea({super.key, required this.workspace});
+  const MainArea({super.key, required this.workspace, this.pageTools = true, this.empty});
 
   final Workspace workspace;
+  // Whether a page's History and menu float over it; a phone has them in its top bar.
+  final bool pageTools;
+  // What shows with nothing open; the New tab view by default.
+  final Widget? empty;
 
   @override
   Widget build(BuildContext context) {
@@ -182,14 +192,15 @@ class MainArea extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(
-          top: Space.sm,
-          right: Space.md,
-          child: PageTools(workspace: workspace, path: path),
-        ),
+        if (pageTools)
+          Positioned(
+            top: Space.sm,
+            right: Space.md,
+            child: PageTools(workspace: workspace, path: path),
+          ),
       ],
     ),
-    NewTabTarget() => const NewTabView(),
+    NewTabTarget() => empty ?? const NewTabView(),
     SettingsTarget() => SettingsView(workspace: workspace),
     BinTarget(:final side) => BinView(workspace: workspace, side: side),
     CalendarTarget() => CalendarView(workspace: workspace),

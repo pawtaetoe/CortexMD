@@ -9,6 +9,7 @@ import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../layout.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -51,75 +52,108 @@ class _IssuesViewState extends State<IssuesView> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final phone = isPhone(context);
+    final title = Semantics(
+      header: true,
+      child: Text(
+        'Issues',
+        style: TextStyle(
+          fontSize: Font.title - 6,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.5,
+          color: palette.text,
+        ),
+      ),
+    );
+    final manage = _canManage
+        ? ValueListenableBuilder<String?>(
+            valueListenable: _issues.repo,
+            builder: (context, repo, _) => repo == null
+                ? const SizedBox.shrink()
+                : LabelButton(
+                    'Manage repository',
+                    onPressed: () => widget.workspace.openAdmin(repo),
+                  ),
+          )
+        : null;
+    final newIssue = LabelButton(
+      'New issue',
+      tone: ButtonTone.primary,
+      onPressed: () => showNewIssue(context, widget.workspace),
+    );
+    final listing = IssuesListing(workspace: widget.workspace);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.xxl, Space.xl, Space.xxl, 0),
+      padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  'Issues',
-                  style: TextStyle(
-                    fontSize: Font.title - 6,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.5,
-                    color: palette.text,
+          // A phone puts the repository, Refresh and its admin under the title.
+          if (phone) ...[
+            Row(children: [title, const Spacer(), newIssue]),
+            const SizedBox(height: Space.sm),
+            Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _RepoButton(issues: _issues),
+                _RefreshButton(issues: _issues),
+                ?manage,
+              ],
+            ),
+          ] else
+            Row(
+              children: [
+                title,
+                const SizedBox(width: Space.md),
+                _RepoButton(issues: _issues),
+                const Spacer(),
+                if (manage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: Space.sm),
+                    child: manage,
                   ),
-                ),
-              ),
-              const SizedBox(width: Space.md),
-              _RepoButton(issues: _issues),
-              const Spacer(),
-              if (_canManage)
-                ValueListenableBuilder<String?>(
-                  valueListenable: _issues.repo,
-                  builder: (context, repo, _) => repo == null
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: const EdgeInsets.only(right: Space.sm),
-                          child: LabelButton(
-                            'Manage repository',
-                            onPressed: () => widget.workspace.openAdmin(repo),
-                          ),
-                        ),
-                ),
-              _RefreshButton(issues: _issues),
-              const SizedBox(width: Space.sm),
-              LabelButton(
-                'New issue',
-                tone: ButtonTone.primary,
-                onPressed: () => showNewIssue(context, widget.workspace),
-              ),
-            ],
-          ),
+                _RefreshButton(issues: _issues),
+                const SizedBox(width: Space.sm),
+                newIssue,
+              ],
+            ),
           const SizedBox(height: Space.md),
           _Filters(issues: _issues),
           _StatusLine(issues: _issues),
           const SizedBox(height: Space.sm),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: IssuesListing(workspace: widget.workspace)),
-                ValueListenableBuilder<String?>(
-                  valueListenable: _issues.selected,
-                  builder: (context, selected, _) => AnimatedSwitcher(
+            child: ValueListenableBuilder<String?>(
+              valueListenable: _issues.selected,
+              child: listing,
+              builder: (context, selected, listing) {
+                final detail = selected == null
+                    ? null
+                    : IssueDetailPane(
+                        key: ValueKey(selected),
+                        workspace: widget.workspace,
+                        issue: selected,
+                      );
+                // A phone shows the open issue in the listing's place.
+                if (phone) {
+                  return AnimatedSwitcher(
                     duration: Motion.switchFor(context),
-                    switchInCurve: Motion.curve,
-                    switchOutCurve: Motion.curve,
-                    child: selected == null
-                        ? const SizedBox.shrink()
-                        : IssueDetailPane(
-                            key: ValueKey(selected),
-                            workspace: widget.workspace,
-                            issue: selected,
-                          ),
-                  ),
-                ),
-              ],
+                    child: detail ?? listing!,
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: listing!),
+                    AnimatedSwitcher(
+                      duration: Motion.switchFor(context),
+                      switchInCurve: Motion.curve,
+                      switchOutCurve: Motion.curve,
+                      child: detail ?? const SizedBox.shrink(),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -198,7 +232,11 @@ class _Filters extends StatelessWidget {
     final palette = Palette.of(context);
     return ValueListenableBuilder<IssuesMode>(
       valueListenable: issues.mode,
-      builder: (context, mode, _) => Row(
+      // Wraps to a second line on a phone.
+      builder: (context, mode, _) => Wrap(
+        spacing: Space.md,
+        runSpacing: Space.sm,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           ChoiceStrip<IssuesMode>(
             label: 'Show as',
@@ -208,7 +246,6 @@ class _Filters extends StatelessWidget {
             onChosen: issues.showMode,
           ),
           if (mode == IssuesMode.list) ...[
-            const SizedBox(width: Space.md),
             ValueListenableBuilder<String>(
               valueListenable: issues.state,
               builder: (context, state, _) => ChoiceStrip<String>(
@@ -223,7 +260,6 @@ class _Filters extends StatelessWidget {
                 onChosen: issues.showState,
               ),
             ),
-            const SizedBox(width: Space.md),
             ValueListenableBuilder<String?>(
               valueListenable: issues.label,
               builder: (context, label, _) => Builder(

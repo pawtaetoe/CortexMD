@@ -1,7 +1,9 @@
 // Labelled buttons over Pressable: a primary one in the accent, a destructive one in red, and
-// a quiet one with a hairline border. While `busy`, a button is off and says so.
+// a quiet one with a hairline border. While `busy`, a button is off and says so. LabelButton's
+// text centres vertically in its minimum height.
 import 'package:flutter/widgets.dart';
 
+import 'layout.dart';
 import 'pressable.dart';
 import 'tokens.dart';
 
@@ -51,16 +53,21 @@ class LabelButton extends StatelessWidget {
         hoverFill: hover,
         padding: EdgeInsets.zero,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 32),
+          // A finger's height on a phone.
+          constraints: BoxConstraints(minHeight: isPhone(context) ? touchTarget : 32),
           padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(Space.radiusSm),
             border: Border.all(color: edge),
           ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: text),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: text),
+            ),
           ),
         ),
       ),

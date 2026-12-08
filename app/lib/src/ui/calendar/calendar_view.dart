@@ -12,6 +12,7 @@ import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../layout.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
@@ -98,7 +99,7 @@ class _CalendarViewState extends State<CalendarView> {
       explicitChildNodes: true,
       label: 'Calendar',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(Space.xxl, Space.xl, Space.xxl, Space.lg),
+        padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -188,52 +189,79 @@ class _Toolbar extends StatelessWidget {
           CalendarMode.week => 'week',
           CalendarMode.agenda => '30 days',
         };
-        return Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                liveRegion: true,
-                child: Text(
-                  _title(context),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.5,
-                    color: palette.text,
-                  ),
-                ),
+        final phone = isPhone(context);
+        final title = Expanded(
+          child: Semantics(
+            header: true,
+            liveRegion: true,
+            child: Text(
+              _title(context),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: phone ? 22 : 26,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.5,
+                color: palette.text,
               ),
             ),
-            Pressable(
-              onPressed: () => calendar.step(-1),
-              label: 'Previous $unit',
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.chevron_left, size: 18, color: palette.muted),
-            ),
-            LabelButton('Today', onPressed: calendar.showToday),
-            Pressable(
-              onPressed: () => calendar.step(1),
-              label: 'Next $unit',
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.chevron_right, size: 18, color: palette.muted),
-            ),
+          ),
+        );
+        final stepper = [
+          Pressable(
+            onPressed: () => calendar.step(-1),
+            label: 'Previous $unit',
+            padding: EdgeInsets.all(phone ? Space.md : 6),
+            child: Icon(Icons.chevron_left, size: phone ? 22 : 18, color: palette.muted),
+          ),
+          LabelButton('Today', onPressed: calendar.showToday),
+          Pressable(
+            onPressed: () => calendar.step(1),
+            label: 'Next $unit',
+            padding: EdgeInsets.all(phone ? Space.md : 6),
+            child: Icon(Icons.chevron_right, size: phone ? 22 : 18, color: palette.muted),
+          ),
+        ];
+        final modes = ChoiceStrip<CalendarMode>(
+          label: 'Calendar view',
+          values: CalendarMode.values,
+          nameOf: (mode) => switch (mode) {
+            CalendarMode.month => 'Month',
+            CalendarMode.week => 'Week',
+            CalendarMode.agenda => 'Agenda',
+          },
+          chosen: mode,
+          onChosen: calendar.setMode,
+        );
+        final newEvent = LabelButton('New event', tone: ButtonTone.primary, onPressed: onNewEvent);
+        // A phone stacks the title and New event over the stepper and the views.
+        if (phone) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [title, newEvent]),
+              const SizedBox(height: Space.sm),
+              // The views drop under the stepper where they don't fit beside it.
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: Space.sm,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: stepper),
+                  modes,
+                ],
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            title,
+            ...stepper,
             const SizedBox(width: Space.md),
-            ChoiceStrip<CalendarMode>(
-              label: 'Calendar view',
-              values: CalendarMode.values,
-              nameOf: (mode) => switch (mode) {
-                CalendarMode.month => 'Month',
-                CalendarMode.week => 'Week',
-                CalendarMode.agenda => 'Agenda',
-              },
-              chosen: mode,
-              onChosen: calendar.setMode,
-            ),
+            modes,
             const SizedBox(width: Space.md),
-            LabelButton('New event', tone: ButtonTone.primary, onPressed: onNewEvent),
+            newEvent,
           ],
         );
       },

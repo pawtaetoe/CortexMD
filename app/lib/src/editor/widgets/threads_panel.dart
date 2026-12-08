@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/review.dart';
 import '../../ui/buttons.dart';
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
@@ -24,6 +25,8 @@ class ThreadsLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final duration = Motion.reduced(context) ? Duration.zero : Motion.view;
+    // A phone's sheet takes the screen's width.
+    final phone = isPhone(context);
     return ValueListenableBuilder<ThreadsView>(
       valueListenable: review.view,
       builder: (context, view, _) {
@@ -46,7 +49,8 @@ class ThreadsLayer extends StatelessWidget {
               top: _belowTools,
               bottom: 0,
               right: 0,
-              width: threadsWidth,
+              left: phone ? 0 : null,
+              width: phone ? null : threadsWidth,
               child: IgnorePointer(
                 ignoring: !open,
                 child: AnimatedSlide(

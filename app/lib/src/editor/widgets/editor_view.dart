@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
@@ -18,6 +19,7 @@ import '../model/selection.dart';
 import 'block_handle.dart';
 import 'editor_overlay.dart';
 import 'inline_look.dart';
+import 'keyboard_bar.dart';
 import 'line_row.dart';
 import 'threads_panel.dart';
 
@@ -135,6 +137,7 @@ class _EditorViewState extends State<EditorView> {
 
   @override
   Widget build(BuildContext context) {
+    final phone = isPhone(context);
     Widget list = ValueListenableBuilder<int>(
       valueListenable: _editor.layout,
       builder: (context, _, _) {
@@ -146,15 +149,20 @@ class _EditorViewState extends State<EditorView> {
         _rows.removeWhere((id, _) => doc.indexOf(id) < 0);
         return LayoutBuilder(
           builder: (context, constraints) {
-            final side = ((constraints.maxWidth - Space.noteWidth) / 2).clamp(
-              Space.xxl,
-              double.infinity,
-            );
+            // A phone's page keeps only the handle's gutter and a finger's width of margin.
+            final side = phone
+                ? handleGutter + Space.xs
+                : ((constraints.maxWidth - Space.noteWidth) / 2).clamp(Space.xxl, double.infinity);
             return ListView.builder(
               controller: _scroll,
               // The header's save line takes the top 20 of the page's usual 56; each row's
               // block handle stands in the left margin.
-              padding: EdgeInsets.fromLTRB(side - handleGutter, 36, side, 0),
+              padding: EdgeInsets.fromLTRB(
+                side - handleGutter,
+                36,
+                phone ? Space.lg : side,
+                phone ? keyboardBarHeight : 0,
+              ),
               itemCount: _editor.lineCount + 2,
               findChildIndexCallback: (key) {
                 if (key is! ValueKey<(int, int)>) return null;
@@ -194,6 +202,7 @@ class _EditorViewState extends State<EditorView> {
             child: EditorOverlay(editor: _editor, scroll: _scroll),
           ),
           if (review != null) Positioned.fill(child: ThreadsLayer(review: review)),
+          if (phone) Positioned(left: 0, right: 0, bottom: 0, child: KeyboardBar(editor: _editor)),
           if (files != null)
             Positioned(
               left: 0,

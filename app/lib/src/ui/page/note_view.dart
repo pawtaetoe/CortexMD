@@ -16,6 +16,7 @@ import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
 import '../../state/page_store.dart';
+import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
@@ -74,7 +75,7 @@ class _NoteColumn extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = ((constraints.maxWidth - Space.noteWidth) / 2).clamp(
-          Space.xxl,
+          viewSide(context),
           double.infinity,
         );
         return ListView.builder(

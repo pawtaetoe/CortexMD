@@ -3,6 +3,7 @@
 // own, so showing or moving it rebuilds nothing else. Clicks never take the focus.
 import 'package:flutter/material.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -29,6 +30,8 @@ class FormatToolbar extends StatelessWidget {
           }
           final comments = editor.review?.rights.startsThreads ?? false;
           if (!editor.editable && !comments) return const SizedBox.shrink();
+          // A phone's keyboard bar has the marks; the toolbar stays for commenting alone.
+          if (editor.editable && isPhone(context)) return const SizedBox.shrink();
           final rect = selection == null || selection.isCollapsed ? null : editor.selectionRect();
           if (rect == null) return const SizedBox.shrink();
           return Anchored(

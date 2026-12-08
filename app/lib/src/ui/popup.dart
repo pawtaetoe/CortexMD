@@ -3,6 +3,7 @@
 // alone under reduced motion; Esc or a click outside closes them.
 import 'package:flutter/material.dart';
 
+import 'layout.dart';
 import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';
@@ -21,22 +22,42 @@ Widget _grow(BuildContext context, Animation<double> animation, Widget child, Al
   );
 }
 
-// A dialog panel in the middle of the window; what it pops with.
+// A phone's sheet rises this share of its height as it fades in.
+const _sheetRise = 0.04;
+
+// A dialog panel in the middle of the window, or a full-screen sheet rising from the
+// bottom on a phone; what it pops with.
 Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) {
   final palette = Palette.of(context);
+  final phone = isPhone(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close',
     barrierColor: palette.backdrop,
-    transitionDuration: Motion.overlay,
-    transitionBuilder: (context, animation, _, child) =>
-        _grow(context, animation, child, Alignment.center),
+    transitionDuration: phone ? Motion.view : Motion.overlay,
+    transitionBuilder: (context, animation, _, child) => phone
+        ? _rise(context, animation, child)
+        : _grow(context, animation, child, Alignment.center),
     pageBuilder: (context, _, _) => builder(context),
   );
 }
 
-// The raised card a panel sits in, named for screen readers.
+Widget _rise(BuildContext context, Animation<double> animation, Widget child) {
+  final eased = CurvedAnimation(parent: animation, curve: Motion.curve);
+  return FadeTransition(
+    opacity: eased,
+    child: Motion.reduced(context)
+        ? child
+        : SlideTransition(
+            position: Tween(begin: const Offset(0, _sheetRise), end: Offset.zero).animate(eased),
+            child: child,
+          ),
+  );
+}
+
+// The raised card a panel sits in, named for screen readers; on a phone it fills the
+// screen inside the safe area, above the keyboard.
 class PanelCard extends StatelessWidget {
   const PanelCard({super.key, required this.label, required this.child, this.width = 420});
 
@@ -47,6 +68,27 @@ class PanelCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    if (isPhone(context)) {
+      return Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        explicitChildNodes: true,
+        label: label,
+        child: ColoredBox(
+          color: palette.raised,
+          child: SafeArea(
+            maintainBottomViewPadding: true,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Material(type: MaterialType.transparency, child: child),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Center(
       child: Semantics(
         scopesRoute: true,
@@ -85,6 +127,7 @@ class PanelHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final phone = isPhone(context);
     return Row(
       children: [
         Expanded(
@@ -105,8 +148,8 @@ class PanelHeading extends StatelessWidget {
         Pressable(
           onPressed: onClose,
           label: 'Close',
-          padding: const EdgeInsets.all(4),
-          child: Icon(Icons.close, size: 16, color: palette.muted),
+          padding: EdgeInsets.all(phone ? 10 : 4),
+          child: Icon(Icons.close, size: phone ? 24 : 16, color: palette.muted),
         ),
       ],
     );
@@ -237,7 +280,8 @@ class _MenuRowState extends State<_MenuRow> {
       child: Pressable(
         focusNode: _node,
         onPressed: () => Navigator.of(context).pop(entry),
-        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
+        // A finger's height on a phone.
+        padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 13 : 7),
         child: Row(
           children: [
             Expanded(

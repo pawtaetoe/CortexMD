@@ -22,7 +22,8 @@ class NoticeLayer extends StatelessWidget {
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: Space.xl),
+        // Clear of a phone's edges too.
+        padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -74,7 +75,8 @@ class ImportProgressCard extends StatelessWidget {
       liveRegion: true,
       label: words,
       child: Container(
-        width: 360,
+        width: double.infinity,
+        constraints: const BoxConstraints(maxWidth: 360),
         margin: const EdgeInsets.only(top: Space.sm),
         padding: const EdgeInsets.all(Space.md),
         decoration: BoxDecoration(

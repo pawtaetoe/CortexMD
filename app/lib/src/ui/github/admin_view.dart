@@ -9,6 +9,7 @@ import '../../core/presence.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -89,7 +90,7 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
     final palette = Palette.of(context);
     final admin = loaded;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.xxl, Space.xl, Space.xxl, 0),
+      padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

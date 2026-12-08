@@ -37,8 +37,8 @@ globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
 
 const nameOf = (fiber) => {
   const type = fiber.type
-  if (fiber.tag === FORWARD_REF) return type.displayName ?? type.render?.name ?? 'ForwardRef'
-  return type?.displayName ?? type?.name ?? 'Anonymous'
+  if (fiber.tag === FORWARD_REF) return type.displayName || type.render?.name || 'ForwardRef'
+  return type?.displayName || type?.name || 'Anonymous'
 }
 
 // Adds every component under `fiber`, itself included, to `counts`: a subtree just mounted.

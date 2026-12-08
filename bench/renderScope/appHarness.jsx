@@ -233,31 +233,37 @@ export const INTERACTIONS = [
   },
   {
     name: 'Presence event',
-    run: (h) => {
-      const page = h.items.find((item) => item.path.startsWith(`space:${SPACE}:`))
-      return emit('presence', {
+    // The space's last page, nested under others.
+    run: (h) =>
+      emit('presence', {
         slug: SPACE,
-        path: page.path.slice(`space:${SPACE}:`.length),
+        path: presencePage(h.items).slice(`space:${SPACE}:`.length),
         users: [{ user: 'alice', name: 'Alice' }],
-      })
-    },
+      }),
   },
 ]
 
-// Runs every interaction once on a fresh App over `items`; resolves to one result per
-// interaction, `{ name, commits, components, renderMs }`.
+// The page the presence event is about.
+export const presencePage = (items) =>
+  items.findLast((item) => item.path.startsWith(`space:${SPACE}:`)).path
+
+// Runs `interaction` on the mounted harness `h`: prepared and finished unmeasured, with
+// pending timers run out on each side. Resolves to `{ name, commits, components, renderMs }`.
+export async function runInteraction(h, interaction) {
+  if (interaction.prepare) await act(async () => interaction.prepare(h))
+  await h.idle()
+  const result = await h.measure(() => interaction.run(h))
+  if (interaction.after) await act(async () => interaction.after(h))
+  await h.idle()
+  return { name: interaction.name, ...result }
+}
+
+// Runs every interaction once, in order, on a fresh App over `items`.
 export async function measureInteractions(items) {
   const h = await mountApp(items)
   const results = []
   try {
-    for (const interaction of INTERACTIONS) {
-      if (interaction.prepare) await act(async () => interaction.prepare(h))
-      await h.idle()
-      const result = await h.measure(() => interaction.run(h))
-      results.push({ name: interaction.name, ...result })
-      if (interaction.after) await act(async () => interaction.after(h))
-      await h.idle()
-    }
+    for (const interaction of INTERACTIONS) results.push(await runInteraction(h, interaction))
   } finally {
     await h.unmount()
   }

@@ -262,6 +262,7 @@ class SideSection extends StatelessWidget {
                 generation: sidebar.generation,
                 animate: recent,
                 currentPath: workspace.tabs.currentPath,
+                sharedMarks: workspace.sharedMarks,
                 writable: section.writable,
                 onOpen: onOpen,
                 onToggle: sidebar.toggle,

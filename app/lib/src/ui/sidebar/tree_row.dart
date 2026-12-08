@@ -4,6 +4,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../flip.dart';
@@ -33,6 +34,7 @@ class TreeRowTile extends StatelessWidget {
     required this.generation,
     required this.animate,
     required this.currentPath,
+    required this.sharedMarks,
     required this.writable,
     required this.onOpen,
     required this.onToggle,
@@ -44,6 +46,7 @@ class TreeRowTile extends StatelessWidget {
   // Whether the row's slide or fade from the last change still plays.
   final bool animate;
   final ValueListenable<String?> currentPath;
+  final ValueListenable<Map<String, SharedMark>> sharedMarks;
   // Whether its section takes moves.
   final bool writable;
   final void Function(String path, String title) onOpen;
@@ -58,11 +61,19 @@ class TreeRowTile extends StatelessWidget {
     Widget body = ValueSelector<String?, bool>(
       listenable: currentPath,
       select: (current) => path != null && current == path,
-      builder: (context, open, _) => RowBody(
+      builder: (context, open, mark) => RowBody(
         shown: shown,
         open: open,
+        mark: mark,
         onPressed: path == null ? () => onToggle(row.key) : () => onOpen(path, row.title),
       ),
+      child: path == null
+          ? null
+          : ValueSelector<Map<String, SharedMark>, SharedMark?>(
+              listenable: sharedMarks,
+              select: (marks) => marks[path],
+              builder: (context, mark, _) => SharedMarkIcon(mark: mark),
+            ),
     );
     if (path != null && writable) {
       body = _Dragging(path: path, title: row.title, onDrop: onDrop, child: body);
@@ -173,11 +184,19 @@ class _DragFeedback extends StatelessWidget {
 
 // The row's pressable part; public so render-scope tests can count its rebuilds.
 class RowBody extends StatelessWidget {
-  const RowBody({super.key, required this.shown, required this.open, required this.onPressed});
+  const RowBody({
+    super.key,
+    required this.shown,
+    required this.open,
+    required this.onPressed,
+    this.mark,
+  });
 
   final VisibleRow shown;
   final bool open;
   final VoidCallback onPressed;
+  // Its shared mark, which listens on its own.
+  final Widget? mark;
 
   @override
   Widget build(BuildContext context) {
@@ -219,7 +238,39 @@ class RowBody extends StatelessWidget {
               ),
             ),
           ],
+          ?mark,
         ],
+      ),
+    );
+  }
+}
+
+// A page shared with people shows a people mark; one shared by link, a globe.
+class SharedMarkIcon extends StatelessWidget {
+  const SharedMarkIcon({super.key, required this.mark});
+
+  final SharedMark? mark;
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = this.mark;
+    if (mark == null || (mark.people == 0 && mark.links == 0)) return const SizedBox.shrink();
+    final byLink = mark.links > 0;
+    final words = [
+      if (mark.people > 0)
+        mark.people == 1 ? 'Shared with 1 person' : 'Shared with ${mark.people} people',
+      if (byLink) 'Shared by link',
+    ].join(', ');
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: words,
+        child: Icon(
+          byLink ? Icons.public : Icons.people_outline,
+          size: 13,
+          color: Palette.of(context).faint,
+          semanticLabel: words,
+        ),
       ),
     );
   }

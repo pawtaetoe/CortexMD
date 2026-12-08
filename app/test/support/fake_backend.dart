@@ -654,8 +654,10 @@ class FakeBackend implements Backend {
   Future<void> revokeLink(String path, String id) async =>
       links[path]?.removeWhere((each) => each.id == id);
 
+  var marks = <SharedMark>[];
+
   @override
-  List<SharedMark> sharedMarks() => const [];
+  List<SharedMark> sharedMarks() => marks;
 
   final spaceList = <SpaceInfo>[];
   final members = <String, List<SpaceMember>>{};

@@ -163,6 +163,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/vaults/{vault_id}/shares/impact", get(shares::impact))
         .route("/vaults/{vault_id}/shares/end", post(shares::end))
+        .route("/vaults/{vault_id}/shares/forget", post(shares::forget))
         .route("/vaults/{vault_id}/shared-pages", get(shares::shared_pages))
         .route("/vaults/{vault_id}/comments", post(comments::post))
         .route("/vaults/{vault_id}/presence", post(spaces::presence))

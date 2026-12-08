@@ -64,6 +64,22 @@ impl Vault {
         Ok(id)
     }
 
+    // The page ids of the pages in Bin batch `batch`, as they were binned.
+    pub fn binned_page_ids(&self, batch: i64) -> Result<Vec<String>> {
+        let entry = self
+            .writer()?
+            .bin()?
+            .into_iter()
+            .find(|entry| entry.batch == batch)
+            .ok_or_else(|| VaultError::NotFound("that page is no longer in the Bin".to_owned()))?;
+        let mut ids = Vec::new();
+        for page in &entry.pages {
+            let bytes = self.writer()?.history_version(&page.hash)?;
+            ids.extend(page_id(&String::from_utf8_lossy(&bytes)));
+        }
+        Ok(ids)
+    }
+
     // The notes in a share root's namespace, by path.
     pub fn shared_notes(&self, scope: &ShareScope) -> Result<Vec<SharedFile>> {
         let mut files = Vec::new();
@@ -247,6 +263,31 @@ mod tests {
         let original = text(&vault, "work/acme.md");
         put(&mut vault, "work/acme.conflict-d1.md", &original);
         assert_eq!(vault.pages_with_id(&id).unwrap(), vec![acme]);
+    }
+
+    #[test]
+    fn a_bin_batch_names_the_page_ids_it_holds() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "acme.md", "# Acme\n");
+        put(&mut vault, "acme/notes.md", "# Notes\n");
+        put(&mut vault, "acme/plain.md", "# Plain\n");
+        let acme = VaultPath::parse("acme.md").unwrap();
+        let top = vault.assign_page_id(&acme, &human()).unwrap();
+        let below = vault
+            .assign_page_id(&VaultPath::parse("acme/notes.md").unwrap(), &human())
+            .unwrap();
+        let rev = vault.read(&acme).unwrap().1;
+        vault.bin_page(&acme, &rev, &human()).unwrap();
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        let mut ids = vault.binned_page_ids(batch).unwrap();
+        ids.sort();
+        let mut expected = vec![top, below];
+        expected.sort();
+        assert_eq!(ids, expected);
+        assert!(matches!(
+            vault.binned_page_ids(batch + 1),
+            Err(VaultError::NotFound(_))
+        ));
     }
 
     #[test]

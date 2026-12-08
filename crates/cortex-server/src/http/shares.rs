@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use vault_core::{Actor, ActorKind, VaultPath};
+use vault_core::{Actor, ActorKind, ErrorCode, VaultPath};
 
 use crate::db::shares::ShareRow;
 use crate::domain::directory::{DeviceSession, DirectoryError, LoginCode, VaultKind};
@@ -24,6 +24,14 @@ use crate::http::{ApiError, AppState, blocking};
 
 // Moving a page to the device only, outside the server.
 const LOCAL: &str = "local";
+// Page ids one forget may name; a Bin batch is a page and its sub-pages.
+const MAX_FORGOTTEN: usize = 10_000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Forgotten {
+    page_ids: Vec<String>,
+}
 
 #[derive(Deserialize)]
 pub struct PageQuery {
@@ -277,6 +285,35 @@ pub async fn end(
     .await?;
     let directory = Arc::clone(&state.directory);
     blocking(move || Ok(directory.end_page_shares(&vault_id, &ids)?)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// Ends the shares of pages deleted forever from the owner's Bin (docs/06 §10, Decided
+// Defaults 19), by the ids they held; an id some page still holds keeps its shares.
+pub async fn forget(
+    State(state): State<AppState>,
+    Extension(session): Extension<DeviceSession>,
+    Path(vault_id): Path<String>,
+    Json(forgotten): Json<Forgotten>,
+) -> Result<StatusCode, ApiError> {
+    let vault = owned(&state, &session, &vault_id).await?;
+    if forgotten.page_ids.len() > MAX_FORGOTTEN {
+        return Err(ApiError::Code(
+            ErrorCode::PathInvalid,
+            Some("Too many pages at once.".to_owned()),
+        ));
+    }
+    let ids = forgotten.page_ids;
+    let gone = on_vault(&vault.service, move |vault| {
+        let found = shares::locate_all(vault, &ids)?;
+        Ok(ids
+            .into_iter()
+            .filter(|id| !found.contains_key(id))
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    let directory = Arc::clone(&state.directory);
+    blocking(move || Ok(directory.end_page_shares(&vault_id, &gone)?)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

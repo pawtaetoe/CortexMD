@@ -978,6 +978,44 @@ async fn bin_suspends_a_share_and_restore_resumes_it() {
 }
 
 #[tokio::test]
+async fn deleting_forever_ends_a_binned_page_shares_at_once() {
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let acme = page_id(&s, ACME).await;
+    share(
+        &s,
+        "work/clients/acme2.md",
+        json!({ "user": "bob", "level": "view" }),
+    )
+    .await;
+    let live = page_id(&s, "work/clients/acme2.md").await;
+    let binning = Actor::new(ADMIN, ActorKind::Human);
+    on_alice(&s.server, move |vault| {
+        let page = path(ACME);
+        let rev = vault.read(&page).unwrap().1;
+        vault.bin_page(&page, &rev, &binning).unwrap();
+    })
+    .await;
+    let uri = format!("{VAULTS}/{}/shares/forget", s.vault);
+    let body = json!({ "pageIds": [acme, live] });
+    // Only the owner may; anyone else is told the vault doesn't exist.
+    let (status, _) = call(&s.server, Method::POST, &uri, &s.bob, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&s.server, Method::POST, &uri, &s.alice, Some(body)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // The binned page's share is gone at once; a page still in the vault keeps its own.
+    let left: Vec<String> = s
+        .server
+        .directory
+        .vault_shares(&s.vault)
+        .unwrap()
+        .into_iter()
+        .map(|share| share.page_id)
+        .collect();
+    assert_eq!(left, [live]);
+}
+
+#[tokio::test]
 async fn removing_a_person_ends_their_shares() {
     let s = setup().await;
     share_acme(&s, "view").await;

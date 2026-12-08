@@ -170,6 +170,13 @@ impl OwnShares<'_> {
             done => done,
         }
     }
+
+    // Ends the shares of pages deleted forever, by the ids they held.
+    async fn forget(&self, page_ids: &[String]) -> ApiResult<()> {
+        let route = format!("/api/v1/vaults/{}/shares/forget", segment(&self.vault_id));
+        let body = serde_json::json!({ "pageIds": page_ids });
+        self.api.post_done_with(&self.session, &route, &body).await
+    }
 }
 
 async fn own_shares(state: &AppState) -> CommandResult<OwnShares<'_>> {
@@ -277,6 +284,22 @@ pub(crate) async fn end_page_shares(state: &AppState, page: &VaultPath) -> Comma
     Ok(())
 }
 
+// Ends at once the shares of Server pages deleted forever from the Bin (docs/06 §10,
+// Decided Defaults 19). Offline, they end when the server's tombstones expire instead.
+pub(crate) async fn forget_page_shares(state: &AppState, page_ids: Vec<String>) {
+    if page_ids.is_empty() {
+        return;
+    }
+    let forgotten = match own_shares(state).await {
+        Ok(shares) => shares.forget(&page_ids).await.map_err(share_failed),
+        Err(error) => Err(error),
+    };
+    match forgotten {
+        Ok(()) => state.spaces.refresh_soon(),
+        Err(error) => eprintln!("Couldn't end the shares of pages deleted forever: {error:?}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -335,7 +358,8 @@ mod tests {
                             "losing": ["Bea", "Cy"], "gaining": [], "links": 1,
                         }))
                         .into_response(),
-                        (Method::DELETE, "shares") | (Method::POST, "shares/end") => {
+                        (Method::DELETE, "shares")
+                        | (Method::POST, "shares/end" | "shares/forget") => {
                             StatusCode::NO_CONTENT.into_response()
                         }
                         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
@@ -431,6 +455,25 @@ mod tests {
                 (Method::POST, "shares/end", "path=missing%2Emd"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn deleting_forever_names_the_page_ids_it_ends() {
+        let (url, heard) = fake().await;
+        let api = ServerApi::new();
+        let own = OwnShares {
+            api: &api,
+            session: session(&url),
+            vault_id: "u-alice".to_owned(),
+        };
+        let ids = ["0123456789ab".to_owned(), "ba9876543210".to_owned()];
+        own.forget(&ids).await.unwrap();
+        let heard = lock(&heard);
+        assert_eq!(
+            (heard[0].0.clone(), heard[0].1.as_str()),
+            (Method::POST, "shares/forget")
+        );
+        assert_eq!(heard[0].3, json!({ "pageIds": ids }));
     }
 
     #[tokio::test]

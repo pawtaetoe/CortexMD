@@ -1353,17 +1353,28 @@ pub async fn restore_binned(
     Ok(side.qualify(path.as_str()))
 }
 
+// Deletes a Bin item forever; on Server, its pages' shares end with it.
 #[tauri::command]
 pub async fn forget_binned(
     state: State<'_, AppState>,
     id: i64,
     side: Option<Side>,
 ) -> CommandResult<()> {
-    state
+    let side = side.unwrap_or_default();
+    let shared = side == Side::Server;
+    let page_ids = state
         .sides
-        .get(&side.unwrap_or_default())
-        .run(move |vault| vault.forget_binned(id))
+        .get(&side)
+        .run(move |vault| {
+            let page_ids = match shared {
+                true => vault.binned_page_ids(id)?,
+                false => Vec::new(),
+            };
+            vault.forget_binned(id)?;
+            Ok::<_, VaultError>(page_ids)
+        })
         .await??;
+    crate::share_commands::forget_page_shares(&state, page_ids).await;
     Ok(())
 }
 

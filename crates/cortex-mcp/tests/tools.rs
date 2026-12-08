@@ -162,6 +162,7 @@ async fn every_tool_is_listed() {
             "kb_read",
             "kb_review_note",
             "kb_search",
+            "kb_tasks",
         ],
     );
 }
@@ -635,6 +636,67 @@ async fn calendar_tools_create_list_move_and_tick() {
     assert_eq!(
         harness.call("cal_list", backwards).await.error_code(),
         "PATH_INVALID"
+    );
+}
+
+#[tokio::test]
+async fn kb_tasks_lists_every_task_line_with_its_filters() {
+    let work = note(
+        "hybrid",
+        "- [ ] Ship ⏫ 📅 2026-12-10 #release\n- [ ] Plan ⏳ 2026-12-08\n- [x] Done #release\n",
+    );
+    let home = note("hybrid", "- [ ] Paint 🛫 2026-12-01\n");
+    let harness = connect(&[("work.md", &work), ("home.md", &home)]).await;
+    let texts = |listed: &Value| -> Vec<String> {
+        listed["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let open = harness.call("kb_tasks", json!({})).await.ok();
+    assert_eq!(texts(&open), ["Ship #release", "Paint", "Plan"]);
+    let ship = &open["tasks"][0];
+    assert_eq!(ship["path"], "work.md");
+    assert_eq!(ship["line"], 5);
+    assert_eq!(ship["due"], "2026-12-10");
+    assert_eq!(ship["priority"], "high");
+    assert_eq!(ship["tags"], json!(["release"]));
+    assert_eq!(ship["rev_hash"], harness.rev("work.md"));
+    assert_eq!(open["tasks"][1]["start"], "2026-12-01");
+    assert_eq!(open["tasks"][2]["scheduled"], "2026-12-08");
+    assert!(open["tasks"][1].get("due").is_none());
+
+    let call = |args: Value| harness.call("kb_tasks", args);
+    let done = call(json!({ "status": "done" })).await.ok();
+    assert_eq!(texts(&done), ["Done #release"]);
+    let all_tagged = call(json!({ "status": "all", "tag": "#Release" }))
+        .await
+        .ok();
+    assert_eq!(texts(&all_tagged), ["Ship #release", "Done #release"]);
+    let undated = call(json!({ "no_due": true })).await.ok();
+    assert_eq!(texts(&undated), ["Paint", "Plan"]);
+    let due = call(json!({ "due_from": "2026-12-10", "due_to": "2026-12-10" }))
+        .await
+        .ok();
+    assert_eq!(texts(&due), ["Ship #release"]);
+    let on_page = call(json!({ "page": "home" })).await.ok();
+    assert_eq!(texts(&on_page), ["Paint"]);
+    let one = call(json!({ "limit": 1 })).await.ok();
+    assert_eq!(texts(&one), ["Ship #release"]);
+
+    let refused = [
+        json!({ "due_from": "2026-02-30" }),
+        json!({ "no_due": true, "due_to": "2026-12-10" }),
+    ];
+    for args in refused {
+        assert_eq!(call(args).await.error_code(), "PATH_INVALID");
+    }
+    assert_eq!(
+        call(json!({ "page": "gone" })).await.ok()["tasks"],
+        json!([])
     );
 }
 

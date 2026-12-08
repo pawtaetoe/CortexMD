@@ -421,6 +421,29 @@ async fn the_calendar_spans_both_sides() {
 }
 
 #[tokio::test]
+async fn tasks_span_both_sides_and_a_page_keeps_to_its_own() {
+    let harness = connect(
+        &[("launch.md", "- [ ] Ship\n")],
+        &[("dentist.md", "- [ ] Book\n")],
+    )
+    .await;
+    let paths = |listed: &Value| -> Vec<String> {
+        listed["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["path"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let all = harness.ok("kb_tasks", json!({})).await;
+    assert_eq!(paths(&all), ["launch.md", "@local/dentist.md"]);
+    let local = harness
+        .ok("kb_tasks", json!({ "page": "@local/dentist" }))
+        .await;
+    assert_eq!(paths(&local), ["@local/dentist.md"]);
+}
+
+#[tokio::test]
 async fn search_keeps_to_the_space_it_names() {
     let harness = connect(
         &[("alpha.md", "comet tail\n")],

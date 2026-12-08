@@ -166,6 +166,43 @@ pub(crate) struct CalListParams {
     pub to: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TaskStatusParam {
+    #[default]
+    Open,
+    Done,
+    All,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct TasksParams {
+    #[serde(default)]
+    pub status: TaskStatusParam,
+    #[schemars(description = "Only tasks due on or after this day, YYYY-MM-DD")]
+    #[serde(default)]
+    pub due_from: Option<String>,
+    #[schemars(description = "Only tasks due on or before this day, YYYY-MM-DD")]
+    #[serde(default)]
+    pub due_to: Option<String>,
+    #[schemars(description = "Only tasks without a due date; not with due_from or due_to")]
+    #[serde(default)]
+    pub no_due: bool,
+    #[schemars(description = "Only the tasks on this page")]
+    #[serde(default)]
+    pub page: Option<String>,
+    #[schemars(description = "Only tasks with this #tag, without the #, any case")]
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[schemars(description = "Most tasks to return (at most 500)")]
+    #[serde(default = "default_task_limit")]
+    pub limit: usize,
+}
+
+fn default_task_limit() -> usize {
+    100
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateEventParams {
     #[schemars(description = "<slug> or <parent-path>/<slug>, as for kb_create_note")]

@@ -46,6 +46,7 @@ import {
   ADMIN_TAB,
   CALENDAR_TAB,
   ISSUES_TAB,
+  changesTab,
   NEW_TAB,
   SETTINGS_TAB,
   activateTab,
@@ -98,9 +99,30 @@ import {
   serverInfo,
 } from './vault/vault.js'
 import { importProgressText, importedText } from './vault/notionImport.js'
-import { SIDE_LABELS, plainPath, sideOf } from './vault/sides.js'
+import {
+  isSpaceSide,
+  onSide,
+  plainPath,
+  sideLabel,
+  sideOf,
+  slugOfSide,
+  spaceOf,
+  spaceSide,
+} from './vault/sides.js'
+import { onSpaceRemoved, setEditing, setSpaceAgents } from './vault/spaces.js'
 import { switchVault } from './vault/vaultSwitch.js'
 import { useSyncStatus } from './vault/syncStatus.js'
+import { ChangesView } from './spaces/ChangesView.jsx'
+import { SpaceDialogs } from './spaces/SpaceDialogs.jsx'
+import { SpaceMenu } from './spaces/SpaceMenu.jsx'
+import { SpaceRemovedNotice } from './spaces/SpaceRemovedNotice.jsx'
+import {
+  AGENT_ACCESS,
+  spaceHolding,
+  spaceReadOnly,
+  spaceReadOnlyHint,
+} from './spaces/spaceRoles.js'
+import { useAccount, usePresence, useSpaces } from './spaces/useSpaces.js'
 import { isMobile, useCompact } from './ui/compact.js'
 import { noteSource, reducesMotion, showView } from './ui/viewTransition.js'
 
@@ -160,6 +182,11 @@ export function App({ vault, initial, onSwitched }) {
   // side each page is on.
   const [serverActive, setServerActive] = useState(false)
   const syncStatus = useSyncStatus(serverActive)
+  // The shared spaces beside it (docs/06), who else is editing their pages, and who this
+  // device is signed in as.
+  const { spaces, reload: reloadSpaces } = useSpaces(serverActive)
+  const presence = usePresence(spaces)
+  const account = useAccount(serverActive)
   // Goes up each time a join link paired this device, so Settings reads the server again.
   const [joins, setJoins] = useState(0)
   useEffect(() => {
@@ -224,6 +251,8 @@ export function App({ vault, initial, onSwitched }) {
   // Repository admin likewise, offered only while an admin token is set; the repository it
   // manages is kept on the device.
   const adminOpen = shownTab.kind === 'admin'
+  // A space's Recent changes likewise, one tab per space.
+  const changesOpen = shownTab.kind === 'changes'
   const adminTokenSet = useAdminTokenSet()
   const [adminRepo, setAdminRepo] = useState(() => readAdminRepo())
   const [shownIssue, setShownIssue] = useState(null)
@@ -361,14 +390,18 @@ export function App({ vault, initial, onSwitched }) {
     [tabsOn, setTabs, showTabs],
   )
 
-  // Closes the tabs of pages `gone(path)` says went (tabs.js `closeTabsOf`); if the active
-  // tab's did, the tab beside it shows, the open note saved first when `save`.
+  // Closes the tabs of pages `gone(path)` says went (tabs.js `closeTabsOf`), and of the other
+  // `kinds` given; if the active tab's did, the tab beside it shows, the open note saved
+  // first when `save`.
   const closePagesTabs = useCallback(
-    async (gone, save) => {
-      const change = (state) => closeTabsOf(state, gone)
+    async (gone, save, kinds = ['note']) => {
+      const change = (state) => closeTabsOf(state, gone, kinds)
       const tab = activeTab(tabsNow.current)
-      if (tab.kind === 'note' && gone(tab.path)) await showTabs(change, { save, arrive: true })
-      else setTabs(change)
+      if (kinds.includes(tab.kind) && gone(tab.path)) {
+        await showTabs(change, { save, arrive: true })
+      } else {
+        setTabs(change)
+      }
     },
     [showTabs, setTabs, tabsNow],
   )
@@ -494,6 +527,19 @@ export function App({ vault, initial, onSwitched }) {
     [recents, notes.items, openedPath],
   )
   const readOnly = Boolean(vault?.readOnly)
+  // Whether the page at `path` can't be changed here: the vault can't, or the page is in a
+  // space this user only views, or one that is archived (docs/06 §2).
+  const readOnlyOf = (path) => {
+    const space = spaceHolding(spaces, path)
+    return readOnly || Boolean(space && spaceReadOnly(space))
+  }
+  // Why: the vault's reason (PageMenu's own) when it is the vault, else the space's.
+  const readOnlyHintOf = (path) => {
+    const space = spaceHolding(spaces, path)
+    return !readOnly && space ? spaceReadOnlyHint(space) : undefined
+  }
+  const openSpace = spaceHolding(spaces, openedPath)
+  const openReadOnly = readOnlyOf(openedPath)
   // How the open page shows: its document, or its sub-pages' Table or Kanban (null: it has
   // none, so no choice).
   const pageView = hasSubPages(openedPath, titles) ? (views[openedPath] ?? 'document') : null
@@ -509,15 +555,15 @@ export function App({ vault, initial, onSwitched }) {
   const commands = useMemo(
     () =>
       paletteCommands({
-        // History and Move work from the document.
-        noteIsOpen: noteIsOpen && !folderShown,
+        // History and Move work from the document, of a page that can be changed.
+        noteIsOpen: noteIsOpen && !folderShown && !openReadOnly,
         readOnly,
         mobile: isMobile,
         nextView: pageView && nextView(pageView),
         templates,
         admin: adminTokenSet,
       }),
-    [noteIsOpen, folderShown, readOnly, pageView, templates, adminTokenSet],
+    [noteIsOpen, folderShown, openReadOnly, readOnly, pageView, templates, adminTokenSet],
   )
 
   // The note being edited as page moves take it (`{ path, saver, retarget }`), or null.
@@ -603,7 +649,7 @@ export function App({ vault, initial, onSwitched }) {
       const where = parent
         ? `inside ${title(parent)}`
         : across
-          ? `to ${SIDE_LABELS[side]}`
+          ? `to ${sideLabel(side)}`
           : 'to the top level'
       setNews(`Moved ${title(page) ?? 'the page'} ${where}`)
       const failed = (error) => setOpenError({ entry: null, message: errorMessage(error) })
@@ -698,8 +744,12 @@ export function App({ vault, initial, onSwitched }) {
   // The server was turned on or off, paired or signed out (vault.js `serverInfo`).
   const serverChanged = (info) => {
     setServerActive(Boolean(info.active))
-    // The Server side's pages close with it, their tabs too.
-    if (!info.active) closePagesTabs((path) => sideOf(path) === 'server', true)
+    // The Server side's pages and its spaces' close with it, their tabs too.
+    if (!info.active) {
+      // A Recent changes tab's path is its space's side.
+      const away = (path) => sideOf(path) === 'server' || isSpaceSide(path)
+      closePagesTabs(away, true, ['note', 'changes'])
+    }
     loadNotes()
   }
   const reportProblem = useCallback((message) => setOpenError({ entry: null, message }), [])
@@ -712,6 +762,133 @@ export function App({ vault, initial, onSwitched }) {
     if (repo) chooseAdminRepo(repo)
     showTabs((state) => (tabsOn ? focusOrOpen(state, ADMIN_TAB) : showInActive(state, ADMIN_TAB)))
   }
+
+  // A space's ⋯ menu, from its sidebar heading: `{ slug, anchor, opener }` while open.
+  const [spaceMenu, setSpaceMenu] = useState(null)
+  const openSpaceMenu = useCallback((slug, opener) => {
+    const { left, top, bottom } = opener.getBoundingClientRect()
+    // Its own button closes it again.
+    setSpaceMenu((current) =>
+      current?.opener === opener ? null : { slug, opener, anchor: { left, top, bottom } },
+    )
+  }, [])
+  const closeSpaceMenu = useCallback(
+    (returnFocus) => {
+      if (returnFocus) spaceMenu?.opener.focus()
+      setSpaceMenu(null)
+    },
+    [spaceMenu],
+  )
+  // The sheet a space change goes through (SpaceDialogs `dialog`), or null.
+  const [spaceDialog, setSpaceDialog] = useState(null)
+  // A space's Recent changes in its tab if one is open, else a new one; a phone shows them in
+  // place.
+  const showChanges = (slug) =>
+    showTabs((state) =>
+      tabsOn ? focusOrOpen(state, changesTab(slug)) : showInActive(state, changesTab(slug)),
+    )
+  // Closes a space's pages and its Recent changes, as when it is deleted or taken away.
+  const closeSpaceTabs = (slug) => {
+    const side = spaceSide(slug)
+    return closePagesTabs((path) => path === side || sideOf(path) === side, false, [
+      'note',
+      'changes',
+    ])
+  }
+  const runSpaceAction = async (id) => {
+    const space = spaces.find((each) => each.slug === spaceMenu?.slug)
+    closeSpaceMenu(true)
+    if (!space) return
+    if (id === 'changes') {
+      showChanges(space.slug)
+      return
+    }
+    const access = AGENT_ACCESS.find((each) => id === `agents-${each.id}`)
+    if (!access) {
+      setSpaceDialog({ kind: id, space })
+      return
+    }
+    try {
+      await setSpaceAgents(space.slug, access.id)
+      setNews(`Agent access to ${space.name}: ${access.label}`)
+      reloadSpaces()
+    } catch (error) {
+      setOpenError({ entry: null, message: errorMessage(error) })
+    }
+  }
+  // A space sheet's change was made (SpaceDialogs `onDone`).
+  const spaceDone = async ({ kind, space, page }, result) => {
+    reloadSpaces()
+    if (kind === 'new') {
+      setNews(`Made the space ${result.name}. Add members from its options.`)
+    } else if (kind === 'rename') {
+      setNews(`Renamed the space to ${result}`)
+    } else if (kind === 'transfer') {
+      setNews(`${result.name} now owns ${space.name}`)
+    } else if (kind === 'personal') {
+      setNews(`Moved ${space.name} back to your pages`)
+      await loadNotes()
+    } else if (kind === 'delete') {
+      setNews(`Deleted ${space.name}`)
+      await closeSpaceTabs(space.slug)
+      await loadNotes()
+    } else if (kind === 'make') {
+      setNews(`Made ${page.title} into the space ${result.name}`)
+      // Its pages left the Server side, saved before the sheet opened.
+      await closePagesTabs((path) => isWithin(path, page.path), false)
+      const items = await loadNotes()
+      const side = spaceSide(result.slug)
+      const top = items.find(
+        (item) =>
+          sideOf(item.path) === side &&
+          !plainPath(item.path).includes('/') &&
+          item.title === page.title,
+      )
+      if (top) await openNote(top)
+    }
+  }
+
+  // Spaces taken away from this device (docs/06 §7), each noticed until dismissed.
+  const [removedSpaces, setRemovedSpaces] = useState([])
+  const spaceRemovedNow = useRef(null)
+  useEffect(() => {
+    spaceRemovedNow.current = (removed) => {
+      setRemovedSpaces((list) => [...list.filter((each) => each.slug !== removed.slug), removed])
+      setNews(`You no longer have access to ${removed.name}`)
+      closeSpaceTabs(removed.slug)
+      loadNotes()
+      reloadSpaces()
+    }
+  })
+  useEffect(() => {
+    if (!serverActive) return undefined
+    const stop = onSpaceRemoved((removed) => spaceRemovedNow.current?.(removed)).catch(
+      () => () => {},
+    )
+    return () => {
+      stop.then((unlisten) => unlisten())
+    }
+  }, [serverActive])
+  // The first page kept from space `slug` in the Server pages' `orphaned/<slug>/`, or null.
+  const keptPageOf = (slug) => {
+    const top = onSide('server', `orphaned/${slug}`)
+    return (
+      notes.items
+        .filter((item) => item.path === `${top}.md` || item.path.startsWith(`${top}/`))
+        .sort((a, b) => a.path.localeCompare(b.path))[0] ?? null
+    )
+  }
+
+  // The space page this device says it is editing (docs/06 §8), so a repeat says nothing;
+  // switching or closing the page clears it.
+  const editingNow = useRef(null)
+  const sayEditing = useCallback((path) => {
+    if (editingNow.current === path) return
+    editingNow.current = path
+    // Only a hint to others: a failure changes nothing here.
+    setEditing(path).catch(() => {})
+  }, [])
+  useEffect(() => () => sayEditing(null), [openedPath, sayEditing])
 
   // Opens the inbox page a capture went to, so what was saved shows; no cursor, so a
   // phone's keyboard stays down.
@@ -903,6 +1080,7 @@ export function App({ vault, initial, onSwitched }) {
     setSwitching(true)
     setPaletteOpen(false)
     setPageMenu(null)
+    setSpaceMenu(null)
     setBinView(null)
     setMoving(null)
     const flushOpen = async () => {
@@ -994,6 +1172,16 @@ export function App({ vault, initial, onSwitched }) {
         await createAndOpen(path)
       } else if (id === 'move') {
         setMoving({ page: path, anchor, returnTo: opener })
+      } else if (id === 'make-space') {
+        // What was typed in it moves with it.
+        if (!(await saveOpenWithin(path))) {
+          keepUnsavedOpen()
+          return
+        }
+        const subPages = notes.items.filter((item) => isWithin(item.path, path)).length - 1
+        // The sheet returns focus where it opened from.
+        opener.focus()
+        setSpaceDialog({ kind: 'make', page: { ...entry, subPages } })
       } else if (id === 'history') {
         // The panel returns focus to whatever was focused when it opened.
         opener.focus()
@@ -1206,7 +1394,8 @@ export function App({ vault, initial, onSwitched }) {
   // On a phone, the page list shows in place of the main area.
   const pagesOnly =
     compact &&
-    (pagesShown || (!open && !calendarOpen && !issuesOpen && !settingsOpen && !adminOpen))
+    (pagesShown ||
+      (!open && !calendarOpen && !issuesOpen && !settingsOpen && !adminOpen && !changesOpen))
   const sidebar = (
     <Sidebar
       vault={vault}
@@ -1239,6 +1428,12 @@ export function App({ vault, initial, onSwitched }) {
       }}
       serverActive={serverActive}
       syncStatus={syncStatus}
+      spaces={spaces}
+      presence={presence}
+      onSpaceMenu={openSpaceMenu}
+      spaceMenuSlug={spaceMenu?.slug ?? null}
+      // Guests can't make spaces (docs/06 §3); nor can anyone before the account is known.
+      onNewSpace={account && !account.guest ? () => setSpaceDialog({ kind: 'new' }) : undefined}
     />
   )
 
@@ -1304,6 +1499,15 @@ export function App({ vault, initial, onSwitched }) {
                 <strong className="font-semibold">Read-only.</strong> A newer version of CortexMD
                 made this vault, so you can read and search your notes here but not change them.
                 Update CortexMD to edit them.
+              </div>
+            )}
+            {!readOnly && open && openSpace && spaceReadOnly(openSpace) && (
+              // As the vault's, for a page of a space this user only views, or an archived one.
+              <div
+                role="status"
+                className="shrink-0 border-b border-indigo-200 bg-indigo-50 px-6 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-100"
+              >
+                <strong className="font-semibold">Read-only.</strong> {spaceReadOnlyHint(openSpace)}
               </div>
             )}
             {importing?.total > 0 && (
@@ -1393,6 +1597,18 @@ export function App({ vault, initial, onSwitched }) {
                   }}
                 />
               )}
+              {removedSpaces.map((removed) => (
+                <SpaceRemovedNotice
+                  key={removed.slug}
+                  removed={removed}
+                  keptPage={keptPageOf(removed.slug)}
+                  onOpenKept={() => openNote(keptPageOf(removed.slug), 'body')}
+                  onDismiss={() => {
+                    focusPastNotice()
+                    setRemovedSpaces((list) => list.filter((each) => each.slug !== removed.slug))
+                  }}
+                />
+              ))}
               {openError && (
                 <div
                   role="alert"
@@ -1456,6 +1672,17 @@ export function App({ vault, initial, onSwitched }) {
                     onSettings={showSettings}
                   />
                 </div>
+              ) : changesOpen ? (
+                <div key={shownTab.id} className={`${enter} note-view`}>
+                  <ChangesView
+                    space={spaces.find((space) => spaceSide(space.slug) === shownTab.path) ?? null}
+                    slug={slugOfSide(shownTab.path)}
+                    self={account?.user ?? null}
+                    titles={titles}
+                    version={notes.items}
+                    onOpen={openNote}
+                  />
+                </div>
               ) : open && folderShown ? (
                 // The pane's height: the Table and board scroll inside, under the page bar.
                 <div key={`${shownTab.id}:${open.path}`} className={`${enter} note-view h-full`}>
@@ -1467,7 +1694,7 @@ export function App({ vault, initial, onSwitched }) {
                     onView={chooseView}
                     titles={titles}
                     version={notes.items}
-                    readOnly={readOnly}
+                    readOnly={openReadOnly}
                     onOpen={openNote}
                     onCreate={createAndOpen}
                     onChanged={loadNotes}
@@ -1484,6 +1711,13 @@ export function App({ vault, initial, onSwitched }) {
                 <div
                   key={`${shownTab.id}:${open.path}`}
                   className={`${enter} note-view flex min-h-full flex-col`}
+                  // Editing a space page tells its other members, until focus leaves it.
+                  onFocus={() =>
+                    spaceOf(open.path) !== null && !openReadOnly && sayEditing(open.path)
+                  }
+                  onBlur={(event) =>
+                    !event.currentTarget.contains(event.relatedTarget) && sayEditing(null)
+                  }
                 >
                   <NoteEditor
                     viewSwitch={pageView && <ViewSwitch view={pageView} onChange={chooseView} />}
@@ -1495,7 +1729,7 @@ export function App({ vault, initial, onSwitched }) {
                     onHistoryOpenChange={setHistoryOpen}
                     onOpen={openNote}
                     onOpenIssue={setShownIssue}
-                    issueRepos={readOnly ? undefined : issueRepos}
+                    issueRepos={openReadOnly ? undefined : issueRepos}
                     onTitleSaved={loadNotes}
                     onNoteCreated={loadNotes}
                     onCopyBinned={(copy) => {
@@ -1511,8 +1745,9 @@ export function App({ vault, initial, onSwitched }) {
                     onFoldsChange={foldsChanged}
                     foldsRef={foldsRef}
                     root={root}
-                    readOnly={readOnly}
+                    readOnly={openReadOnly}
                     labelSides={serverActive}
+                    editors={presence.get(open.path)}
                     compareRequest={open.compare}
                     copyOf={conflicts.get(open.path)}
                     onCompareCopy={() =>
@@ -1621,12 +1856,33 @@ export function App({ vault, initial, onSwitched }) {
             missing={pageMenu.missing}
             page={pageMenu.page}
             copyOf={conflicts.get(pageMenu.path)?.original}
-            readOnly={readOnly}
+            readOnly={readOnlyOf(pageMenu.path)}
+            readOnlyHint={readOnlyHintOf(pageMenu.path)}
             tabs={tabsOn}
             // Its review needs the open document's saver.
             reviewable={pageMenu.path === openedPath && !folderShown}
+            // One of the user's own Server pages; guests have none.
+            spaceable={sideOf(pageMenu.path) === 'server' && Boolean(account && !account.guest)}
             onRun={runPageAction}
             onClose={closePageMenu}
+          />
+        )}
+        {spaceMenu && spaces.some((space) => space.slug === spaceMenu.slug) && (
+          <SpaceMenu
+            space={spaces.find((space) => space.slug === spaceMenu.slug)}
+            anchor={spaceMenu.anchor}
+            opener={spaceMenu.opener}
+            onRun={runSpaceAction}
+            onClose={closeSpaceMenu}
+          />
+        )}
+        {spaceDialog && (
+          <SpaceDialogs
+            dialog={spaceDialog}
+            account={account}
+            onDone={spaceDone}
+            onChanged={reloadSpaces}
+            onClose={() => setSpaceDialog(null)}
           />
         )}
         {binView && (

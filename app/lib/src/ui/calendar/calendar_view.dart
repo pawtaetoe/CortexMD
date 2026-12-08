@@ -277,12 +277,17 @@ class EventChip extends StatelessWidget {
     required this.calendar,
     required this.onOpen,
     this.showTime = true,
+    this.fills = false,
   });
 
   final CalendarEvent event;
   final CalendarState calendar;
   final ValueChanged<CalendarEvent> onOpen;
   final bool showTime;
+  // Fills a Week block: the time on its own line, the title wrapped below as far as fits.
+  final bool fills;
+
+  static const _lineHeight = 1.3;
 
   void _moveBy(int days) => calendar.moveEvent(event, addDays(event.date, days));
 
@@ -291,6 +296,45 @@ class EventChip extends StatelessWidget {
     final palette = Palette.of(context);
     final allDay = event.time == null;
     final words = [if (showTime && !allDay) event.time!, event.title].join(' ');
+    final style = TextStyle(fontSize: Font.small, height: _lineHeight, color: palette.text);
+    Widget oneLine() => Text(
+      words,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    // As many lines as the block's height holds; the time alone on the first when two fit.
+    Widget wrapped() => LayoutBuilder(
+      builder: (context, size) {
+        final line = MediaQuery.textScalerOf(context).scale(Font.small) * _lineHeight;
+        final lines = ((size.maxHeight - 4) / line).floor();
+        if (lines < 2 || allDay || !showTime) {
+          return Text(
+            words,
+            maxLines: lines.clamp(1, 99),
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+        }
+        return Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: '${event.time!}\n',
+                style: TextStyle(color: palette.muted),
+              ),
+              TextSpan(
+                text: event.title,
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+          maxLines: lines,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+      },
+    );
     Widget chip({bool lifted = false}) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -298,12 +342,7 @@ class EventChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         border: lifted ? Border.all(color: palette.focus) : null,
       ),
-      child: Text(
-        words,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: Font.small, color: palette.text),
-      ),
+      child: fills && !lifted ? wrapped() : oneLine(),
     );
     return CallbackShortcuts(
       bindings: {
@@ -327,7 +366,10 @@ class EventChip extends StatelessWidget {
           label: '$words, ${_dayTitle(context, event.date)}. Alt and arrows move it.',
           padding: EdgeInsets.zero,
           radius: 4,
-          child: chip(),
+          // A block's title may be cut; hovering shows it whole.
+          child: fills
+              ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
+              : chip(),
         ),
       ),
     );
@@ -822,9 +864,12 @@ class _TimedBlock extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         border: Border(left: BorderSide(color: palette.accent, width: 2)),
       ),
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
+      // Clear of the accent edge, which the chip's fill would cover.
+      child: Padding(
+        padding: const EdgeInsets.only(left: 2),
+        child: SizedBox.expand(
+          child: EventChip(event: event, calendar: calendar, onOpen: onOpen, fills: true),
+        ),
       ),
     );
   }

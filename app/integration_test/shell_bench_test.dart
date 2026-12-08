@@ -1,9 +1,16 @@
-// Times the shell's interactions on a generated 10,000-page vault against docs/05 §6's
-// budgets, 20 rounds each, through the real app-core in a throwaway home folder. Run in
+// Times the shell's interactions on a generated 10,000-page vault (and 500 dated and Board
+// pages for the calendar and Table) against docs/05 §6's budgets, 20 rounds each, through
+// the real app-core in a throwaway home folder. Run in
 // profile mode (README); BENCH_BUDGET_FACTOR=3 allows 3× the budgets on noisy machines.
 import 'dart:io';
 
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
+import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/folder/folder_table.dart';
+import 'package:cortexmd/src/ui/share/share_dialog.dart';
+import 'package:cortexmd/src/ui/shell.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -23,6 +30,10 @@ const _budgets = {
   'Sidebar expand/collapse': 50.0,
   'Tab reorder': 50.0,
   'Section fold': 50.0,
+  // A view change reading the index, as a page switch reads a page.
+  'Calendar month switch': 100.0,
+  'Table sort': 50.0,
+  'Share dialog open': 50.0,
 };
 
 double _budgetFactor() {
@@ -44,6 +55,7 @@ void main() {
     final home = throwawayHome();
     final pages = vaultPages(_pages);
     writeVault(Directory('${home.path}/CortexMD'), pages);
+    writeViewPages(Directory('${home.path}/CortexMD'), todayDay());
     final workspace = await startRealApp(tester, home);
     final timer = FrameTimer();
     final tabs = workspace.tabs;
@@ -126,6 +138,51 @@ void main() {
         () => sidebar.toggleSection('local'),
         () => sidebar.foldedOf('local').value != folded,
       );
+      await rest();
+    }
+
+    // Calendar: the month forward, then back, each read from the index.
+    workspace.openCalendar();
+    await tester.pumpAndSettle();
+    final calendar = workspace.calendar;
+    for (var round = 0; round < _rounds; round++) {
+      final before = calendar.data.value;
+      await timer.time(
+        'Calendar month switch',
+        () => calendar.step(round.isEven ? 1 : -1),
+        () => calendar.data.value != before,
+      );
+      await rest();
+    }
+
+    // Table sort: the Board's 200 rows by priority, then reversed.
+    final board = sidebar.rowsOf('local').value.firstWhere((shown) => shown.row.title == 'Board');
+    await workspace.openPage(board.row.path!, 'Board');
+    workspace.views.set(board.row.path!, PageMode.table);
+    await tester.pumpAndSettle();
+    final folder = tester.widget<FolderTable>(find.byType(FolderTable)).folder;
+    for (var round = 0; round < _rounds; round++) {
+      final next = folder.sort.value.pressed('priority');
+      await timer.time(
+        'Table sort',
+        () => folder.sort.value = next,
+        () => find.byType(FolderTable).evaluate().isNotEmpty && folder.sort.value == next,
+      );
+      await rest();
+    }
+    workspace.views.set(board.row.path!, PageMode.document);
+    await tester.pumpAndSettle();
+
+    // Share dialog open: Local only here (no server), so it opens on its "can't share" state.
+    final shell = tester.element(find.byType(Shell));
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Share dialog open',
+        () => showShareDialog(shell, workspace, board.row.path!),
+        () => find.byType(ShareDialog).evaluate().isNotEmpty,
+      );
+      await rest();
+      Navigator.of(shell).pop();
       await rest();
     }
 

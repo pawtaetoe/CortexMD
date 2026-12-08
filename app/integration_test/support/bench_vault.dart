@@ -71,6 +71,37 @@ List<BenchPage> vaultPages(int count, {int seed = 0x5eedc0de}) {
   return pages;
 }
 
+const _statuses = ['active', 'review', 'backlog', 'done', 'archived'];
+
+// The calendar's and folder views' pages, beside the generated ones: `events` pages dated
+// two a day around `today`, and a Board page with `rows` sub-pages holding a status, tags
+// and a priority.
+void writeViewPages(Directory vault, String today, {int events = 300, int rows = 200}) {
+  final day = DateTime.parse(today);
+  String dated(int offset) => day.add(Duration(days: offset)).toIso8601String().substring(0, 10);
+  void page(String path, String frontmatter) {
+    final file = File('${vault.path}/$path')..parent.createSync(recursive: true);
+    file.writeAsStringSync('---\n$frontmatter---\n\n$_body\n');
+  }
+
+  page('Events.md', 'title: Events\n');
+  for (var index = 0; index < events; index++) {
+    final time = index.isEven ? 'time: "09:30"\n' : '';
+    page(
+      'Events/Event $index.md',
+      'title: Event $index\ndate: ${dated(index ~/ 2 - events ~/ 4)}\n$time',
+    );
+  }
+  page('Board.md', 'title: Board\n');
+  for (var index = 0; index < rows; index++) {
+    page(
+      'Board/Item $index.md',
+      'title: Item $index\nstatus: ${_statuses[index % _statuses.length]}\n'
+          'tags: [${_words[index % _words.length]}]\npriority: ${index * 7 % 31}\n',
+    );
+  }
+}
+
 void writeVault(Directory vault, List<BenchPage> pages) {
   for (final page in pages) {
     final file = File('${vault.path}/${page.path}');

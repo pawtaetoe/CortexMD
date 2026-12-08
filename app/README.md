@@ -39,10 +39,12 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
   --target=integration_test/shell_bench_test.dart
 ```
 
-`shell_bench_test.dart` writes the 10,000-page vault `bench/vaultTree.js` describes, times page switch, tab switch, palette open, palette selection change, sidebar expand, tab reorder and section fold 20 times each, from the action to the end of raster of the first frame showing it (the engine's `FrameTiming`), and prints p50/p95 against `docs/agent/05-operations.md` §6. It fails when a p95 is over budget; `BENCH_BUDGET_FACTOR=3` allows 3×.
+`shell_bench_test.dart` writes the 10,000-page vault `bench/vaultTree.js` describes, plus 300 dated pages and a Board page with 200 sub-pages, times page switch, tab switch, palette open, palette selection change, sidebar expand, tab reorder, section fold, calendar month switch, Table sort and Share dialog open 20 times each, from the action to the end of raster of the first frame showing it (the engine's `FrameTiming`), and prints p50/p95 against `docs/agent/05-operations.md` §6. It fails when a p95 is over budget; `BENCH_BUDGET_FACTOR=3` allows 3×.
 
 `editor_test.dart` checks that an edit saves exactly the Markdown md-codec writes for the document (and that opening a page saves nothing), then opens ten 5,000-line notes and times open, keystroke and selection change the same way, against the same section's budgets. With `SHOT_DIR` set it also writes `editor-selection.png` and `editor-edited.png` there.
 
 `tool/ime-probe.sh [log]` types pinyin through a real fcitx5 into the editor (`ime_probe_test.dart`), inside a private Xvfb and D-Bus session, and prints what the line showed and committed at each step.
 
 `screenshot_test.dart` writes `shell-<theme>.png`, `palette-<theme>.png` and `settings-<theme>.png`, light and dark, of the app over a copy of a vault: set `SHOT_VAULT` (the vault), `SHOT_DIR` (where to write), `SHOT_PAGE` (the page to open, as a vault path) and optionally `SHOT_QUERY` (what to search).
+
+`views_screenshot_test.dart` writes `calendar-<theme>.png`, `table-<theme>.png` and `kanban-<theme>.png` over a generated vault, and `share-<theme>.png` over the test `FakeBackend` (the real app here has no server), into `SHOT_DIR`.

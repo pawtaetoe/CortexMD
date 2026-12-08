@@ -1,7 +1,7 @@
 // The shared-element title (docs/03 §4, Shared Elements): a page's title flies from the
 // sidebar row or palette result clicked to its place atop the opened page, by transform
 // only, so the eye follows what was clicked. None under reduced motion.
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import 'motion.dart';
 

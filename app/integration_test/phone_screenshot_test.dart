@@ -1,7 +1,7 @@
 // Screenshots of the phone layout in SHOT_DIR, light then dark, at 390×844 with a status
-// bar and gesture bar: phone-{pages,page,drawer,search,calendar,issues,keyboard,dialog,
-// share}-<theme>.png, over the test FakeBackend with Android's look. Skips when SHOT_DIR is
-// unset (README).
+// bar and gesture bar: phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,
+// tasks-empty,settings,settings-advanced,keyboard,dialog,share}-<theme>.png, over the test
+// FakeBackend with Android's look. Skips when SHOT_DIR is unset (README).
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -9,6 +9,7 @@ import 'package:cortexmd/src/core/incoming_shares.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/phone_nav.dart';
+import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
 import 'package:cortexmd/src/ui/share_sheet.dart';
@@ -93,9 +94,36 @@ void main() {
       await tester.pump(_settle);
       await _shoot(boundary, '$out/phone-calendar-$name.png');
 
-      nav.go(Destination.issues);
+      backend.taskItems
+        ..clear()
+        ..addAll(sampleTasks());
+      nav.go(Destination.tasks);
+      workspace.tasks.showLayout(TasksLayout.list);
+      await workspace.tasks.reload();
       await tester.pump(_settle);
-      await _shoot(boundary, '$out/phone-issues-$name.png');
+      await _shoot(boundary, '$out/phone-tasks-list-$name.png');
+      workspace.tasks.showLayout(TasksLayout.board);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/phone-tasks-board-$name.png');
+      backend.taskItems.clear();
+      workspace.tasks.showLayout(TasksLayout.list);
+      await workspace.tasks.reload();
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/phone-tasks-empty-$name.png');
+
+      nav.go(Destination.settings);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/phone-settings-$name.png');
+      await tester.ensureVisible(find.text('Advanced'));
+      await tester.tap(find.text('Advanced'));
+      await tester.pump(_settle);
+      await tester.scrollUntilVisible(find.text('Repositories'), 300);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/phone-settings-advanced-$name.png');
+      await tester.tap(find.text('Advanced'));
+      await tester.pump(_settle);
+      nav.go(Destination.calendar);
+      await tester.pump(_settle);
 
       final shell = tester.element(find.byType(Shell));
       showNewEvent(shell, day: '2026-12-09', calendar: workspace.calendar, workspace: workspace);

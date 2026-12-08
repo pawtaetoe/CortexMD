@@ -6,6 +6,7 @@ import 'dart:convert';
 import '../editor/editor_backend.dart';
 import '../rust/api/app.dart';
 import '../rust/api/diagram.dart' as rust_diagram;
+import '../rust/api/import.dart';
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
@@ -15,10 +16,24 @@ import '../rust/api/spaces.dart';
 import '../rust/api/tree.dart';
 import '../rust/api/views.dart';
 import 'device_store.dart';
+import 'github_calls.dart';
+import 'people_calls.dart';
+import 'repo_admin_calls.dart';
 
 abstract interface class Backend implements EditorBackend {
   // What the window keeps on this device.
   DeviceStore get device;
+
+  // The GitHub Work tier, the repository admin screens, and people and join links.
+  GitHubCalls get github;
+
+  RepoAdminCalls get repoAdmin;
+
+  PeopleCalls get people;
+
+  // Imports the Notion export at `zip` where New page puts pages; again on the same zip
+  // resumes. Progress comes as `notion-import-progress` events.
+  Future<NotionImportDone> importNotion(String zip);
 
   // The open vault's folder, which keys what is kept per vault; null with none open.
   Future<String?> vaultRoot();
@@ -175,12 +190,27 @@ abstract interface class Backend implements EditorBackend {
 
 // app-core through flutter_rust_bridge.
 class RustBackend implements Backend {
-  RustBackend(this._app, this.device);
+  RustBackend(this._app, this.device)
+    : github = RustGitHubCalls(_app),
+      repoAdmin = RustRepoAdminCalls(_app),
+      people = RustPeopleCalls(_app);
 
   final CortexApp _app;
 
   @override
   final DeviceStore device;
+
+  @override
+  final GitHubCalls github;
+
+  @override
+  final RepoAdminCalls repoAdmin;
+
+  @override
+  final PeopleCalls people;
+
+  @override
+  Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);
 
   @override
   Future<String?> vaultRoot() => _app.vaultRoot();

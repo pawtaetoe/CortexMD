@@ -237,53 +237,6 @@ class _ServerSettingsState extends State<ServerSettings> {
   }
 }
 
-// Reads `load` once, showing a failure with Try again.
-mixin _Loads<W extends StatefulWidget, T> on State<W> {
-  T? loaded;
-  String? failure;
-
-  Future<T> load();
-
-  @override
-  void initState() {
-    super.initState();
-    reload();
-  }
-
-  Future<void> reload() async {
-    setState(() => failure = null);
-    try {
-      final value = await load();
-      if (mounted) setState(() => loaded = value);
-    } on Object catch (error) {
-      if (mounted) setState(() => failure = failureWords(error));
-    }
-  }
-
-  List<Widget> loadState(BuildContext context) {
-    final palette = Palette.of(context);
-    if (failure != null) {
-      return [
-        FailureLine(failure!),
-        const SizedBox(height: Space.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: LabelButton('Try again', onPressed: reload),
-        ),
-      ];
-    }
-    if (loaded == null) {
-      return [
-        Text(
-          'Reading…',
-          style: TextStyle(fontSize: Font.ui, color: palette.muted),
-        ),
-      ];
-    }
-    return const [];
-  }
-}
-
 class _AccountSection extends StatefulWidget {
   const _AccountSection({required this.backend});
 
@@ -293,7 +246,7 @@ class _AccountSection extends StatefulWidget {
   State<_AccountSection> createState() => _AccountSectionState();
 }
 
-class _AccountSectionState extends State<_AccountSection> with _Loads<_AccountSection, Account> {
+class _AccountSectionState extends State<_AccountSection> with Loads<_AccountSection, Account> {
   @override
   Future<Account> load() => widget.backend.account();
 
@@ -312,25 +265,13 @@ class _AccountSectionState extends State<_AccountSection> with _Loads<_AccountSe
       children: [
         ...loadState(context),
         if (account != null) ...[
-          SettingsRow(label: 'Name', child: _Value(account.name)),
-          SettingsRow(label: 'Email', child: _Value(account.email)),
-          SettingsRow(label: 'Role', child: _Value(role)),
+          SettingsRow(label: 'Name', child: SettingsValue(account.name)),
+          SettingsRow(label: 'Email', child: SettingsValue(account.email)),
+          SettingsRow(label: 'Role', child: SettingsValue(role)),
         ],
       ],
     );
   }
-}
-
-class _Value extends StatelessWidget {
-  const _Value(this.words);
-
-  final String words;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    words,
-    style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
-  );
 }
 
 class _DevicesSection extends StatefulWidget {
@@ -344,7 +285,7 @@ class _DevicesSection extends StatefulWidget {
 }
 
 class _DevicesSectionState extends State<_DevicesSection>
-    with _Loads<_DevicesSection, List<DeviceEntry>> {
+    with Loads<_DevicesSection, List<DeviceEntry>> {
   String? _revoking;
 
   @override
@@ -415,7 +356,7 @@ class _TokensSection extends StatefulWidget {
 }
 
 class _TokensSectionState extends State<_TokensSection>
-    with _Loads<_TokensSection, List<AgentTokenEntry>> {
+    with Loads<_TokensSection, List<AgentTokenEntry>> {
   final _name = TextEditingController();
   // The token just made, shown once until Done; never kept beyond this view.
   NewAgentToken? _made;

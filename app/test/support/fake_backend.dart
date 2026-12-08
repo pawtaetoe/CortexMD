@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/import.dart';
 import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
@@ -17,6 +18,8 @@ import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
+
+import 'fake_github.dart';
 
 TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => TreeRow(
   key: path.replaceFirst(RegExp(r'\.md$'), ''),
@@ -91,6 +94,41 @@ class FakeBackend implements Backend {
 
   @override
   final DeviceStore device;
+
+  @override
+  late final FakeGitHub github = FakeGitHub(onNote: (path, title) => pages['local']![path] = title);
+
+  @override
+  final FakeRepoAdmin repoAdmin = FakeRepoAdmin();
+
+  @override
+  late final FakePeople people = FakePeople(
+    onJoined: (server) {
+      serverUrl = server;
+      paired = true;
+      pages['server'] = {...serverPages};
+      return _server;
+    },
+  );
+
+  // Holds a Notion import until completed, to see its progress.
+  Completer<void>? importGate;
+  final imported = <String>[];
+
+  @override
+  Future<NotionImportDone> importNotion(String zip) async {
+    imported.add(zip);
+    await importGate?.future;
+    pages['local']!['Notion import.md'] = 'Notion import';
+    return const NotionImportDone(
+      page: 'Notion import.md',
+      pages: 340,
+      unresolved: 2,
+      unsupported: 1,
+      leftOut: 0,
+    );
+  }
+
   bool paired;
   // Each side's pages, path to title.
   final Map<String, Map<String, String>> pages;
@@ -351,13 +389,8 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<Account> account() async => Account(
-    name: 'Ada',
-    email: 'ada@example.com',
-    admin: true,
-    guest: false,
-    canEmail: canEmail,
-  );
+  Future<Account> account() async =>
+      Account(name: 'Ada', email: 'ada@example.com', admin: true, guest: false, canEmail: canEmail);
 
   // The server can send email, so sign-in by emailed link shows.
   var canEmail = true;
@@ -512,7 +545,7 @@ class FakeBackend implements Backend {
   final shares = <String, List<DirectAccess>>{};
   final links = <String, List<PublicLink>>{};
   var linksAvailable = true;
-  final people = [
+  final pickable = [
     const PickPerson(name: 'Grace Hopper', email: 'grace@example.com', user: 'grace', peer: true),
     const PickPerson(name: 'Alan Turing', email: 'alan@example.com', user: 'alan', peer: false),
   ];
@@ -530,7 +563,7 @@ class FakeBackend implements Backend {
     String? name,
     required String level,
   }) async {
-    final known = people.where((each) => each.user == user || each.email == email).firstOrNull;
+    final known = pickable.where((each) => each.user == user || each.email == email).firstOrNull;
     final access = DirectAccess(
       user: user ?? known?.user ?? 'guest-${email.hashCode}',
       name: known?.name ?? name ?? email ?? '',
@@ -559,7 +592,7 @@ class FakeBackend implements Backend {
   Future<AccessImpact> shareImpact(String path, String to) async => impact;
 
   @override
-  Future<List<PickPerson>> peopleToPick() async => people;
+  Future<List<PickPerson>> peopleToPick() async => pickable;
 
   @override
   Future<PageLinkList> pageLinks(String path) async =>

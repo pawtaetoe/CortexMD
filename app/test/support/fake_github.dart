@@ -1,0 +1,589 @@
+// In-memory GitHub Work tier, repository admin and people calls for widget tests: a
+// mirrored repository with a few issues and a project board, an admin token, Peers and the
+// server's people. Writes are kept in lists for tests to read.
+import 'package:cortexmd/src/core/github_calls.dart';
+import 'package:cortexmd/src/core/people_calls.dart';
+import 'package:cortexmd/src/core/repo_admin_calls.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/github.dart';
+import 'package:cortexmd/src/rust/api/github_admin.dart';
+import 'package:cortexmd/src/rust/api/people.dart';
+import 'package:cortexmd/src/rust/api/settings.dart';
+
+IssueSummary summaryOf(
+  int number,
+  String title, {
+  String state = 'open',
+  List<String> labels = const [],
+  bool pending = false,
+}) => IssueSummary(
+  issue: 'octo/notes#$number',
+  title: title,
+  state: state,
+  labels: labels,
+  assignees: number.isEven ? const ['ada'] : const [],
+  updatedAt: '2026-12-0${number % 9 + 1}T10:00:00Z',
+  pending: pending,
+);
+
+class FakeGitHub implements GitHubCalls {
+  FakeGitHub({required this.onNote});
+
+  // Makes the page Issue to Note made, as app-core would.
+  final void Function(String path, String title) onNote;
+  var token = 'saved';
+  var repos = ['octo/notes'];
+  var agentRepos = <String>[];
+  final list = [
+    summaryOf(12, 'Calendar week view drops all-day events', labels: ['bug']),
+    summaryOf(11, 'Share dialog: copy link twice', labels: ['bug', 'ui']),
+    summaryOf(10, 'Notion import resumes after a crash', labels: ['import']),
+    summaryOf(9, 'Ship the Issues board', labels: ['ui']),
+    summaryOf(8, 'Peers picker shows GitHub logins'),
+    summaryOf(7, 'Old sync bug', state: 'closed', labels: ['bug']),
+  ];
+  final created = <(String, String, String)>[];
+  final edits = <(String, IssueEdit)>[];
+  final comments = <(String, String)>[];
+  final resolved = <(String, bool)>[];
+  final statusMoves = <(String, String?)>[];
+  var changes = <QueuedChange>[];
+  GitHubProblem? problem;
+  var refreshes = 0;
+
+  GitHubSettings get _settings =>
+      GitHubSettings(token: token, repos: repos, agentRepos: agentRepos);
+
+  @override
+  Future<GitHubSettings> settings() async => _settings;
+
+  @override
+  Future<GitHubSettings> setToken(String token) async {
+    if (!token.startsWith('ghp_') && !token.startsWith('github_pat_')) {
+      throw const BridgeError(
+        code: 'PATH_INVALID',
+        message: 'That doesn’t look like a GitHub token. Paste a token that starts with ghp_ or github_pat_.',
+      );
+    }
+    this.token = 'saved';
+    return _settings;
+  }
+
+  @override
+  Future<GitHubSettings> removeToken() async {
+    token = 'none';
+    return _settings;
+  }
+
+  @override
+  Future<GitHubSettings> setRepos(List<String> repos, {bool agents = false}) async {
+    agents ? agentRepos = repos : this.repos = repos;
+    return _settings;
+  }
+
+  @override
+  Future<RepoChoices> availableRepos() async => const RepoChoices(
+    repos: [
+      RepoChoice(name: 'octo/notes', private: true, description: 'Notes app'),
+      RepoChoice(name: 'octo/site', private: false),
+    ],
+    more: false,
+  );
+
+  GitHubStatus get _status => GitHubStatus(
+    refreshing: false,
+    lastRefreshed: 1765180800,
+    problem: problem,
+    statusMoves: true,
+  );
+
+  @override
+  Future<GitHubStatus> status() async => _status;
+
+  @override
+  Future<GitHubStatus> refresh() async {
+    refreshes++;
+    return _status;
+  }
+
+  @override
+  Future<List<IssueProject>> projects(String repo) async => const [
+    IssueProject(
+      id: 'P1',
+      title: 'Roadmap',
+      canUpdate: true,
+      statusOptions: ['Todo', 'In progress', 'Done'],
+    ),
+  ];
+
+  @override
+  Future<List<IssueSummary>> issues(String repo, String state, {String? label}) async => [
+    for (final each in list)
+      if ((state == 'all' || each.state == state) && (label == null || each.labels.contains(label)))
+        each,
+  ];
+
+  @override
+  Future<IssueBoard> board(String repo, {String? project}) async {
+    final open = list.where((each) => each.state == 'open').toList();
+    return IssueBoard(
+      columns: [
+        IssueColumn(name: 'Todo', issues: open.sublist(0, 2)),
+        IssueColumn(name: 'In progress', issues: open.sublist(2, 4)),
+        IssueColumn(name: 'Done', issues: open.sublist(4)),
+      ],
+    );
+  }
+
+  @override
+  Future<IssueDetail> issue(String issue) async {
+    final summary = list.firstWhere((each) => each.issue == issue);
+    return IssueDetail(
+      summary: summary,
+      body: 'Steps to see it:\n\n1. Open the calendar.\n2. Switch to Week.',
+      author: 'grace',
+      createdAt: '2026-12-01T09:00:00Z',
+      statuses: const [IssueStatusIn(projectId: 'P1', project: 'Roadmap', status: 'Todo')],
+      subIssues: const [],
+      comments: const [
+        IssueComment(
+          id: 'c1',
+          author: 'ada',
+          body: 'Seen on Linux too.',
+          createdAt: '2026-12-02T09:00:00Z',
+          pending: false,
+        ),
+      ],
+      changes: changes,
+    );
+  }
+
+  @override
+  Future<QueuedWrite> createIssue(String repo, String title, String body) async {
+    created.add((repo, title, body));
+    final target = '$repo#local-${created.length}';
+    list.insert(
+      0,
+      IssueSummary(
+        issue: target,
+        title: title,
+        state: 'open',
+        labels: const [],
+        assignees: const [],
+        updatedAt: '2026-12-08T10:00:00Z',
+        pending: true,
+      ),
+    );
+    return QueuedWrite(opId: 'op-${created.length}', status: 'pending', target: target);
+  }
+
+  @override
+  Future<QueuedWrite> editIssue(String issue, IssueEdit edit, String baseUpdatedAt) async {
+    edits.add((issue, edit));
+    return QueuedWrite(opId: 'op-edit', status: 'pending', target: issue);
+  }
+
+  @override
+  Future<QueuedWrite> comment(String issue, String body) async {
+    comments.add((issue, body));
+    return QueuedWrite(opId: 'op-comment', status: 'pending', target: issue);
+  }
+
+  @override
+  Future<QueuedWrite> setStatus(String issue, String project, String? status) async {
+    statusMoves.add((issue, status));
+    return QueuedWrite(opId: 'op-status', status: 'pending', target: issue);
+  }
+
+  @override
+  Future<void> resolve(String opId, {required bool mine}) async {
+    resolved.add((opId, mine));
+    changes = [
+      for (final change in changes)
+        if (change.opId != opId) change,
+    ];
+  }
+
+  @override
+  Future<LinkedNote> issueNote(String issue) async {
+    final title = list.firstWhere((each) => each.issue == issue).title;
+    final path = '$title.md';
+    onNote(path, title);
+    return LinkedNote(path: path, title: title);
+  }
+}
+
+class FakeRepoAdmin implements RepoAdminCalls {
+  var token = 'saved';
+  var locked = false;
+  // Calls that changed something, in words, in order.
+  final calls = <String>[];
+  final secretNames = [
+    const SecretName(name: 'DEPLOY_KEY', updatedAt: '2026-11-30T12:00:00Z'),
+    const SecretName(name: 'NPM_TOKEN', updatedAt: '2026-10-02T08:00:00Z'),
+  ];
+  final people = [
+    const RepoCollaborator(login: 'ada', role: 'admin'),
+    const RepoCollaborator(login: 'grace', role: 'write'),
+  ];
+  var settingsView = const RepoSettingsView(
+    description: 'Notes app',
+    topics: ['notes', 'markdown'],
+    visibility: 'private',
+    defaultBranch: 'main',
+    branches: ['main', 'dev'],
+    hasIssues: true,
+    hasWiki: false,
+    hasProjects: true,
+    hasDiscussions: false,
+    allowMergeCommit: false,
+    allowSquashMerge: true,
+    allowRebaseMerge: true,
+    deleteBranchOnMerge: true,
+    archived: false,
+  );
+
+  AdminSettings get _settings =>
+      AdminSettings(token: token, login: token == 'none' ? null : 'ada', locked: locked);
+
+  @override
+  Future<AdminSettings> settings() async => _settings;
+
+  @override
+  Future<AdminSettings> setToken(String token) async {
+    this.token = 'saved';
+    return _settings;
+  }
+
+  @override
+  Future<AdminSettings> removeToken() async {
+    token = 'none';
+    return _settings;
+  }
+
+  @override
+  Future<AdminUnlock> unlock({required bool present}) async {
+    if (!present) throw const BridgeError(code: 'POLICY_DENIED', message: 'Unlock was cancelled.');
+    locked = false;
+    return const AdminUnlock(unlockedUntil: 1765181100);
+  }
+
+  @override
+  Future<List<String>> environments(String repo) async => const ['production'];
+
+  @override
+  Future<List<SecretName>> secrets(String repo, SecretPlace place) async => [...secretNames];
+
+  @override
+  Future<void> setSecret(String repo, SecretPlace place, String name, String value) async {
+    calls.add('set secret $name');
+    secretNames.add(SecretName(name: name, updatedAt: '2026-12-08T10:00:00Z'));
+  }
+
+  @override
+  Future<void> deleteSecret(String repo, SecretPlace place, String name) async {
+    calls.add('delete secret $name');
+    secretNames.removeWhere((each) => each.name == name);
+  }
+
+  @override
+  Future<List<ActionsVariable>> variables(String repo, String? environment) async => const [
+    ActionsVariable(name: 'NODE_VERSION', value: '22', updatedAt: '2026-11-01T10:00:00Z'),
+  ];
+
+  @override
+  Future<void> setVariable(String repo, String? environment, String name, String value) async =>
+      calls.add('set variable $name');
+
+  @override
+  Future<void> deleteVariable(String repo, String? environment, String name) async =>
+      calls.add('delete variable $name');
+
+  @override
+  Future<List<RepoCollaborator>> collaborators(String repo) async => [...people];
+
+  @override
+  Future<List<RepoInvitation>> invitations(String repo) async => const [
+    RepoInvitation(id: 4, login: 'alan', role: 'write', createdAt: '2026-12-07T10:00:00Z'),
+  ];
+
+  @override
+  Future<void> invite(String repo, String login, String role) async =>
+      calls.add('invite $login as $role');
+
+  @override
+  Future<void> setRole(String repo, String login, String role) async =>
+      calls.add('set $login to $role');
+
+  @override
+  Future<void> removeCollaborator(String repo, String login) async {
+    calls.add('remove $login');
+    people.removeWhere((each) => each.login == login);
+  }
+
+  @override
+  Future<void> cancelInvitation(String repo, int id) async => calls.add('cancel invitation $id');
+
+  @override
+  Future<List<RepoRuleset>> rulesets(String repo) async => const [
+    RepoRuleset(id: 1, name: 'Protect main', target: 'branch', enforcement: 'active'),
+  ];
+
+  @override
+  Future<void> setEnforcement(String repo, int id, String enforcement) async =>
+      calls.add('ruleset $id $enforcement');
+
+  @override
+  Future<void> protectDefault(
+    String repo, {
+    required bool requirePullRequest,
+    required bool blockForcePush,
+  }) async => calls.add('protect default');
+
+  @override
+  Future<WorkflowRuns> runs(String repo, int page) async => const WorkflowRuns(
+    runs: [
+      WorkflowRun(
+        id: 31,
+        name: 'CI',
+        branch: 'main',
+        event: 'push',
+        status: 'completed',
+        conclusion: 'failure',
+        createdAt: '2026-12-08T09:00:00Z',
+        url: 'https://github.com/octo/notes/actions/runs/31',
+      ),
+      WorkflowRun(
+        id: 30,
+        name: 'CI',
+        branch: 'dev',
+        event: 'push',
+        status: 'in_progress',
+        createdAt: '2026-12-08T08:00:00Z',
+        url: 'https://github.com/octo/notes/actions/runs/30',
+      ),
+    ],
+    more: false,
+  );
+
+  @override
+  Future<void> rerunFailed(String repo, int id) async => calls.add('rerun $id');
+
+  @override
+  Future<void> cancelRun(String repo, int id) async => calls.add('cancel run $id');
+
+  @override
+  Future<List<RepoWorkflow>> workflows(String repo) async => const [
+    RepoWorkflow(
+      id: 5,
+      name: 'Release',
+      path: '.github/workflows/release.yml',
+      dispatchable: true,
+      inputs: [],
+    ),
+  ];
+
+  @override
+  Future<void> dispatch(
+    String repo,
+    int workflowId,
+    String gitRef,
+    List<(String, String)> inputs,
+  ) async => calls.add('dispatch $workflowId on $gitRef');
+
+  @override
+  Future<List<RepoHook>> hooks(String repo) async => const [
+    RepoHook(
+      id: 7,
+      url: 'https://hooks.example.com/notes',
+      events: ['push'],
+      active: true,
+      contentType: 'json',
+      lastStatus: 200,
+    ),
+  ];
+
+  @override
+  Future<void> addHook(
+    String repo,
+    String url, {
+    String? secret,
+    required List<String> events,
+  }) async => calls.add('add hook $url');
+
+  @override
+  Future<void> deleteHook(String repo, int id) async => calls.add('delete hook $id');
+
+  @override
+  Future<void> pingHook(String repo, int id) async => calls.add('ping hook $id');
+
+  @override
+  Future<List<RepoDeployKey>> deployKeys(String repo) async => const [
+    RepoDeployKey(id: 9, title: 'Backup server', readOnly: true, createdAt: '2026-09-01T10:00:00Z'),
+  ];
+
+  @override
+  Future<void> addDeployKey(
+    String repo,
+    String title,
+    String key, {
+    required bool readOnly,
+  }) async => calls.add('add key $title');
+
+  @override
+  Future<void> deleteDeployKey(String repo, int id) async => calls.add('delete key $id');
+
+  @override
+  Future<RepoSettingsView> repoSettings(String repo) async => settingsView;
+
+  @override
+  Future<RepoSettingsView> updateRepo(String repo, RepoSettingsChange change) async {
+    calls.add('update ${change.visibility ?? 'settings'}');
+    return settingsView;
+  }
+
+  @override
+  Future<void> setTopics(String repo, List<String> topics) async =>
+      calls.add('topics ${topics.join(',')}');
+
+  @override
+  Future<void> archive(String repo) async => calls.add('archive');
+}
+
+class FakePeople implements PeopleCalls {
+  FakePeople({required this.onJoined});
+
+  final ServerState Function(String server) onJoined;
+  JoinLink? waiting;
+  final joins = <(String, String, String)>[];
+  final emailed = <String>[];
+  var kept = 'device';
+  final peerList = <Peer>[
+    const Peer(id: 'p1', name: 'Grace Hopper', email: 'grace@example.com', githubLogin: 'grace-h'),
+  ];
+  final serverList = <ServerPerson>[
+    const ServerPerson(
+      user: 'ada',
+      name: 'Ada',
+      email: 'ada@example.com',
+      admin: true,
+      guest: false,
+      devices: 2,
+      invitePending: false,
+      createdAt: 1765180800,
+    ),
+    const ServerPerson(
+      user: 'alan',
+      name: 'Alan Turing',
+      email: 'alan@example.com',
+      admin: false,
+      guest: true,
+      devices: 0,
+      invitePending: true,
+      createdAt: 1765180800,
+    ),
+  ];
+  final removed = <String>[];
+
+  @override
+  JoinLink? takeJoinLink() {
+    final link = waiting;
+    waiting = null;
+    return link;
+  }
+
+  @override
+  JoinLink readJoinLink(String text) {
+    final uri = Uri.tryParse(text);
+    final server = uri?.queryParameters['server'];
+    final code = uri?.queryParameters['code'];
+    if (uri?.scheme != 'cortexmd' || server == null || code == null) {
+      throw const BridgeError(code: 'PATH_INVALID', message: 'That isn’t a CortexMD invite link.');
+    }
+    return JoinLink(server: server, host: Uri.parse(server).host, code: code);
+  }
+
+  @override
+  void joinLinkArrived(String text) => waiting = readJoinLink(text);
+
+  @override
+  Future<ServerState> joinServer(String server, String code, String deviceName) async {
+    if (code == 'USED') {
+      throw const BridgeError(
+        code: 'PAIRING',
+        message: 'That invite was already used. Ask for a new one.',
+      );
+    }
+    joins.add((server, code, deviceName));
+    return onJoined(server);
+  }
+
+  @override
+  Future<void> signInByEmail(String server, String email) async => emailed.add(email);
+
+  @override
+  Future<DeviceCode> deviceCode() async =>
+      const DeviceCode(code: 'WXYZ-5678', expiresAt: 1765181400);
+
+  @override
+  Future<List<ServerPerson>> serverPeople() async => [...serverList];
+
+  @override
+  Future<PersonInvite> invitePerson(String name, String email) async => const PersonInvite(
+    user: 'new',
+    link: 'cortexmd://join?server=https%3A%2F%2Fcortex.example.com&code=INVITE-1',
+    emailed: false,
+  );
+
+  @override
+  Future<PersonInvite> reinvitePerson(String user) async => const PersonInvite(
+    user: 'alan',
+    link: 'cortexmd://join?server=https%3A%2F%2Fcortex.example.com&code=INVITE-2',
+    emailed: true,
+  );
+
+  @override
+  Future<void> promotePerson(String user) async {}
+
+  @override
+  Future<void> removePerson(String user) async {
+    removed.add(user);
+    serverList.removeWhere((each) => each.user == user);
+  }
+
+  @override
+  Future<PeerList> peers() async => PeerList(peers: [...peerList], kept: kept);
+
+  @override
+  Future<Peer> addPeer(String name, String email, {String? githubLogin}) async {
+    final peer = Peer(
+      id: 'p${peerList.length + 1}',
+      name: name,
+      email: email,
+      githubLogin: githubLogin,
+    );
+    peerList.add(peer);
+    return peer;
+  }
+
+  @override
+  Future<Peer> editPeer(String id, {String? name, String? email, String? githubLogin}) async {
+    final at = peerList.indexWhere((each) => each.id == id);
+    final old = peerList[at];
+    final peer = Peer(
+      id: id,
+      name: name ?? old.name,
+      email: email ?? old.email,
+      githubLogin: githubLogin == null
+          ? old.githubLogin
+          : githubLogin.isEmpty
+          ? null
+          : githubLogin,
+    );
+    peerList[at] = peer;
+    return peer;
+  }
+
+  @override
+  Future<void> removePeer(String id) async => peerList.removeWhere((each) => each.id == id);
+}

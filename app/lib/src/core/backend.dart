@@ -1,10 +1,12 @@
 // What the window asks of app-core. The app talks to `RustBackend`; widget tests give the
 // shell an in-memory one. Sides are named as app-core's commands take them: `local`,
 // `server`, `space:<slug>` or `shared:<root-slug>`.
+import 'dart:convert';
+
 import '../editor/markdown_codec.dart';
 import '../rust/api/app.dart';
 import '../rust/api/page.dart';
-import '../rust/api/page.dart' as rust_page show docOf, markdownOf;
+import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
 import '../rust/api/settings.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
@@ -24,8 +26,17 @@ abstract interface class Backend implements MarkdownCodec {
 
   Future<PageDoc> readPage(String path);
 
-  // Saves `body` over `base`, merging writes made since (docs/03 §2).
-  Future<SaveOutcome> savePage(String path, NoteBase base, String body);
+  // Saves `frontmatter` and `body` over `base`, merging writes made since (docs/03 §2).
+  Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body);
+
+  // As `markdownOf`, worked out off the UI thread, for saves.
+  Future<String> pageMarkdown(String docJson);
+
+  // `frontmatter` with `edits` (key to JSON value, `null` removes); refuses a wrong shape.
+  EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits);
+
+  // The file an `![[…]]` embed on `page` names.
+  Future<Attachment> attachment(String page, String src);
 
   Future<List<SearchHit>> search(String query);
 
@@ -184,8 +195,25 @@ class RustBackend implements Backend {
   Future<PageDoc> readPage(String path) => _app.readPage(path: path);
 
   @override
-  Future<SaveOutcome> savePage(String path, NoteBase base, String body) =>
-      _app.savePage(path: path, base: base, body: body);
+  Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) =>
+      _app.savePage(path: path, base: base, frontmatter: frontmatter, body: body);
+
+  @override
+  Future<String> pageMarkdown(String docJson) => rust_page.pageMarkdown(docJson: docJson);
+
+  @override
+  EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits) =>
+      rust_page.setProperties(
+        path: path,
+        frontmatter: frontmatter,
+        edits: [
+          for (final MapEntry(:key, :value) in edits.entries)
+            PropertyEdit(key: key, valueJson: value == null ? null : jsonEncode(value)),
+        ],
+      );
+
+  @override
+  Future<Attachment> attachment(String page, String src) => _app.attachment(page: page, src: src);
 
   @override
   String markdownOf(String docJson) => rust_page.markdownOf(docJson: docJson);

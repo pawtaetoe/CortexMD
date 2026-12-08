@@ -4,14 +4,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use app_core::sides::Side;
 use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
 use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus};
 use crate::api::tree::SideTree;
 use crate::core_calls::{
-    Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved, ServerActive,
-    VaultOpen, base_of, on_runtime, side_named, stores, typed,
+    AttachmentInfo, Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved,
+    ServerActive, VaultOpen, base_of, on_runtime, side_named, stores, typed,
 };
 use crate::events::DartEvents;
 use crate::frb_generated::StreamSink;
@@ -63,6 +64,15 @@ pub struct AppEvent {
 pub struct BridgeError {
     pub code: String,
     pub message: String,
+}
+
+// An embedded file on disk: `size` in bytes; an image's or PDF's first page's size, when
+// known, to keep its shape before it loads.
+pub struct Attachment {
+    pub path: String,
+    pub size: u64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
 }
 
 pub struct SearchHit {
@@ -182,12 +192,13 @@ impl CortexApp {
         .await
     }
 
-    // Saves `body` over `base`, merging writes made since it loaded (docs/03 §2, Editor
-    // Saves); the frontmatter is kept as `base` has it.
+    // Saves `frontmatter` and `body` over `base`, merging writes made since it loaded
+    // (docs/03 §2, Editor Saves).
     pub async fn save_page(
         &self,
         path: String,
         base: NoteBase,
+        frontmatter: String,
         body: String,
     ) -> Result<SaveOutcome, BridgeError> {
         let app = Arc::clone(&self.app);
@@ -197,7 +208,6 @@ impl CortexApp {
                 "body": base.body,
                 "review": base.review,
             }))?;
-            let frontmatter = base.frontmatter.clone();
             let saved: NoteSaved = typed(app.save_note(path, parts, frontmatter, body).await?)?;
             Ok(match saved {
                 NoteSaved::Saved { note, merged } => SaveOutcome {
@@ -222,6 +232,29 @@ impl CortexApp {
                     doc_json: None,
                     copy: Some(copy),
                 },
+            })
+        })
+        .await
+    }
+
+    // The file `src` names (an `![[…]]` embed's target) for the page at `page`, on that
+    // page's side.
+    pub async fn attachment(&self, page: String, src: String) -> Result<Attachment, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let (side, _) = Side::of(&page);
+            let info: AttachmentInfo = typed(app.attachment_info(side.qualify(&src)).await?)?;
+            let size = |key: &str| {
+                info.media
+                    .as_ref()
+                    .and_then(|media| media.get(key))
+                    .and_then(serde_json::Value::as_f64)
+            };
+            Ok(Attachment {
+                width: size("width"),
+                height: size("height"),
+                path: info.path,
+                size: info.size,
             })
         })
         .await
@@ -368,7 +401,8 @@ impl CortexApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::page::{doc_of, markdown_of};
+    use crate::api::page::{doc_of, markdown_of, set_properties};
+    use crate::api::views::PropertyEdit;
 
     fn started(dir: &std::path::Path) -> CortexApp {
         let paths = StartPaths {
@@ -507,9 +541,15 @@ mod tests {
         let app = started(dir.path());
         let outcome = runtime().block_on(async {
             let page = app.read_page("plan.md".to_owned()).await.unwrap();
-            app.save_page("plan.md".to_owned(), page.note, "New text\n".to_owned())
-                .await
-                .unwrap()
+            let frontmatter = page.note.frontmatter.clone();
+            app.save_page(
+                "plan.md".to_owned(),
+                page.note,
+                frontmatter,
+                "New text\n".to_owned(),
+            )
+            .await
+            .unwrap()
         });
         assert_eq!(outcome.status, SaveStatus::Saved);
         assert_eq!(outcome.doc_json, None);
@@ -534,6 +574,7 @@ mod tests {
             app.save_page(
                 "plan.md".to_owned(),
                 page.note,
+                String::new(),
                 "one\n\ntwo\n\nTHREE\n".to_owned(),
             )
             .await
@@ -543,6 +584,45 @@ mod tests {
         assert_eq!(outcome.note.unwrap().body, "ONE\n\ntwo\n\nTHREE\n");
         let doc: serde_json::Value = serde_json::from_str(&outcome.doc_json.unwrap()).unwrap();
         assert_eq!(doc["content"][0]["content"][0]["text"], "ONE");
+    }
+
+    #[test]
+    fn a_property_change_saves_with_the_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("CortexMD/plan.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "---\ntitle: Plan\n---\nText\n").unwrap();
+        let app = started(dir.path());
+        let outcome = runtime().block_on(async {
+            let page = app.read_page("plan.md".to_owned()).await.unwrap();
+            assert_eq!(page.note.properties.as_deref(), Some(r#"{"title":"Plan"}"#));
+            let edited = set_properties(
+                "plan.md".to_owned(),
+                page.note.frontmatter.clone(),
+                vec![PropertyEdit {
+                    key: "tags".to_owned(),
+                    value_json: Some(r#"["work"]"#.to_owned()),
+                }],
+            )
+            .unwrap();
+            assert_eq!(
+                edited.properties.as_deref(),
+                Some(r#"{"tags":["work"],"title":"Plan"}"#)
+            );
+            app.save_page(
+                "plan.md".to_owned(),
+                page.note,
+                edited.frontmatter,
+                "Text\n".to_owned(),
+            )
+            .await
+            .unwrap()
+        });
+        assert_eq!(outcome.status, SaveStatus::Saved);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "---\ntitle: Plan\ntags:\n- work\n---\nText\n"
+        );
     }
 
     #[test]

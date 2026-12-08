@@ -8,29 +8,65 @@ import 'app.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'views.dart';
+
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+
+EditedProperties setProperties({
+  required String path,
+  required String frontmatter,
+  required List<PropertyEdit> edits,
+}) => RustLib.instance.api.crateApiPageSetProperties(
+  path: path,
+  frontmatter: frontmatter,
+  edits: edits,
+);
 
 String markdownOf({required String docJson}) =>
     RustLib.instance.api.crateApiPageMarkdownOf(docJson: docJson);
 
+Future<String> pageMarkdown({required String docJson}) =>
+    RustLib.instance.api.crateApiPagePageMarkdown(docJson: docJson);
+
 String docOf({required String markdown}) =>
     RustLib.instance.api.crateApiPageDocOf(markdown: markdown);
+
+class EditedProperties {
+  final String frontmatter;
+  final String? properties;
+
+  const EditedProperties({required this.frontmatter, this.properties});
+
+  @override
+  int get hashCode => frontmatter.hashCode ^ properties.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EditedProperties &&
+          runtimeType == other.runtimeType &&
+          frontmatter == other.frontmatter &&
+          properties == other.properties;
+}
 
 class NoteBase {
   final String frontmatter;
   final String body;
   final String review;
   final String rev;
+  final String? properties;
 
   const NoteBase({
     required this.frontmatter,
     required this.body,
     required this.review,
     required this.rev,
+    this.properties,
   });
 
   @override
-  int get hashCode => frontmatter.hashCode ^ body.hashCode ^ review.hashCode ^ rev.hashCode;
+  int get hashCode =>
+      frontmatter.hashCode ^ body.hashCode ^ review.hashCode ^ rev.hashCode ^ properties.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -40,7 +76,8 @@ class NoteBase {
           frontmatter == other.frontmatter &&
           body == other.body &&
           review == other.review &&
-          rev == other.rev;
+          rev == other.rev &&
+          properties == other.properties;
 }
 
 class PageDoc {

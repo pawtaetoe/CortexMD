@@ -32,6 +32,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   String appVersion();
 
+  Future<Attachment> attachment({required String page, required String src});
+
   Future<List<BinEntry>> bin({required String side});
 
   Future<void> binPage({required String path});
@@ -106,6 +108,7 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<SaveOutcome> savePage({
     required String path,
     required NoteBase base,
+    required String frontmatter,
     required String body,
   });
 
@@ -176,6 +179,28 @@ class AppEvent {
           runtimeType == other.runtimeType &&
           name == other.name &&
           payload == other.payload;
+}
+
+class Attachment {
+  final String path;
+  final BigInt size;
+  final double? width;
+  final double? height;
+
+  const Attachment({required this.path, required this.size, this.width, this.height});
+
+  @override
+  int get hashCode => path.hashCode ^ size.hashCode ^ width.hashCode ^ height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Attachment &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          size == other.size &&
+          width == other.width &&
+          height == other.height;
 }
 
 class BinEntry {

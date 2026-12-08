@@ -89,7 +89,7 @@ fn event_properties(
     properties
 }
 
-fn edits_of(edits: Vec<PropertyEdit>) -> Result<Vec<(String, Value)>, BridgeError> {
+pub(crate) fn edits_of(edits: Vec<PropertyEdit>) -> Result<Vec<(String, Value)>, BridgeError> {
     edits
         .into_iter()
         .map(|edit| {

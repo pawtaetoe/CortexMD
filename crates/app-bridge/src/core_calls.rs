@@ -42,6 +42,7 @@ pub(crate) fn base_of(note: NoteBody) -> NoteBase {
         body: note.body,
         review: note.review,
         rev: note.rev,
+        properties: note.properties.as_ref().map(ToString::to_string),
     }
 }
 
@@ -51,6 +52,13 @@ pub(crate) enum NoteSaved {
     Saved { note: NoteBody, merged: bool },
     Conflict { note: NoteBody, copy: String },
     Deleted { copy: String },
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AttachmentInfo {
+    pub path: String,
+    pub size: u64,
+    pub media: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]

@@ -69,9 +69,10 @@ class NoteSaver {
     required this.onSaved,
     this.delay = saveDelay,
   }) : _base = page.note,
-       _title = page.title,
+       _frontmatter = page.note.frontmatter,
        _loadedJson = page.docJson,
-       _savedVersion = editor.version;
+       _savedVersion = editor.version,
+       properties = ValueNotifier(propertiesOf(page.note.properties));
 
   final String path;
   final Backend backend;
@@ -80,9 +81,12 @@ class NoteSaver {
   final void Function(PageDoc page) onSaved;
   final Duration delay;
   final state = ValueNotifier<SaveState>(const SaveIdle());
+  // The page's properties as edited; null when its frontmatter can't be read.
+  final ValueNotifier<Map<String, Object?>?> properties;
 
   NoteBase _base;
-  final String? _title;
+  // The frontmatter block as edited, saved with the body.
+  String _frontmatter;
   // The document as read, whose Markdown is the body shown until the first save.
   String? _loadedJson;
   String? _shownBody;
@@ -93,7 +97,19 @@ class NoteSaver {
   var _closed = false;
   var _retrying = false;
 
-  bool get _dirty => editor.version != _savedVersion;
+  bool get _dirty => editor.version != _savedVersion || _frontmatter != _base.frontmatter;
+
+  String? get _title => properties.value?['title'] as String?;
+
+  // Sets property `key` (removes it on null), saved with the body; app-core refuses a value
+  // of the wrong shape, which throws.
+  void setProperty(String key, Object? value) {
+    if (_closed) return;
+    final edited = backend.setProperties(path, _frontmatter, {key: value});
+    _frontmatter = edited.frontmatter;
+    properties.value = propertiesOf(edited.properties);
+    schedule();
+  }
 
   // Edits wait to be saved, or a save failed.
   bool get hasUnsaved => !_closed && _dirty;
@@ -135,6 +151,7 @@ class NoteSaver {
       _timer?.cancel();
       _closed = true;
       state.dispose();
+      properties.dispose();
     });
   }
 
@@ -142,11 +159,17 @@ class NoteSaver {
   // (the next save merges it then); true when it showed it.
   bool adoptExternal(PageDoc page) {
     if (_closed || _running != null || _dirty || page.note.rev == _base.rev) return false;
-    _base = page.note;
+    _adopt(page.note);
     _show(page.docJson);
     _loadedJson = page.docJson;
     _shownBody = null;
     return true;
+  }
+
+  void _adopt(NoteBase note) {
+    _base = note;
+    _frontmatter = note.frontmatter;
+    properties.value = propertiesOf(note.properties);
   }
 
   void _show(String docJson) {
@@ -156,13 +179,16 @@ class NoteSaver {
     _savedVersion = editor.version;
   }
 
-  String _bodyShown() => _shownBody ??= backend.markdownOf(_loadedJson!);
+  // Markdown is worked out on a bridge worker, so a long page's save never stalls typing.
+  Future<String> _bodyShown() async => _shownBody ??= await backend.pageMarkdown(_loadedJson!);
 
   Future<void> _run() async {
     final version = editor.version;
+    final frontmatter = _frontmatter;
     final json = editor.toJsonString();
-    final body = backend.markdownOf(json);
-    if (body == _bodyShown()) {
+    final body = await backend.pageMarkdown(json);
+    if (_closed) return;
+    if (body == await _bodyShown() && frontmatter == _base.frontmatter) {
       _savedVersion = version;
       return;
     }
@@ -170,32 +196,37 @@ class NoteSaver {
     state.value = const SaveRunning();
     final SaveOutcome outcome;
     try {
-      outcome = await backend.savePage(path, _base, body);
+      outcome = await backend.savePage(path, _base, frontmatter, body);
     } on Object catch (error) {
       _failed(error);
       return;
     }
     if (_closed) return;
     final note = outcome.note;
+    // Property edits made while saving stay to be saved next.
+    final edited = _frontmatter != frontmatter;
     switch (outcome.status) {
       case SaveStatus.saved:
         _base = note!;
+        if (!edited) _adopt(note);
         _shownBody = body;
         _savedVersion = version;
         state.value = const SaveDone(merged: false);
         onSaved(PageDoc(path: path, title: _title, note: note, docJson: json));
-      case SaveStatus.merged when editor.version == version:
-        _base = note!;
-        _shownBody = backend.markdownOf(outcome.docJson!);
+      case SaveStatus.merged when editor.version == version && !edited:
+        _adopt(note!);
+        _shownBody = await backend.pageMarkdown(outcome.docJson!);
+        if (_closed) return;
         _show(outcome.docJson!);
         state.value = const SaveDone(merged: true);
         onSaved(PageDoc(path: path, title: _title, note: note, docJson: outcome.docJson!));
       case SaveStatus.merged:
-        // Typed meanwhile: keep the old base, so the next save merges against disk again.
+        // Edited meanwhile: keep the old base, so the next save merges against disk again.
         _again = true;
       case SaveStatus.conflict:
-        _base = note!;
-        _shownBody = backend.markdownOf(outcome.docJson!);
+        _adopt(note!);
+        _shownBody = await backend.pageMarkdown(outcome.docJson!);
+        if (_closed) return;
         _show(outcome.docJson!);
         state.value = SaveConflict(outcome.copy!);
         onSaved(PageDoc(path: path, title: _title, note: note, docJson: outcome.docJson!));
@@ -217,3 +248,7 @@ class NoteSaver {
     }
   }
 }
+
+// Properties as app-core sends them (a JSON object), or null when unreadable.
+Map<String, Object?>? propertiesOf(String? json) =>
+    json == null ? null : (jsonDecode(json) as Map).cast<String, Object?>();

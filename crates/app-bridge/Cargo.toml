@@ -17,6 +17,23 @@ md-codec = { path = "../md-codec" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1", features = ["rt-multi-thread"] }
+# Math through RaTeX, its glyphs outlined from the KaTeX fonts compiled in (MIT, OFL fonts).
+ab_glyph = "0.2"
+ratex-font = "0.1.16"
+ratex-katex-fonts = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-types = "0.1.16"
+# Mermaid through merman without ELK (EPL-2.0), so the tree stays MIT/Apache-2.0; usvg
+# outlines its labels with the app's own font, never the system's.
+merman = { version = "0.12.2", default-features = false, features = [
+  "all-diagrams",
+  "svg",
+  "layout-dagre",
+  "layout-cytoscape",
+  "native-compact",
+] }
+usvg = { version = "0.51.0", default-features = false, features = ["fontdb"] }
 
 # The agent endpoint, the watcher and the OS credential store on desktop; files on mobile
 # (docs/03 §5).

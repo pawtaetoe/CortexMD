@@ -81,8 +81,11 @@ class FakeBackend implements Backend {
 
   // Page bodies as documents, by path; one paragraph "Body of <title>." otherwise.
   final Map<String, String> bodies;
-  // Bodies saved, in order.
+  // Bodies saved, in order, and the frontmatter saved with each.
   final saved = <String>[];
+  final savedFrontmatter = <String>[];
+  // Embeddable files, by `src`.
+  final attachments = <String, Attachment>{};
 
   @override
   final DeviceStore device;
@@ -130,27 +133,62 @@ class FakeBackend implements Backend {
       throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.');
     }
     final doc = bodies[path] ?? docJson(['Body of $title.']);
+    final json = jsonEncode({'title': title, ...?properties[path]});
     return PageDoc(
       path: path,
       title: title,
-      note: NoteBase(frontmatter: '', body: doc, review: '', rev: 'rev-0'),
+      note: NoteBase(
+        frontmatter: '---\n$json\n---\n',
+        body: doc,
+        review: '',
+        rev: 'rev-0',
+        properties: json,
+      ),
       docJson: doc,
     );
   }
 
   @override
-  Future<SaveOutcome> savePage(String path, NoteBase base, String body) async {
+  Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
     saved.add(body);
+    savedFrontmatter.add(frontmatter);
     return SaveOutcome(
       status: SaveStatus.saved,
       note: NoteBase(
-        frontmatter: base.frontmatter,
+        frontmatter: frontmatter,
         body: body,
         review: '',
         rev: 'rev-${saved.length}',
+        properties: _jsonIn(frontmatter),
       ),
     );
   }
+
+  @override
+  Future<String> pageMarkdown(String docJson) async => docJson;
+
+  // Frontmatter here is the properties' JSON itself, between fences.
+  String _jsonIn(String frontmatter) =>
+      frontmatter.isEmpty ? '{}' : frontmatter.replaceAll(RegExp(r'^---\n|\n---\n$'), '');
+
+  @override
+  EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits) {
+    final properties = {...jsonDecode(_jsonIn(frontmatter)) as Map<String, Object?>};
+    for (final MapEntry(:key, :value) in edits.entries) {
+      if (value == null) {
+        properties.remove(key);
+      } else {
+        properties[key] = value;
+      }
+    }
+    final encoded = jsonEncode(properties);
+    return EditedProperties(frontmatter: '---\n$encoded\n---\n', properties: encoded);
+  }
+
+  @override
+  Future<Attachment> attachment(String page, String src) async =>
+      attachments[src] ??
+      (throw const BridgeError(code: 'NOT_FOUND', message: 'That file isn’t there any more.'));
 
   @override
   String markdownOf(String docJson) => docJson;
@@ -317,7 +355,8 @@ class FakeBackend implements Backend {
   @override
   Future<void> revokeAgentToken(String id) async => tokens.removeWhere((each) => each.id == id);
 
-  // Frontmatter by page path, for the calendar and the folder views.
+  // Frontmatter by page path, for the calendar, the folder views and the page; the title
+  // is added when a page is read.
   final properties = <String, Map<String, Object?>>{};
   final tasks = <CalendarTask>[];
   final propertyEdits = <(String, List<PropertyEdit>)>[];

@@ -5,14 +5,50 @@
 use flutter_rust_bridge::frb;
 
 use crate::api::app::BridgeError;
+use crate::api::views::{PropertyEdit, edits_of};
+use crate::core_calls::typed;
 
 // The note as loaded or last saved; a save starts from it (rev compare-and-swap in app-core).
+// `properties` is its frontmatter as a JSON object, None when the YAML can't be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteBase {
     pub frontmatter: String,
     pub body: String,
     pub review: String,
     pub rev: String,
+    pub properties: Option<String>,
+}
+
+// Frontmatter after property changes, and its properties as a JSON object.
+pub struct EditedProperties {
+    pub frontmatter: String,
+    pub properties: Option<String>,
+}
+
+// `frontmatter` (its whole fenced block) with `edits` made by app-core, which changes only
+// the edited keys' lines and refuses a known key of the wrong shape (docs/01 §2). Touches
+// no file: the editor saves the result with the body.
+#[frb(sync)]
+pub fn set_properties(
+    path: String,
+    frontmatter: String,
+    edits: Vec<PropertyEdit>,
+) -> Result<EditedProperties, BridgeError> {
+    let edits = edits_of(edits)?;
+    #[derive(serde::Deserialize)]
+    struct Edited {
+        frontmatter: String,
+        properties: Option<serde_json::Value>,
+    }
+    let edited: Edited = typed(app_core::commands::set_properties(
+        path,
+        frontmatter,
+        edits,
+    )?)?;
+    Ok(EditedProperties {
+        frontmatter: edited.frontmatter,
+        properties: edited.properties.as_ref().map(ToString::to_string),
+    })
 }
 
 // A page opened for editing; `title` from its frontmatter, None to keep the listed one.
@@ -50,6 +86,11 @@ pub struct SaveOutcome {
 #[frb(sync)]
 pub fn markdown_of(doc_json: String) -> Result<String, BridgeError> {
     md_codec::serialize_json(&doc_json).map_err(BridgeError::internal)
+}
+
+// As `markdown_of`, on a bridge worker rather than the UI thread, for saves of whole pages.
+pub fn page_markdown(doc_json: String) -> Result<String, BridgeError> {
+    markdown_of(doc_json)
 }
 
 // md-codec's document of `markdown`, as Tiptap JSON.

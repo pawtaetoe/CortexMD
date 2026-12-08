@@ -146,9 +146,11 @@ impl McpVaultHost for AgentVaults {
             let ran =
                 shares::with_view(&self.directory, &hosted, root.grant, move |vault, view| {
                     let may_edit = |owner: &str| view.level_at(owner) == Level::Edit;
+                    let may_comment = |owner: &str| view.level_at(owner) >= Level::Comment;
                     let lens = GuestLens {
                         projection: view.projection(),
                         may_edit: &may_edit,
+                        may_comment: &may_comment,
                     };
                     task(vault, Some(&lens));
                 })

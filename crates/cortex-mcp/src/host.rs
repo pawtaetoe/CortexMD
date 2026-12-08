@@ -18,6 +18,9 @@ pub struct GuestLens<'a> {
     pub projection: Projection<'a>,
     // Whether the invitee may edit owner note path `owner` (Can edit there).
     pub may_edit: &'a (dyn Fn(&str) -> bool + Sync),
+    // Whether the invitee may comment on owner note path `owner` (Can comment or more), so
+    // their agents may add review comments there.
+    pub may_comment: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
 pub type HostFuture<'a> = Pin<Box<dyn Future<Output = Result<(), VaultUnavailable>> + Send + 'a>>;

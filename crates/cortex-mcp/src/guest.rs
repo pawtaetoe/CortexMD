@@ -24,6 +24,15 @@ impl GuestLens<'_> {
         Ok(owner)
     }
 
+    // The owner's path for guest note `guest`, when the guest may comment there.
+    pub(crate) fn commentable(&self, side: &Side, guest: &VaultPath) -> ToolResult<VaultPath> {
+        let owner = self.owner(guest)?;
+        match owner.is_note() && (self.may_comment)(owner.as_str()) {
+            true => Ok(owner),
+            false => Err(ToolError::ReadOnlySide(side.name(guest.as_str()))),
+        }
+    }
+
     // The owner's slug for a page to create at guest slug `guest` (no `.md`), when the
     // guest may edit there.
     pub(crate) fn new_page(&self, side: &Side, guest: &str) -> ToolResult<String> {

@@ -1,4 +1,4 @@
-import { IS_APPLE } from '../panels/palette.js'
+import { IS_APPLE } from '../ui/keys.js'
 
 // Where a click asks a page to open (docs/03 §4 item 10): 'background' for Ctrl/⌘+click or
 // a middle-click, 'foreground' with Shift held too, else undefined, the current tab.

@@ -1,13 +1,13 @@
 import { ancestorPages } from '../pages/noteTree.js'
-import { isModShortcut } from '../ui/keys.js'
+import { IS_APPLE, isModShortcut } from '../ui/keys.js'
 import { plainPath, sideLabel, sideOf } from '../vault/sides.js'
 import { searchDetail } from './search.js'
+
+export { IS_APPLE }
 
 // What the command palette offers (docs/03 §4 item 6): recent pages on an empty query,
 // notes from search, then commands.
 
-export const IS_APPLE =
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const PALETTE_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K'
 
 // ⌘K on Apple platforms, Ctrl+K elsewhere, so macOS keeps Ctrl+K for its text editing.

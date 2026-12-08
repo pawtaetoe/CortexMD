@@ -24,6 +24,9 @@ export function mountIssueChip(dom, issue) {
   return onBriefs(render)
 }
 
+// The `issues` option of the editor's `PageLinks` (pageLinkView.js).
+export const ISSUE_CHIPS = { target: issueTarget, mount: mountIssueChip }
+
 function renderChip(dom, issue, brief) {
   dom.classList.add('issue-chip')
   dom.classList.toggle('is-missing', !brief)

@@ -1,6 +1,7 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createGitHubIssue } from '../../github/github.js'
+import { ISSUE_CHIPS } from '../../github/issueChip.js'
 import { transferBlocks } from '../blockTransfer.js'
 import { clickBelow } from '../clickBelow.js'
 import { BlockKeys } from '../extensions/blockKeys.js'
@@ -237,6 +238,7 @@ export const NoteEditor = memo(function NoteEditor({
         onOpen: (linked, linkedTitle, tab) =>
           onOpen({ path: linked, title: linkedTitle, tab }, 'body'),
         onIssue: (issue) => onOpenIssue?.(issue),
+        issues: ISSUE_CHIPS,
       }),
       // A state setter, so the options read once stay current.
       ReviewMarks.configure({ onOpen: setReviewShown }),

@@ -91,6 +91,10 @@ export function linkedPath(target, titles, from) {
 // Whether `[[target]]` links into a space from outside it.
 export const isSpaceLink = (target) => SPACE_LINK.test(target)
 
+// Whether `[[target]]` is a link projected for a guest or link holder to a page they can't
+// see, or to none, `[[?<token>]]`; `?` is never in a page name (docs/06 §10, Link Projection).
+export const isNoAccessLink = (target) => target.startsWith('?')
+
 // What a link to `target` from the page at `from` shows: the page's title, else the last
 // part of its path.
 export function linkTitle(target, titles, from) {

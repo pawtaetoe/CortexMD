@@ -5,6 +5,7 @@ import { createExtensions } from '../../editor/extensions/index.js'
 import { PageLinks } from '../../editor/extensions/pageLinkView.js'
 import { MarkdownCodec } from '../../editor/markdownCodec.js'
 import { githubBriefs, onGitHubChanged } from '../github.js'
+import { ISSUE_CHIPS } from '../issueChip.js'
 import { resetBriefs } from '../issueBriefs.js'
 
 vi.mock('../github.js', async (actual) => ({
@@ -33,7 +34,7 @@ afterEach(() => editor?.destroy())
 async function open(markdownText, onIssue = vi.fn()) {
   editor = new Editor({
     element: document.body.appendChild(document.createElement('div')),
-    extensions: [...createExtensions(), PageLinks.configure({ onIssue })],
+    extensions: [...createExtensions(), PageLinks.configure({ onIssue, issues: ISSUE_CHIPS })],
     content: codec.parse(markdownText),
   })
   // The briefs are read once, after the render asks for them.

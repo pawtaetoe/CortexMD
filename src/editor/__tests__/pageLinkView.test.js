@@ -42,6 +42,18 @@ describe('PageLinks', () => {
     expect(lines.map((line) => line.classList.contains('page-link-line'))).toEqual([true, false])
   })
 
+  it('shows a projected link as an inert No access, alias and token unseen', () => {
+    const onOpen = open('See [[?Zk3q9TfLm2xa|Salary review]]\n\n[[?Q0aa11bb22cc]]\n')
+    expect(links().map((link) => link.textContent)).toEqual(['No access', 'No access'])
+    expect(links().every((link) => link.classList.contains('is-no-access'))).toBe(true)
+    expect(editor.view.dom.textContent).not.toContain('Salary')
+    expect(clickOn(5)).toBe(true)
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(codec.serialize(editor.getJSON())).toBe(
+      'See [[?Zk3q9TfLm2xa|Salary review]]\n\n[[?Q0aa11bb22cc]]\n',
+    )
+  })
+
   it('keeps the Markdown as written', () => {
     open('[[cortex/sync]]\n')
     expect(codec.serialize(editor.getJSON())).toBe('[[cortex/sync]]\n')

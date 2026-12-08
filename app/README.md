@@ -54,3 +54,5 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 `phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,tasks-empty,settings,settings-advanced,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`.
 
 `page_menu_screenshot_test.dart` writes `page-menu-<theme>.png` (a Server page's ⋯), `row-menu-<theme>.png` (a right-click on a sidebar row) and `move-picker-<theme>.png`, over the test `FakeBackend`, into `SHOT_DIR`.
+
+`shell_parts_screenshot_test.dart` writes `breadcrumbs-<theme>.png` (a long trail folded, with a crumb's list open), `page-menu-look-<theme>.png` (the page menu's width, font and text size strips) and `tab-overflow-<theme>.png` (a full tab strip with All open tabs open), over the test `FakeBackend`, into `SHOT_DIR`.

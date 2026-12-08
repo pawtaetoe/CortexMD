@@ -1,5 +1,6 @@
 // The Issues view and the repository admin screens over fakes (docs/04 §3–§5), with their
 // render scope (docs/05 §6).
+import 'package:cortexmd/src/core/presence.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/ui/github/admin_view.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
@@ -278,6 +279,20 @@ void main() {
       await tester.tap(find.text('Unlock'));
       await tester.pumpAndSettle();
       expect(find.text('Unlock was cancelled.'), findsOneWidget);
+      expect(find.text('DEPLOY_KEY'), findsNothing);
+    });
+
+    testWidgets('a phone that can’t ask says what to do and stays locked', (tester) async {
+      final fake = FakeBackend();
+      fake.repoAdmin.locked = true;
+      await _openIssues(tester, backend: fake);
+      shellWorkspace(tester).confirmPresence = () async =>
+          throw const PresenceUnavailable('Set a screen lock on this phone first.');
+      await tester.tap(find.text('Manage repository'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unlock'));
+      await tester.pumpAndSettle();
+      expect(find.text('Set a screen lock on this phone first.'), findsOneWidget);
       expect(find.text('DEPLOY_KEY'), findsNothing);
     });
   });

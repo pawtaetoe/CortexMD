@@ -2,11 +2,13 @@
 // palette, notices, and app-core's events keeping them current.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../core/pick_zip.dart';
+import '../core/presence.dart';
 import '../editor/widgets/embed_block.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
@@ -70,8 +72,10 @@ class Workspace {
   // Picks the Notion export; tests give their own.
   Future<String?> Function() pickZip = pickNotionZip;
   // Whether the person at a phone passed its biometric or device-credential prompt, before
-  // the repository admin screens unlock. Desktop never locks; phones' prompt hooks in here.
-  Future<bool> Function() confirmPresence = () async => false;
+  // the repository admin screens unlock. Desktop never locks, so it never asks.
+  Future<bool> Function() confirmPresence = Platform.isAndroid || Platform.isIOS
+      ? confirmPresenceOnPhone
+      : () async => false;
   // A join link waiting for the Join sheet.
   final joinLink = ValueNotifier<JoinLink?>(null);
   // The user's shared pages by path, for their sidebar marks.

@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
+import '../../core/presence.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
@@ -74,6 +75,8 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
       final present = await widget.workspace.confirmPresence();
       await widget.workspace.backend.repoAdmin.unlock(present: present);
       await reload();
+    } on PresenceUnavailable catch (error) {
+      widget.workspace.notices.error(error.message);
     } on Object catch (error) {
       widget.workspace.notices.error(failureWords(error));
     } finally {

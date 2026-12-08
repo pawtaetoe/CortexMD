@@ -43,15 +43,22 @@ class EditorDocument {
   Line newLine(LineKind kind, List<Frame> path, {Map<String, Object?>? attrs, Inline? inline}) =>
       Line(id: _nextId++, kind: kind, path: path, attrs: attrs, inline: inline);
 
-  // `line` from another document (a paste), with an id of its own here, inside `prefix`.
-  Line adopt(Line line, List<Frame> prefix) => Line(
+  // A block kept whole (`node`), with an id of its own.
+  Line newAtom(Map<String, Object?> node, List<Frame> path) =>
+      Line(id: _nextId++, kind: LineKind.atom, path: path, node: node);
+
+  // `line` with an id of its own and `path`, for a copy.
+  Line copyOf(Line line, List<Frame> path) => Line(
     id: _nextId++,
     kind: line.kind,
-    path: [...prefix, ...line.path],
+    path: path,
     attrs: line.attrs,
     inline: line.isText ? line.inline : null,
     node: line.node,
   );
+
+  // `line` from another document (a paste), with an id of its own here, inside `prefix`.
+  Line adopt(Line line, List<Frame> prefix) => copyOf(line, [...prefix, ...line.path]);
 
   // The line's index, or -1 when it is gone.
   int indexOf(int id) {

@@ -1,6 +1,6 @@
 // The editor's rows: each line is one text block (paragraph, heading, code) or one block
-// kept whole and read-only (an atom: table, toggle, math, embed, divider, Mermaid), with
-// the containers holding it (quotes, callouts, lists and their items) as its path.
+// kept whole (an atom: table, math, embed, divider, Mermaid), edited by its own widget,
+// with the containers holding it (quotes, callouts, lists, items, toggles) as its path.
 import 'package:flutter/foundation.dart';
 
 import 'inline.dart';
@@ -24,11 +24,38 @@ class Frame {
 
   bool get isQuote => type == 'blockquote' || type == 'callout';
 
-  Map<String, Object?> toJson(List<Object?> content) => {
+  // A toggle: its summary line sits right in it, its body in a `detailsContent` frame.
+  bool get isToggle => type == 'details';
+
+  bool get isToggleBody => type == 'detailsContent';
+
+  Map<String, Object?> toJson(List<Map<String, Object?>> content) => {
     'type': type,
     'attrs': ?attrs,
-    'content': content,
+    'content': isToggle ? _toggleContent(content) : content,
   };
+}
+
+// A toggle's summary then its body, whatever edits left in it: the first line is the
+// summary, stray lines join the body, and an empty body gets a paragraph (md-codec's form).
+List<Map<String, Object?>> _toggleContent(List<Map<String, Object?>> content) {
+  final first = content.firstOrNull;
+  final hasSummary = first != null && first['type'] != 'detailsContent';
+  final body = <Object?>[
+    for (final node in content.skip(hasSummary ? 1 : 0))
+      if (node['type'] == 'detailsContent') ...(node['content'] as List? ?? const []) else node,
+  ];
+  return [
+    {'type': 'detailsSummary', 'content': ?(hasSummary ? first['content'] : null)},
+    {
+      'type': 'detailsContent',
+      'content': body.isEmpty
+          ? [
+              {'type': 'paragraph'},
+            ]
+          : body,
+    },
+  ];
 }
 
 const _frameTypes = {
@@ -39,6 +66,8 @@ const _frameTypes = {
   'taskList',
   'listItem',
   'taskItem',
+  'details',
+  'detailsContent',
 };
 
 // Whether `node` opens into lines: a container with something in it.
@@ -62,7 +91,7 @@ class Line {
     final content = node['content'] as List?;
     final attrs = (node['attrs'] as Map?)?.cast<String, Object?>();
     return switch (node['type']) {
-      'paragraph' => Line(
+      'paragraph' || 'detailsSummary' => Line(
         id: id,
         kind: LineKind.paragraph,
         path: path,
@@ -128,7 +157,13 @@ class Line {
     );
   }
 
-  // This line, unchanged, in other containers.
+  // A toggle's summary: the line right inside its `details` frame.
+  bool get isSummary => path.isNotEmpty && path.last.isToggle;
+
+  // This atom with a new node, as a changed line.
+  Line withNode(Map<String, Object?> node) => Line(id: id, kind: kind, path: path, node: node);
+
+  // This line, unchanged, in other containers; a summary out of its toggle is a paragraph.
   Line withPath(List<Frame> path) => Line(
     id: id,
     kind: kind,
@@ -136,7 +171,9 @@ class Line {
     attrs: attrs,
     inline: inline,
     node: node,
-    source: source,
+    source: source?['type'] == 'detailsSummary' && !(path.lastOrNull?.isToggle ?? false)
+        ? null
+        : source,
   );
 
   Map<String, Object?> toJson() {

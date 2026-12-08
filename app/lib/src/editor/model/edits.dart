@@ -87,6 +87,16 @@ DocPosition splitLine(Edit edit, int index, int offset) {
   final line = doc[index];
   final before = line.inline.slice(0, offset);
   final after = line.inline.slice(offset);
+  // A toggle's summary splits into the start of its body.
+  if (line.isSummary) {
+    final next = index + 1 < doc.length ? doc[index + 1].path : const <Frame>[];
+    final inside =
+        next.length > line.path.length && identical(next[line.path.length - 1], line.path.last);
+    final body = inside ? next[line.path.length] : Frame('detailsContent');
+    final moved = doc.newLine(LineKind.paragraph, [...line.path, body], inline: after);
+    edit.splice(index, 1, [line.copyWith(inline: before), moved]);
+    return DocPosition(moved.id, 0);
+  }
   final depth = line.itemDepth;
   if (depth >= 0 && startsFrame(doc, index, depth)) {
     final item = line.path[depth].sibling();
@@ -213,6 +223,10 @@ DocPosition? joinBackward(Edit edit, int index) {
     edit.set(index, line.withPath(line.path.sublist(0, line.path.length - 1)));
     return here;
   }
+  if (line.isSummary) {
+    unwrapToggle(edit, index);
+    return here;
+  }
   if (line.kind != LineKind.paragraph) {
     edit.set(index, line.copyWith(kind: LineKind.paragraph));
     return here;
@@ -260,20 +274,41 @@ bool markRange(Edit edit, OrderedRange range, Mark mark) {
   return true;
 }
 
-// Ticks or unticks the task item `item`: a new frame in the paths of all its lines.
-void setChecked(Edit edit, Frame item, bool checked) {
+// Puts `replaced` in place of container `frame` in the paths of all its lines; the new
+// frame, or null when no line holds `frame`.
+Frame? replaceFrame(Edit edit, Frame frame, Frame replaced) {
   final doc = edit.doc;
-  final replaced = Frame(item.type, {...?item.attrs, 'checked': checked});
   for (var at = 0; at < doc.length; at++) {
-    final depth = doc[at].path.indexWhere((frame) => identical(frame, item));
+    final depth = doc[at].path.indexWhere((one) => identical(one, frame));
     if (depth < 0) continue;
     final end = frameEnd(doc, at, depth);
     edit.splice(at, end - at, [
       for (var line = at; line < end; line++)
         doc[line].withPath([...doc[line].path]..[depth] = replaced),
     ]);
-    return;
+    return replaced;
   }
+  return null;
+}
+
+// Ticks or unticks the task item `item`.
+void setChecked(Edit edit, Frame item, bool checked) =>
+    replaceFrame(edit, item, Frame(item.type, {...?item.attrs, 'checked': checked}));
+
+// Takes the toggle whose summary is line `index` apart: the summary and its body become
+// plain lines where the toggle stood.
+void unwrapToggle(Edit edit, int index) {
+  final doc = edit.doc;
+  final depth = doc[index].path.length - 1;
+  final end = frameEnd(doc, index, depth);
+  edit.splice(index, end - index, [
+    for (var at = index; at < end; at++)
+      doc[at].withPath([
+        ...doc[at].path.sublist(0, depth),
+        // Body lines leave both the toggle and its body.
+        ...doc[at].path.sublist(at == index ? depth + 1 : depth + 2),
+      ]),
+  ]);
 }
 
 final _heading = RegExp(r'^(#{1,3}) $');
@@ -328,15 +363,24 @@ DocPosition? markdownShortcut(Edit edit, int index, int caret) {
   };
   if (list == null) return null;
   final (type, attrs) = list;
+  edit.set(
+    index,
+    line.withPath([...line.path, ...listFrames(doc, index, type, attrs)]).copyWith(inline: rest),
+  );
+  return here;
+}
+
+// The list and item frames that make line `index` an item of a `type` list, joining the
+// list of that kind right above; `attrs` is a task's `checked` or a list's `start`.
+List<Frame> listFrames(EditorDocument doc, int index, String type, [Map<String, Object?>? attrs]) {
   final frame =
       _joinableList(doc, index, type) ??
-      Frame(type, type == 'orderedList' && attrs!['start'] != 1 ? attrs : null);
+      Frame(type, type == 'orderedList' && (attrs?['start'] ?? 1) != 1 ? attrs : null);
   final item = Frame(
     type == 'taskList' ? 'taskItem' : 'listItem',
-    type == 'taskList' ? attrs : null,
+    type == 'taskList' ? (attrs ?? const {'checked': false}) : null,
   );
-  edit.set(index, line.withPath([...line.path, frame, item]).copyWith(inline: rest));
-  return here;
+  return [frame, item];
 }
 
 // The list of `type` ending right above line `index`, in the same containers, which a new

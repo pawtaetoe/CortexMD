@@ -38,7 +38,10 @@ Future<void> _showAs(WidgetTester tester, String view) async {
   await tester.pumpAndSettle();
   await tester.tap(find.bySemanticsLabel('Page menu'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Show as $view'));
+  await tester.tap(find.bySemanticsLabel('Show as $view'));
+  await tester.pumpAndSettle();
+  // A layout choice leaves the menu open, so close it.
+  await tester.tapAt(const Offset(1400, 880));
   await tester.pumpAndSettle();
 }
 
@@ -104,7 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
-    final entry = find.text('Show as table');
+    final entry = find.text('Layout');
     expect(find.ancestor(of: entry, matching: find.byType(Material)), findsWidgets);
     final style = DefaultTextStyle.of(tester.element(entry)).style;
     expect(style.decoration, isNot(TextDecoration.underline));

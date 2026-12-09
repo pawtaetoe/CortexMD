@@ -43,7 +43,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
     expect(find.text('Share…'), findsNothing);
-    expect(find.text('Show as table'), findsOneWidget);
+    expect(find.text('Layout'), findsOneWidget);
   });
 
   testWidgets('a person picked from the list is invited, and their level changes', (tester) async {

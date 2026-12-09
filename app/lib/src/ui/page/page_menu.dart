@@ -1,9 +1,9 @@
 // The tools over a page (docs/03 §4): History, and its ⋯ menu, the one menu a page has,
 // opened from the page's ⋯, a sidebar row's ⋯, a right-click on the row or a long press on
-// a phone. Its groups follow the React app's PageMenu: open, copy, edit, history, then the
-// page's views, the strips for the notes' width and the page's font and text size, and Move
-// to Bin last. Pages that can't change offer only what leaves them as
-// they are; a page shared with the user can't be moved, renamed, duplicated or binned.
+// a phone. Its groups: open, edit and Move to Bin, the properties, the strips for the page's
+// layout, the notes' width and the page's font and text size, then a More submenu of the
+// file's own entries. Pages that can't change offer only what leaves them as they are; a
+// page shared with the user can't be moved, renamed, duplicated or binned.
 import 'package:flutter/material.dart';
 
 import '../../state/appearance.dart';
@@ -82,6 +82,7 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       : const [];
   final appearance = workspace.appearance;
   final fonts = workspace.pageFonts;
+  final computer = onComputer(context);
   final groups = <List<MenuItem>>[
     // A conflict copy leads with settling it.
     [
@@ -94,15 +95,6 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         MenuEntry('Open in new tab', () => workspace.openInNewTab(path, listed ?? 'Untitled')),
     ],
     [if (server) MenuEntry('Share…', () => showShareDialog(context, workspace, path))],
-    [
-      MenuEntry('Copy file path', () => workspace.copyPath(path)),
-      MenuEntry('Copy page contents', () => workspace.copyContents(path)),
-    ],
-    // The file itself, on its own past a divider; a phone's vault is private to the app.
-    [
-      if (onComputer(context))
-        MenuEntry('Show in file manager', () => workspace.showInFileManager(path)),
-    ],
     [
       // A personal shortcut, so read-only pages take it too.
       MenuEntry(
@@ -121,16 +113,9 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
           () => workspace.movePage(path, side: 'space:${each.slug}'),
         ),
     ],
+    // Last, away from the rest.
+    [if (placed) MenuEntry('Move to Bin', () => workspace.binPage(path), destructive: true)],
     ..._properties(context, workspace, path, writes: writes),
-    [if (writes) MenuEntry('Version history', () => workspace.showHistory(path))],
-    [
-      for (final each in PageMode.values)
-        MenuEntry(
-          'Show as ${pageViewName(each).toLowerCase()}',
-          () => workspace.views.set(path, each),
-          checked: each == view,
-        ),
-    ],
     [
       if (space != null && space.role == 'owner' && !space.archived)
         MenuEntry('Move ${space.name} back to personal…', () async {
@@ -148,6 +133,14 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     // How it reads, which never changes its file: the width is every note's, the font and
     // text size this page's.
     [
+      MenuChoices<PageMode>(
+        label: 'Layout',
+        values: PageMode.values,
+        nameOf: pageViewName,
+        spokenOf: (mode) => 'Show as ${pageViewName(mode).toLowerCase()}',
+        chosen: view,
+        onChosen: (mode) => workspace.views.set(path, mode),
+      ),
       MenuChoices<PageWidth>(
         label: 'Page width',
         values: PageWidth.values,
@@ -173,8 +166,17 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         onChosen: (size) => fonts.chooseSize(path, size),
       ),
     ],
-    // Last, away from the rest.
-    [if (placed) MenuEntry('Move to Bin', () => workspace.binPage(path), destructive: true)],
+    // The file's own entries, out of the everyday ones; a phone's vault is private to the app.
+    [
+      MenuEntry(
+        'More…',
+        () => showMenuFrom(context, [
+          MenuEntry('Copy file path', () => workspace.copyPath(path)),
+          MenuEntry('Copy page contents', () => workspace.copyContents(path)),
+          if (computer) MenuEntry('Show in file manager', () => workspace.showInFileManager(path)),
+        ]),
+      ),
+    ],
     // Why it can't change, when it can't, then when it last did and how long it is.
     [
       MenuNote(

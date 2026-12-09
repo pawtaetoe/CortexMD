@@ -22,21 +22,19 @@ import 'support/shell_harness.dart';
 
 const _everything = [
   'Open in new tab',
-  'Copy file path',
-  'Copy page contents',
-  'Show in file manager',
   'Pin to sidebar',
   'Duplicate',
   'Rename',
   'Add sub-page',
   'Move to…',
-  'Version history',
-  'Show as document',
-  'Show as table',
-  'Show as kanban',
-  'Show as gallery',
-  'Show as list',
-  // The strips: the notes' width, then the page's font and text size.
+  'Move to Bin',
+  // The strips: the layout, the notes' width, then the page's font and text size.
+  'Layout',
+  'Document',
+  'Table',
+  'Kanban',
+  'Gallery',
+  'List',
   'Page width',
   'S',
   'M',
@@ -49,17 +47,10 @@ const _everything = [
   'S',
   'M',
   'L',
-  'Move to Bin',
+  'More…',
 ];
 
-const _writes = [
-  'Duplicate',
-  'Rename',
-  'Add sub-page',
-  'Move to…',
-  'Version history',
-  'Move to Bin',
-];
+const _writes = ['Duplicate', 'Rename', 'Add sub-page', 'Move to…', 'Move to Bin'];
 
 Finder _row(String title) => find.descendant(of: find.byType(Sidebar), matching: find.text(title));
 
@@ -127,7 +118,7 @@ void main() {
       await _pageMenu(tester);
       // The open page also lists the properties it can add (page_menu_properties_test).
       final added = ['Add property…'];
-      final at = _everything.indexOf('Version history');
+      final at = _everything.indexOf('Layout');
       expect(_entries(tester), [..._everything.take(at), ...added, ..._everything.skip(at)]);
       expect(find.text('Share…'), findsNothing);
       expect(find.text('Make into a space…'), findsNothing);
@@ -144,7 +135,7 @@ void main() {
       await _rowMenu(tester, 'Roadmap');
       final entries = _entries(tester);
       expect(entries, containsAll(['Share…', 'Make into a space…']));
-      expect(entries.indexOf('Share…'), lessThan(entries.indexOf('Copy file path')));
+      expect(entries.indexOf('Share…'), lessThan(entries.indexOf('More…')));
     });
 
     testWidgets('a guest\'s Server page has no Make into a space…', (tester) async {
@@ -170,7 +161,7 @@ void main() {
       await pumpShell(tester, backend: backend);
       await _rowMenu(tester, 'Plans');
       final entries = _entries(tester);
-      expect(entries, containsAll(['Open in new tab', 'Copy file path', 'Copy page contents']));
+      expect(entries, containsAll(['Open in new tab', 'More…']));
       for (final write in _writes) {
         expect(entries, isNot(contains(write)), reason: write);
       }
@@ -186,7 +177,7 @@ void main() {
       await pumpShell(tester, backend: backend);
       await _rowMenu(tester, 'Plan');
       var entries = _entries(tester);
-      expect(entries, containsAll(['Add sub-page', 'Version history']));
+      expect(entries, containsAll(['Add sub-page', 'Layout']));
       for (final kept in ['Duplicate', 'Rename', 'Move to…', 'Move to Bin']) {
         expect(entries, isNot(contains(kept)), reason: kept);
       }
@@ -206,7 +197,7 @@ void main() {
       await _rowMenu(tester, 'Journal');
       final entries = _entries(tester);
       expect(entries, isNot(contains('Open in new tab')));
-      expect(entries.first, 'Copy file path');
+      expect(entries.first, 'Pin to sidebar');
       expect(tester.takeException(), isNull);
     });
   });
@@ -332,6 +323,7 @@ void main() {
       await pumpShell(tester, backend: FakeBackend(paired: true));
       _watchClipboard(tester, (text) => copied = text);
       await _rowMenu(tester, 'Roadmap');
+      await _choose(tester, 'More…');
       await _choose(tester, 'Copy file path');
       expect(copied, 'Roadmap.md');
       expect(find.text('Copied the file path.'), findsOneWidget);
@@ -345,6 +337,7 @@ void main() {
       _watchClipboard(tester, (text) => copied = text);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
+      await _choose(tester, 'More…');
       await _choose(tester, 'Copy page contents');
       expect(copied, docJson(['Body of Journal.']));
       expect(find.text('Copied the page.'), findsOneWidget);
@@ -438,10 +431,11 @@ void main() {
       expect(backend.pages['local']!['Native app.md'], 'Native app');
     });
 
-    testWidgets('Version history opens the page with its history beside it', (tester) async {
+    testWidgets('History opens the page with its history beside it', (tester) async {
       await pumpShell(tester);
-      await _rowMenu(tester, 'Journal');
-      await _choose(tester, 'Version history');
+      await _open(tester, 'Journal');
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
       expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
       expect(shellWorkspace(tester).history.value, 'Journal.md');
       expect(find.byType(HistorySheet), findsOneWidget);

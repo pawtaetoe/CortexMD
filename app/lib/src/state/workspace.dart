@@ -16,9 +16,11 @@ import '../editor/widgets/embed_block.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
 import '../rust/api/people.dart';
+import '../rust/api/review.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
+import '../rust/api/tree.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
 import 'issues_state.dart';
@@ -109,6 +111,8 @@ class Workspace {
       : () async => false;
   // A join link waiting for the Join sheet.
   final joinLink = ValueNotifier<JoinLink?>(null);
+  // The vault was made by a newer CortexMD, so it opened read-only (docs/05 §3).
+  final vaultReadOnly = ValueNotifier<bool>(false);
   // The user's shared pages by path, for their sidebar marks.
   final sharedMarks = ValueNotifier<Map<String, SharedMark>>(const {});
   // Paths changed outside the app (sync, agents), for the views over them.
@@ -136,6 +140,7 @@ class Workspace {
     unawaited(spelling.start());
     try {
       _root = await backend.vaultRoot();
+      vaultReadOnly.value = await backend.vaultReadOnly();
     } on Object catch (error) {
       debugPrint('Couldn’t tell which vault is open: ${failureWords(error)}');
     }
@@ -173,7 +178,11 @@ class Workspace {
   // Reads the trees again; rows `moves` shifted slide from where they showed.
   Future<void> refreshTrees({List<MovedPage> moves = const []}) async {
     try {
-      sidebar.showTrees(await backend.pageTrees(), moves: moves);
+      final trees = await backend.pageTrees();
+      sidebar.showTrees(
+        vaultReadOnly.value ? trees.map(_lockedLocal).toList() : trees,
+        moves: moves,
+      );
     } on Object catch (error) {
       sidebar.showFailure(failureWords(error));
     }
@@ -198,6 +207,49 @@ class Workspace {
 
   // Whether pages may be made, moved or binned on the side of `path`.
   bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
+
+  // Whether `path` is a page of a vault opened read-only, which its own rights don't say.
+  bool lockedByVault(String path) => vaultReadOnly.value && sideOf(path) == 'local';
+
+  // Why the page at `path` can't be changed, in words; null when it can.
+  String? readOnlyReason(String path) {
+    if (lockedByVault(path)) return readOnlyVaultHint;
+    final side = sideOf(path);
+    if (side.startsWith('space:')) {
+      final space = spaceOf(side);
+      if (space == null) return null;
+      if (space.archived) {
+        return '“${space.name}” is archived, so its pages can be read but not changed.';
+      }
+      if (space.role == 'viewer') {
+        return 'You’re a viewer in “${space.name}”, so you can read its pages but not change them.';
+      }
+      return null;
+    }
+    if (side.startsWith('shared:')) {
+      return switch (backend.pageRights(path).access) {
+        EditAccess.read => 'This page was shared with you to read, so you can’t change it.',
+        EditAccess.comment =>
+          'This page was shared with you to comment on, so you can’t change its text.',
+        EditAccess.edit => null,
+      };
+    }
+    return null;
+  }
+
+  // The Local side as the trees list it, taking no changes.
+  SideTree _lockedLocal(SideTree tree) => tree.id != 'local'
+      ? tree
+      : SideTree(
+          id: tree.id,
+          kind: tree.kind,
+          name: tree.name,
+          badge: tree.badge,
+          archived: tree.archived,
+          sharer: tree.sharer,
+          writable: false,
+          rows: tree.rows,
+        );
 
   void _heard(AppEvent event) {
     switch (event.name) {
@@ -646,6 +698,11 @@ class Workspace {
     ];
   }
 }
+
+// Why a vault made by a newer CortexMD takes no changes (React's READ_ONLY_HINT).
+const readOnlyVaultHint =
+    'This vault was made by a newer version of CortexMD, so it’s open read-only. '
+    'Update CortexMD to make changes.';
 
 // Import from Notion is desktop only (docs/03 §6).
 bool get notionImportOffered =>

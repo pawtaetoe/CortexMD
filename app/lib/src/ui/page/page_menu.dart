@@ -163,6 +163,10 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     ],
     // Last, away from the rest.
     [if (placed) MenuEntry('Move to Bin', () => workspace.binPage(path), destructive: true)],
+    // Why it can't change, when it can't, then when it last did and how long it is.
+    [
+      MenuNote(lines: [?workspace.readOnlyReason(path)], later: _facts(context, workspace, path)),
+    ],
   ];
   return [
     for (final (at, group) in groups.where((group) => group.isNotEmpty).indexed) ...[
@@ -170,4 +174,20 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       ...group,
     ],
   ];
+}
+
+// "Last edited …" and the word count; none when the page can't be read.
+Future<List<String>> _facts(BuildContext context, Workspace workspace, String path) async {
+  final words = MaterialLocalizations.of(context);
+  try {
+    final facts = await workspace.backend.pageInfo(path);
+    final at = DateTime.fromMillisecondsSinceEpoch(facts.modified * 1000);
+    final time = words.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+    return [
+      'Last edited ${words.formatMediumDate(at)}, $time',
+      '${facts.words} ${facts.words == 1 ? 'word' : 'words'}',
+    ];
+  } on Object {
+    return const [];
+  }
 }

@@ -29,6 +29,7 @@ import 'page/move_picker.dart';
 import 'page/note_view.dart';
 import 'page/page_menu.dart';
 import 'page/page_picker.dart';
+import 'page/read_only_banner.dart';
 import 'palette/command_palette.dart';
 import 'phone/phone_shell.dart';
 import 'settings/settings_view.dart';
@@ -180,84 +181,34 @@ class MainArea extends StatelessWidget {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      child: ValueListenableBuilder<TabTarget>(
-        valueListenable: tabs.current,
-        builder: (context, target, _) => AnimatedSwitcher(
-          duration: Motion.switchFor(context),
-          switchInCurve: Motion.curve,
-          switchOutCurve: Motion.curve,
-          layoutBuilder: (current, previous) =>
-              Stack(fit: StackFit.expand, children: [...previous, ?current]),
-          child: KeyedSubtree(key: ValueKey((tabs.activeId.value, target)), child: _view(target)),
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Above every view, outside their scrolling, so it stays in sight.
+          VaultReadOnlyBanner(readOnly: workspace.vaultReadOnly),
+          Expanded(
+            child: ValueListenableBuilder<TabTarget>(
+              valueListenable: tabs.current,
+              builder: (context, target, _) => AnimatedSwitcher(
+                duration: Motion.switchFor(context),
+                switchInCurve: Motion.curve,
+                switchOutCurve: Motion.curve,
+                layoutBuilder: (current, previous) =>
+                    Stack(fit: StackFit.expand, children: [...previous, ?current]),
+                child: KeyedSubtree(
+                  key: ValueKey((tabs.activeId.value, target)),
+                  child: _view(target),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _view(TabTarget target) => switch (target) {
-    PageTarget(:final path, :final title) => Stack(
-      children: [
-        Positioned.fill(
-          child: ValueListenableBuilder<PageMode>(
-            valueListenable: workspace.views.of(path),
-            builder: (context, view, _) => AnimatedSwitcher(
-              duration: Motion.switchFor(context),
-              switchInCurve: Motion.curve,
-              switchOutCurve: Motion.curve,
-              child: view == PageMode.document
-                  ? PageLook(
-                      key: const ValueKey(PageMode.document),
-                      workspace: workspace,
-                      path: path,
-                      child: NoteView(
-                        path: path,
-                        title: title,
-                        pages: workspace.pages,
-                        backend: workspace.backend,
-                        spelling: workspace.spelling,
-                        // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
-                        onOpenPage: workspace.openPageIn,
-                        notices: workspace.notices,
-                        vaultChanges: workspace.vaultChanges,
-                        around: PagesAround(
-                          pick: (page) => _blocksTarget(context, page),
-                          made: () => unawaited(workspace.refreshTrees()),
-                          folds: workspace.headingFolds,
-                        ),
-                      ),
-                    )
-                  // One key for every folder layout, so a layout change keeps the view's state.
-                  : FolderView(
-                      key: const ValueKey('folder'),
-                      workspace: workspace,
-                      path: path,
-                      title: title,
-                      view: view,
-                    ),
-            ),
-          ),
-        ),
-        // The page's header bar: its trail on the left, History and ⋯ on the right.
-        if (pageTools)
-          Positioned(
-            top: Space.sm,
-            left: Space.md,
-            right: Space.md,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Breadcrumbs(workspace: workspace, path: path),
-                  ),
-                ),
-                const SizedBox(width: Space.sm),
-                PageTools(workspace: workspace, path: path),
-              ],
-            ),
-          ),
-      ],
-    ),
+    PageTarget(:final path, :final title) => _page(path, title),
     NewTabTarget() =>
       empty ??
           NewTabView(
@@ -290,6 +241,86 @@ class MainArea extends StatelessWidget {
     final path = picked?.path;
     return picked == null || path == null ? null : (path: path, title: picked.title);
   }
+
+  // A page, under the reason it can't be changed when its space or share says so (the
+  // vault's shows above every view).
+  Widget _page(String path, String title) {
+    final reason = workspace.lockedByVault(path) ? null : workspace.readOnlyReason(path);
+    final page = _pageStack(path, title);
+    if (reason == null) return page;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ReadOnlyBanner(reason: reason),
+        Expanded(child: page),
+      ],
+    );
+  }
+
+  Widget _pageStack(String path, String title) => Stack(
+    children: [
+      Positioned.fill(
+        child: ValueListenableBuilder<PageMode>(
+          valueListenable: workspace.views.of(path),
+          builder: (context, view, _) => AnimatedSwitcher(
+            duration: Motion.switchFor(context),
+            switchInCurve: Motion.curve,
+            switchOutCurve: Motion.curve,
+            child: view == PageMode.document
+                ? PageLook(
+                    key: const ValueKey(PageMode.document),
+                    workspace: workspace,
+                    path: path,
+                    child: NoteView(
+                      path: path,
+                      title: title,
+                      pages: workspace.pages,
+                      backend: workspace.backend,
+                      spelling: workspace.spelling,
+                      // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
+                      onOpenPage: workspace.openPageIn,
+                      notices: workspace.notices,
+                      vaultChanges: workspace.vaultChanges,
+                      around: PagesAround(
+                        pick: (page) => _blocksTarget(context, page),
+                        made: () => unawaited(workspace.refreshTrees()),
+                        folds: workspace.headingFolds,
+                      ),
+                      readOnly: workspace.lockedByVault(path),
+                    ),
+                  )
+                // One key for every folder layout, so a layout change keeps the view's state.
+                : FolderView(
+                    key: const ValueKey('folder'),
+                    workspace: workspace,
+                    path: path,
+                    title: title,
+                    view: view,
+                  ),
+          ),
+        ),
+      ),
+      // The page's header bar: its trail on the left, History and ⋯ on the right.
+      if (pageTools)
+        Positioned(
+          top: Space.sm,
+          left: Space.md,
+          right: Space.md,
+          child: Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Breadcrumbs(workspace: workspace, path: path),
+                ),
+              ),
+              const SizedBox(width: Space.sm),
+              PageTools(workspace: workspace, path: path),
+            ],
+          ),
+        ),
+    ],
+  );
 }
 
 // The page in its font and text size (its own, else Settings'), at the notes' width

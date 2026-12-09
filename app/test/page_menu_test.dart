@@ -6,6 +6,7 @@ import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
 import 'package:cortexmd/src/ui/page/move_picker.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
@@ -81,14 +82,17 @@ Future<void> _choose(WidgetTester tester, String entry) async {
   await tester.pumpAndSettle();
 }
 
-// The labels the open menu lists, top to bottom.
+// The labels the open menu lists, top to bottom, its footer's notes left out.
 List<String> _entries(WidgetTester tester) {
   final menu = find.bySemanticsLabel('Menu').last;
+  final notes = tester
+      .widgetList<Text>(find.descendant(of: find.byType(MenuNoteRows), matching: find.byType(Text)))
+      .toSet();
   return [
     for (final text in tester.widgetList<Text>(
       find.descendant(of: menu, matching: find.byType(Text)),
     ))
-      text.data!,
+      if (!notes.contains(text)) text.data!,
   ];
 }
 

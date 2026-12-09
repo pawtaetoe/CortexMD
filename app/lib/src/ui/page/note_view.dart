@@ -19,6 +19,7 @@ import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
+import '../../rust/api/review.dart';
 import '../../state/notices.dart';
 import '../../state/page_links.dart';
 import '../../state/page_store.dart';
@@ -43,6 +44,7 @@ class NoteView extends StatelessWidget {
     this.notices,
     this.vaultChanges,
     this.around,
+    this.readOnly = false,
   });
 
   final String path;
@@ -60,6 +62,8 @@ class NoteView extends StatelessWidget {
   final Stream<List<String>>? vaultChanges;
   // What the editor's page menus and heading folds need from the app.
   final PagesAround? around;
+  // Shown as it is, whatever its own rights say: its vault opened read-only.
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +81,7 @@ class NoteView extends StatelessWidget {
           notices: notices,
           vaultChanges: vaultChanges,
           around: around,
+          readOnly: readOnly,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -128,6 +133,7 @@ class PageBody extends StatefulWidget {
     this.notices,
     this.vaultChanges,
     this.around,
+    this.readOnly = false,
   });
 
   final PageDoc doc;
@@ -139,6 +145,7 @@ class PageBody extends StatefulWidget {
   final Notices? notices;
   final Stream<List<String>>? vaultChanges;
   final PagesAround? around;
+  final bool readOnly;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -169,7 +176,7 @@ class _PageBodyState extends State<PageBody> {
       look: const NoteInlineLook(),
       pagePath: doc.path,
       onOpenPage: widget.onOpenPage,
-      access: rights.access,
+      access: widget.readOnly ? EditAccess.read : rights.access,
       spelling: widget.spelling,
       folded: around?.folds.of(doc.path).value ?? const [],
       onFolded: around == null ? null : (keys) => around.folds.set(doc.path, keys),

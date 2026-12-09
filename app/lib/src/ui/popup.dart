@@ -205,6 +205,52 @@ class MenuChoices<T> extends MenuItem {
   Widget _row() => _ChoicesRow<T>(choices: this);
 }
 
+// Quiet lines at a menu's foot that say something and do nothing: `lines` at once, then
+// `later`'s once read (none when it fails), as the page menu's last edited and word count.
+class MenuNote extends MenuItem {
+  const MenuNote({this.lines = const [], this.later});
+
+  final List<String> lines;
+  final Future<List<String>>? later;
+}
+
+class MenuNoteRows extends StatelessWidget {
+  const MenuNoteRows({super.key, required this.note});
+
+  final MenuNote note;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    Widget line(String text) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: Font.small, color: palette.muted, height: 1.35),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final each in note.lines) line(each),
+          if (note.later case final later?)
+            FutureBuilder<List<String>>(
+              future: later,
+              builder: (context, read) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [for (final each in read.data ?? const <String>[]) line(each)],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 // A menu under (or over, near the bottom) the widget at `context`, or from the window point
 // `at` (a right-click's); its entry's action runs after it closes. A null entry draws a
 // divider. A menu taller than the room it has scrolls.
@@ -296,6 +342,7 @@ class _Menu extends StatelessWidget {
                               null => Divider(height: 9, thickness: 1, color: palette.border),
                               MenuEntry() => _MenuRow(entry: entry, autofocus: at == 0),
                               MenuChoices() => entry._row(),
+                              MenuNote() => MenuNoteRows(note: entry),
                             },
                         ],
                       ),

@@ -79,6 +79,9 @@ Future<void> _rowMenu(WidgetTester tester, String title) async {
 }
 
 Future<void> _choose(WidgetTester tester, String entry) async {
+  // A long menu scrolls.
+  await tester.ensureVisible(find.text(entry).last);
+  await tester.pumpAndSettle();
   await tester.tap(find.text(entry).last);
   await tester.pumpAndSettle();
 }
@@ -122,7 +125,10 @@ void main() {
       await pumpShell(tester);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
-      expect(_entries(tester), _everything);
+      // The open page also lists the properties it can add (page_menu_properties_test).
+      final added = ['Add property…'];
+      final at = _everything.indexOf('Version history');
+      expect(_entries(tester), [..._everything.take(at), ...added, ..._everything.skip(at)]);
       expect(find.text('Share…'), findsNothing);
       expect(find.text('Make into a space…'), findsNothing);
     });

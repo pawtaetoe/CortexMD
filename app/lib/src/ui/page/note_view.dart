@@ -229,6 +229,7 @@ class _PageBodyState extends State<PageBody> {
           : null;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
+    widget.pages.showsProperties(doc.path, _saver.properties);
     _links = PageLinks(
       backend: backend,
       path: doc.path,
@@ -264,7 +265,7 @@ class _PageBodyState extends State<PageBody> {
         // Shown as they are where the page can't be edited.
         properties: IgnorePointer(
           ignoring: !editable,
-          child: PropertyBar(saver: _saver, editable: editable),
+          child: PropertyBar(saver: _saver, editable: editable, asked: widget.pages.propertyAsked),
         ),
         notices: _conflictNotices(editable),
       ),
@@ -374,6 +375,7 @@ class _PageBodyState extends State<PageBody> {
   @override
   void dispose() {
     widget.pages.closed(widget.doc.path, _edits);
+    widget.pages.hidesProperties(widget.doc.path, _saver.properties);
     widget.pages.reveal.removeListener(_revealAsked);
     widget.conflicts?.asked.removeListener(_compareAsked);
     _saver.leave();

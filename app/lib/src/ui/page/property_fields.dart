@@ -89,14 +89,18 @@ class StatusField extends StatelessWidget {
     final shown = statuses[value] ?? value;
     return _Field(
       label: 'Status: ${shown.isEmpty ? 'empty' : shown}. Change status',
-      onPressed: (anchor) => showMenuFrom(anchor, [
-        for (final MapEntry(:key, value: label) in statuses.entries)
-          MenuEntry(label, () => onChanged(key), checked: key == value),
-      ]),
+      onPressed: (anchor) => showStatusChoices(anchor, value, onChanged),
       child: shown.isEmpty ? const _Empty() : StatusChip(status: value, label: shown),
     );
   }
 }
+
+// The statuses under `anchor`, `value` checked.
+Future<void> showStatusChoices(BuildContext anchor, String value, ValueChanged<String> onChanged) =>
+    showMenuFrom(anchor, [
+      for (final MapEntry(:key, value: label) in statuses.entries)
+        MenuEntry(label, () => onChanged(key), checked: key == value),
+    ]);
 
 class StatusChip extends StatelessWidget {
   const StatusChip({super.key, required this.status, required this.label});
@@ -132,11 +136,19 @@ class StatusChip extends StatelessWidget {
 // Tags as chips, each with its remove button, then a field: Enter or a comma adds the tag
 // typed, Backspace in the empty field takes the last one off.
 class TagsField extends StatefulWidget {
-  const TagsField({super.key, required this.tags, required this.onChanged, this.autofocus = false});
+  const TagsField({
+    super.key,
+    required this.tags,
+    required this.onChanged,
+    this.autofocus = false,
+    this.focusNode,
+  });
 
   final List<String> tags;
   final ValueChanged<List<String>> onChanged;
   final bool autofocus;
+  // The field's focus, for the page menu to put the keyboard there; its own by default.
+  final FocusNode? focusNode;
 
   @override
   State<TagsField> createState() => _TagsFieldState();
@@ -144,20 +156,23 @@ class TagsField extends StatefulWidget {
 
 class _TagsFieldState extends State<TagsField> {
   final _text = TextEditingController();
-  late final _focus = FocusNode(onKeyEvent: _key);
+  late final _focus = (widget.focusNode ?? FocusNode())..onKeyEvent = _key;
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() {
-      if (!_focus.hasFocus) _add();
-    });
+    _focus.addListener(_left);
+  }
+
+  void _left() {
+    if (!_focus.hasFocus) _add();
   }
 
   @override
   void dispose() {
     _text.dispose();
-    _focus.dispose();
+    _focus.removeListener(_left);
+    if (widget.focusNode == null) _focus.dispose();
     super.dispose();
   }
 
@@ -325,44 +340,14 @@ class DateField extends StatelessWidget {
   }
 
   Future<void> _pick(BuildContext context) async {
-    if (kind == DateKind.date) {
-      final shown = _fits ? dayToUtc(value) : dayToUtc(min ?? todayDay());
-      final picked = await showDatePicker(
-        context: context,
-        initialDate: shown,
-        firstDate: DateTime.utc(1),
-        // Years past 9999 aren't `YYYY-MM-DD`.
-        lastDate: DateTime.utc(9999, 12, 31),
-        helpText: label,
-      );
-      if (picked != null) onChanged(dayOf(picked));
-      return;
-    }
-    final parts = (_fits ? value : '09:00').split(':');
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
-      helpText: label,
-    );
-    if (picked != null) {
-      onChanged('${_two(picked.hour)}:${_two(picked.minute)}');
-    }
+    final picked = await pickDateValue(context, kind: kind, label: label, value: value, min: min);
+    if (picked != null) onChanged(picked);
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final words = MaterialLocalizations.of(context);
-    final shown = !_fits
-        ? value
-        : kind == DateKind.date
-        ? '${words.formatShortMonthDay(dayToUtc(value))}, ${words.formatYear(dayToUtc(value))}'
-        : words.formatTimeOfDay(
-            TimeOfDay(
-              hour: int.parse(value.substring(0, 2)),
-              minute: int.parse(value.substring(3)),
-            ),
-          );
+    final shown = dateWords(context, kind, value);
     final problem = this.problem;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -394,3 +379,48 @@ class DateField extends StatelessWidget {
 }
 
 String _two(int value) => value.toString().padLeft(2, '0');
+
+bool _fitsKind(DateKind kind, String value) => kind == DateKind.date ? isDay(value) : isTime(value);
+
+// A date or time in the locale's words; one that isn't a real date or time as written.
+String dateWords(BuildContext context, DateKind kind, String value) {
+  if (!_fitsKind(kind, value)) return value;
+  final words = MaterialLocalizations.of(context);
+  if (kind == DateKind.date) {
+    final day = dayToUtc(value);
+    return '${words.formatShortMonthDay(day)}, ${words.formatYear(day)}';
+  }
+  return words.formatTimeOfDay(
+    TimeOfDay(hour: int.parse(value.substring(0, 2)), minute: int.parse(value.substring(3))),
+  );
+}
+
+// The platform's date or time picker over `value` (else `min`, else today or 9:00); the value
+// picked as `YYYY-MM-DD` or `HH:MM`, null when cancelled.
+Future<String?> pickDateValue(
+  BuildContext context, {
+  required DateKind kind,
+  required String label,
+  required String value,
+  String? min,
+}) async {
+  final fits = _fitsKind(kind, value);
+  if (kind == DateKind.date) {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: fits ? dayToUtc(value) : dayToUtc(min ?? todayDay()),
+      firstDate: DateTime.utc(1),
+      // Years past 9999 aren't `YYYY-MM-DD`.
+      lastDate: DateTime.utc(9999, 12, 31),
+      helpText: label,
+    );
+    return picked == null ? null : dayOf(picked);
+  }
+  final parts = (fits ? value : '09:00').split(':');
+  final picked = await showTimePicker(
+    context: context,
+    initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
+    helpText: label,
+  );
+  return picked == null ? null : '${_two(picked.hour)}:${_two(picked.minute)}';
+}

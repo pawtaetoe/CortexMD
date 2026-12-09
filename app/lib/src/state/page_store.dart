@@ -74,6 +74,29 @@ class PageStore {
     return !open.any((edits) => edits.unsaved());
   }
 
+  // Each open page's properties, by path; null where its frontmatter can't be read.
+  final _properties = <String, ValueListenable<Map<String, Object?>?>>{};
+
+  void showsProperties(String path, ValueListenable<Map<String, Object?>?> values) =>
+      _properties[path] = values;
+
+  void hidesProperties(String path, ValueListenable<Map<String, Object?>?> values) {
+    if (identical(_properties[path], values)) _properties.remove(path);
+  }
+
+  // The properties of the page at `path` while it is open; null otherwise, or when they
+  // can't be read.
+  Map<String, Object?>? propertiesOf(String path) => _properties[path]?.value;
+
+  // A property the page menu asked the open page to change, or add and change; the page
+  // clears it.
+  final propertyAsked = ValueNotifier<({String path, String key})?>(null);
+
+  void editProperty(String path, String key) {
+    propertyAsked.value = null;
+    propertyAsked.value = (path: path, key: key);
+  }
+
   // Puts the cursor in the title of the page at `path`, selected, once it shows.
   void rename(String path) {
     renaming.value = null;

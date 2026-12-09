@@ -26,10 +26,7 @@ Future<TabsState> _threeTabs(WidgetTester tester) async {
 FocusNode _node(WidgetTester tester, String title) => tester
     .widget<TabFace>(
       find.ancestor(
-        of: find.descendant(
-          of: find.byType(TabStrip),
-          matching: find.text(title),
-        ),
+        of: find.descendant(of: find.byType(TabStrip), matching: find.text(title)),
         matching: find.byType(TabFace),
       ),
     )
@@ -38,10 +35,7 @@ FocusNode _node(WidgetTester tester, String title) => tester
 // The title of the tab holding focus, if one does.
 String? _focused(WidgetTester tester) {
   for (final title in ['New tab', 'Page 1', 'Page 2', 'Page 3']) {
-    if (find
-        .descendant(of: find.byType(TabStrip), matching: find.text(title))
-        .evaluate()
-        .isEmpty) {
+    if (find.descendant(of: find.byType(TabStrip), matching: find.text(title)).evaluate().isEmpty) {
       continue;
     }
     if (_node(tester, title).hasFocus) return title;
@@ -62,9 +56,7 @@ void main() {
     expect(_node(tester, 'New tab').skipTraversal, isTrue);
   });
 
-  testWidgets('arrows move focus along the tabs, round from the ends', (
-    tester,
-  ) async {
+  testWidgets('arrows move focus along the tabs, round from the ends', (tester) async {
     final tabs = await _threeTabs(tester);
     _node(tester, 'Page 3').requestFocus();
     await tester.pump();
@@ -104,9 +96,7 @@ void main() {
     expect(tabs.current.value, const PageTarget('Page 1.md', 'Page 1'));
   });
 
-  testWidgets('Delete closes the focused tab and focus goes to the tab shown', (
-    tester,
-  ) async {
+  testWidgets('Delete closes the focused tab and focus goes to the tab shown', (tester) async {
     final tabs = await _threeTabs(tester);
     _node(tester, 'Page 3').requestFocus();
     await tester.pump();
@@ -145,32 +135,29 @@ void main() {
     expect(_focused(tester), 'Page 1');
   });
 
-  testWidgets('a key with no tab focused does nothing to the tabs', (
-    tester,
-  ) async {
+  testWidgets('a key with no tab focused does nothing to the tabs', (tester) async {
     final tabs = await _threeTabs(tester);
     await _key(tester, LogicalKeyboardKey.delete);
     expect(tabs.tabs.value.length, 4);
   });
 
-  testWidgets(
-    'moving focus along the tabs rebuilds no tab face, chip, strip or page',
-    (tester) async {
-      await _threeTabs(tester);
-      _node(tester, 'Page 3').requestFocus();
-      await tester.pump();
+  testWidgets('moving focus along the tabs rebuilds no tab face, chip, strip or page', (
+    tester,
+  ) async {
+    await _threeTabs(tester);
+    _node(tester, 'Page 3').requestFocus();
+    await tester.pump();
 
-      final counts = BuildCounts()..start();
-      await _key(tester, LogicalKeyboardKey.arrowLeft);
-      await _key(tester, LogicalKeyboardKey.home);
-      counts.stop();
+    final counts = BuildCounts()..start();
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    await _key(tester, LogicalKeyboardKey.home);
+    counts.stop();
 
-      expect(counts.of(TabFace), 0);
-      expect(counts.of(TabChip), 0);
-      expect(counts.of(TabStrip), 0);
-      expect(counts.of(Sidebar), 0);
-      expect(counts.of(PageBody), 0);
-      expect(counts.of(MainArea), 0);
-    },
-  );
+    expect(counts.of(TabFace), 0);
+    expect(counts.of(TabChip), 0);
+    expect(counts.of(TabStrip), 0);
+    expect(counts.of(Sidebar), 0);
+    expect(counts.of(PageBody), 0);
+    expect(counts.of(MainArea), 0);
+  });
 }

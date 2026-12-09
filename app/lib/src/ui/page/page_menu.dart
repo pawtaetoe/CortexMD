@@ -21,6 +21,7 @@ import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'look_names.dart';
 import 'move_picker.dart';
+import 'property_bar.dart';
 
 class PageTools extends StatelessWidget {
   const PageTools({super.key, required this.workspace, required this.path});
@@ -120,6 +121,7 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
           () => workspace.movePage(path, side: 'space:${each.slug}'),
         ),
     ],
+    ..._properties(context, workspace, path, writes: writes),
     [if (writes) MenuEntry('Version history', () => workspace.showHistory(path))],
     [
       for (final each in PageMode.values)
@@ -175,7 +177,10 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     [if (placed) MenuEntry('Move to Bin', () => workspace.binPage(path), destructive: true)],
     // Why it can't change, when it can't, then when it last did and how long it is.
     [
-      MenuNote(lines: [?workspace.readOnlyReason(path)], later: _facts(context, workspace, path)),
+      MenuNote(
+        lines: [?workspace.readOnlyReason(path), ?_typeLine(workspace, path)],
+        later: _facts(context, workspace, path),
+      ),
     ],
   ];
   return [
@@ -185,6 +190,54 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     ],
   ];
 }
+
+// The open page's properties, each with its value, opening its choices, picker or field
+// under the title; then Add property…, listing those it can add. Pages not open in an editor
+// list none, and a page that can't change shows its values greyed out.
+List<List<MenuItem>> _properties(
+  BuildContext context,
+  Workspace workspace,
+  String path, {
+  required bool writes,
+}) {
+  final values = workspace.pages.propertiesOf(path);
+  if (values == null) return const [];
+  final (:shown, :missing) = offeredProperties(values);
+  return [
+    [
+      if (shown.isNotEmpty) const MenuHeading('Properties'),
+      for (final key in shown)
+        MenuEntry(
+          propertyLabel(key),
+          () => workspace.pages.editProperty(path, key),
+          value: switch (propertyWords(context, key, values[key])) {
+            '' => 'Empty',
+            final words => words,
+          },
+          enabled: writes,
+        ),
+    ],
+    // One entry, so the menu stays short; it lists them from the same place.
+    [
+      if (writes && missing.isNotEmpty)
+        MenuEntry(
+          'Add property…',
+          () => showMenuFrom(context, [
+            const MenuHeading('Add property'),
+            for (final key in missing)
+              MenuEntry(propertyLabel(key), () => workspace.pages.editProperty(path, key)),
+          ]),
+        ),
+    ],
+  ];
+}
+
+// The page's type, which isn't edited here; none when it has none.
+String? _typeLine(Workspace workspace, String path) =>
+    switch (workspace.pages.propertiesOf(path)?['type']) {
+      final String type when type.trim().isNotEmpty => 'Type: ${type.trim()}',
+      _ => null,
+    };
 
 // "Last edited …" and the word count; none when the page can't be read.
 Future<List<String>> _facts(BuildContext context, Workspace workspace, String path) async {

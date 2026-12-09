@@ -1,5 +1,5 @@
 // An open page: its title, then its body in the block editor (lib/src/editor), saved as
-// it is edited.
+// it is edited, then the pages linking to it and naming it.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -17,11 +17,14 @@ import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
+import '../../state/notices.dart';
+import '../../state/page_links.dart';
 import '../../state/page_store.dart';
 import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
+import 'page_links_footer.dart';
 import 'property_bar.dart';
 
 class NoteView extends StatelessWidget {
@@ -33,6 +36,8 @@ class NoteView extends StatelessWidget {
     required this.backend,
     this.spelling,
     this.onOpenPage,
+    this.notices,
+    this.vaultChanges,
   });
 
   final String path;
@@ -44,6 +49,10 @@ class NoteView extends StatelessWidget {
   final SpellSource? spelling;
   // Opens a page a link in this one points to.
   final void Function(String path, String title)? onOpenPage;
+  // Where Link it and Link all say what they did, with Undo.
+  final Notices? notices;
+  // Paths changed outside the app, which read the page's links again.
+  final Stream<List<String>>? vaultChanges;
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +67,8 @@ class NoteView extends StatelessWidget {
           pages: pages,
           spelling: spelling,
           onOpenPage: onOpenPage,
+          notices: notices,
+          vaultChanges: vaultChanges,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -106,6 +117,8 @@ class PageBody extends StatefulWidget {
     required this.pages,
     this.spelling,
     this.onOpenPage,
+    this.notices,
+    this.vaultChanges,
   });
 
   final PageDoc doc;
@@ -114,6 +127,8 @@ class PageBody extends StatefulWidget {
   final PageStore pages;
   final SpellSource? spelling;
   final void Function(String path, String title)? onOpenPage;
+  final Notices? notices;
+  final Stream<List<String>>? vaultChanges;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -125,6 +140,7 @@ class _PageBodyState extends State<PageBody> {
   late final PageReview _review;
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
+  late final PageLinks _links;
   late final Widget _view;
   late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
 
@@ -170,9 +186,17 @@ class _PageBodyState extends State<PageBody> {
       ..insertContent = _files?.inserted;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
+    _links = PageLinks(
+      backend: backend,
+      path: doc.path,
+      title: _title,
+      notices: widget.notices,
+      vaultChanges: widget.vaultChanges,
+    );
     _view = EditorView(
       editor: _editor,
       files: _files,
+      footer: PageLinksFooter(links: _links, editable: editable, onOpenPage: widget.onOpenPage),
       header: _Header(
         path: doc.path,
         title: _title,
@@ -230,6 +254,7 @@ class _PageBodyState extends State<PageBody> {
     _editor.dispose();
     _review.dispose();
     _files?.dispose();
+    _links.dispose();
     _title.dispose();
     super.dispose();
   }

@@ -213,6 +213,8 @@ class MainArea extends StatelessWidget {
                         // A link held with Ctrl (⌘) opens in a new tab.
                         onOpenPage: (path, title) =>
                             workspace.openPageIn(path, title, clickIntent()),
+                        notices: workspace.notices,
+                        vaultChanges: workspace.vaultChanges,
                       ),
                     )
                   // One key for every folder layout, so a layout change keeps the view's state.

@@ -1,0 +1,134 @@
+// A page's foot: Linked from, and Mentioned in with each sentence, Link it with Undo, and
+// Link all after asking how many pages change (docs/03 §4).
+import 'package:cortexmd/src/editor/widgets/editor_view.dart';
+import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/rust/api/page_links.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/page/page_links_footer.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+MentioningPage page(String path, String title, List<Mention> mentions, {int more = 0}) =>
+    MentioningPage(path: path, title: title, rev: 'r-$title', mentions: mentions, more: more);
+
+Mention mention(int start, String before, String name, String after) =>
+    Mention(line: 3, start: start, before: before, name: name, after: after);
+
+Future<FakeBackend> openJournal(WidgetTester tester, FakeBackend backend) async {
+  await pumpShell(tester, backend: backend);
+  await tester.tap(find.text('Journal'));
+  await tester.pumpAndSettle();
+  final lines = find.descendant(of: find.byType(EditorView), matching: find.byType(Scrollable));
+  await tester.scrollUntilVisible(find.text('Mentioned in'), 200, scrollable: lines.first);
+  await tester.pumpAndSettle();
+  return backend;
+}
+
+Finder inFoot(Finder matching) =>
+    find.descendant(of: find.byType(PageLinksFooter), matching: matching);
+
+void main() {
+  testWidgets('the foot lists the pages linking here and the sentences naming this page', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..linking['Journal.md'] = [
+        const LinkingPage(path: 'Projects.md', title: 'Projects', snippet: 'See [[Journal]].'),
+      ]
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [
+          mention(16, 'Note it in the ', 'journal', ' tonight.'),
+        ], more: 2),
+      ];
+    await openJournal(tester, backend);
+
+    expect(inFoot(find.text('Linked from')), findsOneWidget);
+    expect(inFoot(find.text('Projects')), findsOneWidget);
+    expect(inFoot(find.text('See [[Journal]].')), findsOneWidget);
+    expect(
+      inFoot(find.text('Note it in the journal tonight.', findRichText: true)),
+      findsOneWidget,
+    );
+    expect(inFoot(find.text('2 more mentions on this page')), findsOneWidget);
+
+    await tester.tap(inFoot(find.text('Projects')));
+    await tester.pumpAndSettle();
+    expect(find.text('Body of Projects.'), findsOneWidget);
+  });
+
+  testWidgets('with none, each list says so plainly', (tester) async {
+    await openJournal(tester, FakeBackend());
+
+    expect(find.text('No pages link here yet.'), findsOneWidget);
+    expect(find.text('No other page names this one without a link.'), findsOneWidget);
+    expect(find.text('Link all'), findsNothing);
+  });
+
+  testWidgets('Link it links that mention, rebuilding no line, and Undo puts it back', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [mention(16, 'Note it in the ', 'journal', '.')]),
+      ];
+    await openJournal(tester, backend);
+
+    final counts = BuildCounts()..start();
+    await tester.tap(find.text('Link it'));
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(backend.linkedMentions, [('Reading list.md', 'r-Reading list', 16, 'Journal.md')]);
+    expect(find.text('No other page names this one without a link.'), findsOneWidget);
+    expect(find.text('Linked “journal” on Reading list.'), findsOneWidget);
+    expect(counts.of(LineBody), 0);
+    expect(counts.of(PageBody), 0);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(backend.undoneLinks.single.path, 'Reading list.md');
+  });
+
+  testWidgets('Link all asks first, naming how many pages change', (tester) async {
+    final backend = FakeBackend()
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [mention(16, 'In the ', 'journal', '.')]),
+        page('Projects.md', 'Projects', [mention(4, 'My ', 'Journal', ' page.')]),
+      ];
+    await openJournal(tester, backend);
+
+    await tester.tap(find.text('Link all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Link every mention?'), findsOneWidget);
+    expect(find.textContaining('2 pages will change'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.linkedAll, isEmpty);
+
+    await tester.tap(find.text('Link all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link 2 pages'));
+    await tester.pumpAndSettle();
+
+    expect(backend.linkedAll, ['Journal.md']);
+    expect(find.text('Linked mentions of “Journal” on 2 pages.'), findsOneWidget);
+    expect(find.text('No other page names this one without a link.'), findsOneWidget);
+  });
+
+  testWidgets('a page that can\'t be edited lists mentions without Link it', (tester) async {
+    final backend = FakeBackend()
+      ..rights['Journal.md'] = const PageRights(access: EditAccess.read, startsThreads: false)
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [mention(16, 'In the ', 'journal', '.')]),
+      ];
+    await openJournal(tester, backend);
+
+    expect(find.text('In the journal.', findRichText: true), findsOneWidget);
+    expect(find.text('Link it'), findsNothing);
+    expect(find.text('Link all'), findsNothing);
+  });
+}

@@ -1396,7 +1396,13 @@ impl App {
                     id: entry.batch,
                     path: side.qualify(top.path.as_str()),
                     title: top.title.clone(),
-                    sub_pages: entry.pages.len() - 1,
+                    // Saved views files ride in the batch, but aren't pages.
+                    sub_pages: entry
+                        .pages
+                        .iter()
+                        .filter(|page| page.path.is_note())
+                        .count()
+                        .saturating_sub(1),
                     binned_at: entry.binned_at,
                 })
             })

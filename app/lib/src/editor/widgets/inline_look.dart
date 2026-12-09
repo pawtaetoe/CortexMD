@@ -170,14 +170,17 @@ class _MathChip extends StatelessWidget {
         fontSize: size * 1.1,
         color: style.color ?? palette.text,
       ),
-      _ => Text(
-        latex,
-        style: style.copyWith(
-          fontFamily: Font.mono,
-          fontFamilyFallback: Font.monoFallback,
-          fontSize: size * 0.9,
-          color: result == null ? null : palette.error,
-          backgroundColor: palette.codeFill,
+      // The line scales what it holds by the page's text size already.
+      _ => MediaQuery.withNoTextScaling(
+        child: Text(
+          latex,
+          style: style.copyWith(
+            fontFamily: Font.mono,
+            fontFamilyFallback: Font.monoFallback,
+            fontSize: size * 0.9,
+            color: result == null ? null : palette.error,
+            backgroundColor: palette.codeFill,
+          ),
         ),
       ),
     };

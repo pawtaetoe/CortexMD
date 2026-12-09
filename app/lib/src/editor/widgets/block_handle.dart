@@ -64,7 +64,8 @@ class BlockHandle extends StatelessWidget {
                   onTap: () => _openMenu(context),
                   child: SizedBox(
                     width: handleGutter,
-                    height: Font.body * Font.bodyHeight,
+                    // One body line at the page's text size, so the icon centres on it.
+                    height: MediaQuery.textScalerOf(context).scale(Font.body) * Font.bodyHeight,
                     child: Icon(Icons.drag_indicator, size: 18, color: palette.faint),
                   ),
                 ),

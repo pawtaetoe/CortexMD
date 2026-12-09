@@ -174,7 +174,12 @@ class _MathBlock extends StatelessWidget {
         child: Center(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: MathPaint(layout: layout, fontSize: Font.body * 1.21, color: palette.text),
+            // At the page's text size; inline math gets it from the line it sits in.
+            child: MathPaint(
+              layout: layout,
+              fontSize: MediaQuery.textScalerOf(context).scale(Font.body * 1.21),
+              color: palette.text,
+            ),
           ),
         ),
       ),

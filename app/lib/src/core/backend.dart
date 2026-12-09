@@ -75,6 +75,19 @@ abstract interface class Backend implements EditorBackend {
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
 
+  // Whether the open vault is read-only, as one made by a newer CortexMD is.
+  Future<bool> vaultReadOnly();
+
+  // When `path` last changed and its body's word count, for its menu.
+  Future<PageFacts> pageInfo(String path);
+
+  // A top-level page titled `title` from the template at `template`, its placeholders
+  // filled; its path.
+  Future<String> newFromTemplate(String template, String title);
+
+  // Stores `bytes` (the file `name`) as the cover of `path` still at `rev`; the page now.
+  Future<PageDoc> setCover(String path, String rev, String? name, Uint8List bytes);
+
   // Text shared from another app, as a paragraph at the end of `page`, or of a new page
   // `title` at the top of `side`; that page and its rev.
   Future<SharedPage> shareInto({
@@ -343,6 +356,20 @@ class RustBackend implements Backend {
 
   @override
   Future<String> openToday() => _app.openToday();
+
+  @override
+  Future<bool> vaultReadOnly() => _app.vaultReadOnly();
+
+  @override
+  Future<PageFacts> pageInfo(String path) => _app.pageInfo(path: path);
+
+  @override
+  Future<String> newFromTemplate(String template, String title) =>
+      _app.newFromTemplate(template: template, title: title);
+
+  @override
+  Future<PageDoc> setCover(String path, String rev, String? name, Uint8List bytes) =>
+      _app.setCover(path: path, rev: rev, name: name, bytes: bytes);
 
   @override
   Future<SharedPage> shareInto({

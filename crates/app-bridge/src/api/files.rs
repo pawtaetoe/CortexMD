@@ -62,6 +62,28 @@ impl CortexApp {
         })
         .await
     }
+
+    // Stores `bytes` as an image and makes it the cover of the page at `path` still at `rev`,
+    // in one commit: its frontmatter's `cover` becomes `<id>.<ext>` (docs/01 §2). `name` is
+    // the file's own name. Returns the page as it now is.
+    pub async fn set_cover(
+        &self,
+        path: String,
+        rev: String,
+        name: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Result<PageDoc, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            // app-core reads its target percent-encoded; only `%` needs escaping in JSON.
+            let target = serde_json::json!({ "path": path, "rev": rev, "name": name })
+                .to_string()
+                .replace('%', "%25");
+            let set: Imported = typed(app.set_cover(Some(&bytes), Some(&target)).await?)?;
+            Ok(page_doc(path, set.note))
+        })
+        .await
+    }
 }
 
 // The image on the desktop clipboard as a PNG, None when it holds none (or on a phone, whose
@@ -204,6 +226,34 @@ mod tests {
         assert!(refused.message.contains("can’t be shown"));
         let missing = pdf_first_page(dir.path().join("gone.pdf").to_string_lossy().into(), 400);
         assert!(missing.is_err());
+    }
+
+    #[test]
+    fn a_cover_is_stored_and_named_in_the_frontmatter() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let page = dir.path().join("CortexMD/a 100%.md");
+        std::fs::create_dir_all(page.parent().unwrap()).unwrap();
+        std::fs::write(&page, "---\ntitle: A\n---\nText.\n").unwrap();
+        let app = crate::api::app::tests::started(dir.path());
+        let png = png_of(&[1, 2, 3, 255], 1, 1).expect("encoded");
+        let doc = crate::runtime::runtime().block_on(async {
+            let read = app.read_page("a 100%.md".to_owned()).await.unwrap();
+            app.set_cover(
+                "a 100%.md".to_owned(),
+                read.note.rev,
+                Some("sky.png".to_owned()),
+                png,
+            )
+            .await
+            .unwrap()
+        });
+        let text = std::fs::read_to_string(&page).unwrap();
+        let cover = text
+            .lines()
+            .find_map(|line| line.strip_prefix("cover: "))
+            .expect("a cover line");
+        assert!(cover.ends_with(".png"), "{text}");
+        assert!(doc.note.properties.unwrap().contains(cover));
     }
 
     #[test]

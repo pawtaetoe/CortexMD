@@ -5,7 +5,6 @@ import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/sidebar/section_heading.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';

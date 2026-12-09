@@ -345,6 +345,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<PageMoves> movePage({required String path, String? parent, String? side});
 
+  Future<String> newFromTemplate({required String template, required String title});
+
   Future<IssuedLink> newLinkCode({required String path, required String id});
 
   Future<String> openToday();
@@ -356,6 +358,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String src,
     required List<String> above,
   });
+
+  Future<PageFacts> pageInfo({required String path});
 
   Future<PageLinkList> pageLinks({required String path});
 
@@ -422,6 +426,13 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<List<ServerPerson>> serverPeople();
 
   Future<ServerState> serverState();
+
+  Future<PageDoc> setCover({
+    required String path,
+    required String rev,
+    String? name,
+    required List<int> bytes,
+  });
 
   Future<ServerState> setServer({required bool enabled, String? url});
 
@@ -492,6 +503,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String id,
     required LinkChange change,
   });
+
+  Future<bool> vaultReadOnly();
 
   Future<String?> vaultRoot();
 
@@ -609,6 +622,24 @@ class MovedPage {
           runtimeType == other.runtimeType &&
           from == other.from &&
           to == other.to;
+}
+
+class PageFacts {
+  final PlatformInt64 modified;
+  final int words;
+
+  const PageFacts({required this.modified, required this.words});
+
+  @override
+  int get hashCode => modified.hashCode ^ words.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageFacts &&
+          runtimeType == other.runtimeType &&
+          modified == other.modified &&
+          words == other.words;
 }
 
 class PageMoves {

@@ -595,6 +595,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageEmbed dco_decode_page_embed(dynamic raw);
 
   @protected
+  PageFacts dco_decode_page_facts(dynamic raw);
+
+  @protected
   PageLinkList dco_decode_page_link_list(dynamic raw);
 
   @protected
@@ -1348,6 +1351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageEmbed sse_decode_page_embed(SseDeserializer deserializer);
+
+  @protected
+  PageFacts sse_decode_page_facts(SseDeserializer deserializer);
 
   @protected
   PageLinkList sse_decode_page_link_list(SseDeserializer deserializer);
@@ -2110,6 +2116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_page_embed(PageEmbed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_facts(PageFacts self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_link_list(PageLinkList self, SseSerializer serializer);

@@ -111,8 +111,18 @@ pub(crate) struct Version {
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub(crate) enum VaultOpen {
-    Open { root: String },
+    Open {
+        root: String,
+        #[serde(rename = "readOnly")]
+        read_only: bool,
+    },
     Failed {},
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PageInfo {
+    pub modified: i64,
+    pub words: u32,
 }
 
 #[derive(Deserialize)]

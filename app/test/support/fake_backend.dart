@@ -404,6 +404,49 @@ class FakeBackend implements Backend {
     return path;
   }
 
+  // A vault made by a newer CortexMD opens read-only.
+  var readOnly = false;
+
+  @override
+  Future<bool> vaultReadOnly() async => readOnly;
+
+  // 9 December 2026, 14:30 UTC.
+  static const edited = 1796826600;
+
+  @override
+  Future<PageFacts> pageInfo(String path) async {
+    final title =
+        _titleOf(path) ??
+        (throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.'));
+    return PageFacts(modified: edited, words: 'Body of $title.'.split(' ').length);
+  }
+
+  // Templates used, as (template, title); a title "fail" is refused.
+  final fromTemplates = <(String, String)>[];
+
+  @override
+  Future<String> newFromTemplate(String template, String title) async {
+    if (title == 'fail') {
+      throw const BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
+    }
+    fromTemplates.add((template, title));
+    final name = title.trim().isEmpty ? 'Untitled' : title.trim();
+    final path = '${_prefix(sideOf(template))}$name.md';
+    _side(sideOf(template))[path] = name;
+    return path;
+  }
+
+  // Covers set, by path: the stored name.
+  final covers = <String, String>{};
+
+  @override
+  Future<PageDoc> setCover(String path, String rev, String? name, Uint8List bytes) async {
+    final stored = 'cover${covers.length + 1}.${name?.split('.').last ?? 'png'}';
+    covers[path] = stored;
+    (properties[path] ??= {})['cover'] = stored;
+    return readPage(path);
+  }
+
   // Text shared in from other apps, as (page, text).
   final sharedIn = <(String, String)>[];
 

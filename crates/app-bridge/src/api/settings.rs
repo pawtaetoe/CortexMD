@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use serde::Deserialize;
+
 use crate::api::app::{BridgeError, CortexApp};
 use crate::core_calls::{Device, MadeToken, Me, Server, Token, on_runtime, typed};
 
@@ -44,6 +46,39 @@ pub struct AgentTokenEntry {
     pub last_used_at: Option<i64>,
 }
 
+// Whether the server answers this device: offline when nothing answered in time, refused
+// when it no longer accepts the device (pair again).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncReach {
+    Online,
+    Offline,
+    Refused,
+}
+
+// What sync is doing: `UpdateRequired` while the server needs a newer CortexMD, `Failed`
+// after a disk error, until the next change tries again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncState {
+    Idle,
+    Syncing,
+    UpdateRequired,
+    Failed,
+}
+
+// The Server side's sync, as the sidebar's sync mark shows it (docs/03 §4); the same shape
+// as the `sync-status` event's payload.
+// - `reach`: None while the server is off or this device isn't paired.
+// - `last_synced`: unix seconds, None until a round finishes this session.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatus {
+    pub reach: Option<SyncReach>,
+    pub state: SyncState,
+    pub last_synced: Option<i64>,
+}
+
 // A token just made: the only time its secret is shown.
 pub struct NewAgentToken {
     pub id: String,
@@ -76,6 +111,13 @@ impl CortexApp {
     pub async fn server_state(&self) -> Result<ServerState, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move { Ok(server_state(typed(app.server_info().await?)?)) }).await
+    }
+
+    // Asks the server whether it answers, then says what sync is doing; later changes come as
+    // `sync-status` events.
+    pub async fn sync_status(&self) -> Result<SyncStatus, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.server_status().await?) }).await
     }
 
     // Turns the server on or off at `url`; a plain http address outside a private tunnel is
@@ -227,5 +269,27 @@ mod tests {
             "Turn on Server and pair this device first."
         );
         assert_eq!(refused.code, "PATH_INVALID");
+    }
+
+    #[test]
+    fn without_a_server_sync_is_idle_and_unreached() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CortexApp::start(StartPaths {
+            data_dir: dir.path().join("data").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+            home: Some(dir.path().display().to_string()),
+            default_vault: dir.path().join("CortexMD").display().to_string(),
+            isolated: true,
+        })
+        .unwrap();
+        let status = runtime().block_on(app.sync_status()).unwrap();
+        assert_eq!(
+            status,
+            SyncStatus {
+                reach: None,
+                state: SyncState::Idle,
+                last_synced: None,
+            }
+        );
     }
 }

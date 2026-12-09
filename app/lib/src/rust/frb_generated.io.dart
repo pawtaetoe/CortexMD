@@ -174,6 +174,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StartPaths dco_decode_box_autoadd_start_paths(dynamic raw);
 
   @protected
+  SyncReach dco_decode_box_autoadd_sync_reach(dynamic raw);
+
+  @protected
   TaskFilter dco_decode_box_autoadd_task_filter(dynamic raw);
 
   @protected
@@ -537,6 +540,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerState? dco_decode_opt_box_autoadd_server_state(dynamic raw);
 
   @protected
+  SyncReach? dco_decode_opt_box_autoadd_sync_reach(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -706,6 +712,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SubIssue dco_decode_sub_issue(dynamic raw);
+
+  @protected
+  SyncReach dco_decode_sync_reach(dynamic raw);
+
+  @protected
+  SyncState dco_decode_sync_state(dynamic raw);
+
+  @protected
+  SyncStatus dco_decode_sync_status(dynamic raw);
 
   @protected
   TaskFilter dco_decode_task_filter(dynamic raw);
@@ -879,6 +894,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StartPaths sse_decode_box_autoadd_start_paths(SseDeserializer deserializer);
+
+  @protected
+  SyncReach sse_decode_box_autoadd_sync_reach(SseDeserializer deserializer);
 
   @protected
   TaskFilter sse_decode_box_autoadd_task_filter(SseDeserializer deserializer);
@@ -1244,6 +1262,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerState? sse_decode_opt_box_autoadd_server_state(SseDeserializer deserializer);
 
   @protected
+  SyncReach? sse_decode_opt_box_autoadd_sync_reach(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1413,6 +1434,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SubIssue sse_decode_sub_issue(SseDeserializer deserializer);
+
+  @protected
+  SyncReach sse_decode_sync_reach(SseDeserializer deserializer);
+
+  @protected
+  SyncState sse_decode_sync_state(SseDeserializer deserializer);
+
+  @protected
+  SyncStatus sse_decode_sync_status(SseDeserializer deserializer);
 
   @protected
   TaskFilter sse_decode_task_filter(SseDeserializer deserializer);
@@ -1593,6 +1623,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_start_paths(StartPaths self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sync_reach(SyncReach self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_task_filter(TaskFilter self, SseSerializer serializer);
@@ -1958,6 +1991,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_server_state(ServerState? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_sync_reach(SyncReach? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -2127,6 +2163,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sub_issue(SubIssue self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_reach(SyncReach self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_state(SyncState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_status(SyncStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_task_filter(TaskFilter self, SseSerializer serializer);

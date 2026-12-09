@@ -31,6 +31,7 @@ import 'palette_state.dart';
 import 'phone_nav.dart';
 import 'pins.dart';
 import 'recents.dart';
+import 'sync_watch.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
@@ -74,6 +75,8 @@ class Workspace {
   late final pageFonts = PageFonts(backend.device, appearance);
   // Pages pinned to the top of the sidebar.
   late final pins = Pins(backend.device);
+  // The Server side's sync, for the mark beside its heading.
+  late final sync = SyncWatch(backend.syncStatus);
   final CalendarState calendar;
   final TasksState tasks;
   final IssuesState issues;
@@ -172,7 +175,10 @@ class Workspace {
     spaces.value = backend.spaces();
     final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
     if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
-    if (!_guestRead && sidebar.section('server') != null) await _readGuest();
+    if (sidebar.section('server') != null) {
+      unawaited(sync.ask());
+      if (!_guestRead) await _readGuest();
+    }
   }
 
   Future<void> _readGuest() async {
@@ -207,6 +213,8 @@ class Workspace {
         issues.statusHeard(event.payload);
       case 'join-link':
         _takeJoinLink();
+      case 'sync-status':
+        sync.heard(event.payload);
     }
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();

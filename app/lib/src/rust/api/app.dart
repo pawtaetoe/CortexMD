@@ -440,6 +440,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String text,
   });
 
+  Future<SyncStatus> syncStatus();
+
   JoinLink? takeJoinLink();
 
   Future<TaskList> tasks({required TaskFilter filter});

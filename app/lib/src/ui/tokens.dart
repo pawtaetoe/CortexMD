@@ -23,7 +23,9 @@ abstract final class Hue {
   static const indigo700 = Color(0xFF4338CA);
   static const indigo900 = Color(0xFF312E81);
   static const emerald600 = Color(0xFF059669);
+  static const amber400 = Color(0xFFFBBF24);
   static const amber600 = Color(0xFFD97706);
+  static const amber700 = Color(0xFFB45309);
   static const rose600 = Color(0xFFE11D48);
   static const red600 = Color(0xFFDC2626);
   static const red700 = Color(0xFFB91C1C);
@@ -53,6 +55,7 @@ class Palette {
     required this.backdrop,
     required this.error,
     required this.ok,
+    required this.attention,
   });
 
   // A filled button's colours, white text on them at 4.5:1 or more.
@@ -81,6 +84,8 @@ class Palette {
   final Color error;
   // A status dot that says all is well.
   final Color ok;
+  // A status mark asking the user to act, at 3:1 or more on the sidebar.
+  final Color attention;
 
   static const light = Palette(
     page: Color(0xFFFFFFFF),
@@ -101,6 +106,7 @@ class Palette {
     backdrop: Color(0x4D0C0A09),
     error: Hue.red700,
     ok: Hue.emerald600,
+    attention: Hue.amber700,
   );
 
   static const dark = Palette(
@@ -122,6 +128,7 @@ class Palette {
     backdrop: Color(0x80000000),
     error: Hue.red300,
     ok: Hue.emerald500,
+    attention: Hue.amber400,
   );
 
   // A callout's accent by its kind, as src/styles.css tints them.

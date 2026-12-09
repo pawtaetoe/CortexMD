@@ -105,6 +105,9 @@ abstract interface class Backend implements EditorBackend {
 
   Future<ServerState> pairServer(String code, String deviceName);
 
+  // What the Server side's sync is doing; later changes come as `sync-status` events.
+  Future<SyncStatus> syncStatus();
+
   Future<Account> account();
 
   // Sets the name others see; the account after.
@@ -355,6 +358,9 @@ class RustBackend implements Backend {
 
   @override
   Future<ServerState> serverState() => _app.serverState();
+
+  @override
+  Future<SyncStatus> syncStatus() => _app.syncStatus();
 
   @override
   Future<ServerState> setServer({required bool enabled, String? url}) =>

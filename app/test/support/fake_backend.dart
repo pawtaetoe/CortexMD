@@ -503,6 +503,12 @@ class FakeBackend implements Backend {
   @override
   Future<ServerState> serverState() async => _server;
 
+  // What syncStatus answers; tests change it and send a `sync-status` event.
+  SyncStatus sync = const SyncStatus(reach: SyncReach.online, state: SyncState.idle);
+
+  @override
+  Future<SyncStatus> syncStatus() async => sync;
+
   @override
   Future<ServerState> setServer({required bool enabled, String? url}) async {
     serverUrl = enabled ? url ?? serverUrl : '';

@@ -8,6 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account`, `server_state`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 class Account {
   final String name;
@@ -159,4 +160,28 @@ class ServerState {
           deviceId == other.deviceId &&
           active == other.active &&
           tokenSaved == other.tokenSaved;
+}
+
+enum SyncReach { online, offline, refused }
+
+enum SyncState { idle, syncing, updateRequired, failed }
+
+class SyncStatus {
+  final SyncReach? reach;
+  final SyncState state;
+  final PlatformInt64? lastSynced;
+
+  const SyncStatus({this.reach, required this.state, this.lastSynced});
+
+  @override
+  int get hashCode => reach.hashCode ^ state.hashCode ^ lastSynced.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncStatus &&
+          runtimeType == other.runtimeType &&
+          reach == other.reach &&
+          state == other.state &&
+          lastSynced == other.lastSynced;
 }

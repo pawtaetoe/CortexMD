@@ -24,6 +24,7 @@ const _everything = [
   'Open in new tab',
   'Copy file path',
   'Copy page contents',
+  'Show in file manager',
   'Pin to sidebar',
   'Duplicate',
   'Rename',

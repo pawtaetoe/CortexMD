@@ -1455,11 +1455,15 @@ class FakeBackend implements Backend {
   Future<void> forgetVault(String root) async =>
       vaults = [for (final each in vaults) if (each.root != root) each];
 
-  // Pages shown in the file manager; nothing opens on the desktop.
+  // Pages shown in the file manager; nothing opens on the desktop. A failure fails the next.
   final revealed = <String>[];
+  final revealFailures = <BridgeError>[];
 
   @override
-  Future<void> revealPage(String path) async => revealed.add(path);
+  Future<void> revealPage(String path) async {
+    if (revealFailures.isNotEmpty) throw revealFailures.removeAt(0);
+    revealed.add(path);
+  }
 
   var agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: true);
   var endpointTokens = 0;

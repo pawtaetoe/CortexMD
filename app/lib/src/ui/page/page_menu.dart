@@ -4,6 +4,8 @@
 // page's views, the strips for the notes' width and the page's font and text size, and Move
 // to Bin last. Pages that can't change offer only what leaves them as
 // they are; a page shared with the user can't be moved, renamed, duplicated or binned.
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../state/appearance.dart';
@@ -97,6 +99,11 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       MenuEntry('Copy file path', () => workspace.copyPath(path)),
       MenuEntry('Copy page contents', () => workspace.copyContents(path)),
     ],
+    // The file itself, on its own past a divider; a phone's vault is private to the app.
+    [
+      if (_desktop(context))
+        MenuEntry('Show in file manager', () => workspace.showInFileManager(path)),
+    ],
     [
       // A personal shortcut, so read-only pages take it too.
       MenuEntry(
@@ -180,6 +187,10 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     ],
   ];
 }
+
+// A computer's, not a phone's or tablet's, whose vaults are private to the app.
+bool _desktop(BuildContext context) =>
+    !isPhone(context) && !(Platform.isAndroid || Platform.isIOS);
 
 // "Last edited …" and the word count; none when the page can't be read.
 Future<List<String>> _facts(BuildContext context, Workspace workspace, String path) async {

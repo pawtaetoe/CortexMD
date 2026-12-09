@@ -1,15 +1,18 @@
 // Settings → Advanced: what developers use, folded away so the rest of Settings reads plainly.
 // Opening it shows Issues and Manage repository once a repository is connected, the GitHub
-// tokens and repositories, and, while a server is paired, the agent tokens.
+// tokens and repositories, agent access on this computer, and, while a server is paired,
+// the agent tokens.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
 import '../tokens.dart';
+import 'agent_access_settings.dart';
 import 'github_settings.dart';
 import 'server_settings.dart';
 
@@ -102,6 +105,8 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
                   ),
           ),
           GitHubSettingsSection(workspace: workspace),
+          // A phone runs no endpoint for agents.
+          if (onComputer(context)) AgentAccessSection(workspace: workspace),
           if (_paired) AgentTokensSection(workspace: workspace),
         ],
       ),

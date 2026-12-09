@@ -1,5 +1,7 @@
 // Which layout the window takes (docs/03 §5, Phone Layout): a phone or tablet under 768 px
 // wide gets the bottom bar in place of the sidebar, so a narrow desktop window keeps it.
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
@@ -15,6 +17,11 @@ bool get touchPlatform =>
 
 bool isPhone(BuildContext context) =>
     touchPlatform && MediaQuery.sizeOf(context).width < phoneBreakpoint;
+
+// A computer's window, whose files and local agents the app reaches; a phone's or tablet's
+// vault is private to the app.
+bool onComputer(BuildContext context) =>
+    !isPhone(context) && !(Platform.isAndroid || Platform.isIOS);
 
 // A view's margin at its sides: a phone keeps its narrow width for the content.
 double viewSide(BuildContext context) => isPhone(context) ? Space.lg : Space.xxl;

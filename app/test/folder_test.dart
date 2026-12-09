@@ -459,7 +459,9 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Show as list'));
+    await tester.tap(find.bySemanticsLabel('Show as list'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(1400, 880));
     await tester.pumpAndSettle();
     expect(find.text('2026-12-08'), findsNothing);
     expect(find.text('Dec 8, 2026'), findsOneWidget);

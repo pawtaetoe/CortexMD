@@ -1,12 +1,18 @@
 // Spell checking in the editor: the wavy underline, the suggestions menu a right-click
-// opens, Add to dictionary and Ignore, the word being typed, and how little a result
-// rebuilds. The fake checker misspells "teh" and "wrod".
+// opens, Add to dictionary, Ignore (kept per vault), Cut, Copy and Paste, the word being
+// typed, the languages' names in Settings, and how little a result rebuilds. The fake
+// checker misspells "teh" and "wrod".
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/editor/editor_controller.dart';
+import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/spell_menu.dart';
+import 'package:cortexmd/src/state/spelling.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -14,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/editor_harness.dart';
 import '../support/fake_backend.dart';
+import '../support/fake_spell.dart';
 import '../support/shell_harness.dart';
 import '../support/tiptap.dart';
 
@@ -163,7 +170,7 @@ void main() {
     expect(editor.document[0].text, 'I saw teh cat');
   });
 
-  testWidgets('Ignore takes the underline away for this session', (tester) async {
+  testWidgets('Ignore takes the underline away and keeps the word for this vault', (tester) async {
     final (editor, backend) = await openPage(tester, page);
     await settleChecks(tester);
 
@@ -173,6 +180,148 @@ void main() {
 
     expect(backend.spell.speller.ignored, ['teh']);
     expect(underlined(tester, editor, 0), isEmpty);
+    expect(backend.device.read('spell-ignored:/vault'), ['teh']);
+  });
+
+  group('Ignore kept on the device', () {
+    Future<(Spelling, FakeSpeller)> started(DeviceStore store, String root) async {
+      final calls = FakeSpellCalls();
+      final spelling = Spelling(calls, store);
+      await spelling.start();
+      spelling.loadIgnored(root);
+      return (spelling, calls.speller);
+    }
+
+    test('a word ignored in a vault is ignored there after a restart', () async {
+      final store = MemoryDeviceStore();
+      final (first, _) = await started(store, '/vault');
+      first.ignore('teh');
+
+      final (_, speller) = await started(store, '/vault');
+
+      expect(speller.ignored, ['teh']);
+    });
+
+    test('another vault keeps its own words', () async {
+      final store = MemoryDeviceStore();
+      final (first, _) = await started(store, '/vault');
+      first.ignore('teh');
+
+      final (_, speller) = await started(store, '/other');
+
+      expect(speller.ignored, isEmpty);
+    });
+
+    test('a checker opened for another language is told the words too', () async {
+      final store = MemoryDeviceStore();
+      final (spelling, speller) = await started(store, '/vault');
+      spelling.ignore('teh');
+      speller.ignored.clear();
+
+      spelling.setLanguage('en_GB');
+      await pumpEventQueue();
+
+      expect(speller.ignored, ['teh']);
+    });
+
+    test('a vault kept unreadable ignores nothing', () async {
+      final store = MemoryDeviceStore()..write('spell-ignored:/vault', {'teh': true});
+
+      final (_, speller) = await started(store, '/vault');
+
+      expect(speller.ignored, isEmpty);
+    });
+  });
+
+  group('Cut, Copy and Paste in the menu', () {
+    Future<(EditorController, FakeClipboard)> menuOn(WidgetTester tester, String word) async {
+      final clipboard = FakeClipboard(tester);
+      final (editor, _) = await openPage(tester, page);
+      await settleChecks(tester);
+      await rightClick(tester, wordAt(editor, 0, word));
+      return (editor, clipboard);
+    }
+
+    testWidgets('follow the spelling entries, with their shortcuts', (tester) async {
+      await menuOn(tester, 'teh');
+
+      final ignore = tester.getTopLeft(find.text('Ignore')).dy;
+      final rows = [
+        for (final label in ['Cut', 'Copy', 'Paste']) find.text(label),
+      ];
+      final tops = [for (final row in rows) tester.getTopLeft(row).dy];
+      expect(tops, orderedEquals([...tops]..sort()));
+      expect(tops.first, greaterThan(ignore));
+      for (final hint in ['Ctrl+X', 'Ctrl+C', 'Ctrl+V']) {
+        expect(find.text(hint), findsOneWidget);
+      }
+    });
+
+    testWidgets('Copy takes the misspelled word', (tester) async {
+      final (editor, clipboard) = await menuOn(tester, 'teh');
+
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      expect(jsonDecode(clipboard.text!), doc([p('teh')]));
+      expect(editor.document[0].text, 'I saw teh cat');
+    });
+
+    testWidgets('Cut takes the word out', (tester) async {
+      final (editor, clipboard) = await menuOn(tester, 'teh');
+
+      await tester.tap(find.text('Cut'));
+      await tester.pumpAndSettle();
+
+      expect(jsonDecode(clipboard.text!), doc([p('teh')]));
+      expect(editor.document[0].text, 'I saw  cat');
+    });
+
+    testWidgets('Paste puts the clipboard in place of the word', (tester) async {
+      final (editor, clipboard) = await menuOn(tester, 'teh');
+      clipboard.text = jsonEncode(doc([p('a')]));
+
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+
+      expect(editor.document[0].text, 'I saw a cat');
+    });
+
+    testWidgets('a right-click inside a wider selection keeps it', (tester) async {
+      final clipboard = FakeClipboard(tester);
+      final (editor, _) = await openPage(tester, page);
+      await settleChecks(tester);
+      final line = editor.idAt(0);
+      editor.setSelection(DocSelection(DocPosition(line, 2), DocPosition(line, 9)));
+      await tester.pump();
+
+      await rightClick(tester, wordAt(editor, 0, 'teh'));
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      expect(jsonDecode(clipboard.text!), doc([p('saw teh')]));
+    });
+  });
+
+  testWidgets('Settings names each dictionary\'s language in words', (tester) async {
+    await pumpShell(tester);
+    tester.widget<Shell>(find.byType(Shell)).workspace.openSettings();
+    await tester.pumpAndSettle();
+    final picker = find.text('System (English (US))');
+    await tester.scrollUntilVisible(
+      picker,
+      300,
+      scrollable: find
+          .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+
+    expect(find.text('English (UK)'), findsOneWidget);
+    expect(find.text('English (US)'), findsOneWidget);
   });
 
   testWidgets('the word being typed is underlined only once the caret leaves it', (tester) async {

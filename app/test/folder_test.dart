@@ -457,6 +457,16 @@ void main() {
     expect(find.text('2026-12-08'), findsNothing);
     expect(find.text('Dec 8, 2026'), findsOneWidget);
 
+    // Typed in by hand, a phone opens its digits for it.
+    await tester.tap(find.text('Dec 8, 2026'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).keyboardType,
+      TextInputType.datetime,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Show as list'));

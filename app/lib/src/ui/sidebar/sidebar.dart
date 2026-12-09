@@ -3,12 +3,14 @@
 // and Settings at the foot, with the Bin there too when only Local shows.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliver;
 
 import '../../rust/api/tree.dart';
 import '../../state/page_actions.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../motion.dart';
 import '../page/page_menu.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -209,7 +211,7 @@ class _SearchField extends StatelessWidget {
         filled: true,
         fillColor: palette.raised,
         contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
-        enabledBorder: border(palette.border),
+        enabledBorder: border(palette.fieldLine),
         focusedBorder: border(palette.focus),
       ),
     );
@@ -314,8 +316,11 @@ class _NoSpaces extends StatelessWidget {
   }
 }
 
+// A scroll that brings the open page's row into view, as long as the tab strip's.
+const _reveal = Duration(milliseconds: 180);
+
 // One section's rows; rebuilds when its own rows change, never for another section.
-class SideSection extends StatelessWidget {
+class SideSection extends StatefulWidget {
   const SideSection({
     super.key,
     required this.workspace,
@@ -330,7 +335,63 @@ class SideSection extends StatelessWidget {
   final bool touch;
 
   @override
+  State<SideSection> createState() => _SideSectionState();
+}
+
+class _SideSectionState extends State<SideSection> {
+  final _list = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.workspace.tabs.currentPath.addListener(_showOpenRow);
+    _showOpenRow();
+  }
+
+  @override
+  void dispose() {
+    widget.workspace.tabs.currentPath.removeListener(_showOpenRow);
+    super.dispose();
+  }
+
+  // Once the tree has unfolded to the open page, scrolls the least that shows its row; focus
+  // stays where it is.
+  void _showOpenRow() {
+    if (widget.workspace.tabs.currentPath.value == null) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _scrollToOpenRow())
+      ..ensureVisualUpdate();
+  }
+
+  void _scrollToOpenRow() {
+    final path = widget.workspace.tabs.currentPath.value;
+    final rows = widget.workspace.sidebar.rowsOf(widget.section.id).value;
+    final index = rows.indexWhere((shown) => shown.row.path == path);
+    final position = mounted ? Scrollable.maybeOf(context)?.position : null;
+    if (_list.currentContext?.findRenderObject() case final RenderSliver sliver
+        when index >= 0 && position != null) {
+      _scrollTo(position, sliver.constraints.precedingScrollExtent, index);
+    }
+  }
+
+  void _scrollTo(ScrollPosition position, double listTop, int index) {
+    final extent = widget.touch ? touchRowExtent : rowExtent;
+    final top = listTop + index * extent;
+    final bottom = top + extent - position.viewportDimension;
+    final target = top < position.pixels ? top : (bottom > position.pixels ? bottom : null);
+    if (target == null) return;
+    final to = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+    Motion.reduced(context)
+        ? position.jumpTo(to)
+        : position.animateTo(to, duration: _reveal, curve: Motion.curve);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final workspace = widget.workspace;
+    final section = widget.section;
+    final touch = widget.touch;
+    final onOpen = widget.onOpen;
     final sidebar = workspace.sidebar;
     return ValueListenableBuilder<List<VisibleRow>>(
       valueListenable: sidebar.rowsOf(section.id),
@@ -347,6 +408,7 @@ class SideSection extends StatelessWidget {
         final recent =
             DateTime.now().difference(sidebar.changedAt) < const Duration(milliseconds: 300);
         return SliverFixedExtentList(
+          key: _list,
           itemExtent: touch ? touchRowExtent : rowExtent,
           delegate: SliverChildBuilderDelegate(
             (context, index) {

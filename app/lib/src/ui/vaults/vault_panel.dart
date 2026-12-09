@@ -13,7 +13,7 @@ import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
-// `picking` opens the folder picker at once, as the palette's Open vault folder… does.
+// `picking` opens the folder picker at once, as the palette's Open notes folder… does.
 Future<void> showVaultPanel(BuildContext context, Workspace workspace, {bool picking = false}) =>
     showPanel<void>(context, (context) => VaultPanel(workspace: workspace, picking: picking));
 

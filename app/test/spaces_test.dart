@@ -279,8 +279,16 @@ void main() {
 
     await tester.tap(find.text('Plans'));
     await tester.pumpAndSettle();
-    expect(find.text('- Ship the calendar'), findsOneWidget);
-    expect(find.text('+ Ship the calendar and the share dialog'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == 'Removed: Ship the calendar'),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Text && w.semanticsLabel == 'Added: Ship the calendar and the share dialog',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Open page'), findsOneWidget);
   });
 }

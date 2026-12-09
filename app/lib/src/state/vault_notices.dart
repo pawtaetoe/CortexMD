@@ -103,7 +103,7 @@ String fallbackSummary(FallbackVault gone, String name) =>
     'Couldn’t open “${gone.name}”, so CortexMD opened “$name” instead. ${gone.reason}';
 
 String networkSummary(String name) =>
-    '“$name” is on a network drive. CortexMD doesn’t support vaults there: edits can be lost '
+    '“$name” is on a network drive. CortexMD doesn’t support notes folders there: edits can be lost '
     'if the connection drops or another computer changes the same files. To keep them safe, '
     'move the folder to a drive in this computer.';
 
@@ -144,9 +144,9 @@ String renamedSummary(VaultRenames said) {
     words.add(
       kept.length == 1
           ? 'A page keeps a name some systems don’t allow, for the reason beside it. It’s '
-                'tried again each time the vault opens.'
+                'tried again each time the folder opens.'
           : '${kept.length} pages keep names some systems don’t allow, for the reasons beside '
-                'them. They’re tried again each time the vault opens.',
+                'them. They’re tried again each time the folder opens.',
     );
   }
   return words.join(' ');

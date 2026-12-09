@@ -281,7 +281,7 @@ class _ToolbarState extends State<_Toolbar> {
                     filled: true,
                     fillColor: palette.raised,
                     contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
-                    enabledBorder: border(palette.border),
+                    enabledBorder: border(palette.fieldLine),
                     focusedBorder: border(palette.focus),
                   ),
                 ),

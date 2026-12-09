@@ -20,6 +20,10 @@ Finder _row(String title) => find.descendant(of: find.byType(RowBody), matching:
 Finder _titleField(String title) =>
     find.byWidgetPredicate((widget) => widget is EditableText && widget.controller.text == title);
 
+// A diff line by what a screen reader hears of it.
+Finder _spoken(String words) =>
+    find.byWidgetPredicate((widget) => widget is Text && widget.semanticsLabel == words);
+
 // A copy of Journal beside it, as a sync that overlapped leaves one; `original` null when
 // Journal has gone.
 FakeBackend _withCopy({bool original = true}) {
@@ -65,8 +69,8 @@ void main() {
     await tester.tap(find.text('Compare'));
     await tester.pumpAndSettle();
     expect(find.text('Compare versions'), findsOneWidget);
-    expect(find.text('- Ship the calendar'), findsOneWidget);
-    expect(find.text('+ Ship the calendar and the share dialog'), findsOneWidget);
+    expect(_spoken('On the page now: Ship the calendar'), findsOneWidget);
+    expect(_spoken('Your copy: Ship the calendar and the share dialog'), findsOneWidget);
 
     final counts = BuildCounts()..start();
     await tester.tap(find.text('Use my copy'));

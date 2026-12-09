@@ -827,9 +827,9 @@ class Workspace {
       if (chooseVaultFolder case final choose?)
         PaletteCommand(
           'open-vault',
-          'Open vault folder…',
+          'Open notes folder…',
           choose,
-          keywords: const ['vault', 'folder', 'switch'],
+          keywords: const ['vault', 'notes', 'folder', 'switch'],
         ),
       // Nothing is made in a vault opened read-only.
       if (nameFromTemplate case final name? when !vaultReadOnly.value)

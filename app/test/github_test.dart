@@ -206,7 +206,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      await tester.tap(find.text('Keep mine'));
+      await tester.tap(find.text('Send my edit'));
       await tester.pumpAndSettle();
       expect(fake.github.resolved, [('op-7', true)]);
     });

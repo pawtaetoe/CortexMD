@@ -329,6 +329,10 @@ class _FolderCellState extends State<FolderCell> {
           child: TextField(
             controller: editing,
             autofocus: true,
+            // A phone opens its digits for a date or time typed in by hand.
+            keyboardType: _kind == CellKind.date || _kind == CellKind.time
+                ? TextInputType.datetime
+                : null,
             onSubmitted: (_) => _keep(),
             onTapOutside: (_) => _keep(),
             style: TextStyle(fontSize: Font.ui, color: palette.text),

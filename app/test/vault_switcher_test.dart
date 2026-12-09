@@ -74,16 +74,16 @@ void main() {
     expect(backend.vaultsOpened, ['chosen']);
   });
 
-  testWidgets('the palette’s Open vault folder… goes straight to the picker', (tester) async {
+  testWidgets('the palette’s Open notes folder… goes straight to the picker', (tester) async {
     final backend = await pumpShell(tester);
     _workspace(tester).pickFolder = () async => '/home/me/Recipes';
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(CommandPalette), 'vault folder');
+    await tester.enterText(find.byType(CommandPalette), 'notes folder');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open vault folder…'));
+    await tester.tap(find.text('Open notes folder…'));
     await tester.pumpAndSettle();
     expect(backend.foldersChecked, ['/home/me/Recipes']);
     expect(find.textContaining('Use “Recipes” as your notes folder?'), findsOneWidget);

@@ -329,7 +329,7 @@ class _StatusRow extends StatelessWidget {
 }
 
 // An issue's edits not yet on GitHub: how many wait, those that failed and why, and
-// conflicts to settle with Keep mine or Keep theirs.
+// conflicts to settle with Send my edit or Keep GitHub’s.
 class QueuedChanges extends StatelessWidget {
   const QueuedChanges({super.key, required this.workspace, required this.changes});
 
@@ -398,11 +398,12 @@ class QueuedChanges extends StatelessWidget {
                   ),
                 ),
               const SizedBox(height: Space.sm),
-              Row(
+              Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.xs,
                 children: [
-                  LabelButton('Keep mine', onPressed: () => _settle(change, mine: true)),
-                  const SizedBox(width: Space.sm),
-                  LabelButton('Keep theirs', onPressed: () => _settle(change, mine: false)),
+                  LabelButton('Send my edit', onPressed: () => _settle(change, mine: true)),
+                  LabelButton('Keep GitHub’s', onPressed: () => _settle(change, mine: false)),
                 ],
               ),
             ],

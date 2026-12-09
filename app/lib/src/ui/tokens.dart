@@ -43,6 +43,7 @@ class Palette {
     required this.hover,
     required this.selected,
     required this.border,
+    required this.fieldLine,
     required this.text,
     required this.muted,
     required this.faint,
@@ -72,6 +73,8 @@ class Palette {
   final Color hover;
   final Color selected;
   final Color border;
+  // A text field's outline, a step darker than `border` so a field shows beside its fill.
+  final Color fieldLine;
   final Color text;
   final Color muted;
   final Color faint;
@@ -97,6 +100,7 @@ class Palette {
     hover: Color(0xB3E7E5E4),
     selected: Hue.stone200,
     border: Hue.stone200,
+    fieldLine: Hue.stone300,
     text: Hue.stone800,
     muted: Hue.stone600,
     faint: Hue.stone500,
@@ -120,6 +124,7 @@ class Palette {
     hover: Hue.stone800,
     selected: Hue.stone800,
     border: Hue.stone800,
+    fieldLine: Hue.stone700,
     text: Hue.stone100,
     muted: Hue.stone300,
     faint: Hue.stone400,

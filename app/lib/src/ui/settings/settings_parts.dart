@@ -178,7 +178,7 @@ class SettingsField extends StatelessWidget {
             filled: true,
             fillColor: palette.raised,
             contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 9),
-            enabledBorder: border(palette.border),
+            enabledBorder: border(palette.fieldLine),
             focusedBorder: border(palette.focus),
           ),
         ),

@@ -7,6 +7,7 @@ import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -139,6 +140,27 @@ void main() {
       shellWorkspace(tester).sidebar.toggle('Projects');
       await tester.pumpAndSettle();
       expect(_row('Native app'), findsNothing);
+    });
+
+    testWidgets('a page opened below the list’s end scrolls its row into view', (tester) async {
+      final backend = FakeBackend();
+      backend.pages['local']!.addAll({
+        for (var at = 0; at < 60; at++) 'Note ${at.toString().padLeft(2, '0')}.md': 'Note $at',
+        'Zoo.md': 'Zoo',
+        'Zoo/Penguins.md': 'Penguins',
+      });
+      await pumpShell(tester, backend: backend);
+      expect(_row('Penguins'), findsNothing);
+
+      await shellWorkspace(tester).openPage('Zoo/Penguins.md', 'Penguins');
+      await tester.pumpAndSettle();
+
+      final list = tester.getRect(
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(CustomScrollView)),
+      );
+      final row = tester.getRect(_row('Penguins'));
+      expect(row.top, greaterThanOrEqualTo(list.top));
+      expect(row.bottom, lessThanOrEqualTo(list.bottom));
     });
   });
 

@@ -210,9 +210,8 @@ class MainArea extends StatelessWidget {
                         pages: workspace.pages,
                         backend: workspace.backend,
                         spelling: workspace.spelling,
-                        // A link held with Ctrl (⌘) opens in a new tab.
-                        onOpenPage: (path, title) =>
-                            workspace.openPageIn(path, title, clickIntent()),
+                        // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
+                        onOpenPage: workspace.openPageIn,
                         notices: workspace.notices,
                         vaultChanges: workspace.vaultChanges,
                       ),

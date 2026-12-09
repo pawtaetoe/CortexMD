@@ -6,9 +6,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ui/keys.dart';
 import 'editor_controller.dart';
 import 'inline_menu.dart';
 import 'line_handle.dart';
+import 'model/blocks.dart';
 import 'model/inline.dart';
 import 'model/line.dart';
 import 'model/selection.dart';
@@ -18,7 +20,7 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
   final line = handle.controller;
   if (line == null || line.composing) return KeyEventResult.ignored;
   final keys = HardwareKeyboard.instance;
-  final command = keys.isControlPressed || keys.isMetaPressed;
+  final command = commandHeld;
   final shift = keys.isShiftPressed;
   final key = event.logicalKey;
   final acrossLines = editor.selection?.isCrossLine ?? false;
@@ -84,6 +86,35 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
       case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown:
         editor.moveBlockStep(handle.lineId, key == LogicalKeyboardKey.arrowUp ? -1 : 1);
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyB:
+        editor.toggleBlockType(handle.lineId, BlockType.quote);
+        return KeyEventResult.handled;
+    }
+    // Ctrl+Shift+7, 8 and 9: numbered, bulleted and to-do lists.
+    final list = switch (_digit(event)) {
+      7 => BlockType.orderedList,
+      8 => BlockType.bulletList,
+      9 => BlockType.taskList,
+      _ => null,
+    };
+    if (list != null) {
+      editor.toggleBlockType(handle.lineId, list);
+      return KeyEventResult.handled;
+    }
+  }
+
+  // Ctrl+Alt+0 for text, 1 to 6 for headings, C for code.
+  if (command && keys.isAltPressed && !shift) {
+    final type = key == LogicalKeyboardKey.keyC
+        ? BlockType.code
+        : switch (_digit(event)) {
+            0 => BlockType.text,
+            final level? when level <= 6 => headingTypes[level - 1],
+            _ => null,
+          };
+    if (type != null) {
+      editor.toggleBlockType(handle.lineId, type);
+      return KeyEventResult.handled;
     }
   }
 
@@ -180,6 +211,41 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
     editor.joinNextTyping();
   }
   return KeyEventResult.ignored;
+}
+
+const _digits = [
+  LogicalKeyboardKey.digit0,
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+];
+
+const _digitKeys = [
+  PhysicalKeyboardKey.digit0,
+  PhysicalKeyboardKey.digit1,
+  PhysicalKeyboardKey.digit2,
+  PhysicalKeyboardKey.digit3,
+  PhysicalKeyboardKey.digit4,
+  PhysicalKeyboardKey.digit5,
+  PhysicalKeyboardKey.digit6,
+  PhysicalKeyboardKey.digit7,
+  PhysicalKeyboardKey.digit8,
+  PhysicalKeyboardKey.digit9,
+];
+
+// The digit key pressed, 0 to 9; by its place on the keyboard when Shift or a layout
+// made it another character (Shift+7 is "&" on most).
+int? _digit(KeyEvent event) {
+  final logical = _digits.indexOf(event.logicalKey);
+  if (logical >= 0) return logical;
+  final physical = _digitKeys.indexOf(event.physicalKey);
+  return physical >= 0 ? physical : null;
 }
 
 KeyEventResult _arrow(

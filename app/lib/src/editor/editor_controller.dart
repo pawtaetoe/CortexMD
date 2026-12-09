@@ -12,6 +12,8 @@ import 'line_shape.dart';
 import 'line_text_controller.dart';
 import '../rust/api/app.dart';
 import '../rust/api/review.dart';
+import '../state/tabs_state.dart';
+import '../ui/keys.dart';
 import 'editor_backend.dart';
 import 'inline_menu.dart';
 import 'review.dart';
@@ -48,8 +50,8 @@ class EditorController {
   final InlineLook look;
   // The page edited, whose side page links and embeds resolve on.
   final String pagePath;
-  // Opens a linked page.
-  final void Function(String path, String title)? onOpenPage;
+  // Opens a linked page here or in a new tab, as the click asked.
+  final void Function(String path, String title, OpenIn where)? onOpenPage;
   // What the page's role or share level allows: under Edit the document can't change,
   // though it can still be selected and copied (docs/06, "Can comment").
   final EditAccess access;
@@ -709,6 +711,15 @@ class EditorController {
     _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
   }
 
+  // A block key (Ctrl+Alt+1 and the like): text line `lineId` becomes `type`, or text
+  // again when it is that already.
+  void toggleBlockType(int lineId, BlockType type) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0 || !_doc[index].isText) return;
+    final now = blockTypeOf(_doc, index);
+    turnBlockInto(lineId, now == type ? BlockType.text : type);
+  }
+
   // Drops the block dragged from line `from` before or after the block at line `to`.
   void moveBlockTo(int from, int to, {required bool after}) {
     final edit = Edit(_doc);
@@ -851,14 +862,15 @@ class EditorController {
     return render.localToGlobal(caret.topLeft) & caret.size;
   }
 
-  // Opens page link `attrs` (a wikilink's) on this page's side; a link this device has
-  // no access to (`[[?token]]`) does nothing.
-  void openLink(Map<Object?, Object?> attrs) {
+  // Opens page link `attrs` (a wikilink's) on this page's side: in a new tab behind for a
+  // middle-click or Ctrl/⌘+click. A link this device has no access to (`[[?token]]`) does
+  // nothing.
+  void openLink(Map<Object?, Object?> attrs, {bool middle = false}) {
     final target = (attrs['target'] as String? ?? '').split('#').first.trim();
     if (target.isEmpty || target.startsWith('?')) return;
     final side = RegExp(r'^[a-z]+:(?:[^/:]+:)?').firstMatch(pagePath)?.group(0) ?? '';
     final title = attrs['alias'] as String? ?? target.split('/').last;
-    onOpenPage?.call('$side$target.md', title);
+    onOpenPage?.call('$side$target.md', title, clickIntent(middle: middle));
   }
 
   // ---- Floating menus ----

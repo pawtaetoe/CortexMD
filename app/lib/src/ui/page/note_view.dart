@@ -20,6 +20,8 @@ import '../../rust/api/page.dart';
 import '../../state/notices.dart';
 import '../../state/page_links.dart';
 import '../../state/page_store.dart';
+import '../../state/tabs_state.dart';
+import '../keys.dart';
 import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
@@ -47,8 +49,8 @@ class NoteView extends StatelessWidget {
   final Backend backend;
   // Checks the page's spelling; none leaves it unchecked.
   final SpellSource? spelling;
-  // Opens a page a link in this one points to.
-  final void Function(String path, String title)? onOpenPage;
+  // Opens a page a link in this one points to, here or in a new tab.
+  final void Function(String path, String title, OpenIn where)? onOpenPage;
   // Where Link it and Link all say what they did, with Undo.
   final Notices? notices;
   // Paths changed outside the app, which read the page's links again.
@@ -126,7 +128,7 @@ class PageBody extends StatefulWidget {
   final Backend backend;
   final PageStore pages;
   final SpellSource? spelling;
-  final void Function(String path, String title)? onOpenPage;
+  final void Function(String path, String title, OpenIn where)? onOpenPage;
   final Notices? notices;
   final Stream<List<String>>? vaultChanges;
 
@@ -196,7 +198,11 @@ class _PageBodyState extends State<PageBody> {
     _view = EditorView(
       editor: _editor,
       files: _files,
-      footer: PageLinksFooter(links: _links, editable: editable, onOpenPage: widget.onOpenPage),
+      footer: PageLinksFooter(
+        links: _links,
+        editable: editable,
+        onOpenPage: (path, title) => widget.onOpenPage?.call(path, title, clickIntent()),
+      ),
       header: _Header(
         path: doc.path,
         title: _title,

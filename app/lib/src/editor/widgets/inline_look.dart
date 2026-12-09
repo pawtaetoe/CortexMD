@@ -133,6 +133,8 @@ class _PageLinkChip extends StatelessWidget {
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
             onTap: editor == null ? null : () => editor.openLink(attrs),
+            // A middle-click opens it in a new tab behind this one.
+            onTertiaryTapUp: editor == null ? null : (_) => editor.openLink(attrs, middle: true),
             child: MediaQuery.withNoTextScaling(
               child: Text(
                 label,

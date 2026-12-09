@@ -8,12 +8,16 @@ import 'edits.dart';
 import 'line.dart';
 import 'selection.dart';
 
-// What a text line can be turned into (the React app's TURN_INTO_IDS).
+// What a text line can be turned into (the React app's TURN_INTO_IDS); headings 4 to 6
+// only from the keyboard, as in the React app.
 enum BlockType {
   text,
   heading1,
   heading2,
   heading3,
+  heading4,
+  heading5,
+  heading6,
   bulletList,
   orderedList,
   taskList,
@@ -22,6 +26,16 @@ enum BlockType {
   callout,
   code,
 }
+
+// The headings by level, 1 to 6.
+const headingTypes = [
+  BlockType.heading1,
+  BlockType.heading2,
+  BlockType.heading3,
+  BlockType.heading4,
+  BlockType.heading5,
+  BlockType.heading6,
+];
 
 const calloutKinds = ['INFO', 'TIP', 'WARNING', 'ERROR'];
 
@@ -71,11 +85,7 @@ BlockType blockTypeOf(EditorDocument doc, int index) {
     };
   }
   return switch (line.kind) {
-    LineKind.heading => switch (line.level) {
-      1 => BlockType.heading1,
-      2 => BlockType.heading2,
-      _ => BlockType.heading3,
-    },
+    LineKind.heading => headingTypes[line.level.clamp(1, 6) - 1],
     LineKind.code => BlockType.code,
     _ when line.path.isNotEmpty && line.path.last.type == 'callout' => BlockType.callout,
     _ when line.path.isNotEmpty && line.path.last.type == 'blockquote' => BlockType.quote,
@@ -91,9 +101,11 @@ DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
   if (doc[index].isSummary) unwrapToggle(edit, index);
   final item = doc[index].itemDepth;
   if (item >= 1 && startsFrame(doc, index, item)) liftItem(edit, index);
-  // A quote or callout turned into the other, rather than nested in it.
+  // A quote or callout turned into the other, rather than nested in it; into text, out of it.
   final last = doc[index].path.lastOrNull;
-  if (last != null && last.isQuote && (to == BlockType.quote || to == BlockType.callout)) {
+  if (last != null &&
+      last.isQuote &&
+      (to == BlockType.quote || to == BlockType.callout || to == BlockType.text)) {
     edit.set(index, doc[index].withPath(doc[index].path.sublist(0, doc[index].path.length - 1)));
   }
   final line = doc[index];
@@ -101,9 +113,15 @@ DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
   final listType = _listTypeOf(to);
   final changed = switch (to) {
     BlockType.text => paragraph,
-    BlockType.heading1 => line.copyWith(kind: LineKind.heading, attrs: const {'level': 1}),
-    BlockType.heading2 => line.copyWith(kind: LineKind.heading, attrs: const {'level': 2}),
-    BlockType.heading3 => line.copyWith(kind: LineKind.heading, attrs: const {'level': 3}),
+    BlockType.heading1 ||
+    BlockType.heading2 ||
+    BlockType.heading3 ||
+    BlockType.heading4 ||
+    BlockType.heading5 ||
+    BlockType.heading6 => line.copyWith(
+      kind: LineKind.heading,
+      attrs: {'level': headingTypes.indexOf(to) + 1},
+    ),
     BlockType.code => line.copyWith(kind: LineKind.code, attrs: const {'language': null}),
     BlockType.quote => paragraph.withPath([...line.path, Frame('blockquote')]),
     BlockType.callout => paragraph.withPath([

@@ -26,6 +26,7 @@ import 'tree.dart';
 import 'vaults.dart';
 import 'views.dart';
 
+// These functions are ignored because they are not marked as `pub`: `capture_left_shares`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>>

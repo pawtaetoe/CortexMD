@@ -83,6 +83,7 @@ class ToolbarCard extends StatelessWidget {
       );
     }
 
+    final turnable = editor.editable ? editor.selectedTextLine() : null;
     return Semantics(
       container: true,
       label: 'Formatting',
@@ -91,6 +92,15 @@ class ToolbarCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (turnable != null) ...[
+              _TurnIntoButton(editor: editor, lineId: turnable),
+              Container(
+                width: 1,
+                height: 20,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                color: palette.border,
+              ),
+            ],
             if (editor.editable) ...[
               button(
                 'Bold (${keyLabel('B')})',
@@ -133,6 +143,45 @@ class ToolbarCard extends StatelessWidget {
                 () => review.draft(editor.selectedPassage()),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// "Turn into ▾": the block types the selection's first line can become, in a menu below it.
+class _TurnIntoButton extends StatelessWidget {
+  const _TurnIntoButton({required this.editor, required this.lineId});
+
+  final EditorController editor;
+  final int lineId;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Semantics(
+      button: true,
+      label: 'Turn into',
+      excludeSemantics: true,
+      child: InkWell(
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(Space.radiusSm),
+        onTap: () {
+          final box = context.findRenderObject()! as RenderBox;
+          editor.openPanel(TurnIntoPanel(box.localToGlobal(Offset.zero) & box.size, lineId));
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, 5, Space.xs, 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Turn into',
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+              ),
+              Icon(Icons.expand_more, size: 16, color: palette.muted),
+            ],
+          ),
         ),
       ),
     );

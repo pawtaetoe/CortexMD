@@ -81,6 +81,11 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
     };
   }
 
+  // Esc selects the block holding the caret.
+  if (key == LogicalKeyboardKey.escape && !command && !shift && !acrossLines) {
+    return done(editor.selectBlock());
+  }
+
   if (command && shift && !keys.isAltPressed) {
     switch (key) {
       case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown:
@@ -186,7 +191,8 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
         return done(editor.joinLineBackward());
       }
       if (key == LogicalKeyboardKey.delete && selection.baseOffset == line.text.length) {
-        return done(editor.joinLineForward());
+        // A folded heading shows its section rather than taking in a line out of sight.
+        return done(editor.unfoldAtEnd(handle.lineId) || editor.joinLineForward());
       }
       return KeyEventResult.ignored;
     case LogicalKeyboardKey.tab:
@@ -212,6 +218,42 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
   }
   return KeyEventResult.ignored;
 }
+
+// Keys while whole blocks are selected with Esc, which hold the focus meanwhile: Shift+↑/↓
+// reach further, Backspace or Delete deletes them, Ctrl+C copies them as Markdown, Enter
+// goes back to typing after them, Esc where the caret was; any other key back to typing.
+KeyEventResult blocksKey(EditorController editor, KeyEvent event) {
+  if (event is KeyUpEvent || !editor.selectingBlocks) return KeyEventResult.ignored;
+  final keys = HardwareKeyboard.instance;
+  final command = commandHeld;
+  switch (event.logicalKey) {
+    case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown
+        when keys.isShiftPressed && !command:
+      editor.extendBlocks(event.logicalKey == LogicalKeyboardKey.arrowUp ? -1 : 1);
+    case LogicalKeyboardKey.backspace || LogicalKeyboardKey.delete:
+      editor.deleteBlocks();
+    case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
+      editor.typeAfterBlocks();
+    case LogicalKeyboardKey.keyC when command:
+      editor.copyBlocks();
+    case final key when _modifiers.contains(key):
+      return KeyEventResult.ignored;
+    default:
+      editor.clearBlocks();
+  }
+  return KeyEventResult.handled;
+}
+
+final _modifiers = {
+  LogicalKeyboardKey.shiftLeft,
+  LogicalKeyboardKey.shiftRight,
+  LogicalKeyboardKey.controlLeft,
+  LogicalKeyboardKey.controlRight,
+  LogicalKeyboardKey.metaLeft,
+  LogicalKeyboardKey.metaRight,
+  LogicalKeyboardKey.altLeft,
+  LogicalKeyboardKey.altRight,
+};
 
 const _digits = [
   LogicalKeyboardKey.digit0,

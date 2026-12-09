@@ -400,6 +400,24 @@ class RustBackend implements Backend {
   Future<String> createNamedPage(String path) => _app.createNamedPage(path: path);
 
   @override
+  Future<String> createTitledSubPage(String parent, String title) =>
+      _app.createTitledSubPage(parent: parent, title: title);
+
+  @override
+  Future<String> subPagePath(String parent, String title) =>
+      _app.subPagePath(parent: parent, title: title);
+
+  @override
+  Future<PageDoc> moveBlocks(
+    String path,
+    String rev, {
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  }) => _app.moveBlocks(path: path, rev: rev, body: body, blocks: blocks, to: to, title: title);
+
+  @override
   Future<List<PageVersion>> history(String path) => _app.history(path: path);
 
   @override

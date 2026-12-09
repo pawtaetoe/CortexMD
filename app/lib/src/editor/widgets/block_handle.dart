@@ -10,6 +10,11 @@ import '../editor_controller.dart';
 import '../inline_menu.dart';
 
 const handleGutter = 28.0;
+// The slot beside the handle where a heading's fold caret stands, on a desktop page.
+const foldGutter = 20.0;
+
+// The rows' left margin: the handle's, and on a desktop page the fold caret's too.
+double leftGutter({required bool phone}) => phone ? handleGutter : handleGutter + foldGutter;
 
 class BlockHandle extends StatelessWidget {
   const BlockHandle({super.key, required this.editor, required this.lineId});

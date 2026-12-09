@@ -245,15 +245,21 @@ int duplicateBlock(Edit edit, int index) {
 // Deletes the block at line `index`; an empty paragraph stays when it was the only one.
 // Where the caret goes.
 DocPosition deleteBlock(Edit edit, int index) {
+  final span = blockAt(edit.doc, index);
+  return deleteLines(edit, span.start, span.end);
+}
+
+// Deletes lines [start, end), as whole blocks; an empty paragraph stays when they were all
+// the page held. Where the caret goes.
+DocPosition deleteLines(Edit edit, int start, int end) {
   final doc = edit.doc;
-  final span = blockAt(doc, index);
-  if (span.count == doc.length) {
+  if (end - start == doc.length) {
     final empty = doc.newLine(LineKind.paragraph, const []);
-    edit.splice(0, span.count, [empty]);
+    edit.splice(0, end - start, [empty]);
     return DocPosition(empty.id, 0);
   }
-  edit.splice(span.start, span.count, const []);
-  final next = doc.textLineFrom(span.start.clamp(0, doc.length - 1), 1);
+  edit.splice(start, end - start, const []);
+  final next = doc.textLineFrom(start.clamp(0, doc.length - 1), 1);
   final at = next >= 0 ? next : doc.textLineFrom(doc.length - 1, -1);
   if (at >= 0) return DocPosition(doc[at].id, 0);
   final empty = doc.newLine(LineKind.paragraph, const []);

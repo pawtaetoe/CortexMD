@@ -1,7 +1,9 @@
 // The editor's state and its changes: the document's lines, the selection across them,
 // and the undo log. Every change goes through `_commit`, which records it, brings the
 // mounted rows' text and selection up to date, and rebuilds only rows whose shape changed.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -16,8 +18,10 @@ import '../state/tabs_state.dart';
 import '../ui/keys.dart';
 import 'editor_backend.dart';
 import 'inline_menu.dart';
+import 'page_blocks.dart';
 import 'review.dart';
 import 'model/blocks.dart';
+import 'model/folds.dart';
 import 'model/table_ops.dart';
 import 'model/document.dart';
 import 'model/edits.dart';
@@ -40,8 +44,12 @@ class EditorController {
     this.access = EditAccess.edit,
     this.above = const [],
     SpellSource? spelling,
+    List<String> folded = const [],
+    this.onFolded,
   }) : _doc = document,
-       _shapes = shapesOf(document, const {}) {
+       _folded = foldedLines(document, folded),
+       _shapes = shapesOf(document, const {}, folded: foldedLines(document, folded)) {
+    _foldsSaid = _foldKeys().join('\n');
     // Only pages that can be edited are checked.
     if (spelling != null && editable) _spell = SpellLines(this, spelling);
   }
@@ -70,6 +78,13 @@ class EditorController {
   // Takes an image a phone's keyboard inserts (pasted from its clipboard, or a GIF or
   // sticker); set by the page where it can be edited.
   void Function(KeyboardInsertedContent content)? insertContent;
+  // Told the folded headings' keys after they change, to keep on the device.
+  final void Function(List<String> keys)? onFolded;
+  // Makes pages from the menus and blocks (the slash menu's Page, Create, Turn into page,
+  // Move to); set by the page where it can be edited.
+  PageBlocks? pages;
+  // Asks for files to put in (the slash menu's File); set by the page.
+  VoidCallback? chooseFiles;
   PageReview? _review;
   String? _hoveredThread;
   SpellLines? _spell;
@@ -113,6 +128,14 @@ class EditorController {
   final panel = ValueNotifier<EditorPanel?>(null);
   // Toggles shown open; closed as read (md-codec keeps no open state).
   final _open = Set<Frame>.identity();
+  // The headings folded, by line, and their keys as last told.
+  final Set<int> _folded;
+  String _foldsSaid = '';
+  // The whole blocks Esc selected: the first lines of the block it started at and of the
+  // one Shift+Up and Down reached.
+  (int, int)? _blocks;
+  // Holds the focus while blocks are selected; the view puts it around the rows.
+  late final blocksFocus = FocusNode(debugLabel: 'selected blocks')..addListener(_blocksFocusMoved);
   // A block just put in that opens for editing once its row is built.
   int? _editOnMount;
   int _version = 0;
@@ -178,6 +201,8 @@ class EditorController {
     handle.focusNode?.onKeyEvent = (_, event) =>
         keyHandler?.call(handle, event) ?? KeyEventResult.ignored;
     handle.selected.value = !line.isText && (_range()?.contains(index) ?? false);
+    final blocks = _blockRange();
+    handle.blockSelected.value = blocks != null && index >= blocks.$1 && index < blocks.$2;
     _handles[id] = handle;
     if (line.isText) _spell?.mounted(id);
     if (_focusOnMount == id) {
@@ -208,6 +233,8 @@ class EditorController {
   void setSelection(DocSelection next, {bool focus = true}) {
     _selection = next;
     _joinNextTyping = false;
+    _dropBlocks();
+    _unfoldAtCaret();
     _menuFollowsCaret();
     _applySelection(focus: focus);
   }
@@ -298,6 +325,8 @@ class EditorController {
     }
     if (!next.selection.isValid) return;
     final now = DocSelection.inLine(line.lineId, next.selection);
+    // A click in the page goes back to typing.
+    _dropBlocks();
     if (now == _selection) return;
     final wasCrossLine = _selection?.isCrossLine ?? false;
     _selection = now;
@@ -480,6 +509,16 @@ class EditorController {
         }
       }
     }
+    _dropBlocks();
+    if (_folded.isNotEmpty) {
+      // A heading deleted, or no longer an H1–H3, unfolds its section.
+      final before = _folded.length;
+      _folded.removeWhere((id) {
+        final at = _doc.indexOf(id);
+        return at < 0 || !canFold(_doc, at);
+      });
+      reshaped = reshaped || _folded.length != before || _unfoldsAt(selection.extent.line);
+    }
     if (reshaped) _reshape();
     for (final id in touched) {
       final controller = _handles[id]?.controller;
@@ -491,13 +530,14 @@ class EditorController {
     }
     if (relisted) layout.value++;
     _applySelection(focus: focus);
+    if (_folded.isNotEmpty || _foldsSaid.isNotEmpty) _tellFolds();
     onEdited?.call();
   }
 
   // Works the shapes out again and hands each built row its own, for a change that
   // isn't to the document (a toggle opened or closed).
   void _reshape() {
-    _shapes = shapesOf(_doc, _open);
+    _shapes = shapesOf(_doc, _open, folded: _folded);
     for (final handle in _handles.values) {
       final index = _doc.indexOf(handle.lineId);
       if (index >= 0) handle.shape.value = _shapes[index];
@@ -661,6 +701,179 @@ class EditorController {
     _reshape();
   }
 
+  // ---- Heading folds ----
+
+  bool isFolded(int lineId) => _folded.contains(lineId);
+
+  // Folds or unfolds heading `lineId`; its section's rows hide or show, nothing else
+  // rebuilds. Folding moves a caret in the section to the heading's end.
+  void toggleFold(int lineId) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0 || !canFold(_doc, index)) return;
+    if (!_folded.remove(lineId)) {
+      _folded.add(lineId);
+      final caret = _selection?.extent.line;
+      if (caret != null && _inSection(index, _doc.indexOf(caret))) {
+        setSelection(DocSelection.collapsed(DocPosition(lineId, _doc[index].length)), focus: false);
+      }
+    }
+    _reshape();
+    _tellFolds();
+  }
+
+  // Delete at the end of a folded heading shows its section, rather than joining a line
+  // that can't be seen; false when `lineId` isn't folded.
+  bool unfoldAtEnd(int lineId) {
+    if (!_folded.contains(lineId)) return false;
+    toggleFold(lineId);
+    return true;
+  }
+
+  bool _inSection(int heading, int at) =>
+      heading >= 0 && at > heading && at < sectionEnd(_doc, heading);
+
+  // Unfolds the sections holding line `lineId`; whether any did.
+  bool _unfoldsAt(int lineId) {
+    final at = _doc.indexOf(lineId);
+    if (_folded.isEmpty || at < 0) return false;
+    final reached = [
+      for (final id in _folded)
+        if (_inSection(_doc.indexOf(id), at)) id,
+    ];
+    _folded.removeAll(reached);
+    return reached.isNotEmpty;
+  }
+
+  // A caret put in a folded section (a jump, an undo) shows the section.
+  void _unfoldAtCaret() {
+    final at = _selection?.extent.line;
+    if (at == null || !_unfoldsAt(at)) return;
+    _reshape();
+    _tellFolds();
+  }
+
+  // The folded headings' keys, in page order.
+  List<String> _foldKeys() {
+    if (_folded.isEmpty) return const [];
+    return [
+      for (final MapEntry(:key, :value) in headingKeys(_doc).entries)
+        if (_folded.contains(key)) value,
+    ];
+  }
+
+  void _tellFolds() {
+    final keys = _foldKeys();
+    final said = keys.join('\n');
+    if (said == _foldsSaid) return;
+    _foldsSaid = said;
+    onFolded?.call(keys);
+  }
+
+  // ---- Block selection ----
+
+  bool get selectingBlocks => _blocks != null;
+
+  // The lines [start, end) of the block at `index`; a folded heading's take its section.
+  (int, int) _spanOf(int index) {
+    final span = blockAt(_doc, index);
+    final folded = _folded.contains(_doc[index].id);
+    return (span.start, folded ? sectionEnd(_doc, index) : span.end);
+  }
+
+  // The lines [start, end) the blocks selected hold; null when none are.
+  (int, int)? _blockRange() {
+    final blocks = _blocks;
+    if (blocks == null) return null;
+    final from = _doc.indexOf(blocks.$1);
+    final to = _doc.indexOf(blocks.$2);
+    if (from < 0 || to < 0) return null;
+    final (first, last) = (_spanOf(from), _spanOf(to));
+    return (math.min(first.$1, last.$1), math.max(first.$2, last.$2));
+  }
+
+  // Esc: the block holding the caret is selected whole; false with no caret.
+  bool selectBlock() {
+    final at = _selection == null ? -1 : _doc.indexOf(_selection!.extent.line);
+    if (!editable || at < 0) return false;
+    final first = _doc[blockAt(_doc, at).start].id;
+    _blocks = (first, first);
+    _showBlocks();
+    // The caret goes while blocks are selected; their keys come to the page.
+    blocksFocus.requestFocus();
+    return true;
+  }
+
+  // Shift+Up and Down: the selection reaches a block further that way, or back.
+  void extendBlocks(int step) {
+    final blocks = _blocks;
+    final head = blocks == null ? -1 : _doc.indexOf(blocks.$2);
+    if (blocks == null || head < 0) return;
+    final span = _spanOf(head);
+    var at = step > 0 ? span.$2 : span.$1 - 1;
+    while (at >= 0 && at < _doc.length && _shapes[at].hidden) {
+      at += step;
+    }
+    if (at < 0 || at >= _doc.length) return;
+    final reached = _doc[blockAt(_doc, at).start].id;
+    _blocks = (blocks.$1, reached);
+    _showBlocks();
+    reveal(reached);
+  }
+
+  // Backspace and Delete: the blocks selected go, in one undo step.
+  void deleteBlocks() {
+    final range = _blockRange();
+    if (range == null) return;
+    final edit = Edit(_doc);
+    final caret = deleteLines(edit, range.$1, range.$2);
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
+  }
+
+  // Ctrl+C: the blocks selected as Markdown.
+  void copyBlocks() {
+    final range = _blockRange();
+    if (range != null) Clipboard.setData(ClipboardData(text: linesMarkdown(range.$1, range.$2)));
+  }
+
+  // Enter: back to typing, at the end of the last block reached.
+  void typeAfterBlocks() {
+    final blocks = _blocks;
+    final head = blocks == null ? -1 : _doc.indexOf(blocks.$2);
+    if (head < 0) return;
+    final line = _doc.textLineFrom(_spanOf(head).$2 - 1, -1);
+    if (line < 0) return clearBlocks();
+    setSelection(DocSelection.collapsed(DocPosition(_doc[line].id, _doc[line].length)));
+  }
+
+  // Esc again, or another key: back to typing where the caret was.
+  void clearBlocks() {
+    if (_blocks == null) return;
+    _dropBlocks();
+    _applySelection(focus: true);
+  }
+
+  // Tints the rows selected.
+  void _showBlocks() {
+    final range = _blockRange();
+    for (final handle in _handles.values) {
+      final index = _doc.indexOf(handle.lineId);
+      handle.blockSelected.value = range != null && index >= range.$1 && index < range.$2;
+    }
+  }
+
+  // Blocks selected elsewhere than the page (a click in the sidebar) end.
+  void _blocksFocusMoved() {
+    if (!blocksFocus.hasFocus) _dropBlocks();
+  }
+
+  void _dropBlocks() {
+    if (_blocks == null) return;
+    _blocks = null;
+    for (final handle in _handles.values) {
+      handle.blockSelected.value = false;
+    }
+  }
+
   // ---- Blocks kept whole ----
 
   // Puts `node` in place of atom line `lineId`'s; typed changes join in one undo step per
@@ -695,20 +908,27 @@ class EditorController {
     return _here;
   }
 
-  // Turns the block at text line `lineId` into `type`.
+  // Turns the block at text line `lineId` into `type`; text selected in that line stays
+  // selected.
   void turnBlockInto(int lineId, BlockType type) {
     final index = _doc.indexOf(lineId);
     if (index < 0) return;
     final edit = Edit(_doc);
-    final caret = turnInto(
-      edit,
-      index,
-      type,
-      _here.extent.line == lineId ? _here.extent.offset : 0,
-    );
+    final here = _here;
+    final caret = turnInto(edit, index, type, here.extent.line == lineId ? here.extent.offset : 0);
     if (caret == null) return;
     if (type == BlockType.toggle) _open.add(_doc[index].path.last);
-    _commit(edit, EditKind.other, _here, DocSelection.collapsed(caret));
+    final within = here.base.line == lineId && here.extent.line == lineId;
+    _commit(edit, EditKind.other, here, within ? here : DocSelection.collapsed(caret));
+  }
+
+  // The selection's first line when text is selected and that line can turn into another
+  // block, for the toolbar's Turn into.
+  int? selectedTextLine() {
+    final range = _range();
+    if (range == null || _collapsed(range)) return null;
+    final line = _doc[range.startLine];
+    return line.isText ? line.id : null;
   }
 
   // A block key (Ctrl+Alt+1 and the like): text line `lineId` becomes `type`, or text
@@ -749,9 +969,59 @@ class EditorController {
   }
 
   // The block at line `lineId` as Markdown, through md-codec.
-  String blockMarkdown(int lineId) => backend.markdownOf(
-    jsonEncode({'type': 'doc', 'content': nodesOf(blockLines(_doc, _doc.indexOf(lineId)))}),
-  );
+  String blockMarkdown(int lineId) {
+    final span = blockAt(_doc, _doc.indexOf(lineId));
+    return linesMarkdown(span.start, span.end);
+  }
+
+  // Lines [start, end) as Markdown, through md-codec.
+  String linesMarkdown(int start, int end) =>
+      backend.markdownOf(_json(_doc.lines.sublist(start, end)));
+
+  static String _json(List<Line> lines) => jsonEncode({'type': 'doc', 'content': nodesOf(lines)});
+
+  // The block at line `lineId` taken out of the page, for Turn into page and Move to: the
+  // page's JSON without it, or with a link to page `linkTo` in its place (in its list item,
+  // when it was one), and its own JSON. A folded heading takes its section. Null when the
+  // block is gone or holds no text.
+  ({String page, String block})? takeOut(int lineId, {String? linkTo}) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0 || blockTitle(lineId) == null) return null;
+    final (start, end) = _spanOf(index);
+    final span = blockAt(_doc, index);
+    final first = _doc[start];
+    final item = span.depth < first.path.length && first.path[span.depth].isList;
+    final lines = _doc.lines;
+    final link = linkTo == null
+        ? null
+        : _doc.newLine(
+            LineKind.paragraph,
+            first.path.sublist(0, item ? span.depth + 2 : span.depth),
+            inline: _linkTo(linkTo),
+          );
+    return (
+      page: _json([...lines.sublist(0, start), ?link, ...lines.sublist(end)]),
+      block: _json(lines.sublist(start, end)),
+    );
+  }
+
+  // A title for a page made of the block at line `lineId`: its first text, cut at a word
+  // within 60 characters. Null when the block holds nothing.
+  String? blockTitle(int lineId) {
+    const longest = 60;
+    final index = _doc.indexOf(lineId);
+    if (index < 0) return null;
+    final (start, end) = _spanOf(index);
+    final lines = _doc.lines.sublist(start, end);
+    if (lines.every((line) => line.isText && line.text.trim().isEmpty)) return null;
+    final text = lines
+        .where((line) => line.isText)
+        .map((line) => line.text.replaceAll(atomChar, '').replaceAll(RegExp(r'\s+'), ' ').trim())
+        .firstWhere((text) => text.isNotEmpty, orElse: () => '');
+    if (text.length <= longest) return text;
+    final cut = text.substring(0, longest + 1).lastIndexOf(' ');
+    return text.substring(0, cut > 0 ? cut : longest).trimRight();
+  }
 
   // ---- Inline atoms ----
 
@@ -906,8 +1176,24 @@ class EditorController {
       lineId: at.line,
       start: at.offset + (spaced ? 0 : 1),
       trigger: '/',
+      left: _slashLeft(at.line),
     );
     return true;
+  }
+
+  // The slash items line `lineId` doesn't offer: Due date off a to-do's own line, Page and
+  // File where the page makes none.
+  Set<SlashAction> _slashLeft(int lineId) {
+    final index = _doc.indexOf(lineId);
+    final line = _doc[index];
+    final depth = line.itemDepth;
+    final onTask =
+        depth >= 1 && line.path[depth - 1].type == 'taskList' && startsFrame(_doc, index, depth);
+    return {
+      if (!onTask) SlashAction.dueDate,
+      if (pages == null) SlashAction.page,
+      if (chooseFiles == null) SlashAction.file,
+    };
   }
 
   // After typing `inserted` at `prefix` in line `lineId`: a `/` at a line's start or after
@@ -924,8 +1210,13 @@ class EditorController {
     // The line may hold less than was typed (stray atom characters dropped).
     if (line.kind == LineKind.code || inserted.length != 1 || prefix >= text.length) return;
     final spaced = prefix == 0 || text.codeUnitAt(prefix - 1) == 0x20;
-    InlineMenu open(MenuKind kind, int start, String trigger) =>
-        InlineMenu(kind: kind, lineId: lineId, start: start, trigger: trigger);
+    InlineMenu open(MenuKind kind, int start, String trigger) => InlineMenu(
+      kind: kind,
+      lineId: lineId,
+      start: start,
+      trigger: trigger,
+      left: kind == MenuKind.slash ? _slashLeft(lineId) : const {},
+    );
     final menu = switch (inserted) {
       '/' when spaced => open(MenuKind.slash, prefix, '/'),
       '@' when spaced => open(MenuKind.link, prefix, '@'),
@@ -980,11 +1271,15 @@ class EditorController {
     final hits = query.isEmpty ? const <SearchHit>[] : await backend.search(query);
     final now = inlineMenu.value;
     if (now == null || now.lineId != menu.lineId || now.query != menu.query) return;
+    final shown = [
+      for (final hit in hits)
+        if (hit.path != pagePath) hit,
+    ].take(8).toList();
+    // Create, for a title no page found has; not for an embed.
+    final named = shown.any((hit) => hit.title.toLowerCase() == query.toLowerCase());
     inlineMenu.value = now.copyWith(
-      hits: [
-        for (final hit in hits)
-          if (hit.path != pagePath) hit,
-      ].take(8).toList(),
+      hits: shown,
+      creates: pages != null && !menu.embeds && query.isNotEmpty && !named,
     );
   }
 
@@ -1009,9 +1304,54 @@ class EditorController {
     closeMenu();
     return switch (menu.kind) {
       MenuKind.slash => _runSlash(menu, menu.items[at]),
-      MenuKind.link => _linkPage(menu, menu.hits[at]),
+      MenuKind.link when at < menu.hits.length => _linkPage(menu, menu.hits[at].path),
+      MenuKind.link => _createLinked(menu),
     };
   }
+
+  // Create in a page-link menu: a sub-page titled as typed, linked where it was typed.
+  bool _createLinked(InlineMenu menu) {
+    final pages = this.pages;
+    if (pages == null) return false;
+    unawaited(pages.createLinked(menu.query.trim(), (path) => linkAt(menu, path)));
+    return true;
+  }
+
+  // The trigger and query of `menu` made a link to page `path`, once it is made; nothing
+  // when the line changed meanwhile.
+  void linkAt(InlineMenu menu, String path) {
+    final line = _doc.byId(menu.lineId);
+    final typed = menu.trigger + menu.query;
+    if (line == null || line.text.length < menu.end) return;
+    if (line.text.substring(menu.start, menu.end) != typed) return;
+    _linkPage(menu, path);
+  }
+
+  // A link to page `path` on its own line at line `lineId`: that line when it is empty,
+  // else a new one after it (the slash menu's Page).
+  void linkOnOwnLine(int lineId, String path) {
+    final index = _doc.indexOf(lineId);
+    if (index < 0 || !editable) return;
+    final line = _doc[index];
+    final edit = Edit(_doc);
+    var at = line.id;
+    if (line.isText && line.text.isEmpty) {
+      edit.set(index, line.copyWith(inline: _linkTo(path)));
+    } else {
+      final added = _doc.newLine(LineKind.paragraph, line.path, inline: _linkTo(path));
+      edit.splice(index + 1, 0, [added]);
+      at = added.id;
+    }
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(DocPosition(at, 1)), focus: false);
+  }
+
+  // A wikilink to page `path`, as one atom.
+  static Inline _linkTo(String path) => Inline([
+    InlineRun(atomChar, const [], {
+      'type': 'wikilink',
+      'attrs': {'target': linkTarget(path), 'alias': null},
+    }),
+  ]);
 
   // The trigger and query typed are taken out, then the item's block goes in.
   bool _runSlash(InlineMenu menu, SlashItem item) {
@@ -1059,8 +1399,16 @@ class EditorController {
           _doc[index].inline.marksAt(menu.start),
         );
         caret = DocPosition(line.id, menu.start + _linkTrigger(item).length);
+      case SlashAction.page || SlashAction.file:
+        break;
+      case SlashAction.dueDate:
+        final (from, to) = _dueDate(edit, index, menu.start);
+        _commit(edit, EditKind.other, before, DocSelection(from, to));
+        return true;
     }
     _commit(edit, EditKind.other, before, DocSelection.collapsed(caret), focus: focus);
+    if (item.action == SlashAction.page) unawaited(pages?.newSubPage(line.id));
+    if (item.action == SlashAction.file) chooseFiles?.call();
     if (item.action case SlashAction.pageLink || SlashAction.pageEmbed) {
       final open = InlineMenu(
         kind: MenuKind.link,
@@ -1073,18 +1421,37 @@ class EditorController {
     return true;
   }
 
+  // Today's `📅 date` put in at `offset` of to-do line `index`, spaced from the text around
+  // it, as the Calendar reads a due date; where the date is, to type over. A line with a
+  // due date already gets no second one: that date is where.
+  (DocPosition, DocPosition) _dueDate(Edit edit, int index, int offset) {
+    const mark = '📅 ';
+    const length = 10;
+    final line = _doc[index];
+    final text = line.text;
+    final dated = RegExp(r'📅\s*\d{4}-\d{2}-\d{2}(?=\s|$)').allMatches(text).lastOrNull;
+    if (dated != null) {
+      return (DocPosition(line.id, dated.end - length), DocPosition(line.id, dated.end));
+    }
+    bool spaced(int at) => at < 0 || at >= text.length || text[at].trim().isEmpty;
+    final lead = spaced(offset - 1) ? '' : ' ';
+    final trail = spaced(offset) ? '' : ' ';
+    final today = DateTime.now().toIso8601String().substring(0, length);
+    replaceText(edit, index, offset, offset, '$lead$mark$today$trail', const []);
+    final start = offset + lead.length + mark.length;
+    return (DocPosition(line.id, start), DocPosition(line.id, start + length));
+  }
+
   static String _linkTrigger(SlashItem item) =>
       item.action == SlashAction.pageEmbed ? embedTrigger : '[[';
 
   // The trigger and query typed become a link to `hit`, or, typed as `![[`, an embed of
   // it on its own line: `![[page]]` in the file.
-  bool _linkPage(InlineMenu menu, SearchHit hit) {
+  bool _linkPage(InlineMenu menu, String path) {
     final index = _doc.indexOf(menu.lineId);
     if (index < 0) return false;
     final line = _doc[index];
-    final target = hit.path
-        .replaceFirst(RegExp(r'^[a-z]+:(?:[^/:]+:)?'), '')
-        .replaceFirst(RegExp(r'\.md$'), '');
+    final target = linkTarget(path);
     if (menu.embeds) {
       final before = _here;
       final edit = Edit(_doc);
@@ -1096,15 +1463,9 @@ class EditorController {
       _commit(edit, EditKind.other, before, DocSelection.collapsed(caret));
       return true;
     }
-    final link = Inline([
-      InlineRun(atomChar, const [], {
-        'type': 'wikilink',
-        'attrs': {'target': target, 'alias': null},
-      }),
-    ]);
     final end = menu.end.clamp(menu.start, line.length);
     final edit = Edit(_doc)
-      ..set(index, line.copyWith(inline: line.inline.splice(menu.start, end, link)));
+      ..set(index, line.copyWith(inline: line.inline.splice(menu.start, end, _linkTo(path))));
     _commit(
       edit,
       EditKind.other,
@@ -1118,11 +1479,17 @@ class EditorController {
   // the caret kept at the same line and offset as far as they still exist. Not undoable.
   void replaceDocument(EditorDocument next) {
     final range = _range();
+    // Folds stay on their headings by key.
+    final folds = _foldKeys();
     _doc = next;
     _open.clear();
+    _folded
+      ..clear()
+      ..addAll(foldedLines(next, folds));
+    _blocks = null;
     closeMenu();
     panel.value = null;
-    _shapes = shapesOf(next, _open);
+    _shapes = shapesOf(next, _open, folded: _folded);
     _history.clear();
     _version++;
     generation++;
@@ -1524,5 +1891,6 @@ class EditorController {
     for (final notifier in [selectionNotifier, revision, hoveredLine, dropAt, inlineMenu, panel]) {
       notifier.dispose();
     }
+    blocksFocus.dispose();
   }
 }

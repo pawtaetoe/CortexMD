@@ -582,6 +582,37 @@ class FakeBackend implements Backend {
   }
 
   @override
+  Future<String> createTitledSubPage(String parent, String title) async {
+    final path = await subPagePath(parent, title);
+    _side(sideOf(parent))[path] = title.trim().isEmpty ? 'Untitled' : title;
+    return path;
+  }
+
+  @override
+  Future<String> subPagePath(String parent, String title) async =>
+      '${_key(parent)}/${title.trim().isEmpty ? 'Untitled' : title.trim()}.md';
+
+  // Blocks moved, as (path, rev, body, blocks, to, title).
+  final movedBlocks = <(String, String, String, String, String, String?)>[];
+
+  @override
+  Future<PageDoc> moveBlocks(
+    String path,
+    String rev, {
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  }) async {
+    await fileGate?.future;
+    _maybeFail();
+    movedBlocks.add((path, rev, body, blocks, to, title));
+    if (title != null) _side(sideOf(to))[to] = title;
+    bodies[path] = body;
+    return readPage(path);
+  }
+
+  @override
   Future<List<PageVersion>> history(String path) async => [...?versions[path]];
 
   @override

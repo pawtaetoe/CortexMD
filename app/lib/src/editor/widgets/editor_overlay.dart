@@ -9,6 +9,7 @@ import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/blocks.dart';
+import '../model/folds.dart';
 import '../model/line.dart';
 import '../model/table_ops.dart';
 import 'floating_menu.dart';
@@ -94,6 +95,8 @@ class SlashMenuCard extends StatelessWidget {
                 icon: Icons.description_outlined,
                 hint: _folder(hit.path),
               ),
+            if (menu.creates)
+              MenuEntry('Create “${menu.query.trim()}”', icon: Icons.add, hint: 'New sub-page'),
           ];
     final heading = slash ? 'Blocks' : (menu.embeds ? 'Embed a page' : 'Link to page');
     return Semantics(
@@ -247,8 +250,13 @@ class _BlockMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final line = editor.document.byId(lineId);
+    final doc = editor.document;
+    final line = doc.byId(lineId);
     if (line == null) return const SizedBox.shrink();
+    final pages = editor.pages;
+    // Only blocks holding something become a page or move.
+    final moves = pages != null && editor.blockTitle(lineId) != null;
+    final folded = editor.isFolded(lineId);
     return KeyboardMenu(
       onClose: editor.closePanel,
       entries: [
@@ -259,6 +267,24 @@ class _BlockMenu extends StatelessWidget {
             hint: '›',
             onPick: () => editor.openPanel(TurnIntoPanel(anchor, lineId)),
           ),
+        if (canFold(doc, doc.indexOf(lineId)))
+          MenuEntry(
+            folded ? 'Expand section' : 'Collapse section',
+            icon: folded ? Icons.unfold_more : Icons.unfold_less,
+            onPick: () => editor.toggleFold(lineId),
+          ),
+        if (moves) ...[
+          MenuEntry(
+            'Turn into page',
+            icon: Icons.note_add_outlined,
+            onPick: () => pages.turnIntoPage(lineId),
+          ),
+          MenuEntry(
+            'Move to…',
+            icon: Icons.drive_file_move_outline,
+            onPick: () => pages.moveTo(lineId),
+          ),
+        ],
         MenuEntry(
           'Duplicate',
           icon: Icons.copy_all_outlined,

@@ -1,5 +1,6 @@
 // An open page: its title, then its body in the block editor (lib/src/editor), saved as
 // it is edited, then the pages linking to it and naming it.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import '../../editor/model/document.dart';
 import '../../editor/model/edits.dart';
 import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
+import '../../editor/page_blocks.dart';
 import '../../editor/review.dart';
 import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
@@ -40,6 +42,7 @@ class NoteView extends StatelessWidget {
     this.onOpenPage,
     this.notices,
     this.vaultChanges,
+    this.around,
   });
 
   final String path;
@@ -55,6 +58,8 @@ class NoteView extends StatelessWidget {
   final Notices? notices;
   // Paths changed outside the app, which read the page's links again.
   final Stream<List<String>>? vaultChanges;
+  // What the editor's page menus and heading folds need from the app.
+  final PagesAround? around;
 
   @override
   Widget build(BuildContext context) {
@@ -71,6 +76,7 @@ class NoteView extends StatelessWidget {
           onOpenPage: onOpenPage,
           notices: notices,
           vaultChanges: vaultChanges,
+          around: around,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -121,6 +127,7 @@ class PageBody extends StatefulWidget {
     this.onOpenPage,
     this.notices,
     this.vaultChanges,
+    this.around,
   });
 
   final PageDoc doc;
@@ -131,6 +138,7 @@ class PageBody extends StatefulWidget {
   final void Function(String path, String title, OpenIn where)? onOpenPage;
   final Notices? notices;
   final Stream<List<String>>? vaultChanges;
+  final PagesAround? around;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -154,6 +162,7 @@ class _PageBodyState extends State<PageBody> {
     final doc = widget.doc;
     final backend = widget.backend;
     final rights = backend.pageRights(doc.path);
+    final around = widget.around;
     _editor = EditorController(
       document: EditorDocument.fromJson((jsonDecode(doc.docJson) as Map).cast<String, Object?>()),
       backend: backend,
@@ -162,6 +171,8 @@ class _PageBodyState extends State<PageBody> {
       onOpenPage: widget.onOpenPage,
       access: rights.access,
       spelling: widget.spelling,
+      folded: around?.folds.of(doc.path).value ?? const [],
+      onFolded: around == null ? null : (keys) => around.folds.set(doc.path, keys),
     );
     _saver = NoteSaver(
       path: doc.path,
@@ -178,14 +189,26 @@ class _PageBodyState extends State<PageBody> {
       write: _saver.exclusive,
     );
     final editable = _editor.editable;
-    _files = editable
+    final files = editable
         ? FileImport(backend: backend, path: doc.path, editor: _editor, write: _saver.exclusive)
         : null;
+    _files = files;
     _editor
       ..onEdited = _saver.schedule
       ..review = _review
-      ..pasteFile = _files?.paste
-      ..insertContent = _files?.inserted;
+      ..pasteFile = files?.paste
+      ..insertContent = files?.inserted
+      ..chooseFiles = files == null ? null : (() => unawaited(files.choose()))
+      ..pages = editable
+          ? PageBlocks(
+              backend: backend,
+              path: doc.path,
+              editor: _editor,
+              write: _saver.exclusive,
+              around: around,
+              notices: widget.notices,
+            )
+          : null;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
     _links = PageLinks(

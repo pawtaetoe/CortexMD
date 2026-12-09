@@ -19,6 +19,8 @@ class LineHandle {
   final editableKey = GlobalKey<EditableTextState>();
   // An atom line inside the selection.
   final selected = ValueNotifier(false);
+  // In the whole blocks selected with Esc.
+  final blockSelected = ValueNotifier(false);
 
   RenderEditable? get render {
     final state = editableKey.currentState;
@@ -32,5 +34,6 @@ class LineHandle {
     controller?.dispose();
     focusNode?.dispose();
     selected.dispose();
+    blockSelected.dispose();
   }
 }

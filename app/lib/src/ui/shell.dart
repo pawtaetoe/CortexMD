@@ -1,11 +1,15 @@
 // The window: the sidebar, the tabs over the active tab's view, the history sheet beside a
 // page, and the palette and notices above all. Each part listens only to what it shows
 // (docs/05 §6, render scope).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../editor/page_blocks.dart';
 import '../state/appearance.dart';
 import '../state/page_actions.dart';
+import '../state/page_paths.dart';
 import '../state/page_views.dart';
 import '../state/tabs_state.dart';
 import '../state/workspace.dart';
@@ -24,6 +28,7 @@ import 'page/breadcrumbs.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
 import 'page/page_menu.dart';
+import 'page/page_picker.dart';
 import 'palette/command_palette.dart';
 import 'phone/phone_shell.dart';
 import 'settings/settings_view.dart';
@@ -214,6 +219,11 @@ class MainArea extends StatelessWidget {
                         onOpenPage: workspace.openPageIn,
                         notices: workspace.notices,
                         vaultChanges: workspace.vaultChanges,
+                        around: PagesAround(
+                          pick: (page) => _blocksTarget(context, page),
+                          made: () => unawaited(workspace.refreshTrees()),
+                          folds: workspace.headingFolds,
+                        ),
                       ),
                     )
                   // One key for every folder layout, so a layout change keeps the view's state.
@@ -267,6 +277,19 @@ class MainArea extends StatelessWidget {
     IssuesTarget() => IssuesView(workspace: workspace),
     AdminTarget(:final repo) => AdminView(workspace: workspace, repo: repo),
   };
+
+  // Move to…'s choice for blocks of `page`: another page on its side.
+  Future<({String path, String title})?> _blocksTarget(BuildContext context, String page) async {
+    final picked = await showPagePicker(
+      context,
+      workspace,
+      heading: 'Move to',
+      action: 'Move to',
+      allowed: (path) => sideOf(path) == sideOf(page) && path != page,
+    );
+    final path = picked?.path;
+    return picked == null || path == null ? null : (path: path, title: picked.title);
+  }
 }
 
 // The page in its font and text size (its own, else Settings'), at the notes' width

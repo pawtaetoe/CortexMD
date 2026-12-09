@@ -25,6 +25,7 @@ import 'issues_state.dart';
 import 'notices.dart';
 import 'page_actions.dart';
 import 'page_paths.dart';
+import 'heading_folds.dart';
 import 'page_fonts.dart';
 import 'page_store.dart';
 import 'page_views.dart';
@@ -74,6 +75,8 @@ class Workspace {
   late final openViews = OpenViews(backend.device);
   // Pages' own fonts and text sizes.
   late final pageFonts = PageFonts(backend.device, appearance);
+  // Pages' folded headings.
+  late final headingFolds = HeadingFolds(backend.device);
   // Pages pinned to the top of the sidebar.
   late final pins = Pins(backend.device);
   // The Server side's sync, for the mark beside its heading.
@@ -141,6 +144,7 @@ class Workspace {
     views.load(_root);
     openViews.load(_root);
     pageFonts.load(_root);
+    headingFolds.load(_root);
     pins.load(_root);
     spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
@@ -432,6 +436,7 @@ class Workspace {
     views.followMoves(moves);
     openViews.followMoves(moves);
     pageFonts.followMoves(moves);
+    headingFolds.followMoves(moves);
     pins.followMoves(moves);
   }
 

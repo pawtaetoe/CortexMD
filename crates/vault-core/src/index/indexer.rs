@@ -184,6 +184,16 @@ impl Indexer {
         self.db.notes()
     }
 
+    pub(crate) fn mention_candidates(
+        &self,
+        name: &str,
+        exclude: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<(LinkingNote, RevHash)>> {
+        self.db.mention_candidates(name, exclude, offset, limit)
+    }
+
     pub(crate) fn gh_refs_in(&self, path: &VaultPath) -> Result<Vec<IssueRef>> {
         self.db.gh_refs_in(path.as_str())
     }

@@ -16,7 +16,8 @@ use crate::notes::tasks::{Priority, Task};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 11;
+// 12: page embeds (`![[page]]`) became links, not attachments.
+const SCHEMA_VERSION: i64 = 12;
 // - `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 // - `tasks.tags`: a task's lowercased tags joined by spaces, for its tag filter.
 const SCHEMA: &str = "
@@ -446,6 +447,53 @@ impl IndexDb {
                 body: row.get(2)?,
             })
         })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Notes whose indexed body may name `name`, for unlinked mentions: a phrase match of its
+    // words (stemmed, so more than whole words), or of its text for CJK, which needs at least
+    // three characters. By title, `limit` from `offset`, with templates, attachments and
+    // `exclude` left out; each with its body and hash.
+    pub fn mention_candidates(
+        &self,
+        name: &str,
+        exclude: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<(LinkingNote, RevHash)>> {
+        let (table, phrase) = if name.chars().any(is_cjk) {
+            if name.chars().count() < MIN_TRIGRAM_CHARS {
+                return Ok(Vec::new());
+            }
+            ("notes_cjk", quote_phrase(name))
+        } else {
+            let words: Vec<&str> = name
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            if words.is_empty() {
+                return Ok(Vec::new());
+            }
+            ("notes_fts", quote_phrase(&words.join(" ")))
+        };
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT n.path, n.title, f.body, n.rev_hash FROM {table} f JOIN notes n ON n.id = f.rowid
+             WHERE {table} MATCH ?1 AND NOT n.template AND n.type IS NOT 'attachment'
+               AND n.path <> ?2
+             ORDER BY n.title COLLATE NOCASE, n.path LIMIT ?3 OFFSET ?4"
+        ))?;
+        let query = format!("body : {phrase}");
+        let rows = statement.query_map(
+            params![query, exclude, limit as i64, offset as i64],
+            |row| {
+                let note = LinkingNote {
+                    path: row.get(0)?,
+                    title: row.get(1)?,
+                    body: row.get(2)?,
+                };
+                Ok((note, RevHash::from_stored(row.get(3)?)))
+            },
+        )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

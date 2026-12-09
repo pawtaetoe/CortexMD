@@ -1,6 +1,6 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::{code_free_lines, gh_links, note_links, space_links};
+use crate::index::links::{code_free_lines, embeds_file, gh_links, note_links, space_links};
 use crate::notes::calendar::EventDates;
 use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
@@ -169,12 +169,16 @@ fn count_open_reviews(review: &str) -> usize {
         .count()
 }
 
-// `![[<id>.<ext>|Name]]` on its own line becomes `.attachments/<id>.<ext>`.
+// `![[<id>.<ext>|Name]]` on its own line becomes `.attachments/<id>.<ext>`; a page embed
+// (`![[page]]`) is a link instead.
 fn embed(line: &str) -> Option<Embed> {
     let inner = line
         .trim()
         .strip_prefix(EMBED_OPEN)?
         .strip_suffix(EMBED_CLOSE)?;
+    if !embeds_file(inner) {
+        return None;
+    }
     let (file, alias) = match inner.split_once('|') {
         Some((file, alias)) => (file.trim(), Some(alias.trim()).filter(|a| !a.is_empty())),
         None => (inner.trim(), None),

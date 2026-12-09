@@ -105,6 +105,26 @@ pub fn patch_section(
     )
 }
 
+// The section of the note's body under `heading`, its heading line first, running to the
+// next heading of the same or a higher level (an embed's `![[page#Heading]]`). The heading
+// is named as `patch_section` names it, but any case; the first match wins.
+pub fn section<'a>(text: &'a str, heading: &str) -> Option<&'a str> {
+    let envelope = Envelope::split(text);
+    let body = envelope.body;
+    let (level, name) = heading_query(heading);
+    let headings = located_headings(&envelope);
+    let index = headings.iter().position(|located| {
+        located.heading.text.to_lowercase() == name.to_lowercase()
+            && level.is_none_or(|level| level == located.heading.level)
+    })?;
+    let target = &headings[index];
+    let end = headings[index + 1..]
+        .iter()
+        .find(|next| next.heading.level <= target.heading.level)
+        .map_or(body.len(), |next| next.start);
+    Some(body[target.start..end].trim_end())
+}
+
 pub fn slice_lines(text: &str, start: Option<usize>, end: Option<usize>) -> LineSlice<'_> {
     let offsets: Vec<usize> = text
         .split_inclusive('\n')
@@ -327,6 +347,31 @@ mod tests {
             patch_section(text, "Agent Review", "x", SectionMode::Replace),
             None
         );
+    }
+
+    #[test]
+    fn a_section_runs_from_its_heading_to_the_next_of_its_level_or_higher() {
+        assert_eq!(
+            section(NOTE, "goals"),
+            Some(
+                "## Goals\n\n- Ship\n\n```\n## Not a heading\n```\n\n### Detail\n\nDeep.\n\n#### Too deep"
+            ),
+        );
+        assert_eq!(
+            section(NOTE, "### Detail"),
+            Some("### Detail\n\nDeep.\n\n#### Too deep")
+        );
+        assert_eq!(
+            section(NOTE, "Decisions"),
+            Some("## Decisions ##\n\n- Use Rust")
+        );
+    }
+
+    #[test]
+    fn a_missing_section_or_one_at_another_level_is_none() {
+        assert_eq!(section(NOTE, "Risks"), None);
+        assert_eq!(section(NOTE, "# Goals"), None);
+        assert_eq!(section(NOTE, "Not a heading"), None);
     }
 
     #[test]

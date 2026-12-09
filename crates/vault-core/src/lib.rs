@@ -21,6 +21,7 @@ pub use index::index_db::{
     SearchHit, TaskQuery, TaskStatus,
 };
 pub use index::indexer::{Indexer, ScanReport};
+pub use index::links::embedded_page;
 pub use notes::actor::{Actor, ActorKind};
 pub use notes::calendar::{DatedTask, EventDates, is_date};
 pub use notes::diff::{DiffKind, DiffLine, line_diff};
@@ -64,8 +65,9 @@ pub use sync::protocol::{
 };
 pub use sync::server::sync_upload_dir;
 pub use vault::{
-    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, FOLDER_VIEW_LIMIT,
-    FolderListing, FolderViews, Imported, LocalTime, LoggedSession, Moved, NoteDraft, NoteSlice,
-    Outline, OutlineLink, PagePreview, ProjectedEdit, RelatedPage, SharedFile, Vault, ViewPage,
-    ViewPages, ViewQuery, is_conflict_copy,
+    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, EmbeddedPage,
+    FOLDER_VIEW_LIMIT, FolderListing, FolderViews, Imported, LINK_ALL_LIMIT, LinkedPage, LocalTime,
+    LoggedSession, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions, Moved, NoteDraft,
+    NoteSlice, Outline, OutlineLink, PagePreview, ProjectedEdit, RelatedPage, SharedFile, Vault,
+    ViewPage, ViewPages, ViewQuery, is_conflict_copy,
 };

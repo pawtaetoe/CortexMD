@@ -41,7 +41,9 @@ mod agent;
 mod folder_view;
 mod gh_refs;
 mod guest;
+mod mentions;
 mod notion_import;
+mod page_embed;
 mod review;
 mod shared;
 mod space_links;
@@ -53,6 +55,10 @@ pub use folder_view::{
     ViewQuery,
 };
 pub use guest::ProjectedEdit;
+pub use mentions::{
+    LINK_ALL_LIMIT, LinkedPage, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions,
+};
+pub use page_embed::EmbeddedPage;
 pub use shared::{CommentOp, Commented, SharedFile};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.

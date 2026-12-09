@@ -127,7 +127,7 @@ class Shell extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TabStrip(tabs: workspace.tabs),
+                  TabStrip(tabs: workspace.tabs, icons: workspace.sidebar),
                   Expanded(
                     child: Stack(
                       children: [

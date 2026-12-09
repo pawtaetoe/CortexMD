@@ -100,4 +100,24 @@ void main() {
     await _choose(tester, TextSize.large);
     expect(tester.getRect(source).height, closeTo(medium * 18 / 16, 0.5));
   });
+
+  testWidgets('a page link is scaled once, as the line\'s text is', (tester) async {
+    await openPage(
+      tester,
+      doc([
+        node('paragraph', [
+          text('See '),
+          {
+            'type': 'wikilink',
+            'attrs': {'target': 'Reading list', 'alias': null},
+          },
+        ]),
+      ]),
+    );
+    final chip = find.descendant(of: find.byType(LineRow), matching: find.text('Reading list'));
+    final medium = tester.getRect(chip).width;
+
+    await _choose(tester, TextSize.large);
+    expect(tester.getRect(chip).width, closeTo(medium * 18 / 16, 0.5));
+  });
 }

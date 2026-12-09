@@ -111,11 +111,14 @@ class _PageLinkChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final target = attrs['target'] as String? ?? '';
+    // The line scales what it holds by the page's text size already.
     if (target.startsWith('?')) {
       return Semantics(
         label: 'No access',
         child: ExcludeSemantics(
-          child: Text('No access', style: style.copyWith(color: palette.faint)),
+          child: MediaQuery.withNoTextScaling(
+            child: Text('No access', style: style.copyWith(color: palette.faint)),
+          ),
         ),
       );
     }
@@ -130,12 +133,14 @@ class _PageLinkChip extends StatelessWidget {
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
             onTap: editor == null ? null : () => editor.openLink(attrs),
-            child: Text(
-              label,
-              style: style.copyWith(
-                color: palette.link,
-                decoration: TextDecoration.underline,
-                decorationColor: palette.linkLine,
+            child: MediaQuery.withNoTextScaling(
+              child: Text(
+                label,
+                style: style.copyWith(
+                  color: palette.link,
+                  decoration: TextDecoration.underline,
+                  decorationColor: palette.linkLine,
+                ),
               ),
             ),
           ),

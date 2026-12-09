@@ -5,7 +5,11 @@
 // whether it is active, and is kept across reorders, so a move rebuilds no tab's face.
 // Tabs narrow as more open, as a browser's do; past their narrowest the strip scrolls
 // sideways (wheel, shift-wheel or trackpad) with fading ends, the active tab is scrolled
-// into view, and "⌄" lists every open tab.
+// into view, and "⌄" lists every open tab. The tabs are one tab stop, on the active tab:
+// ←/→ (round from the ends), Home and End move focus along them, Enter or Space shows the
+// focused tab and Delete closes it, focus going to the tab shown after.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +63,8 @@ class _TabStripState extends State<TabStrip> {
   final _hidden = ValueNotifier<(bool, bool)>((false, false));
   // Each tab's width as last laid out.
   var _width = tabWidth;
+  // Each tab's focus; only the focused tab, else the active one, is in the Tab order.
+  final _focus = <int, FocusNode>{};
 
   TabsState get _tabs => widget.tabs;
 
@@ -68,15 +74,73 @@ class _TabStripState extends State<TabStrip> {
     _order = [for (final tab in _tabs.tabs.value) tab.id];
     _tabs.tabs.addListener(_moved);
     _tabs.activeId.addListener(_revealActive);
+    _tabs.activeId.addListener(_setStop);
   }
 
   @override
   void dispose() {
     _tabs.tabs.removeListener(_moved);
     _tabs.activeId.removeListener(_revealActive);
+    _tabs.activeId.removeListener(_setStop);
+    for (final node in _focus.values) {
+      node.dispose();
+    }
     _scroll.dispose();
     _hidden.dispose();
     super.dispose();
+  }
+
+  FocusNode _focusOf(int id) => _focus.putIfAbsent(id, () {
+    final node = FocusNode(debugLabel: 'Tab $id', skipTraversal: id != _tabs.activeId.value);
+    // After the focus manager's pass, which can't take changes while it runs.
+    node.addListener(() => scheduleMicrotask(() => mounted ? _setStop() : null));
+    return node;
+  });
+
+  // The tab stop sits on the focused tab, else on the active one.
+  void _setStop() {
+    final focused = _focus.entries.where((entry) => entry.value.hasFocus).firstOrNull?.key;
+    final stop = focused ?? _tabs.activeId.value;
+    for (final MapEntry(key: id, value: node) in _focus.entries) {
+      node.skipTraversal = id != stop;
+    }
+  }
+
+  void _focusTab(int id) {
+    final node = _focus[id];
+    if (node == null) return;
+    node.requestFocus();
+    final shown = node.context;
+    if (shown != null) Scrollable.ensureVisible(shown, alignment: 0.5);
+  }
+
+  // ←/→, Home, End and Delete on a focused tab (Alt+←/→ the tab takes first, to move it).
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final ids = [for (final tab in _tabs.tabs.value) tab.id];
+    final at = ids.indexWhere((id) => _focus[id]?.hasFocus ?? false);
+    if (at < 0 || HardwareKeyboard.instance.isAltPressed) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final int? to = switch (key) {
+      LogicalKeyboardKey.arrowRight => (at + 1) % ids.length,
+      LogicalKeyboardKey.arrowLeft => (at - 1 + ids.length) % ids.length,
+      LogicalKeyboardKey.home => 0,
+      LogicalKeyboardKey.end => ids.length - 1,
+      _ => null,
+    };
+    if (to != null) {
+      _focusTab(ids[to]);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.delete && event is KeyDownEvent) {
+      _tabs.close(ids[at]);
+      // Once the strip has rebuilt, focus goes to the tab shown now.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusTab(_tabs.activeId.value);
+      });
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   // Once laid out, scrolls the active tab fully into view, if it isn't.
@@ -136,11 +200,30 @@ class _TabStripState extends State<TabStrip> {
     _order = now;
     _generation++;
     _chips.removeWhere((id, _) => !now.contains(id));
+    final gone = [
+      for (final id in _focus.keys)
+        if (!now.contains(id)) id,
+    ];
+    final nodes = [for (final id in gone) _focus.remove(id)!];
+    // Their tabs leave the tree in the next frame; the nodes go after.
+    if (nodes.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final node in nodes) {
+          node.dispose();
+        }
+      });
+    }
   }
 
   Widget _chip(TabEntry tab) => _chips.putIfAbsent(
     tab.id,
-    () => TabChip(key: ValueKey(tab.id), tab: tab, tabs: _tabs, icons: widget.icons),
+    () => TabChip(
+      key: ValueKey(tab.id),
+      tab: tab,
+      tabs: _tabs,
+      icons: widget.icons,
+      focusNode: _focusOf(tab.id),
+    ),
   );
 
   @override
@@ -208,19 +291,24 @@ class _TabStripState extends State<TabStrip> {
             child: SingleChildScrollView(
               controller: _scroll,
               scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final tab in list)
-                    SizedBox(
-                      key: ValueKey(tab.id),
-                      width: _width,
-                      child: FlipSlide(
-                        generation: _generation,
-                        from: Offset((_slides[tab.id] ?? 0) * _width, 0),
-                        child: _chip(tab),
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onKeyEvent: _key,
+                child: Row(
+                  children: [
+                    for (final tab in list)
+                      SizedBox(
+                        key: ValueKey(tab.id),
+                        width: _width,
+                        child: FlipSlide(
+                          generation: _generation,
+                          from: Offset((_slides[tab.id] ?? 0) * _width, 0),
+                          child: _chip(tab),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -379,11 +467,12 @@ IconData tabIcon(TabTarget target) => switch (target) {
 };
 
 class TabChip extends StatefulWidget {
-  const TabChip({super.key, required this.tab, required this.tabs, this.icons});
+  const TabChip({super.key, required this.tab, required this.tabs, this.icons, this.focusNode});
 
   final TabEntry tab;
   final TabsState tabs;
   final SidebarState? icons;
+  final FocusNode? focusNode;
 
   @override
   State<TabChip> createState() => _TabChipState();
@@ -433,6 +522,7 @@ class _TabChipState extends State<TabChip> {
               emoji: emoji,
               active: active,
               showClose: active || _hovered,
+              focusNode: widget.focusNode,
               onSelect: () => tabs.select(_tab.id),
               onClose: () => tabs.close(_tab.id),
             );
@@ -520,6 +610,7 @@ class TabFace extends StatelessWidget {
     required this.showClose,
     required this.onSelect,
     required this.onClose,
+    this.focusNode,
   });
 
   final TabTarget target;
@@ -527,6 +618,7 @@ class TabFace extends StatelessWidget {
   final String? emoji;
   final bool active;
   final bool showClose;
+  final FocusNode? focusNode;
   final VoidCallback onSelect;
   final VoidCallback onClose;
 
@@ -579,6 +671,7 @@ class TabFace extends StatelessWidget {
               child: Pressable(
                 onPressed: onSelect,
                 onMiddleClick: onClose,
+                focusNode: focusNode,
                 fill: const Color(0x00000000),
                 selected: false,
                 padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
@@ -607,16 +700,19 @@ class TabFace extends StatelessWidget {
                         ),
                       ),
                     ),
+                    // Out of the Tab order: Delete on the tab, or the close key, closes it.
                     Opacity(
                       opacity: showClose ? 1 : 0,
-                      child: Tooltip(
-                        message: showClose ? 'Close tab (${keyLabel('W')})' : '',
-                        excludeFromSemantics: true,
-                        child: Pressable(
-                          onPressed: showClose ? onClose : null,
-                          label: 'Close $title',
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(Icons.close, size: 13, color: palette.muted),
+                      child: ExcludeFocus(
+                        child: Tooltip(
+                          message: showClose ? 'Close tab (${keyLabel('W')})' : '',
+                          excludeFromSemantics: true,
+                          child: Pressable(
+                            onPressed: showClose ? onClose : null,
+                            label: 'Close $title',
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(Icons.close, size: 13, color: palette.muted),
+                          ),
                         ),
                       ),
                     ),

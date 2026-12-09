@@ -12,9 +12,12 @@ import '../rust/api/files.dart' as rust_files show clipboardImage, pdfFirstPage;
 import '../rust/api/import.dart';
 import '../rust/api/review.dart';
 import '../rust/api/review.dart' as rust_review show reviewThreads;
+import '../rust/api/saved_views.dart';
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
+import '../rust/api/page_links.dart';
+import '../rust/api/page_links.dart' as rust_links show embedsPage;
 import '../rust/api/settings.dart';
 import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
@@ -94,6 +97,24 @@ abstract interface class Backend implements EditorBackend {
 
   Future<void> forgetBinned(String side, int id);
 
+  // Pages linking to `path`, each with the line holding the link.
+  Future<List<LinkingPage>> linkedFrom(String path);
+
+  // Pages naming `path`'s title without linking it, a list at a time from `from`.
+  Future<MentionList> mentions(String path, {int from = 0});
+
+  // How many pages Link all would change.
+  Future<int> mentioningPageCount(String path);
+
+  // Makes the mention at `start` in `page`, still at `rev`, a link to `target`.
+  Future<LinkedChange> linkMention(String page, String rev, int start, String target);
+
+  // Links every unlinked mention of `target` in one write; the pages changed.
+  Future<List<LinkedChange>> linkAllMentions(String target);
+
+  // Puts the pages a link changed back, unless they changed since.
+  Future<void> undoLinks(List<LinkedChange> pages);
+
   Future<List<PageVersion>> history(String path);
 
   Future<void> restoreVersion(String path, String hash);
@@ -103,6 +124,9 @@ abstract interface class Backend implements EditorBackend {
   Future<ServerState> setServer({required bool enabled, String? url});
 
   Future<ServerState> pairServer(String code, String deviceName);
+
+  // What the Server side's sync is doing; later changes come as `sync-status` events.
+  Future<SyncStatus> syncStatus();
 
   Future<Account> account();
 
@@ -144,11 +168,24 @@ abstract interface class Backend implements EditorBackend {
     required String side,
   });
 
-  // A page's sub-pages with their frontmatter, for its Table and Kanban views.
-  Future<FolderPages> folderView(String path);
-
   // Sets or removes frontmatter keys of the page as it is now; its new rev.
   Future<String> editProperties(String path, List<PropertyEdit> edits);
+
+  // A page's saved views from the file beside it; one that can't be read gives warnings.
+  Future<FolderViewSet> folderViews(String path);
+
+  // Writes a page's saved views over the file at `rev` (null for none yet); its new rev.
+  Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev});
+
+  // A page's sub-pages that pass `filters` and hold `search`, in `sorts`' order (by title
+  // without), with gallery cards when `previews`.
+  Future<ViewRows> viewRows(
+    String path, {
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    String search = '',
+    bool previews = false,
+  });
 
   // The Share dialog (docs/06 §10): who has access, invites and public links.
   Future<PageAccess> pageAccess(String path);
@@ -333,6 +370,36 @@ class RustBackend implements Backend {
   Future<void> forgetBinned(String side, int id) => _app.forgetBinned(side: side, id: id);
 
   @override
+  Future<List<LinkingPage>> linkedFrom(String path) => _app.linkedFrom(path: path);
+
+  @override
+  Future<MentionList> mentions(String path, {int from = 0}) =>
+      _app.mentions(path: path, from: from);
+
+  @override
+  Future<int> mentioningPageCount(String path) => _app.mentioningPageCount(path: path);
+
+  @override
+  Future<LinkedChange> linkMention(String page, String rev, int start, String target) =>
+      _app.linkMention(page: page, rev: rev, start: start, target: target);
+
+  @override
+  Future<List<LinkedChange>> linkAllMentions(String target) => _app.linkAllMentions(target: target);
+
+  @override
+  Future<void> undoLinks(List<LinkedChange> pages) => _app.undoLinks(pages: pages);
+
+  @override
+  bool embedsPage(String src) => rust_links.embedsPage(src: src);
+
+  @override
+  Future<PageEmbed> pageEmbed(String page, String src, List<String> above) =>
+      _app.pageEmbed(page: page, src: src, above: above);
+
+  @override
+  Future<String> createNamedPage(String path) => _app.createNamedPage(path: path);
+
+  @override
   Future<List<PageVersion>> history(String path) => _app.history(path: path);
 
   @override
@@ -341,6 +408,9 @@ class RustBackend implements Backend {
 
   @override
   Future<ServerState> serverState() => _app.serverState();
+
+  @override
+  Future<SyncStatus> syncStatus() => _app.syncStatus();
 
   @override
   Future<ServerState> setServer({required bool enabled, String? url}) =>
@@ -407,11 +477,25 @@ class RustBackend implements Backend {
   );
 
   @override
-  Future<FolderPages> folderView(String path) => _app.folderView(path: path);
-
-  @override
   Future<String> editProperties(String path, List<PropertyEdit> edits) =>
       _app.editProperties(path: path, edits: edits);
+
+  @override
+  Future<FolderViewSet> folderViews(String path) => _app.folderViews(path: path);
+
+  @override
+  Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev}) =>
+      _app.saveFolderViews(path: path, views: views, rev: rev);
+
+  @override
+  Future<ViewRows> viewRows(
+    String path, {
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    String search = '',
+    bool previews = false,
+  }) =>
+      _app.viewRows(path: path, filters: filters, sorts: sorts, search: search, previews: previews);
 
   @override
   Future<PageAccess> pageAccess(String path) => _app.pageAccess(path: path);

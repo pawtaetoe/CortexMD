@@ -22,7 +22,7 @@ use crate::notes::envelope::{Envelope, edit_frontmatter, without_page_id};
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
-use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VaultPath, fold};
+use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VIEWS_SUFFIX, VaultPath, fold};
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
 use crate::notes::portable::{self, Pass, Renames, SlugRename};
 use crate::notes::schema::check_frontmatter;
@@ -41,15 +41,24 @@ mod agent;
 mod folder_view;
 mod gh_refs;
 mod guest;
+mod mentions;
 mod notion_import;
+mod page_embed;
 mod review;
 mod shared;
 mod space_links;
 mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
-pub use folder_view::{FOLDER_VIEW_LIMIT, FolderListing};
+pub use folder_view::{
+    FOLDER_VIEW_LIMIT, FolderListing, FolderViews, PagePreview, RelatedPage, ViewPage, ViewPages,
+    ViewQuery,
+};
 pub use guest::ProjectedEdit;
+pub use mentions::{
+    LINK_ALL_LIMIT, LinkedPage, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions,
+};
+pub use page_embed::EmbeddedPage;
 pub use shared::{CommentOp, Commented, SharedFile};
 
 // Retries of a read-modify-write that lost a compare-and-swap race.
@@ -867,6 +876,7 @@ impl Vault {
                 op: Some(AgentOp::MoveSubject),
             });
         }
+        changes.extend(self.moved_views(&moved)?);
         for referrer in self.referrers(&moved)? {
             let (text, rev) = self.read_text(&referrer)?;
             let Some(rewritten) = rewrite_body(&text, rename) else {
@@ -1509,6 +1519,38 @@ impl Vault {
         Ok(pages)
     }
 
+    // Each moved page's views file going with it, over one a page left at the new place.
+    fn moved_views(&self, moved: &[Moved]) -> Result<Vec<Change<'static>>> {
+        let mut changes = Vec::new();
+        for page in moved {
+            let (Some(from), Some(to)) = (page.from.views_file(), page.to.views_file()) else {
+                continue;
+            };
+            let (bytes, rev) = match self.read(&from) {
+                Ok(file) => file,
+                Err(VaultError::NotFound(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            let replaced = match self.read(&to) {
+                Ok((_, rev)) => Some(rev),
+                Err(VaultError::NotFound(_)) => None,
+                Err(error) => return Err(error),
+            };
+            changes.push(Change::Write {
+                path: to,
+                bytes,
+                expected: replaced,
+                op: None,
+            });
+            changes.push(Change::Delete {
+                path: from,
+                expected: rev,
+                op: None,
+            });
+        }
+        Ok(changes)
+    }
+
     // Notes outside the moved set that link to any moved page.
     fn referrers(&self, moved: &[Moved]) -> Result<Vec<VaultPath>> {
         let moved_keys: HashSet<String> = moved.iter().map(|page| page.from.fold_key()).collect();
@@ -1556,9 +1598,12 @@ impl IndexParts<'_> {
 
     // Brings the files a commit touched up to date.
     fn refresh(&mut self, paths: Vec<VaultPath>) -> Result<()> {
-        // Notes first, so an attachment's title can come from its embed.
-        let (notes, mut attachments): (Vec<_>, Vec<_>) =
-            paths.into_iter().partition(VaultPath::is_note);
+        // Notes first, so an attachment's title can come from its embed. Views files have
+        // nothing to index.
+        let (notes, mut attachments): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .filter(|path| !path.is_views())
+            .partition(VaultPath::is_note);
         for path in &notes {
             // Embeds before and after, so added, renamed and dropped aliases all retitle.
             attachments.extend(self.indexer.embedded_attachments(path)?);
@@ -1764,6 +1809,11 @@ pub(crate) fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<Va
     };
     if device_id.contains('/') {
         return Err(invalid("device id must be one path segment"));
+    }
+    // A views file's copy sits beside its page's: `<page>.conflict-<device_id>.views.yaml`.
+    if let Some(slug) = path.as_str().strip_suffix(VIEWS_SUFFIX) {
+        let page = conflict_copy_path(&VaultPath::parse(&format!("{slug}.md"))?, device_id)?;
+        return VaultPath::parse(&format!("{}{VIEWS_SUFFIX}", slug_of(&page)));
     }
     if !path.is_note() {
         let name = attachment_name(path);
@@ -4358,6 +4408,14 @@ mod tests {
 
         let too_long_device = "d".repeat(120);
         assert!(conflict_copy_path(&long, &too_long_device).is_err());
+    }
+
+    #[test]
+    fn a_views_files_conflict_copy_sits_beside_the_pages() {
+        let views = VaultPath::parse("notes/a.views.yaml").unwrap();
+        let copy = conflict_copy_path(&views, "me-laptop").unwrap();
+        assert_eq!(copy.as_str(), "notes/a.conflict-me-laptop.views.yaml");
+        assert!(copy.is_views());
     }
 
     #[test]

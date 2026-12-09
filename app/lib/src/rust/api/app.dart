@@ -12,8 +12,10 @@ import 'import.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'page.dart';
+import 'page_links.dart';
 import 'people.dart';
 import 'review.dart';
+import 'saved_views.dart';
 import 'settings.dart';
 import 'share.dart';
 import 'sharing.dart';
@@ -69,6 +71,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<IssuedLink> createLink({required String path, required NewLink link});
 
+  Future<String> createNamedPage({required String path});
+
   Future<String> createPage({required String side});
 
   Future<SpaceInfo> createSpace({required String name});
@@ -93,7 +97,7 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Stream<AppEvent> events();
 
-  Future<FolderPages> folderView({required String path});
+  Future<FolderViewSet> folderViews({required String path});
 
   Future<void> foreground();
 
@@ -311,7 +315,22 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String deviceName,
   });
 
+  Future<List<LinkedChange>> linkAllMentions({required String target});
+
+  Future<LinkedChange> linkMention({
+    required String page,
+    required String rev,
+    required int start,
+    required String target,
+  });
+
+  Future<List<LinkingPage>> linkedFrom({required String path});
+
   Future<SpaceInfo> makeSpace({required String path, required String name});
+
+  Future<int> mentioningPageCount({required String path});
+
+  Future<MentionList> mentions({required String path, required int from});
 
   Future<PageMoves> movePage({required String path, String? parent, String? side});
 
@@ -320,6 +339,12 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<String> openToday();
 
   Future<PageAccess> pageAccess({required String path});
+
+  Future<PageEmbed> pageEmbed({
+    required String page,
+    required String src,
+    required List<String> above,
+  });
 
   Future<PageLinkList> pageLinks({required String path});
 
@@ -367,6 +392,12 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<ServerState?> revokeDevice({required String deviceId});
 
   Future<void> revokeLink({required String path, required String id});
+
+  Future<String?> saveFolderViews({
+    required String path,
+    required List<SavedFolderView> views,
+    String? rev,
+  });
 
   Future<SaveOutcome> savePage({
     required String path,
@@ -433,9 +464,13 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String text,
   });
 
+  Future<SyncStatus> syncStatus();
+
   JoinLink? takeJoinLink();
 
   Future<TaskList> tasks({required TaskFilter filter});
+
+  Future<void> undoLinks({required List<LinkedChange> pages});
 
   Future<void> unsharePage({required String path, required String user});
 
@@ -446,6 +481,14 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<String?> vaultRoot();
+
+  Future<ViewRows> viewRows({
+    required String path,
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    required String search,
+    required bool previews,
+  });
 }
 
 class AppEvent {

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
+import '../editor/page_changes.dart';
 import '../rust/api/page.dart';
 import 'page_paths.dart';
 
@@ -106,6 +107,8 @@ class PageStore {
   void saved(PageDoc page) {
     final kept = _pages[page.path];
     if (kept != null) kept.value = PageLoaded(page);
+    // Embeds of it elsewhere show the edits too.
+    PageChanges.changed([page.path]);
   }
 
   Future<void> retry(String path) {

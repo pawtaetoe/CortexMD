@@ -1,5 +1,5 @@
 // Blocks kept whole: tables, block math and Mermaid (each edited by its own widget), file
-// embeds, dividers, and anything unknown, drawn from their nodes.
+// and page embeds, dividers, and anything unknown, drawn from their nodes.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -7,6 +7,7 @@ import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import 'embed_block.dart';
+import 'page_embed_block.dart';
 import 'source_block.dart';
 import 'table_block.dart';
 
@@ -54,6 +55,10 @@ class AtomBlock extends StatelessWidget {
         text: plainText(node),
         label: attrs['language'] as String? ?? '',
         palette: palette,
+      ),
+      'fileEmbed' when editor.backend.embedsPage(attrs['src'] as String? ?? '') => PageEmbedBlock(
+        editor: editor,
+        src: attrs['src'] as String,
       ),
       'fileEmbed' => EmbedBlock(
         editor: editor,

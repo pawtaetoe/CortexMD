@@ -86,6 +86,12 @@ class AdminTarget extends TabTarget {
   int get hashCode => repo.hashCode;
 }
 
+// Where a page opens: in the active tab, or in a new tab behind or in front of it.
+enum OpenIn { here, behind, front }
+
+// Opens a page as a click asked; a plain open is `here`.
+typedef PageOpener = void Function(String path, String title, [OpenIn where]);
+
 class TabEntry {
   TabEntry(this.id, TabTarget target) : target = ValueNotifier(target);
 
@@ -114,6 +120,8 @@ class TabsState {
   final _closed = <(int, TabTarget)>[];
   var _nextId = 0;
   TabEntry? _active;
+  // The tab opened behind last since the active one changed, which the next goes after.
+  TabEntry? _lastBehind;
 
   void _changed() => changes.value++;
 
@@ -133,6 +141,7 @@ class TabsState {
   void _activate(TabEntry entry) {
     _active?.target.removeListener(_followActive);
     _active = entry;
+    _lastBehind = null;
     entry.target.addListener(_followActive);
     activeId.value = entry.id;
     _followActive();
@@ -153,13 +162,20 @@ class TabsState {
     if (entry != null && entry != _active) _activate(entry);
   }
 
-  // A new tab showing `target`, after the active one or at `at`, made active.
-  void open(TabTarget target, {int? at}) {
+  // A new tab showing `target`, after the active one or at `at`, made active unless
+  // `behind`. Tabs opened behind in a row keep their order, each after the last.
+  void open(TabTarget target, {int? at, bool behind = false}) {
     final entry = _make(target);
     final list = [...tabs.value];
-    list.insert((at ?? list.indexOf(active) + 1).clamp(0, list.length), entry);
+    final last = _lastBehind;
+    final after = list.indexOf(last != null && list.contains(last) ? last : active) + 1;
+    list.insert((at ?? after).clamp(0, list.length), entry);
     _setTabs(list);
-    _activate(entry);
+    if (behind) {
+      _lastBehind = entry;
+    } else {
+      _activate(entry);
+    }
   }
 
   // Switches to the tab showing a view like `target`, showing `target` there, else opens one

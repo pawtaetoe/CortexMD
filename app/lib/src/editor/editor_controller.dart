@@ -36,6 +36,7 @@ class EditorController {
     this.pagePath = '',
     this.onOpenPage,
     this.access = EditAccess.edit,
+    this.above = const [],
     SpellSource? spelling,
   }) : _doc = document,
        _shapes = shapesOf(document, const {}) {
@@ -52,6 +53,8 @@ class EditorController {
   // What the page's role or share level allows: under Edit the document can't change,
   // though it can still be selected and copied (docs/06, "Can comment").
   final EditAccess access;
+  // The pages of the embeds holding this one, outermost first; empty for the page itself.
+  final List<String> above;
   // Told after every change to the document, for saving.
   VoidCallback? onEdited;
   // Scrolls line `index` into view when its row isn't built; set by the view.
@@ -70,6 +73,12 @@ class EditorController {
   SpellLines? _spell;
 
   bool get editable => access == EditAccess.edit;
+
+  // A page shown inside another's embed: read only, without handles or thread margins.
+  bool get embedded => above.isNotEmpty;
+
+  // The pages an embed in this one is held by, this one last, for loops and depth.
+  List<String> get embedChain => [...above, pagePath];
 
   PageReview? get review => _review;
 
@@ -331,16 +340,49 @@ class EditorController {
     final after = DocSelection.inLine(line.lineId, line.selection);
     final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
     _commit(edit, EditKind.typing, from, after, typed: line);
-    if (inserted.endsWith(' ') && line.selection.isCollapsed && inlineMenu.value == null) {
-      final shortcut = Edit(_doc);
-      final caret = markdownShortcut(shortcut, index, line.selection.extentOffset);
-      if (caret != null) {
-        _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
-        // The trigger left the line, so there is no typed character for a menu to follow.
-        return;
-      }
+    // The trigger leaves the line, so there is no typed character for a menu to follow.
+    if (inserted.isNotEmpty &&
+        line.selection.isCollapsed &&
+        inlineMenu.value == null &&
+        _shortcut(index, after, inserted)) {
+      return;
     }
     _trackMenu(line.lineId, prefix, inserted);
+  }
+
+  // Markdown just typed (`inserted`) at a paragraph's start, the caret `after` it, turned
+  // into its block as an undo step of its own, so undo gives the typed trigger back. False
+  // when none was.
+  bool _shortcut(int index, DocSelection after, String inserted) {
+    final edit = Edit(_doc);
+    final caret = after.extent.offset;
+    final line = _doc[index];
+    final block = caret == line.length ? typedBlock(_doc, index) : null;
+    if (block != null) {
+      replaceText(edit, index, 0, caret, '', const []);
+      final math = block['type'] == 'blockMath';
+      final below = _insertBlock(edit, index, block, editing: math);
+      _commit(edit, EditKind.other, after, DocSelection.collapsed(below), focus: !math);
+      return true;
+    }
+    if (!inserted.endsWith(' ')) return false;
+    final shortcut = markdownShortcut(edit, index, caret);
+    if (shortcut == null) return false;
+    _commit(edit, EditKind.other, after, DocSelection.collapsed(shortcut));
+    return true;
+  }
+
+  // Puts block `node` in at line `index` (insertAtom); the caret's place on the line after
+  // it. With `editing`, the block opens its own editor, taking the focus, once built.
+  DocPosition _insertBlock(
+    Edit edit,
+    int index,
+    Map<String, Object?> node, {
+    required bool editing,
+  }) {
+    final id = insertAtom(edit, index, node);
+    if (editing) _editOnMount = id;
+    return DocPosition(_doc[_doc.indexOf(id) + 1].id, 0);
   }
 
   // Text arrived in the focused first line of a selection across lines before its keys
@@ -875,6 +917,11 @@ class EditorController {
     final menu = switch (inserted) {
       '/' when spaced => open(MenuKind.slash, prefix, '/'),
       '@' when spaced => open(MenuKind.link, prefix, '@'),
+      '[' when prefix > 1 && text.substring(prefix - 2, prefix) == '![' => open(
+        MenuKind.link,
+        prefix - 2,
+        embedTrigger,
+      ),
       '[' when prefix > 0 && text.codeUnitAt(prefix - 1) == 0x5B => open(
         MenuKind.link,
         prefix - 1,
@@ -964,15 +1011,9 @@ class EditorController {
     replaceText(edit, index, menu.start, menu.end.clamp(menu.start, line.length), '', const []);
     var focus = true;
     DocPosition caret = DocPosition(line.id, menu.start);
-    int atom(Map<String, Object?> node, {bool editing = true}) {
-      final id = insertAtom(edit, index, node);
-      final after = _doc.indexOf(id) + 1;
-      caret = DocPosition(_doc[after].id, 0);
-      if (editing) {
-        _editOnMount = id;
-        focus = false;
-      }
-      return id;
+    void atom(Map<String, Object?> node, {bool editing = true}) {
+      caret = _insertBlock(edit, index, node, editing: editing);
+      focus = !editing;
     }
 
     switch (item.action) {
@@ -996,31 +1037,35 @@ class EditorController {
         });
       case SlashAction.table:
         atom(newTable(3, 3));
-      case SlashAction.pageLink:
+      case SlashAction.pageLink || SlashAction.pageEmbed:
         replaceText(
           edit,
           index,
           menu.start,
           menu.start,
-          '[[',
+          _linkTrigger(item),
           _doc[index].inline.marksAt(menu.start),
         );
-        caret = DocPosition(line.id, menu.start + 2);
+        caret = DocPosition(line.id, menu.start + _linkTrigger(item).length);
     }
     _commit(edit, EditKind.other, before, DocSelection.collapsed(caret), focus: focus);
-    if (item.action == SlashAction.pageLink) {
+    if (item.action case SlashAction.pageLink || SlashAction.pageEmbed) {
       final open = InlineMenu(
         kind: MenuKind.link,
         lineId: line.id,
         start: menu.start,
-        trigger: '[[',
+        trigger: _linkTrigger(item),
       );
       inlineMenu.value = open;
     }
     return true;
   }
 
-  // The trigger and query typed become a link to `hit`.
+  static String _linkTrigger(SlashItem item) =>
+      item.action == SlashAction.pageEmbed ? embedTrigger : '[[';
+
+  // The trigger and query typed become a link to `hit`, or, typed as `![[`, an embed of
+  // it on its own line: `![[page]]` in the file.
   bool _linkPage(InlineMenu menu, SearchHit hit) {
     final index = _doc.indexOf(menu.lineId);
     if (index < 0) return false;
@@ -1028,6 +1073,17 @@ class EditorController {
     final target = hit.path
         .replaceFirst(RegExp(r'^[a-z]+:(?:[^/:]+:)?'), '')
         .replaceFirst(RegExp(r'\.md$'), '');
+    if (menu.embeds) {
+      final before = _here;
+      final edit = Edit(_doc);
+      replaceText(edit, index, menu.start, menu.end.clamp(menu.start, line.length), '', const []);
+      final caret = _insertBlock(edit, index, {
+        'type': 'fileEmbed',
+        'attrs': {'src': target, 'name': null},
+      }, editing: false);
+      _commit(edit, EditKind.other, before, DocSelection.collapsed(caret));
+      return true;
+    }
     final link = Inline([
       InlineRun(atomChar, const [], {
         'type': 'wikilink',
@@ -1261,14 +1317,27 @@ class EditorController {
   // ---- Spelling ----
 
   // A right-click or long press at `global` in line `lineId`: on a misspelled word, its
-  // suggestions open under it. False elsewhere, for the gesture to do what it does.
+  // suggestions open under it, the word selected for Cut and Copy unless the click was in
+  // a wider selection. False elsewhere, for the gesture to do what it does.
   bool openSpellMenu(int lineId, Offset global) {
     final handle = _handles[lineId];
     final line = handle?.controller;
     final render = handle?.render;
     if (_spell == null || line == null || render == null) return false;
-    final range = line.misspellingAt(render.getPositionForPoint(global).offset);
+    final offset = render.getPositionForPoint(global).offset;
+    final range = line.misspellingAt(offset);
     if (range == null) return false;
+    final index = _doc.indexOf(lineId);
+    final selected = _range();
+    final inSelection =
+        selected != null &&
+        !_collapsed(selected) &&
+        selected.contains(index) &&
+        (selected.startLine != index || selected.startOffset <= offset) &&
+        (selected.endLine != index || offset <= selected.endOffset);
+    if (!inSelection) {
+      setSelection(DocSelection(DocPosition(lineId, range.start), DocPosition(lineId, range.end)));
+    }
     final boxes = render.getBoxesForSelection(
       TextSelection(baseOffset: range.start, extentOffset: range.end),
     );

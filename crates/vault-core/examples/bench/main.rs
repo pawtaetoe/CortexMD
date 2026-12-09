@@ -19,8 +19,12 @@ const SEARCH_LIMIT: usize = 50;
 const SEARCH_ROUNDS: usize = 20;
 const LINKED_FROM_ROUNDS: usize = 5;
 const FOLDER_VIEW_ROUNDS: usize = 20;
-// Most-linked pages, plus as many from the rest, for Linked from.
+// Most-linked pages, plus as many from the rest, for Linked from and Mentioned in.
 const LINKED_FROM_PAGES: usize = 20;
+// As the app's Mentioned in list.
+const MENTION_PAGES: usize = 20;
+// Pages named by a word thousands of others use, Mentioned in's worst case.
+const COMMON_NAMES: &[&str] = &["Sync", "Journal", "Search", "Release plan"];
 // As typed into the palette: words, phrases, prefixes, a miss, and CJK (trigram and title).
 const QUERIES: &[&str] = &[
     "s",
@@ -57,6 +61,12 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let cache = tempfile::tempdir()?;
     eprintln!("Generating {NOTES} notes in {}…", dir.path().display());
     let generated = generate(dir.path(), NOTES, SEED)?;
+    let mut common = Vec::new();
+    for name in COMMON_NAMES {
+        let path = format!("{}.md", name.to_lowercase().replace(' ', "-"));
+        fs::write(dir.path().join(&path), format!("# {name}\n"))?;
+        common.push(VaultPath::parse(&path)?);
+    }
 
     // Fresh `.cortex/`: every note is read and indexed. Files sit in the OS cache.
     let started = Instant::now();
@@ -98,8 +108,19 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             linked_from.push(started.elapsed());
         }
     }
+    let mut mentions = Vec::new();
+    let mut most_mentioned = 0;
+    for _ in 0..LINKED_FROM_ROUNDS {
+        for page in pages.iter().chain(&common) {
+            let started = Instant::now();
+            let listed = vault.unlinked_mentions(page, 0, MENTION_PAGES)?;
+            mentions.push(started.elapsed());
+            most_mentioned = most_mentioned.max(listed.pages.len());
+        }
+    }
     search.sort();
     linked_from.sort();
+    mentions.sort();
     let folder_view = time_folder_view()?;
 
     let rows = [
@@ -134,6 +155,16 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             budget: None,
         },
         Row {
+            measure: "Mentioned in p50 (info)".to_owned(),
+            result: percentile(&mentions, 50),
+            budget: None,
+        },
+        Row {
+            measure: format!("Mentioned in, {MENTION_PAGES} pages, p95"),
+            result: percentile(&mentions, 95),
+            budget: Some(SEARCH_P95_BUDGET),
+        },
+        Row {
             measure: format!("Folder view, {FOLDER_VIEW_LIMIT} pages, p95 (info)"),
             result: percentile(&folder_view, 95),
             budget: None,
@@ -146,6 +177,10 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         queries.len(),
         linked_from.len(),
         generated.inbound[hubs[0]],
+    );
+    println!(
+        "{} Mentioned in lookups; the fullest listed {most_mentioned} pages.",
+        mentions.len(),
     );
     Ok(if over {
         ExitCode::FAILURE

@@ -1,0 +1,136 @@
+// A property's value as cards and list lines show it: a status or tags as soft chips, a
+// relation as page chips that open their pages, anything else as text. A relation naming
+// no page shows its name, faint, and opens nothing.
+import 'package:flutter/material.dart';
+
+import '../../folder/folder_rows.dart';
+import '../../rust/api/saved_views.dart';
+import '../pressable.dart';
+import '../tokens.dart';
+import 'folder_table.dart';
+
+typedef OpenPage = void Function(String path, String title);
+
+class PropertyValue extends StatelessWidget {
+  const PropertyValue({super.key, required this.row, required this.name, required this.onOpen});
+
+  final FolderRow row;
+  final String name;
+  final OpenPage onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final value = row.properties[name];
+    final label = columnLabel(name);
+    return switch (kindOf(row, name)) {
+      CellKind.relation => RelationChips(pages: row.relations[name]!, onOpen: onOpen),
+      CellKind.status => StatusChip(statusLabel(cellText(value)), spoken: '$label: '),
+      CellKind.tags => Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [for (final tag in tagsOf(row.properties)) StatusChip(tag, spoken: '$label: ')],
+      ),
+      CellKind.check => Icon(
+        value == true ? Icons.check_box_outlined : Icons.check_box_outline_blank,
+        size: 15,
+        color: palette.muted,
+        semanticLabel: '$label: ${value == true ? 'checked' : 'not checked'}',
+      ),
+      CellKind.access => _text(context, '$label: ', accessLabel(cellText(value))),
+      _ => _text(context, '$label: ', cellText(value)),
+    };
+  }
+
+  Widget _text(BuildContext context, String spoken, String text) => Semantics(
+    label: '$spoken$text',
+    excludeSemantics: true,
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
+    ),
+  );
+}
+
+// The pages a relation names, each a chip that opens its page.
+class RelationChips extends StatelessWidget {
+  const RelationChips({super.key, required this.pages, required this.onOpen});
+
+  final List<RelatedPage> pages;
+  final OpenPage onOpen;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 4,
+    runSpacing: 4,
+    children: [for (final page in pages) PageChip(page: page, onOpen: onOpen)],
+  );
+}
+
+class PageChip extends StatelessWidget {
+  const PageChip({super.key, required this.page, required this.onOpen});
+
+  final RelatedPage page;
+  final OpenPage onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final path = page.path;
+    final title = page.title.isEmpty ? 'Untitled' : page.title;
+    final chip = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (page.icon != null) ...[
+          Text(page.icon!, style: const TextStyle(fontSize: Font.small)),
+          const SizedBox(width: 3),
+        ] else
+          Padding(
+            padding: const EdgeInsets.only(right: 3),
+            child: Icon(
+              Icons.north_east,
+              size: 11,
+              color: path == null ? palette.faint : palette.link,
+            ),
+          ),
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: Font.small,
+              color: path == null ? palette.faint : palette.link,
+              decoration: path == null ? TextDecoration.lineThrough : null,
+              decorationColor: palette.faint,
+            ),
+          ),
+        ),
+      ],
+    );
+    final shape = BoxDecoration(
+      color: palette.codeFill,
+      borderRadius: BorderRadius.circular(Space.radiusSm),
+    );
+    if (path == null) {
+      return Semantics(
+        label: '$title, no such page',
+        excludeSemantics: true,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: shape,
+          child: chip,
+        ),
+      );
+    }
+    return Pressable(
+      onPressed: () => onOpen(path, title),
+      label: 'Open $title',
+      fill: palette.codeFill,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      child: ExcludeSemantics(child: chip),
+    );
+  }
+}

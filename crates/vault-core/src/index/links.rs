@@ -11,6 +11,8 @@ const SPACE_SCHEME: char = '@';
 const SNIPPET_CHARS: usize = 160;
 // Chars a cut snippet keeps before its link.
 const SNIPPET_LEAD_CHARS: usize = 60;
+// Longest extension a stored file's name has (`.drawio` and shorter).
+const MAX_EXTENSION_CHARS: usize = 8;
 
 // A `[[slug#heading|alias]]` link to a note; `target` covers only `slug`.
 #[derive(Debug, PartialEq, Eq)]
@@ -35,11 +37,15 @@ pub struct SpaceLink<'a> {
     pub path: &'a str,
 }
 
-// Note links outside fenced and inline code, skipping embeds, escapes, `gh:`, and `@space`.
+// Note links outside fenced and inline code, skipping file embeds, escapes, `gh:`, and
+// `@space`. A page embed (`![[page#Heading]]`) links to its page, so moves rewrite it too.
 pub fn note_links(text: &str) -> Vec<NoteLink<'_>> {
     let mut links = Vec::new();
-    for inner in wikilink_inners(text) {
+    for (inner, embedded) in wikilink_inners(text) {
         let inner_text = &text[inner.clone()];
+        if embedded && embeds_file(inner_text) {
+            continue;
+        }
         let raw = &inner_text[..inner_text.find(['|', '#']).unwrap_or(inner_text.len())];
         let slug = raw.trim();
         if slug.is_empty() || slug.starts_with(GH_SCHEME) || slug.starts_with(SPACE_SCHEME) {
@@ -58,7 +64,7 @@ pub fn note_links(text: &str) -> Vec<NoteLink<'_>> {
 // `[[gh:…]]` references to issues, where note links are found; malformed ones are skipped.
 pub fn gh_links(text: &str) -> Vec<GhLink> {
     let mut links = Vec::new();
-    for inner in wikilink_inners(text) {
+    for inner in plain_wikilink_inners(text) {
         let inner_text = &text[inner.clone()];
         let raw = &inner_text[..inner_text.find('|').unwrap_or(inner_text.len())];
         let Some(reference) = raw.trim().strip_prefix(GH_SCHEME) else {
@@ -80,7 +86,7 @@ pub fn gh_links(text: &str) -> Vec<GhLink> {
 // path is skipped.
 pub fn space_links(text: &str) -> Vec<SpaceLink<'_>> {
     let mut links = Vec::new();
-    for inner in wikilink_inners(text) {
+    for inner in plain_wikilink_inners(text) {
         let inner_text = &text[inner.clone()];
         let raw = &inner_text[..inner_text.find(['|', '#']).unwrap_or(inner_text.len())];
         let Some(rest) = raw.trim().strip_prefix(SPACE_SCHEME) else {
@@ -182,29 +188,90 @@ fn splice(text: &str, targets: impl Iterator<Item = (Range<usize>, String)>) -> 
     Some(rewritten)
 }
 
+// Whether an embed's target names a stored file (`9f86d081884c.pdf|Report.pdf`) rather than
+// a page: one plain file name with a short extension, and no `#heading`.
+pub fn embeds_file(target: &str) -> bool {
+    let name = target.split('|').next().unwrap_or_default().trim();
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && !name.contains(['/', '#'])
+        && (1..=MAX_EXTENSION_CHARS).contains(&extension.len())
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && !extension.eq_ignore_ascii_case("md")
+}
+
+// The page and heading a page embed names: `projects/sync#Goals|Shown` gives
+// `("projects/sync", Some("Goals"))`. None for a file embed or an empty page name.
+pub fn embedded_page(target: &str) -> Option<(&str, Option<&str>)> {
+    if embeds_file(target) {
+        return None;
+    }
+    let target = target.split('|').next().unwrap_or_default();
+    let (slug, heading) = match target.split_once('#') {
+        Some((slug, heading)) => (slug.trim(), Some(heading.trim()).filter(|h| !h.is_empty())),
+        None => (target.trim(), None),
+    };
+    (!slug.is_empty()).then_some((slug, heading))
+}
+
+// A `[[…]]` in one line, outside inline code and not escaped: `inner` sits between the
+// brackets, `whole` covers them and an embed's `!`.
+pub(crate) struct LineLink {
+    pub inner: Range<usize>,
+    pub whole: Range<usize>,
+    pub embedded: bool,
+}
+
+// The links and embeds of one line, outside its inline code, in order.
+pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
+    let code = inline_code_ranges(line);
+    let mut links = Vec::new();
+    let mut from = 0;
+    while let Some(found) = line[from..].find(OPEN) {
+        let open = from + found;
+        let inner_start = open + OPEN.len();
+        let Some(close) = line[inner_start..].find(CLOSE) else {
+            break;
+        };
+        let inner_end = inner_start + close;
+        from = inner_end + CLOSE.len();
+        let before = line[..open].chars().last();
+        if before == Some('\\') || code.iter().any(|span| span.contains(&open)) {
+            continue;
+        }
+        let embedded = before == Some('!');
+        let start = if embedded { open - 1 } else { open };
+        links.push(LineLink {
+            inner: inner_start..inner_end,
+            whole: start..from,
+            embedded,
+        });
+    }
+    links
+}
+
 // Byte ranges of what sits between `[[` and `]]`, outside fenced and inline code, leaving
-// out escaped `\[[` and embeds `![[`.
-fn wikilink_inners(text: &str) -> Vec<Range<usize>> {
+// out escaped `\[[`; `true` marks an embed's `![[`.
+fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
     let mut inners = Vec::new();
     for (offset, line) in code_free_lines(text) {
-        let code = inline_code_ranges(line);
-        let mut from = 0;
-        while let Some(found) = line[from..].find(OPEN) {
-            let open = from + found;
-            let inner_start = open + OPEN.len();
-            let Some(close) = line[inner_start..].find(CLOSE) else {
-                break;
-            };
-            let inner_end = inner_start + close;
-            from = inner_end + CLOSE.len();
-
-            let prefixed = matches!(line[..open].chars().last(), Some('\\' | '!'));
-            if !prefixed && !code.iter().any(|span| span.contains(&open)) {
-                inners.push(offset + inner_start..offset + inner_end);
-            }
+        for link in line_links(line) {
+            inners.push((
+                offset + link.inner.start..offset + link.inner.end,
+                link.embedded,
+            ));
         }
     }
     inners
+}
+
+// As `wikilink_inners`, leaving out embeds.
+fn plain_wikilink_inners(text: &str) -> impl Iterator<Item = Range<usize>> {
+    wikilink_inners(text)
+        .into_iter()
+        .filter_map(|(inner, embedded)| (!embedded).then_some(inner))
 }
 
 // The trimmed line holding the first link to `slug`, matched as the index does (ASCII
@@ -287,6 +354,50 @@ After [[a/b|again]]
     fn finds_note_links_only() {
         let slugs: Vec<&str> = note_links(TEXT).iter().map(|link| link.slug).collect();
         assert_eq!(slugs, vec!["a/b", "a/c", "a/b"]);
+    }
+
+    #[test]
+    fn page_embeds_link_to_their_page_and_file_embeds_do_not() {
+        let text = "![[a/b#Part]]\n![[notes]]\n![[9f86d081884c.pdf|Report.pdf]]\n![[photo.PNG]]\n";
+        let slugs: Vec<&str> = note_links(text).iter().map(|link| link.slug).collect();
+        assert_eq!(slugs, vec!["a/b", "notes"]);
+        let moved = rewrite_links(text, |slug| (slug == "a/b").then(|| "z/b".to_owned()));
+        assert_eq!(
+            moved.unwrap(),
+            text.replace("![[a/b#Part]]", "![[z/b#Part]]")
+        );
+    }
+
+    #[test]
+    fn an_embed_names_a_file_by_a_plain_name_with_a_short_extension() {
+        for file in [
+            "9f86d081884c.pdf",
+            "9f86d081884c-2.png|Pic",
+            "Board deck.pptx",
+        ] {
+            assert!(embeds_file(file), "{file}");
+        }
+        for page in [
+            "notes",
+            "a/b.pdf",
+            "plan.md",
+            "plan#Goals.pdf",
+            ".hidden",
+            "v2.long-name",
+        ] {
+            assert!(!embeds_file(page), "{page}");
+        }
+    }
+
+    #[test]
+    fn a_page_embed_names_its_page_and_heading() {
+        assert_eq!(
+            embedded_page("a/b#Goals|Shown"),
+            Some(("a/b", Some("Goals")))
+        );
+        assert_eq!(embedded_page(" notes # "), Some(("notes", None)));
+        assert_eq!(embedded_page("9f86d081884c.png"), None);
+        assert_eq!(embedded_page("#Goals"), None);
     }
 
     #[test]

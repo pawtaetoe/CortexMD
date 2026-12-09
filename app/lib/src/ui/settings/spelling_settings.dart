@@ -7,6 +7,7 @@ import '../../rust/api/spell.dart';
 import '../../state/spelling.dart';
 import '../pressable.dart';
 import '../tokens.dart';
+import 'language_names.dart';
 import 'settings_parts.dart';
 
 class SpellingSection extends StatelessWidget {
@@ -59,9 +60,6 @@ class SpellingSection extends StatelessWidget {
   }
 }
 
-// `en_US` as `en-US`, as language tags are written.
-String _tag(String language) => language.replaceAll('_', '-');
-
 class _LanguagePicker extends StatelessWidget {
   const _LanguagePicker({
     required this.languages,
@@ -79,7 +77,8 @@ class _LanguagePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final current = chosen == null ? 'System (${_tag(languages.system)})' : _tag(chosen!);
+    final system = 'System (${languageName(languages.system)})';
+    final current = chosen == null ? system : languageName(chosen!);
     Widget item(String? language, String name) => MenuItemButton(
       onPressed: () => onChosen(language),
       trailingIcon: language == chosen ? Icon(Icons.check, size: 16, color: palette.muted) : null,
@@ -87,8 +86,8 @@ class _LanguagePicker extends StatelessWidget {
     );
     return MenuAnchor(
       menuChildren: [
-        item(null, 'System (${_tag(languages.system)})'),
-        for (final language in languages.available) item(language, _tag(language)),
+        item(null, system),
+        for (final language in languages.available) item(language, languageName(language)),
       ],
       builder: (context, menu, _) => Pressable(
         onPressed: enabled ? () => menu.isOpen ? menu.close() : menu.open() : null,

@@ -1,11 +1,14 @@
-// A page's sub-pages as a Table or a Kanban board (docs/03 §4 item 3): filtered by any text,
-// sorted by a column, grouped by a select property, and edited in place. Each row and card
-// opens its page. Sorting or filtering redraws the rows; an edit redraws its row.
+// A page's sub-pages as a Table, Kanban board, Gallery or List (docs/03 §4 item 3), under the
+// page's saved views as tabs: searched, filtered, sorted and grouped by vault-core, edited in
+// place. Each row and card opens its page. A change to the view redraws the view's body,
+// not the title, tabs or toolbar; an edit redraws its row.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart';
+import '../../folder/saved_views.dart';
+import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_views.dart';
 import '../../state/workspace.dart';
@@ -14,9 +17,15 @@ import '../choice_strip.dart';
 import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
+import '../selector.dart';
 import '../tokens.dart';
 import 'folder_board.dart';
+import 'folder_gallery.dart';
+import 'folder_list.dart';
 import 'folder_table.dart';
+import 'relation_picker.dart';
+import 'view_editors.dart';
+import 'view_tabs.dart';
 
 class FolderView extends StatefulWidget {
   const FolderView({
@@ -37,27 +46,41 @@ class FolderView extends StatefulWidget {
 }
 
 class _FolderViewState extends State<FolderView> {
-  late final _folder = FolderState(widget.workspace.backend, widget.path);
+  late final FolderState _folder;
   late final StreamSubscription<List<String>> _changes;
-  final _filter = TextEditingController();
+  late final FolderLinks _links;
+
+  Workspace get _workspace => widget.workspace;
 
   @override
   void initState() {
     super.initState();
+    _folder = FolderState(
+      _workspace.backend,
+      widget.path,
+      layout: widget.view,
+      openName: _workspace.openViews.of(widget.path).value,
+    );
+    _folder.onLayout = (mode) => _workspace.views.set(widget.path, mode);
+    _folder.onOpened = (name) => _workspace.openViews.set(widget.path, name);
+    _links = FolderLinks.of(context, _workspace, _folder);
     unawaited(_folder.load());
-    _changes = widget.workspace.vaultChanges.listen(_folder.changed);
-    _filter.addListener(() => _folder.filter.value = _filter.text);
+    _changes = _workspace.vaultChanges.listen(_folder.changed);
+  }
+
+  // A layout chosen from the page menu or the strip: the open view takes it.
+  @override
+  void didUpdateWidget(FolderView old) {
+    super.didUpdateWidget(old);
+    if (widget.view != old.view) _folder.chooseLayout(widget.view);
   }
 
   @override
   void dispose() {
     _changes.cancel();
-    _filter.dispose();
     _folder.dispose();
     super.dispose();
   }
-
-  void _open(FolderRow row) => widget.workspace.openPage(row.path, row.title);
 
   @override
   Widget build(BuildContext context) {
@@ -65,7 +88,7 @@ class _FolderViewState extends State<FolderView> {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: '${widget.title}, ${widget.view == PageMode.table ? 'table' : 'board'}',
+      label: '${widget.title}, ${pageViewName(widget.view).toLowerCase()}',
       child: Padding(
         padding: EdgeInsets.fromLTRB(viewSide(context), 56, viewSide(context), Space.lg),
         child: Column(
@@ -84,42 +107,22 @@ class _FolderViewState extends State<FolderView> {
                 ),
               ),
             ),
-            const SizedBox(height: Space.lg),
-            _Toolbar(
-              workspace: widget.workspace,
-              path: widget.path,
-              view: widget.view,
-              folder: _folder,
-              filter: _filter,
-            ),
-            ValueListenableBuilder<String?>(
-              valueListenable: _folder.failure,
-              builder: (context, failure, _) => failure == null
-                  ? const SizedBox(height: Space.md)
-                  : Padding(
-                      padding: const EdgeInsets.symmetric(vertical: Space.sm),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          failure,
-                          style: TextStyle(fontSize: Font.ui, color: palette.error),
-                        ),
-                      ),
-                    ),
-            ),
+            const SizedBox(height: Space.md),
+            ViewTabs(folder: _folder),
+            const SizedBox(height: Space.md),
+            _Toolbar(workspace: _workspace, path: widget.path, folder: _folder),
+            _Notices(folder: _folder),
             Expanded(
               child: ValueListenableBuilder<FolderStatus>(
                 valueListenable: _folder.status,
                 builder: (context, status, _) => switch (status) {
                   FolderStatus.loading => const SizedBox.shrink(),
                   FolderStatus.failed => _Failed(folder: _folder),
-                  FolderStatus.ready => ValueListenableBuilder<List<FolderRow>>(
-                    valueListenable: _folder.rows,
-                    builder: (context, rows, _) => rows.isEmpty
-                        ? _Empty(workspace: widget.workspace, path: widget.path)
-                        : widget.view == PageMode.table
-                        ? FolderTable(folder: _folder, onOpen: _open)
-                        : FolderBoard(folder: _folder, onOpen: _open),
+                  FolderStatus.ready => _Body(
+                    workspace: _workspace,
+                    path: widget.path,
+                    folder: _folder,
+                    links: _links,
                   ),
                 },
               ),
@@ -131,85 +134,196 @@ class _FolderViewState extends State<FolderView> {
   }
 }
 
-class _Toolbar extends StatelessWidget {
-  const _Toolbar({
+// The open view's layout, or a word that the page has no sub-pages yet.
+class _Body extends StatelessWidget {
+  const _Body({
     required this.workspace,
     required this.path,
-    required this.view,
     required this.folder,
-    required this.filter,
+    required this.links,
   });
 
   final Workspace workspace;
   final String path;
-  final PageMode view;
   final FolderState folder;
-  final TextEditingController filter;
+  final FolderLinks links;
+
+  @override
+  Widget build(BuildContext context) => ValueSelector<List<FolderRow>, bool>(
+    listenable: folder.rows,
+    select: (rows) => rows.isEmpty && folder.total == 0,
+    builder: (context, none, _) => none
+        ? _Empty(workspace: workspace, path: path)
+        : ValueSelector<SavedFolderView, PageMode>(
+            listenable: folder.view,
+            select: (view) => modeOf(view.layout),
+            builder: (context, layout, _) => switch (layout) {
+              PageMode.kanban => FolderBoard(folder: folder, links: links),
+              PageMode.gallery => FolderGallery(
+                folder: folder,
+                links: links,
+                backend: workspace.backend,
+              ),
+              PageMode.list => FolderList(folder: folder, links: links),
+              _ => FolderTable(folder: folder, links: links),
+            },
+          ),
+  );
+}
+
+// Why a view shows less than it might: a views file read in part, a failed write or edit.
+class _Notices extends StatelessWidget {
+  const _Notices({required this.folder});
+
+  final FolderState folder;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    OutlineInputBorder border(Color colour) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
-      borderSide: BorderSide(color: colour),
-    );
-    return Row(
-      children: [
-        ChoiceStrip<PageMode>(
-          label: 'Show the page as',
-          values: PageMode.values,
-          nameOf: pageViewName,
-          chosen: view,
-          onChosen: (chosen) => workspace.views.set(path, chosen),
-        ),
-        const SizedBox(width: Space.md),
-        SizedBox(
-          width: 220,
-          child: TextField(
-            controller: filter,
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Filter',
-              hintStyle: TextStyle(color: palette.faint),
-              prefixIcon: Icon(Icons.filter_list, size: 16, color: palette.faint),
-              prefixIconConstraints: const BoxConstraints(minWidth: 32),
-              filled: true,
-              fillColor: palette.raised,
-              contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
-              enabledBorder: border(palette.border),
-              focusedBorder: border(palette.focus),
+    return ListenableBuilder(
+      listenable: Listenable.merge([folder.warnings, folder.failure]),
+      builder: (context, _) {
+        final warnings = folder.warnings.value;
+        final failure = folder.failure.value;
+        if (warnings.isEmpty && failure == null) return const SizedBox(height: Space.md);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.sm),
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (warnings.isNotEmpty)
+                  Text(
+                    'Part of the saved views file couldn’t be read, so it is shown as far as '
+                    'it could be and left as it is until a view changes. ${warnings.join(' ')}',
+                    style: TextStyle(fontSize: Font.small, color: palette.muted),
+                  ),
+                if (failure != null)
+                  Text(
+                    failure,
+                    style: TextStyle(fontSize: Font.ui, color: palette.error),
+                  ),
+              ],
             ),
           ),
-        ),
-        const Spacer(),
-        if (view == PageMode.kanban)
-          ListenableBuilder(
-            listenable: Listenable.merge([folder.group, folder.rows]),
-            builder: (context, _) => Builder(
-              builder: (button) => LabelButton(
-                'Group by ${columnLabel(folder.group.value)}',
-                onPressed: () => showMenuFrom(button, [
-                  for (final key in groupKeys(folder.rows.value))
-                    MenuEntry(
-                      columnLabel(key),
-                      () => folder.group.value = key,
-                      checked: key == folder.group.value,
-                    ),
-                ]),
-              ),
-            ),
-          ),
-      ],
+        );
+      },
     );
   }
 }
 
-String pageViewName(PageMode view) => switch (view) {
-  PageMode.document => 'Document',
-  PageMode.table => 'Table',
-  PageMode.kanban => 'Kanban',
-};
+// What the toolbar shows of the open view: how many filters and sorts, and its grouping.
+typedef _Shape = (int, int, String?, PageMode);
+
+class _Toolbar extends StatefulWidget {
+  const _Toolbar({required this.workspace, required this.path, required this.folder});
+
+  final Workspace workspace;
+  final String path;
+  final FolderState folder;
+
+  @override
+  State<_Toolbar> createState() => _ToolbarState();
+}
+
+class _ToolbarState extends State<_Toolbar> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final folder = widget.folder;
+    OutlineInputBorder border(Color colour) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderSide: BorderSide(color: colour),
+    );
+    return ValueSelector<SavedFolderView, _Shape>(
+      listenable: folder.view,
+      select: (view) => (view.filters.length, view.sorts.length, view.group, modeOf(view.layout)),
+      builder: (context, shape, _) {
+        final (filters, sorts, group, layout) = shape;
+        return Wrap(
+          spacing: Space.sm,
+          runSpacing: Space.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ChoiceStrip<PageMode>(
+              label: 'Show the page as',
+              values: PageMode.values,
+              nameOf: pageViewName,
+              chosen: layout,
+              onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
+            ),
+            SizedBox(
+              width: 200,
+              child: TextField(
+                controller: _search,
+                onChanged: folder.typed,
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Search',
+                  hintStyle: TextStyle(color: palette.faint),
+                  prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 32),
+                  filled: true,
+                  fillColor: palette.raised,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
+                  enabledBorder: border(palette.border),
+                  focusedBorder: border(palette.focus),
+                ),
+              ),
+            ),
+            LabelButton(
+              filters == 0 ? 'Filter' : 'Filter ($filters)',
+              onPressed: () => showFilterEditor(context, folder),
+            ),
+            LabelButton(
+              sorts == 0 ? 'Sort' : 'Sort ($sorts)',
+              onPressed: () => showSortEditor(context, folder),
+            ),
+            LabelButton('Show properties', onPressed: () => showPropertiesEditor(context, folder)),
+            if (layout == PageMode.kanban || layout == PageMode.list)
+              _GroupBy(folder: folder, group: group, layout: layout),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _GroupBy extends StatelessWidget {
+  const _GroupBy({required this.folder, required this.group, required this.layout});
+
+  final FolderState folder;
+  final String? group;
+  final PageMode layout;
+
+  @override
+  Widget build(BuildContext context) {
+    // A board always groups, by status until another is chosen; a list may not.
+    final shown = layout == PageMode.kanban ? group ?? 'status' : group;
+    void choose(String? key) => folder.change(folder.view.value.copyWith(group: () => key));
+    return Builder(
+      builder: (anchor) => LabelButton(
+        shown == null ? 'Group by' : 'Group by ${columnLabel(shown)}',
+        onPressed: () => showMenuFrom(anchor, [
+          if (layout == PageMode.list)
+            MenuEntry('No grouping', () => choose(null), checked: shown == null),
+          for (final key in groupKeys(folder.rows.value))
+            MenuEntry(columnLabel(key), () => choose(key), checked: key == shown),
+        ]),
+      ),
+    );
+  }
+}
 
 class _Empty extends StatelessWidget {
   const _Empty({required this.workspace, required this.path});

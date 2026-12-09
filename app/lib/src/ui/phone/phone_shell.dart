@@ -30,7 +30,7 @@ class PhoneShell extends StatefulWidget {
   const PhoneShell({super.key, required this.workspace, required this.onOpen});
 
   final Workspace workspace;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
 
   @override
   State<PhoneShell> createState() => _PhoneShellState();
@@ -53,8 +53,9 @@ class _PhoneShellState extends State<PhoneShell> {
     super.dispose();
   }
 
-  // A row in the drawer opens its page and puts the drawer away.
-  void _openFromDrawer(String path, String title) {
+  // A row in the drawer opens its page and puts the drawer away; a phone has no tabs, so
+  // every page opens here.
+  void _openFromDrawer(String path, String title, [OpenIn _ = OpenIn.here]) {
     _scaffold.currentState?.closeDrawer();
     widget.onOpen(path, title);
   }

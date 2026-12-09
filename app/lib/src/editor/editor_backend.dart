@@ -7,6 +7,7 @@ import '../rust/api/app.dart';
 import '../rust/api/files.dart';
 import '../rust/api/math.dart';
 import '../rust/api/page.dart';
+import '../rust/api/page_links.dart';
 import '../rust/api/review.dart';
 import 'markdown_codec.dart';
 
@@ -25,6 +26,16 @@ abstract interface class EditorBackend implements MarkdownCodec {
 
   // The file an `![[…]]` embed on `page` names.
   Future<Attachment> attachment(String page, String src);
+
+  // Whether `![[src]]` names a page or one of its sections, not a file.
+  bool embedsPage(String src);
+
+  // What the page embed `![[src]]` on `page` shows, worked out in Rust; `above` names the
+  // pages of the embeds holding it, the page itself last.
+  Future<PageEmbed> pageEmbed(String page, String src, List<String> above);
+
+  // Makes the missing page an embed names, at its path; that path.
+  Future<String> createNamedPage(String path);
 
   // The first page of the PDF at `file` (an attachment's path), `width` pixels wide.
   Future<PdfPage> pdfFirstPage(String file, int width);

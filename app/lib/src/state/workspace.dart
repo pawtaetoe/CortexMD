@@ -11,6 +11,7 @@ import '../core/incoming_shares.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
 import '../editor/file_import.dart';
+import '../editor/page_changes.dart';
 import '../editor/widgets/embed_block.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
@@ -22,13 +23,16 @@ import 'appearance.dart';
 import 'calendar_state.dart';
 import 'issues_state.dart';
 import 'notices.dart';
+import 'page_actions.dart';
 import 'page_paths.dart';
 import 'page_fonts.dart';
 import 'page_store.dart';
 import 'page_views.dart';
 import 'palette_state.dart';
 import 'phone_nav.dart';
+import 'pins.dart';
 import 'recents.dart';
+import 'sync_watch.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
@@ -65,10 +69,15 @@ class Workspace {
   final Appearance appearance;
   final Spelling spelling;
   final Recents recents;
-  // Which pages show as a Table or Kanban.
+  // Which pages show as a Table, Kanban, Gallery or List, and which saved view is open.
   final PageViews views;
+  late final openViews = OpenViews(backend.device);
   // Pages' own fonts and text sizes.
   late final pageFonts = PageFonts(backend.device, appearance);
+  // Pages pinned to the top of the sidebar.
+  late final pins = Pins(backend.device);
+  // The Server side's sync, for the mark beside its heading.
+  late final sync = SyncWatch(backend.syncStatus);
   final CalendarState calendar;
   final TasksState tasks;
   final IssuesState issues;
@@ -130,7 +139,10 @@ class Workspace {
     await refreshTrees();
     final titles = sidebar.pageTitles;
     views.load(_root);
+    openViews.load(_root);
     pageFonts.load(_root);
+    pins.load(_root);
+    spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);
@@ -164,7 +176,10 @@ class Workspace {
     spaces.value = backend.spaces();
     final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
     if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
-    if (!_guestRead && sidebar.section('server') != null) await _readGuest();
+    if (sidebar.section('server') != null) {
+      unawaited(sync.ask());
+      if (!_guestRead) await _readGuest();
+    }
   }
 
   Future<void> _readGuest() async {
@@ -186,6 +201,7 @@ class Workspace {
         final paths = _paths(event.payload).toList();
         pages.changed(paths);
         EmbedLookups.vaultChanged();
+        PageChanges.changed(paths);
         _vaultChanges.add(paths);
         calendar.changed();
         tasks.changed();
@@ -199,6 +215,8 @@ class Workspace {
         issues.statusHeard(event.payload);
       case 'join-link':
         _takeJoinLink();
+      case 'sync-status':
+        sync.heard(event.payload);
     }
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();
@@ -274,10 +292,10 @@ class Workspace {
     return decoded is List ? decoded.whereType<String>() : const [];
   }
 
-  // Opens a task's page with the caret on its line.
-  Future<void> openTask(TaskItem task) {
+  // Opens a task's page with the caret on its line, here or in a new tab.
+  Future<void> openTask(TaskItem task, [OpenIn where = OpenIn.here]) {
     pages.reveal.value = (path: task.path, words: task.text);
-    return openPage(task.path, task.title);
+    return openPageIn(task.path, task.title, where);
   }
 
   // Opens the page in the active tab once it is read, so the last view stays until the
@@ -412,7 +430,9 @@ class Workspace {
     tabs.followMoves(moves);
     recents.followMoves(moves);
     views.followMoves(moves);
+    openViews.followMoves(moves);
     pageFonts.followMoves(moves);
+    pins.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its

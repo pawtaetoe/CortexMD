@@ -16,7 +16,8 @@ use crate::notes::tasks::{Priority, Task};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
-const SCHEMA_VERSION: i64 = 11;
+// 12: page embeds (`![[page]]`) became links, not attachments.
+const SCHEMA_VERSION: i64 = 12;
 // - `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 // - `tasks.tags`: a task's lowercased tags joined by spaces, for its tag filter.
 const SCHEMA: &str = "
@@ -90,6 +91,8 @@ const HIT_FILTER: &str = "(?3 IS NULL OR n.type = ?3) AND (?4 IS NULL OR n.statu
     AND (?5 IS NULL OR n.path LIKE ?5 ESCAPE '\\') AND NOT n.template";
 // Most events, and most tasks, one calendar range returns.
 const CALENDAR_LIMIT: i64 = 1000;
+// Body characters a gallery card's text is cut from; far more than one card shows.
+const PREVIEW_BODY_CHARS: i64 = 1500;
 // Trigram matching needs at least three characters.
 const MIN_TRIGRAM_CHARS: usize = 3;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -119,6 +122,13 @@ pub struct FolderNote {
     pub icon: Option<String>,
     pub rev_hash: RevHash,
     pub properties: String,
+}
+
+// A gallery card's makings: the start of a note's body and the first picture it embeds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotePreview {
+    pub body: String,
+    pub image: Option<String>,
 }
 
 // A note linking to another, with its body as last indexed.
@@ -440,6 +450,53 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // Notes whose indexed body may name `name`, for unlinked mentions: a phrase match of its
+    // words (stemmed, so more than whole words), or of its text for CJK, which needs at least
+    // three characters. By title, `limit` from `offset`, with templates, attachments and
+    // `exclude` left out; each with its body and hash.
+    pub fn mention_candidates(
+        &self,
+        name: &str,
+        exclude: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<(LinkingNote, RevHash)>> {
+        let (table, phrase) = if name.chars().any(is_cjk) {
+            if name.chars().count() < MIN_TRIGRAM_CHARS {
+                return Ok(Vec::new());
+            }
+            ("notes_cjk", quote_phrase(name))
+        } else {
+            let words: Vec<&str> = name
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            if words.is_empty() {
+                return Ok(Vec::new());
+            }
+            ("notes_fts", quote_phrase(&words.join(" ")))
+        };
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT n.path, n.title, f.body, n.rev_hash FROM {table} f JOIN notes n ON n.id = f.rowid
+             WHERE {table} MATCH ?1 AND NOT n.template AND n.type IS NOT 'attachment'
+               AND n.path <> ?2
+             ORDER BY n.title COLLATE NOCASE, n.path LIMIT ?3 OFFSET ?4"
+        ))?;
+        let query = format!("body : {phrase}");
+        let rows = statement.query_map(
+            params![query, exclude, limit as i64, offset as i64],
+            |row| {
+                let note = LinkingNote {
+                    path: row.get(0)?,
+                    title: row.get(1)?,
+                    body: row.get(2)?,
+                };
+                Ok((note, RevHash::from_stored(row.get(3)?)))
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // Notes that `path` links to and that exist, by path, templates left out; links match
     // ASCII case-insensitively.
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
@@ -564,11 +621,7 @@ impl IndexDb {
     // templates and attachments are left out. A range over `path`'s unique index, so a
     // folder costs its own notes, not the vault's.
     pub fn folder_notes(&self, folder: &str, limit: usize) -> Result<Vec<FolderNote>> {
-        let (from, to) = match folder {
-            "" => (String::new(), None),
-            // '0' sorts right after '/', so the range holds exactly the paths under it.
-            folder => (format!("{folder}/"), Some(format!("{folder}0"))),
-        };
+        let (from, to, start) = folder_range(folder);
         let mut statement = self.conn.prepare(
             "SELECT path, title, icon, rev_hash, properties FROM notes
              WHERE path >= ?1 AND (?2 IS NULL OR path < ?2)
@@ -576,7 +629,6 @@ impl IndexDb {
                AND NOT template AND type IS NOT 'attachment'
              ORDER BY title COLLATE NOCASE, path LIMIT ?4",
         )?;
-        let start = from.chars().count() as i64 + 1;
         let rows = statement.query_map(params![from, to, start, limit as i64], |row| {
             Ok(FolderNote {
                 path: row.get(0)?,
@@ -587,6 +639,44 @@ impl IndexDb {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // What a gallery card of each note directly in `folder` shows, by path: the start of its
+    // body and the first picture it embeds. Same range as `folder_notes`.
+    pub fn folder_previews(&self, folder: &str) -> Result<HashMap<String, NotePreview>> {
+        let (from, to, start) = folder_range(folder);
+        let mut statement = self.conn.prepare(
+            "SELECT n.path, substr(f.body, 1, ?4),
+                    (SELECT e.attachment_path FROM embeds e WHERE e.note_id = n.id
+                       AND lower(substr(e.attachment_path, -4)) IN
+                           ('.png', '.jpg', 'jpeg', '.gif', 'webp', '.svg')
+                     ORDER BY e.rowid LIMIT 1)
+             FROM notes n JOIN notes_fts f ON f.rowid = n.id
+             WHERE n.path >= ?1 AND (?2 IS NULL OR n.path < ?2)
+               AND instr(substr(n.path, ?3), '/') = 0
+               AND NOT n.template AND n.type IS NOT 'attachment'",
+        )?;
+        let rows = statement.query_map(params![from, to, start, PREVIEW_BODY_CHARS], |row| {
+            let preview = NotePreview {
+                body: row.get(1)?,
+                image: row.get(2)?,
+            };
+            Ok((row.get::<_, String>(0)?, preview))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // The note at exactly `path`, as lists show it.
+    pub fn note_listing(&self, path: &str) -> Result<Option<NoteListing>> {
+        let note = self
+            .conn
+            .query_row(
+                "SELECT path, title, icon FROM notes WHERE path = ?1 AND type IS NOT 'attachment'",
+                [path],
+                listing,
+            )
+            .optional()?;
+        Ok(note)
     }
 
     // Events on any day from `from` to `to` (`YYYY-MM-DD`, inclusive), by start day, all-day
@@ -841,6 +931,17 @@ fn recreate(file: &Path) -> Result<Connection> {
     conn.execute_batch(SCHEMA)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(conn)
+}
+
+// The path range of the notes under `folder`, and where their names start (1-based).
+fn folder_range(folder: &str) -> (String, Option<String>, i64) {
+    let (from, to) = match folder {
+        "" => (String::new(), None),
+        // '0' sorts right after '/', so the range holds exactly the paths under it.
+        folder => (format!("{folder}/"), Some(format!("{folder}0"))),
+    };
+    let start = from.chars().count() as i64 + 1;
+    (from, to, start)
 }
 
 // Above every string starting with `prefix`.

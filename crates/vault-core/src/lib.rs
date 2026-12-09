@@ -21,6 +21,7 @@ pub use index::index_db::{
     SearchHit, TaskQuery, TaskStatus,
 };
 pub use index::indexer::{Indexer, ScanReport};
+pub use index::links::embedded_page;
 pub use notes::actor::{Actor, ActorKind};
 pub use notes::calendar::{DatedTask, EventDates, is_date};
 pub use notes::diff::{DiffKind, DiffLine, line_diff};
@@ -43,6 +44,10 @@ pub use notes::review::{
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};
 pub use notes::tasks::{Priority, Task};
+pub use notes::views::{
+    Condition, SavedView, ViewFilter, ViewLayout, ViewSort, ViewsFile, read_views, view_value,
+    views_yaml,
+};
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
 pub use store::hash::RevHash;
 pub use store::service::{VaultGone, VaultQueue, VaultService};
@@ -60,7 +65,9 @@ pub use sync::protocol::{
 };
 pub use sync::server::sync_upload_dir;
 pub use vault::{
-    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, FOLDER_VIEW_LIMIT,
-    FolderListing, Imported, LocalTime, LoggedSession, Moved, NoteDraft, NoteSlice, Outline,
-    OutlineLink, ProjectedEdit, SharedFile, Vault, is_conflict_copy,
+    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, EmbeddedPage,
+    FOLDER_VIEW_LIMIT, FolderListing, FolderViews, Imported, LINK_ALL_LIMIT, LinkedPage, LocalTime,
+    LoggedSession, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions, Moved, NoteDraft,
+    NoteSlice, Outline, OutlineLink, PagePreview, ProjectedEdit, RelatedPage, SharedFile, Vault,
+    ViewPage, ViewPages, ViewQuery, is_conflict_copy,
 };

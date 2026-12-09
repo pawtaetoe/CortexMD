@@ -10,7 +10,9 @@ import 'package:flutter/services.dart';
 import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
+import '../../state/tabs_state.dart';
 import '../flip.dart';
+import '../keys.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
@@ -62,7 +64,7 @@ class TreeRowTile extends StatelessWidget {
   final ValueListenable<Map<String, SharedMark>> sharedMarks;
   // Whether its section takes moves.
   final bool writable;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
   final void Function(String key) onToggle;
   final void Function(String page, String parent) onDrop;
   final RowMenu onMenu;
@@ -91,7 +93,12 @@ class TreeRowTile extends StatelessWidget {
         shown: shown,
         open: open,
         mark: mark,
-        onPressed: path == null ? () => onToggle(row.key) : () => onOpen(path, row.title),
+        onPressed: path == null
+            ? () => onToggle(row.key)
+            : () => onOpen(path, row.title, clickIntent()),
+        onMiddleClick: path == null
+            ? null
+            : () => onOpen(path, row.title, clickIntent(middle: true)),
       ),
       child: path == null
           ? null
@@ -119,7 +126,7 @@ class TreeRowTile extends StatelessWidget {
                 ],
               ),
             )
-          : _PageRow(
+          : PageRow(
               path: path,
               title: row.title,
               touch: touch,
@@ -157,9 +164,11 @@ class TreeRowTile extends StatelessWidget {
 // A page's row with its ⋯ (and, on desktop, "+" to add a page inside), shown while the
 // pointer is over the row or the keyboard is on them, always on a phone. A right-click, the
 // Menu key or Shift+F10 opens the page menu too; on a phone a long press does. The row stays
-// lit while its menu is open. Hovering or the menu rebuilds no `RowBody`.
-class _PageRow extends StatefulWidget {
-  const _PageRow({
+// lit while its menu is open. Hovering or the menu rebuilds no `RowBody`. Pinned rows use it
+// too.
+class PageRow extends StatefulWidget {
+  const PageRow({
+    super.key,
     required this.path,
     required this.title,
     required this.touch,
@@ -184,10 +193,10 @@ class _PageRow extends StatefulWidget {
   builder;
 
   @override
-  State<_PageRow> createState() => _PageRowState();
+  State<PageRow> createState() => _PageRowState();
 }
 
-class _PageRowState extends State<_PageRow> {
+class _PageRowState extends State<PageRow> {
   // Whether the buttons show: the pointer is over the row or its menu is open.
   final _hovered = ValueNotifier<bool>(false);
   final _menuOpen = ValueNotifier<bool>(false);
@@ -398,14 +407,14 @@ class _DraggingState extends State<_Dragging> {
                 onDragStarted: () => _travel = 0,
                 onDragUpdate: (details) => _travel += details.delta.distance,
                 onDragEnd: _ended,
-                feedback: _DragFeedback(title: title),
+                feedback: DragFeedback(title: title),
                 childWhenDragging: Opacity(opacity: 0.4, child: child),
                 child: child,
               )
             : Draggable<DraggedPage>(
                 data: DraggedPage(path),
                 dragAnchorStrategy: pointerDragAnchorStrategy,
-                feedback: _DragFeedback(title: title),
+                feedback: DragFeedback(title: title),
                 childWhenDragging: Opacity(opacity: 0.4, child: child),
                 child: child,
               ),
@@ -414,8 +423,9 @@ class _DraggingState extends State<_Dragging> {
   }
 }
 
-class _DragFeedback extends StatelessWidget {
-  const _DragFeedback({required this.title});
+// The title following the pointer while a row drags.
+class DragFeedback extends StatelessWidget {
+  const DragFeedback({super.key, required this.title});
 
   final String title;
 
@@ -458,12 +468,15 @@ class RowBody extends StatelessWidget {
     required this.shown,
     required this.open,
     required this.onPressed,
+    this.onMiddleClick,
     this.mark,
   });
 
   final VisibleRow shown;
   final bool open;
   final VoidCallback onPressed;
+  // Opens the page in a new tab behind; none for a folder.
+  final VoidCallback? onMiddleClick;
   // Its shared mark, which listens on its own.
   final Widget? mark;
 
@@ -485,6 +498,7 @@ class RowBody extends StatelessWidget {
     );
     return Pressable(
       onPressed: onPressed,
+      onMiddleClick: onMiddleClick,
       selected: open,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: Row(

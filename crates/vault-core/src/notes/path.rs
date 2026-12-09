@@ -7,6 +7,9 @@ use crate::error::{Result, VaultError};
 pub(crate) const MAX_SEGMENT_BYTES: usize = 120;
 pub(crate) const MAX_PATH_CHARS: usize = 240;
 const ATTACHMENTS_DIR: &str = ".attachments";
+// A page's saved views sit beside it: `projects.md` keeps them in `projects.views.yaml`.
+pub(crate) const VIEWS_SUFFIX: &str = ".views.yaml";
+const NOTE_SUFFIX: &str = ".md";
 // The longest numbering and extension a renamed note may get.
 const NUMBERED_NOTE_SUFFIX: &str = "-100.md";
 const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*', '\\'];
@@ -54,7 +57,25 @@ impl VaultPath {
     }
 
     pub fn is_note(&self) -> bool {
-        !self.0.starts_with(ATTACHMENTS_DIR)
+        !self.is_attachment() && !self.is_views()
+    }
+
+    pub fn is_attachment(&self) -> bool {
+        self.0.starts_with(ATTACHMENTS_DIR)
+    }
+
+    // A page's saved views file (`<page>.views.yaml`).
+    pub fn is_views(&self) -> bool {
+        !self.is_attachment() && self.0.ends_with(VIEWS_SUFFIX)
+    }
+
+    // The saved views file of note `self`; None for an attachment or a views file.
+    pub fn views_file(&self) -> Option<VaultPath> {
+        let slug = self
+            .0
+            .strip_suffix(NOTE_SUFFIX)
+            .filter(|_| self.is_note())?;
+        Self::parse(&format!("{slug}{VIEWS_SUFFIX}")).ok()
     }
 
     // Comparison key for case-insensitive filesystems.
@@ -143,7 +164,8 @@ pub(crate) fn portable_stem(name: &str, chars: usize) -> String {
     stem
 }
 
-// Notes are `.md` files outside hidden folders; attachments sit flat in `.attachments/`.
+// Notes are `.md` files outside hidden folders, each page's saved views a `.views.yaml`
+// file beside it; attachments sit flat in `.attachments/`.
 fn check_location(segments: &[&str]) -> std::result::Result<(), &'static str> {
     if segments[0] == ATTACHMENTS_DIR {
         return match segments.len() {
@@ -155,7 +177,8 @@ fn check_location(segments: &[&str]) -> std::result::Result<(), &'static str> {
         return Err("hidden files and folders are not part of the vault");
     }
     match segments.last() {
-        Some(name) if name.ends_with(".md") && name.len() > 3 => Ok(()),
+        Some(name) if name.ends_with(NOTE_SUFFIX) && name.len() > NOTE_SUFFIX.len() => Ok(()),
+        Some(name) if name.ends_with(VIEWS_SUFFIX) && name.len() > VIEWS_SUFFIX.len() => Ok(()),
         _ => Err("notes must be .md files"),
     }
 }
@@ -199,6 +222,9 @@ mod tests {
             ".git/config",
             ".obsidian/x.md",
             "projects/x.txt",
+            "projects/x.yaml",
+            ".views.yaml",
+            ".obsidian/x.views.yaml",
             ".md",
             ".attachments/nested/x.pdf",
             "a:b.md",
@@ -250,6 +276,18 @@ mod tests {
         assert_eq!(portable_stem("...", 4), "unti");
         assert_eq!(portable_stem("Plan", 1), "P");
         assert_eq!(portable_stem("x?", 2), "x-");
+    }
+
+    #[test]
+    fn a_pages_views_file_sits_beside_it_and_is_neither_note_nor_attachment() {
+        let page = VaultPath::parse("work/projects.md").unwrap();
+        let views = page.views_file().unwrap();
+        assert_eq!(views.as_str(), "work/projects.views.yaml");
+        assert!(views.is_views() && !views.is_note() && !views.is_attachment());
+        assert!(views.views_file().is_none());
+        let attachment = VaultPath::parse(".attachments/a.views.yaml").unwrap();
+        assert!(attachment.is_attachment() && !attachment.is_views());
+        assert!(attachment.views_file().is_none());
     }
 
     #[test]

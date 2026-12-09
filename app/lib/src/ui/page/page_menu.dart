@@ -12,7 +12,7 @@ import '../../state/page_paths.dart';
 import '../../state/page_views.dart';
 import '../../state/workspace.dart';
 import '../confirm.dart';
-import '../folder/folder_view.dart';
+import '../../folder/saved_views.dart';
 import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -93,6 +93,11 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       MenuEntry('Copy page contents', () => workspace.copyContents(path)),
     ],
     [
+      // A personal shortcut, so read-only pages take it too.
+      MenuEntry(
+        workspace.pins.has(path) ? 'Unpin from sidebar' : 'Pin to sidebar',
+        () => workspace.pins.toggle(path),
+      ),
       if (placed) MenuEntry('Duplicate', () => workspace.duplicatePage(path)),
       if (placed) MenuEntry('Rename', () => workspace.renamePage(path)),
       if (writes) MenuEntry('Add sub-page', () => workspace.newSubPage(path)),

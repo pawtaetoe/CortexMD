@@ -14,7 +14,9 @@ import 'package:cortexmd/src/rust/api/files.dart';
 import 'package:cortexmd/src/rust/api/import.dart';
 import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/rust/api/page_links.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/rust/api/share.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
@@ -484,6 +486,101 @@ class FakeBackend implements Backend {
   Future<void> forgetBinned(String side, int id) async =>
       binned[side]?.removeWhere((each) => each.id == id);
 
+  // Pages linking to each page; pages naming each without a link, in the index's order.
+  final linking = <String, List<LinkingPage>>{};
+  final mentioning = <String, List<MentioningPage>>{};
+  // Link it and Link all, as (page, rev, start, target) and targets; pages undone.
+  final linkedMentions = <(String, String, int, String)>[];
+  final linkedAll = <String>[];
+  final undoneLinks = <LinkedChange>[];
+  // Reads of Linked from and of Mentioned in, by page.
+  final linkReads = <String>[];
+  // Mentioning pages one list holds.
+  var mentionPageSize = 20;
+
+  @override
+  Future<List<LinkingPage>> linkedFrom(String path) async {
+    linkReads.add(path);
+    return [...?linking[path]];
+  }
+
+  @override
+  Future<MentionList> mentions(String path, {int from = 0}) async {
+    final all = mentioning[path] ?? const [];
+    final end = (from + mentionPageSize).clamp(0, all.length);
+    return MentionList(pages: all.sublist(from, end), next: end < all.length ? end : null);
+  }
+
+  @override
+  Future<int> mentioningPageCount(String path) async => mentioning[path]?.length ?? 0;
+
+  @override
+  Future<LinkedChange> linkMention(String page, String rev, int start, String target) async {
+    _maybeFail();
+    linkedMentions.add((page, rev, start, target));
+    final pages = mentioning[target] ?? [];
+    final at = pages.indexWhere((each) => each.path == page);
+    if (at >= 0) {
+      final old = pages[at];
+      final left = old.mentions.where((mention) => mention.start != start).toList();
+      if (left.isEmpty) {
+        pages.removeAt(at);
+      } else {
+        pages[at] = MentioningPage(
+          path: old.path,
+          title: old.title,
+          rev: '$rev+',
+          mentions: left,
+          more: old.more,
+        );
+      }
+    }
+    return LinkedChange(path: page, before: rev, after: '$rev+');
+  }
+
+  @override
+  Future<List<LinkedChange>> linkAllMentions(String target) async {
+    _maybeFail();
+    linkedAll.add(target);
+    final pages = mentioning.remove(target) ?? const [];
+    return [
+      for (final page in pages)
+        LinkedChange(path: page.path, before: page.rev, after: '${page.rev}+'),
+    ];
+  }
+
+  @override
+  Future<void> undoLinks(List<LinkedChange> pages) async => undoneLinks.addAll(pages);
+
+  // What each page embed shows, by `src`; a missing page otherwise. Reads, as (page, src).
+  final embeds = <String, PageEmbed>{};
+  final embedReads = <(String, String)>[];
+  final namedPages = <String>[];
+
+  // A page embed here names no file extension, or names a heading.
+  @override
+  bool embedsPage(String src) => src.contains('#') || !RegExp(r'\.[A-Za-z0-9]{1,8}$').hasMatch(src);
+
+  @override
+  Future<PageEmbed> pageEmbed(String page, String src, List<String> above) async {
+    embedReads.add((page, src));
+    final path = '${src.split('#').first}.md';
+    if (above.contains(path)) {
+      return PageEmbed(state: EmbedState.loop, path: '', title: _key(path));
+    }
+    if (above.length > 2) {
+      return const PageEmbed(state: EmbedState.tooDeep, path: '', title: '');
+    }
+    return embeds[src] ?? PageEmbed(state: EmbedState.missing, path: path, title: _key(path));
+  }
+
+  @override
+  Future<String> createNamedPage(String path) async {
+    namedPages.add(path);
+    _side(sideOf(path))[path] = _key(path).split('/').last;
+    return path;
+  }
+
   @override
   Future<List<PageVersion>> history(String path) async => [...?versions[path]];
 
@@ -501,6 +598,12 @@ class FakeBackend implements Backend {
 
   @override
   Future<ServerState> serverState() async => _server;
+
+  // What syncStatus answers; tests change it and send a `sync-status` event.
+  SyncStatus sync = const SyncStatus(reach: SyncReach.online, state: SyncState.idle);
+
+  @override
+  Future<SyncStatus> syncStatus() async => sync;
 
   @override
   Future<ServerState> setServer({required bool enabled, String? url}) async {
@@ -729,21 +832,149 @@ class FakeBackend implements Backend {
     return path;
   }
 
+  // Saved views by page, their file's rev, the writes made, and gallery cards by page.
+  final savedViews = <String, List<SavedFolderView>>{};
+  final viewWarnings = <String, List<String>>{};
+  final viewSaves = <(String, List<SavedFolderView>)>[];
+  final previews = <String, (String?, String)>{};
+  String? failViewSave;
+  var _viewRev = 0;
+  final _viewRevs = <String, String>{};
+
   @override
-  Future<FolderPages> folderView(String path) async {
+  Future<FolderViewSet> folderViews(String path) async => FolderViewSet(
+    views: [...?savedViews[path]],
+    warnings: [...?viewWarnings[path]],
+    rev: _viewRevs[path],
+  );
+
+  @override
+  Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev}) async {
+    final failing = failViewSave;
+    if (failing != null) {
+      failViewSave = null;
+      throw BridgeError(code: 'CONFLICT', message: failing);
+    }
+    if (rev != _viewRevs[path]) {
+      throw const BridgeError(code: 'STALE_REV', message: 'The views changed elsewhere.');
+    }
+    viewSaves.add((path, views));
+    viewWarnings.remove(path);
+    if (views.isEmpty) {
+      savedViews.remove(path);
+      _viewRevs.remove(path);
+      return null;
+    }
+    savedViews[path] = views;
+    return _viewRevs[path] = 'views-${++_viewRev}';
+  }
+
+  // The sub-pages of `path` as vault-core filters and sorts them, simply: every condition, the
+  // search over title and values, status in workflow order and empties last.
+  @override
+  Future<ViewRows> viewRows(
+    String path, {
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    String search = '',
+    bool previews = false,
+  }) async {
     final inside = '${_key(path)}/';
     final side = pages[sideOf(path)] ?? const {};
-    return FolderPages(
-      pages: [
-        for (final MapEntry(key: page, value: title) in side.entries)
-          if (page.startsWith(inside) && !page.substring(inside.length).contains('/'))
-            FolderPage(
-              path: page,
-              title: title,
-              rev: 'rev-0',
-              propertiesJson: jsonEncode(properties[page] ?? const {}),
-            ),
+    final children = [
+      for (final MapEntry(key: page, value: title) in side.entries)
+        if (page.startsWith(inside) && !page.substring(inside.length).contains('/'))
+          (page, title, properties[page] ?? const <String, Object?>{}),
+    ];
+    String text(Object? value) => switch (value) {
+      null => '',
+      final List<Object?> list => list.join(', '),
+      _ => '$value',
+    };
+    String valueOf((String, String, Map<String, Object?>) child, String key) =>
+        key == 'title' ? child.$2 : text(child.$3[key]);
+    bool keeps((String, String, Map<String, Object?>) child, FolderViewFilter filter) {
+      final value = valueOf(child, filter.property).toLowerCase();
+      final wanted = (filter.value ?? '').toLowerCase();
+      return switch (filter.condition) {
+        'is' => value == wanted,
+        'is not' => value != wanted,
+        'contains' => value.contains(wanted),
+        'is empty' => value.isEmpty,
+        'is not empty' => value.isNotEmpty,
+        'before' => value.isNotEmpty && value.compareTo(wanted) < 0,
+        'after' => value.isNotEmpty && value.compareTo(wanted) > 0,
+        'checked' => child.$3[filter.property] == true,
+        'unchecked' => child.$3[filter.property] != true,
+        _ => true,
+      };
+    }
+
+    final needle = search.trim().toLowerCase();
+    final kept = [
+      for (final child in children)
+        if (filters.every((filter) => keeps(child, filter)) &&
+            (needle.isEmpty ||
+                child.$2.toLowerCase().contains(needle) ||
+                child.$3.values.any((value) => text(value).toLowerCase().contains(needle))))
+          child,
+    ];
+    const order = ['active', 'review', 'backlog', 'done', 'archived'];
+    int compare(
+      (String, String, Map<String, Object?>) a,
+      (String, String, Map<String, Object?>) b,
+    ) {
+      for (final sort in sorts) {
+        final (x, y) = (valueOf(a, sort.property), valueOf(b, sort.property));
+        if (x.isEmpty != y.isEmpty) return x.isEmpty ? 1 : -1;
+        final (vx, vy) = (a.$3[sort.property], b.$3[sort.property]);
+        final byValue = sort.property == 'status'
+            ? order.indexOf(x).compareTo(order.indexOf(y))
+            : vx is num && vy is num
+            ? vx.compareTo(vy)
+            : x.toLowerCase().compareTo(y.toLowerCase());
+        if (byValue != 0) return sort.descending ? -byValue : byValue;
+      }
+      return a.$2.toLowerCase().compareTo(b.$2.toLowerCase());
+    }
+
+    kept.sort(compare);
+    final link = RegExp(r'^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$');
+    List<RelatedPage>? related(Object? value) {
+      final links = value is List ? value : [value];
+      if (links.isEmpty || links.any((each) => each is! String || !link.hasMatch(each))) {
+        return null;
+      }
+      return [
+        for (final each in links.cast<String>())
+          () {
+            final target = '${link.firstMatch(each)!.group(1)!}.md';
+            final found = side.keys.where((page) => plainPath(page) == target).firstOrNull;
+            return RelatedPage(
+              path: found,
+              title: found == null ? target.replaceFirst(RegExp(r'\.md$'), '') : side[found]!,
+            );
+          }(),
+      ];
+    }
+
+    return ViewRows(
+      rows: [
+        for (final (page, title, props) in kept)
+          ViewRow(
+            path: page,
+            title: title,
+            rev: 'rev-0',
+            propertiesJson: jsonEncode(props),
+            relations: [
+              for (final MapEntry(:key, :value) in props.entries)
+                if (related(value) case final pages?) PageRelation(property: key, pages: pages),
+            ],
+            image: previews ? this.previews[page]?.$1 : null,
+            excerpt: previews ? this.previews[page]?.$2 : null,
+          ),
       ],
+      total: children.length,
       more: false,
     );
   }

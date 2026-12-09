@@ -12,8 +12,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../flip.dart';
+import '../keys.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -35,9 +37,11 @@ const _fadeWidth = 28.0;
 const _reveal = Duration(milliseconds: 180);
 
 class TabStrip extends StatefulWidget {
-  const TabStrip({super.key, required this.tabs});
+  const TabStrip({super.key, required this.tabs, this.icons});
 
   final TabsState tabs;
+  // The pages' emoji, shown on their tabs.
+  final SidebarState? icons;
 
   @override
   State<TabStrip> createState() => _TabStripState();
@@ -134,8 +138,10 @@ class _TabStripState extends State<TabStrip> {
     _chips.removeWhere((id, _) => !now.contains(id));
   }
 
-  Widget _chip(TabEntry tab) =>
-      _chips.putIfAbsent(tab.id, () => TabChip(key: ValueKey(tab.id), tab: tab, tabs: _tabs));
+  Widget _chip(TabEntry tab) => _chips.putIfAbsent(
+    tab.id,
+    () => TabChip(key: ValueKey(tab.id), tab: tab, tabs: _tabs, icons: widget.icons),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -172,6 +178,7 @@ class _TabStripState extends State<TabStrip> {
                   _EndButton(
                     onPressed: (_) => _tabs.open(const NewTabTarget()),
                     label: 'New tab',
+                    tooltip: 'New tab (${keyLabel('T')})',
                     icon: Icons.add,
                   ),
                   if (overflows)
@@ -250,11 +257,18 @@ class _TabStripState extends State<TabStrip> {
 
 // A button after the tabs, a fixed width so the tabs' room is known.
 class _EndButton extends StatelessWidget {
-  const _EndButton({required this.onPressed, required this.label, required this.icon});
+  const _EndButton({
+    required this.onPressed,
+    required this.label,
+    required this.icon,
+    this.tooltip,
+  });
 
   final ValueChanged<BuildContext> onPressed;
   final String label;
   final IconData icon;
+  // Shown on hover, with the shortcut; the label otherwise.
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -263,11 +277,15 @@ class _EndButton extends StatelessWidget {
       width: _endButton,
       child: Padding(
         padding: const EdgeInsets.only(left: Space.xs, bottom: Space.xs),
-        child: Pressable(
-          onPressed: () => onPressed(context),
-          label: label,
-          padding: const EdgeInsets.all(5),
-          child: Icon(icon, size: 16, color: palette.muted),
+        child: Tooltip(
+          message: tooltip ?? label,
+          excludeFromSemantics: true,
+          child: Pressable(
+            onPressed: () => onPressed(context),
+            label: label,
+            padding: const EdgeInsets.all(5),
+            child: Icon(icon, size: 16, color: palette.muted),
+          ),
         ),
       ),
     );
@@ -361,10 +379,11 @@ IconData tabIcon(TabTarget target) => switch (target) {
 };
 
 class TabChip extends StatefulWidget {
-  const TabChip({super.key, required this.tab, required this.tabs});
+  const TabChip({super.key, required this.tab, required this.tabs, this.icons});
 
   final TabEntry tab;
   final TabsState tabs;
+  final SidebarState? icons;
 
   @override
   State<TabChip> createState() => _TabChipState();
@@ -408,13 +427,24 @@ class _TabChipState extends State<TabChip> {
         select: (id) => id == _tab.id,
         builder: (context, active, _) => ValueListenableBuilder<TabTarget>(
           valueListenable: _tab.target,
-          builder: (context, target, _) => TabFace(
-            target: target,
-            active: active,
-            showClose: active || _hovered,
-            onSelect: () => tabs.select(_tab.id),
-            onClose: () => tabs.close(_tab.id),
-          ),
+          builder: (context, target, _) {
+            Widget face(String? emoji) => TabFace(
+              target: target,
+              emoji: emoji,
+              active: active,
+              showClose: active || _hovered,
+              onSelect: () => tabs.select(_tab.id),
+              onClose: () => tabs.close(_tab.id),
+            );
+            final icons = widget.icons;
+            if (icons == null || target is! PageTarget) return face(null);
+            // Only a change to this page's emoji rebuilds the face.
+            return ValueSelector<int, String?>(
+              listenable: icons.treesShown,
+              select: (_) => icons.iconOf(target.path),
+              builder: (context, emoji, _) => face(emoji),
+            );
+          },
         ),
       ),
     );
@@ -485,6 +515,7 @@ class TabFace extends StatelessWidget {
   const TabFace({
     super.key,
     required this.target,
+    this.emoji,
     required this.active,
     required this.showClose,
     required this.onSelect,
@@ -492,6 +523,8 @@ class TabFace extends StatelessWidget {
   });
 
   final TabTarget target;
+  // The page's emoji, in place of the page icon.
+  final String? emoji;
   final bool active;
   final bool showClose;
   final VoidCallback onSelect;
@@ -551,7 +584,16 @@ class TabFace extends StatelessWidget {
                 padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
                 child: Row(
                   children: [
-                    Icon(tabIcon(target), size: 14, color: palette.muted),
+                    SizedBox(
+                      width: 16,
+                      child: emoji == null
+                          ? Icon(tabIcon(target), size: 14, color: palette.muted)
+                          : Text(
+                              emoji!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -567,11 +609,15 @@ class TabFace extends StatelessWidget {
                     ),
                     Opacity(
                       opacity: showClose ? 1 : 0,
-                      child: Pressable(
-                        onPressed: showClose ? onClose : null,
-                        label: 'Close $title',
-                        padding: const EdgeInsets.all(2),
-                        child: Icon(Icons.close, size: 13, color: palette.muted),
+                      child: Tooltip(
+                        message: showClose ? 'Close tab (${keyLabel('W')})' : '',
+                        excludeFromSemantics: true,
+                        child: Pressable(
+                          onPressed: showClose ? onClose : null,
+                          label: 'Close $title',
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(Icons.close, size: 13, color: palette.muted),
+                        ),
                       ),
                     ),
                   ],

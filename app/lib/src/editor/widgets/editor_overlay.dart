@@ -94,14 +94,15 @@ class SlashMenuCard extends StatelessWidget {
                 hint: _folder(hit.path),
               ),
           ];
+    final heading = slash ? 'Blocks' : (menu.embeds ? 'Embed a page' : 'Link to page');
     return Semantics(
       container: true,
-      label: slash ? 'Blocks' : 'Link to page',
+      label: heading,
       child: MenuCard(
         child: MenuList(
           entries: entries,
           index: menu.index,
-          heading: slash ? 'Blocks' : 'Link to page',
+          heading: heading,
           empty: slash
               ? 'No blocks match'
               : (menu.query.trim().isEmpty ? 'Type to find a page' : 'No pages match'),

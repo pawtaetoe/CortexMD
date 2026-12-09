@@ -1,6 +1,6 @@
 // Settings → Spelling: whether to check spelling and in which language (the system's
 // unless chosen), kept on the device; and the checker open for them, which the editor
-// checks with.
+// checks with. Words ignored are kept on the device per vault, never in it.
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
@@ -11,6 +11,8 @@ import '../rust/api/spell.dart';
 
 const _onKey = 'spell-check';
 const _languageKey = 'spell-language';
+// Followed by the vault's root: the words Ignore was picked for there.
+const _ignoredKey = 'spell-ignored';
 
 class Spelling implements SpellSource {
   Spelling(this._calls, this._store)
@@ -32,12 +34,40 @@ class Spelling implements SpellSource {
   // Told of a failure while editing (a word that couldn't be added).
   void Function(String words)? onFailure;
   var _opening = 0;
+  final _ignored = <String>{};
+  var _ignoredAt = '$_ignoredKey:';
 
   @override
   final ValueNotifier<Speller?> speller = ValueNotifier(null);
 
   @override
   void failed(String words) => onFailure?.call(words);
+
+  // Reads the words ignored in the vault at `root`; the checker stops flagging them.
+  void loadIgnored(String? root) {
+    _ignoredAt = '$_ignoredKey:${root ?? ''}';
+    _ignored
+      ..clear()
+      ..addAll([
+        if (_store.read(_ignoredAt) case final List<Object?> words)
+          for (final word in words)
+            if (word is String) word,
+      ]);
+    final open = speller.value;
+    if (open != null) _ignoreAll(open);
+  }
+
+  @override
+  void ignore(String word) {
+    speller.value?.ignore(word);
+    if (_ignored.add(word)) _store.write(_ignoredAt, [..._ignored]);
+  }
+
+  void _ignoreAll(Speller open) {
+    for (final word in _ignored) {
+      open.ignore(word);
+    }
+  }
 
   // Lists the dictionaries, then opens the checker if spelling is on.
   Future<void> start() async {
@@ -73,7 +103,9 @@ class Spelling implements SpellSource {
     }
     try {
       final opened = await _calls.open(language.value);
-      if (opening == _opening) speller.value = opened;
+      if (opening != _opening) return;
+      _ignoreAll(opened);
+      speller.value = opened;
     } on Object catch (error) {
       if (opening != _opening) return;
       speller.value = null;

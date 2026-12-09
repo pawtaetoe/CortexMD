@@ -49,9 +49,17 @@ pub(crate) struct SearchParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct PathParams {
+pub(crate) struct OutlineParams {
     #[schemars(description = "Note path, with or without .md")]
     pub path: String,
+    #[schemars(
+        description = "Also list pages naming this note's title without linking it, with each sentence"
+    )]
+    #[serde(default)]
+    pub unlinked: bool,
+    #[schemars(description = "Where the unlinked list continues: the unlinked_next a call gave")]
+    #[serde(default)]
+    pub unlinked_from: usize,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -201,6 +209,20 @@ pub(crate) struct TasksParams {
 
 fn default_task_limit() -> usize {
     100
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct FolderViewParams {
+    #[schemars(description = "The page whose sub-pages to list, with or without .md")]
+    pub path: String,
+    #[schemars(
+        description = "A saved view's name, any case; omit for the first saved view, or every sub-page by title when the page has none"
+    )]
+    #[serde(default)]
+    pub view: Option<String>,
+    #[schemars(description = "Most pages to return (at most 500)")]
+    #[serde(default = "default_task_limit")]
+    pub limit: usize,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -178,10 +178,13 @@ class SidebarState {
         if (row.path != null) row.path!: row.title,
   };
 
-  String? titleOf(String path) {
-    final tree = _trees[sideOf(path)];
-    return tree?.rows.where((row) => row.path == path).firstOrNull?.title;
-  }
+  TreeRow? _rowOf(String path) =>
+      _trees[sideOf(path)]?.rows.where((row) => row.path == path).firstOrNull;
+
+  String? titleOf(String path) => _rowOf(path)?.title;
+
+  // The page's emoji, if it has one.
+  String? iconOf(String path) => _rowOf(path)?.icon;
 
   // Where `path` sits, as "Local / Projects": its side while two or more show, then the
   // titles of the pages holding it, outermost first; '' at a lone side's top level.

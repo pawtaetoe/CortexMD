@@ -129,6 +129,13 @@ class LineBody extends StatelessWidget {
     final review = editor.review;
     final line = handle.controller;
     final top = shape.calloutTitle != null ? Space.sm : inset;
+    // An embedded page's lines take the embed's width, with no gutters of their own.
+    if (editor.embedded) {
+      return Padding(
+        padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
+        child: body,
+      );
+    }
     return Padding(
       padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
       child: Row(

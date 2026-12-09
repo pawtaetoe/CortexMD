@@ -13,6 +13,7 @@ import '../popup.dart';
 import '../pressable.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
+import 'sync_mark.dart';
 import 'tree_row.dart';
 
 // The group a section belongs to: Shared with me or Spaces.
@@ -120,6 +121,10 @@ class SectionHeading extends StatelessWidget {
                 ),
               ),
             ),
+            if (section.kind == SideKind.server) ...[
+              const SizedBox(width: 2),
+              SyncMark(workspace: workspace),
+            ],
             if (badge != null) ...[const SizedBox(width: 6), _Badge(badge)],
             if (section.sharer != null) ...[
               const SizedBox(width: 6),

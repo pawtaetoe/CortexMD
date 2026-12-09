@@ -11,8 +11,10 @@ import 'api/github_admin.dart';
 import 'api/import.dart';
 import 'api/math.dart';
 import 'api/page.dart';
+import 'api/page_links.dart';
 import 'api/people.dart';
 import 'api/review.dart';
+import 'api/saved_views.dart';
 import 'api/settings.dart';
 import 'api/share.dart';
 import 'api/sharing.dart';
@@ -173,6 +175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StartPaths dco_decode_box_autoadd_start_paths(dynamic raw);
 
   @protected
+  SyncReach dco_decode_box_autoadd_sync_reach(dynamic raw);
+
+  @protected
   TaskFilter dco_decode_box_autoadd_task_filter(dynamic raw);
 
   @protected
@@ -218,16 +223,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditedProperties dco_decode_edited_properties(dynamic raw);
 
   @protected
+  EmbedState dco_decode_embed_state(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
-  FolderPage dco_decode_folder_page(dynamic raw);
+  FolderViewFilter dco_decode_folder_view_filter(dynamic raw);
 
   @protected
-  FolderPages dco_decode_folder_pages(dynamic raw);
+  FolderViewSet dco_decode_folder_view_set(dynamic raw);
+
+  @protected
+  FolderViewSort dco_decode_folder_view_sort(dynamic raw);
 
   @protected
   GitHubProblem dco_decode_git_hub_problem(dynamic raw);
@@ -290,7 +301,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkChange dco_decode_link_change(dynamic raw);
 
   @protected
+  LinkedChange dco_decode_linked_change(dynamic raw);
+
+  @protected
   LinkedNote dco_decode_linked_note(dynamic raw);
+
+  @protected
+  LinkingPage dco_decode_linking_page(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -329,7 +346,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DispatchInput> dco_decode_list_dispatch_input(dynamic raw);
 
   @protected
-  List<FolderPage> dco_decode_list_folder_page(dynamic raw);
+  List<FolderViewFilter> dco_decode_list_folder_view_filter(dynamic raw);
+
+  @protected
+  List<FolderViewSort> dco_decode_list_folder_view_sort(dynamic raw);
 
   @protected
   List<HookDelivery> dco_decode_list_hook_delivery(dynamic raw);
@@ -356,13 +376,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LineMisspellings> dco_decode_list_line_misspellings(dynamic raw);
 
   @protected
+  List<LinkedChange> dco_decode_list_linked_change(dynamic raw);
+
+  @protected
+  List<LinkingPage> dco_decode_list_linking_page(dynamic raw);
+
+  @protected
   List<List<DiffLine>> dco_decode_list_list_diff_line(dynamic raw);
 
   @protected
   List<MathPath> dco_decode_list_math_path(dynamic raw);
 
   @protected
+  List<Mention> dco_decode_list_mention(dynamic raw);
+
+  @protected
+  List<MentioningPage> dco_decode_list_mentioning_page(dynamic raw);
+
+  @protected
   List<MovedPage> dco_decode_list_moved_page(dynamic raw);
+
+  @protected
+  List<PageRelation> dco_decode_list_page_relation(dynamic raw);
 
   @protected
   List<PageVersion> dco_decode_list_page_version(dynamic raw);
@@ -395,6 +430,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<RelatedPage> dco_decode_list_related_page(dynamic raw);
+
+  @protected
   List<RepoChoice> dco_decode_list_repo_choice(dynamic raw);
 
   @protected
@@ -417,6 +455,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReviewThread> dco_decode_list_review_thread(dynamic raw);
+
+  @protected
+  List<SavedFolderView> dco_decode_list_saved_folder_view(dynamic raw);
 
   @protected
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
@@ -461,6 +502,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TreeRow> dco_decode_list_tree_row(dynamic raw);
 
   @protected
+  List<ViewRow> dco_decode_list_view_row(dynamic raw);
+
+  @protected
   List<WorkflowRun> dco_decode_list_workflow_run(dynamic raw);
 
   @protected
@@ -468,6 +512,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MathPath dco_decode_math_path(dynamic raw);
+
+  @protected
+  Mention dco_decode_mention(dynamic raw);
+
+  @protected
+  MentionList dco_decode_mention_list(dynamic raw);
+
+  @protected
+  MentioningPage dco_decode_mentioning_page(dynamic raw);
 
   @protected
   MovedPage dco_decode_moved_page(dynamic raw);
@@ -518,6 +571,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerState? dco_decode_opt_box_autoadd_server_state(dynamic raw);
 
   @protected
+  SyncReach? dco_decode_opt_box_autoadd_sync_reach(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -536,10 +592,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageDoc dco_decode_page_doc(dynamic raw);
 
   @protected
+  PageEmbed dco_decode_page_embed(dynamic raw);
+
+  @protected
   PageLinkList dco_decode_page_link_list(dynamic raw);
 
   @protected
   PageMoves dco_decode_page_moves(dynamic raw);
+
+  @protected
+  PageRelation dco_decode_page_relation(dynamic raw);
 
   @protected
   PageRights dco_decode_page_rights(dynamic raw);
@@ -579,6 +641,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, String) dco_decode_record_string_string(dynamic raw);
+
+  @protected
+  RelatedPage dco_decode_related_page(dynamic raw);
 
   @protected
   RepoChoice dco_decode_repo_choice(dynamic raw);
@@ -621,6 +686,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SaveStatus dco_decode_save_status(dynamic raw);
+
+  @protected
+  SavedFolderView dco_decode_saved_folder_view(dynamic raw);
 
   @protected
   SearchHit dco_decode_search_hit(dynamic raw);
@@ -680,6 +748,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SubIssue dco_decode_sub_issue(dynamic raw);
 
   @protected
+  SyncReach dco_decode_sync_reach(dynamic raw);
+
+  @protected
+  SyncState dco_decode_sync_state(dynamic raw);
+
+  @protected
+  SyncStatus dco_decode_sync_status(dynamic raw);
+
+  @protected
   TaskFilter dco_decode_task_filter(dynamic raw);
 
   @protected
@@ -711,6 +788,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  ViewRow dco_decode_view_row(dynamic raw);
+
+  @protected
+  ViewRows dco_decode_view_rows(dynamic raw);
 
   @protected
   WorkflowRun dco_decode_workflow_run(dynamic raw);
@@ -847,6 +930,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StartPaths sse_decode_box_autoadd_start_paths(SseDeserializer deserializer);
 
   @protected
+  SyncReach sse_decode_box_autoadd_sync_reach(SseDeserializer deserializer);
+
+  @protected
   TaskFilter sse_decode_box_autoadd_task_filter(SseDeserializer deserializer);
 
   @protected
@@ -892,16 +978,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditedProperties sse_decode_edited_properties(SseDeserializer deserializer);
 
   @protected
+  EmbedState sse_decode_embed_state(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
-  FolderPage sse_decode_folder_page(SseDeserializer deserializer);
+  FolderViewFilter sse_decode_folder_view_filter(SseDeserializer deserializer);
 
   @protected
-  FolderPages sse_decode_folder_pages(SseDeserializer deserializer);
+  FolderViewSet sse_decode_folder_view_set(SseDeserializer deserializer);
+
+  @protected
+  FolderViewSort sse_decode_folder_view_sort(SseDeserializer deserializer);
 
   @protected
   GitHubProblem sse_decode_git_hub_problem(SseDeserializer deserializer);
@@ -964,7 +1056,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkChange sse_decode_link_change(SseDeserializer deserializer);
 
   @protected
+  LinkedChange sse_decode_linked_change(SseDeserializer deserializer);
+
+  @protected
   LinkedNote sse_decode_linked_note(SseDeserializer deserializer);
+
+  @protected
+  LinkingPage sse_decode_linking_page(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -1003,7 +1101,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DispatchInput> sse_decode_list_dispatch_input(SseDeserializer deserializer);
 
   @protected
-  List<FolderPage> sse_decode_list_folder_page(SseDeserializer deserializer);
+  List<FolderViewFilter> sse_decode_list_folder_view_filter(SseDeserializer deserializer);
+
+  @protected
+  List<FolderViewSort> sse_decode_list_folder_view_sort(SseDeserializer deserializer);
 
   @protected
   List<HookDelivery> sse_decode_list_hook_delivery(SseDeserializer deserializer);
@@ -1030,13 +1131,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LineMisspellings> sse_decode_list_line_misspellings(SseDeserializer deserializer);
 
   @protected
+  List<LinkedChange> sse_decode_list_linked_change(SseDeserializer deserializer);
+
+  @protected
+  List<LinkingPage> sse_decode_list_linking_page(SseDeserializer deserializer);
+
+  @protected
   List<List<DiffLine>> sse_decode_list_list_diff_line(SseDeserializer deserializer);
 
   @protected
   List<MathPath> sse_decode_list_math_path(SseDeserializer deserializer);
 
   @protected
+  List<Mention> sse_decode_list_mention(SseDeserializer deserializer);
+
+  @protected
+  List<MentioningPage> sse_decode_list_mentioning_page(SseDeserializer deserializer);
+
+  @protected
   List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer);
+
+  @protected
+  List<PageRelation> sse_decode_list_page_relation(SseDeserializer deserializer);
 
   @protected
   List<PageVersion> sse_decode_list_page_version(SseDeserializer deserializer);
@@ -1069,6 +1185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> sse_decode_list_record_string_string(SseDeserializer deserializer);
 
   @protected
+  List<RelatedPage> sse_decode_list_related_page(SseDeserializer deserializer);
+
+  @protected
   List<RepoChoice> sse_decode_list_repo_choice(SseDeserializer deserializer);
 
   @protected
@@ -1091,6 +1210,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReviewThread> sse_decode_list_review_thread(SseDeserializer deserializer);
+
+  @protected
+  List<SavedFolderView> sse_decode_list_saved_folder_view(SseDeserializer deserializer);
 
   @protected
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
@@ -1135,6 +1257,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TreeRow> sse_decode_list_tree_row(SseDeserializer deserializer);
 
   @protected
+  List<ViewRow> sse_decode_list_view_row(SseDeserializer deserializer);
+
+  @protected
   List<WorkflowRun> sse_decode_list_workflow_run(SseDeserializer deserializer);
 
   @protected
@@ -1142,6 +1267,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MathPath sse_decode_math_path(SseDeserializer deserializer);
+
+  @protected
+  Mention sse_decode_mention(SseDeserializer deserializer);
+
+  @protected
+  MentionList sse_decode_mention_list(SseDeserializer deserializer);
+
+  @protected
+  MentioningPage sse_decode_mentioning_page(SseDeserializer deserializer);
 
   @protected
   MovedPage sse_decode_moved_page(SseDeserializer deserializer);
@@ -1192,6 +1326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerState? sse_decode_opt_box_autoadd_server_state(SseDeserializer deserializer);
 
   @protected
+  SyncReach? sse_decode_opt_box_autoadd_sync_reach(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1210,10 +1347,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageDoc sse_decode_page_doc(SseDeserializer deserializer);
 
   @protected
+  PageEmbed sse_decode_page_embed(SseDeserializer deserializer);
+
+  @protected
   PageLinkList sse_decode_page_link_list(SseDeserializer deserializer);
 
   @protected
   PageMoves sse_decode_page_moves(SseDeserializer deserializer);
+
+  @protected
+  PageRelation sse_decode_page_relation(SseDeserializer deserializer);
 
   @protected
   PageRights sse_decode_page_rights(SseDeserializer deserializer);
@@ -1253,6 +1396,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, String) sse_decode_record_string_string(SseDeserializer deserializer);
+
+  @protected
+  RelatedPage sse_decode_related_page(SseDeserializer deserializer);
 
   @protected
   RepoChoice sse_decode_repo_choice(SseDeserializer deserializer);
@@ -1295,6 +1441,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SaveStatus sse_decode_save_status(SseDeserializer deserializer);
+
+  @protected
+  SavedFolderView sse_decode_saved_folder_view(SseDeserializer deserializer);
 
   @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
@@ -1354,6 +1503,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SubIssue sse_decode_sub_issue(SseDeserializer deserializer);
 
   @protected
+  SyncReach sse_decode_sync_reach(SseDeserializer deserializer);
+
+  @protected
+  SyncState sse_decode_sync_state(SseDeserializer deserializer);
+
+  @protected
+  SyncStatus sse_decode_sync_status(SseDeserializer deserializer);
+
+  @protected
   TaskFilter sse_decode_task_filter(SseDeserializer deserializer);
 
   @protected
@@ -1385,6 +1543,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  ViewRow sse_decode_view_row(SseDeserializer deserializer);
+
+  @protected
+  ViewRows sse_decode_view_rows(SseDeserializer deserializer);
 
   @protected
   WorkflowRun sse_decode_workflow_run(SseDeserializer deserializer);
@@ -1528,6 +1692,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_start_paths(StartPaths self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_sync_reach(SyncReach self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_task_filter(TaskFilter self, SseSerializer serializer);
 
   @protected
@@ -1573,16 +1740,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_edited_properties(EditedProperties self, SseSerializer serializer);
 
   @protected
+  void sse_encode_embed_state(EmbedState self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
-  void sse_encode_folder_page(FolderPage self, SseSerializer serializer);
+  void sse_encode_folder_view_filter(FolderViewFilter self, SseSerializer serializer);
 
   @protected
-  void sse_encode_folder_pages(FolderPages self, SseSerializer serializer);
+  void sse_encode_folder_view_set(FolderViewSet self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folder_view_sort(FolderViewSort self, SseSerializer serializer);
 
   @protected
   void sse_encode_git_hub_problem(GitHubProblem self, SseSerializer serializer);
@@ -1645,7 +1818,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_link_change(LinkChange self, SseSerializer serializer);
 
   @protected
+  void sse_encode_linked_change(LinkedChange self, SseSerializer serializer);
+
+  @protected
   void sse_encode_linked_note(LinkedNote self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_linking_page(LinkingPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -1684,7 +1863,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_dispatch_input(List<DispatchInput> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_folder_page(List<FolderPage> self, SseSerializer serializer);
+  void sse_encode_list_folder_view_filter(List<FolderViewFilter> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_folder_view_sort(List<FolderViewSort> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_hook_delivery(List<HookDelivery> self, SseSerializer serializer);
@@ -1711,13 +1893,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_line_misspellings(List<LineMisspellings> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_linked_change(List<LinkedChange> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_linking_page(List<LinkingPage> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_list_diff_line(List<List<DiffLine>> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_math_path(List<MathPath> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_mention(List<Mention> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_mentioning_page(List<MentioningPage> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_page_relation(List<PageRelation> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_page_version(List<PageVersion> self, SseSerializer serializer);
@@ -1750,6 +1947,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_record_string_string(List<(String, String)> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_related_page(List<RelatedPage> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_repo_choice(List<RepoChoice> self, SseSerializer serializer);
 
   @protected
@@ -1772,6 +1972,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_review_thread(List<ReviewThread> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_saved_folder_view(List<SavedFolderView> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_search_hit(List<SearchHit> self, SseSerializer serializer);
@@ -1816,6 +2019,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_tree_row(List<TreeRow> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_view_row(List<ViewRow> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_workflow_run(List<WorkflowRun> self, SseSerializer serializer);
 
   @protected
@@ -1823,6 +2029,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_math_path(MathPath self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mention(Mention self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mention_list(MentionList self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mentioning_page(MentioningPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_moved_page(MovedPage self, SseSerializer serializer);
@@ -1873,6 +2088,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_server_state(ServerState? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_sync_reach(SyncReach? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -1891,10 +2109,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer);
 
   @protected
+  void sse_encode_page_embed(PageEmbed self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_link_list(PageLinkList self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_moves(PageMoves self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_relation(PageRelation self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_rights(PageRights self, SseSerializer serializer);
@@ -1934,6 +2158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_record_string_string((String, String) self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_related_page(RelatedPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_repo_choice(RepoChoice self, SseSerializer serializer);
@@ -1976,6 +2203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_save_status(SaveStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_saved_folder_view(SavedFolderView self, SseSerializer serializer);
 
   @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);
@@ -2035,6 +2265,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_sub_issue(SubIssue self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sync_reach(SyncReach self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_state(SyncState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_status(SyncStatus self, SseSerializer serializer);
+
+  @protected
   void sse_encode_task_filter(TaskFilter self, SseSerializer serializer);
 
   @protected
@@ -2066,6 +2305,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_view_row(ViewRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_view_rows(ViewRows self, SseSerializer serializer);
 
   @protected
   void sse_encode_workflow_run(WorkflowRun self, SseSerializer serializer);

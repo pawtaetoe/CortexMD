@@ -5,8 +5,10 @@
 //   docs/05 §6's budgets, and math and Mermaid render times (no budget yet);
 //   BENCH_BUDGET_FACTOR=3 allows 3× on noisy machines.
 // - A keystroke with spell check on, and the check of the lines in view, on the same note.
+// - A page embed's update after its page's file changes (no budget yet).
 // - With SHOT_DIR set, editor-selection.png, editor-edited.png, and the slash menu,
-//   toolbar, rich blocks and spelling menu in light and dark are written there.
+//   toolbar, rich blocks, spelling menu, a page embed and Mentioned in in light and dark
+//   are written there.
 // Run in profile mode (README).
 import 'dart:io';
 import 'dart:typed_data';
@@ -53,6 +55,39 @@ const _budgets = <String, double?>{
 
 // Reported only: docs/05 §6 sets no budget for these.
 const _fileBudgets = <String, double?>{'Thread open': null, 'Image paste': null};
+// From the embedded page's file changing on disk (the vault's watcher and change event
+// included) to the embed showing it.
+const _embedBudgets = <String, double?>{'Embed update after its page changes': null};
+
+// A page embedding a section of another, and pages naming it without a link.
+const _garden = '''# Garden plan
+
+What goes in this spring.
+
+![[Beds#Raised beds]]
+
+Last line.
+''';
+
+const _beds = '''# Beds
+
+## Raised beds
+
+- Tomatoes and basil in the south bed
+- Lettuce under the netting
+- Beans up the trellis
+
+Water every other evening.
+
+## Paths
+
+Gravel, not bark.
+''';
+
+const _mentioning = {
+  'Sunday.md': '# Sunday\n\nWalked through the garden plan with Sam before lunch.\n',
+  'Seeds.md': '# Seeds\n\nOrder these before the Garden plan is final.\n\nSee also [[Beds]].\n',
+};
 
 // A keystroke with each check's result drawn before the next, under the keystroke budget;
 // the check itself (on a bridge worker) is reported only.
@@ -606,6 +641,31 @@ void main() {
     _report('Threads and files on a short note', _fileBudgets, await timer.collect(), factor);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
+  testWidgets('a page embed shows its page again when the page changes', (tester) async {
+    final factor = _budgetFactor();
+    final home = throwawayHome();
+    final target = File('${home.path}/CortexMD/Target.md')
+      ..writeAsStringSync('# Target\n\nVersion 0.\n');
+    File('${home.path}/CortexMD/Host.md')
+        .writeAsStringSync('# Host\n\nAbove.\n\n![[Target]]\n\nBelow.\n');
+    final workspace = await startRealApp(tester, home);
+    await _open(tester, workspace, 'Host.md');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Version 0.'), findsOneWidget);
+    final timer = FrameTimer();
+
+    for (var round = 1; round <= _rounds; round++) {
+      final text = 'Version $round.';
+      await timer.time(
+        'Embed update after its page changes',
+        () => target.writeAsStringSync('# Target\n\n$text\n'),
+        () => find.text(text).evaluate().isNotEmpty,
+      );
+      await tester.pump(_settle);
+    }
+    _report('A page embed on a short note', _embedBudgets, await timer.collect(), factor);
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
   final shots = Platform.environment['SHOT_DIR'];
   testWidgets('screenshots of the editor', (tester) async {
     final home = throwawayHome();
@@ -734,6 +794,35 @@ void main() {
       await tester.pump(_settle);
       await _shoot(boundary, '$shots/editor-thread-$name.png');
       editor.review!.close();
+      await tester.pump(_settle);
+    }
+  }, skip: shots == null);
+
+  testWidgets('screenshots of a page embed and Mentioned in, light and dark', (tester) async {
+    final home = throwawayHome();
+    File('${home.path}/CortexMD/Garden plan.md').writeAsStringSync(_garden);
+    File('${home.path}/CortexMD/Beds.md').writeAsStringSync(_beds);
+    for (final MapEntry(key: path, value: text) in _mentioning.entries) {
+      File('${home.path}/CortexMD/$path').writeAsStringSync(text);
+    }
+    final boundary = GlobalKey();
+    final workspace = await startRealApp(tester, home, boundary: boundary);
+    await _open(tester, workspace, 'Garden plan.md');
+    final lines = find.descendant(of: find.byType(EditorView), matching: find.byType(Scrollable));
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      workspace.appearance.setTheme(theme);
+      await tester.pump(const Duration(seconds: 1));
+      final name = theme.name;
+      await _shoot(boundary, '$shots/editor-embed-$name.png');
+      await tester.scrollUntilVisible(find.text('Mentioned in'), 300, scrollable: lines.first);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-mentioned-in-$name.png');
+      await tester.scrollUntilVisible(
+        find.text('What goes in this spring.'),
+        -300,
+        scrollable: lines.first,
+      );
       await tester.pump(_settle);
     }
   }, skip: shots == null);

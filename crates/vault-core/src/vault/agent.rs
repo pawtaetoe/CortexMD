@@ -94,8 +94,9 @@ impl Vault {
         })
     }
 
-    // Lines `start` to `end` (1-based, inclusive) of a note, or of an attachment's text as
-    // the index extracted it, `[page N]` markers included (docs/02 §3, kb_read).
+    // Lines `start` to `end` (1-based, inclusive) of a note or a page's views file, or of an
+    // attachment's text as the index extracted it, `[page N]` markers included (docs/02 §3,
+    // kb_read).
     pub fn read_lines(
         &self,
         path: &VaultPath,
@@ -106,6 +107,9 @@ impl Vault {
             let (text, rev) = self.read_text(path)?;
             let frontmatter = Envelope::split(&text).frontmatter_map();
             (text, rev, frontmatter)
+        } else if path.is_views() {
+            let (text, rev) = self.read_text(path)?;
+            (text, rev, None)
         } else {
             let (text, rev) = self.indexer.attachment_text(path)?.ok_or_else(|| {
                 VaultError::NotFound(format!("the extracted text of {}", path.as_str()))

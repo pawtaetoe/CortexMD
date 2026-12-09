@@ -115,55 +115,6 @@ class CalendarTask {
           done == other.done;
 }
 
-class FolderPage {
-  final String path;
-  final String title;
-  final String? icon;
-  final String rev;
-  final String propertiesJson;
-
-  const FolderPage({
-    required this.path,
-    required this.title,
-    this.icon,
-    required this.rev,
-    required this.propertiesJson,
-  });
-
-  @override
-  int get hashCode =>
-      path.hashCode ^ title.hashCode ^ icon.hashCode ^ rev.hashCode ^ propertiesJson.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is FolderPage &&
-          runtimeType == other.runtimeType &&
-          path == other.path &&
-          title == other.title &&
-          icon == other.icon &&
-          rev == other.rev &&
-          propertiesJson == other.propertiesJson;
-}
-
-class FolderPages {
-  final List<FolderPage> pages;
-  final bool more;
-
-  const FolderPages({required this.pages, required this.more});
-
-  @override
-  int get hashCode => pages.hashCode ^ more.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is FolderPages &&
-          runtimeType == other.runtimeType &&
-          pages == other.pages &&
-          more == other.more;
-}
-
 class PropertyEdit {
   final String key;
   final String? valueJson;

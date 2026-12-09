@@ -5,6 +5,7 @@ import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:cortexmd/src/ui/tokens.dart';
@@ -112,7 +113,7 @@ void main() {
 
   testWidgets('New page adds an Untitled page and opens it', (tester) async {
     final backend = await pumpShell(tester);
-    await tester.tap(find.text('New page'));
+    await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('New page')));
     await tester.pumpAndSettle();
 
     expect(backend.created, 1);

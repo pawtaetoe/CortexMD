@@ -23,6 +23,7 @@ const _everything = [
   'Open in new tab',
   'Copy file path',
   'Copy page contents',
+  'Pin to sidebar',
   'Duplicate',
   'Rename',
   'Add sub-page',
@@ -31,6 +32,8 @@ const _everything = [
   'Show as document',
   'Show as table',
   'Show as kanban',
+  'Show as gallery',
+  'Show as list',
   // The strips: the notes' width, then the page's font and text size.
   'Page width',
   'S',

@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
     Actor, ActorKind, Annotation, DueFilter, EventDates, ListedTask, Moved, NoteDraft,
-    ProjectedEdit, RevHash, ReviewMode, SearchFilter, SectionMode, SessionLog, TaskQuery,
-    TaskStatus, Vault, VaultError, VaultPath, YamlMapping, is_date,
+    ProjectedEdit, RevHash, ReviewMode, SavedView, SearchFilter, SectionMode, SessionLog,
+    TaskQuery, TaskStatus, Vault, VaultError, VaultPath, ViewQuery, YamlMapping, is_date,
+    view_value,
 };
 
 use crate::clock::Clock;
@@ -17,9 +18,9 @@ use crate::github_host::GitHubHost;
 use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
-    LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode, PatchSectionParams, PathParams,
-    ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams, TaskStatusParam,
-    TasksParams,
+    FolderViewParams, LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
+    PatchSectionParams, ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams,
+    TaskStatusParam, TasksParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
@@ -28,6 +29,8 @@ const MAX_TASK_LIMIT: usize = 500;
 // Where project notes live, as vault-core keeps them (docs/02 §3).
 const PROJECTS_DIR: &str = "projects";
 const SNIPPET_LINES: usize = 2;
+// Pages one kb_outline unlinked list holds.
+const UNLINKED_PAGES: usize = 20;
 const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
 read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
 with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_review_note \
@@ -144,9 +147,10 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). Inspect structure before reading."
+        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). With unlinked: true, also the pages naming its title without linking it (unlinked: path, title, rev_hash, and each mention's line and sentence), 20 pages at a time from unlinked_from; unlinked_next continues. Inspect structure before reading."
     )]
-    async fn kb_outline(&self, Parameters(params): Parameters<PathParams>) -> CallToolResult {
+    async fn kb_outline(&self, Parameters(params): Parameters<OutlineParams>) -> CallToolResult {
+        let (unlinked, unlinked_from) = (params.unlinked, params.unlinked_from);
         let result = self
             .on_parsed(
                 &params.path,
@@ -158,7 +162,15 @@ impl CortexMcp {
                             .map_err(|error| error.naming(path.as_str()))?,
                         None => vault.outline(&path)?,
                     };
-                    Ok(json!({
+                    // A guest sees only the pages shared with them, so no unlinked list
+                    // reaches past them.
+                    let mentions = match (unlinked, lens) {
+                        (true, None) => {
+                            Some(vault.unlinked_mentions(&path, unlinked_from, UNLINKED_PAGES)?)
+                        }
+                        _ => None,
+                    };
+                    let mut outline = json!({
                         "path": side.name(path.as_str()),
                         "rev_hash": outline.rev_hash.as_str(),
                         "headings": outline.headings.iter().map(|heading| json!({
@@ -172,7 +184,21 @@ impl CortexMcp {
                             "line": link.line,
                             "snippet": link.snippet,
                         })).collect::<Vec<Value>>(),
-                    }))
+                    });
+                    if let Some(mentions) = mentions {
+                        outline["unlinked"] = mentions.pages.iter().map(|page| json!({
+                            "path": side.name(&page.path),
+                            "title": page.title,
+                            "rev_hash": page.rev_hash.as_str(),
+                            "mentions": page.mentions.iter().map(|mention| json!({
+                                "line": mention.line,
+                                "sentence": format!("{}{}{}", mention.before, mention.name, mention.after),
+                            })).collect::<Vec<Value>>(),
+                            "more_mentions": page.more,
+                        })).collect::<Vec<Value>>().into();
+                        outline["unlinked_next"] = json!(mentions.next);
+                    }
+                    Ok(outline)
                 },
             )
             .await;
@@ -550,6 +576,97 @@ impl CortexMcp {
     }
 
     #[tool(
+        description = "A page's saved folder views and the sub-pages one keeps. Lists every view (name, layout: table, kanban, gallery or list, filter, sort, show, group) from <page>.views.yaml beside the page, warnings for what in that file couldn't be read, and the pages the chosen view keeps in its order (path, title, rev_hash, properties, and relations: properties whose values are [[links]], with the pages they name). Read or edit the views file itself as plain YAML at views_file."
+    )]
+    async fn kb_folder_view(
+        &self,
+        Parameters(params): Parameters<FolderViewParams>,
+    ) -> CallToolResult {
+        let limit = params.limit.min(MAX_TASK_LIMIT);
+        let result = self
+            .on_parsed(
+                &params.path,
+                Access::Read,
+                move |vault, _, side, path, lens| {
+                    if lens.is_some() {
+                        let message = "saved views aren't shared with guests";
+                        return Err(ToolError::Invalid(message.to_owned()));
+                    }
+                    let saved = vault.folder_views(&path)?;
+                    let chosen = match &params.view {
+                        Some(name) => Some(
+                            saved
+                                .views
+                                .iter()
+                                .find(|view| view.name.to_lowercase() == name.trim().to_lowercase())
+                                .ok_or_else(|| {
+                                    ToolError::Invalid(format!("{} has no view called {name}", path.as_str()))
+                                })?,
+                        ),
+                        None => saved.views.first(),
+                    };
+                    let (filters, sorts) = chosen
+                        .map(|view| (view.filters.as_slice(), view.sorts.as_slice()))
+                        .unwrap_or_default();
+                    let query = ViewQuery {
+                        filters,
+                        sorts,
+                        search: "",
+                        previews: false,
+                    };
+                    let listed = vault.view_pages(&path, query)?;
+                    let views_text = |view: &SavedView| -> Value {
+                        serde_json::to_value(view_value(view)).unwrap_or(Value::Null)
+                    };
+                    let pages: Vec<Value> = listed
+                        .pages
+                        .iter()
+                        .take(limit)
+                        .map(|page| {
+                            let relations: serde_json::Map<String, Value> = page
+                                .relations
+                                .iter()
+                                .map(|(key, pages)| {
+                                    let named = pages
+                                        .iter()
+                                        .map(|page| {
+                                            json!({
+                                                "path": page.path.as_deref().map(|path| side.name(path)),
+                                                "title": page.title,
+                                            })
+                                        })
+                                        .collect();
+                                    (key.clone(), Value::Array(named))
+                                })
+                                .collect();
+                            json!({
+                                "path": side.name(&page.note.path),
+                                "title": page.note.title,
+                                "rev_hash": page.note.rev_hash.as_str(),
+                                "properties": serde_json::from_str::<Value>(&page.note.properties)
+                                    .unwrap_or(Value::Null),
+                                "relations": relations,
+                            })
+                        })
+                        .collect();
+                    Ok(json!({
+                        "path": side.name(path.as_str()),
+                        "views_file": path.views_file().map(|file| side.name(file.as_str())),
+                        "views_rev_hash": saved.rev.as_ref().map(RevHash::as_str),
+                        "views": saved.views.iter().map(views_text).collect::<Vec<Value>>(),
+                        "warnings": saved.warnings,
+                        "view": chosen.map(|view| view.name.clone()),
+                        "total": listed.total,
+                        "kept": listed.pages.len(),
+                        "pages": pages,
+                    }))
+                },
+            )
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
         description = "Creates an event page: kb_create_note with date, and optional end, time and end_time properties. Returns path and rev_hash."
     )]
     async fn cal_create_event(
@@ -848,7 +965,9 @@ impl ServerHandler for CortexMcp {
 // A note path with or without `.md`, or an `.attachments/` path as it is.
 fn note_path(input: &str) -> ToolResult<VaultPath> {
     let input = input.trim();
-    let is_file = input.ends_with(".md") || input.starts_with(".attachments/");
+    let is_file = input.ends_with(".md")
+        || input.ends_with(".views.yaml")
+        || input.starts_with(".attachments/");
     let path = if is_file {
         input.to_owned()
     } else {

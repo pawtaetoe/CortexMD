@@ -186,7 +186,7 @@ class SpellLines {
   }
 
   void ignore(String word) {
-    _speller?.ignore(word);
+    _source.ignore(word);
     _forget(word, anyCase: false);
   }
 

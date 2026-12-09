@@ -7,10 +7,12 @@ import 'package:flutter/material.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../rust/api/tasks.dart';
 import '../../state/page_paths.dart';
+import '../../state/tabs_state.dart';
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../keys.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../popup.dart';
@@ -511,7 +513,7 @@ class TaskRow extends StatelessWidget {
         overdue: !task.done && task.due != null && task.due!.compareTo(tasks.today) < 0,
         today: tasks.today,
         onTick: (done) => tasks.tick(rowKey, done),
-        onOpen: () => workspace.openTask(task),
+        onOpen: (where) => workspace.openTask(task, where),
       ),
     );
   }
@@ -541,7 +543,7 @@ class _TaskBody extends StatelessWidget {
   final bool overdue;
   final String today;
   final ValueChanged<bool> onTick;
-  final VoidCallback onOpen;
+  final ValueChanged<OpenIn> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -614,7 +616,8 @@ class _TaskBody extends StatelessWidget {
         ),
         Expanded(
           child: Pressable(
-            onPressed: onOpen,
+            onPressed: () => onOpen(clickIntent()),
+            onMiddleClick: () => onOpen(clickIntent(middle: true)),
             label: 'Open ${task.title} at this task',
             padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 6),
             child: words,

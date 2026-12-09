@@ -194,21 +194,6 @@ pub(crate) struct ListedRange {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ListedFolderNote {
-    pub path: String,
-    pub title: String,
-    pub icon: Option<String>,
-    pub rev: String,
-    pub properties: serde_json::Value,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ListedFolder {
-    pub notes: Vec<ListedFolderNote>,
-    pub more: bool,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct ListedShare {
     pub user: String,
     pub name: String,

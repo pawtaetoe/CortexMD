@@ -53,17 +53,15 @@ final _cases = [
   _Case('to-do [x]', [_type('[x] dt')], '- [x] dt\n'),
   _Case('code fence', [_type('```js dt')], '```js\ndt\n```\n'),
   _Case('code fence, no language', [_type('``` dt')], '```\ndt\n```\n'),
-  // No shortcut: md-codec escapes them so they read back as text.
+  _Case('divider', [_type('---dt')], '---\n\ndt\n'),
+  _Case('equation', [_type(r'$$ x^2')], '\$\$\nx^2\n\$\$\n'),
+  // No shortcut: text, which md-codec escapes where it would read back as a block.
+  _Case('divider, undo', [_type('---'), _key('ctrl+z'), _type('dt')], '---dt\n'),
+  _Case('dashes after text stay text', [_type('a---')], 'a---\n'),
   _Case(
-    'three dashes stay text',
-    [_type('--- dt')],
-    r'\--- dt'
-        '\n',
-  ),
-  _Case(
-    'two dollars stay text',
-    [_type(r'$$ dt')],
-    r'&#36;$ dt'
+    'two dollars and a letter stay text',
+    [_type(r'$$dt')],
+    r'&#36;$dt'
         '\n',
   ),
   _Case('trigger mid-line stays text', [_type('a [] dt')], 'a [] dt\n'),
@@ -85,6 +83,21 @@ final _cases = [
   _Case('slash divider', [_type('/divider'), _settle, _key('Return'), _type('dt')], '---\n\ndt\n'),
   _Case('page link [[', [_type('[[Oth'), _settle, _key('Return'), _type(' dt')], '[[Other]] dt\n'),
   _Case('page link @', [_type('@Oth'), _settle, _key('Return'), _type(' dt')], '[[Other]] dt\n'),
+  _Case('page embed ![[', [
+    _type('![[Oth'),
+    _settle,
+    _key('Return'),
+    _type('dt'),
+  ], '![[Other]]\n\ndt\n'),
+  _Case('slash embed', [
+    _type('/embed'),
+    _settle,
+    _key('Return'),
+    _type('Oth'),
+    _settle,
+    _key('Return'),
+    _type('dt'),
+  ], '![[Other]]\n\ndt\n'),
   _Case('to-do, Enter, more', [
     _type('[] dt'),
     _key('Return'),

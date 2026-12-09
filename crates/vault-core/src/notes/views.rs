@@ -350,7 +350,8 @@ pub fn views_yaml(views: &[SavedView]) -> String {
     format!("{HEADER}{body}")
 }
 
-fn view_value(view: &SavedView) -> Value {
+// One view as the file writes it.
+pub fn view_value(view: &SavedView) -> Value {
     let mut fields = Mapping::new();
     fields.insert(NAME.into(), view.name.clone().into());
     fields.insert(LAYOUT.into(), view.layout.as_str().into());

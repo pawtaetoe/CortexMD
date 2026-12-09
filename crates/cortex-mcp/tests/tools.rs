@@ -155,6 +155,7 @@ async fn every_tool_is_listed() {
             "kb_briefing",
             "kb_capture",
             "kb_create_note",
+            "kb_folder_view",
             "kb_log_session",
             "kb_move_note",
             "kb_outline",
@@ -698,6 +699,63 @@ async fn kb_tasks_lists_every_task_line_with_its_filters() {
         call(json!({ "page": "gone" })).await.ok()["tasks"],
         json!([])
     );
+}
+
+#[tokio::test]
+async fn kb_folder_view_lists_a_saved_views_pages_and_reads_its_file() {
+    let views = "views:\n- name: All\n  layout: table\n\
+                 - name: Open\n  layout: list\n  filter:\n  - property: status\n    is not: done\n  \
+                 sort:\n  - property: title\n    order: descending\n  colour: red\n";
+    let harness = connect(&[
+        ("people/ann.md", "---\ntitle: Ann\n---\n"),
+        ("work.md", "# Work\n"),
+        ("work.views.yaml", views),
+        (
+            "work/a.md",
+            "---\ntitle: A\nstatus: active\nowner: \"[[people/ann]]\"\n---\n",
+        ),
+        ("work/b.md", "---\ntitle: B\n---\n"),
+        ("work/c.md", "---\ntitle: C\nstatus: done\n---\n"),
+    ])
+    .await;
+    let titles = |listed: &Value| -> Vec<String> {
+        listed["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|page| page["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let call = |args: Value| harness.call("kb_folder_view", args);
+
+    let first = call(json!({ "path": "work" })).await.ok();
+    assert_eq!(first["view"], "All");
+    assert_eq!(titles(&first), ["A", "B", "C"]);
+    assert_eq!(first["views_file"], "work.views.yaml");
+    assert_eq!(first["views"][1]["filter"][0]["is not"], "done");
+    assert_eq!(first["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        first["pages"][0]["relations"]["owner"][0],
+        json!({ "path": "people/ann.md", "title": "Ann" })
+    );
+    assert_eq!(first["pages"][0]["properties"]["status"], "active");
+
+    let open = call(json!({ "path": "work.md", "view": "open" }))
+        .await
+        .ok();
+    assert_eq!(titles(&open), ["B", "A"]);
+    assert_eq!(
+        (open["total"].clone(), open["kept"].clone()),
+        (json!(3), json!(2))
+    );
+    let missing = call(json!({ "path": "work", "view": "Later" })).await;
+    assert_eq!(missing.error_code(), "PATH_INVALID");
+
+    let file = harness
+        .call("kb_read", json!({ "path": "work.views.yaml" }))
+        .await
+        .ok();
+    assert_eq!(file["text"], views);
 }
 
 #[test]

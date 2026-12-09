@@ -44,7 +44,8 @@ pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};
 pub use notes::tasks::{Priority, Task};
 pub use notes::views::{
-    Condition, SavedView, ViewFilter, ViewLayout, ViewSort, ViewsFile, read_views, views_yaml,
+    Condition, SavedView, ViewFilter, ViewLayout, ViewSort, ViewsFile, read_views, view_value,
+    views_yaml,
 };
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
 pub use store::hash::RevHash;

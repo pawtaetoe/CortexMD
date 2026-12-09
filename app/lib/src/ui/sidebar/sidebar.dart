@@ -141,28 +141,30 @@ class _Header extends StatelessWidget {
     final onVault = this.onVault;
     return Row(
       children: [
-        Flexible(
-          child: onVault == null
-              ? Padding(
-                  padding: const EdgeInsets.only(left: Space.sm),
-                  child: name,
-                )
-              : Pressable(
-                  onPressed: onVault,
-                  label: 'Vault: $vault. Switch vaults',
-                  child: ExcludeSemantics(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: name),
-                        const SizedBox(width: 2),
-                        Icon(Icons.unfold_more, size: 14, color: palette.muted),
-                      ],
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: onVault == null
+                ? Padding(
+                    padding: const EdgeInsets.only(left: Space.sm),
+                    child: name,
+                  )
+                : Pressable(
+                    onPressed: onVault,
+                    label: 'Notes folder: $vault. Switch notes folder',
+                    child: ExcludeSemantics(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(child: name),
+                          const SizedBox(width: 2),
+                          Icon(Icons.unfold_more, size: 14, color: palette.muted),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+          ),
         ),
-        const Spacer(),
         Pressable(
           onPressed: onNewPage,
           child: Row(

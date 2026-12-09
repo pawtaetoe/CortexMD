@@ -95,7 +95,7 @@ void main() {
       await _shoot(boundary, '$out/conflict-compare-$name.png');
       await _escape(tester);
 
-      await _press(tester, RegExp('^Vault: '));
+      await _press(tester, RegExp('^Notes folder: '));
       await tester.pump(_settle);
       await _shoot(boundary, '$out/vault-switcher-$name.png');
       await _escape(tester);

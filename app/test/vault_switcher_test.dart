@@ -16,7 +16,7 @@ import 'support/shell_harness.dart';
 Workspace _workspace(WidgetTester tester) => tester.widget<Shell>(find.byType(Shell)).workspace;
 
 Future<void> _openPanel(WidgetTester tester) async {
-  await tester.tap(find.bySemanticsLabel('Vault: vault. Switch vaults'));
+  await tester.tap(find.bySemanticsLabel('Notes folder: vault. Switch notes folder'));
   await tester.pumpAndSettle();
 }
 
@@ -25,7 +25,7 @@ void main() {
     await pumpShell(tester);
     final counts = BuildCounts()..start();
     await _openPanel(tester);
-    expect(find.text('Vaults'), findsOneWidget);
+    expect(find.text('Notes folders'), findsOneWidget);
     expect(find.bySemanticsLabel('vault, open'), findsOneWidget);
     expect(find.text('Work notes'), findsOneWidget);
     expect(find.text('/home/me/Work notes'), findsOneWidget);
@@ -41,7 +41,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Open Work notes'));
     await tester.pumpAndSettle();
     expect(backend.vaultsOpened, ['/home/me/Work notes']);
-    expect(find.text('Vaults'), findsNothing);
+    expect(find.text('Notes folders'), findsNothing);
     expect(identical(_workspace(tester), before), isFalse);
   });
 
@@ -66,7 +66,7 @@ void main() {
     await tester.tap(find.text('Open another folder…'));
     await tester.pumpAndSettle();
     expect(backend.foldersChecked, ['/home/me/Recipes']);
-    expect(find.textContaining('Use “Recipes” as your vault?'), findsOneWidget);
+    expect(find.textContaining('Use “Recipes” as your notes folder?'), findsOneWidget);
     expect(find.textContaining('its 12 Markdown files as pages'), findsOneWidget);
 
     await tester.tap(find.text('Use this folder'));
@@ -86,7 +86,7 @@ void main() {
     await tester.tap(find.text('Open vault folder…'));
     await tester.pumpAndSettle();
     expect(backend.foldersChecked, ['/home/me/Recipes']);
-    expect(find.textContaining('Use “Recipes” as your vault?'), findsOneWidget);
+    expect(find.textContaining('Use “Recipes” as your notes folder?'), findsOneWidget);
   });
 
   testWidgets('a cancelled pick changes nothing; a refused folder offers another', (tester) async {

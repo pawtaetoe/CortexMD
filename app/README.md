@@ -59,4 +59,6 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `parity_screenshot_test.dart` writes `properties-{status,date}-<theme>.png` (the status menu and the date picker), `page-art-<theme>.png` (an icon and a cover), `read-only-<theme>.png`, `search-<theme>.png` (results with snippets) and `template-<theme>.png` (the New from template dialog), over the test `FakeBackend`, into `SHOT_DIR`.
 
+`parity3_screenshot_test.dart` writes `conflict-notice-<theme>.png` (a conflict copy naming its page), `conflict-compare-<theme>.png` (Compare versions), `vault-switcher-<theme>.png`, `space-menu-<theme>.png` (an owner's space menu) and `vault-notices-<theme>.png` (the network, renamed and space-removed notices), over the test `FakeBackend`, into `SHOT_DIR`.
+
 `shell_parts_screenshot_test.dart` writes `breadcrumbs-<theme>.png` (a long trail folded, with a crumb's list open), `page-menu-look-<theme>.png` (the page menu's width, font and text size strips) and `tab-overflow-<theme>.png` (a full tab strip with All open tabs open), over the test `FakeBackend`, into `SHOT_DIR`.

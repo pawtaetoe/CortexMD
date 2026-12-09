@@ -169,6 +169,22 @@ void main() {
     expect(find.text('Body of Journal.'), findsOneWidget);
   });
 
+  testWidgets('a short window shows fewer chips in a busy day, and nothing overflows', (
+    tester,
+  ) async {
+    final today = todayDay();
+    final backend = FakeBackend();
+    for (final path in ['Journal.md', 'Reading list.md', 'Projects.md', 'Projects/Native app.md']) {
+      backend.properties[path] = {'date': today};
+    }
+    await pumpShell(tester, backend: backend, size: const Size(1200, 560));
+    await _openCalendar(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining(RegExp(r'^\+\d more$')), findsOneWidget);
+    expect(find.byType(EventChip).evaluate().length, lessThan(3));
+  });
+
   testWidgets('Next and Today turn the month, and Week and Agenda list the same events', (
     tester,
   ) async {

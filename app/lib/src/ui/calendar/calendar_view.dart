@@ -578,10 +578,25 @@ class _MonthDay extends StatelessWidget {
   final bool lastColumn;
   final bool lastRow;
 
+  // How many chips fit in `height` under the day's number, leaving room for "+N more" when
+  // some are left out; at most three.
+  static int fitting(int count, double height, TextScaler scaler) {
+    final chip = scaler.scale(Font.small) * EventChip._lineHeight + 6;
+    final more = scaler.scale(_moreSize) * 1.4 + 2;
+    final room = height - _numberSize;
+    var shown = count.clamp(0, _MonthGrid._shown);
+    while (shown > 0 && shown * chip + (count > shown ? more : 0) > room) {
+      shown--;
+    }
+    return shown;
+  }
+
+  static const _numberSize = 24.0;
+  static const _moreSize = 11.0;
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final more = events.length - _MonthGrid._shown;
     final count = events.length;
     return Semantics(
       label:
@@ -603,29 +618,44 @@ class _MonthDay extends StatelessWidget {
           onNewEvent: onNewEvent,
           child: Padding(
             padding: const EdgeInsets.all(4),
-            child: ClipRect(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Align(
-                    alignment: Alignment.topLeft,
-                    child: _DayNumber(day: day, today: today, dim: !inMonth),
+            // A short window shows fewer chips, so nothing overflows the cell.
+            child: LayoutBuilder(
+              builder: (context, size) {
+                final shown = fitting(count, size.maxHeight, MediaQuery.textScalerOf(context));
+                final more = count - shown;
+                return ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.topCenter,
+                    minHeight: 0,
+                    maxHeight: double.infinity,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Align(
+                          alignment: Alignment.topLeft,
+                          child: _DayNumber(day: day, today: today, dim: !inMonth),
+                        ),
+                        for (final event in events.take(shown))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
+                          ),
+                        if (more > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2, left: 6),
+                            child: Text(
+                              '+$more more',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: _moreSize, color: palette.muted),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                  for (final event in events.take(_MonthGrid._shown))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
-                    ),
-                  if (more > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2, left: 6),
-                      child: Text(
-                        '+$more more',
-                        style: TextStyle(fontSize: 11, color: palette.muted),
-                      ),
-                    ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ),

@@ -1,15 +1,20 @@
 // Screenshots of the page header's breadcrumbs, the page menu's width and text size strips
 // and a full tab strip with its list open, in SHOT_DIR, light then dark, over the test
-// fakes: breadcrumbs-<theme>.png, page-menu-look-<theme>.png and tab-overflow-<theme>.png.
+// fakes: breadcrumbs-<theme>.png, page-menu-look-<theme>.png and tab-overflow-<theme>.png;
+// then pinned-<theme>.png, new-tab-<theme>.png and sync-<look>-<theme>.png.
 // Skips when SHOT_DIR is unset (README).
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,6 +108,99 @@ void main() {
       expect(find.byType(TabStrip), findsOneWidget);
     }
   }, skip: out == null);
+
+  testWidgets('screenshots of the Pinned section, the New tab and the sync mark', (tester) async {
+    final backend = FakeBackend(paired: true)
+      ..sync = SyncStatus(
+        reach: SyncReach.online,
+        state: SyncState.idle,
+        lastSynced: DateTime(2026, 12, 9, 10, 30).millisecondsSinceEpoch ~/ 1000,
+      );
+    backend.device.write('pins:/vault', ['Journal.md', 'server:Roadmap.md', 'Projects.md']);
+    final boundary = GlobalKey();
+    tester.view
+      ..physicalSize = const Size(1440, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundary,
+        child: CortexMdApp(start: () async => backend),
+      ),
+    );
+    await tester.pump(_settle);
+    final workspace = tester.widget<Shell>(find.byType(Shell)).workspace;
+    await workspace.refreshTrees();
+    for (final (path, title) in [
+      ('Reading list.md', 'Reading list'),
+      ('server:Team notes.md', 'Team notes'),
+      ('Projects/Native app.md', 'Native app'),
+      ('Journal.md', 'Journal'),
+    ]) {
+      await workspace.openPage(path, title);
+      await tester.pump(_settle);
+    }
+
+    for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+      final name = theme.name;
+      workspace.appearance.setTheme(theme);
+      await tester.pump(_settle);
+      await _shootPart(boundary, const Rect.fromLTWH(0, 0, 384, 460), '$out/pinned-$name.png');
+
+      workspace.tabs.open(const NewTabTarget());
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/new-tab-$name.png');
+      workspace.tabs.close(workspace.tabs.tabs.value.last.id);
+      await tester.pump(_settle);
+
+      final heading = tester.getRect(find.byType(SyncMark)).inflate(4);
+      final strip = Rect.fromLTRB(0, heading.top, 384, heading.bottom);
+      for (final (look, status) in [
+        ('synced', backend.sync),
+        ('syncing', const SyncStatus(reach: SyncReach.online, state: SyncState.syncing)),
+        ('offline', const SyncStatus(reach: SyncReach.offline, state: SyncState.idle)),
+        ('attention', const SyncStatus(reach: SyncReach.refused, state: SyncState.idle)),
+      ]) {
+        workspace.sync.heard(
+          jsonEncode({
+            'reach': status.reach?.name,
+            'state': status.state.name,
+            'lastSynced': status.lastSynced,
+          }),
+        );
+        await tester.pump(_settle);
+        await _shootPart(boundary, strip, '$out/sync-$look-$name.png');
+      }
+      // Its tooltip, on hover.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(find.byType(SyncFace)));
+      await tester.pump(const Duration(seconds: 2));
+      await _shootPart(
+        boundary,
+        Rect.fromLTRB(0, heading.top - 8, 520, heading.bottom + 60),
+        '$out/sync-tooltip-$name.png',
+      );
+      await mouse.removePointer();
+      await tester.pump(_settle);
+    }
+  }, skip: out == null);
+}
+
+// The part `rect` of the window, at twice its size so a small mark reads.
+Future<void> _shootPart(GlobalKey boundary, Rect rect, String path) async {
+  final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  final whole = await render.toImage(pixelRatio: 2);
+  final recorder = ui.PictureRecorder();
+  final size = rect.size * 2;
+  Canvas(recorder).drawImageRect(
+    whole,
+    Rect.fromLTWH(rect.left * 2, rect.top * 2, size.width, size.height),
+    Offset.zero & size,
+    Paint(),
+  );
+  final part = await recorder.endRecording().toImage(size.width.round(), size.height.round());
+  final png = await part.toByteData(format: ui.ImageByteFormat.png);
+  File(path).writeAsBytesSync(png!.buffer.asUint8List());
 }
 
 const _tabTitles = [

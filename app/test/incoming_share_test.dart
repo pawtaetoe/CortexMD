@@ -15,8 +15,11 @@ import 'support/shell_harness.dart';
 
 const _link = 'A great read https://example.com/post';
 
-IncomingFile _picture(String name) =>
-    (name: name, size: () async => 3, read: () async => Uint8List.fromList([1, 2, 3]));
+IncomingFile _picture(String name) => (
+  name: name,
+  size: () async => 3,
+  read: () async => Uint8List.fromList([1, 2, 3]),
+);
 
 Future<void> _share(WidgetTester tester, IncomingShare share) async {
   final context = tester.element(find.byType(Shell));
@@ -27,9 +30,20 @@ Future<void> _share(WidgetTester tester, IncomingShare share) async {
 Finder _inSheet(String text) =>
     find.descendant(of: find.byType(ShareSheet), matching: find.text(text));
 
+// The sheet's title field, holding `text`.
+Finder _titled(String text) => find.descendant(
+  of: find.byType(ShareSheet),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is EditableText && widget.controller.text == text,
+  ),
+);
+
 // Types `query` in the sheet's page search, and waits out its pause.
 Future<void> _find(WidgetTester tester, String query) async {
-  final field = find.descendant(of: find.byType(ShareSheet), matching: find.byType(TextField));
+  final field = find.descendant(
+    of: find.byType(ShareSheet),
+    matching: find.byType(TextField),
+  );
   await tester.enterText(field, query);
   await tester.pump(const Duration(milliseconds: 200));
   await tester.pumpAndSettle();
@@ -46,36 +60,62 @@ void main() {
     expect([for (final image in share.images) image.name], ['photo.jpg']);
     expect(share.title, _link);
     expect(
-      shareOf([SharedMediaFile(path: '/cache/clip.mp4', type: SharedMediaType.video)]),
+      shareOf([
+        SharedMediaFile(path: '/cache/clip.mp4', type: SharedMediaType.video),
+      ]),
       isNull,
     );
-    expect(shareOf([SharedMediaFile(path: '  ', type: SharedMediaType.text)]), isNull);
+    expect(
+      shareOf([SharedMediaFile(path: '  ', type: SharedMediaType.text)]),
+      isNull,
+    );
   });
 
-  test('a new page is titled by the subject, the first line or the picture', () {
-    expect(const IncomingShare(text: 'Line one\nLine two').title, 'Line one');
-    expect(const IncomingShare(text: 'Body', subject: 'Post').title, 'Post');
-    expect(IncomingShare(text: '', images: [_picture('cat.png')]).title, 'cat.png');
-    expect(IncomingShare(text: 'x' * 120).title, '${'x' * 80}…');
-  });
+  test(
+    'a new page is titled by the subject, the first line or the picture',
+    () {
+      expect(const IncomingShare(text: 'Line one\nLine two').title, 'Line one');
+      expect(const IncomingShare(text: 'Body', subject: 'Post').title, 'Post');
+      expect(
+        IncomingShare(text: '', images: [_picture('cat.png')]).title,
+        'cat.png',
+      );
+      expect(IncomingShare(text: 'x' * 120).title, '${'x' * 80}…');
+    },
+  );
 
   testWidgets('a share saves as a new page, which opens', (tester) async {
     final fake = await pumpShell(tester);
     await _share(tester, const IncomingShare(text: _link));
     expect(find.text('Save to CortexMD'), findsOneWidget);
-    expect(find.text(_link), findsNWidgets(2));
+    expect(find.text(_link), findsOneWidget);
+    expect(_titled('A great read'), findsOneWidget);
 
-    await tester.enterText(find.widgetWithText(TextField, _link), 'Reading');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'A great read'),
+      'Reading',
+    );
     await tester.tap(find.text('Save as new page'));
     await tester.pumpAndSettle();
     expect(fake.sharedIn, [('Reading.md', _link)]);
     expect(find.text('Save to CortexMD'), findsNothing);
     final current = shellWorkspace(tester).tabs.current.value;
-    expect(current, isA<PageTarget>().having((page) => page.path, 'path', 'Reading.md'));
+    expect(
+      current,
+      isA<PageTarget>().having((page) => page.path, 'path', 'Reading.md'),
+    );
     expect(find.text('Saved to “Reading”.'), findsOneWidget);
   });
 
-  testWidgets('a share goes at the end of a page found by name', (tester) async {
+  testWidgets('a link-only share is titled by its host', (tester) async {
+    await pumpShell(tester);
+    await _share(tester, const IncomingShare(text: 'https://example.com/post'));
+    expect(_titled('example.com'), findsOneWidget);
+  });
+
+  testWidgets('a share goes at the end of a page found by name', (
+    tester,
+  ) async {
     final fake = await pumpShell(tester);
     await _share(tester, const IncomingShare(text: _link));
     await tester.tap(find.text('Add to a page…'));
@@ -90,23 +130,31 @@ void main() {
     expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
   });
 
-  testWidgets('shared pictures go in after the text, each at the page’s new rev', (tester) async {
-    final fake = await pumpShell(tester);
-    await _share(
-      tester,
-      IncomingShare(text: '', images: [_picture('cat.png'), _picture('dog.png')]),
-    );
-    expect(find.text('2 pictures'), findsOneWidget);
-    await tester.tap(find.text('Save as new page'));
-    await tester.pumpAndSettle();
-    expect(fake.sharedIn, [('cat.png.md', '')]);
-    expect(
-      [for (final import in fake.imports) (import.$2, import.$4)],
-      [('rev-shared-1', 'cat.png'), ('rev-0', 'dog.png')],
-    );
-  });
+  testWidgets(
+    'shared pictures go in after the text, each at the page’s new rev',
+    (tester) async {
+      final fake = await pumpShell(tester);
+      await _share(
+        tester,
+        IncomingShare(
+          text: '',
+          images: [_picture('cat.png'), _picture('dog.png')],
+        ),
+      );
+      expect(find.text('2 pictures'), findsOneWidget);
+      await tester.tap(find.text('Save as new page'));
+      await tester.pumpAndSettle();
+      expect(fake.sharedIn, [('cat.png.md', '')]);
+      expect(
+        [for (final import in fake.imports) (import.$2, import.$4)],
+        [('rev-shared-1', 'cat.png'), ('rev-0', 'dog.png')],
+      );
+    },
+  );
 
-  testWidgets('a share that fails keeps the sheet open and says why', (tester) async {
+  testWidgets('a share that fails keeps the sheet open and says why', (
+    tester,
+  ) async {
     final fake = await pumpShell(tester);
     await _share(tester, const IncomingShare(text: _link));
     await tester.tap(find.text('Add to a page…'));
@@ -115,7 +163,10 @@ void main() {
     fake.pages['local']!.remove('Reading list.md');
     await tester.tap(_inSheet('Reading list'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Couldn’t save what was shared.'), findsOneWidget);
+    expect(
+      find.textContaining('Couldn’t save what was shared.'),
+      findsOneWidget,
+    );
     expect(find.text('Save to CortexMD'), findsOneWidget);
   });
 }

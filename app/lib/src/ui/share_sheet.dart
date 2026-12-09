@@ -18,12 +18,34 @@ import 'tokens.dart';
 // Pages offered to add the share to.
 const _shownPages = 6;
 
-Future<void> showShareSheet(BuildContext context, Workspace workspace, IncomingShare share) =>
-    showPanel<void>(context, (context) => ShareSheet(workspace: workspace, share: share));
+final _webLink = RegExp(r'^https?://');
+
+// The share's title without web links; a link-only share is named by its host.
+String _suggestedTitle(IncomingShare share) {
+  final words = share.title
+      .split(RegExp(r'\s+'))
+      .where((word) => !_webLink.hasMatch(word));
+  final text = words.join(' ').trim();
+  if (text.isNotEmpty) return text;
+  return Uri.tryParse(share.title.trim())?.host ?? '';
+}
+
+Future<void> showShareSheet(
+  BuildContext context,
+  Workspace workspace,
+  IncomingShare share,
+) => showPanel<void>(
+  context,
+  (context) => ShareSheet(workspace: workspace, share: share),
+);
 
 // Opens the sheet for each share that arrives while the window is up.
 class ShareListener extends StatefulWidget {
-  const ShareListener({super.key, required this.workspace, required this.child});
+  const ShareListener({
+    super.key,
+    required this.workspace,
+    required this.child,
+  });
 
   final Workspace workspace;
   final Widget child;
@@ -64,7 +86,8 @@ class ShareSheet extends StatefulWidget {
 }
 
 class _ShareSheetState extends State<ShareSheet> {
-  late final _title = TextEditingController(text: widget.share.title);
+  late final _suggested = _suggestedTitle(widget.share);
+  late final _title = TextEditingController(text: _suggested);
   final _find = TextEditingController();
   // Choosing a page to add to, rather than naming a new one.
   var _adding = false;
@@ -82,21 +105,30 @@ class _ShareSheetState extends State<ShareSheet> {
 
   void _searchLater(String query) {
     _searchSoon?.cancel();
-    _searchSoon = Timer(const Duration(milliseconds: 150), () => _search(query));
+    _searchSoon = Timer(
+      const Duration(milliseconds: 150),
+      () => _search(query),
+    );
   }
 
   Future<void> _search(String query) async {
     final trimmed = query.trim();
     final hits = trimmed.isEmpty
         ? const <SearchHit>[]
-        : await widget.workspace.backend.search(trimmed).catchError((_) => const <SearchHit>[]);
+        : await widget.workspace.backend
+              .search(trimmed)
+              .catchError((_) => const <SearchHit>[]);
     if (mounted && _find.text.trim() == trimmed) setState(() => _pages = hits);
   }
 
   Future<void> _save({String? page}) async {
-    final title = _title.text.trim().isEmpty ? widget.share.title : _title.text.trim();
+    final title = _title.text.trim().isEmpty ? _suggested : _title.text.trim();
     setState(() => _busy = true);
-    final saved = await widget.workspace.takeShare(widget.share, page: page, title: title);
+    final saved = await widget.workspace.takeShare(
+      widget.share,
+      page: page,
+      title: title,
+    );
     if (!mounted) return;
     if (saved) {
       Navigator.of(context).pop();
@@ -115,7 +147,10 @@ class _ShareSheetState extends State<ShareSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Save to CortexMD', onClose: () => Navigator.of(context).pop()),
+            PanelHeading(
+              'Save to CortexMD',
+              onClose: () => Navigator.of(context).pop(),
+            ),
             const SizedBox(height: Space.md),
             _Preview(share: widget.share),
             const SizedBox(height: Space.lg),
@@ -127,7 +162,11 @@ class _ShareSheetState extends State<ShareSheet> {
   }
 
   List<Widget> _newPage() => [
-    SettingsField(controller: _title, label: 'New page title', onSubmitted: (_) => _save()),
+    SettingsField(
+      controller: _title,
+      label: 'New page title',
+      onSubmitted: (_) => _save(),
+    ),
     const SizedBox(height: Space.xl),
     // Stacks on a phone too narrow for both side by side.
     Wrap(
@@ -139,7 +178,12 @@ class _ShareSheetState extends State<ShareSheet> {
           'Add to a page…',
           onPressed: _busy ? null : () => setState(() => _adding = true),
         ),
-        LabelButton('Save as new page', tone: ButtonTone.primary, busy: _busy, onPressed: _save),
+        LabelButton(
+          'Save as new page',
+          tone: ButtonTone.primary,
+          busy: _busy,
+          onPressed: _save,
+        ),
       ],
     ),
   ];
@@ -178,7 +222,10 @@ class _ShareSheetState extends State<ShareSheet> {
         Pressable(
           label: 'Add to ${hit.title}',
           onPressed: _busy ? null : () => _save(page: hit.path),
-          padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 13 : 7),
+          padding: EdgeInsets.symmetric(
+            horizontal: Space.sm,
+            vertical: isPhone(context) ? 13 : 7,
+          ),
           child: Row(
             children: [
               Icon(Icons.description_outlined, size: 18, color: palette.muted),
@@ -198,7 +245,10 @@ class _ShareSheetState extends State<ShareSheet> {
       Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          LabelButton('Back', onPressed: _busy ? null : () => setState(() => _adding = false)),
+          LabelButton(
+            'Back',
+            onPressed: _busy ? null : () => setState(() => _adding = false),
+          ),
         ],
       ),
     ];
@@ -234,9 +284,14 @@ class _Preview extends StatelessWidget {
               share.text,
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: Font.ui, height: 1.4, color: palette.text),
+              style: TextStyle(
+                fontSize: Font.ui,
+                height: 1.4,
+                color: palette.text,
+              ),
             ),
-          if (share.text.isNotEmpty && pictures != null) const SizedBox(height: Space.sm),
+          if (share.text.isNotEmpty && pictures != null)
+            const SizedBox(height: Space.sm),
           if (pictures != null)
             Row(
               children: [

@@ -468,6 +468,15 @@ class Workspace {
     }
   }
 
+  // Quick capture (docs/03 §5): adds `text` to today's inbox page, then opens it. Throws
+  // for the sheet to say why it wasn't saved.
+  Future<void> capture(String text) async {
+    final path = await backend.capture(text);
+    await refreshTrees();
+    pages.changed([path]);
+    await openPage(path, sidebar.titleOf(path) ?? 'Today');
+  }
+
   // What another app shared, at the end of `page` or in a new page `title` where New page
   // puts them; its pictures go in after the text, then the page opens. True once saved.
   Future<bool> takeShare(IncomingShare share, {String? page, required String title}) async {

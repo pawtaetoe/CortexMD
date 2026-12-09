@@ -1,5 +1,5 @@
 // The phone layout (docs/03 §5, Phone Layout): one view at a time over a bottom bar of
-// Pages, Search, Calendar, Issues and Settings, inside the screen's safe area. Pages has a
+// Pages, Search, Capture, Calendar, Tasks and Settings, inside the screen's safe area. Pages has a
 // top bar whose button opens the page tree in a drawer; with nothing open the tree is the
 // view itself. The bottom bar steps aside while the keyboard is up, and Back walks out of
 // Search, the drawer and the other places before it leaves the app.
@@ -22,6 +22,7 @@ import '../shell.dart';
 import '../sidebar/sidebar.dart';
 import '../tokens.dart';
 import 'bottom_nav.dart';
+import 'capture_sheet.dart';
 
 // The drawer's width: most of the screen, as Material's navigation drawer.
 const _drawerWidth = 320.0;
@@ -146,7 +147,12 @@ class _PhoneShellState extends State<PhoneShell> {
           ),
         ),
         bottomNavigationBar: _AboveKeyboard(
-          child: BottomNav(nav: _nav, onReselect: _reselected),
+          child: BottomNav(
+            nav: _nav,
+            onReselect: _reselected,
+            onCapture: () => showCaptureSheet(context, workspace),
+            readOnly: workspace.vaultReadOnly,
+          ),
         ),
       ),
     );

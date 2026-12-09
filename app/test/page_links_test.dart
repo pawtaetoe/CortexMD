@@ -1,5 +1,5 @@
-// A page's foot: Linked from, and Mentioned in with each sentence, Link it with Undo, and
-// Link all after asking how many pages change (docs/03 §4).
+// A page's foot: Linked from, and Pages that mention it with each sentence, Link it with Undo,
+// and Link all after asking how many pages change (docs/03 §4).
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/page_links.dart';
@@ -23,7 +23,7 @@ Future<FakeBackend> openJournal(WidgetTester tester, FakeBackend backend) async 
   await tester.tap(find.text('Journal'));
   await tester.pumpAndSettle();
   final lines = find.descendant(of: find.byType(EditorView), matching: find.byType(Scrollable));
-  await tester.scrollUntilVisible(find.text('Mentioned in'), 200, scrollable: lines.first);
+  await tester.scrollUntilVisible(find.byType(PageLinksFooter), 200, scrollable: lines.first);
   await tester.pumpAndSettle();
   return backend;
 }
@@ -60,12 +60,23 @@ void main() {
     expect(find.text('Body of Projects.'), findsOneWidget);
   });
 
-  testWidgets('with none, each list says so plainly', (tester) async {
+  testWidgets('with none, the foot shows nothing', (tester) async {
     await openJournal(tester, FakeBackend());
 
-    expect(find.text('No pages link here yet.'), findsOneWidget);
-    expect(find.text('No other page names this one without a link.'), findsOneWidget);
+    expect(find.text('Linked from'), findsNothing);
+    expect(find.text('Pages that mention it'), findsNothing);
     expect(find.text('Link all'), findsNothing);
+  });
+
+  testWidgets('a part with no pages is left out', (tester) async {
+    final backend = FakeBackend()
+      ..linking['Journal.md'] = [
+        const LinkingPage(path: 'Projects.md', title: 'Projects', snippet: 'See [[Journal]].'),
+      ];
+    await openJournal(tester, backend);
+
+    expect(inFoot(find.text('Linked from')), findsOneWidget);
+    expect(find.text('Pages that mention it'), findsNothing);
   });
 
   testWidgets('Link it links that mention, rebuilding no line, and Undo puts it back', (
@@ -83,7 +94,7 @@ void main() {
     counts.stop();
 
     expect(backend.linkedMentions, [('Reading list.md', 'r-Reading list', 16, 'Journal.md')]);
-    expect(find.text('No other page names this one without a link.'), findsOneWidget);
+    expect(find.text('Pages that mention it'), findsNothing);
     expect(find.text('Linked “journal” on Reading list.'), findsOneWidget);
     expect(counts.of(LineBody), 0);
     expect(counts.of(PageBody), 0);
@@ -116,7 +127,7 @@ void main() {
 
     expect(backend.linkedAll, ['Journal.md']);
     expect(find.text('Linked mentions of “Journal” on 2 pages.'), findsOneWidget);
-    expect(find.text('No other page names this one without a link.'), findsOneWidget);
+    expect(find.text('Pages that mention it'), findsNothing);
   });
 
   testWidgets('a page that can\'t be edited lists mentions without Link it', (tester) async {

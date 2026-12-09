@@ -8,6 +8,7 @@ pub mod math;
 pub mod page;
 pub mod people;
 pub mod review;
+pub mod saved_views;
 pub mod settings;
 pub mod share;
 pub mod sharing;

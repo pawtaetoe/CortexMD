@@ -552,7 +552,7 @@ pub struct DiffLineView {
     text: String,
 }
 
-fn version_hash(version: &str) -> CommandResult<RevHash> {
+pub(crate) fn version_hash(version: &str) -> CommandResult<RevHash> {
     RevHash::parse(version)
         .ok_or_else(|| CommandError::new(ErrorCode::PathInvalid, "That version id is not valid."))
 }

@@ -63,6 +63,7 @@ pub mod task_commands;
 pub mod templates;
 pub mod vault_commands;
 mod vault_place;
+pub mod view_commands;
 #[cfg(feature = "desktop")]
 mod watcher;
 

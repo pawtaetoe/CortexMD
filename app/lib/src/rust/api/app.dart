@@ -14,6 +14,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'page.dart';
 import 'people.dart';
 import 'review.dart';
+import 'saved_views.dart';
 import 'settings.dart';
 import 'share.dart';
 import 'sharing.dart';
@@ -94,6 +95,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Stream<AppEvent> events();
 
   Future<FolderPages> folderView({required String path});
+
+  Future<FolderViewSet> folderViews({required String path});
 
   Future<void> foreground();
 
@@ -368,6 +371,12 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> revokeLink({required String path, required String id});
 
+  Future<String?> saveFolderViews({
+    required String path,
+    required List<SavedFolderView> views,
+    String? rev,
+  });
+
   Future<SaveOutcome> savePage({
     required String path,
     required NoteBase base,
@@ -446,6 +455,14 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<String?> vaultRoot();
+
+  Future<ViewRows> viewRows({
+    required String path,
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    required String search,
+    required bool previews,
+  });
 }
 
 class AppEvent {

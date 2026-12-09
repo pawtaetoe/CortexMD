@@ -7,7 +7,8 @@ project(runner LANGUAGES CXX)
 set(BINARY_NAME "cortexmd")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "md.cortex.cortexmd")
+# The Tauri app's identifier, which also names the app's data folders (start_paths.dart).
+set(APPLICATION_ID "md.cortex.app")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

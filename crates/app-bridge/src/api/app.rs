@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use app_core::share_inbox::SHARED_FOLDER;
 use app_core::sides::Side;
 use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
@@ -113,17 +114,21 @@ impl CortexApp {
             home: paths.home.map(PathBuf::from),
             default_vault: PathBuf::from(paths.default_vault),
         };
+        let shares = paths.data_dir.join(SHARED_FOLDER);
         let platform_stores = stores(&paths.data_dir, isolated);
         let options = StartOptions {
             agent_endpoint: !isolated,
         };
         let events = Arc::new(DartEvents::default());
         let runtime = runtime();
-        let _inside = runtime.enter();
         let sink: Arc<dyn app_core::EventSink> = events.clone();
         let handle = runtime.handle().clone();
-        let app = App::start_with(paths, platform_stores, sink, handle, options)
-            .map_err(BridgeError::internal)?;
+        let app = {
+            let _inside = runtime.enter();
+            App::start_with(paths, platform_stores, sink, handle, options)
+                .map_err(BridgeError::internal)?
+        };
+        capture_left_shares(&app, shares);
         Ok(CortexApp {
             app: Arc::new(app),
             events,
@@ -464,6 +469,17 @@ impl CortexApp {
     }
 }
 
+// The Tauri app's Android shell left shares in `shares` for its webview to capture; any it
+// never got to go into the inbox now, as nothing else reads that folder any more.
+fn capture_left_shares(app: &App, shares: PathBuf) {
+    if !shares.is_dir() {
+        return;
+    }
+    if let Err(error) = runtime().block_on(app.capture_shared(shares)) {
+        eprintln!("Couldn't capture the shares left from before: {error:?}");
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -480,6 +496,55 @@ pub(crate) mod tests {
             isolated: true,
         };
         CortexApp::start(paths).unwrap()
+    }
+
+    // The data folder as the Tauri app left it (docs/agent/phase8-native-ui-plan.md, 8h): its
+    // vault choice, the vaults opened, its device id, a token in the phone's file store and a
+    // share its webview never captured.
+    #[test]
+    fn a_data_folder_the_tauri_app_left_opens_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let notes = dir.path().join("Notes");
+        std::fs::create_dir_all(data.join("shared-inbox")).unwrap();
+        std::fs::create_dir_all(notes.join(".cortex")).unwrap();
+        std::fs::write(notes.join("plan.md"), "---\ntitle: Plan\n---\nKept.\n").unwrap();
+        let notes_text = notes.display().to_string();
+        std::fs::write(data.join("vault-root"), format!("{notes_text}\n")).unwrap();
+        std::fs::write(data.join("vaults"), format!("{notes_text}\n")).unwrap();
+        std::fs::write(data.join("device-id"), "a1b2c3d4").unwrap();
+        std::fs::write(data.join("github-work-token"), "ghp_kept\n").unwrap();
+        std::fs::write(
+            data.join("shared-inbox/1700000000000.json"),
+            r#"{"text":"https://example.com/read-later","subject":"Read later"}"#,
+        )
+        .unwrap();
+
+        let app = started(dir.path());
+        let (root, vaults, github) = runtime().block_on(async {
+            (
+                app.vault_root().await.unwrap(),
+                app.list_vaults().await.unwrap(),
+                app.github_settings().await.unwrap(),
+            )
+        });
+
+        assert_eq!(root.as_deref(), Some(notes_text.as_str()));
+        let listed: Vec<_> = vaults.iter().map(|vault| vault.root.as_str()).collect();
+        assert_eq!(listed, [notes_text.as_str()]);
+        assert_eq!(github.token, "saved");
+        assert_eq!(
+            std::fs::read_to_string(data.join("device-id")).unwrap(),
+            "a1b2c3d4"
+        );
+        let inbox = std::fs::read_dir(notes.join("inbox")).unwrap().count();
+        assert_eq!(inbox, 1);
+        assert_eq!(
+            std::fs::read_dir(data.join("shared-inbox"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     fn write(dir: &std::path::Path, path: &str, title: &str) {

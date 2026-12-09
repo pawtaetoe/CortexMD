@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use app_core::vault_core::compare_text;
+
 use crate::api::tree::{ConflictCopy, TreeRow};
 
 // A listed page: its path as the app names it (side prefix kept), its title and icon, and
@@ -82,11 +84,11 @@ impl Nodes {
     }
 }
 
-// By title, ignoring case, then by key so equal titles keep one order.
+// By title in natural order, then by key so equal titles keep one order.
 fn sort_by_title(indexes: &mut [usize], nodes: &[TreeNode]) {
-    indexes.sort_by_cached_key(|&index| {
-        let node = &nodes[index];
-        (node.title.to_lowercase(), node.key.clone())
+    indexes.sort_by(|&a, &b| {
+        let (a, b) = (&nodes[a], &nodes[b]);
+        compare_text(&a.title, &b.title).then_with(|| a.key.cmp(&b.key))
     });
 }
 
@@ -150,6 +152,20 @@ mod tests {
                 ("beta".to_owned(), 0, 0, true),
             ]
         );
+    }
+
+    #[test]
+    fn numbers_in_titles_sort_by_value() {
+        let pages = vec![
+            listed("c.md", "Week 10"),
+            listed("a.md", "week 2"),
+            listed("b.md", "Week 1"),
+        ];
+        let titles: Vec<String> = tree_rows("", pages)
+            .into_iter()
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(titles, ["Week 1", "week 2", "Week 10"]);
     }
 
     #[test]

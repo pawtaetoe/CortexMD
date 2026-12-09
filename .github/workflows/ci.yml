@@ -23,6 +23,10 @@ on:
         description: Run the filesystem tests on macOS (bills 10×)
         type: boolean
         default: false
+      windows_filesystems:
+        description: Run the filesystem tests on Windows before building (about 18 minutes, bills 2×)
+        type: boolean
+        default: false
       test_desktop:
         description: Build and package desktop apps without releasing them
         type: choice
@@ -193,10 +197,10 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      # Windows naming rules on a real NTFS filesystem (docs/05 §5), before building on it. A
-      # test run only checks the build.
+      # Windows naming rules on a real NTFS filesystem (docs/05 §5), by hand only, as they cost
+      # about 18 minutes and change only when vault-core's naming rules do.
       - name: Filesystem tests
-        if: runner.os == 'Windows' && needs.release-draft.result == 'success'
+        if: runner.os == 'Windows' && inputs.windows_filesystems
         run: cargo test -p vault-core -p cortex-mcp
       - name: Build the app
         working-directory: app

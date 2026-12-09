@@ -238,6 +238,17 @@ class SidebarState {
     if (_folded.contains(id)) _setFolded(id, false);
   }
 
+  // Unfolds its section and the pages holding `path`, so its row shows in the tree; instant,
+  // as folding is.
+  void revealPage(String path) {
+    reveal(path);
+    var changed = false;
+    for (var at = parentOf(path); at != null; at = parentOf(at)) {
+      changed |= _expanded.add(at.replaceFirst(RegExp(r'\.md$'), ''));
+    }
+    if (changed) _refresh(sideOf(path));
+  }
+
   // Shows only the section `id`, folding the other sides' (the palette's switch side).
   void showOnly(String id) {
     for (final section in sections.value) {

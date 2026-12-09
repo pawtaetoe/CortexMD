@@ -65,6 +65,8 @@ class Workspace {
       issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    tabs.listedTitle = sidebar.titleOf;
+    tabs.currentPath.addListener(_revealOpenPage);
     // Made now, so it hears the first words typed.
     pageSearch = SidebarSearch(backend, sidebar.filter);
     palette = PaletteState(
@@ -217,6 +219,7 @@ class Workspace {
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
+    tabs.currentPath.removeListener(_revealOpenPage);
     phoneNav.dispose();
     notices.dispose();
     vaultNotices.dispose();
@@ -230,6 +233,13 @@ class Workspace {
   Stream<List<String>> get vaultChanges => _vaultChanges.stream;
 
   void _keepTabs() => backend.device.write(_tabsKey, tabs.snapshot());
+
+  // However a page comes to show (a link, a crumb, a search, a tab, Back), the tree unfolds
+  // to its row.
+  void _revealOpenPage() {
+    final open = tabs.currentPath.value;
+    if (open != null) sidebar.revealPage(open);
+  }
 
   // Reads the trees again; rows `moves` shifted slide from where they showed.
   Future<void> refreshTrees({List<MovedPage> moves = const []}) async {
@@ -433,6 +443,19 @@ class Workspace {
     phoneNav.beforePageOpens();
     tabs.show(PageTarget(path, title));
     recents.opened(path, title);
+  }
+
+  // Back in the active tab, to the page or view it showed before; a page is read first, as
+  // opening one does, and a newer open wins.
+  Future<void> goBack() => _travel(tabs.backTarget, tabs.back);
+
+  Future<void> goForward() => _travel(tabs.forwardTarget, tabs.forward);
+
+  Future<void> _travel(TabTarget? to, bool Function() go) async {
+    if (to == null) return;
+    final opening = ++_opening;
+    if (to is PageTarget) await pages.load(to.path);
+    if (opening == _opening) go();
   }
 
   // The side New page uses: the first shown, Server while a server is open.

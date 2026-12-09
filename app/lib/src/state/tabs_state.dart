@@ -97,10 +97,15 @@ class TabEntry {
 
   final int id;
   final ValueNotifier<TabTarget> target;
+  // What the tab showed before and after, nearest last; in memory only.
+  final back = <TabTarget>[];
+  final forward = <TabTarget>[];
 }
 
 // Closed tabs kept for reopening, in memory only.
 const _reopenable = 10;
+// How far back a tab can go.
+const _historyCap = 50;
 
 class TabsState {
   TabsState() {
@@ -115,8 +120,14 @@ class TabsState {
   final current = ValueNotifier<TabTarget>(const NewTabTarget());
   // The page the active tab shows, for the sidebar's mark; null for other views.
   final currentPath = ValueNotifier<String?>(null);
+  // Whether the active tab has somewhere to go back or forward to.
+  final canGoBack = ValueNotifier<bool>(false);
+  final canGoForward = ValueNotifier<bool>(false);
   // Fires on any change worth keeping: tabs opened, closed, moved, switched or retargeted.
   final changes = ValueNotifier<int>(0);
+  // The name the page list gives the page at a path, so a tab, its page and the sidebar
+  // call it one thing; null while the page isn't listed.
+  String? Function(String path)? listedTitle;
   final _closed = <(int, TabTarget)>[];
   var _nextId = 0;
   TabEntry? _active;
@@ -125,8 +136,14 @@ class TabsState {
 
   void _changed() => changes.value++;
 
+  TabTarget _named(TabTarget target) {
+    if (target is! PageTarget) return target;
+    final name = listedTitle?.call(target.path);
+    return name == null || name == target.title ? target : PageTarget(target.path, name);
+  }
+
   TabEntry _make(TabTarget target) {
-    final entry = TabEntry(_nextId++, target);
+    final entry = TabEntry(_nextId++, _named(target));
     entry.target.addListener(_changed);
     return entry;
   }
@@ -152,10 +169,52 @@ class TabsState {
     final target = active.target.value;
     current.value = target;
     currentPath.value = target is PageTarget ? target.path : null;
+    _syncHistory();
   }
 
-  // Shows `target` in the active tab.
-  void show(TabTarget target) => active.target.value = target;
+  void _syncHistory() {
+    canGoBack.value = active.back.isNotEmpty;
+    canGoForward.value = active.forward.isNotEmpty;
+  }
+
+  static void _remember(List<TabTarget> history, TabTarget target) {
+    history.add(target);
+    if (history.length > _historyCap) history.removeAt(0);
+  }
+
+  // Shows `target` in the active tab, which can go back to what it showed; the same page
+  // again, as renamed, just replaces it.
+  void show(TabTarget target) {
+    final entry = active;
+    final from = entry.target.value;
+    final next = _named(target);
+    if (next == from) return;
+    if (from is! PageTarget || next is! PageTarget || from.path != next.path) {
+      _remember(entry.back, from);
+      entry.forward.clear();
+    }
+    entry.target.value = next;
+  }
+
+  // What Back and Forward would show, if anything.
+  TabTarget? get backTarget => active.back.lastOrNull;
+
+  TabTarget? get forwardTarget => active.forward.lastOrNull;
+
+  // Shows what the active tab showed before; false when there is nothing.
+  bool back() => _travel(active.back, active.forward);
+
+  // Shows what Back left; false when there is nothing.
+  bool forward() => _travel(active.forward, active.back);
+
+  bool _travel(List<TabTarget> from, List<TabTarget> to) {
+    if (from.isEmpty) return false;
+    final entry = active;
+    _remember(to, entry.target.value);
+    entry.target.value = from.removeLast();
+    _syncHistory();
+    return true;
+  }
 
   void select(int id) {
     final entry = tabs.value.where((tab) => tab.id == id).firstOrNull;
@@ -211,6 +270,11 @@ class TabsState {
     for (final tab in [...tabs.value]) {
       if (gone(tab.target.value)) close(tab.id);
     }
+    for (final tab in tabs.value) {
+      tab.back.removeWhere(gone);
+      tab.forward.removeWhere(gone);
+    }
+    _syncHistory();
     _closed.removeWhere((closed) => gone(closed.$2));
   }
 
@@ -253,16 +317,16 @@ class TabsState {
 
   // Page tabs follow `moves`, across sides too (docs/03 §4, Following Pages).
   void followMoves(List<MovedPage> moves) {
+    TabTarget moved(TabTarget target) =>
+        target is PageTarget ? PageTarget(movedPath(target.path, moves), target.title) : target;
     for (final tab in tabs.value) {
-      final target = tab.target.value;
-      if (target is! PageTarget) continue;
-      final now = movedPath(target.path, moves);
-      if (now != target.path) tab.target.value = PageTarget(now, target.title);
+      for (final history in [tab.back, tab.forward]) {
+        history.replaceRange(0, history.length, history.map(moved).toList());
+      }
+      tab.target.value = moved(tab.target.value);
     }
     for (final (at, (where, target)) in _closed.indexed) {
-      if (target is PageTarget) {
-        _closed[at] = (where, PageTarget(movedPath(target.path, moves), target.title));
-      }
+      _closed[at] = (where, moved(target));
     }
   }
 

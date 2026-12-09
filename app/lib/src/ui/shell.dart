@@ -3,6 +3,7 @@
 // (docs/05 §6, render scope).
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -110,6 +111,14 @@ class Shell extends StatelessWidget {
             tabs.step(-1),
         for (final (index, digit) in _digits.indexed)
           command(digit): () => tabs.showNumbered(index + 1),
+        // Back and Forward through the tab's pages, as a browser's.
+        if (appleKeys) ...{
+          command(LogicalKeyboardKey.bracketLeft): workspace.goBack,
+          command(LogicalKeyboardKey.bracketRight): workspace.goForward,
+        } else ...{
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): workspace.goBack,
+          const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): workspace.goForward,
+        },
         // Closes the history sheet wherever the focus is in the window.
         const SingleActivator(LogicalKeyboardKey.escape): () => workspace.history.value = null,
       },
@@ -121,11 +130,17 @@ class Shell extends StatelessWidget {
             workspace: workspace,
             child: isPhone(context)
                 ? PhoneShell(workspace: workspace, onOpen: _open)
-                : _desktop(palette),
+                : Listener(onPointerDown: _sideButton, child: _desktop(palette)),
           ),
         ),
       ),
     );
+  }
+
+  // The mouse's back and forward buttons go back and forward too.
+  void _sideButton(PointerDownEvent event) {
+    if (event.buttons == kBackMouseButton) workspace.goBack();
+    if (event.buttons == kForwardMouseButton) workspace.goForward();
   }
 
   Widget _desktop(Palette palette) => Stack(

@@ -89,6 +89,49 @@ void main() {
       expect(typedValue('12', 'x'), '12');
       expect(typedValue('  ', 3), isNull);
     });
+
+    test('names compare with their numbers by value, any case', () {
+      expect(compareNatural('Item 2', 'Item 10'), lessThan(0));
+      expect(compareNatural('Item 10', 'Item 2'), greaterThan(0));
+      expect(compareNatural('Item 1', 'Item 1'), 0);
+      // A leading zero doesn't change a number's value.
+      expect(compareNatural('Item 02', 'Item 3'), lessThan(0));
+      expect(compareNatural('apple', 'Banana'), lessThan(0));
+      // A name that is the start of another comes first.
+      expect(compareNatural('Item', 'Item 1'), lessThan(0));
+      expect(compareNatural('Item 1a', 'Item 1b'), lessThan(0));
+      expect(compareNatural('Item 9', 'Item 10 b'), lessThan(0));
+    });
+
+    test('rows with no sort, or sorted by name, come in natural order, untitled last', () {
+      final rows = [_row('Item 10', {}), _row('', {}), _row('Item 2', {}), _row('item 1', {})];
+      List<String> titles(List<FolderRow> sorted) => [for (final row in sorted) row.title];
+      expect(titles(inNameOrder(rows, const [])), ['item 1', 'Item 2', 'Item 10', '']);
+      expect(
+        titles(inNameOrder(rows, const [FolderViewSort(property: 'title', descending: false)])),
+        ['item 1', 'Item 2', 'Item 10', ''],
+      );
+      expect(
+        titles(inNameOrder(rows, const [FolderViewSort(property: 'title', descending: true)])),
+        ['Item 10', 'Item 2', 'item 1', ''],
+      );
+    });
+
+    test('a sort by another property keeps the order it came in', () {
+      final rows = [_row('B', {}), _row('A', {})];
+      final sorted = inNameOrder(rows, const [
+        FolderViewSort(property: 'priority', descending: false),
+      ]);
+      expect(sorted, same(rows));
+    });
+
+    test('a property key with no known name is shown as words', () {
+      expect(columnLabel('priority'), 'Priority');
+      expect(columnLabel('due_date'), 'Due date');
+      expect(columnLabel('read-by'), 'Read by');
+      expect(columnLabel('status'), 'Status');
+      expect(columnLabel('write_policy'), 'Agent access');
+    });
   });
 
   testWidgets('the page menu shows a page as a table of its sub-pages', (tester) async {
@@ -119,10 +162,10 @@ void main() {
     await _showAs(tester, 'table');
     double top(String title) => tester.getTopLeft(find.text(title).last).dy;
 
-    await tester.tap(find.text('priority'));
+    await tester.tap(find.text('Priority'));
     await tester.pumpAndSettle();
     expect(top('Native app'), lessThan(top('Editor spike')));
-    await tester.tap(find.text('priority'));
+    await tester.tap(find.text('Priority'));
     await tester.pumpAndSettle();
     expect(top('Editor spike'), lessThan(top('Native app')));
 
@@ -140,7 +183,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add a filter'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Value'), 'active');
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Value: ')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Active').last);
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Close').last);
     await tester.pumpAndSettle();
@@ -212,7 +257,7 @@ void main() {
     await _showAs(tester, 'list');
     await tester.tap(find.text('Show properties'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('owner'));
+    await tester.tap(find.text('Owner'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Close').last);
     await tester.pumpAndSettle();
@@ -230,7 +275,7 @@ void main() {
     await pumpShell(tester, backend: backend);
     await _showAs(tester, 'table');
 
-    await tester.tap(find.bySemanticsLabel(RegExp(r'^owner of Native app')));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Owner of Native app')));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Link a page'));
     await tester.pumpAndSettle();
@@ -260,8 +305,10 @@ void main() {
     await tester.tap(find.text('Add a filter'));
     await tester.pumpAndSettle();
 
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Value: ')));
+    await tester.pumpAndSettle();
     final counts = BuildCounts()..start();
-    await tester.enterText(find.widgetWithText(TextField, 'Value'), 'backlog');
+    await tester.tap(find.text('Backlog').last);
     await tester.pumpAndSettle();
     counts.stop();
 
@@ -279,7 +326,7 @@ void main() {
     final backend = await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'table');
 
-    await tester.tap(find.bySemanticsLabel(RegExp(r'^priority of Native app')));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Priority of Native app')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '5');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -375,7 +422,7 @@ void main() {
     await _showAs(tester, 'table');
 
     final counts = BuildCounts()..start();
-    await tester.tap(find.text('priority'));
+    await tester.tap(find.text('Priority'));
     await tester.pumpAndSettle();
     counts.stop();
 
@@ -385,11 +432,145 @@ void main() {
     expect(counts.of(FolderCell), greaterThan(0));
   });
 
+  testWidgets('sub-pages are listed with their numbers in order, Item 10 after Item 2', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..pages['local']!.addAll({
+        'Projects/Item 10.md': 'Item 10',
+        'Projects/Item 2.md': 'Item 2',
+        'Projects/Item 1.md': 'Item 1',
+      });
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    double top(String title) => tester.getTopLeft(find.text(title).last).dy;
+
+    expect(top('Item 1'), lessThan(top('Item 2')));
+    expect(top('Item 2'), lessThan(top('Item 10')));
+  });
+
+  testWidgets('a date shows in words in the Table and the List, not as YYYY-MM-DD', (tester) async {
+    final backend = _projects();
+    backend.properties['Projects/Native app.md']!['date'] = '2026-12-08';
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    expect(find.text('2026-12-08'), findsNothing);
+    expect(find.text('Dec 8, 2026'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Page menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show as list'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-12-08'), findsNothing);
+    expect(find.text('Dec 8, 2026'), findsOneWidget);
+    expect(find.byType(FolderList), findsOneWidget);
+  });
+
+  testWidgets('a status filter picks its value from a menu of the statuses', (tester) async {
+    await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'table');
+    await tester.tap(find.text('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a filter'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, 'Value'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Value: Choose a value. Change'));
+    await tester.pumpAndSettle();
+    for (final status in ['Active', 'Review', 'Backlog', 'Done', 'Archived']) {
+      expect(find.text(status), findsWidgets);
+    }
+    await tester.tap(find.text('Done').last);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Value: Done. Change'), findsOneWidget);
+    expect(find.text('Native app'), findsNothing);
+    expect(find.text('Editor spike'), findsNothing);
+  });
+
+  testWidgets('a filter on text keeps a typed value, and a date filter picks its day', (
+    tester,
+  ) async {
+    final backend = _projects();
+    backend.properties['Projects/Native app.md']!['date'] = '2026-12-08';
+    backend.properties['Projects/Editor spike.md']!['date'] = '2026-12-20';
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    await tester.tap(find.text('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a filter'));
+    await tester.pumpAndSettle();
+
+    // Contains a status is still typed.
+    await tester.tap(find.bySemanticsLabel('Condition: is. Change'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('contains'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Value'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Property: Status. Change'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Date').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Condition: contains. Change'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('is before'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, 'Value'), findsNothing);
+    expect(find.text('YYYY-MM-DD'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Date: empty. Change Date'));
+    await tester.pumpAndSettle();
+    // The picker opens on its text entry too; pick a day from the calendar.
+    await tester.tap(find.text('15'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    expect(find.bySemanticsLabel(RegExp(r'^Date: (?!empty).*\. Change Date$')), findsOneWidget);
+  });
+
+  testWidgets('with no saved views the page keeps its layout strip, with them the tabs set it', (
+    tester,
+  ) async {
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        const SavedFolderView(name: 'All', layout: 'table', filters: [], sorts: []),
+        const SavedFolderView(name: 'Backlog', layout: 'list', filters: [], sorts: []),
+      ];
+    await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'table');
+    expect(find.byType(ChoiceStrip<PageMode>), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    expect(find.byType(ChoiceStrip<PageMode>), findsNothing);
+
+    // The open view takes the layout at once.
+    await tester.tap(find.bySemanticsLabel('More for the view All'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show as kanban'));
+    await tester.pumpAndSettle();
+    expect(shellWorkspace(tester).views.of('Projects.md').value, PageMode.kanban);
+    expect(find.text('Group by Status'), findsOneWidget);
+
+    // A view that isn't open is changed and saved without opening it.
+    await tester.tap(find.bySemanticsLabel('More for the view Backlog'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show as gallery'));
+    await tester.pumpAndSettle();
+    await tester.pump(saveDelay);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('All, open view'), findsOneWidget);
+    final (_, views) = backend.viewSaves.last;
+    expect([for (final view in views) view.layout], ['kanban', 'gallery']);
+  });
+
   testWidgets('Esc drops an edit without writing', (tester) async {
     final backend = await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'table');
 
-    await tester.tap(find.bySemanticsLabel(RegExp(r'^priority of Native app')));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Priority of Native app')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '99');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

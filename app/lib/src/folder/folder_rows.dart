@@ -102,6 +102,49 @@ int compareText(String a, String b) {
   return order != 0 ? order : a.compareTo(b);
 }
 
+final _runs = RegExp(r'\d+|\D+');
+final _leadingZeros = RegExp(r'^0+(?=\d)');
+
+bool _isNumber(String run) => run.codeUnitAt(0) >= 48 && run.codeUnitAt(0) <= 57;
+
+// Digit runs by value, so 2 comes before 10 and 02 ties with 2.
+int _compareNumbers(String a, String b) {
+  final x = a.replaceFirst(_leadingZeros, '');
+  final y = b.replaceFirst(_leadingZeros, '');
+  return x.length != y.length ? x.length - y.length : x.compareTo(y);
+}
+
+// Any case, with the numbers in text by value: "Item 2" before "Item 10".
+int compareNatural(String a, String b) {
+  final left = [for (final run in _runs.allMatches(a.toLowerCase())) run[0]!];
+  final right = [for (final run in _runs.allMatches(b.toLowerCase())) run[0]!];
+  for (var at = 0; at < left.length && at < right.length; at++) {
+    final (x, y) = (left[at], right[at]);
+    final order = _isNumber(x) && _isNumber(y) ? _compareNumbers(x, y) : x.compareTo(y);
+    if (order != 0) return order;
+  }
+  final shorter = left.length - right.length;
+  return shorter != 0 ? shorter : a.compareTo(b);
+}
+
+const _titleKey = 'title';
+
+// The rows by name in natural order when the view has no sort or sorts by name, untitled
+// ones last; rows tied keep their place. Any other sort keeps vault-core's order.
+List<FolderRow> inNameOrder(List<FolderRow> rows, List<FolderViewSort> sorts) {
+  final first = sorts.firstOrNull;
+  if (first != null && first.property != _titleKey) return rows;
+  final down = first?.descending ?? false;
+  final placed = rows.indexed.toList()
+    ..sort((a, b) {
+      final (x, y) = (a.$2.title, b.$2.title);
+      if (x.isEmpty != y.isEmpty) return x.isEmpty ? 1 : -1;
+      final byName = compareNatural(x, y);
+      return byName != 0 ? (down ? -byName : byName) : a.$1 - b.$1;
+    });
+  return [for (final (_, row) in placed) row];
+}
+
 // The Table's columns after the title: each frontmatter key some row has.
 List<String> tableColumns(List<FolderRow> rows) => orderColumns({
   for (final row in rows)
@@ -122,7 +165,13 @@ List<String> orderColumns(Set<String> keys) {
   });
 }
 
-String columnLabel(String key) => _labels[key] ?? key;
+// The property bar's name for a key, else the key in words: "due_date" as "Due date".
+String columnLabel(String key) {
+  final known = _labels[key];
+  if (known != null) return known;
+  final words = key.replaceAll(RegExp(r'[_-]+'), ' ').trim();
+  return words.isEmpty ? key : words[0].toUpperCase() + words.substring(1);
+}
 
 String statusLabel(String status) {
   if (status.isEmpty) return 'No status';

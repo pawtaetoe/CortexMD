@@ -378,6 +378,91 @@ class DateField extends StatelessWidget {
   }
 }
 
+// A date or time picked in the platform's picker, in the look of a text field: the locale's
+// words, or `empty` before one is picked. `onCleared` adds a button that empties it again.
+class PickerField extends StatelessWidget {
+  const PickerField({
+    super.key,
+    required this.kind,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.onCleared,
+    this.min,
+    this.empty = 'None',
+  });
+
+  final DateKind kind;
+  final String label;
+  final String value;
+  final ValueChanged<String> onChanged;
+  final VoidCallback? onCleared;
+  final String? min;
+  final String empty;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final shown = dateWords(context, kind, value);
+    return Row(
+      children: [
+        Expanded(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(color: palette.border),
+              borderRadius: BorderRadius.circular(Space.radiusSm),
+            ),
+            child: Pressable(
+              onPressed: () async {
+                final picked = await pickDateValue(
+                  context,
+                  kind: kind,
+                  label: label,
+                  value: value,
+                  min: min,
+                );
+                if (picked != null) onChanged(picked);
+              },
+              label: '$label: ${shown.isEmpty ? 'empty' : shown}. Change $label',
+              fill: palette.raised,
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+              child: ExcludeSemantics(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        shown.isEmpty ? empty : shown,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          color: shown.isEmpty ? palette.muted : palette.text,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      kind == DateKind.date ? Icons.calendar_today_outlined : Icons.schedule,
+                      size: 15,
+                      color: palette.muted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (onCleared != null && value.isNotEmpty)
+          Pressable(
+            onPressed: onCleared,
+            label: 'Clear $label',
+            padding: const EdgeInsets.all(Space.sm),
+            child: Icon(Icons.close, size: 15, color: palette.muted),
+          ),
+      ],
+    );
+  }
+}
+
 String _two(int value) => value.toString().padLeft(2, '0');
 
 bool _fitsKind(DateKind kind, String value) => kind == DateKind.date ? isDay(value) : isTime(value);

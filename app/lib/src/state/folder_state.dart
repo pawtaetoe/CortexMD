@@ -153,7 +153,7 @@ class FolderState {
       if (_disposed || reading != _reading) return;
       total = listed.total;
       more = listed.more;
-      final next = [for (final row in listed.rows) FolderRow.of(row)];
+      final next = inNameOrder([for (final row in listed.rows) FolderRow.of(row)], shown.sorts);
       rows.value = next;
       _learn(next);
       status.value = FolderStatus.ready;
@@ -230,6 +230,17 @@ class FolderState {
     final name = layoutNames[mode];
     if (name == null || name == view.value.layout) return;
     change(view.value.copyWith(layout: name));
+  }
+
+  // The layout of the saved view at `at`, open or not; a closed one is saved without opening.
+  void chooseLayoutAt(int at, PageMode mode) {
+    final name = layoutNames[mode];
+    if (name == null || at < 0 || at >= _saved.length) return;
+    if (at == open.value) return chooseLayout(mode);
+    if (_saved[at].layout == name) return;
+    _saved[at] = _saved[at].copyWith(layout: name);
+    _listNames();
+    _save();
   }
 
   void openView(int at) {

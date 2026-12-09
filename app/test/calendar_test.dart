@@ -36,6 +36,27 @@ Future<void> _openCalendar(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+// Sets the open time picker by its text entry and keeps it.
+Future<void> _pickTime(
+  WidgetTester tester, {
+  required String hour,
+  required String minute,
+  required bool pm,
+}) async {
+  await tester.tap(find.byIcon(Icons.keyboard_outlined));
+  await tester.pumpAndSettle();
+  final fields = find.descendant(
+    of: find.byType(TimePickerDialog),
+    matching: find.byType(TextField),
+  );
+  await tester.enterText(fields.at(0), hour);
+  await tester.enterText(fields.at(1), minute);
+  await tester.tap(find.text(pm ? 'PM' : 'AM'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('calendar dates', () {
     test('a month grid starts on the week holding the 1st and shows six weeks', () {
@@ -265,20 +286,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Give the event a title.'), findsOneWidget);
 
-    final fields = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
-    await tester.enterText(fields.at(2), '25:00');
-    await tester.enterText(fields.at(0), 'Dentist');
-    await tester.tap(find.text('Make event'));
+    final title = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+    await tester.enterText(title, 'Dentist');
+    await tester.tap(find.bySemanticsLabel('Time: empty. Change Time'));
     await tester.pumpAndSettle();
-    expect(find.text('Write the time as HH:MM, like 09:30.'), findsOneWidget);
-
-    await tester.enterText(fields.at(2), '14:00');
+    await _pickTime(tester, hour: '2', minute: '00', pm: true);
+    expect(find.bySemanticsLabel(RegExp(r'^Time: 2:00 PM')), findsOneWidget);
     await tester.tap(find.text('Make event'));
     await tester.pumpAndSettle();
 
     expect(backend.properties['Dentist.md'], {'date': todayDay(), 'time': '14:00'});
     expect(find.text('14:00 Dentist'), findsOneWidget);
     expect(find.text('Made the event Dentist.'), findsOneWidget);
+  });
+
+  testWidgets('a new event has no typed date or time, and an end must follow the start', (
+    tester,
+  ) async {
+    final backend = await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    await tester.tap(find.bySemanticsLabel(RegExp('^New event on ')));
+    await tester.pumpAndSettle();
+
+    // Dates and times are picked, so the only text field is the title.
+    final panel = find.byType(PanelCard);
+    expect(find.descendant(of: panel, matching: find.byType(TextField)), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^Date: (?!empty)')), findsOneWidget);
+    expect(find.bySemanticsLabel('Time: empty. Change Time'), findsOneWidget);
+    expect(find.text('All day'), findsOneWidget);
+
+    await tester.enterText(find.descendant(of: panel, matching: find.byType(TextField)), 'Lunch');
+    await tester.tap(find.bySemanticsLabel('Ends: empty. Change Ends'));
+    await tester.pumpAndSettle();
+    await _pickTime(tester, hour: '1', minute: '00', pm: true);
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add a start time before an end time.'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Time: empty. Change Time'));
+    await tester.pumpAndSettle();
+    await _pickTime(tester, hour: '2', minute: '00', pm: true);
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+    expect(find.text('The end time must be after the start.'), findsOneWidget);
+
+    // A time can be taken off again.
+    await tester.tap(find.bySemanticsLabel('Clear Ends'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Ends: empty. Change Ends'), findsOneWidget);
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+    expect(backend.properties['Lunch.md'], {'date': todayDay(), 'time': '14:00'});
   });
 
   testWidgets('an event dragged to another day moves there', (tester) async {

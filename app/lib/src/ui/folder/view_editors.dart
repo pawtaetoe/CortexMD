@@ -1,6 +1,6 @@
 // The open view's Filter, Sort and Show properties panels. A change shows at once behind the
-// panel and, on a saved view, is written to its file. A filter still being written (no value,
-// or half a date) keeps no sub-page out.
+// panel and, on a saved view, is written to its file. A filter still being written (no value
+// yet) keeps no sub-page out.
 import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart';
@@ -8,6 +8,7 @@ import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../buttons.dart';
+import '../page/property_fields.dart' show DateKind, PickerField;
 import '../popup.dart';
 import '../pressable.dart';
 import '../tokens.dart';
@@ -180,21 +181,19 @@ class _FilterEditor extends StatelessWidget {
               ),
               const SizedBox(width: Space.sm),
               Expanded(
-                child: takesOf(filter.condition) == Takes.nothing
-                    ? const SizedBox.shrink()
-                    : _FilterValue(
-                        key: ValueKey((at, filter.condition)),
-                        filter: filter,
-                        onChanged: (value) => _set(
-                          view,
-                          at,
-                          FolderViewFilter(
-                            property: filter.property,
-                            condition: filter.condition,
-                            value: value,
-                          ),
-                        ),
-                      ),
+                child: _FilterValue(
+                  at: at,
+                  filter: filter,
+                  onChanged: (value) => _set(
+                    view,
+                    at,
+                    FolderViewFilter(
+                      property: filter.property,
+                      condition: filter.condition,
+                      value: value,
+                    ),
+                  ),
+                ),
               ),
               _remove(
                 context,
@@ -226,18 +225,65 @@ class _FilterEditor extends StatelessWidget {
   );
 }
 
-// What a filter compares with, typed; a day is checked as YYYY-MM-DD.
-class _FilterValue extends StatefulWidget {
-  const _FilterValue({super.key, required this.filter, required this.onChanged});
+// The values a property is chosen from, as (stored, shown), or null when it is typed.
+List<(String, String)>? _choicesOf(String property) => switch (property) {
+  'status' => statuses,
+  'write_policy' => accessLevels,
+  _ => null,
+};
+
+// What a filter compares with: a day from the picker, a status or agent access from a menu,
+// else text typed.
+class _FilterValue extends StatelessWidget {
+  const _FilterValue({required this.at, required this.filter, required this.onChanged});
+
+  final int at;
+  final FolderViewFilter filter;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = filter.value ?? '';
+    final choices = _choicesOf(filter.property);
+    return switch (takesOf(filter.condition)) {
+      Takes.nothing => const SizedBox.shrink(),
+      Takes.day => PickerField(
+        kind: DateKind.date,
+        label: 'Date',
+        value: value,
+        empty: 'Pick a date',
+        onChanged: onChanged,
+      ),
+      Takes.text when choices != null && filter.condition != 'contains' => _Choice<String>(
+        spoken: 'Value',
+        chosen: value,
+        values: [for (final (stored, _) in choices) stored],
+        nameOf: (stored) => stored.isEmpty
+            ? 'Choose a value'
+            : choices.where((each) => each.$1 == stored).firstOrNull?.$2 ?? stored,
+        onChosen: onChanged,
+        width: double.infinity,
+      ),
+      Takes.text => _FilterText(
+        key: ValueKey((at, filter.condition)),
+        filter: filter,
+        onChanged: onChanged,
+      ),
+    };
+  }
+}
+
+class _FilterText extends StatefulWidget {
+  const _FilterText({super.key, required this.filter, required this.onChanged});
 
   final FolderViewFilter filter;
   final ValueChanged<String> onChanged;
 
   @override
-  State<_FilterValue> createState() => _FilterValueState();
+  State<_FilterText> createState() => _FilterTextState();
 }
 
-class _FilterValueState extends State<_FilterValue> {
+class _FilterTextState extends State<_FilterText> {
   late final _text = TextEditingController(text: widget.filter.value ?? '');
 
   @override
@@ -249,22 +295,14 @@ class _FilterValueState extends State<_FilterValue> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final day = takesOf(widget.filter.condition) == Takes.day;
-    final typed = _text.text.trim();
     return TextField(
       controller: _text,
-      onChanged: (value) {
-        setState(() {});
-        widget.onChanged(value);
-      },
+      onChanged: widget.onChanged,
       style: TextStyle(fontSize: Font.ui, color: palette.text),
       decoration: InputDecoration(
         isDense: true,
-        hintText: day ? 'YYYY-MM-DD' : 'Value',
+        hintText: 'Value',
         hintStyle: TextStyle(color: palette.faint),
-        errorText: day && typed.isNotEmpty && !isComplete(widget.filter)
-            ? 'Write a date as YYYY-MM-DD.'
-            : null,
         contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
       ),
     );

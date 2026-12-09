@@ -1,9 +1,15 @@
 // A quiet button: a soft fill on hover and press that eases in over 120 ms, an instant
-// focus ring, Enter and Space from the keyboard, and a button for screen readers.
+// focus ring, Enter and Space from the keyboard, and a button for screen readers. A small one
+// takes a larger hit area (24 px on a computer, a finger's on a phone) with transparent
+// padding, so the fill and ring keep their size.
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'layout.dart';
 import 'motion.dart';
 import 'tokens.dart';
 
@@ -20,6 +26,7 @@ class Pressable extends StatefulWidget {
     this.radius = Space.radiusSm,
     this.focusNode,
     this.onMiddleClick,
+    this.growHit = true,
   });
 
   final VoidCallback? onPressed;
@@ -35,6 +42,8 @@ class Pressable extends StatefulWidget {
   final double radius;
   final FocusNode? focusNode;
   final VoidCallback? onMiddleClick;
+  // Whether a small button takes the larger hit area; off for packed ones, like a month's chips.
+  final bool growHit;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -78,29 +87,92 @@ class _PressableState extends State<Pressable> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onPressed,
-            // The ring shows at once; only the fill eases.
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(widget.radius + 2),
-                border: Border.all(
-                  color: _focused ? palette.focus : palette.focus.withAlpha(0),
-                  width: 2,
-                ),
-              ),
-              child: AnimatedContainer(
-                duration: Motion.colour,
-                curve: Motion.curve,
-                padding: widget.padding,
+            child: _MinHit(
+              minSize: widget.growHit ? minHit(context) : 0,
+              // The ring shows at once; only the fill eases.
+              child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: fill,
-                  borderRadius: BorderRadius.circular(widget.radius),
+                  borderRadius: BorderRadius.circular(widget.radius + 2),
+                  border: Border.all(
+                    color: _focused ? palette.focus : palette.focus.withAlpha(0),
+                    width: 2,
+                  ),
                 ),
-                child: widget.child,
+                child: AnimatedContainer(
+                  duration: Motion.colour,
+                  curve: Motion.curve,
+                  padding: widget.padding,
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(widget.radius),
+                  ),
+                  child: widget.child,
+                ),
               ),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+// Grows to at least `minSize` square when its child is smaller, keeping the child centred.
+// The child gets the parent's constraints as they are, so one that fills still fills.
+class _MinHit extends SingleChildRenderObjectWidget {
+  const _MinHit({required this.minSize, required super.child});
+
+  final double minSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMinHit(minSize);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMinHit renderObject) =>
+      renderObject.minSize = minSize;
+}
+
+class _RenderMinHit extends RenderShiftedBox {
+  _RenderMinHit(this._minSize) : super(null);
+
+  double _minSize;
+
+  set minSize(double value) {
+    if (value == _minSize) return;
+    _minSize = value;
+    markNeedsLayout();
+  }
+
+  Size _grown(Size child, BoxConstraints constraints) => constraints.constrain(
+    Size(math.max(child.width, _minSize), math.max(child.height, _minSize)),
+  );
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      math.max(super.computeMinIntrinsicWidth(height), _minSize);
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      math.max(super.computeMaxIntrinsicWidth(height), _minSize);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      math.max(super.computeMinIntrinsicHeight(width), _minSize);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      math.max(super.computeMaxIntrinsicHeight(width), _minSize);
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _grown(child!.getDryLayout(constraints), constraints);
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    child.layout(constraints, parentUsesSize: true);
+    size = _grown(child.size, constraints);
+    final spare = size - child.size as Offset;
+    (child.parentData! as BoxParentData).offset = Alignment.center.alongOffset(spare);
   }
 }

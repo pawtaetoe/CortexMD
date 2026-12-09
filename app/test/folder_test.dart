@@ -7,6 +7,7 @@ import 'package:cortexmd/src/state/folder_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/choice_strip.dart';
+import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
@@ -334,6 +335,29 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
     expect(backend.properties['Projects/Native app.md']!['status'], 'done');
+  });
+
+  testWidgets('the Menu key and Shift+F10 on a focused card open its move menu', (tester) async {
+    final backend = await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'kanban');
+    final card = find.descendant(of: find.byType(FolderBoard), matching: find.text('Editor spike'));
+    Focus.of(tester.element(card)).requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('Move to Review'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Move to Review'), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to Review'));
+    await tester.pumpAndSettle();
+    expect(backend.properties['Projects/Editor spike.md']!['status'], 'review');
   });
 
   testWidgets('the view follows the page and comes back on the next launch', (tester) async {

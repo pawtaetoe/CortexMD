@@ -24,10 +24,11 @@ import '../title_morph.dart';
 import '../tokens.dart';
 
 const _indent = 14.0;
-const _caretWidth = 20.0;
+// As wide as the smallest hit area, so the caret is easy to hit.
+const _caretWidth = minHitDesktop;
 // Every row's height, so the list lays out lazily; taller on a phone, for fingers.
 const rowExtent = 32.0;
-const touchRowExtent = touchTarget;
+double get touchRowExtent => touchTarget;
 
 // A page being dragged in the sidebar.
 @immutable
@@ -82,7 +83,7 @@ class TreeRowTile extends StatelessWidget {
     final path = row.path;
     final hasChildren = row.descendants > 0;
     final caret = SizedBox(
-      width: touch ? touchTarget - Space.sm : _caretWidth,
+      width: touch ? touchTarget : _caretWidth,
       child: hasChildren
           ? _Caret(
               touch: touch,

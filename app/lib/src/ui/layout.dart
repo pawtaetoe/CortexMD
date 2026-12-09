@@ -9,14 +9,20 @@ import 'tokens.dart';
 
 const phoneBreakpoint = 768.0;
 
-// Touch targets on a phone (Material's 48 dp less a little, as the React app's 44 px).
-const touchTarget = 44.0;
+// Touch targets on a phone: Android's 48 dp, iOS's 44 pt.
+double get touchTarget => defaultTargetPlatform == TargetPlatform.android ? 48 : 44;
+
+// The smallest hit area of a control on a computer (WCAG 2.5.8).
+const minHitDesktop = 24.0;
 
 bool get touchPlatform =>
     defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
 
 bool isPhone(BuildContext context) =>
     touchPlatform && MediaQuery.sizeOf(context).width < phoneBreakpoint;
+
+// The smallest hit area of a control here: a finger's on a phone, 24 px on a computer.
+double minHit(BuildContext context) => isPhone(context) ? touchTarget : minHitDesktop;
 
 // A computer's window, whose files and local agents the app reaches; a phone's or tablet's
 // vault is private to the app.

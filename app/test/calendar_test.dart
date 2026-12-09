@@ -316,6 +316,23 @@ void main() {
     expect(backend.properties['Journal.md']!['date'], addDays(todayDay(), 1));
   });
 
+  testWidgets('the Menu key on a focused event opens a menu that opens or moves it', (
+    tester,
+  ) async {
+    final backend = await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    Focus.of(tester.element(find.text('09:30 Journal'))).requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('Open'), findsOneWidget);
+    await tester.tap(find.text('Move a week later'));
+    await tester.pumpAndSettle();
+
+    expect(backend.properties['Journal.md']!['date'], addDays(todayDay(), 7));
+  });
+
   testWidgets('switching the month rebuilds the grid, not the sidebar or the tabs', (tester) async {
     await pumpShell(tester, backend: _dated());
     await _openCalendar(tester);

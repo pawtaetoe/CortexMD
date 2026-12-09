@@ -13,6 +13,7 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../layout.dart';
+import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
@@ -269,7 +270,8 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-// An event as a chip: opens its page, drags to another day, Alt+arrows move it.
+// An event as a chip: opens its page, drags to another day, Alt+arrows move it, and the Menu
+// key or Shift+F10 opens a menu of those.
 class EventChip extends StatelessWidget {
   const EventChip({
     super.key,
@@ -355,34 +357,49 @@ class EventChip extends StatelessWidget {
       ),
       child: fills && !lifted ? wrapped() : oneLine(),
     );
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _moveBy(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _moveBy(1),
-        const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _moveBy(-7),
-        const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _moveBy(7),
-      },
-      child: Draggable<CalendarEvent>(
-        data: event,
-        feedback: Material(
-          type: MaterialType.transparency,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 180),
-            child: chip(lifted: true),
+    return Builder(
+      builder: (anchor) {
+        void menu() => showMenuFrom(anchor, [
+          MenuEntry('Open', () => onOpen(event)),
+          MenuEntry('Move a day earlier', () => _moveBy(-1)),
+          MenuEntry('Move a day later', () => _moveBy(1)),
+          MenuEntry('Move a week earlier', () => _moveBy(-7)),
+          MenuEntry('Move a week later', () => _moveBy(7)),
+        ]);
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _moveBy(-1),
+            const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _moveBy(1),
+            const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _moveBy(-7),
+            const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _moveBy(7),
+            const SingleActivator(LogicalKeyboardKey.contextMenu): menu,
+            const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
+          },
+          child: Draggable<CalendarEvent>(
+            data: event,
+            feedback: Material(
+              type: MaterialType.transparency,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: chip(lifted: true),
+              ),
+            ),
+            childWhenDragging: Opacity(opacity: 0.4, child: chip()),
+            child: Pressable(
+              onPressed: () => onOpen(event),
+              label: '$words, ${_dayTitle(context, event.date)}. Alt and arrows move it.',
+              padding: EdgeInsets.zero,
+              radius: 4,
+              // Chips pack tight in a day; their height is the grid's to count.
+              growHit: false,
+              // A block's title may be cut; hovering shows it whole.
+              child: fills
+                  ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
+                  : chip(),
+            ),
           ),
-        ),
-        childWhenDragging: Opacity(opacity: 0.4, child: chip()),
-        child: Pressable(
-          onPressed: () => onOpen(event),
-          label: '$words, ${_dayTitle(context, event.date)}. Alt and arrows move it.',
-          padding: EdgeInsets.zero,
-          radius: 4,
-          // A block's title may be cut; hovering shows it whole.
-          child: fills
-              ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
-              : chip(),
-        ),
-      ),
+        );
+      },
     );
   }
 }

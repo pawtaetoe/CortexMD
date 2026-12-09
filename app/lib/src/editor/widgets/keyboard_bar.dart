@@ -10,7 +10,7 @@ import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/inline.dart';
 
-const keyboardBarHeight = touchTarget;
+double get keyboardBarHeight => touchTarget;
 
 class KeyboardBar extends StatelessWidget {
   const KeyboardBar({super.key, required this.editor});

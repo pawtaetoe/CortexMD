@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/keys.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -261,7 +262,7 @@ class _BlockMenu extends StatelessWidget {
         MenuEntry(
           'Duplicate',
           icon: Icons.copy_all_outlined,
-          hint: 'Ctrl+D',
+          hint: keyLabel('D'),
           onPick: () => editor.duplicate(lineId),
         ),
         MenuEntry(
@@ -272,13 +273,13 @@ class _BlockMenu extends StatelessWidget {
         MenuEntry(
           'Move up',
           icon: Icons.arrow_upward,
-          hint: 'Ctrl+Shift+↑',
+          hint: keyLabel('↑', shift: true),
           onPick: () => editor.moveBlockStep(lineId, -1),
         ),
         MenuEntry(
           'Move down',
           icon: Icons.arrow_downward,
-          hint: 'Ctrl+Shift+↓',
+          hint: keyLabel('↓', shift: true),
           onPick: () => editor.moveBlockStep(lineId, 1),
         ),
         MenuEntry(

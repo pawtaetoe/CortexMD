@@ -3,6 +3,7 @@
 // own, so showing or moving it rebuilds nothing else. Clicks never take the focus.
 import 'package:flutter/material.dart';
 
+import '../../ui/keys.dart';
 import '../../ui/layout.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
@@ -92,31 +93,31 @@ class ToolbarCard extends StatelessWidget {
           children: [
             if (editor.editable) ...[
               button(
-                'Bold (Ctrl+B)',
+                'Bold (${keyLabel('B')})',
                 Icons.format_bold,
                 'bold',
                 () => editor.toggleMark(Mark.bold),
               ),
               button(
-                'Italic (Ctrl+I)',
+                'Italic (${keyLabel('I')})',
                 Icons.format_italic,
                 'italic',
                 () => editor.toggleMark(Mark.italic),
               ),
               button(
-                'Underline (Ctrl+U)',
+                'Underline (${keyLabel('U')})',
                 Icons.format_underlined,
                 'underline',
                 () => editor.toggleMark(Mark.underline),
               ),
               button(
-                'Strikethrough (Ctrl+Shift+S)',
+                'Strikethrough (${keyLabel('S', shift: true)})',
                 Icons.format_strikethrough,
                 'strike',
                 () => editor.toggleMark(Mark.strike),
               ),
               button(
-                'Inline code (Ctrl+E)',
+                'Inline code (${keyLabel('E')})',
                 Icons.code,
                 'code',
                 () => editor.toggleMark(Mark.code),

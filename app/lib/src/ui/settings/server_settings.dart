@@ -102,7 +102,7 @@ class _ServerSettingsState extends State<ServerSettings> {
       enabled: on,
       url: _address.text.trim().isEmpty ? null : _address.text.trim(),
     ),
-    done: on ? 'Server turned on.' : 'Server turned off. Your Local pages stay here.',
+    done: on ? 'Server turned on.' : 'Server turned off. Pages under This device stay here.',
   );
 
   // An invite or sign-in link pasted as the address joins instead.
@@ -141,7 +141,7 @@ class _ServerSettingsState extends State<ServerSettings> {
       final state = await _backend.pairServer(code, _deviceName.text.trim());
       _code.clear();
       return state;
-    }, done: 'Paired. Server pages show in the sidebar.');
+    }, done: 'Paired. Synced pages show in the sidebar.');
   }
 
   Future<void> _signOut(ServerState state) async {
@@ -149,8 +149,8 @@ class _ServerSettingsState extends State<ServerSettings> {
       context,
       title: 'Sign out of the server?',
       body:
-          'This device stops syncing and its Server pages leave the sidebar. Your Local pages '
-          'stay. Pair again with a new code to come back.',
+          'This device stops syncing and its Synced pages leave the sidebar. Pages under This '
+          'device stay. Pair again with a new code to come back.',
       action: 'Sign out',
     );
     if (!sure || !mounted) return;
@@ -170,7 +170,7 @@ class _ServerSettingsState extends State<ServerSettings> {
           title: 'Server',
           note:
               'A CortexMD server keeps your pages on your other devices and lets you work on '
-              'pages with others. Local pages never leave this device.',
+              'pages with others. Pages under This device never leave it.',
           children: [
             if (state == null && _failure == null)
               Text(
@@ -441,7 +441,7 @@ class _DevicesSectionState extends State<_DevicesSection>
       context,
       title: device.current ? 'Sign this device out?' : 'Revoke ${device.name}?',
       body: device.current
-          ? 'This device stops syncing. Your Local pages stay.'
+          ? 'This device stops syncing. Pages under This device stay.'
           : '${device.name} stops syncing and has to be paired again to come back.',
       action: device.current ? 'Sign out' : 'Revoke',
     );
@@ -568,7 +568,7 @@ class _AgentTokensSectionState extends State<AgentTokensSection>
     final made = _made;
     return SettingsSection(
       title: 'Agent tokens',
-      note: 'Tokens let AI agents read and write your Server pages through the server.',
+      note: 'Tokens let AI agents read and write your Synced pages through the server.',
       children: [
         if (made != null) _MadeToken(made: made, onDone: () => setState(() => _made = null)),
         ...loadState(context),

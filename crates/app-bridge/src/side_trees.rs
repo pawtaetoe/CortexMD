@@ -40,7 +40,7 @@ pub(crate) fn side_trees(roots: Roots, pages: Vec<Listed>) -> Vec<SideTree> {
         trees.push(tree(
             &Side::Server,
             SideKind::Server,
-            "Server",
+            "Synced",
             take(&Side::Server),
         ));
         for root in roots.shared {
@@ -63,7 +63,7 @@ pub(crate) fn side_trees(roots: Roots, pages: Vec<Listed>) -> Vec<SideTree> {
     trees.push(tree(
         &Side::Local,
         SideKind::Local,
-        "Local",
+        "This device",
         take(&Side::Local),
     ));
     trees

@@ -117,7 +117,7 @@ void main() {
     await pumpShell(tester, backend: FakeBackend(paired: true));
 
     final counts = BuildCounts()..start();
-    await tester.tap(find.bySemanticsLabel('Fold Server'));
+    await tester.tap(find.bySemanticsLabel('Fold Synced'));
     await tester.pumpAndSettle();
     counts.stop();
 

@@ -840,7 +840,7 @@ class Workspace {
             () => name(path, title),
             keywords: const ['new', 'template', 'create', 'page'],
             hint: serverOpen
-                ? 'A new page from this ${sidebar.section(sideOf(path))?.name ?? 'Local'} template'
+                ? 'A new page from this template, in ${sidebar.section(sideOf(path))?.name ?? 'This device'}'
                 : 'A new page from this template, its placeholders filled',
           ),
     ];

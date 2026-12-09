@@ -73,9 +73,8 @@ class _BinViewState extends State<BinView> {
   }
 
   // The sides that have a Bin: Local, Server and the spaces.
-  List<Section> _sides(List<Section> sections) => sections
-      .where((section) => section.kind != SideKind.shared && section.writable)
-      .toList();
+  List<Section> _sides(List<Section> sections) =>
+      sections.where((section) => section.kind != SideKind.shared && section.writable).toList();
 
   @override
   Widget build(BuildContext context) {
@@ -84,23 +83,18 @@ class _BinViewState extends State<BinView> {
       valueListenable: _workspace.sidebar.sections,
       builder: (context, sections, _) {
         final sides = _sides(sections);
-        final chosen = sides
-            .where((section) => section.id == widget.side)
-            .firstOrNull;
+        final chosen = sides.where((section) => section.id == widget.side).firstOrNull;
         return FutureBuilder<List<BinEntry>>(
           future: _binned,
           builder: (context, snapshot) => ViewColumn(
-            title: sides.length > 1 && chosen != null
-                ? '${chosen.name} Bin'
-                : 'Bin',
+            title: sides.length > 1 && chosen != null ? 'Bin in ${chosen.name}' : 'Bin',
             trailing: sides.length > 1 && chosen != null
                 ? ChoiceStrip<Section>(
                     label: 'Which side’s Bin',
                     values: sides,
                     nameOf: (section) => section.name,
                     chosen: chosen,
-                    onChosen: (section) =>
-                        _workspace.tabs.show(BinTarget(section.id)),
+                    onChosen: (section) => _workspace.tabs.show(BinTarget(section.id)),
                   )
                 : null,
             children: _body(palette, snapshot),
@@ -131,15 +125,10 @@ class _BinViewState extends State<BinView> {
       ];
     }
     if (!snapshot.hasData) return const [];
-    final items = snapshot.data!
-        .where((item) => !_gone.contains(item.id))
-        .toList();
+    final items = snapshot.data!.where((item) => !_gone.contains(item.id)).toList();
     if (items.isEmpty) {
       return [
-        Text(
-          'The Bin is empty. Deleted pages wait here for 30 days.',
-          style: viewWords(palette),
-        ),
+        Text('The Bin is empty. Deleted pages wait here for 30 days.', style: viewWords(palette)),
       ];
     }
     return [
@@ -180,9 +169,7 @@ class _BinRow extends StatelessWidget {
     final when = DateTime.fromMillisecondsSinceEpoch(item.binnedAt * 1000);
     final words = MaterialLocalizations.of(context);
     final date = words.formatMediumDate(when);
-    final gone = words.formatMediumDate(
-      DateTime(when.year, when.month, when.day + 30),
-    );
+    final gone = words.formatMediumDate(DateTime(when.year, when.month, when.day + 30));
     final inside = switch (item.subPages) {
       0 => '',
       1 => ', with its sub-page',
@@ -218,10 +205,7 @@ class _BinRow extends StatelessWidget {
           Pressable(
             label: 'Delete forever',
             onPressed: busy ? null : onForget,
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.sm,
-              vertical: Space.xs,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
             child: Text(
               'Delete forever…',
               style: TextStyle(fontSize: Font.ui, color: palette.error),

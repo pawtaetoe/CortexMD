@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
-final _local = tree('local', SideKind.local, 'Local', rowsOf(localPages, ''));
+final _local = tree('local', SideKind.local, 'This device', rowsOf(localPages, ''));
 
 Finder _trail() => find.byType(BreadcrumbTrail);
 
@@ -68,8 +68,8 @@ void main() {
     });
 
     test('a top-level page starts at its side while two or more show', () {
-      final trail = trailOf(_local, 'Journal.md', sideName: 'Local');
-      expect(trail.map((crumb) => crumb.title), ['Local', 'Journal']);
+      final trail = trailOf(_local, 'Journal.md', sideName: 'This device');
+      expect(trail.map((crumb) => crumb.title), ['This device', 'Journal']);
       final side = trail.first;
       expect(side.path, isNull);
       expect(side.beside.map((page) => page.title), ['Journal', 'Projects', 'Reading list']);
@@ -93,7 +93,7 @@ void main() {
     });
 
     test('a folder with no page of its own lists the pages in it, opening nothing', () {
-      final folders = tree('local', SideKind.local, 'Local', [
+      final folders = tree('local', SideKind.local, 'This device', [
         const TreeRow(key: 'Notes', title: 'Notes', depth: 0, descendants: 2),
         row('Notes/Idea.md', 'Idea', depth: 1),
         row('Notes/Plan.md', 'Plan', depth: 1),
@@ -105,7 +105,7 @@ void main() {
     });
 
     test('a page the tree doesn\'t list has none', () {
-      expect(trailOf(_local, 'Gone.md', sideName: 'Local'), isEmpty);
+      expect(trailOf(_local, 'Gone.md', sideName: 'This device'), isEmpty);
     });
   });
 
@@ -147,8 +147,8 @@ void main() {
       await pumpShell(tester, backend: FakeBackend(paired: true));
       await _open(tester, 'Roadmap');
 
-      expect(_inTrail('Server'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Show pages in Server'));
+      expect(_inTrail('Synced'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Show pages in Synced'));
       await tester.pumpAndSettle();
       expect(_menu(tester), [('Roadmap', true), ('Team notes', false)]);
     });

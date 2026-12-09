@@ -88,7 +88,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'You no longer have access to “Team”. Your unsynced edits are in orphaned/team, in your Server pages.',
+        'You no longer have access to “Team”. Your unsynced edits are in orphaned/team, in your Synced pages.',
       ),
       findsOneWidget,
     );

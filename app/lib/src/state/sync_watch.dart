@@ -44,7 +44,7 @@ SyncView? syncView(SyncStatus? status) {
     ),
     (_, SyncReach.refused) => SyncView(
       SyncLook.attention,
-      problem: 'This device isn’t syncing. Sign it in again to keep your Server pages up to date.',
+      problem: 'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.',
       lastSynced: last,
     ),
     (SyncState.failed, _) => SyncView(

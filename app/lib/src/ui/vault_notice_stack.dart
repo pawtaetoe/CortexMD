@@ -252,7 +252,7 @@ class SpaceRemovedNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final kept = space.kept > 0;
     final page = keptPage;
-    final where = page == null ? 'in CortexMD’s data folder' : 'in your Server pages';
+    final where = page == null ? 'in CortexMD’s data folder' : 'in your Synced pages';
     return NoticeBox(
       margin: _gap,
       label: 'No access to ${space.name}',

@@ -259,7 +259,7 @@ class FakeBackend implements Backend {
   @override
   Future<List<SideTree>> pageTrees() async => [
     if (pages.containsKey('server'))
-      tree('server', SideKind.server, 'Server', rowsOf(pages['server']!, 'server:')),
+      tree('server', SideKind.server, 'Synced', rowsOf(pages['server']!, 'server:')),
     for (final space in spaceList)
       SideTree(
         id: 'space:${space.slug}',
@@ -279,7 +279,7 @@ class FakeBackend implements Backend {
         writable: writable,
         rows: rowsOf(pages[id] ?? const {}, '$id:'),
       ),
-    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '', conflicts)),
+    tree('local', SideKind.local, 'This device', rowsOf(pages['local']!, '', conflicts)),
   ];
 
   // Local conflict copies, copy to the note it was kept from (null once gone).

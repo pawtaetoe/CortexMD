@@ -33,7 +33,7 @@ void main() {
   testWidgets('with two sides, each result names its side', (tester) async {
     await pumpShell(tester, backend: FakeBackend(paired: true));
     await _search(tester, 'roadmap');
-    expect(find.text('Server · Body of Roadmap.'), findsOneWidget);
+    expect(find.text('Synced · Body of Roadmap.'), findsOneWidget);
   });
 
   testWidgets('a result opens its page, and clearing the box brings the trees back', (

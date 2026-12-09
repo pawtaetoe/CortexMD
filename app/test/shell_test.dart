@@ -17,11 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
-Future<void> press(
-  WidgetTester tester,
-  LogicalKeyboardKey key, {
-  bool shift = false,
-}) async {
+Future<void> press(WidgetTester tester, LogicalKeyboardKey key, {bool shift = false}) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
   if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
   await tester.sendKeyEvent(key);
@@ -30,8 +26,7 @@ Future<void> press(
   await tester.pumpAndSettle();
 }
 
-Future<void> openPalette(WidgetTester tester) =>
-    press(tester, LogicalKeyboardKey.keyK);
+Future<void> openPalette(WidgetTester tester) => press(tester, LogicalKeyboardKey.keyK);
 
 Finder sidebarRow(String title) =>
     find.descendant(of: find.byType(RowBody), matching: find.text(title));
@@ -53,9 +48,7 @@ Future<void> drag(WidgetTester tester, Finder from, Finder to) async {
 }
 
 void main() {
-  testWidgets('opens a page from the sidebar with its title and body', (
-    tester,
-  ) async {
+  testWidgets('opens a page from the sidebar with its title and body', (tester) async {
     await pumpShell(tester);
     expect(find.text('New tab'), findsWidgets);
 
@@ -66,14 +59,9 @@ void main() {
     expect(find.text('Journal'), findsNWidgets(3));
   });
 
-  testWidgets('the search box lists the pages whose text matches', (
-    tester,
-  ) async {
+  testWidgets('the search box lists the pages whose text matches', (tester) async {
     await pumpShell(tester);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Search pages'),
-      'spike',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Search pages'), 'spike');
     await tester.pump(searchDelay);
     await tester.pumpAndSettle();
 
@@ -93,9 +81,7 @@ void main() {
     expect(find.text('Body of Reading list.'), findsOneWidget);
   });
 
-  testWidgets('the palette lists recent pages and runs commands', (
-    tester,
-  ) async {
+  testWidgets('the palette lists recent pages and runs commands', (tester) async {
     await pumpShell(tester);
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();
@@ -104,14 +90,8 @@ void main() {
 
     await openPalette(tester);
     final palette = find.byType(CommandPalette);
-    expect(
-      find.descendant(of: palette, matching: find.text('Journal')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: palette, matching: find.text('Recent')),
-      findsOneWidget,
-    );
+    expect(find.descendant(of: palette, matching: find.text('Journal')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Recent')), findsOneWidget);
 
     await tester.enterText(palette, 'settings');
     await tester.pumpAndSettle();
@@ -120,9 +100,7 @@ void main() {
     expect(find.text('Appearance'), findsOneWidget);
   });
 
-  testWidgets('the palette says when nothing matches, and Esc closes it', (
-    tester,
-  ) async {
+  testWidgets('the palette says when nothing matches, and Esc closes it', (tester) async {
     await pumpShell(tester);
     await openPalette(tester);
     await tester.enterText(find.byType(CommandPalette), 'zebra');
@@ -136,12 +114,7 @@ void main() {
 
   testWidgets('New page adds an Untitled page and opens it', (tester) async {
     final backend = await pumpShell(tester);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(Sidebar),
-        matching: find.text('New page'),
-      ),
-    );
+    await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('New page')));
     await tester.pumpAndSettle();
 
     expect(backend.created, 1);
@@ -149,8 +122,7 @@ void main() {
     expect(find.text('Untitled'), findsNWidgets(4));
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is EditableText && widget.controller.text == 'Untitled',
+        (widget) => widget is EditableText && widget.controller.text == 'Untitled',
       ),
       findsOneWidget,
     );
@@ -160,10 +132,7 @@ void main() {
     await pumpShell(tester);
     await tester.tap(find.text('Bin'));
     await tester.pumpAndSettle();
-    expect(
-      find.text('The Bin is empty. Deleted pages wait here for 30 days.'),
-      findsOneWidget,
-    );
+    expect(find.text('The Bin is empty. Deleted pages wait here for 30 days.'), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -172,10 +141,7 @@ void main() {
       find.text('CortexMD 0.0.0-test'),
       400,
       scrollable: find
-          .descendant(
-            of: find.byType(MainArea),
-            matching: find.byType(Scrollable),
-          )
+          .descendant(of: find.byType(MainArea), matching: find.byType(Scrollable))
           .first,
     );
     expect(find.text('CortexMD 0.0.0-test'), findsOneWidget);
@@ -183,9 +149,7 @@ void main() {
     expect(find.text('Bin'), findsNWidgets(2));
   });
 
-  testWidgets('Ctrl+W closes the tab, and Ctrl+Shift+T brings it back', (
-    tester,
-  ) async {
+  testWidgets('Ctrl+W closes the tab, and Ctrl+Shift+T brings it back', (tester) async {
     await pumpShell(tester);
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();
@@ -204,14 +168,8 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'native');
     await tester.pumpAndSettle();
     final palette = find.byType(CommandPalette);
-    expect(
-      find.descendant(of: palette, matching: find.text('Native app')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: palette, matching: find.text('Projects')),
-      findsOneWidget,
-    );
+    expect(find.descendant(of: palette, matching: find.text('Native app')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Projects')), findsOneWidget);
   });
 
   testWidgets('Ctrl+1 to 8 show that tab, Ctrl+9 the last', (tester) async {
@@ -235,52 +193,42 @@ void main() {
     expect(tabs.currentPath.value, 'Projects.md');
   });
 
-  testWidgets(
-    'a page dragged onto another moves inside it, and Undo moves it back',
-    (tester) async {
-      final backend = await pumpShell(tester);
-      await drag(tester, sidebarRow('Journal'), sidebarRow('Reading list'));
+  testWidgets('a page dragged onto another moves inside it, and Undo moves it back', (
+    tester,
+  ) async {
+    final backend = await pumpShell(tester);
+    await drag(tester, sidebarRow('Journal'), sidebarRow('Reading list'));
 
-      expect(backend.pages['local'], contains('Reading list/Journal.md'));
-      expect(find.text('Moved Journal inside Reading list.'), findsOneWidget);
+    expect(backend.pages['local'], contains('Reading list/Journal.md'));
+    expect(find.text('Moved Journal inside Reading list.'), findsOneWidget);
 
-      await tester.tap(find.text('Undo'));
-      await tester.pumpAndSettle();
-      expect(backend.pages['local'], contains('Journal.md'));
-      expect(find.text('Moved Journal back.'), findsOneWidget);
-    },
-  );
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(backend.pages['local'], contains('Journal.md'));
+    expect(find.text('Moved Journal back.'), findsOneWidget);
+  });
 
-  testWidgets(
-    'with a server, sections fold and a page drags across to Server',
-    (tester) async {
-      final backend = await pumpShell(
-        tester,
-        backend: FakeBackend(paired: true),
-      );
-      expect(find.text('Server'), findsOneWidget);
-      expect(find.text('Local'), findsOneWidget);
-      expect(
-        find.text('Spaces hold pages you work on with others.'),
-        findsOneWidget,
-      );
+  testWidgets('with a server, sections fold and a page drags across to Server', (tester) async {
+    final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+    expect(find.text('Synced'), findsOneWidget);
+    expect(find.text('This device'), findsOneWidget);
+    expect(find.text('Spaces hold pages you work on with others.'), findsOneWidget);
 
-      await tester.tap(find.bySemanticsLabel('Fold Server'));
-      await tester.pumpAndSettle();
-      expect(sidebarRow('Roadmap'), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Unfold Server'));
-      await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Fold Synced'));
+    await tester.pumpAndSettle();
+    expect(sidebarRow('Roadmap'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Unfold Synced'));
+    await tester.pumpAndSettle();
 
-      await drag(tester, sidebarRow('Journal'), find.text('Server'));
-      expect(backend.pages['server'], contains('server:Journal.md'));
-      expect(find.text('Moved Journal to Server.'), findsOneWidget);
+    await drag(tester, sidebarRow('Journal'), find.text('Synced'));
+    expect(backend.pages['server'], contains('server:Journal.md'));
+    expect(find.text('Moved Journal to Synced.'), findsOneWidget);
 
-      await tester.tap(find.text('Undo'));
-      await tester.pumpAndSettle();
-      expect(backend.pages['local'], contains('Journal.md'));
-      expect(backend.pages['server'], isNot(contains('server:Journal.md')));
-    },
-  );
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(backend.pages['local'], contains('Journal.md'));
+    expect(backend.pages['server'], isNot(contains('server:Journal.md')));
+  });
 
   testWidgets('a tab dragged onto another takes its place', (tester) async {
     await pumpShell(tester);
@@ -290,10 +238,9 @@ void main() {
     await tester.tap(find.text('Reading list'));
     await tester.pumpAndSettle();
 
-    String order() => [
-      for (final face in tester.widgetList<TabFace>(find.byType(TabFace)))
-        tabTitle(face.target),
-    ].join(',');
+    String order() =>
+        [for (final face in tester.widgetList<TabFace>(find.byType(TabFace))) tabTitle(face.target)]
+            .join(',');
     expect(order(), 'Journal,Reading list');
 
     final last = find.byType(TabFace).last;
@@ -322,9 +269,7 @@ void main() {
     expect(find.byType(TabFace), findsNWidgets(2));
   });
 
-  testWidgets('the Bin restores a page, and deletes forever after asking', (
-    tester,
-  ) async {
+  testWidgets('the Bin restores a page, and deletes forever after asking', (tester) async {
     final backend = FakeBackend();
     await backend.binPage('Journal.md');
     await backend.binPage('Reading list.md');
@@ -349,20 +294,13 @@ void main() {
     await tester.tap(find.text('Delete forever'));
     await tester.pumpAndSettle();
     expect(backend.binned['local'], isEmpty);
-    expect(
-      find.text('The Bin is empty. Deleted pages wait here for 30 days.'),
-      findsOneWidget,
-    );
+    expect(find.text('The Bin is empty. Deleted pages wait here for 30 days.'), findsOneWidget);
   });
 
   testWidgets('History lists versions and restores one', (tester) async {
     final backend = FakeBackend();
     backend.versions['Journal.md'] = [
-      const PageVersion(
-        hash: 'abc',
-        replacedAt: 1765180800,
-        actor: 'you on Laptop',
-      ),
+      const PageVersion(hash: 'abc', replacedAt: 1765180800, actor: 'you on Laptop'),
     ];
     await pumpShell(tester, backend: backend);
     await tester.tap(find.text('Journal'));
@@ -381,9 +319,7 @@ void main() {
     expect(find.text('Replaced by you on Laptop'), findsNothing);
   });
 
-  testWidgets('Settings pairs with a server and shows a new token once', (
-    tester,
-  ) async {
+  testWidgets('Settings pairs with a server and shows a new token once', (tester) async {
     final backend = FakeBackend()..serverUrl = 'https://cortex.example.com';
     await pumpShell(tester, backend: backend);
     await tester.tap(find.text('Settings'));
@@ -408,25 +344,14 @@ void main() {
 
     // Agent tokens are under Settings → Advanced, folded until opened.
     final settings = find
-        .descendant(
-          of: find.byType(SettingsView),
-          matching: find.byType(Scrollable),
-        )
+        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
         .first;
-    await tester.scrollUntilVisible(
-      find.text('Advanced'),
-      300,
-      scrollable: settings,
-    );
+    await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
     await tester.ensureVisible(find.text('Advanced'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Create token'),
-      300,
-      scrollable: settings,
-    );
+    await tester.scrollUntilVisible(find.text('Create token'), 300, scrollable: settings);
     await tester.pumpAndSettle();
     await tester.enterText(field('New token’s name'), 'Helper');
     await tester.tap(find.text('Create token'));
@@ -451,9 +376,6 @@ void main() {
 
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
-    expect(
-      Palette.of(tester.element(find.text('Appearance'))),
-      same(Palette.light),
-    );
+    expect(Palette.of(tester.element(find.text('Appearance'))), same(Palette.light));
   });
 }

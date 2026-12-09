@@ -60,7 +60,7 @@ void main() {
       expect(look(SyncReach.offline, SyncState.idle), SyncLook.offline);
       expect(
         syncView(const SyncStatus(reach: SyncReach.refused, state: SyncState.idle))?.problem,
-        'This device isn’t syncing. Sign it in again to keep your Server pages up to date.',
+        'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.',
       );
     });
 
@@ -124,7 +124,7 @@ void main() {
     expect(_icon(tester).icon, Icons.cloud_off_outlined);
     expect(
       find.bySemanticsLabel(
-        'Offline. Server pages stay editable and sync when the server is back. '
+        'Offline. Synced pages stay editable and sync when the server is back. '
         'Last synced $_when.',
       ),
       findsOneWidget,
@@ -156,7 +156,7 @@ void main() {
 
   group('the notice when sync needs the user', () {
     const refused =
-        'This device isn’t syncing. Sign it in again to keep your Server pages up to date.';
+        'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.';
 
     testWidgets('shows above the page with Open Settings, and goes once sync recovers', (
       tester,

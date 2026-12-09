@@ -28,8 +28,8 @@ PaletteState palette(FakeBackend backend, {List<RecentPage> recents = const []})
 
 void main() {
   final rows = rowsOf(localPages, '');
-  final local = tree('local', SideKind.local, 'Local', rows);
-  final server = tree('server', SideKind.server, 'Server', rowsOf(serverPages, 'server:'));
+  final local = tree('local', SideKind.local, 'This device', rows);
+  final server = tree('server', SideKind.server, 'Synced', rowsOf(serverPages, 'server:'));
 
   group('sidebar rows', () {
     test('folded pages hide their sub-pages', () {
@@ -81,7 +81,7 @@ void main() {
     });
 
     test('revealing a page nested deeper unfolds every parent, even a folder with no page', () {
-      final deep = tree('local', SideKind.local, 'Local', [
+      final deep = tree('local', SideKind.local, 'This device', [
         row('Garden', 'Garden', descendants: 2),
         row('Garden/Tomatoes.md', 'Tomatoes', depth: 1, descendants: 1),
         row('Garden/Tomatoes/Watering.md', 'Watering', depth: 2),
@@ -122,7 +122,7 @@ void main() {
       );
       state.toggle('Projects');
       state.showTrees(
-        [tree('local', SideKind.local, 'Local', moved)],
+        [tree('local', SideKind.local, 'This device', moved)],
         moves: [const MovedPage(from: 'Journal.md', to: 'Projects/Journal.md')],
       );
 

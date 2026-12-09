@@ -43,13 +43,6 @@ void main() {
       ]);
     });
 
-    test('a search lists matching pages flat, with their parent', () {
-      final found = matchingRows(rows, 'SPIKE');
-      expect(titles(found), ['Editor spike']);
-      expect(found.single.parentTitle, 'Projects');
-      expect(found.single.depth, 0);
-    });
-
     test('unfolding changes only its own section', () {
       final state = SidebarState(MemoryDeviceStore())..showTrees([server, local]);
       var serverChanges = 0;

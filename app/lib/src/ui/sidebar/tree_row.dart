@@ -2,6 +2,8 @@
 // listens to the open page, so a page switch rebuilds the two rows whose mark moved. A page
 // drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
 // row opens its page menu from its ⋯, a right-click or, on a phone, a long press.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +17,7 @@ import '../flip.dart';
 import '../keys.dart';
 import '../layout.dart';
 import '../motion.dart';
+import '../presence_marks.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../title_morph.dart';
@@ -52,9 +55,12 @@ class TreeRowTile extends StatelessWidget {
     required this.onMenu,
     required this.onAddInside,
     this.touch = false,
+    this.editing,
   });
 
   final VisibleRow shown;
+  // Who else is editing which page; only a space's rows have it.
+  final Editing? editing;
   final int generation;
   // On a phone: taller rows, and a drag starts with a long press so a swipe scrolls.
   final bool touch;
@@ -74,7 +80,7 @@ class TreeRowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final row = shown.row;
     final path = row.path;
-    final hasChildren = row.descendants > 0 && shown.parentTitle == null;
+    final hasChildren = row.descendants > 0;
     final caret = SizedBox(
       width: touch ? touchTarget - Space.sm : _caretWidth,
       child: hasChildren
@@ -102,10 +108,16 @@ class TreeRowTile extends StatelessWidget {
       ),
       child: path == null
           ? null
-          : ValueSelector<Map<String, SharedMark>, SharedMark?>(
-              listenable: sharedMarks,
-              select: (marks) => marks[path],
-              builder: (context, mark, _) => SharedMarkIcon(mark: mark),
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ValueSelector<Map<String, SharedMark>, SharedMark?>(
+                  listenable: sharedMarks,
+                  select: (marks) => marks[path],
+                  builder: (context, mark, _) => SharedMarkIcon(mark: mark),
+                ),
+                if (editing != null) EditorsDotFor(editing: editing!, path: path),
+              ],
             ),
     );
     final padding = EdgeInsets.only(left: shown.depth * _indent);
@@ -148,6 +160,10 @@ class TreeRowTile extends StatelessWidget {
                                 onDrop: onDrop,
                                 touch: touch,
                                 onHeld: menu,
+                                // A folded page unfolds once a drag rests on it.
+                                onRest: hasChildren && !shown.expanded
+                                    ? () => onToggle(row.key)
+                                    : null,
                                 child: body,
                               )
                             : body,
@@ -350,6 +366,9 @@ class _RowActionsState extends State<_RowActions> {
   }
 }
 
+// How long a drag rests on a folded page before it unfolds (React's UNFOLD_DELAY_MS).
+const unfoldDelay = Duration(milliseconds: 600);
+
 // Drags the row's page, and takes another page dropped on it inside. On a phone the drag
 // starts with a long press; let go without moving, the press opens the page menu instead.
 class _Dragging extends StatefulWidget {
@@ -359,6 +378,7 @@ class _Dragging extends StatefulWidget {
     required this.onDrop,
     required this.touch,
     required this.onHeld,
+    required this.onRest,
     required this.child,
   });
 
@@ -367,6 +387,8 @@ class _Dragging extends StatefulWidget {
   final void Function(String page, String parent) onDrop;
   final bool touch;
   final void Function(BuildContext anchor) onHeld;
+  // Unfolds the page after a drag it takes rests on it; null when it isn't folded.
+  final VoidCallback? onRest;
   final Widget child;
 
   @override
@@ -376,9 +398,28 @@ class _Dragging extends StatefulWidget {
 class _DraggingState extends State<_Dragging> {
   // How far a long press's drag has gone.
   var _travel = 0.0;
+  Timer? _resting;
+
+  @override
+  void dispose() {
+    _resting?.cancel();
+    super.dispose();
+  }
 
   void _ended(DraggableDetails details) {
     if (!details.wasAccepted && _travel < kTouchSlop && mounted) widget.onHeld(context);
+  }
+
+  bool _entered(String page) {
+    if (!canMoveTo(page, widget.path)) return false;
+    _resting?.cancel();
+    _resting = Timer(unfoldDelay, () => widget.onRest?.call());
+    return true;
+  }
+
+  void _left() {
+    _resting?.cancel();
+    _resting = null;
   }
 
   @override
@@ -389,8 +430,12 @@ class _DraggingState extends State<_Dragging> {
     final onDrop = widget.onDrop;
     final child = widget.child;
     return DragTarget<DraggedPage>(
-      onWillAcceptWithDetails: (details) => canMoveTo(details.data.path, path),
-      onAcceptWithDetails: (details) => onDrop(details.data.path, path),
+      onWillAcceptWithDetails: (details) => _entered(details.data.path),
+      onLeave: (_) => _left(),
+      onAcceptWithDetails: (details) {
+        _left();
+        onDrop(details.data.path, path);
+      },
       builder: (context, candidates, _) => DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
@@ -485,7 +530,6 @@ class RowBody extends StatelessWidget {
     final palette = Palette.of(context);
     final row = shown.row;
     final folder = row.path == null;
-    final parent = shown.parentTitle;
     final title = Text(
       row.title,
       maxLines: 1,
@@ -510,19 +554,31 @@ class RowBody extends StatelessWidget {
           Flexible(
             child: folder ? title : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
           ),
-          if (parent != null) ...[
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                parent,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
-              ),
-            ),
-          ],
+          if (row.conflict != null) const _ConflictMark(),
           ?mark,
         ],
+      ),
+    );
+  }
+}
+
+// A conflict copy: edits kept apart when they overlapped with changes made elsewhere.
+class _ConflictMark extends StatelessWidget {
+  const _ConflictMark();
+
+  @override
+  Widget build(BuildContext context) {
+    const words = 'Conflict copy';
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: words,
+        child: Icon(
+          Icons.call_split,
+          size: 13,
+          color: Palette.of(context).attention,
+          semanticLabel: words,
+        ),
       ),
     );
   }

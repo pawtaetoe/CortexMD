@@ -1,11 +1,15 @@
 // The window: the sidebar, the tabs over the active tab's view, the history sheet beside a
 // page, and the palette and notices above all. Each part listens only to what it shows
 // (docs/05 §6, render scope).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../editor/page_blocks.dart';
 import '../state/appearance.dart';
 import '../state/page_actions.dart';
+import '../state/page_paths.dart';
 import '../state/page_views.dart';
 import '../state/tabs_state.dart';
 import '../state/workspace.dart';
@@ -23,9 +27,14 @@ import 'notice_layer.dart';
 import 'page/breadcrumbs.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
+import 'page/page_access.dart';
 import 'page/page_menu.dart';
+import 'page/page_picker.dart';
+import 'page/read_only_banner.dart';
+import 'page/template_dialog.dart';
 import 'palette/command_palette.dart';
 import 'phone/phone_shell.dart';
+import 'presence_marks.dart';
 import 'settings/settings_view.dart';
 import 'share_sheet.dart';
 import 'spaces/changes_view.dart';
@@ -34,15 +43,17 @@ import 'tabs/tab_strip.dart';
 import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'tokens.dart';
+import 'vault_notice_stack.dart';
+import 'vaults/vault_panel.dart';
 import 'views/bin_view.dart';
 import 'views/new_tab_view.dart';
 
-// Under this window width the sidebar narrows, never below 16 rem.
+// Under this window width the sidebar narrows, never below Space.sidebarMin.
 const _wideWindow = 1280.0;
 
 double sidebarWidth(double window) => window >= _wideWindow
     ? Space.sidebarMax
-    : (window * 0.3).clamp(Space.sidebarMin, Space.sidebarMax);
+    : (window * 0.27).clamp(Space.sidebarMin, Space.sidebarMax);
 
 // Ctrl (⌘) +1 to 8 show that tab, +9 the last.
 const _digits = [
@@ -82,6 +93,11 @@ class Shell extends StatelessWidget {
     workspace.askFirst = (title, body, action) =>
         confirm(context, title: title, body: body, action: action);
     workspace.pickMoveTarget = (path) => showMovePicker(context, workspace, path);
+    workspace.nameFromTemplate = (template, title) =>
+        showTemplateDialog(context, workspace, template, title);
+    workspace.chooseVaultFolder = onComputer(context)
+        ? () => showVaultPanel(context, workspace, picking: true)
+        : null;
     return CallbackShortcuts(
       bindings: {
         command(LogicalKeyboardKey.keyK): _togglePalette,
@@ -175,80 +191,35 @@ class MainArea extends StatelessWidget {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      child: ValueListenableBuilder<TabTarget>(
-        valueListenable: tabs.current,
-        builder: (context, target, _) => AnimatedSwitcher(
-          duration: Motion.switchFor(context),
-          switchInCurve: Motion.curve,
-          switchOutCurve: Motion.curve,
-          layoutBuilder: (current, previous) =>
-              Stack(fit: StackFit.expand, children: [...previous, ?current]),
-          child: KeyedSubtree(key: ValueKey((tabs.activeId.value, target)), child: _view(target)),
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Above every view, outside their scrolling, so it stays in sight.
+          VaultReadOnlyBanner(readOnly: workspace.vaultReadOnly),
+          VaultNoticeStack(workspace: workspace),
+          Expanded(
+            child: ValueListenableBuilder<TabTarget>(
+              valueListenable: tabs.current,
+              builder: (context, target, _) => AnimatedSwitcher(
+                duration: Motion.switchFor(context),
+                switchInCurve: Motion.curve,
+                switchOutCurve: Motion.curve,
+                layoutBuilder: (current, previous) =>
+                    Stack(fit: StackFit.expand, children: [...previous, ?current]),
+                child: KeyedSubtree(
+                  key: ValueKey((tabs.activeId.value, target)),
+                  child: _view(target),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _view(TabTarget target) => switch (target) {
-    PageTarget(:final path, :final title) => Stack(
-      children: [
-        Positioned.fill(
-          child: ValueListenableBuilder<PageMode>(
-            valueListenable: workspace.views.of(path),
-            builder: (context, view, _) => AnimatedSwitcher(
-              duration: Motion.switchFor(context),
-              switchInCurve: Motion.curve,
-              switchOutCurve: Motion.curve,
-              child: view == PageMode.document
-                  ? PageLook(
-                      key: const ValueKey(PageMode.document),
-                      workspace: workspace,
-                      path: path,
-                      child: NoteView(
-                        path: path,
-                        title: title,
-                        pages: workspace.pages,
-                        backend: workspace.backend,
-                        spelling: workspace.spelling,
-                        // A link held with Ctrl (⌘) opens in a new tab.
-                        onOpenPage: (path, title) =>
-                            workspace.openPageIn(path, title, clickIntent()),
-                        notices: workspace.notices,
-                        vaultChanges: workspace.vaultChanges,
-                      ),
-                    )
-                  // One key for every folder layout, so a layout change keeps the view's state.
-                  : FolderView(
-                      key: const ValueKey('folder'),
-                      workspace: workspace,
-                      path: path,
-                      title: title,
-                      view: view,
-                    ),
-            ),
-          ),
-        ),
-        // The page's header bar: its trail on the left, History and ⋯ on the right.
-        if (pageTools)
-          Positioned(
-            top: Space.sm,
-            left: Space.md,
-            right: Space.md,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Breadcrumbs(workspace: workspace, path: path),
-                  ),
-                ),
-                const SizedBox(width: Space.sm),
-                PageTools(workspace: workspace, path: path),
-              ],
-            ),
-          ),
-      ],
-    ),
+    PageTarget(:final path, :final title) => _page(path, title),
     NewTabTarget() =>
       empty ??
           NewTabView(
@@ -268,6 +239,101 @@ class MainArea extends StatelessWidget {
     IssuesTarget() => IssuesView(workspace: workspace),
     AdminTarget(:final repo) => AdminView(workspace: workspace, repo: repo),
   };
+
+  // Move to…'s choice for blocks of `page`: another page on its side.
+  Future<({String path, String title})?> _blocksTarget(BuildContext context, String page) async {
+    final picked = await showPagePicker(
+      context,
+      workspace,
+      heading: 'Move to',
+      action: 'Move to',
+      allowed: (path) => sideOf(path) == sideOf(page) && path != page,
+    );
+    final path = picked?.path;
+    return picked == null || path == null ? null : (path: path, title: picked.title);
+  }
+
+  // A page, under the reason it can't be changed when its space or share says so (the
+  // vault's shows above every view), made again when that changes.
+  Widget _page(String path, String title) =>
+      PageAccess(workspace: workspace, path: path, page: (_) => _pageStack(path, title));
+
+  // A space page its members may change tells them while it is being edited.
+  Widget _reportingEditing(String path, Widget page) =>
+      sideOf(path).startsWith('space:') && workspace.readOnlyReason(path) == null
+      ? EditingReport(presence: workspace.presence, path: path, child: page)
+      : page;
+
+  Widget _pageStack(String path, String title) => Stack(
+    children: [
+      Positioned.fill(
+        child: ValueListenableBuilder<PageMode>(
+          valueListenable: workspace.views.of(path),
+          builder: (context, view, _) => AnimatedSwitcher(
+            duration: Motion.switchFor(context),
+            switchInCurve: Motion.curve,
+            switchOutCurve: Motion.curve,
+            child: view == PageMode.document
+                ? PageLook(
+                    key: const ValueKey(PageMode.document),
+                    workspace: workspace,
+                    path: path,
+                    child: _reportingEditing(
+                      path,
+                      NoteView(
+                        path: path,
+                        title: title,
+                        pages: workspace.pages,
+                        backend: workspace.backend,
+                        spelling: workspace.spelling,
+                        // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
+                        onOpenPage: workspace.openPageIn,
+                        notices: workspace.notices,
+                        vaultChanges: workspace.vaultChanges,
+                        around: PagesAround(
+                          pick: (page) => _blocksTarget(context, page),
+                          made: () => unawaited(workspace.refreshTrees()),
+                          folds: workspace.headingFolds,
+                        ),
+                        readOnly: workspace.lockedByVault(path),
+                        conflicts: workspace.conflicts,
+                      ),
+                    ),
+                  )
+                // One key for every folder layout, so a layout change keeps the view's state.
+                : FolderView(
+                    key: const ValueKey('folder'),
+                    workspace: workspace,
+                    path: path,
+                    title: title,
+                    view: view,
+                  ),
+          ),
+        ),
+      ),
+      // The page's header bar: its trail on the left, History and ⋯ on the right.
+      if (pageTools)
+        Positioned(
+          top: Space.sm,
+          left: Space.md,
+          right: Space.md,
+          child: Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Breadcrumbs(workspace: workspace, path: path),
+                ),
+              ),
+              // Others editing it now.
+              EditorsNote(editing: workspace.presence.editing, path: path),
+              const SizedBox(width: Space.sm),
+              PageTools(workspace: workspace, path: path),
+            ],
+          ),
+        ),
+    ],
+  );
 }
 
 // The page in its font and text size (its own, else Settings'), at the notes' width

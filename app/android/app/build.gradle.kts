@@ -8,7 +8,7 @@ plugins {
 
 // The Play upload key, written by CI's release job from secrets (docs/05 §1); without it
 // release builds come out unsigned. It is git-ignored and never made on a dev machine.
-val keystoreFile = rootProject.file("keystore.properties")
+val keystoreFile = rootProject.file("key.properties")
 val keystoreProperties = Properties().apply {
     if (keystoreFile.exists()) {
         keystoreFile.inputStream().use { load(it) }
@@ -16,7 +16,7 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-    // The Tauri app's id (src-tauri/gen/android), so the Flutter build updates it in place.
+    // The Tauri app's id, so the Flutter build updates it in place.
     namespace = "md.cortex.app"
     // receive_sharing_intent compiles against 37, as the Tauri app does.
     compileSdk = 37

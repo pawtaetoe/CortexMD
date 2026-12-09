@@ -4,15 +4,16 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use app_core::share_inbox::SHARED_FOLDER;
 use app_core::sides::Side;
 use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
 use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus, page_doc};
-use crate::api::tree::SideTree;
+use crate::api::tree::{ConflictCopy, SideTree};
 use crate::core_calls::{
     AttachmentInfo, Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved,
-    ServerActive, VaultOpen, base_of, on_runtime, side_named, stores, typed,
+    PageInfo, ServerActive, VaultOpen, base_of, on_runtime, side_named, stores, typed,
 };
 use crate::events::DartEvents;
 use crate::frb_generated::StreamSink;
@@ -75,6 +76,12 @@ pub struct Attachment {
     pub height: Option<f64>,
 }
 
+// When a page last changed, in unix seconds, and its body's word count.
+pub struct PageFacts {
+    pub modified: i64,
+    pub words: u32,
+}
+
 pub struct SearchHit {
     pub path: String,
     pub title: String,
@@ -107,17 +114,21 @@ impl CortexApp {
             home: paths.home.map(PathBuf::from),
             default_vault: PathBuf::from(paths.default_vault),
         };
+        let shares = paths.data_dir.join(SHARED_FOLDER);
         let platform_stores = stores(&paths.data_dir, isolated);
         let options = StartOptions {
             agent_endpoint: !isolated,
         };
         let events = Arc::new(DartEvents::default());
         let runtime = runtime();
-        let _inside = runtime.enter();
         let sink: Arc<dyn app_core::EventSink> = events.clone();
         let handle = runtime.handle().clone();
-        let app = App::start_with(paths, platform_stores, sink, handle, options)
-            .map_err(BridgeError::internal)?;
+        let app = {
+            let _inside = runtime.enter();
+            App::start_with(paths, platform_stores, sink, handle, options)
+                .map_err(BridgeError::internal)?
+        };
+        capture_left_shares(&app, shares);
         Ok(CortexApp {
             app: Arc::new(app),
             events,
@@ -139,9 +150,49 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
             Ok(match typed(app.vault_info().await?)? {
-                VaultOpen::Open { root } => Some(root),
+                VaultOpen::Open { root, .. } => Some(root),
                 VaultOpen::Failed {} => None,
             })
+        })
+        .await
+    }
+
+    // Whether the open vault is read-only, as one made by a newer CortexMD is (docs/05 §3).
+    pub async fn vault_read_only(&self) -> Result<bool, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            Ok(match typed(app.vault_info().await?)? {
+                VaultOpen::Open { read_only, .. } => read_only,
+                VaultOpen::Failed {} => false,
+            })
+        })
+        .await
+    }
+
+    // When the page at `path` last changed and how many words its body holds, for its menu.
+    pub async fn page_info(&self, path: String) -> Result<PageFacts, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let info: PageInfo = typed(app.page_info(path).await?)?;
+            Ok(PageFacts {
+                modified: info.modified,
+                words: info.words,
+            })
+        })
+        .await
+    }
+
+    // Makes a top-level page titled `title` from the template at `template` (either side),
+    // its `{{title}}`, `{{date}}` and `{{time}}` filled; returns its path.
+    pub async fn new_from_template(
+        &self,
+        template: String,
+        title: String,
+    ) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let made: Created = typed(app.new_from_template(template, title).await?)?;
+            Ok(made.path)
         })
         .await
     }
@@ -159,6 +210,9 @@ impl CortexApp {
                     path: note.path,
                     title: note.title,
                     icon: note.icon,
+                    conflict: note.conflict.map(|conflict| ConflictCopy {
+                        original: conflict.original,
+                    }),
                 })
                 .collect();
             let roots = Roots {
@@ -304,6 +358,13 @@ impl CortexApp {
         on_runtime(async move { Ok(app.open_today().await?) }).await
     }
 
+    // Quick capture (docs/03 §5): appends `text` as a line to today's inbox page, on the
+    // Server side while it is open, else Local; the inbox page's path.
+    pub async fn capture(&self, text: String) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.capture(text).await?) }).await
+    }
+
     // Moves the page at `path`, with its sub-pages, inside `parent`, or to the top level of
     // `side` (its own when None) when `parent` is None. Across sides the source goes to its
     // own side's Bin, which undoes it (docs/03 §4, Moving Across).
@@ -408,6 +469,17 @@ impl CortexApp {
     }
 }
 
+// The Tauri app's Android shell left shares in `shares` for its webview to capture; any it
+// never got to go into the inbox now, as nothing else reads that folder any more.
+fn capture_left_shares(app: &App, shares: PathBuf) {
+    if !shares.is_dir() {
+        return;
+    }
+    if let Err(error) = runtime().block_on(app.capture_shared(shares)) {
+        eprintln!("Couldn't capture the shares left from before: {error:?}");
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -424,6 +496,55 @@ pub(crate) mod tests {
             isolated: true,
         };
         CortexApp::start(paths).unwrap()
+    }
+
+    // The data folder as the Tauri app left it (docs/agent/phase8-native-ui-plan.md, 8h): its
+    // vault choice, the vaults opened, its device id, a token in the phone's file store and a
+    // share its webview never captured.
+    #[test]
+    fn a_data_folder_the_tauri_app_left_opens_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let notes = dir.path().join("Notes");
+        std::fs::create_dir_all(data.join("shared-inbox")).unwrap();
+        std::fs::create_dir_all(notes.join(".cortex")).unwrap();
+        std::fs::write(notes.join("plan.md"), "---\ntitle: Plan\n---\nKept.\n").unwrap();
+        let notes_text = notes.display().to_string();
+        std::fs::write(data.join("vault-root"), format!("{notes_text}\n")).unwrap();
+        std::fs::write(data.join("vaults"), format!("{notes_text}\n")).unwrap();
+        std::fs::write(data.join("device-id"), "a1b2c3d4").unwrap();
+        std::fs::write(data.join("github-work-token"), "ghp_kept\n").unwrap();
+        std::fs::write(
+            data.join("shared-inbox/1700000000000.json"),
+            r#"{"text":"https://example.com/read-later","subject":"Read later"}"#,
+        )
+        .unwrap();
+
+        let app = started(dir.path());
+        let (root, vaults, github) = runtime().block_on(async {
+            (
+                app.vault_root().await.unwrap(),
+                app.list_vaults().await.unwrap(),
+                app.github_settings().await.unwrap(),
+            )
+        });
+
+        assert_eq!(root.as_deref(), Some(notes_text.as_str()));
+        let listed: Vec<_> = vaults.iter().map(|vault| vault.root.as_str()).collect();
+        assert_eq!(listed, [notes_text.as_str()]);
+        assert_eq!(github.token, "saved");
+        assert_eq!(
+            std::fs::read_to_string(data.join("device-id")).unwrap(),
+            "a1b2c3d4"
+        );
+        let inbox = std::fs::read_dir(notes.join("inbox")).unwrap().count();
+        assert_eq!(inbox, 1);
+        assert_eq!(
+            std::fs::read_dir(data.join("shared-inbox"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     fn write(dir: &std::path::Path, path: &str, title: &str) {
@@ -476,6 +597,56 @@ pub(crate) mod tests {
             .map(|row| (row.title.as_str(), row.depth))
             .collect();
         assert_eq!(rows, vec![("A", 0), ("Untitled", 1)]);
+    }
+
+    #[test]
+    fn page_info_counts_the_body_words_and_a_vault_of_this_version_is_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "A");
+        let app = started(dir.path());
+        let (info, read_only) = runtime().block_on(async {
+            let info = app.page_info("a.md".to_owned()).await.unwrap();
+            (info, app.vault_read_only().await.unwrap())
+        });
+        assert_eq!(info.words, 3);
+        assert!(info.modified > 0);
+        assert!(!read_only);
+    }
+
+    #[test]
+    fn a_page_from_a_template_fills_its_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("CortexMD/templates/meeting.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "---\ntitle: Meeting\n---\n# {{title}}\n").unwrap();
+        let app = started(dir.path());
+        let made = runtime()
+            .block_on(app.new_from_template("templates/meeting.md".to_owned(), "Sync".to_owned()))
+            .unwrap();
+        assert_eq!(made, "sync.md");
+        let text = std::fs::read_to_string(dir.path().join("CortexMD/sync.md")).unwrap();
+        assert!(text.ends_with("# Sync\n"), "{text}");
+    }
+
+    #[test]
+    fn a_capture_goes_to_todays_inbox_and_an_empty_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let (inbox, today, empty) = runtime().block_on(async {
+            let inbox = app.capture("Call the plumber".to_owned()).await.unwrap();
+            let today = app.open_today().await.unwrap();
+            (
+                inbox,
+                today,
+                app.capture("  ".to_owned()).await.unwrap_err(),
+            )
+        });
+        assert_eq!(inbox, today);
+        assert!(inbox.starts_with("inbox/"), "{inbox}");
+        let text = std::fs::read_to_string(dir.path().join("CortexMD").join(&inbox)).unwrap();
+        assert!(text.contains("Call the plumber"), "{text}");
+        assert_eq!(empty.code, "PATH_INVALID");
+        assert_eq!(empty.message, "Type something to capture first.");
     }
 
     #[test]

@@ -8,35 +8,44 @@ import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../core/incoming_shares.dart';
+import '../core/pick_folder.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
 import '../editor/file_import.dart';
 import '../editor/page_changes.dart';
 import '../editor/widgets/embed_block.dart';
+import '../folder/saved_views.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
 import '../rust/api/people.dart';
+import '../rust/api/review.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
+import '../rust/api/tree.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
+import 'conflicts.dart';
 import 'issues_state.dart';
 import 'notices.dart';
 import 'page_actions.dart';
 import 'page_paths.dart';
+import 'heading_folds.dart';
 import 'page_fonts.dart';
 import 'page_store.dart';
 import 'page_views.dart';
 import 'palette_state.dart';
 import 'phone_nav.dart';
 import 'pins.dart';
+import 'presence_state.dart';
 import 'recents.dart';
 import 'sync_watch.dart';
+import 'sidebar_search.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
 import 'tasks_state.dart';
+import 'vault_notices.dart';
 
 // Events after which the trees are read again: outside edits, sync opening or closing the
 // Server side, and the spaces and shared pages listed again.
@@ -56,6 +65,8 @@ class Workspace {
       issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    // Made now, so it hears the first words typed.
+    pageSearch = SidebarSearch(backend, sidebar.filter);
     palette = PaletteState(
       backend,
       commands: _commands,
@@ -66,6 +77,8 @@ class Workspace {
 
   final Backend backend;
   final SidebarState sidebar;
+  // The sidebar's full-text search over what its search box holds.
+  late final SidebarSearch pageSearch;
   final Appearance appearance;
   final Spelling spelling;
   final Recents recents;
@@ -74,16 +87,28 @@ class Workspace {
   late final openViews = OpenViews(backend.device);
   // Pages' own fonts and text sizes.
   late final pageFonts = PageFonts(backend.device, appearance);
+  // Pages' folded headings.
+  late final headingFolds = HeadingFolds(backend.device);
   // Pages pinned to the top of the sidebar.
   late final pins = Pins(backend.device);
   // The Server side's sync, for the mark beside its heading.
   late final sync = SyncWatch(backend.syncStatus);
+  // Conflict copies and Compare with original….
+  late final conflicts = Conflicts(
+    sidebar: sidebar,
+    pages: pages,
+    notices: notices,
+    writable: (path) => writable(path) && !lockedByVault(path),
+    open: openPage,
+    binned: _copyBinned,
+  );
   final CalendarState calendar;
   final TasksState tasks;
   final IssuesState issues;
   final PageStore pages;
   final tabs = TabsState();
   final notices = Notices();
+  late final vaultNotices = VaultNotices(backend.device);
   late final PaletteState palette;
   // The phone's bottom bar.
   late final phoneNav = PhoneNav(tabs, palette);
@@ -91,12 +116,18 @@ class Workspace {
   final history = ValueNotifier<String?>(null);
   // The spaces as the server last listed them.
   final spaces = ValueNotifier<List<SpaceInfo>>(const []);
+  // Who else is editing the spaces' pages, and which one this device edits.
+  late final presence = PresenceState(backend.spacePresence, backend.setEditing);
   // Make into a space…'s progress: pages copied and in all; null while none runs.
   final spaceProgress = ValueNotifier<(int, int)?>(null);
   // Import from Notion's progress, as Make into a space…'s.
   final notionProgress = ValueNotifier<(int, int)?>(null);
   // Picks the Notion export; tests give their own.
   Future<String?> Function() pickZip = pickNotionZip;
+  // Picks a folder to open as a vault; tests give their own.
+  Future<String?> Function() pickFolder = pickVaultFolder;
+  // Starts the window over on the vault now open, as the app's root does it.
+  Future<void> Function()? restart;
   // What other apps share in, from the phone's share sheet; tests give their own.
   Stream<IncomingShare> Function() shares = incomingShares;
   // Whether the person at a phone passed its biometric or device-credential prompt, before
@@ -106,6 +137,8 @@ class Workspace {
       : () async => false;
   // A join link waiting for the Join sheet.
   final joinLink = ValueNotifier<JoinLink?>(null);
+  // The vault was made by a newer CortexMD, so it opened read-only (docs/05 §3).
+  final vaultReadOnly = ValueNotifier<bool>(false);
   // The user's shared pages by path, for their sidebar marks.
   final sharedMarks = ValueNotifier<Map<String, SharedMark>>(const {});
   // Paths changed outside the app (sync, agents), for the views over them.
@@ -114,6 +147,10 @@ class Workspace {
   Future<bool> Function(String title, String body, String action)? askFirst;
   // Asks where a page moves to (Move to…), as the shell shows it.
   Future<void> Function(String path)? pickMoveTarget;
+  // Asks the title of a page made from a template, as the shell shows it.
+  Future<void> Function(String template, String title)? nameFromTemplate;
+  // Opens the vault switcher at the folder picker, as the shell shows it on a computer.
+  Future<void> Function()? chooseVaultFolder;
   // Whether the user signed in on the server is a guest, who can't make spaces; read once
   // the Server side shows.
   var guest = false;
@@ -125,6 +162,27 @@ class Workspace {
 
   String get _tabsKey => 'tabs:${_root ?? ''}';
 
+  // The open vault's folder name, as the vault switcher shows it.
+  String get vaultName {
+    final parts = (_root ?? '').split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty);
+    return parts.isEmpty ? 'CortexMD' : parts.last;
+  }
+
+  // Switches vaults with `open`, what was typed saved first, then starts the window over.
+  // Throws when the edits couldn't be saved or `open` fails; nothing changed then.
+  Future<void> switchVault(Future<void> Function() open) async {
+    if (!await pages.saveAll()) {
+      throw const BridgeError(
+        code: 'NOT_SAVED',
+        message:
+            'Couldn’t save what you typed, so this vault stayed open. Your edits are still '
+            'there.',
+      );
+    }
+    await open();
+    await restart?.call();
+  }
+
   // Reads the trees, then restores the tabs and recents kept for this vault.
   Future<void> start() async {
     _events = backend.events.listen(_heard);
@@ -132,7 +190,10 @@ class Workspace {
     // The dictionary opens on a bridge worker while the trees are read.
     unawaited(spelling.start());
     try {
-      _root = await backend.vaultRoot();
+      final facts = await backend.vaultFacts();
+      _root = facts.root;
+      vaultReadOnly.value = facts.readOnly;
+      vaultNotices.opened(facts, vaultName);
     } on Object catch (error) {
       debugPrint('Couldn’t tell which vault is open: ${failureWords(error)}');
     }
@@ -141,6 +202,7 @@ class Workspace {
     views.load(_root);
     openViews.load(_root);
     pageFonts.load(_root);
+    headingFolds.load(_root);
     pins.load(_root);
     spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
@@ -153,12 +215,15 @@ class Workspace {
   void dispose() {
     _events?.cancel();
     _treesSoon?.cancel();
+    presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
     phoneNav.dispose();
     notices.dispose();
+    vaultNotices.dispose();
     calendar.dispose();
     spelling.dispose();
     tasks.dispose();
+    pageSearch.dispose();
     _vaultChanges.close();
   }
 
@@ -169,11 +234,16 @@ class Workspace {
   // Reads the trees again; rows `moves` shifted slide from where they showed.
   Future<void> refreshTrees({List<MovedPage> moves = const []}) async {
     try {
-      sidebar.showTrees(await backend.pageTrees(), moves: moves);
+      final trees = await backend.pageTrees();
+      sidebar.showTrees(
+        vaultReadOnly.value ? trees.map(_lockedLocal).toList() : trees,
+        moves: moves,
+      );
     } on Object catch (error) {
       sidebar.showFailure(failureWords(error));
     }
     spaces.value = backend.spaces();
+    presence.spacesListed(spaces.value);
     final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
     if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
     if (sidebar.section('server') != null) {
@@ -192,8 +262,59 @@ class Workspace {
     }
   }
 
+  // A conflict copy a keep moved to the Bin: its tabs close and its pin goes.
+  Future<void> _copyBinned(String copy) async {
+    tabs.closeWithin(copy);
+    recents.forget(copy);
+    pins.forget(copy);
+    await refreshTrees();
+  }
+
   // Whether pages may be made, moved or binned on the side of `path`.
   bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
+
+  // Whether `path` is a page of a vault opened read-only, which its own rights don't say.
+  bool lockedByVault(String path) => vaultReadOnly.value && sideOf(path) == 'local';
+
+  // Why the page at `path` can't be changed, in words; null when it can.
+  String? readOnlyReason(String path) {
+    if (lockedByVault(path)) return readOnlyVaultHint;
+    final side = sideOf(path);
+    if (side.startsWith('space:')) {
+      final space = spaceOf(side);
+      if (space == null) return null;
+      if (space.archived) {
+        return '“${space.name}” is archived, so its pages can be read but not changed.';
+      }
+      if (space.role == 'viewer') {
+        return 'You’re a viewer in “${space.name}”, so you can read its pages but not change them.';
+      }
+      return null;
+    }
+    if (side.startsWith('shared:')) {
+      return switch (backend.pageRights(path).access) {
+        EditAccess.read => 'This page was shared with you to read, so you can’t change it.',
+        EditAccess.comment =>
+          'This page was shared with you to comment on, so you can’t change its text.',
+        EditAccess.edit => null,
+      };
+    }
+    return null;
+  }
+
+  // The Local side as the trees list it, taking no changes.
+  SideTree _lockedLocal(SideTree tree) => tree.id != 'local'
+      ? tree
+      : SideTree(
+          id: tree.id,
+          kind: tree.kind,
+          name: tree.name,
+          badge: tree.badge,
+          archived: tree.archived,
+          sharer: tree.sharer,
+          writable: false,
+          rows: tree.rows,
+        );
 
   void _heard(AppEvent event) {
     switch (event.name) {
@@ -217,6 +338,10 @@ class Workspace {
         _takeJoinLink();
       case 'sync-status':
         sync.heard(event.payload);
+      case 'space-removed':
+        vaultNotices.spaceRemoved(event.payload);
+      case 'presence':
+        presence.heard(event.payload);
     }
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();
@@ -324,6 +449,21 @@ class Workspace {
     }
   }
 
+  // The templates, by title: pages under the root `templates/` folder in any case, on either
+  // side (React's isTemplate).
+  List<(String, String)> get templates => [
+    for (final MapEntry(key: path, value: title) in sidebar.pageTitles.entries)
+      if (plainPath(path).toLowerCase().startsWith('templates/')) (path, title),
+  ]..sort((a, b) => a.$2.toLowerCase().compareTo(b.$2.toLowerCase()));
+
+  // A page made from `template` and titled `title`, its placeholders filled, then opened;
+  // throws for the naming dialog to say why it wasn't made.
+  Future<void> newFromTemplate(String template, String title) async {
+    final path = await backend.newFromTemplate(template, title);
+    await refreshTrees();
+    await openPage(path, sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title));
+  }
+
   // Today's inbox page, made when new (docs/03 §4 item 7).
   Future<void> openToday() async {
     try {
@@ -333,6 +473,15 @@ class Workspace {
     } on Object catch (error) {
       notices.error('Couldn’t open Today. ${failureWords(error)}');
     }
+  }
+
+  // Quick capture (docs/03 §5): adds `text` to today's inbox page, then opens it. Throws
+  // for the sheet to say why it wasn't saved.
+  Future<void> capture(String text) async {
+    final path = await backend.capture(text);
+    await refreshTrees();
+    pages.changed([path]);
+    await openPage(path, sidebar.titleOf(path) ?? 'Today');
   }
 
   // What another app shared, at the end of `page` or in a new page `title` where New page
@@ -396,6 +545,8 @@ class Workspace {
     }
     if (moved.moves.isEmpty) return;
     _followMoves(moved.moves);
+    // The new parent unfolds, so the page stays in sight.
+    if (parent != null) sidebar.unfold(parent, show: false);
     await refreshTrees(moves: moved.moves);
     final now = movedPath(page, moved.moves);
     notices.say('Moved $title $where.', actionLabel: 'Undo', action: () => _undoMove(page, now));
@@ -432,6 +583,7 @@ class Workspace {
     views.followMoves(moves);
     openViews.followMoves(moves);
     pageFonts.followMoves(moves);
+    headingFolds.followMoves(moves);
     pins.followMoves(moves);
   }
 
@@ -578,6 +730,7 @@ class Workspace {
   List<PaletteCommand> _commands() {
     final sections = sidebar.sections.value;
     final sides = sections.where((section) => section.id == 'server' || section.id == 'local');
+    final serverOpen = sections.any((section) => section.id == 'server');
     return [
       PaletteCommand('new-page', 'New page', newPage, keywords: const ['create', 'add']),
       PaletteCommand('today', 'Open Today', openToday, keywords: const ['daily', 'journal']),
@@ -628,6 +781,17 @@ class Workspace {
           () => pickMoveTarget!(open),
           keywords: const ['parent', 'nest', 'organize', 'organise'],
         ),
+      // The open page's other views, as its menu offers them.
+      if (tabs.currentPath.value case final open?)
+        for (final mode in PageMode.values)
+          if (mode != views.of(open).value)
+            PaletteCommand(
+              'view-${mode.name}',
+              'Show as ${pageViewName(mode).toLowerCase()}',
+              () async => views.set(open, mode),
+              keywords: const ['view', 'table', 'kanban', 'board', 'gallery', 'list', 'database'],
+              hint: _viewHints[mode]!,
+            ),
       if (sides.length > 1)
         for (final section in sides)
           PaletteCommand(
@@ -636,9 +800,43 @@ class Workspace {
             () async => sidebar.showOnly(section.id),
             keywords: const ['side'],
           ),
+      // A computer's only: a phone's vault is the app's own folder.
+      if (chooseVaultFolder case final choose?)
+        PaletteCommand(
+          'open-vault',
+          'Open vault folder…',
+          choose,
+          keywords: const ['vault', 'folder', 'switch'],
+        ),
+      // Nothing is made in a vault opened read-only.
+      if (nameFromTemplate case final name? when !vaultReadOnly.value)
+        for (final (path, title) in templates)
+          PaletteCommand(
+            'template:$path',
+            'New from template: $title',
+            () => name(path, title),
+            keywords: const ['new', 'template', 'create', 'page'],
+            hint: serverOpen
+                ? 'A new page from this ${sidebar.section(sideOf(path))?.name ?? 'Local'} template'
+                : 'A new page from this template, its placeholders filled',
+          ),
     ];
   }
 }
+
+// What each view command does, as React's palette says it.
+const _viewHints = {
+  PageMode.document: 'Show this page as a document again',
+  PageMode.table: 'Show the pages inside this one as a table',
+  PageMode.kanban: 'Show the pages inside this one as a board by status',
+  PageMode.gallery: 'Show the pages inside this one as cards',
+  PageMode.list: 'Show the pages inside this one as a list',
+};
+
+// Why a vault made by a newer CortexMD takes no changes (React's READ_ONLY_HINT).
+const readOnlyVaultHint =
+    'This vault was made by a newer version of CortexMD, so it’s open read-only. '
+    'Update CortexMD to make changes.';
 
 // Import from Notion is desktop only (docs/03 §6).
 bool get notionImportOffered =>

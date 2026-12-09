@@ -21,6 +21,7 @@ import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'look_names.dart';
 import 'move_picker.dart';
+import 'property_bar.dart';
 
 class PageTools extends StatelessWidget {
   const PageTools({super.key, required this.workspace, required this.path});
@@ -82,6 +83,11 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
   final appearance = workspace.appearance;
   final fonts = workspace.pageFonts;
   final groups = <List<MenuItem>>[
+    // A conflict copy leads with settling it.
+    [
+      if (workspace.conflicts.canCompare(path))
+        MenuEntry('Compare with original…', () => workspace.conflicts.compareWithOriginal(path)),
+    ],
     // Tabs are the desktop layout's.
     [
       if (!isPhone(context))
@@ -91,6 +97,11 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     [
       MenuEntry('Copy file path', () => workspace.copyPath(path)),
       MenuEntry('Copy page contents', () => workspace.copyContents(path)),
+    ],
+    // The file itself, on its own past a divider; a phone's vault is private to the app.
+    [
+      if (onComputer(context))
+        MenuEntry('Show in file manager', () => workspace.showInFileManager(path)),
     ],
     [
       // A personal shortcut, so read-only pages take it too.
@@ -110,6 +121,7 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
           () => workspace.movePage(path, side: 'space:${each.slug}'),
         ),
     ],
+    ..._properties(context, workspace, path, writes: writes),
     [if (writes) MenuEntry('Version history', () => workspace.showHistory(path))],
     [
       for (final each in PageMode.values)
@@ -163,6 +175,13 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     ],
     // Last, away from the rest.
     [if (placed) MenuEntry('Move to Bin', () => workspace.binPage(path), destructive: true)],
+    // Why it can't change, when it can't, then when it last did and how long it is.
+    [
+      MenuNote(
+        lines: [?workspace.readOnlyReason(path), ?_typeLine(workspace, path)],
+        later: _facts(context, workspace, path),
+      ),
+    ],
   ];
   return [
     for (final (at, group) in groups.where((group) => group.isNotEmpty).indexed) ...[
@@ -170,4 +189,68 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       ...group,
     ],
   ];
+}
+
+// The open page's properties, each with its value, opening its choices, picker or field
+// under the title; then Add property…, listing those it can add. Pages not open in an editor
+// list none, and a page that can't change shows its values greyed out.
+List<List<MenuItem>> _properties(
+  BuildContext context,
+  Workspace workspace,
+  String path, {
+  required bool writes,
+}) {
+  final values = workspace.pages.propertiesOf(path);
+  if (values == null) return const [];
+  final (:shown, :missing) = offeredProperties(values);
+  return [
+    [
+      if (shown.isNotEmpty) const MenuHeading('Properties'),
+      for (final key in shown)
+        MenuEntry(
+          propertyLabel(key),
+          () => workspace.pages.editProperty(path, key),
+          value: switch (propertyWords(context, key, values[key])) {
+            '' => 'Empty',
+            final words => words,
+          },
+          enabled: writes,
+        ),
+    ],
+    // One entry, so the menu stays short; it lists them from the same place.
+    [
+      if (writes && missing.isNotEmpty)
+        MenuEntry(
+          'Add property…',
+          () => showMenuFrom(context, [
+            const MenuHeading('Add property'),
+            for (final key in missing)
+              MenuEntry(propertyLabel(key), () => workspace.pages.editProperty(path, key)),
+          ]),
+        ),
+    ],
+  ];
+}
+
+// The page's type, which isn't edited here; none when it has none.
+String? _typeLine(Workspace workspace, String path) =>
+    switch (workspace.pages.propertiesOf(path)?['type']) {
+      final String type when type.trim().isNotEmpty => 'Type: ${type.trim()}',
+      _ => null,
+    };
+
+// "Last edited …" and the word count; none when the page can't be read.
+Future<List<String>> _facts(BuildContext context, Workspace workspace, String path) async {
+  final words = MaterialLocalizations.of(context);
+  try {
+    final facts = await workspace.backend.pageInfo(path);
+    final at = DateTime.fromMillisecondsSinceEpoch(facts.modified * 1000);
+    final time = words.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+    return [
+      'Last edited ${words.formatMediumDate(at)}, $time',
+      '${facts.words} ${facts.words == 1 ? 'word' : 'words'}',
+    ];
+  } on Object {
+    return const [];
+  }
 }

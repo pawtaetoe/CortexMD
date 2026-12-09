@@ -3,12 +3,15 @@
 // shape changes; typing rebuilds just its EditableText.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
+import '../../ui/selector.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../file_import.dart';
@@ -148,7 +151,13 @@ class LineBody extends StatelessWidget {
                 ? BlockHandle(editor: editor, lineId: handle.lineId)
                 : const SizedBox(width: handleGutter),
           ),
-          Expanded(child: body),
+          Padding(
+            padding: EdgeInsets.only(top: top),
+            child: _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape),
+          ),
+          Expanded(
+            child: _BlockTint(selected: handle.blockSelected, child: body),
+          ),
           Padding(
             padding: EdgeInsets.only(top: top),
             child: SizedBox(
@@ -371,6 +380,84 @@ class _LineGestures extends TextSelectionGestureDetectorBuilder {
       ..edgeScroll?.call(null)
       ..dragEnded();
     super.onDragSelectionEnd(details);
+  }
+}
+
+// A desktop row's slot beside its handle: an H1–H3's fold caret, shown while the pointer is
+// over the heading and while it is folded, turned down when open. A phone has no slot; its
+// block menu folds.
+class _FoldSlot extends StatelessWidget {
+  const _FoldSlot({required this.editor, required this.lineId, required this.shape});
+
+  final EditorController editor;
+  final int lineId;
+  final LineShape shape;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isPhone(context)) return const SizedBox.shrink();
+    if (!shape.foldable) return const SizedBox(width: foldGutter);
+    final palette = Palette.of(context);
+    final label = shape.folded ? 'Expand section' : 'Collapse section';
+    final size = MediaQuery.textScalerOf(context).scale(Font.body) * 1.3;
+    return ValueSelector<int?, bool>(
+      listenable: editor.hoveredLine,
+      select: (hovered) => hovered == lineId,
+      builder: (context, hovered, child) => AnimatedOpacity(
+        opacity: hovered || shape.folded ? 1 : 0,
+        duration: Motion.colour,
+        child: child,
+      ),
+      child: SizedBox(
+        width: foldGutter,
+        // The heading's first line, so the caret centres on it.
+        height: size * (_headingScale[shape.level] ?? 1.0),
+        child: Tooltip(
+          message: label,
+          child: Pressable(
+            onPressed: () => editor.toggleFold(lineId),
+            label: label,
+            padding: EdgeInsets.zero,
+            radius: Space.xs,
+            child: Semantics(
+              expanded: !shape.folded,
+              child: AnimatedRotation(
+                turns: shape.folded ? 0 : 0.25,
+                duration: Motion.colour,
+                curve: Motion.curve,
+                child: Icon(Icons.arrow_right, size: 18, color: palette.muted),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// The accent tint over a row in the blocks selected with Esc; only this rebuilds as it shows.
+class _BlockTint extends StatelessWidget {
+  const _BlockTint({required this.selected, required this.child});
+
+  final ValueListenable<bool> selected;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: selected,
+      child: child,
+      builder: (context, selected, child) => AnimatedContainer(
+        duration: Motion.colour,
+        curve: Motion.curve,
+        decoration: BoxDecoration(
+          color: selected ? palette.accent.withAlpha(0x26) : palette.accent.withAlpha(0),
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+        ),
+        child: child,
+      ),
+    );
   }
 }
 

@@ -115,7 +115,18 @@ class MenuEntry {
     this.checked = false,
     this.onPick,
     this.danger = false,
-  });
+    this.enabled = true,
+  }) : heading = false;
+
+  // A group's name above its entries; never highlighted or picked.
+  const MenuEntry.heading(this.label)
+    : icon = null,
+      hint = null,
+      checked = false,
+      onPick = null,
+      danger = false,
+      enabled = false,
+      heading = true;
 
   final String label;
   final IconData? icon;
@@ -124,6 +135,22 @@ class MenuEntry {
   final bool checked;
   final VoidCallback? onPick;
   final bool danger;
+  // One that can't apply shows greyed out and is skipped.
+  final bool enabled;
+  final bool heading;
+
+  bool get pickable => enabled && !heading;
+}
+
+// The first entry from `from` stepping by `step` that can be picked, round the ends; `from`
+// when none can.
+int nextPickable(List<MenuEntry> entries, int from, int step) {
+  final count = entries.length;
+  for (var tried = 1; tried <= count; tried++) {
+    final at = (from + step * tried) % count;
+    if (entries[at].pickable) return at;
+  }
+  return from;
 }
 
 // Entries with one highlighted; the pointer highlights and picks too.
@@ -197,6 +224,49 @@ class _EntryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    if (entry.heading) {
+      return Semantics(
+        header: true,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 2),
+          child: Text(
+            entry.label,
+            style: TextStyle(
+              fontSize: Font.small,
+              fontWeight: FontWeight.w500,
+              color: palette.faint,
+            ),
+          ),
+        ),
+      );
+    }
+    if (!entry.enabled) {
+      return Semantics(
+        button: true,
+        enabled: false,
+        label: entry.label,
+        excludeSemantics: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+          child: Row(
+            children: [
+              if (entry.icon != null) ...[
+                Icon(entry.icon, size: 16, color: palette.faint),
+                const SizedBox(width: Space.sm),
+              ],
+              Expanded(
+                child: Text(
+                  entry.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: Font.ui, color: palette.faint),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final color = entry.danger ? palette.error : palette.text;
     return Semantics(
       button: true,
@@ -267,10 +337,14 @@ class KeyboardMenu extends StatefulWidget {
 }
 
 class _KeyboardMenuState extends State<KeyboardMenu> {
-  var _index = 0;
+  // Headings and entries that can't apply are passed over.
+  late var _index = widget.entries.isEmpty || widget.entries.first.pickable
+      ? 0
+      : nextPickable(widget.entries, 0, 1);
 
   void _pick(int at) {
     final entry = widget.entries[at];
+    if (!entry.pickable) return;
     widget.onClose();
     entry.onPick?.call();
   }
@@ -280,9 +354,9 @@ class _KeyboardMenuState extends State<KeyboardMenu> {
     final count = widget.entries.length;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowDown when count > 0:
-        setState(() => _index = (_index + 1) % count);
+        setState(() => _index = nextPickable(widget.entries, _index, 1));
       case LogicalKeyboardKey.arrowUp when count > 0:
-        setState(() => _index = (_index - 1) % count);
+        setState(() => _index = nextPickable(widget.entries, _index, -1));
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.space
           when count > 0:
         _pick(_index);
@@ -304,7 +378,9 @@ class _KeyboardMenuState extends State<KeyboardMenu> {
         entries: widget.entries,
         index: _index,
         heading: widget.heading,
-        onHighlight: (at) => setState(() => _index = at),
+        onHighlight: (at) {
+          if (widget.entries[at].pickable) setState(() => _index = at);
+        },
         onPick: _pick,
       ),
     ),

@@ -37,6 +37,23 @@ abstract interface class EditorBackend implements MarkdownCodec {
   // Makes the missing page an embed names, at its path; that path.
   Future<String> createNamedPage(String path);
 
+  // A new page inside `parent` titled `title` ("Untitled" when blank); its path.
+  Future<String> createTitledSubPage(String parent, String title);
+
+  // The path a new page inside `parent` titled `title` would get; nothing is written.
+  Future<String> subPagePath(String parent, String title);
+
+  // Takes blocks out of `path` still at `rev`: its body becomes `body` and `blocks`
+  // (Markdown) go to `to`, a new sub-page titled `title` when given, else that page's end.
+  Future<PageDoc> moveBlocks(
+    String path,
+    String rev, {
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  });
+
   // The first page of the PDF at `file` (an attachment's path), `width` pixels wide.
   Future<PdfPage> pdfFirstPage(String file, int width);
 

@@ -21,9 +21,7 @@ const webview = {
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
-  // Tauri expects a fixed dev port and must see Rust-side errors.
-  clearScreen: false,
-  server: { port: 1420, strictPort: true, watch: { ignored: [WORKTREES] } },
+  server: { watch: { ignored: [WORKTREES] } },
   test: {
     environment: 'node',
     exclude: [...configDefaults.exclude, WORKTREES],

@@ -131,17 +131,9 @@ class _EditorViewState extends State<EditorView> {
     if (last >= 0) _editor.moveCaret(DocPosition(doc[last].id, doc[last].length));
   }
 
-  late final Widget _header = Padding(
-    padding: const EdgeInsets.only(left: handleGutter, right: threadGutter),
-    child: widget.header,
-  );
+  late final Widget _header = _Gutters(child: widget.header);
 
-  late final Widget? _footer = widget.footer == null
-      ? null
-      : Padding(
-          padding: const EdgeInsets.only(left: handleGutter, right: threadGutter),
-          child: widget.footer,
-        );
+  late final Widget? _footer = widget.footer == null ? null : _Gutters(child: widget.footer!);
 
   Future<void> _dropped(DropDoneDetails details) async {
     final files = [
@@ -166,19 +158,21 @@ class _EditorViewState extends State<EditorView> {
         return LayoutBuilder(
           builder: (context, constraints) {
             // A phone's page keeps only the handle's gutter and a finger's width of margin.
+            final gutter = leftGutter(phone: phone);
             final side = phone
                 ? handleGutter + Space.xs
                 : ((constraints.maxWidth - NoteWidth.of(context)) / 2).clamp(
-                    Space.xxl,
+                    gutter + Space.xs,
                     double.infinity,
                   );
             return ListView.builder(
               controller: _scroll,
               // The header's save line takes the top 20 of the page's usual 56; each row's
-              // block handle stands in the left margin, its thread icons in the right. On a
-              // phone the thread gutter is wider than a finger's margin, so it is the margin.
+              // block handle (and fold caret) stands in the left margin, its thread icons in
+              // the right. On a phone the thread gutter is wider than a finger's margin, so
+              // it is the margin.
               padding: EdgeInsets.fromLTRB(
-                side - handleGutter,
+                side - gutter,
                 36,
                 phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
@@ -208,6 +202,12 @@ class _EditorViewState extends State<EditorView> {
         );
       },
     );
+    // Blocks selected with Esc hold the focus here, around the rows, for their keys.
+    list = Focus(
+      focusNode: _editor.blocksFocus,
+      onKeyEvent: (_, event) => blocksKey(_editor, event),
+      child: list,
+    );
     final files = widget.files;
     // Widget tests have no OS drop destination to attach to.
     if (files != null && !Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -235,6 +235,22 @@ class _EditorViewState extends State<EditorView> {
       ),
     );
   }
+}
+
+// The header or footer in line with the rows' text, past their gutters.
+class _Gutters extends StatelessWidget {
+  const _Gutters({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      left: leftGutter(phone: isPhone(context)),
+      right: threadGutter,
+    ),
+    child: child,
+  );
 }
 
 // A file going in, or why it couldn't, in a small card at the page's foot.

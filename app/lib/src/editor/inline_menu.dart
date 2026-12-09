@@ -23,6 +23,8 @@ class InlineMenu {
     this.query = '',
     this.index = 0,
     this.hits = const [],
+    this.creates = false,
+    this.left = const {},
   });
 
   final MenuKind kind;
@@ -34,30 +36,53 @@ class InlineMenu {
   final int index;
   // Pages found for a page-link menu's query.
   final List<SearchHit> hits;
+  // Whether a page-link menu offers Create for a title no page has, after its hits.
+  final bool creates;
+  // Slash items not offered here (Due date off a to-do, Page and File where none can be made).
+  final Set<SlashAction> left;
 
   int get end => start + trigger.length + query.length;
 
   // A page-link menu typed as `![[` (or Embed a page) puts the page in as an embed.
   bool get embeds => trigger == embedTrigger;
 
-  List<SlashItem> get items => kind == MenuKind.slash ? slashItemsFor(query) : const [];
+  List<SlashItem> get items => kind == MenuKind.slash
+      ? [
+          for (final item in slashItemsFor(query))
+            if (!left.contains(item.action)) item,
+        ]
+      : const [];
 
-  int get count => kind == MenuKind.slash ? items.length : hits.length;
+  int get count => kind == MenuKind.slash ? items.length : hits.length + (creates ? 1 : 0);
 
-  InlineMenu copyWith({String? query, int? index, List<SearchHit>? hits}) => InlineMenu(
-    kind: kind,
-    lineId: lineId,
-    start: start,
-    trigger: trigger,
-    query: query ?? this.query,
-    index: index ?? this.index,
-    hits: hits ?? this.hits,
-  );
+  InlineMenu copyWith({String? query, int? index, List<SearchHit>? hits, bool? creates}) =>
+      InlineMenu(
+        kind: kind,
+        lineId: lineId,
+        start: start,
+        trigger: trigger,
+        query: query ?? this.query,
+        index: index ?? this.index,
+        hits: hits ?? this.hits,
+        creates: creates ?? this.creates,
+        left: left,
+      );
 }
 
-enum SlashAction { turnInto, divider, math, mermaid, table, pageLink, pageEmbed }
+enum SlashAction {
+  turnInto,
+  divider,
+  math,
+  mermaid,
+  table,
+  pageLink,
+  pageEmbed,
+  page,
+  file,
+  dueDate,
+}
 
-// One block the slash menu puts in (the React app's slash items, less pages and files).
+// One block the slash menu puts in (the React app's slash items).
 @immutable
 class SlashItem {
   const SlashItem(this.label, this.icon, this.action, {this.type, this.keywords = const []});
@@ -128,6 +153,12 @@ const slashItems = [
     keywords: ['todo', 'task', 'checkbox'],
   ),
   SlashItem(
+    'Due date',
+    Icons.event_outlined,
+    SlashAction.dueDate,
+    keywords: ['date', 'deadline', 'calendar', 'today', 'when'],
+  ),
+  SlashItem(
     'Toggle',
     Icons.arrow_right,
     SlashAction.turnInto,
@@ -174,16 +205,28 @@ const slashItems = [
     keywords: ['mermaid', 'diagram', 'flowchart', 'chart'],
   ),
   SlashItem(
-    'Table',
-    Icons.table_chart_outlined,
-    SlashAction.table,
-    keywords: ['grid', 'rows', 'columns'],
+    'Page',
+    Icons.note_add_outlined,
+    SlashAction.page,
+    keywords: ['subpage', 'sub-page', 'new', 'child'],
   ),
   SlashItem(
     'Link to page',
     Icons.link,
     SlashAction.pageLink,
     keywords: ['link', 'page', 'wikilink', 'mention'],
+  ),
+  SlashItem(
+    'File',
+    Icons.attach_file,
+    SlashAction.file,
+    keywords: ['image', 'picture', 'photo', 'pdf', 'attachment', 'upload'],
+  ),
+  SlashItem(
+    'Table',
+    Icons.table_chart_outlined,
+    SlashAction.table,
+    keywords: ['grid', 'rows', 'columns'],
   ),
   SlashItem(
     'Embed a page',
@@ -205,11 +248,13 @@ sealed class EditorPanel {
   final Rect anchor;
 }
 
-// The block menu of the block at line `lineId`.
+// The block menu of the block at line `lineId`; for a table opened from a cell being
+// edited, that cell's (`row`, `column`), whose Row and Column it lists too.
 class BlockMenuPanel extends EditorPanel {
-  const BlockMenuPanel(super.anchor, this.lineId);
+  const BlockMenuPanel(super.anchor, this.lineId, {this.cell});
 
   final int lineId;
+  final (int, int)? cell;
 }
 
 // The block types the block at line `lineId` can turn into.

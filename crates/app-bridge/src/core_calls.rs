@@ -3,7 +3,6 @@
 
 use std::future::Future;
 use std::path::Path;
-use std::sync::Arc;
 
 use app_core::sides::Side;
 use app_core::{CommandError, Platform, Stores};
@@ -19,6 +18,13 @@ pub(crate) struct ListedNote {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    #[serde(default)]
+    pub conflict: Option<ListedConflict>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedConflict {
+    pub original: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,8 +117,18 @@ pub(crate) struct Version {
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub(crate) enum VaultOpen {
-    Open { root: String },
+    Open {
+        root: String,
+        #[serde(rename = "readOnly")]
+        read_only: bool,
+    },
     Failed {},
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PageInfo {
+    pub modified: i64,
+    pub words: u32,
 }
 
 #[derive(Deserialize)]
@@ -358,13 +374,20 @@ impl From<CommandError> for BridgeError {
     }
 }
 
-// Words for codes app-core leaves to the window (src/vault/vault.js has the full set).
-fn coded_words(code: &str) -> &'static str {
+// Words for the codes app-core sends without a message of its own.
+pub(crate) fn coded_words(code: &str) -> &'static str {
     match code {
         "NO_VAULT" => "No vault is open.",
         "NOT_FOUND" => "That page isn’t there any more.",
         "READ_ONLY" => "This vault is read-only, so nothing was changed.",
         "PATH_INVALID" => "That name can’t be used for a page.",
+        "IN_APP_FOLDER" => {
+            "That’s CortexMD’s own data folder. Choose the vault folder that holds it."
+        }
+        "TOO_BROAD" => {
+            "Choose a folder inside your home folder, not the whole drive or home folder."
+        }
+        "BUSY" => "A vault is already opening. Wait for it, then try again.",
         _ => "Something went wrong. Try again.",
     }
 }
@@ -395,6 +418,8 @@ pub(crate) fn side_named(id: &str) -> Result<Side, BridgeError> {
 // benches never touch the user's keyring.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn stores(data_dir: &Path, isolated: bool) -> (Platform, Stores) {
+    use std::sync::Arc;
+
     use app_core::public_links::KeyringAddresses;
     use app_core::secret_store::Keyring;
 

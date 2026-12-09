@@ -1,0 +1,146 @@
+// The sidebar's search results in place of the trees (React's SearchResults): each page whose
+// text holds the words, its title over where it sits and the words around the match. Older
+// results stay up while a new search runs.
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../../rust/api/app.dart';
+import '../../state/sidebar_search.dart';
+import '../../state/tabs_state.dart';
+import '../../state/workspace.dart';
+import '../keys.dart';
+import '../pressable.dart';
+import '../selector.dart';
+import '../title_morph.dart';
+import '../tokens.dart';
+
+class SearchResultsList extends StatelessWidget {
+  const SearchResultsList({
+    super.key,
+    required this.workspace,
+    required this.onOpen,
+    required this.skeleton,
+    this.touch = false,
+  });
+
+  final Workspace workspace;
+  final PageOpener onOpen;
+  // Shown before the first results come.
+  final Widget skeleton;
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final words = TextStyle(fontSize: Font.ui, color: palette.muted);
+    return ValueListenableBuilder<SearchResults>(
+      valueListenable: workspace.pageSearch.results,
+      builder: (context, results, _) {
+        final waiting = results.status == SearchStatus.pending && results.hits.isEmpty;
+        if (results.status == SearchStatus.idle || waiting) return skeleton;
+        if (results.status == SearchStatus.failed) {
+          return Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.all(Space.sm),
+              child: Text(
+                'Search failed. ${results.failure}',
+                style: TextStyle(fontSize: Font.ui, color: palette.error),
+              ),
+            ),
+          );
+        }
+        if (results.hits.isEmpty) {
+          return Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.all(Space.sm),
+              child: Text('No pages match.', style: words),
+            ),
+          );
+        }
+        return Semantics(
+          label: 'Search results',
+          container: true,
+          explicitChildNodes: true,
+          child: ListView.builder(
+            itemCount: results.hits.length,
+            // A page can match twice: in its own text and in an attachment it embeds.
+            itemBuilder: (context, at) => SearchResultRow(
+              key: ValueKey('$at:${results.hits[at].path}'),
+              hit: results.hits[at],
+              place: workspace.sidebar.placeOf(results.hits[at].path),
+              current: workspace.tabs.currentPath,
+              onOpen: onOpen,
+              touch: touch,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// One result; public so render-scope tests can count its rebuilds.
+class SearchResultRow extends StatelessWidget {
+  const SearchResultRow({
+    super.key,
+    required this.hit,
+    required this.place,
+    required this.current,
+    required this.onOpen,
+    required this.touch,
+  });
+
+  final SearchHit hit;
+  // Where the page sits, as "Local / Projects"; '' at a lone side's top level.
+  final String place;
+  final ValueListenable<String?> current;
+  final PageOpener onOpen;
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final detail = [
+      if (place.isNotEmpty) place,
+      if (hit.snippet.isNotEmpty) hit.snippet,
+    ].join(' · ');
+    return ValueSelector<String?, bool>(
+      listenable: current,
+      select: (path) => path == hit.path,
+      builder: (context, open, _) => Pressable(
+        onPressed: () => onOpen(hit.path, hit.title, clickIntent()),
+        onMiddleClick: () => onOpen(hit.path, hit.title, clickIntent(middle: true)),
+        selected: open,
+        padding: EdgeInsets.symmetric(horizontal: 6, vertical: touch ? 10 : 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            MorphSource(
+              path: hit.path,
+              fontSize: Font.ui,
+              child: Text(
+                hit.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Font.ui,
+                  color: palette.text,
+                  fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+                ),
+              ),
+            ),
+            if (detail.isNotEmpty)
+              Text(
+                detail,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

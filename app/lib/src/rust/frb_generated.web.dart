@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/agents.dart';
 import 'api/app.dart';
 import 'api/diagram.dart';
 import 'api/files.dart';
@@ -25,6 +26,7 @@ import 'api/spaces.dart';
 import 'api/spell.dart';
 import 'api/tasks.dart';
 import 'api/tree.dart';
+import 'api/vaults.dart';
 import 'api/views.dart';
 
 import 'dart:async';
@@ -114,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AdminUnlock dco_decode_admin_unlock(dynamic raw);
 
   @protected
+  AgentAccess dco_decode_agent_access(dynamic raw);
+
+  @protected
   AgentTokenEntry dco_decode_agent_token_entry(dynamic raw);
 
   @protected
@@ -132,7 +137,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  ConflictCopy dco_decode_box_autoadd_conflict_copy(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  FallbackVault dco_decode_box_autoadd_fallback_vault(dynamic raw);
 
   @protected
   GitHubProblem dco_decode_box_autoadd_git_hub_problem(dynamic raw);
@@ -204,6 +215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChangeDiff dco_decode_change_diff(dynamic raw);
 
   @protected
+  ConflictCopy dco_decode_conflict_copy(dynamic raw);
+
+  @protected
   DeviceCode dco_decode_device_code(dynamic raw);
 
   @protected
@@ -232,6 +246,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FallbackVault dco_decode_fallback_vault(dynamic raw);
+
+  @protected
+  FolderChoice dco_decode_folder_choice(dynamic raw);
 
   @protected
   FolderViewFilter dco_decode_folder_view_filter(dynamic raw);
@@ -295,6 +315,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink dco_decode_join_link(dynamic raw);
+
+  @protected
+  KeptName dco_decode_kept_name(dynamic raw);
+
+  @protected
+  KnownVault dco_decode_known_vault(dynamic raw);
 
   @protected
   LineMisspellings dco_decode_line_misspellings(dynamic raw);
@@ -375,6 +401,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<IssueSummary> dco_decode_list_issue_summary(dynamic raw);
 
   @protected
+  List<KeptName> dco_decode_list_kept_name(dynamic raw);
+
+  @protected
+  List<KnownVault> dco_decode_list_known_vault(dynamic raw);
+
+  @protected
   List<LineMisspellings> dco_decode_list_line_misspellings(dynamic raw);
 
   @protected
@@ -397,6 +429,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MovedPage> dco_decode_list_moved_page(dynamic raw);
+
+  @protected
+  List<PageEditing> dco_decode_list_page_editing(dynamic raw);
+
+  @protected
+  List<PageEditor> dco_decode_list_page_editor(dynamic raw);
 
   @protected
   List<PageRelation> dco_decode_list_page_relation(dynamic raw);
@@ -433,6 +471,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RelatedPage> dco_decode_list_related_page(dynamic raw);
+
+  @protected
+  List<RenamedPage> dco_decode_list_renamed_page(dynamic raw);
 
   @protected
   List<RepoChoice> dco_decode_list_repo_choice(dynamic raw);
@@ -546,7 +587,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  ConflictCopy? dco_decode_opt_box_autoadd_conflict_copy(dynamic raw);
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  FallbackVault? dco_decode_opt_box_autoadd_fallback_vault(dynamic raw);
 
   @protected
   GitHubProblem? dco_decode_opt_box_autoadd_git_hub_problem(dynamic raw);
@@ -594,7 +641,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageDoc dco_decode_page_doc(dynamic raw);
 
   @protected
+  PageEditing dco_decode_page_editing(dynamic raw);
+
+  @protected
+  PageEditor dco_decode_page_editor(dynamic raw);
+
+  @protected
   PageEmbed dco_decode_page_embed(dynamic raw);
+
+  @protected
+  PageFacts dco_decode_page_facts(dynamic raw);
 
   @protected
   PageLinkList dco_decode_page_link_list(dynamic raw);
@@ -646,6 +702,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RelatedPage dco_decode_related_page(dynamic raw);
+
+  @protected
+  RenamedPage dco_decode_renamed_page(dynamic raw);
 
   @protected
   RepoChoice dco_decode_repo_choice(dynamic raw);
@@ -777,6 +836,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TreeRow dco_decode_tree_row(dynamic raw);
 
   @protected
+  int dco_decode_u_16(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -790,6 +852,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  VaultFacts dco_decode_vault_facts(dynamic raw);
 
   @protected
   ViewRow dco_decode_view_row(dynamic raw);
@@ -869,6 +934,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AdminUnlock sse_decode_admin_unlock(SseDeserializer deserializer);
 
   @protected
+  AgentAccess sse_decode_agent_access(SseDeserializer deserializer);
+
+  @protected
   AgentTokenEntry sse_decode_agent_token_entry(SseDeserializer deserializer);
 
   @protected
@@ -887,7 +955,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  ConflictCopy sse_decode_box_autoadd_conflict_copy(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  FallbackVault sse_decode_box_autoadd_fallback_vault(SseDeserializer deserializer);
 
   @protected
   GitHubProblem sse_decode_box_autoadd_git_hub_problem(SseDeserializer deserializer);
@@ -959,6 +1033,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChangeDiff sse_decode_change_diff(SseDeserializer deserializer);
 
   @protected
+  ConflictCopy sse_decode_conflict_copy(SseDeserializer deserializer);
+
+  @protected
   DeviceCode sse_decode_device_code(SseDeserializer deserializer);
 
   @protected
@@ -987,6 +1064,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FallbackVault sse_decode_fallback_vault(SseDeserializer deserializer);
+
+  @protected
+  FolderChoice sse_decode_folder_choice(SseDeserializer deserializer);
 
   @protected
   FolderViewFilter sse_decode_folder_view_filter(SseDeserializer deserializer);
@@ -1050,6 +1133,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink sse_decode_join_link(SseDeserializer deserializer);
+
+  @protected
+  KeptName sse_decode_kept_name(SseDeserializer deserializer);
+
+  @protected
+  KnownVault sse_decode_known_vault(SseDeserializer deserializer);
 
   @protected
   LineMisspellings sse_decode_line_misspellings(SseDeserializer deserializer);
@@ -1130,6 +1219,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<IssueSummary> sse_decode_list_issue_summary(SseDeserializer deserializer);
 
   @protected
+  List<KeptName> sse_decode_list_kept_name(SseDeserializer deserializer);
+
+  @protected
+  List<KnownVault> sse_decode_list_known_vault(SseDeserializer deserializer);
+
+  @protected
   List<LineMisspellings> sse_decode_list_line_misspellings(SseDeserializer deserializer);
 
   @protected
@@ -1152,6 +1247,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer);
+
+  @protected
+  List<PageEditing> sse_decode_list_page_editing(SseDeserializer deserializer);
+
+  @protected
+  List<PageEditor> sse_decode_list_page_editor(SseDeserializer deserializer);
 
   @protected
   List<PageRelation> sse_decode_list_page_relation(SseDeserializer deserializer);
@@ -1188,6 +1289,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RelatedPage> sse_decode_list_related_page(SseDeserializer deserializer);
+
+  @protected
+  List<RenamedPage> sse_decode_list_renamed_page(SseDeserializer deserializer);
 
   @protected
   List<RepoChoice> sse_decode_list_repo_choice(SseDeserializer deserializer);
@@ -1301,7 +1405,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  ConflictCopy? sse_decode_opt_box_autoadd_conflict_copy(SseDeserializer deserializer);
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  FallbackVault? sse_decode_opt_box_autoadd_fallback_vault(SseDeserializer deserializer);
 
   @protected
   GitHubProblem? sse_decode_opt_box_autoadd_git_hub_problem(SseDeserializer deserializer);
@@ -1349,7 +1459,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageDoc sse_decode_page_doc(SseDeserializer deserializer);
 
   @protected
+  PageEditing sse_decode_page_editing(SseDeserializer deserializer);
+
+  @protected
+  PageEditor sse_decode_page_editor(SseDeserializer deserializer);
+
+  @protected
   PageEmbed sse_decode_page_embed(SseDeserializer deserializer);
+
+  @protected
+  PageFacts sse_decode_page_facts(SseDeserializer deserializer);
 
   @protected
   PageLinkList sse_decode_page_link_list(SseDeserializer deserializer);
@@ -1401,6 +1520,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RelatedPage sse_decode_related_page(SseDeserializer deserializer);
+
+  @protected
+  RenamedPage sse_decode_renamed_page(SseDeserializer deserializer);
 
   @protected
   RepoChoice sse_decode_repo_choice(SseDeserializer deserializer);
@@ -1532,6 +1654,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TreeRow sse_decode_tree_row(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1545,6 +1670,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  VaultFacts sse_decode_vault_facts(SseDeserializer deserializer);
 
   @protected
   ViewRow sse_decode_view_row(SseDeserializer deserializer);
@@ -1628,6 +1756,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_admin_unlock(AdminUnlock self, SseSerializer serializer);
 
   @protected
+  void sse_encode_agent_access(AgentAccess self, SseSerializer serializer);
+
+  @protected
   void sse_encode_agent_token_entry(AgentTokenEntry self, SseSerializer serializer);
 
   @protected
@@ -1646,7 +1777,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_conflict_copy(ConflictCopy self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_fallback_vault(FallbackVault self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_git_hub_problem(GitHubProblem self, SseSerializer serializer);
@@ -1721,6 +1858,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_change_diff(ChangeDiff self, SseSerializer serializer);
 
   @protected
+  void sse_encode_conflict_copy(ConflictCopy self, SseSerializer serializer);
+
+  @protected
   void sse_encode_device_code(DeviceCode self, SseSerializer serializer);
 
   @protected
@@ -1749,6 +1889,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fallback_vault(FallbackVault self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folder_choice(FolderChoice self, SseSerializer serializer);
 
   @protected
   void sse_encode_folder_view_filter(FolderViewFilter self, SseSerializer serializer);
@@ -1812,6 +1958,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_join_link(JoinLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_kept_name(KeptName self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_known_vault(KnownVault self, SseSerializer serializer);
 
   @protected
   void sse_encode_line_misspellings(LineMisspellings self, SseSerializer serializer);
@@ -1892,6 +2044,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_issue_summary(List<IssueSummary> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_kept_name(List<KeptName> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_known_vault(List<KnownVault> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_line_misspellings(List<LineMisspellings> self, SseSerializer serializer);
 
   @protected
@@ -1914,6 +2072,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_page_editing(List<PageEditing> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_page_editor(List<PageEditor> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_page_relation(List<PageRelation> self, SseSerializer serializer);
@@ -1950,6 +2114,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_related_page(List<RelatedPage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_renamed_page(List<RenamedPage> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_repo_choice(List<RepoChoice> self, SseSerializer serializer);
@@ -2063,7 +2230,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_conflict_copy(ConflictCopy? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_fallback_vault(FallbackVault? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_git_hub_problem(GitHubProblem? self, SseSerializer serializer);
@@ -2111,7 +2284,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer);
 
   @protected
+  void sse_encode_page_editing(PageEditing self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_editor(PageEditor self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_embed(PageEmbed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_facts(PageFacts self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_link_list(PageLinkList self, SseSerializer serializer);
@@ -2163,6 +2345,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_related_page(RelatedPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_renamed_page(RenamedPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_repo_choice(RepoChoice self, SseSerializer serializer);
@@ -2294,6 +2479,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_tree_row(TreeRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
@@ -2307,6 +2495,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vault_facts(VaultFacts self, SseSerializer serializer);
 
   @protected
   void sse_encode_view_row(ViewRow self, SseSerializer serializer);

@@ -6,6 +6,7 @@ import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
 import 'package:cortexmd/src/ui/page/move_picker.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
@@ -23,6 +24,7 @@ const _everything = [
   'Open in new tab',
   'Copy file path',
   'Copy page contents',
+  'Show in file manager',
   'Pin to sidebar',
   'Duplicate',
   'Rename',
@@ -77,18 +79,24 @@ Future<void> _rowMenu(WidgetTester tester, String title) async {
 }
 
 Future<void> _choose(WidgetTester tester, String entry) async {
+  // A long menu scrolls.
+  await tester.ensureVisible(find.text(entry).last);
+  await tester.pumpAndSettle();
   await tester.tap(find.text(entry).last);
   await tester.pumpAndSettle();
 }
 
-// The labels the open menu lists, top to bottom.
+// The labels the open menu lists, top to bottom, its footer's notes left out.
 List<String> _entries(WidgetTester tester) {
   final menu = find.bySemanticsLabel('Menu').last;
+  final notes = tester
+      .widgetList<Text>(find.descendant(of: find.byType(MenuNoteRows), matching: find.byType(Text)))
+      .toSet();
   return [
     for (final text in tester.widgetList<Text>(
       find.descendant(of: menu, matching: find.byType(Text)),
     ))
-      text.data!,
+      if (!notes.contains(text)) text.data!,
   ];
 }
 
@@ -117,7 +125,10 @@ void main() {
       await pumpShell(tester);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
-      expect(_entries(tester), _everything);
+      // The open page also lists the properties it can add (page_menu_properties_test).
+      final added = ['Add property…'];
+      final at = _everything.indexOf('Version history');
+      expect(_entries(tester), [..._everything.take(at), ...added, ..._everything.skip(at)]);
       expect(find.text('Share…'), findsNothing);
       expect(find.text('Make into a space…'), findsNothing);
     });

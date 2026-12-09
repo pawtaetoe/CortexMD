@@ -1,0 +1,254 @@
+// The vault's notices above every view (React's App notices): the fallback vault with
+// Choose folder…, a network drive, pages renamed or left out on opening, and spaces this
+// device lost access to with their kept edits. Each listens to its own notice only.
+import 'package:flutter/material.dart';
+
+import '../rust/api/vaults.dart';
+import '../state/vault_notices.dart';
+import '../state/workspace.dart';
+import 'buttons.dart';
+import 'page/conflict_notices.dart';
+import 'tokens.dart';
+
+// Pages listed before "and N more".
+const _shown = 5;
+
+// Room above each notice; the first keeps clear of the tabs.
+const _gap = EdgeInsets.only(top: Space.md);
+
+class VaultNoticeStack extends StatelessWidget {
+  const VaultNoticeStack({super.key, required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  Widget build(BuildContext context) {
+    final notices = workspace.vaultNotices;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Pad(
+              ValueListenableBuilder<FallbackVault?>(
+                valueListenable: notices.fallback,
+                builder: (context, gone, _) => gone == null
+                    ? const SizedBox.shrink()
+                    : FallbackNotice(
+                        words: fallbackSummary(gone, notices.name),
+                        onChoose: workspace.chooseVaultFolder,
+                        onDismiss: notices.dismissFallback,
+                      ),
+              ),
+            ),
+            _Pad(
+              ValueListenableBuilder<bool>(
+                valueListenable: notices.network,
+                builder: (context, shows, _) => shows
+                    ? NoticeBox(
+                        margin: _gap,
+                        label: 'Network drive',
+                        words: networkSummary(notices.name),
+                        actions: [LabelButton('Dismiss', onPressed: notices.dismissNetwork)],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+            _Pad(
+              ValueListenableBuilder<VaultRenames?>(
+                valueListenable: notices.renames,
+                builder: (context, said, _) => said == null
+                    ? const SizedBox.shrink()
+                    : RenamedNotice(renames: said, onDismiss: notices.dismissRenames),
+              ),
+            ),
+            _Pad(
+              ValueListenableBuilder<List<RemovedSpace>>(
+                valueListenable: notices.removedSpaces,
+                builder: (context, removed, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final space in removed)
+                      SpaceRemovedNotice(
+                        key: ValueKey(space.slug),
+                        space: space,
+                        keptPage: _keptPage(space.slug),
+                        onOpen: workspace.openPage,
+                        onDismiss: () => notices.dismissSpace(space.slug),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // The first page of `orphaned/<slug>/` in the Server pages, with its title, if any.
+  (String, String)? _keptPage(String slug) {
+    final prefix = 'server:orphaned/$slug/';
+    for (final MapEntry(:key, :value) in workspace.sidebar.pageTitles.entries) {
+      if (key.startsWith(prefix)) return (key, value);
+    }
+    return null;
+  }
+}
+
+// Room around a notice only while it shows.
+class _Pad extends StatelessWidget {
+  const _Pad(this.child);
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: Space.xl),
+    child: child,
+  );
+}
+
+class FallbackNotice extends StatelessWidget {
+  const FallbackNotice({
+    super.key,
+    required this.words,
+    required this.onChoose,
+    required this.onDismiss,
+  });
+
+  final String words;
+  final VoidCallback? onChoose;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final choose = onChoose;
+    return NoticeBox(
+      margin: _gap,
+      words: words,
+      actions: [
+        if (choose != null) LabelButton('Choose folder…', onPressed: choose),
+        LabelButton('Dismiss', onPressed: onDismiss),
+      ],
+    );
+  }
+}
+
+// What opening the vault renamed and left out, the first few of each listed.
+class RenamedNotice extends StatelessWidget {
+  const RenamedNotice({super.key, required this.renames, required this.onDismiss});
+
+  final VaultRenames renames;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final renamed = renames.renamed;
+    final leftOut = [
+      for (final path in renames.tooLong) (path, null),
+      for (final kept in renames.kept) (kept.path, keptReason(kept.reason)),
+    ];
+    final label = leftOut.isEmpty
+        ? 'Renamed pages'
+        : renamed.isNotEmpty
+        ? 'Renamed and left-out pages'
+        : 'Pages left out';
+    final small = TextStyle(fontSize: Font.small, height: 1.5, color: palette.text);
+    return NoticeBox(
+      margin: _gap,
+      quiet: true,
+      label: label,
+      words: renamedSummary(renames),
+      below: Padding(
+        padding: const EdgeInsets.only(top: Space.xs),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ..._rows(renamed, small, (page) {
+              return Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '${_bare(page.from)} → '),
+                    TextSpan(
+                      text: _bare(page.to),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+                style: small,
+                semanticsLabel: '${_bare(page.from)} is now ${_bare(page.to)}',
+              );
+            }),
+            ..._rows(leftOut, small, (page) {
+              final (path, reason) = page;
+              return Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: _bare(path)),
+                    if (reason != null)
+                      TextSpan(
+                        text: ': $reason',
+                        style: TextStyle(color: palette.muted),
+                      ),
+                  ],
+                ),
+                style: small,
+              );
+            }),
+          ],
+        ),
+      ),
+      actions: [LabelButton('Dismiss', onPressed: onDismiss)],
+    );
+  }
+
+  static String _bare(String path) => path.replaceFirst(RegExp(r'\.md$'), '');
+
+  static List<Widget> _rows<T>(List<T> items, TextStyle style, Widget Function(T) row) => [
+    for (final item in items.take(_shown)) row(item),
+    if (items.length > _shown) Text('and ${items.length - _shown} more', style: style),
+  ];
+}
+
+// A space this device no longer has: the unsynced edits kept, and Open for them when they
+// are among the Server pages.
+class SpaceRemovedNotice extends StatelessWidget {
+  const SpaceRemovedNotice({
+    super.key,
+    required this.space,
+    required this.keptPage,
+    required this.onOpen,
+    required this.onDismiss,
+  });
+
+  final RemovedSpace space;
+  final (String, String)? keptPage;
+  final void Function(String path, String title) onOpen;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final kept = space.kept > 0;
+    final page = keptPage;
+    final where = page == null ? 'in CortexMD’s data folder' : 'in your Server pages';
+    return NoticeBox(
+      margin: _gap,
+      label: 'No access to ${space.name}',
+      words: [
+        'You no longer have access to “${space.name}”.',
+        if (kept) 'Your unsynced edits are in orphaned/${space.slug}, $where.',
+      ].join(' '),
+      actions: [
+        if (kept && page != null)
+          LabelButton('Open orphaned/${space.slug}', onPressed: () => onOpen(page.$1, page.$2)),
+        LabelButton('Dismiss', onPressed: onDismiss),
+      ],
+    );
+  }
+}

@@ -1,5 +1,6 @@
 // An open page: its title, then its body in the block editor (lib/src/editor), saved as
 // it is edited, then the pages linking to it and naming it.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -12,18 +13,26 @@ import '../../editor/model/document.dart';
 import '../../editor/model/edits.dart';
 import '../../editor/model/selection.dart';
 import '../../editor/note_saver.dart';
+import '../../editor/page_blocks.dart';
 import '../../editor/review.dart';
 import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
+import '../../rust/api/review.dart';
+import '../../state/conflicts.dart';
 import '../../state/notices.dart';
 import '../../state/page_links.dart';
 import '../../state/page_store.dart';
+import '../../state/tabs_state.dart';
+import '../keys.dart';
 import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
+import 'conflict_compare.dart';
+import 'conflict_notices.dart';
+import 'page_art.dart';
 import 'page_links_footer.dart';
 import 'property_bar.dart';
 
@@ -38,6 +47,9 @@ class NoteView extends StatelessWidget {
     this.onOpenPage,
     this.notices,
     this.vaultChanges,
+    this.around,
+    this.readOnly = false,
+    this.conflicts,
   });
 
   final String path;
@@ -47,12 +59,18 @@ class NoteView extends StatelessWidget {
   final Backend backend;
   // Checks the page's spelling; none leaves it unchecked.
   final SpellSource? spelling;
-  // Opens a page a link in this one points to.
-  final void Function(String path, String title)? onOpenPage;
+  // Opens a page a link in this one points to, here or in a new tab.
+  final void Function(String path, String title, OpenIn where)? onOpenPage;
   // Where Link it and Link all say what they did, with Undo.
   final Notices? notices;
   // Paths changed outside the app, which read the page's links again.
   final Stream<List<String>>? vaultChanges;
+  // What the editor's page menus and heading folds need from the app.
+  final PagesAround? around;
+  // Shown as it is, whatever its own rights say: its vault opened read-only.
+  final bool readOnly;
+  // Conflict copies, for the notices above the page and Compare.
+  final Conflicts? conflicts;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +87,9 @@ class NoteView extends StatelessWidget {
           onOpenPage: onOpenPage,
           notices: notices,
           vaultChanges: vaultChanges,
+          around: around,
+          readOnly: readOnly,
+          conflicts: conflicts,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -119,6 +140,9 @@ class PageBody extends StatefulWidget {
     this.onOpenPage,
     this.notices,
     this.vaultChanges,
+    this.around,
+    this.readOnly = false,
+    this.conflicts,
   });
 
   final PageDoc doc;
@@ -126,9 +150,12 @@ class PageBody extends StatefulWidget {
   final Backend backend;
   final PageStore pages;
   final SpellSource? spelling;
-  final void Function(String path, String title)? onOpenPage;
+  final void Function(String path, String title, OpenIn where)? onOpenPage;
   final Notices? notices;
   final Stream<List<String>>? vaultChanges;
+  final PagesAround? around;
+  final bool readOnly;
+  final Conflicts? conflicts;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -142,6 +169,7 @@ class _PageBodyState extends State<PageBody> {
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
   late final Widget _view;
+  final _hovered = ValueNotifier(false);
   late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
 
   bool _unsaved() => _saver.hasUnsaved;
@@ -152,14 +180,17 @@ class _PageBodyState extends State<PageBody> {
     final doc = widget.doc;
     final backend = widget.backend;
     final rights = backend.pageRights(doc.path);
+    final around = widget.around;
     _editor = EditorController(
       document: EditorDocument.fromJson((jsonDecode(doc.docJson) as Map).cast<String, Object?>()),
       backend: backend,
       look: const NoteInlineLook(),
       pagePath: doc.path,
       onOpenPage: widget.onOpenPage,
-      access: rights.access,
+      access: widget.readOnly ? EditAccess.read : rights.access,
       spelling: widget.spelling,
+      folded: around?.folds.of(doc.path).value ?? const [],
+      onFolded: around == null ? null : (keys) => around.folds.set(doc.path, keys),
     );
     _saver = NoteSaver(
       path: doc.path,
@@ -176,16 +207,29 @@ class _PageBodyState extends State<PageBody> {
       write: _saver.exclusive,
     );
     final editable = _editor.editable;
-    _files = editable
+    final files = editable
         ? FileImport(backend: backend, path: doc.path, editor: _editor, write: _saver.exclusive)
         : null;
+    _files = files;
     _editor
       ..onEdited = _saver.schedule
       ..review = _review
-      ..pasteFile = _files?.paste
-      ..insertContent = _files?.inserted;
+      ..pasteFile = files?.paste
+      ..insertContent = files?.inserted
+      ..chooseFiles = files == null ? null : (() => unawaited(files.choose()))
+      ..pages = editable
+          ? PageBlocks(
+              backend: backend,
+              path: doc.path,
+              editor: _editor,
+              write: _saver.exclusive,
+              around: around,
+              notices: widget.notices,
+            )
+          : null;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
+    widget.pages.showsProperties(doc.path, _saver.properties);
     _links = PageLinks(
       backend: backend,
       path: doc.path,
@@ -196,24 +240,106 @@ class _PageBodyState extends State<PageBody> {
     _view = EditorView(
       editor: _editor,
       files: _files,
-      footer: PageLinksFooter(links: _links, editable: editable, onOpenPage: widget.onOpenPage),
+      footer: PageLinksFooter(
+        links: _links,
+        editable: editable,
+        onOpenPage: (path, title) => widget.onOpenPage?.call(path, title, clickIntent()),
+      ),
       header: _Header(
         path: doc.path,
         title: _title,
         renaming: widget.pages.renaming,
         saving: _saver.state,
+        onRetry: _saver.retry,
         editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,
+        hovered: _hovered,
+        art: PageArt(
+          path: doc.path,
+          saver: _saver,
+          backend: backend,
+          editable: editable,
+          hovered: _hovered,
+        ),
         // Shown as they are where the page can't be edited.
         properties: IgnorePointer(
           ignoring: !editable,
-          child: PropertyBar(saver: _saver),
+          child: PropertyBar(saver: _saver, editable: editable, asked: widget.pages.propertyAsked),
         ),
+        notices: _conflictNotices(editable),
       ),
     );
     widget.pages.reveal.addListener(_revealAsked);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _revealAsked());
+    widget.conflicts?.asked.addListener(_compareAsked);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealAsked();
+      _compareAsked();
+    });
+  }
+
+  // A save that went to a copy, and, on a copy, the page it was kept from.
+  Widget _conflictNotices(bool editable) {
+    final path = widget.doc.path;
+    final conflicts = widget.conflicts;
+    final copyOf = conflicts?.copyOf(path);
+    final original = copyOf?.original;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CopyNotice(
+          saving: _saver.state,
+          onOpenCopy: (copy) =>
+              widget.onOpenPage?.call(copy, conflicts?.titleOf(copy) ?? 'Untitled', OpenIn.here),
+          onCompare: editable ? _compare : null,
+        ),
+        if (conflicts != null && copyOf != null)
+          CopyOfNotice(
+            originalTitle: original == null ? null : conflicts.titleOf(original),
+            onCompare: conflicts.canCompare(path)
+                ? () => unawaited(conflicts.compareWithOriginal(path))
+                : null,
+          ),
+      ],
+    );
+  }
+
+  // Compare with original… opened this page to compare it with a copy.
+  void _compareAsked() {
+    final asked = widget.conflicts?.asked.value;
+    if (!mounted || asked == null || asked.page != widget.doc.path) return;
+    widget.conflicts!.asked.value = null;
+    unawaited(_compare(asked.copy));
+  }
+
+  // The Compare sheet for this page and its copy `copy`; what was typed is saved first.
+  Future<void> _compare(String copy) async {
+    await _saver.flush();
+    if (!mounted) return;
+    final backend = widget.backend;
+    final path = widget.doc.path;
+    // The copy as compared, so a keep is refused if it changed since.
+    var copyRev = '';
+    await showConflictCompare(
+      context,
+      title: _title.value,
+      compare: () async {
+        copyRev = (await backend.readPage(copy)).note.rev;
+        return backend.compareNotes(path, copy);
+      },
+      keep: (side) async {
+        await _saver.exclusive((rev) async {
+          if (side == KeptSide.mine) return backend.keepCopy(path, rev, copy, copyRev);
+          await backend.keepTheirs(path, rev, copy, copyRev);
+          return backend.readPage(path);
+        });
+        if (_saver.state.value is SaveConflict) _saver.state.value = const SaveIdle();
+        await widget.conflicts?.binned(copy);
+        widget.notices?.say(
+          side == KeptSide.mine ? 'Kept your version.' : 'Kept the page as it was.',
+        );
+      },
+    );
   }
 
   // The task line the Tasks view opened this page at: the selection goes to its end and it
@@ -249,13 +375,16 @@ class _PageBodyState extends State<PageBody> {
   @override
   void dispose() {
     widget.pages.closed(widget.doc.path, _edits);
+    widget.pages.hidesProperties(widget.doc.path, _saver.properties);
     widget.pages.reveal.removeListener(_revealAsked);
+    widget.conflicts?.asked.removeListener(_compareAsked);
     _saver.leave();
     _editor.dispose();
     _review.dispose();
     _files?.dispose();
     _links.dispose();
     _title.dispose();
+    _hovered.dispose();
     super.dispose();
   }
 
@@ -289,10 +418,14 @@ class _Header extends StatelessWidget {
     required this.title,
     required this.renaming,
     required this.saving,
+    required this.onRetry,
     required this.editable,
     required this.onTitle,
     required this.onEnter,
+    required this.hovered,
+    required this.art,
     required this.properties,
+    required this.notices,
   });
 
   // The sidebar or palette title morphs into this page's.
@@ -300,27 +433,40 @@ class _Header extends StatelessWidget {
   final ValueListenable<String> title;
   final ValueNotifier<String?> renaming;
   final ValueListenable<SaveState> saving;
+  final VoidCallback onRetry;
   final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
+  // Whether the pointer is over the header, which shows the art's quiet buttons.
+  final ValueNotifier<bool> hovered;
+  // The cover and icon, above the title.
+  final Widget art;
   final Widget properties;
+  // About conflict copies, under the properties.
+  final Widget notices;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SaveLine(saving: saving),
-        _TitleField(
-          title: title,
-          renaming: renaming,
-          path: path,
-          readOnly: !editable,
-          onChanged: onTitle,
-          onEnter: onEnter,
-        ),
-        properties,
-      ],
+    return MouseRegion(
+      onEnter: (_) => hovered.value = true,
+      onExit: (_) => hovered.value = false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SaveLine(saving: saving, onRetry: onRetry),
+          art,
+          _TitleField(
+            title: title,
+            renaming: renaming,
+            path: path,
+            readOnly: !editable,
+            onChanged: onTitle,
+            onEnter: onEnter,
+          ),
+          properties,
+          notices,
+        ],
+      ),
     );
   }
 }
@@ -421,11 +567,13 @@ class _TitleFieldState extends State<_TitleField> {
   }
 }
 
-// What the last save did, in a quiet line above the title; read out when it goes wrong.
-class _SaveLine extends StatelessWidget {
-  const _SaveLine({required this.saving});
+// What the last save did, in a quiet line above the title; read out when it goes wrong. A
+// failed save offers Retry, which saves at once. Public so tests can count its rebuilds.
+class SaveLine extends StatelessWidget {
+  const SaveLine({super.key, required this.saving, required this.onRetry});
 
   final ValueListenable<SaveState> saving;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -440,17 +588,11 @@ class _SaveLine extends StatelessWidget {
             SaveRunning() => ('Saving…', false),
             SaveDone(merged: false) => ('Saved', false),
             SaveDone(merged: true) => ('Saved, with changes made elsewhere', false),
-            SaveConflict(:final copy) => (
-              'This page changed elsewhere at the same time. Your edits are in “$copy”.',
-              true,
-            ),
-            SaveDeleted(:final copy) => (
-              'This page was deleted elsewhere. Your edits are in “$copy”.',
-              true,
-            ),
+            // The notice under the properties says these, with what to do.
+            SaveConflict() || SaveDeleted() => ('', false),
             SaveFailed(:final words) => ('Couldn’t save. $words', true),
           };
-          return Semantics(
+          final line = Semantics(
             liveRegion: problem,
             child: Text(
               words,
@@ -463,6 +605,25 @@ class _SaveLine extends StatelessWidget {
                 color: problem ? palette.error : palette.faint,
               ),
             ),
+          );
+          if (state is! SaveFailed) return line;
+          return Row(
+            children: [
+              Flexible(child: line),
+              const SizedBox(width: Space.xs),
+              Pressable(
+                onPressed: onRetry,
+                padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+                child: Text(
+                  'Retry',
+                  style: TextStyle(
+                    fontSize: Font.small,
+                    fontWeight: FontWeight.w500,
+                    color: palette.error,
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),

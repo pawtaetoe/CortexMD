@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'model/document.dart';
 import 'model/edits.dart';
+import 'model/folds.dart';
 import 'model/line.dart';
 
 enum Marker { none, bullet, number, task }
@@ -44,6 +45,8 @@ class LineShape {
     this.toggle,
     this.open = false,
     this.hidden = false,
+    this.foldable = false,
+    this.folded = false,
   });
 
   final LineKind kind;
@@ -70,8 +73,11 @@ class LineShape {
   // The toggle whose summary this is, and whether it is open.
   final Frame? toggle;
   final bool open;
-  // In the body of a closed toggle.
+  // In the body of a closed toggle, or a folded heading's section.
   final bool hidden;
+  // An H1–H3 whose section folds, and whether it is folded.
+  final bool foldable;
+  final bool folded;
 
   bool get checked => item?.attrs?['checked'] == true;
 
@@ -95,7 +101,9 @@ class LineShape {
       other.gapAbove == gapAbove &&
       identical(other.toggle, toggle) &&
       other.open == open &&
-      other.hidden == hidden;
+      other.hidden == hidden &&
+      other.foldable == foldable &&
+      other.folded == folded;
 
   @override
   int get hashCode => Object.hash(kind, level, indent, marker, number, rails.length, gapAbove);
@@ -108,9 +116,12 @@ double _gapAbove(Line line, bool listLine) {
   return 0.75;
 }
 
-// The shapes of all `doc`'s lines, in order; toggles in `open` show their bodies.
-List<LineShape> shapesOf(EditorDocument doc, Set<Frame> open) {
+// The shapes of all `doc`'s lines, in order; toggles in `open` show their bodies, and the
+// headings at lines `folded` hide their sections.
+List<LineShape> shapesOf(EditorDocument doc, Set<Frame> open, {Set<int> folded = const {}}) {
   final shapes = <LineShape>[];
+  // Lines before this are in a folded section.
+  var foldedUntil = 0;
   // Items seen per ordered list, for numbers.
   final counts = <Frame, int>{};
   List<Rail> railsOf(Line line) => [
@@ -134,6 +145,10 @@ List<LineShape> shapesOf(EditorDocument doc, Set<Frame> open) {
     final next = at + 1 < doc.length ? railsOf(doc[at + 1]) : null;
     final joinedAbove =
         rails.isNotEmpty && previousRails != null && listEquals(rails, previousRails);
+    final foldedAway = at < foldedUntil;
+    final foldable = canFold(doc, at);
+    final isFolded = foldable && folded.contains(line.id);
+    if (isFolded && !foldedAway) foldedUntil = sectionEnd(doc, at);
     shapes.add(
       LineShape(
         kind: line.kind,
@@ -161,9 +176,14 @@ List<LineShape> shapesOf(EditorDocument doc, Set<Frame> open) {
         gapAbove: at == 0 ? 0 : _gapAbove(line, depth >= 0),
         toggle: line.isSummary ? line.path.last : null,
         open: line.isSummary && open.contains(line.path.last),
-        hidden: line.path.indexed.any(
-          (part) => part.$2.isToggleBody && part.$1 > 0 && !open.contains(line.path[part.$1 - 1]),
-        ),
+        hidden:
+            foldedAway ||
+            line.path.indexed.any(
+              (part) =>
+                  part.$2.isToggleBody && part.$1 > 0 && !open.contains(line.path[part.$1 - 1]),
+            ),
+        foldable: foldable,
+        folded: isFolded,
       ),
     );
     previousRails = rails;

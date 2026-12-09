@@ -3,19 +3,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadCodecFrom } from '../codec.js'
 import { LinkApi } from '../linkApi.js'
 import { LinkIdentity } from '../linkIdentity.js'
 import { LinkView } from '../LinkView.jsx'
-
-// The web view runs in a plain browser: reaching Tauri from it fails the whole file.
-vi.mock('@tauri-apps/api/core', () => {
-  throw new Error('The web view imported @tauri-apps/api/core')
-})
-vi.mock('@tauri-apps/api/event', () => {
-  throw new Error('The web view imported @tauri-apps/api/event')
-})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // As main.jsx does before the link opens, from the built module on disk.

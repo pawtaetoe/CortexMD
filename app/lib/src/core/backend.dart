@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../editor/editor_backend.dart';
+import '../rust/api/agents.dart';
 import '../rust/api/app.dart';
 import '../rust/api/diagram.dart' as rust_diagram;
 import '../rust/api/files.dart';
@@ -24,6 +25,7 @@ import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
+import '../rust/api/vaults.dart';
 import '../rust/api/views.dart';
 import 'device_store.dart';
 import 'github_calls.dart';
@@ -49,8 +51,9 @@ abstract interface class Backend implements EditorBackend {
   // resumes. Progress comes as `notion-import-progress` events.
   Future<NotionImportDone> importNotion(String zip);
 
-  // The open vault's folder, which keys what is kept per vault; null with none open.
-  Future<String?> vaultRoot();
+  // The open vault: its folder, which keys what is kept per vault, whether it is read-only,
+  // and what its notices say. Its renames are told once.
+  Future<VaultFacts> vaultFacts();
 
   // Server, Shared with me and the spaces while a server is open, then Local.
   Future<List<SideTree>> pageTrees();
@@ -74,6 +77,19 @@ abstract interface class Backend implements EditorBackend {
 
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
+
+  // Adds `text` as a line to today's inbox page; that page's path. Empty text is refused.
+  Future<String> capture(String text);
+
+  // When `path` last changed and its body's word count, for its menu.
+  Future<PageFacts> pageInfo(String path);
+
+  // A top-level page titled `title` from the template at `template`, its placeholders
+  // filled; its path.
+  Future<String> newFromTemplate(String template, String title);
+
+  // Stores `bytes` (the file `name`) as the cover of `path` still at `rev`; the page now.
+  Future<PageDoc> setCover(String path, String rev, String? name, Uint8List bytes);
 
   // Text shared from another app, as a paragraph at the end of `page`, or of a new page
   // `title` at the top of `side`; that page and its rev.
@@ -118,6 +134,17 @@ abstract interface class Backend implements EditorBackend {
   Future<List<PageVersion>> history(String path);
 
   Future<void> restoreVersion(String path, String hash);
+
+  // A conflict copy against the note it was kept from (docs/03 §2, Overlap): `removed`
+  // lines are the note's (theirs), `added` the copy's (yours).
+  Future<List<List<DiffLine>>> compareNotes(String path, String copy);
+
+  // Keep mine: the copy, still at `copyRev`, over the note, still at `rev`, the copy binned;
+  // the note after. `STALE_REV` when either changed.
+  Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev);
+
+  // Keep theirs: the copy, still at `copyRev`, binned, the note at `rev` kept.
+  Future<void> keepTheirs(String path, String rev, String copy, String copyRev);
 
   Future<ServerState> serverState();
 
@@ -251,6 +278,50 @@ abstract interface class Backend implements EditorBackend {
 
   Future<ChangeDiff> spaceChangeDiff(String path, String commit);
 
+  // A space owner's changes: its name, what members' agents may do (`read_write`,
+  // `read_only` or `none`), a new owner, and deleting it for everyone.
+  Future<void> renameSpace(String slug, String name);
+
+  Future<void> setSpaceAgents(String slug, String agents);
+
+  Future<void> transferSpace(String slug, String user);
+
+  Future<void> deleteSpace(String slug);
+
+  // The vault folders opened on this device, most recent first (docs/03 §5).
+  Future<List<KnownVault>> listVaults();
+
+  // Checks a picked folder, kept for `openChosenVault`.
+  Future<FolderChoice> checkVaultFolder(String folder);
+
+  // Each switches the open vault; the window starts over after.
+  Future<void> openChosenVault();
+
+  Future<void> openKnownVault(String root);
+
+  Future<void> forgetVault(String root);
+
+  // Shows the page's file in the system's file manager; desktop only.
+  Future<void> revealPage(String path);
+
+  // Agent access (docs/02 §6): the local MCP endpoint agents on this device use.
+  Future<AgentAccess> agentAccess();
+
+  Future<AgentAccess> setAgentAccess(bool enabled);
+
+  Future<AgentAccess> setAgentPort(int port);
+
+  Future<AgentAccess> newAgentToken();
+
+  Future<String> agentMcpConfig();
+
+  // The space or shared page this device is editing, or null; its members see it.
+  void setEditing(String? path);
+
+  // Who else is editing which pages of the space now; later changes come as `presence`
+  // events.
+  List<PageEditing> spacePresence(String slug);
+
   // app-core's events (`vault-changed`, `sync-status`, ...), listened to once.
   Stream<AppEvent> get events;
 
@@ -286,7 +357,7 @@ class RustBackend implements Backend {
   Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);
 
   @override
-  Future<String?> vaultRoot() => _app.vaultRoot();
+  Future<VaultFacts> vaultFacts() => _app.vaultFacts();
 
   @override
   Future<List<SideTree>> pageTrees() => _app.pageTrees();
@@ -345,6 +416,20 @@ class RustBackend implements Backend {
   Future<String> openToday() => _app.openToday();
 
   @override
+  Future<String> capture(String text) => _app.capture(text: text);
+
+  @override
+  Future<PageFacts> pageInfo(String path) => _app.pageInfo(path: path);
+
+  @override
+  Future<String> newFromTemplate(String template, String title) =>
+      _app.newFromTemplate(template: template, title: title);
+
+  @override
+  Future<PageDoc> setCover(String path, String rev, String? name, Uint8List bytes) =>
+      _app.setCover(path: path, rev: rev, name: name, bytes: bytes);
+
+  @override
   Future<SharedPage> shareInto({
     String? page,
     required String side,
@@ -400,11 +485,41 @@ class RustBackend implements Backend {
   Future<String> createNamedPage(String path) => _app.createNamedPage(path: path);
 
   @override
+  Future<String> createTitledSubPage(String parent, String title) =>
+      _app.createTitledSubPage(parent: parent, title: title);
+
+  @override
+  Future<String> subPagePath(String parent, String title) =>
+      _app.subPagePath(parent: parent, title: title);
+
+  @override
+  Future<PageDoc> moveBlocks(
+    String path,
+    String rev, {
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  }) => _app.moveBlocks(path: path, rev: rev, body: body, blocks: blocks, to: to, title: title);
+
+  @override
   Future<List<PageVersion>> history(String path) => _app.history(path: path);
 
   @override
   Future<void> restoreVersion(String path, String hash) =>
       _app.restoreVersion(path: path, hash: hash);
+
+  @override
+  Future<List<List<DiffLine>>> compareNotes(String path, String copy) =>
+      _app.compareNotes(path: path, copy: copy);
+
+  @override
+  Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev) =>
+      _app.keepCopy(path: path, rev: rev, copy: copy, copyRev: copyRev);
+
+  @override
+  Future<void> keepTheirs(String path, String rev, String copy, String copyRev) =>
+      _app.keepTheirs(path: path, rev: rev, copy: copy, copyRev: copyRev);
 
   @override
   Future<ServerState> serverState() => _app.serverState();
@@ -580,6 +695,59 @@ class RustBackend implements Backend {
   @override
   Future<ChangeDiff> spaceChangeDiff(String path, String commit) =>
       _app.spaceChangeDiff(path: path, commit: commit);
+
+  @override
+  Future<void> renameSpace(String slug, String name) => _app.renameSpace(slug: slug, name: name);
+
+  @override
+  Future<void> setSpaceAgents(String slug, String agents) =>
+      _app.setSpaceAgents(slug: slug, agents: agents);
+
+  @override
+  Future<void> transferSpace(String slug, String user) =>
+      _app.transferSpace(slug: slug, user: user);
+
+  @override
+  Future<void> deleteSpace(String slug) => _app.deleteSpace(slug: slug);
+
+  @override
+  Future<List<KnownVault>> listVaults() => _app.listVaults();
+
+  @override
+  Future<FolderChoice> checkVaultFolder(String folder) => _app.checkVaultFolder(folder: folder);
+
+  @override
+  Future<void> openChosenVault() => _app.openChosenVault();
+
+  @override
+  Future<void> openKnownVault(String root) => _app.openKnownVault(root: root);
+
+  @override
+  Future<void> forgetVault(String root) => _app.forgetVault(root: root);
+
+  @override
+  Future<void> revealPage(String path) => _app.revealPage(path: path);
+
+  @override
+  Future<AgentAccess> agentAccess() => _app.agentAccess();
+
+  @override
+  Future<AgentAccess> setAgentAccess(bool enabled) => _app.setAgentAccess(enabled: enabled);
+
+  @override
+  Future<AgentAccess> setAgentPort(int port) => _app.setAgentPort(port: port);
+
+  @override
+  Future<AgentAccess> newAgentToken() => _app.newAgentToken();
+
+  @override
+  Future<String> agentMcpConfig() => _app.agentMcpConfig();
+
+  @override
+  void setEditing(String? path) => _app.setEditing(path: path);
+
+  @override
+  List<PageEditing> spacePresence(String slug) => _app.spacePresence(slug: slug);
 
   @override
   Stream<AppEvent> get events => _app.events();

@@ -3,6 +3,7 @@
 // own, so showing or moving it rebuilds nothing else. Clicks never take the focus.
 import 'package:flutter/material.dart';
 
+import '../../ui/keys.dart';
 import '../../ui/layout.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
@@ -82,6 +83,7 @@ class ToolbarCard extends StatelessWidget {
       );
     }
 
+    final turnable = editor.editable ? editor.selectedTextLine() : null;
     return Semantics(
       container: true,
       label: 'Formatting',
@@ -90,33 +92,42 @@ class ToolbarCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (turnable != null) ...[
+              _TurnIntoButton(editor: editor, lineId: turnable),
+              Container(
+                width: 1,
+                height: 20,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                color: palette.border,
+              ),
+            ],
             if (editor.editable) ...[
               button(
-                'Bold (Ctrl+B)',
+                'Bold (${keyLabel('B')})',
                 Icons.format_bold,
                 'bold',
                 () => editor.toggleMark(Mark.bold),
               ),
               button(
-                'Italic (Ctrl+I)',
+                'Italic (${keyLabel('I')})',
                 Icons.format_italic,
                 'italic',
                 () => editor.toggleMark(Mark.italic),
               ),
               button(
-                'Underline (Ctrl+U)',
+                'Underline (${keyLabel('U')})',
                 Icons.format_underlined,
                 'underline',
                 () => editor.toggleMark(Mark.underline),
               ),
               button(
-                'Strikethrough (Ctrl+Shift+S)',
+                'Strikethrough (${keyLabel('S', shift: true)})',
                 Icons.format_strikethrough,
                 'strike',
                 () => editor.toggleMark(Mark.strike),
               ),
               button(
-                'Inline code (Ctrl+E)',
+                'Inline code (${keyLabel('E')})',
                 Icons.code,
                 'code',
                 () => editor.toggleMark(Mark.code),
@@ -132,6 +143,45 @@ class ToolbarCard extends StatelessWidget {
                 () => review.draft(editor.selectedPassage()),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// "Turn into ▾": the block types the selection's first line can become, in a menu below it.
+class _TurnIntoButton extends StatelessWidget {
+  const _TurnIntoButton({required this.editor, required this.lineId});
+
+  final EditorController editor;
+  final int lineId;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Semantics(
+      button: true,
+      label: 'Turn into',
+      excludeSemantics: true,
+      child: InkWell(
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(Space.radiusSm),
+        onTap: () {
+          final box = context.findRenderObject()! as RenderBox;
+          editor.openPanel(TurnIntoPanel(box.localToGlobal(Offset.zero) & box.size, lineId));
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, 5, Space.xs, 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Turn into',
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+              ),
+              Icon(Icons.expand_more, size: 16, color: palette.muted),
+            ],
+          ),
         ),
       ),
     );

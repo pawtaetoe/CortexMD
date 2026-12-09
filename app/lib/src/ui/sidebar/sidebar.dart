@@ -1,6 +1,7 @@
-// The sidebar (docs/03 §4 item 0): New page, the title search, the page trees (Server,
+// The sidebar (docs/03 §4 item 0): New page, the full-text search, the page trees (Server,
 // Shared with me and Spaces above Local while a server is open, each folding on its own),
 // and Settings at the foot, with the Bin there too when only Local shows.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/tree.dart';
@@ -11,9 +12,12 @@ import '../../state/workspace.dart';
 import '../page/page_menu.dart';
 import '../popup.dart';
 import '../pressable.dart';
+import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
+import '../vaults/vault_panel.dart';
 import 'pinned_section.dart';
+import 'search_results.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
 
@@ -30,6 +34,7 @@ class Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final sidebar = workspace.sidebar;
+    final current = workspace.tabs.current;
     return Semantics(
       container: true,
       explicitChildNodes: true,
@@ -41,24 +46,45 @@ class Sidebar extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _Header(onNewPage: () => workspace.newPage()),
+              _Header(
+                vault: workspace.vaultName,
+                // A phone's vault is the app's own folder; there is no other to open.
+                onVault: phone ? null : () => showVaultPanel(context, workspace),
+                onNewPage: () => workspace.newPage(),
+              ),
               const SizedBox(height: Space.md),
               _SearchField(onChanged: sidebar.search),
               const SizedBox(height: Space.md),
+              // The search's results take the trees' place while the box holds words.
               Expanded(
-                child: _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
+                child: ValueSelector<String, bool>(
+                  listenable: sidebar.filter,
+                  select: (query) => query.trim().isNotEmpty,
+                  builder: (context, searching, _) => searching
+                      ? SearchResultsList(
+                          workspace: workspace,
+                          onOpen: onOpen,
+                          touch: phone,
+                          skeleton: const _TreeSkeleton(),
+                        )
+                      : _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
+                ),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
               if (!phone) ...[
-                _FootButton(
+                FootButton(
                   icon: Icons.calendar_month_outlined,
                   label: 'Calendar',
                   onPressed: workspace.openCalendar,
+                  current: current,
+                  shows: (target) => target is CalendarTarget,
                 ),
-                _FootButton(
+                FootButton(
                   icon: Icons.check_circle_outline,
                   label: 'Tasks',
                   onPressed: workspace.openTasks,
+                  current: current,
+                  shows: (target) => target is TasksTarget,
                 ),
               ],
               // Each side's heading has its own Bin while more than one shows.
@@ -66,17 +92,21 @@ class Sidebar extends StatelessWidget {
                 valueListenable: sidebar.sections,
                 builder: (context, sections, _) => sections.length > 1
                     ? const SizedBox.shrink()
-                    : _FootButton(
+                    : FootButton(
                         icon: Icons.delete_outline,
                         label: 'Bin',
                         onPressed: () => workspace.openBin(),
+                        current: current,
+                        shows: (target) => target is BinTarget,
                       ),
               ),
               if (!phone)
-                _FootButton(
+                FootButton(
                   icon: Icons.settings_outlined,
                   label: 'Settings',
                   onPressed: workspace.openSettings,
+                  current: current,
+                  shows: (target) => target is SettingsTarget,
                 ),
             ],
           ),
@@ -87,26 +117,50 @@ class Sidebar extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onNewPage});
+  const _Header({required this.vault, required this.onVault, required this.onNewPage});
 
+  // The open vault's name; pressing it opens the vault switcher, where there is one.
+  final String vault;
+  final VoidCallback? onVault;
   final VoidCallback onNewPage;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final name = Text(
+      vault,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: Font.ui,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+        color: palette.text,
+      ),
+    );
+    final onVault = this.onVault;
     return Row(
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: Space.sm),
-          child: Text(
-            'CortexMD',
-            style: TextStyle(
-              fontSize: Font.ui,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.2,
-              color: palette.text,
-            ),
-          ),
+        Flexible(
+          child: onVault == null
+              ? Padding(
+                  padding: const EdgeInsets.only(left: Space.sm),
+                  child: name,
+                )
+              : Pressable(
+                  onPressed: onVault,
+                  label: 'Vault: $vault. Switch vaults',
+                  child: ExcludeSemantics(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: name),
+                        const SizedBox(width: 2),
+                        Icon(Icons.unfold_more, size: 14, color: palette.muted),
+                      ],
+                    ),
+                  ),
+                ),
         ),
         const Spacer(),
         Pressable(
@@ -145,6 +199,7 @@ class _SearchField extends StatelessWidget {
       style: TextStyle(fontSize: Font.ui, color: palette.text),
       decoration: InputDecoration(
         isDense: true,
+        // Searches what pages say, not only their titles.
         hintText: 'Search pages',
         hintStyle: TextStyle(color: palette.faint),
         prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
@@ -205,12 +260,33 @@ class _Trees extends StatelessWidget {
                     ),
                     if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
                   ],
-                  if (sections.length > 1)
-                    SliverToBoxAdapter(
-                      child: SectionHeading(workspace: workspace, section: section),
-                    ),
+                  SliverToBoxAdapter(
+                    child: sections.length > 1
+                        ? SectionHeading(workspace: workspace, section: section)
+                        : PagesHeading(workspace: workspace, section: section),
+                  ),
                   SideSection(workspace: workspace, section: section, onOpen: onOpen, touch: touch),
                 ],
+                // With one side, the room below its pages takes a page back to the top level.
+                if (sections.length == 1)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: TopLevelDrop(
+                      workspace: workspace,
+                      section: sections.single,
+                      builder: (context, over) => Container(
+                        constraints: const BoxConstraints(minHeight: rowExtent),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(Space.radiusSm),
+                          border: Border.all(
+                            color: over
+                                ? Palette.of(context).focus
+                                : Palette.of(context).focus.withAlpha(0),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             );
           },
@@ -261,7 +337,6 @@ class SideSection extends StatelessWidget {
           if (sidebar.foldedOf(section.id).value) return const SliverToBoxAdapter();
           return SliverToBoxAdapter(
             child: _NoRows(
-              searching: sidebar.filter.value.trim().isNotEmpty,
               onNewPage: section.writable ? () => workspace.newPage(section.id) : null,
             ),
           );
@@ -282,6 +357,8 @@ class SideSection extends StatelessWidget {
                 animate: recent,
                 currentPath: workspace.tabs.currentPath,
                 sharedMarks: workspace.sharedMarks,
+                // Only spaces' pages have others editing them.
+                editing: section.id.startsWith('space:') ? workspace.presence.editing : null,
                 writable: section.writable,
                 onOpen: onOpen,
                 onToggle: sidebar.toggle,
@@ -304,21 +381,14 @@ class SideSection extends StatelessWidget {
 }
 
 class _NoRows extends StatelessWidget {
-  const _NoRows({required this.searching, required this.onNewPage});
+  const _NoRows({required this.onNewPage});
 
-  final bool searching;
   final VoidCallback? onNewPage;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
-    if (searching) {
-      return Padding(
-        padding: const EdgeInsets.all(Space.sm),
-        child: Text('No page titles match.', style: words),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.all(Space.sm),
       child: Column(
@@ -405,27 +475,50 @@ class _TreeFailed extends StatelessWidget {
   }
 }
 
-class _FootButton extends StatelessWidget {
-  const _FootButton({required this.icon, required this.label, required this.onPressed});
+// A view at the sidebar's foot, marked current while the active tab shows it (React's
+// `aria-current="page"`). Only its own mark listens to the tab, so a switch rebuilds the
+// two buttons whose mark moved.
+class FootButton extends StatelessWidget {
+  const FootButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    required this.current,
+    required this.shows,
+  });
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
+  // What the active tab shows, and whether that is this button's view.
+  final ValueListenable<TabTarget> current;
+  final bool Function(TabTarget target) shows;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Pressable(
-      onPressed: onPressed,
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: palette.muted),
-          const SizedBox(width: Space.sm),
-          Text(
-            label,
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-        ],
+    return ValueSelector<TabTarget, bool>(
+      listenable: current,
+      select: shows,
+      // Pressable reads it out as selected, the current place.
+      builder: (context, open, _) => Pressable(
+        onPressed: onPressed,
+        selected: open,
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: open ? palette.text : palette.muted),
+            const SizedBox(width: Space.sm),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: Font.ui,
+                color: palette.text,
+                fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

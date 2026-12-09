@@ -13,17 +13,19 @@ bool get appleKeys =>
 SingleActivator command(LogicalKeyboardKey key, {bool shift = false, bool alt = false}) =>
     SingleActivator(key, control: !appleKeys, meta: appleKeys, shift: shift, alt: alt);
 
-// The shortcut as the platform writes it: "⌘⇧T" or "Ctrl+Shift+T".
-String keyLabel(String key, {bool shift = false}) =>
-    appleKeys ? '⌘${shift ? '⇧' : ''}$key' : 'Ctrl+${shift ? 'Shift+' : ''}$key';
+// The shortcut as the platform writes it: "⌘⌥⇧T" or "Ctrl+Alt+Shift+T".
+String keyLabel(String key, {bool shift = false, bool alt = false}) => appleKeys
+    ? '⌘${alt ? '⌥' : ''}${shift ? '⇧' : ''}$key'
+    : 'Ctrl+${alt ? 'Alt+' : ''}${shift ? 'Shift+' : ''}$key';
 
-bool get _commandHeld => appleKeys
+// Whether the modifier is held: ⌘ alone on Apple platforms, Ctrl alone elsewhere.
+bool get commandHeld => appleKeys
     ? HardwareKeyboard.instance.isMetaPressed
     : HardwareKeyboard.instance.isControlPressed;
 
 // Where a click asks a page to open: a new tab behind for the modifier or a middle-click,
 // in front with Shift too, else here.
 OpenIn clickIntent({bool middle = false}) {
-  if (!middle && !_commandHeld) return OpenIn.here;
+  if (!middle && !commandHeld) return OpenIn.here;
   return HardwareKeyboard.instance.isShiftPressed ? OpenIn.front : OpenIn.behind;
 }

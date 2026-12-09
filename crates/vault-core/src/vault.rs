@@ -1021,7 +1021,18 @@ impl Vault {
         let titles = self.titles()?;
         let mut changes = Vec::new();
         let mut pages = Vec::new();
-        for page in self.moved_pages(slug, slug)? {
+        let binned = self.moved_pages(slug, slug)?;
+        // Saved views go in the batch after the pages, so a restore brings them back.
+        let mut views = Vec::new();
+        for page in &binned {
+            let Some(file) = page.from.views_file() else {
+                continue;
+            };
+            if let Some((_, rev)) = self.read_if_there(&file)? {
+                views.push((file, rev));
+            }
+        }
+        for page in binned {
             let rev = self.read(&page.from)?.1;
             let top = page.from == *path;
             if top && &rev != expected {
@@ -1043,6 +1054,19 @@ impl Vault {
                 path: page.from,
                 expected: rev,
                 op: Some(AgentOp::MoveSubject),
+            });
+        }
+        for (file, rev) in views {
+            pages.push(Binned {
+                title: String::new(),
+                hash: rev.clone(),
+                top: false,
+                path: file.clone(),
+            });
+            changes.push(Change::Delete {
+                path: file,
+                expected: rev,
+                op: None,
             });
         }
         Ok((changes, pages))
@@ -1075,8 +1099,8 @@ impl Vault {
                 .pages
                 .iter()
                 .map(|page| {
-                    renamed_slug(slug_of(&page.path), &from_slug, to_slug)
-                        .unwrap_or_else(|| slug_of(&page.path).to_owned())
+                    let slug = binned_slug(&page.path);
+                    renamed_slug(slug, &from_slug, to_slug).unwrap_or_else(|| slug.to_owned())
                 })
                 .collect()
         };
@@ -1088,11 +1112,14 @@ impl Vault {
             // first, an attachment); a numbered place must be empty.
             let folder_ok = slug == from_slug || !self.has_folder(slug)?;
             let mut free = folder_ok;
-            for page_slug in landing(slug) {
+            // Only the pages need the place free; a views file replaces one left there.
+            for (page, page_slug) in entry.pages.iter().zip(landing(slug)) {
                 if !free {
                     break;
                 }
-                free = is_free(&self.root, &VaultPath::parse(&format!("{page_slug}.md"))?)?;
+                if page.path.is_note() {
+                    free = is_free(&self.root, &VaultPath::parse(&format!("{page_slug}.md"))?)?;
+                }
             }
             if free {
                 to = Some(path);
@@ -1105,6 +1132,16 @@ impl Vault {
         let mut changes = Vec::new();
         for (page, page_slug) in entry.pages.iter().zip(landing(&to_slug)) {
             let bytes = self.writer()?.history_version(&page.hash)?;
+            if page.path.is_views() {
+                let path = VaultPath::parse(&format!("{page_slug}{VIEWS_SUFFIX}"))?;
+                changes.push(Change::Write {
+                    expected: self.read_if_there(&path)?.map(|(_, rev)| rev),
+                    path,
+                    bytes,
+                    op: None,
+                });
+                continue;
+            }
             let bytes = match (from_slug != to_slug, utf8(&bytes)) {
                 (true, Ok(text)) => rewrite_body(text, rename)
                     .map(String::into_bytes)
@@ -1160,8 +1197,10 @@ impl Vault {
             .remove(path.as_str())
             .unwrap_or_else(|| file_stem(path).to_owned());
         let rename = |slug: &str| renamed_slug(slug, &from_slug, &to_slug);
-        let mut changes = Vec::new();
-        for page in self.moved_pages(&from_slug, &to_slug)? {
+        let copied = self.moved_pages(&from_slug, &to_slug)?;
+        // Each copy keeps its page's saved views.
+        let mut changes = self.carried_views(&copied, false)?;
+        for page in copied {
             let (text, _) = self.read_text(&page.from)?;
             let mut text = without_page_id(&rewrite_body(&text, rename).unwrap_or(text));
             if page.from == *path {
@@ -1521,34 +1560,44 @@ impl Vault {
 
     // Each moved page's views file going with it, over one a page left at the new place.
     fn moved_views(&self, moved: &[Moved]) -> Result<Vec<Change<'static>>> {
+        self.carried_views(moved, true)
+    }
+
+    // Each page's views file written beside its copy, over one left there; `remove` deletes
+    // the original, for a move.
+    fn carried_views(&self, moved: &[Moved], remove: bool) -> Result<Vec<Change<'static>>> {
         let mut changes = Vec::new();
         for page in moved {
             let (Some(from), Some(to)) = (page.from.views_file(), page.to.views_file()) else {
                 continue;
             };
-            let (bytes, rev) = match self.read(&from) {
-                Ok(file) => file,
-                Err(VaultError::NotFound(_)) => continue,
-                Err(error) => return Err(error),
-            };
-            let replaced = match self.read(&to) {
-                Ok((_, rev)) => Some(rev),
-                Err(VaultError::NotFound(_)) => None,
-                Err(error) => return Err(error),
+            let Some((bytes, rev)) = self.read_if_there(&from)? else {
+                continue;
             };
             changes.push(Change::Write {
+                expected: self.read_if_there(&to)?.map(|(_, rev)| rev),
                 path: to,
                 bytes,
-                expected: replaced,
                 op: None,
             });
-            changes.push(Change::Delete {
-                path: from,
-                expected: rev,
-                op: None,
-            });
+            if remove {
+                changes.push(Change::Delete {
+                    path: from,
+                    expected: rev,
+                    op: None,
+                });
+            }
         }
         Ok(changes)
+    }
+
+    // The file at `path` and its rev, or None when there is none.
+    fn read_if_there(&self, path: &VaultPath) -> Result<Option<(Vec<u8>, RevHash)>> {
+        match self.read(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(VaultError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     // Notes outside the moved set that link to any moved page.
@@ -1996,6 +2045,13 @@ fn new_file<'b>(path: &VaultPath, is_new: bool, bytes: &'b [u8]) -> Vec<(VaultPa
 
 fn slug_of(path: &VaultPath) -> &str {
     path.as_str().strip_suffix(".md").unwrap_or(path.as_str())
+}
+
+// The page a Bin batch's file belongs to: a page's own slug, or a views file's page.
+fn binned_slug(path: &VaultPath) -> &str {
+    path.as_str()
+        .strip_suffix(VIEWS_SUFFIX)
+        .unwrap_or_else(|| slug_of(path))
 }
 
 // The file name without `.md`.

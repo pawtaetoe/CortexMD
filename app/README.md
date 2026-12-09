@@ -1,6 +1,6 @@
 # CortexMD app
 
-The native app (Phase 8, `docs/agent/phase8-native-ui-plan.md`): Flutter for the window, the Rust `app-core` for everything else. Linux is set up so far.
+The native app (Phase 8, `docs/agent/phase8-native-ui-plan.md`): Flutter for the window, the Rust `app-core` for everything else. Since Phase 8h it is the shipped client on Linux, Windows and Android; the Tauri app is gone.
 
 ## Layout
 
@@ -22,11 +22,17 @@ cd app && flutter_rust_bridge_codegen generate
 
 Upgrading means moving all three pins at once. Codegen reads every type in `crate::api`, private ones too, so helpers live outside it (`crates/app-bridge/src/*.rs`).
 
+## Release builds
+
+- **Data:** the app uses the Tauri app's data folder (`md.cortex.app` under `$XDG_DATA_HOME` or `~/.local/share`, `%APPDATA%`, or the Android app's data folder; `lib/src/core/start_paths.dart`) and its keyring entries (service `CortexMD`), so an update keeps every setting. Shares the Tauri Android app left uncaptured are captured on first start.
+- **Links:** `cortexmd://` links reach `lib/src/core/os_links.dart` over the `cortexmd/links` channel. Release builds keep one app per user: on Linux through GApplication (`linux/runner/my_application.cc`), which also registers `cortexmd-handler.desktop` on start; on Windows through a named mutex and `WM_COPYDATA` (`windows/runner/os_links.cpp`), which points `HKCU\Software\Classes\cortexmd` at the app on start. Android takes them through an intent filter and `MainActivity.kt`.
+- **Packages:** `tool/package-linux.sh` packs the Linux build with `cortex-extract` as a tar.gz and an AppImage; `windows/installer.iss` is the per-user Windows installer. CI builds both (`docs/agent/05-operations.md` §1).
+
 ## Run, test, bench
 
 ```sh
 cd app
-flutter run -d linux                  # opens ~/CortexMD, like the desktop app
+flutter run -d linux                  # opens ~/CortexMD, or the vault last chosen
 flutter analyze && flutter test       # unit, widget and render-scope tests (in memory)
 ```
 
@@ -39,7 +45,7 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
   --target=integration_test/shell_bench_test.dart
 ```
 
-`shell_bench_test.dart` writes the 10,000-page vault `bench/vaultTree.js` describes, plus 300 dated pages, a Board page with 200 sub-pages, a Shelf page with 500 sub-pages related to them and 1,000 task lines over 100 pages, times page switch, tab switch, palette open, palette selection change, sidebar expand, tab reorder, section fold, calendar month switch, Tasks view open (from a page tab, the index read and the list shown; under 100 ms p95), Table sort, opening the Shelf from its document as a Table, Kanban board, Gallery and List (under 100 ms p95 each), Share dialog open, Mentioned in shown for a page every page names, and a page with two page embeds open (under 100 ms p95 each) 20 times each, from the action to the end of raster of the first frame showing it (the engine's `FrameTiming`), and prints p50/p95 against `docs/agent/05-operations.md` §6. It fails when a p95 is over budget; `BENCH_BUDGET_FACTOR=3` allows 3×.
+`shell_bench_test.dart` writes a generated 10,000-page vault, plus 300 dated pages, a Board page with 200 sub-pages, a Shelf page with 500 sub-pages related to them and 1,000 task lines over 100 pages, times page switch, tab switch, palette open, palette selection change, sidebar expand, tab reorder, section fold, calendar month switch, Tasks view open (from a page tab, the index read and the list shown; under 100 ms p95), Table sort, opening the Shelf from its document as a Table, Kanban board, Gallery and List (under 100 ms p95 each), Share dialog open, Mentioned in shown for a page every page names, and a page with two page embeds open (under 100 ms p95 each), sidebar full-text search with its results shown, Collapse all and the template dialog open (under 50 ms p95 each) 20 times each, from the action to the end of raster of the first frame showing it (the engine's `FrameTiming`), and prints p50/p95 against `docs/agent/05-operations.md` §6. It fails when a p95 is over budget; `BENCH_BUDGET_FACTOR=3` allows 3×.
 
 `editor_test.dart` checks that an edit saves exactly the Markdown md-codec writes for the document (and that opening a page saves nothing), then opens ten 5,000-line notes and times open, keystroke, selection change, toolbar, slash menu, math render and Mermaid render the same way, against the same section's budgets. It times a keystroke with spell check on against the keystroke budget, with each check's result drawn between keystrokes, and reports the check of the lines in view. On a short reviewed note it then reports, with no budget, opening a review thread and pasting an image through to its embed, and a page embed showing its page's change on disk. With `SHOT_DIR` set it also writes `editor-selection.png`, `editor-edited.png` and `editor-{blocks,toolbar,slash,spelling,files,thread,comment-only,comment-draft,embed,mentioned-in}-{light,dark}.png` there.
 
@@ -54,5 +60,15 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 `phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,tasks-empty,settings,settings-advanced,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`.
 
 `page_menu_screenshot_test.dart` writes `page-menu-<theme>.png` (a Server page's ⋯), `row-menu-<theme>.png` (a right-click on a sidebar row) and `move-picker-<theme>.png`, over the test `FakeBackend`, into `SHOT_DIR`.
+
+`editor_menus_screenshot_test.dart` writes `turn-into-<theme>.png` (the toolbar's Turn into), `block-menu-<theme>.png` (a heading's block menu) and `folded-<theme>.png` (a folded heading), over the test `FakeBackend`, into `SHOT_DIR`.
+
+`parity_screenshot_test.dart` writes `properties-{status,date}-<theme>.png` (the status menu and the date picker), `page-art-<theme>.png` (an icon and a cover), `read-only-<theme>.png`, `search-<theme>.png` (results with snippets) and `template-<theme>.png` (the New from template dialog), over the test `FakeBackend`, into `SHOT_DIR`.
+
+`parity3_screenshot_test.dart` writes `conflict-notice-<theme>.png` (a conflict copy naming its page), `conflict-compare-<theme>.png` (Compare versions), `vault-switcher-<theme>.png`, `space-menu-<theme>.png` (an owner's space menu) and `vault-notices-<theme>.png` (the network, renamed and space-removed notices), over the test `FakeBackend`, into `SHOT_DIR`.
+
+`parity4_screenshot_test.dart` writes `palette-{groups,search}-<theme>.png` (the palette's headings), `table-menu-<theme>.png` (a cell's Row and Column menu), `presence-<theme>.png` (a space page others edit) and `capture-<theme>.png` (quick capture on a 390×844 phone), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`: the phone look needs a platform override that only a debug build takes.
+
+`INPUT_PROBE_TARGET=status_tap_probe_test.dart tool/input-probe.sh [log]` clicks the property bar's status chip with real X clicks at 1440×900, in its middle and near each edge, and prints an `INPUT_STATUS_TAP` line per click.
 
 `shell_parts_screenshot_test.dart` writes `breadcrumbs-<theme>.png` (a long trail folded, with a crumb's list open), `page-menu-look-<theme>.png` (the page menu's width, font and text size strips) and `tab-overflow-<theme>.png` (a full tab strip with All open tabs open), over the test `FakeBackend`, into `SHOT_DIR`.

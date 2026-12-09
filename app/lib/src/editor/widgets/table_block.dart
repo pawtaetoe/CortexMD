@@ -1,13 +1,15 @@
 // An editable table: cells show their text with its marks and links; a click edits one
 // in place. Tab and Shift+Tab move between cells (Tab past the last adds a row), Enter
-// goes down a row, Esc stops editing. A cell's menu inserts and deletes rows and columns,
-// and the bars along the bottom and right add one. A column's right border drags to set
+// goes down a row, Esc stops editing, Ctrl+/ (⌘/) opens the block menu with the cell's Row
+// and Column. A cell's menu inserts, duplicates, clears and deletes rows and columns; the
+// bars along the bottom and right add one, or several when dragged. A column's right border drags to set
 // its width, kept as md-codec keeps widths. Each change is an undoable edit.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/keys.dart';
 import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
@@ -39,6 +41,9 @@ class _TableBlockState extends State<TableBlock> {
   var _hovered = false;
   // A column being made wider or narrower, and its width so far.
   (int, double)? _resizing;
+  final _tableKey = GlobalKey();
+  // The last column's width as last laid out: a column bar's drag step.
+  var _lastColumn = 0.0;
 
   EditorController get _editor => widget.editor;
 
@@ -125,6 +130,14 @@ class _TableBlockState extends State<TableBlock> {
         _step(columnCount(widget.node));
       case LogicalKeyboardKey.escape:
         _focus.unfocus();
+      // The block menu, with this cell's Row and Column.
+      case LogicalKeyboardKey.slash when commandHeld:
+        final (row, column) = _editing!;
+        final cell = _focus.context?.findRenderObject() as RenderBox?;
+        final anchor = cell == null ? Rect.zero : cell.localToGlobal(Offset.zero) & cell.size;
+        // The cell lets go of the keyboard, so the menu takes it.
+        _focus.unfocus();
+        _editor.openPanel(BlockMenuPanel(anchor, widget.lineId, cell: (row, column)));
       default:
         return KeyEventResult.ignored;
     }
@@ -144,34 +157,11 @@ class _TableBlockState extends State<TableBlock> {
     final rows = rowCount(widget.node);
     final columns = columnCount(widget.node);
     final style = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text);
-    Widget bar(String label, IconData icon, VoidCallback onTap, {required bool vertical}) =>
-        Semantics(
-          button: true,
-          label: label,
-          excludeSemantics: true,
-          child: AnimatedOpacity(
-            opacity: _hovered ? 1 : 0,
-            duration: const Duration(milliseconds: 120),
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-              child: Container(
-                width: vertical ? 18 : null,
-                height: vertical ? null : 18,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: palette.codeFill,
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
-                ),
-                child: Icon(icon, size: 14, color: palette.muted),
-              ),
-            ),
-          ),
-        );
     final editable = _editor.editable;
     final table = LayoutBuilder(
       builder: (context, constraints) {
         final widths = _widths(constraints.maxWidth, columns);
+        _lastColumn = widths.isEmpty ? 0 : widths.last;
         var edge = 0.0;
         return Stack(
           children: [
@@ -179,6 +169,7 @@ class _TableBlockState extends State<TableBlock> {
               label: 'Table, $rows rows by $columns columns',
               container: true,
               child: Table(
+                key: _tableKey,
                 border: TableBorder.all(color: palette.border, width: 0.5),
                 columnWidths: {
                   for (var column = 0; column < columns; column++)
@@ -237,15 +228,13 @@ class _TableBlockState extends State<TableBlock> {
                     bottom: 0,
                     right: 0,
                     width: 18,
-                    child: bar(
-                      'Add a column',
-                      Icons.add,
-                      () => _editor.replaceAtom(
-                        widget.lineId,
-                        addColumn(widget.node, columns),
-                        typed: false,
-                      ),
+                    child: AddLinesBar(
+                      label: 'Add a column. Drag to add several.',
                       vertical: true,
+                      shown: _hovered,
+                      step: () => _lastColumn,
+                      onAdd: (count) => _append(rows: false, count),
+                      onTakeBack: (count) => _takeBack(rows: false, count),
                     ),
                   ),
               ],
@@ -254,11 +243,17 @@ class _TableBlockState extends State<TableBlock> {
               const SizedBox(height: Space.xs),
               Padding(
                 padding: const EdgeInsets.only(right: 18 + Space.xs),
-                child: bar(
-                  'Add a row',
-                  Icons.add,
-                  () => _editor.replaceAtom(widget.lineId, addRow(widget.node, rows), typed: false),
+                child: AddLinesBar(
+                  label: 'Add a row. Drag to add several.',
                   vertical: false,
+                  shown: _hovered,
+                  step: () {
+                    final box = _tableKey.currentContext?.findRenderObject() as RenderBox?;
+                    final count = rowCount(_current);
+                    return box == null || count == 0 ? 0 : box.size.height / count;
+                  },
+                  onAdd: (count) => _append(rows: true, count),
+                  onTakeBack: (count) => _takeBack(rows: true, count),
                 ),
               ),
             ],
@@ -286,6 +281,36 @@ class _TableBlockState extends State<TableBlock> {
       for (final width in fixed)
         width == null ? share.clamp(_minColumn, room) : (width * scale).clamp(_minColumn, room),
     ];
+  }
+
+  // The table as it is now, which a drag of a + bar changes before this rebuilds.
+  Map<String, Object?> get _current => _editor.document.byId(widget.lineId)?.node ?? widget.node;
+
+  // `count` empty rows (or columns) at the end, as one edit.
+  void _append(int count, {required bool rows}) {
+    var table = _current;
+    for (var added = 0; added < count; added++) {
+      table = rows ? addRow(table, rowCount(table)) : addColumn(table, columnCount(table));
+    }
+    _editor.replaceAtom(widget.lineId, table, typed: false);
+  }
+
+  // Takes back up to `count` rows (or columns) from the end while they are still empty;
+  // how many it took.
+  int _takeBack(int count, {required bool rows}) {
+    var table = _current;
+    var taken = 0;
+    while (taken < count) {
+      final last = (rows ? rowCount(table) : columnCount(table)) - 1;
+      final empty = rows
+          ? canDeleteRow(table, last) && isRowEmpty(table, last)
+          : canDeleteColumn(table) && isColumnEmpty(table, last);
+      if (!empty) break;
+      table = rows ? removeRow(table, last) : removeColumn(table, last);
+      taken++;
+    }
+    if (taken > 0) _editor.replaceAtom(widget.lineId, table, typed: false);
+    return taken;
   }
 
   void _resized() {
@@ -354,6 +379,107 @@ class _TableBlockState extends State<TableBlock> {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// A + bar along the table's bottom (rows) or right side (columns): a tap adds one; a drag
+// adds one per row or column passed, and dragging back takes away only the ones this drag
+// added, while they are still empty. Public so tests can find it.
+class AddLinesBar extends StatefulWidget {
+  const AddLinesBar({
+    super.key,
+    required this.label,
+    required this.vertical,
+    required this.shown,
+    required this.step,
+    required this.onAdd,
+    required this.onTakeBack,
+  });
+
+  final String label;
+  // A column bar stands upright and is dragged sideways.
+  final bool vertical;
+  // Whether the pointer is over the table.
+  final bool shown;
+  // How far a drag goes for each line: the last row's height or column's width.
+  final double Function() step;
+  final void Function(int count) onAdd;
+  // Takes back up to `count` lines, saying how many it took.
+  final int Function(int count) onTakeBack;
+
+  @override
+  State<AddLinesBar> createState() => _AddLinesBarState();
+}
+
+// The least a drag goes for each line.
+const _leastStep = 24.0;
+
+class _AddLinesBarState extends State<AddLinesBar> {
+  var _dragging = false;
+  var _travel = 0.0;
+  var _step = _leastStep;
+  var _added = 0;
+
+  void _start(DragStartDetails _) => setState(() {
+    _dragging = true;
+    _travel = 0;
+    _added = 0;
+    _step = widget.step().clamp(_leastStep, double.infinity);
+  });
+
+  void _move(DragUpdateDetails details) {
+    _travel += details.primaryDelta ?? 0;
+    final wanted = (_travel / _step).round().clamp(0, 1 << 20);
+    if (wanted > _added) {
+      widget.onAdd(wanted - _added);
+      _added = wanted;
+    } else if (wanted < _added) {
+      _added -= widget.onTakeBack(_added - wanted);
+    }
+  }
+
+  void _end([Object? _]) => setState(() => _dragging = false);
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final vertical = widget.vertical;
+    return Semantics(
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      onTap: () => widget.onAdd(1),
+      child: AnimatedOpacity(
+        opacity: widget.shown || _dragging ? 1 : 0,
+        duration: Motion.colour,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onAdd(1),
+            onVerticalDragStart: vertical ? null : _start,
+            onVerticalDragUpdate: vertical ? null : _move,
+            onVerticalDragEnd: vertical ? null : _end,
+            onVerticalDragCancel: vertical ? null : _end,
+            onHorizontalDragStart: vertical ? _start : null,
+            onHorizontalDragUpdate: vertical ? _move : null,
+            onHorizontalDragEnd: vertical ? _end : null,
+            onHorizontalDragCancel: vertical ? _end : null,
+            child: AnimatedContainer(
+              duration: Motion.colour,
+              width: vertical ? 18 : null,
+              height: vertical ? null : 18,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _dragging ? palette.selected : palette.codeFill,
+                borderRadius: BorderRadius.circular(Space.radiusSm),
+              ),
+              child: Icon(Icons.add, size: 14, color: palette.muted),
+            ),
           ),
         ),
       ),

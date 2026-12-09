@@ -7,7 +7,7 @@ use crate::notes::policy::WritePolicy;
 use crate::store::atomic_fs::{InUse, ReadOnlyFile};
 use crate::store::hash::RevHash;
 
-// One error type for every transport (MCP, sync, Tauri); see docs/02 §1.
+// One error type for every transport (MCP, sync, the app); see docs/02 §1.
 #[derive(Debug, Error)]
 pub enum VaultError {
     #[error("{0} does not exist")]
@@ -97,7 +97,7 @@ macro_rules! error_codes {
 }
 
 // Every code a transport sends (docs/02 §1); clients key their messages on these.
-// The desktop-only codes come last: they have no `VaultError`, as only src-tauri meets them.
+// The desktop-only codes come last: they have no `VaultError`, as only app-core meets them.
 error_codes! {
     NotFound => "NOT_FOUND",
     PathInvalid => "PATH_INVALID",

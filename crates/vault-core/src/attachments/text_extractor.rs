@@ -10,7 +10,7 @@ use crate::attachments::attachment_text::MAX_TEXT_CHARS;
 #[cfg(test)]
 use crate::attachments::attachment_text::attachment_text;
 
-// Helper binary name; hosts ship it beside their executable (a Tauri sidecar).
+// Helper binary name; desktop packages ship it beside the app (app/tool/package-linux.sh, CI).
 const HELPER: &str = "cortex-extract";
 const TIMEOUT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(20);

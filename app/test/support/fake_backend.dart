@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/files.dart';
 import 'package:cortexmd/src/rust/api/import.dart';
@@ -23,6 +24,7 @@ import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
 
@@ -132,17 +134,26 @@ String _prefix(String side) => side == 'server' ? 'server:' : '';
 
 String _key(String path) => path.replaceFirst(RegExp(r'\.md$'), '');
 
-// A side's pages as tree rows: parents before their sub-pages, siblings by path.
-List<TreeRow> rowsOf(Map<String, String> pages, String prefix) {
+// A side's pages as tree rows: parents before their sub-pages, siblings by path; conflict
+// copies (`conflicts`, copy to original) marked.
+List<TreeRow> rowsOf(
+  Map<String, String> pages,
+  String prefix, [
+  Map<String, String?> conflicts = const {},
+]) {
   final keys = [for (final path in pages.keys) _key(path)]
     ..sort((a, b) => a.replaceAll('/', '\u0000').compareTo(b.replaceAll('/', '\u0000')));
   return [
     for (final key in keys)
-      row(
-        '$key.md',
-        pages['$key.md']!,
+      TreeRow(
+        key: key,
+        path: '$key.md',
+        title: pages['$key.md']!,
         depth: '/'.allMatches(key.substring(prefix.length)).length,
         descendants: keys.where((other) => other.startsWith('$key/')).length,
+        conflict: conflicts.containsKey('$key.md')
+            ? ConflictCopy(original: conflicts['$key.md'])
+            : null,
       ),
   ];
 }
@@ -221,8 +232,29 @@ class FakeBackend implements Backend {
 
   String? _titleOf(String path) => pages[sideOf(path)]?[path];
 
+  // What the open vault's notices say; told once, as the bridge does.
+  var network = false;
+  FallbackVault? fallback;
+  var renamed = <RenamedPage>[];
+  var tooLong = <String>[];
+  var keptNames = <KeptName>[];
+
   @override
-  Future<String?> vaultRoot() async => '/vault';
+  Future<VaultFacts> vaultFacts() async {
+    final facts = VaultFacts(
+      root: '/vault',
+      readOnly: readOnly,
+      network: network,
+      fallback: fallback,
+      renamed: renamed,
+      tooLong: tooLong,
+      kept: keptNames,
+    );
+    renamed = [];
+    tooLong = [];
+    keptNames = [];
+    return facts;
+  }
 
   @override
   Future<List<SideTree>> pageTrees() async => [
@@ -247,8 +279,62 @@ class FakeBackend implements Backend {
         writable: writable,
         rows: rowsOf(pages[id] ?? const {}, '$id:'),
       ),
-    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '')),
+    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '', conflicts)),
   ];
+
+  // Local conflict copies, copy to the note it was kept from (null once gone).
+  final conflicts = <String, String?>{};
+  // What compareNotes answers; a failure fails the next compare or keep.
+  List<List<DiffLine>> compared = const [
+    [
+      DiffLine(kind: 'same', text: 'Plans for the week'),
+      DiffLine(kind: 'removed', text: 'Ship the calendar'),
+      DiffLine(kind: 'added', text: 'Ship the calendar and the share dialog'),
+    ],
+  ];
+  final conflictFailures = <BridgeError>[];
+  // Keeps, as (side, note, copy, note rev, copy rev).
+  final kept = <(String, String, String, String, String)>[];
+
+  void _conflictMaybeFails() {
+    if (conflictFailures.isNotEmpty) throw conflictFailures.removeAt(0);
+  }
+
+  @override
+  Future<List<List<DiffLine>>> compareNotes(String path, String copy) async {
+    _conflictMaybeFails();
+    return compared;
+  }
+
+  @override
+  Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev) async {
+    _conflictMaybeFails();
+    kept.add(('mine', path, copy, rev, copyRev));
+    bodies[path] = (await readPage(copy)).docJson;
+    await binPage(copy);
+    conflicts.remove(copy);
+    final page = await readPage(path);
+    return PageDoc(
+      path: path,
+      title: page.title,
+      note: NoteBase(
+        frontmatter: page.note.frontmatter,
+        body: page.note.body,
+        review: page.note.review,
+        rev: 'rev-kept',
+        properties: page.note.properties,
+      ),
+      docJson: page.docJson,
+    );
+  }
+
+  @override
+  Future<void> keepTheirs(String path, String rev, String copy, String copyRev) async {
+    _conflictMaybeFails();
+    kept.add(('theirs', path, copy, rev, copyRev));
+    await binPage(copy);
+    conflicts.remove(copy);
+  }
 
   // Pages shared with the user, by side (`shared:<slug>`), and whether they take changes.
   final sharedRoots = <String, bool>{};
@@ -275,8 +361,26 @@ class FakeBackend implements Backend {
     );
   }
 
+  // Errors the next saves throw, in order; then copies the next saves overlap into.
+  final saveFailures = <BridgeError>[];
+  final saveConflicts = <String>[];
+
   @override
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
+    if (saveFailures.isNotEmpty) throw saveFailures.removeAt(0);
+    if (saveConflicts.isNotEmpty) {
+      // The edits go to a copy beside the note, which stays as it was.
+      final copy = saveConflicts.removeAt(0);
+      _side(sideOf(path))[copy] = _titleOf(path) ?? 'Untitled';
+      conflicts[copy] = path;
+      final page = await readPage(path);
+      return SaveOutcome(
+        status: SaveStatus.conflict,
+        note: page.note,
+        docJson: page.docJson,
+        copy: copy,
+      );
+    }
     saved.add(body);
     savedFrontmatter.add(frontmatter);
     return SaveOutcome(
@@ -359,12 +463,20 @@ class FakeBackend implements Backend {
   String docOf(String markdown) => markdown;
 
   @override
-  Future<List<SearchHit>> search(String query) async => [
-    for (final side in pages.values)
-      for (final MapEntry(key: path, value: title) in side.entries)
-        if (title.toLowerCase().contains(query.toLowerCase()))
-          SearchHit(path: path, title: title, snippet: 'Body of $title.'),
-  ];
+  Future<List<SearchHit>> search(String query) async {
+    searches.add(query);
+    if (searchFails) throw BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
+    return [
+      for (final side in pages.values)
+        for (final MapEntry(key: path, value: title) in side.entries)
+          if ('$title Body of $title.'.toLowerCase().contains(query.toLowerCase()))
+            SearchHit(path: path, title: title, snippet: 'Body of $title.'),
+    ];
+  }
+
+  // The queries searched, in order; and whether a search fails.
+  final searches = <String>[];
+  var searchFails = false;
 
   @override
   Future<String> createPage(String side) async {
@@ -402,6 +514,66 @@ class FakeBackend implements Backend {
     pages['local']!.putIfAbsent('Inbox.md', () => 'Inbox');
     pages['local']!.putIfAbsent(path, () => '2026-12-08');
     return path;
+  }
+
+  // Quick captures in order; `captureFails` refuses the next one, `captureGate` holds it.
+  final captures = <String>[];
+  String? captureFails;
+  Completer<void>? captureGate;
+
+  @override
+  Future<String> capture(String text) async {
+    await captureGate?.future;
+    final refused = captureFails;
+    if (refused != null) {
+      captureFails = null;
+      throw BridgeError(code: 'IO', message: refused);
+    }
+    if (text.trim().isEmpty) {
+      throw const BridgeError(code: 'PATH_INVALID', message: 'Type something to capture first.');
+    }
+    captures.add(text);
+    return openToday();
+  }
+
+  // A vault made by a newer CortexMD opens read-only.
+  var readOnly = false;
+
+  // 9 December 2026, 14:30 UTC.
+  static const edited = 1796826600;
+
+  @override
+  Future<PageFacts> pageInfo(String path) async {
+    final title =
+        _titleOf(path) ??
+        (throw const BridgeError(code: 'NOT_FOUND', message: 'That page isn’t there any more.'));
+    return PageFacts(modified: edited, words: 'Body of $title.'.split(' ').length);
+  }
+
+  // Templates used, as (template, title); a title "fail" is refused.
+  final fromTemplates = <(String, String)>[];
+
+  @override
+  Future<String> newFromTemplate(String template, String title) async {
+    if (title == 'fail') {
+      throw const BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
+    }
+    fromTemplates.add((template, title));
+    final name = title.trim().isEmpty ? 'Untitled' : title.trim();
+    final path = '${_prefix(sideOf(template))}$name.md';
+    _side(sideOf(template))[path] = name;
+    return path;
+  }
+
+  // Covers set, by path: the stored name.
+  final covers = <String, String>{};
+
+  @override
+  Future<PageDoc> setCover(String path, String rev, String? name, Uint8List bytes) async {
+    final stored = 'cover${covers.length + 1}.${name?.split('.').last ?? 'png'}';
+    covers[path] = stored;
+    (properties[path] ??= {})['cover'] = stored;
+    return readPage(path);
   }
 
   // Text shared in from other apps, as (page, text).
@@ -579,6 +751,37 @@ class FakeBackend implements Backend {
     namedPages.add(path);
     _side(sideOf(path))[path] = _key(path).split('/').last;
     return path;
+  }
+
+  @override
+  Future<String> createTitledSubPage(String parent, String title) async {
+    final path = await subPagePath(parent, title);
+    _side(sideOf(parent))[path] = title.trim().isEmpty ? 'Untitled' : title;
+    return path;
+  }
+
+  @override
+  Future<String> subPagePath(String parent, String title) async =>
+      '${_key(parent)}/${title.trim().isEmpty ? 'Untitled' : title.trim()}.md';
+
+  // Blocks moved, as (path, rev, body, blocks, to, title).
+  final movedBlocks = <(String, String, String, String, String, String?)>[];
+
+  @override
+  Future<PageDoc> moveBlocks(
+    String path,
+    String rev, {
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  }) async {
+    await fileGate?.future;
+    _maybeFail();
+    movedBlocks.add((path, rev, body, blocks, to, title));
+    if (title != null) _side(sideOf(to))[to] = title;
+    bodies[path] = body;
+    return readPage(path);
   }
 
   @override
@@ -1206,6 +1409,141 @@ class FakeBackend implements Backend {
       ],
     ],
   );
+
+  // A space owner's changes, as (what, slug, value); a failure fails the next one.
+  final spaceEdits = <(String, String, String)>[];
+  final spaceEditFailures = <BridgeError>[];
+
+  void _spaceEdit(String what, String slug, String value, SpaceInfo Function(SpaceInfo) after) {
+    if (spaceEditFailures.isNotEmpty) throw spaceEditFailures.removeAt(0);
+    spaceEdits.add((what, slug, value));
+    final at = spaceList.indexWhere((each) => each.slug == slug);
+    if (at >= 0) spaceList[at] = after(spaceList[at]);
+  }
+
+  SpaceInfo _spaceWith(SpaceInfo space, {String? name, String? agents, String? role}) => SpaceInfo(
+    slug: space.slug,
+    name: name ?? space.name,
+    role: role ?? space.role,
+    agents: agents ?? space.agents,
+    archived: space.archived,
+    members: space.members,
+  );
+
+  @override
+  Future<void> renameSpace(String slug, String name) async =>
+      _spaceEdit('rename', slug, name, (space) => _spaceWith(space, name: name));
+
+  @override
+  Future<void> setSpaceAgents(String slug, String agents) async =>
+      _spaceEdit('agents', slug, agents, (space) => _spaceWith(space, agents: agents));
+
+  @override
+  Future<void> transferSpace(String slug, String user) async =>
+      _spaceEdit('transfer', slug, user, (space) => _spaceWith(space, role: 'editor'));
+
+  @override
+  Future<void> deleteSpace(String slug) async {
+    _spaceEdit('delete', slug, '', (space) => space);
+    spaceList.removeWhere((each) => each.slug == slug);
+  }
+
+  // The vault folders opened here, and what checking a picked folder answers.
+  var vaults = <KnownVault>[
+    const KnownVault(root: '/vault', name: 'vault', open: true),
+    const KnownVault(root: '/home/me/Work notes', name: 'Work notes', open: false),
+  ];
+  var folderChoice = const FolderChoice(
+    status: 'confirm',
+    name: 'Recipes',
+    message: '',
+    network: false,
+    folder: 'notes',
+    notes: 12,
+    more: false,
+  );
+  // Vaults opened (a root, or `chosen`), checked and forgotten; a failure fails the next open.
+  final vaultsOpened = <String>[];
+  final foldersChecked = <String>[];
+  final vaultFailures = <BridgeError>[];
+
+  @override
+  Future<List<KnownVault>> listVaults() async => [...vaults];
+
+  @override
+  Future<FolderChoice> checkVaultFolder(String folder) async {
+    foldersChecked.add(folder);
+    return folderChoice;
+  }
+
+  @override
+  Future<void> openChosenVault() async {
+    if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
+    vaultsOpened.add('chosen');
+  }
+
+  @override
+  Future<void> openKnownVault(String root) async {
+    if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
+    vaultsOpened.add(root);
+  }
+
+  @override
+  Future<void> forgetVault(String root) async => vaults = [
+    for (final each in vaults)
+      if (each.root != root) each,
+  ];
+
+  // Pages shown in the file manager; nothing opens on the desktop. A failure fails the next.
+  final revealed = <String>[];
+  final revealFailures = <BridgeError>[];
+
+  @override
+  Future<void> revealPage(String path) async {
+    if (revealFailures.isNotEmpty) throw revealFailures.removeAt(0);
+    revealed.add(path);
+  }
+
+  var agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: true);
+  var endpointTokens = 0;
+
+  @override
+  Future<AgentAccess> agentAccess() async => agents;
+
+  @override
+  Future<AgentAccess> setAgentAccess(bool enabled) async => agents = AgentAccess(
+    enabled: enabled,
+    port: agents.port,
+    status: enabled ? 'running' : 'off',
+    tokenSaved: agents.tokenSaved,
+  );
+
+  @override
+  Future<AgentAccess> setAgentPort(int port) async => agents = AgentAccess(
+    enabled: agents.enabled,
+    port: port,
+    status: agents.status,
+    tokenSaved: agents.tokenSaved,
+  );
+
+  @override
+  Future<AgentAccess> newAgentToken() async {
+    endpointTokens++;
+    return agents;
+  }
+
+  @override
+  Future<String> agentMcpConfig() async => '{"mcpServers":{"cortexmd":{}}}';
+
+  // What this device said it edits, in order; others editing by space slug.
+  final editingSaid = <String?>[];
+  final presence = <String, List<PageEditing>>{};
+
+  @override
+  void setEditing(String? path) => editingSaid.add(path);
+
+  @override
+  List<PageEditing> spacePresence(String slug) => [...?presence[slug]];
 
   @override
   String get appVersion => '0.0.0-test';

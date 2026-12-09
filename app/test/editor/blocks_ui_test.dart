@@ -334,7 +334,7 @@ void main() {
     testWidgets('the add-column bar adds a column', (tester) async {
       final (editor, _) = await openPage(tester, doc([table()]));
 
-      await tester.tap(find.bySemanticsLabel('Add a column'));
+      await tester.tap(find.bySemanticsLabel('Add a column. Drag to add several.'));
       await tester.pumpAndSettle();
 
       expect(cells(bodyOf(editor)), ['A', 'B', '', '1', '2', '']);
@@ -513,7 +513,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tags'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, 'Comma-separated'), 'work, home');
+      // A comma adds the tag before it; Done adds the rest.
+      await tester.enterText(find.widgetWithText(TextField, 'Empty'), 'work, home');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();

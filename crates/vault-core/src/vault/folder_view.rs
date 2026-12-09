@@ -428,6 +428,73 @@ mod tests {
     }
 
     #[test]
+    fn binned_views_files_leave_with_their_pages_and_come_back_on_restore() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "projects.md", "# Projects\n");
+        put(&mut vault, "projects.views.yaml", "views:\n- name: All\n");
+        put(&mut vault, "projects/a.md", "# A\n");
+        put(
+            &mut vault,
+            "projects/a.views.yaml",
+            "views:\n- name: Mine\n",
+        );
+        let (_, rev) = vault.read(&path("projects.md")).unwrap();
+        vault.bin_page(&path("projects.md"), &rev, &me()).unwrap();
+        assert!(vault.read(&path("projects.views.yaml")).is_err());
+        assert!(vault.read(&path("projects/a.views.yaml")).is_err());
+
+        let entry = &vault.bin_entries().unwrap()[0];
+        assert!(entry.pages[0].top);
+        let notes = entry.pages.iter().filter(|page| page.path.is_note());
+        assert_eq!(notes.count(), 2);
+
+        let back = vault.restore_binned(entry.batch, &me()).unwrap();
+        assert_eq!(back.as_str(), "projects.md");
+        assert_eq!(vault.folder_views(&back).unwrap().views[0].name, "All");
+        let inner = vault.folder_views(&path("projects/a.md")).unwrap();
+        assert_eq!(inner.views[0].name, "Mine");
+    }
+
+    #[test]
+    fn a_restore_to_a_numbered_place_brings_the_views_there() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "projects.md", "# Projects\n");
+        put(&mut vault, "projects.views.yaml", "views:\n- name: All\n");
+        let (_, rev) = vault.read(&path("projects.md")).unwrap();
+        vault.bin_page(&path("projects.md"), &rev, &me()).unwrap();
+        put(&mut vault, "projects.md", "# Taken\n");
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        let back = vault.restore_binned(batch, &me()).unwrap();
+        assert_eq!(back.as_str(), "projects-2.md");
+        assert_eq!(vault.folder_views(&back).unwrap().views[0].name, "All");
+        assert!(
+            vault
+                .folder_views(&path("projects.md"))
+                .unwrap()
+                .rev
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_duplicate_keeps_each_pages_views_and_a_page_without_gets_none() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "projects.md", "# Projects\n");
+        put(&mut vault, "projects.views.yaml", "views:\n- name: All\n");
+        put(&mut vault, "projects/a.md", "# A\n");
+        let copy = vault.duplicate_page(&path("projects.md"), &me()).unwrap();
+        assert_eq!(copy.as_str(), "projects-copy.md");
+        assert_eq!(vault.folder_views(&copy).unwrap().views[0].name, "All");
+        // The original keeps its own.
+        assert_eq!(
+            vault.folder_views(&path("projects.md")).unwrap().views[0].name,
+            "All"
+        );
+        let inner = vault.folder_views(&path("projects-copy/a.md")).unwrap();
+        assert!(inner.rev.is_none());
+    }
+
+    #[test]
     fn a_view_filters_and_sorts_the_sub_pages() {
         let (_dir, mut vault) = vault();
         put(&mut vault, "p.md", "# P\n");

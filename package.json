@@ -1,28 +1,19 @@
 {
   "name": "cortexmd",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build && yarn build:webview",
     "build:codec": "node scripts/build-codec-wasm.mjs",
     "build:webview": "yarn build:codec && vite build --mode webview",
     "test": "yarn build:codec && vitest run",
     "test:watch": "vitest",
-    "bench": "node scripts/bench.mjs",
     "bench:vault": "cargo run -q -p vault-core --release --example bench",
-    "bench:editor": "vitest run --config bench/vitest.config.js editor",
-    "bench:ui": "vitest run --config bench/vitest.config.js interactions && node e2e/interactions.mjs",
-    "e2e": "tauri build --debug --no-bundle && node --test e2e/smoke.mjs",
-    "tauri": "tauri",
-    "sidecar": "node scripts/build-sidecar.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@tauri-apps/api": "2.13.0",
     "@tiptap/core": "3.35.1",
     "@tiptap/extension-blockquote": "3.35.1",
     "@tiptap/extension-code-block": "3.35.1",
@@ -37,7 +28,6 @@
     "@tiptap/react": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
     "@tiptap/suggestion": "3.35.1",
-    "highlight.js": "11.12.0",
     "katex": "0.19.1",
     "lowlight": "3.3.0",
     "mermaid": "12.4.1",
@@ -48,7 +38,6 @@
   "devDependencies": {
     "@eslint/js": "9.39.5",
     "@tailwindcss/vite": "4.3.5",
-    "@tauri-apps/cli": "2.13.0",
     "@vitejs/plugin-react": "6.3.1",
     "eslint": "9.39.5",
     "eslint-config-prettier": "10.1.9",
@@ -59,7 +48,6 @@
     "prettier": "3.10.2",
     "tailwindcss": "4.3.5",
     "vite": "8.4.1",
-    "vitest": "5.1.2",
-    "webdriverio": "10.2.0"
+    "vitest": "5.1.2"
   }
 }

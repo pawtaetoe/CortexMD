@@ -83,10 +83,13 @@ class _BootState extends State<Boot> {
     _open();
   }
 
+  // The backend started once; a vault switch opens the window again over it.
+  Backend? _backend;
+
   Future<void> _open() async {
     setState(() => _failure = null);
     try {
-      final workspace = Workspace(await widget.start());
+      final workspace = Workspace(_backend ??= await widget.start())..restart = _restart;
       await workspace.start();
       if (!mounted) return;
       setState(() => _workspace = workspace);
@@ -94,6 +97,15 @@ class _BootState extends State<Boot> {
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));
     }
+  }
+
+  // Another vault opened: the shell fades to the opening screen and back over it, and the
+  // old one's state goes once the new one shows.
+  Future<void> _restart() async {
+    final old = _workspace;
+    setState(() => _workspace = null);
+    await _open();
+    old?.dispose();
   }
 
   @override

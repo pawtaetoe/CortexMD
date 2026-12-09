@@ -149,6 +149,12 @@ class NoteSaver {
     }
   }
 
+  // Saves now after a failed save, as its Retry asks, without waiting for the next try.
+  Future<void> retry() {
+    _retrying = false;
+    return flush();
+  }
+
   // Saves what is left as the editor closes, without trying again after.
   Future<void> leave() {
     _retrying = false;

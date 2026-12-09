@@ -1,5 +1,5 @@
 // The sidebar's sections (docs/03 §4): each side's rows as they show, given which pages are
-// unfolded, which sections are folded and what the search box holds. Each section has its
+// unfolded and which sections are folded, and what the search box holds. Each section has its
 // own listenables, so a change in one rebuilds only it.
 import 'package:flutter/foundation.dart';
 
@@ -8,15 +8,14 @@ import '../rust/api/app.dart';
 import '../rust/api/tree.dart';
 import 'page_paths.dart';
 
-// A row as it shows: unfolded or not, in a search the title of the page holding it, and
-// after the trees changed, how far it slides from (in rows) or whether it fades in.
+// A row as it shows: unfolded or not, and after the trees changed, how far it slides from
+// (in rows) or whether it fades in.
 @immutable
 class VisibleRow {
   const VisibleRow(
     this.row, {
     required this.expanded,
     required this.depth,
-    this.parentTitle,
     this.slide = 0,
     this.fresh = false,
   });
@@ -24,7 +23,6 @@ class VisibleRow {
   final TreeRow row;
   final bool expanded;
   final int depth;
-  final String? parentTitle;
   final int slide;
   final bool fresh;
 }
@@ -38,23 +36,6 @@ List<VisibleRow> unfoldedRows(List<TreeRow> rows, Set<String> expanded) {
     final open = expanded.contains(row.key);
     shown.add(VisibleRow(row, expanded: open, depth: row.depth));
     at += open ? 1 : 1 + row.descendants;
-  }
-  return shown;
-}
-
-// Pages of `rows` whose title holds `query` (any case), flat, each with its parent's title.
-List<VisibleRow> matchingRows(List<TreeRow> rows, String query) {
-  final needle = query.toLowerCase();
-  final holders = <String>[];
-  final shown = <VisibleRow>[];
-  for (final row in rows) {
-    holders
-      ..length = row.depth
-      ..add(row.title);
-    if (row.path != null && row.title.toLowerCase().contains(needle)) {
-      final parent = row.depth == 0 ? null : holders[row.depth - 1];
-      shown.add(VisibleRow(row, expanded: false, depth: 0, parentTitle: parent));
-    }
   }
   return shown;
 }
@@ -83,7 +64,6 @@ List<VisibleRow> withMotion(List<VisibleRow> before, List<VisibleRow> next, List
         shown.row,
         expanded: shown.expanded,
         depth: shown.depth,
-        parentTitle: shown.parentTitle,
         slide: was.containsKey(shown.row.key) ? was[shown.row.key]! - at : 0,
         fresh: !was.containsKey(shown.row.key),
       ),
@@ -186,6 +166,9 @@ class SidebarState {
   // The page's emoji, if it has one.
   String? iconOf(String path) => _rowOf(path)?.icon;
 
+  // Set when the page is a conflict copy, naming the note it was kept from.
+  ConflictCopy? conflictOf(String path) => _rowOf(path)?.conflict;
+
   // Where `path` sits, as "Local / Projects": its side while two or more show, then the
   // titles of the pages holding it, outermost first; '' at a lone side's top level.
   String placeOf(String path) {
@@ -233,9 +216,17 @@ class SidebarState {
     _refresh(sideOf(key));
   }
 
-  // Unfolds the page at `path`, so a sub-page just made shows under it.
-  void unfold(String path) {
-    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), ''))) _refresh(sideOf(path));
+  // Folds every page of the section `id` (Collapse all); nothing slides.
+  void collapseAll(String id) {
+    final before = _expanded.length;
+    _expanded.removeWhere((key) => sideOf(key) == id);
+    if (_expanded.length != before) _refresh(id);
+  }
+
+  // Unfolds the page at `path`, so a sub-page just made shows under it; `show: false` leaves
+  // it for the next showing of the trees.
+  void unfold(String path, {bool show = true}) {
+    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), '')) && show) _refresh(sideOf(path));
   }
 
   // Folds or unfolds a whole section, kept on the device; folding is instant.
@@ -262,24 +253,16 @@ class SidebarState {
     _refresh(id);
   }
 
-  void search(String query) {
-    if (filter.value == query) return;
-    filter.value = query;
-    for (final section in sections.value) {
-      _refresh(section.id);
-    }
-  }
+  // What the search box holds; its results show in place of the trees.
+  void search(String query) => filter.value = query;
 
   // A section's rows as they show now; with `moves`, with motion from how they showed.
   void _refresh(String id, {List<MovedPage>? moves}) {
     final tree = _trees[id];
     if (tree == null) return;
-    final query = filter.value.trim();
     final notifier = _rowsNotifier(id);
     final List<VisibleRow> next;
-    if (query.isNotEmpty) {
-      next = matchingRows(tree.rows, query);
-    } else if (_folded.contains(id)) {
+    if (_folded.contains(id)) {
       next = const [];
     } else {
       final unfolded = unfoldedRows(tree.rows, _expanded);

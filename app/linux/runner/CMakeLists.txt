@@ -18,6 +18,10 @@ apply_standard_settings(${BINARY_NAME})
 
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
+# One running app per user, in release builds only, so tests and benches never hand their
+# launch to an app the user has open.
+target_compile_definitions(${BINARY_NAME} PRIVATE
+  "$<$<CONFIG:Release>:CORTEXMD_SINGLE_INSTANCE>")
 
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)

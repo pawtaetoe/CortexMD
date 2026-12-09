@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'agents.dart';
 import 'files.dart';
 import 'github.dart';
 import 'github_admin.dart';
@@ -22,8 +23,10 @@ import 'sharing.dart';
 import 'spaces.dart';
 import 'tasks.dart';
 import 'tree.dart';
+import 'vaults.dart';
 import 'views.dart';
 
+// These functions are ignored because they are not marked as `pub`: `capture_left_shares`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>>
@@ -44,6 +47,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> addTask({required String text, String? due, String? page});
 
+  Future<AgentAccess> agentAccess();
+
+  Future<String> agentMcpConfig();
+
   Future<List<AgentTokenEntry>> agentTokens();
 
   String appVersion();
@@ -55,6 +62,12 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<void> binPage({required String path});
 
   Future<CalendarRange> calendar({required String from, required String to, required String today});
+
+  Future<String> capture({required String text});
+
+  Future<FolderChoice> checkVaultFolder({required String folder});
+
+  Future<List<List<DiffLine>>> compareNotes({required String path, required String copy});
 
   Future<String> copyLink({required String id});
 
@@ -79,6 +92,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> createSubPage({required String parent});
 
+  Future<String> createTitledSubPage({required String parent, required String title});
+
+  Future<void> deleteSpace({required String slug});
+
   Future<ThreadAnswer> deleteThreadComment({
     required String path,
     required String id,
@@ -102,6 +119,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<void> foreground();
 
   Future<void> forgetBinned({required String side, required PlatformInt64 id});
+
+  Future<void> forgetVault({required String root});
 
   Future<PlatformInt64> githubAdminAddDeployKey({
     required String repo,
@@ -315,6 +334,20 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String deviceName,
   });
 
+  Future<PageDoc> keepCopy({
+    required String path,
+    required String rev,
+    required String copy,
+    required String copyRev,
+  });
+
+  Future<void> keepTheirs({
+    required String path,
+    required String rev,
+    required String copy,
+    required String copyRev,
+  });
+
   Future<List<LinkedChange>> linkAllMentions({required String target});
 
   Future<LinkedChange> linkMention({
@@ -326,15 +359,34 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<LinkingPage>> linkedFrom({required String path});
 
+  Future<List<KnownVault>> listVaults();
+
   Future<SpaceInfo> makeSpace({required String path, required String name});
 
   Future<int> mentioningPageCount({required String path});
 
   Future<MentionList> mentions({required String path, required int from});
 
+  Future<PageDoc> moveBlocks({
+    required String path,
+    required String rev,
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  });
+
   Future<PageMoves> movePage({required String path, String? parent, String? side});
 
+  Future<AgentAccess> newAgentToken();
+
+  Future<String> newFromTemplate({required String template, required String title});
+
   Future<IssuedLink> newLinkCode({required String path, required String id});
+
+  Future<void> openChosenVault();
+
+  Future<void> openKnownVault({required String root});
 
   Future<String> openToday();
 
@@ -345,6 +397,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String src,
     required List<String> above,
   });
+
+  Future<PageFacts> pageInfo({required String path});
 
   Future<PageLinkList> pageLinks({required String path});
 
@@ -374,6 +428,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<Account> renameAccount({required String name});
 
+  Future<void> renameSpace({required String slug, required String name});
+
   Future<PageDoc> replyThread({
     required String path,
     required String rev,
@@ -386,6 +442,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<String> restoreBinned({required String side, required PlatformInt64 id});
 
   Future<void> restoreVersion({required String path, required String hash});
+
+  Future<void> revealPage({required String path});
 
   Future<void> revokeAgentToken({required String id});
 
@@ -412,7 +470,22 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<ServerState> serverState();
 
+  Future<AgentAccess> setAgentAccess({required bool enabled});
+
+  Future<AgentAccess> setAgentPort({required int port});
+
+  Future<PageDoc> setCover({
+    required String path,
+    required String rev,
+    String? name,
+    required List<int> bytes,
+  });
+
+  void setEditing({String? path});
+
   Future<ServerState> setServer({required bool enabled, String? url});
+
+  Future<void> setSpaceAgents({required String slug, required String agents});
 
   Future<void> setSpaceRole({required String slug, required String user, required String role});
 
@@ -451,6 +524,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<SpaceMember>> spaceMembers({required String slug});
 
+  List<PageEditing> spacePresence({required String slug});
+
   Future<String> spaceToPersonal({required String slug});
 
   List<SpaceInfo> spaces();
@@ -464,11 +539,15 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String text,
   });
 
+  Future<String> subPagePath({required String parent, required String title});
+
   Future<SyncStatus> syncStatus();
 
   JoinLink? takeJoinLink();
 
   Future<TaskList> tasks({required TaskFilter filter});
+
+  Future<void> transferSpace({required String slug, required String user});
 
   Future<void> undoLinks({required List<LinkedChange> pages});
 
@@ -479,6 +558,10 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String id,
     required LinkChange change,
   });
+
+  Future<VaultFacts> vaultFacts();
+
+  Future<bool> vaultReadOnly();
 
   Future<String?> vaultRoot();
 
@@ -596,6 +679,24 @@ class MovedPage {
           runtimeType == other.runtimeType &&
           from == other.from &&
           to == other.to;
+}
+
+class PageFacts {
+  final PlatformInt64 modified;
+  final int words;
+
+  const PageFacts({required this.modified, required this.words});
+
+  @override
+  int get hashCode => modified.hashCode ^ words.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageFacts &&
+          runtimeType == other.runtimeType &&
+          modified == other.modified &&
+          words == other.words;
 }
 
 class PageMoves {

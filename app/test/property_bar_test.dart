@@ -1,0 +1,251 @@
+// The property bar and the page's art (the React app's PropertyBar, PageIcon, IconPicker and
+// PageCover): status from a menu, tags as chips, dates and times in pickers, an icon and a
+// cover above the title, each kept in the frontmatter as React keeps it.
+import 'dart:convert';
+
+import 'package:cortexmd/src/core/pick_cover.dart';
+import 'package:cortexmd/src/ui/page/page_art.dart';
+import 'package:cortexmd/src/ui/page/property_bar.dart';
+import 'package:cortexmd/src/ui/page/property_fields.dart';
+import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+Future<FakeBackend> _openJournal(WidgetTester tester, Map<String, Object?> properties) async {
+  final backend = FakeBackend()..properties['Journal.md'] = properties;
+  await pumpShell(tester, backend: backend);
+  await tester.tap(find.descendant(of: find.byType(RowBody), matching: find.text('Journal')));
+  await tester.pumpAndSettle();
+  return backend;
+}
+
+// The frontmatter last saved, as its properties.
+Map<String, Object?> _saved(FakeBackend backend) {
+  final saved = backend.savedFrontmatter.last;
+  return (jsonDecode(saved.substring(4, saved.length - 5)) as Map).cast<String, Object?>();
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('status', () {
+    testWidgets('shows as a chip and changes from a menu of the five statuses', (tester) async {
+      final backend = await _openJournal(tester, {'status': 'review'});
+      expect(find.widgetWithText(StatusChip, 'Review'), findsOneWidget);
+
+      await _tap(tester, find.bySemanticsLabel(RegExp('^Status: Review')));
+      for (final label in ['Active', 'Review', 'Backlog', 'Done', 'Archived']) {
+        expect(find.text(label), findsWidgets, reason: label);
+      }
+      await _tap(tester, find.text('Done').last);
+      await _settle(tester);
+
+      expect(_saved(backend)['status'], 'done');
+      expect(find.widgetWithText(StatusChip, 'Done'), findsOneWidget);
+    });
+
+    testWidgets('a status of its own shows as it is', (tester) async {
+      await _openJournal(tester, {'status': 'draft'});
+      expect(find.widgetWithText(StatusChip, 'draft'), findsOneWidget);
+    });
+  });
+
+  group('tags', () {
+    testWidgets('show as chips; one is removed, typed, or taken off with Backspace', (
+      tester,
+    ) async {
+      final backend = await _openJournal(tester, {
+        'tags': ['work', 'home'],
+      });
+      expect(find.widgetWithText(TagChip, 'work'), findsOneWidget);
+
+      await _tap(tester, find.bySemanticsLabel('Remove tag work'));
+      await tester.enterText(find.widgetWithText(TextField, 'Add tag'), 'idea');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+      expect(_saved(backend)['tags'], ['home', 'idea']);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await _settle(tester);
+      expect(_saved(backend)['tags'], ['home']);
+    });
+
+    testWidgets('the last tag taken off removes the key', (tester) async {
+      final backend = await _openJournal(tester, {
+        'tags': ['work'],
+      });
+      await _tap(tester, find.bySemanticsLabel('Remove tag work'));
+      await _settle(tester);
+      expect(_saved(backend).containsKey('tags'), isFalse);
+      // The row stays to type in, until it is removed.
+      expect(find.widgetWithText(TextField, 'Empty'), findsOneWidget);
+    });
+  });
+
+  group('dates and times', () {
+    testWidgets('a date is picked in the date picker', (tester) async {
+      final backend = await _openJournal(tester, {'date': '2026-12-09'});
+      expect(find.text('Dec 9, 2026'), findsOneWidget);
+
+      await _tap(tester, find.bySemanticsLabel(RegExp('^Date: ')));
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      await _tap(tester, find.text('12'));
+      await _tap(tester, find.text('OK'));
+      await _settle(tester);
+      expect(_saved(backend)['date'], '2026-12-12');
+    });
+
+    testWidgets('a time is picked in the time picker', (tester) async {
+      final backend = await _openJournal(tester, {'date': '2026-12-09', 'time': '09:30'});
+      expect(find.text('9:30 AM'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel(RegExp('^Time: ')));
+      expect(find.byType(TimePickerDialog), findsOneWidget);
+      // Typed in, as a keyboard user would.
+      await _tap(tester, find.byIcon(Icons.keyboard_outlined));
+      await tester.enterText(
+        find.byType(TextField).at(find.byType(TextField).evaluate().length - 2),
+        '10',
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('OK'));
+      await _settle(tester);
+      expect(_saved(backend)['time'], '10:30');
+    });
+
+    testWidgets('a value the Calendar can’t read says so in words', (tester) async {
+      await _openJournal(tester, {'date': 'soon'});
+      expect(find.text('“soon” isn’t a date, so the Calendar skips it.'), findsOneWidget);
+    });
+
+    testWidgets('an end before the start says the Calendar skips it', (tester) async {
+      await _openJournal(tester, {
+        'date': '2026-12-09',
+        'end': '2026-12-01',
+        'time': '10:00',
+        'end_time': '09:00',
+      });
+      expect(find.text('Before the start, so the Calendar skips it.'), findsOneWidget);
+      expect(find.text('Not after the start, so the Calendar skips it.'), findsOneWidget);
+    });
+
+    testWidgets('End date and Time are offered only once there is a date', (tester) async {
+      await _openJournal(tester, {});
+      await _tap(tester, find.text('Add a property'));
+      expect(find.text('Date'), findsOneWidget);
+      expect(find.text('End date'), findsNothing);
+      expect(find.text('Time'), findsNothing);
+    });
+  });
+
+  group('icon and cover', () {
+    testWidgets('Add icon picks an emoji, kept as the icon property, and it can go', (
+      tester,
+    ) async {
+      final backend = await _openJournal(tester, {});
+      await _tap(tester, find.text('Add icon'));
+      expect(find.byType(IconPicker), findsOneWidget);
+      await _tap(tester, find.text('🚀'));
+      await _settle(tester);
+      expect(_saved(backend)['icon'], '🚀');
+
+      await _tap(tester, find.bySemanticsLabel('Change icon'));
+      await _tap(tester, find.text('Remove icon'));
+      await _settle(tester);
+      expect(_saved(backend).containsKey('icon'), isFalse);
+      expect(find.text('Add icon'), findsOneWidget);
+    });
+
+    testWidgets('any emoji can be typed in', (tester) async {
+      final backend = await _openJournal(tester, {});
+      await _tap(tester, find.text('Add icon'));
+      await tester.enterText(find.widgetWithText(TextField, 'Any emoji'), '🦊');
+      await _tap(tester, find.text('Use'));
+      await _settle(tester);
+      expect(_saved(backend)['icon'], '🦊');
+    });
+
+    testWidgets('Add cover stores the image and names it as the cover; Remove drops it', (
+      tester,
+    ) async {
+      pickCover = () async => CoverImage('sky.png', Uint8List.fromList([1, 2, 3]));
+      addTearDown(() => pickCover = pickCoverImage);
+      final backend = await _openJournal(tester, {});
+      await _tap(tester, find.text('Add cover'));
+      expect(backend.covers['Journal.md'], 'cover1.png');
+      expect(find.byType(PageCover), findsOneWidget);
+      // The fake vault has no such file.
+      expect(find.text('This cover image isn’t in the vault.'), findsOneWidget);
+
+      await _tap(tester, find.text('Remove cover'));
+      await _settle(tester);
+      expect(_saved(backend).containsKey('cover'), isFalse);
+      expect(find.byType(PageCover), findsNothing);
+    });
+
+    testWidgets('a file that can’t be a cover says why', (tester) async {
+      pickCover = () async => coverFrom('notes.txt', Uint8List(1), 1);
+      addTearDown(() => pickCover = pickCoverImage);
+      final backend = await _openJournal(tester, {});
+      await _tap(tester, find.text('Add cover'));
+      expect(
+        find.text('Choose a PNG, JPEG, GIF, WebP or SVG image for the cover.'),
+        findsOneWidget,
+      );
+      expect(backend.covers, isEmpty);
+    });
+
+    test('only images up to 100 MB can be covers', () {
+      expect(coverFrom('a.JPG', Uint8List(1), 1), isA<CoverImage>());
+      expect(coverFrom('a.svg', Uint8List(1), 1), isA<CoverImage>());
+      expect(coverFrom('a.png', Uint8List(1), maxCoverBytes + 1), isA<CoverRefused>());
+      expect(coverFrom('a', Uint8List(1), 1), isA<CoverRefused>());
+    });
+  });
+
+  testWidgets('a page that can’t change shows its values with nothing to add or remove', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..readOnly = true
+      ..properties['Journal.md'] = {
+        'status': 'done',
+        'tags': ['work'],
+      };
+    await pumpShell(tester, backend: backend);
+    await tester.tap(find.descendant(of: find.byType(RowBody), matching: find.text('Journal')));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(StatusChip, 'Done'), findsOneWidget);
+    expect(find.widgetWithText(TagChip, 'work'), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove tag work'), findsNothing);
+    expect(find.bySemanticsLabel('Remove Status'), findsNothing);
+    expect(find.text('Add a property'), findsNothing);
+    expect(find.text('Add icon'), findsNothing);
+  });
+
+  testWidgets('a tag added redraws the bar, not the page’s art or the sidebar', (tester) async {
+    await _openJournal(tester, {
+      'tags': ['work'],
+      'icon': '📄',
+    });
+    final counts = BuildCounts()..start();
+    await tester.enterText(find.widgetWithText(TextField, 'Add tag'), 'idea');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(counts.of(PropertyBar), 1);
+    expect(counts.of(PageArt), 0);
+    expect(counts.of(TreeRowTile), 0);
+  });
+}

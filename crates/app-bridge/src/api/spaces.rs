@@ -58,6 +58,19 @@ pub struct ChangeDiff {
     pub hunks: Vec<Vec<DiffLine>>,
 }
 
+// Another member editing a page: `user` their id, `name` as others see it.
+pub struct PageEditor {
+    pub user: String,
+    pub name: String,
+}
+
+// Who else is editing a space page, its path as the app names it (docs/06 §8, Presence).
+// Later changes come as `presence` events, `{ slug, path, users: [{ user, name }] }`.
+pub struct PageEditing {
+    pub path: String,
+    pub editors: Vec<PageEditor>,
+}
+
 fn space(space: app_core::spaces::Space) -> SpaceInfo {
     SpaceInfo {
         slug: space.slug,
@@ -143,6 +156,30 @@ impl CortexApp {
         on_runtime(async move { Ok(app.remove_space_member(slug, user).await?) }).await
     }
 
+    // Renames the space; its slug, and so its links, stay.
+    pub async fn rename_space(&self, slug: String, name: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.rename_space(slug, name).await?) }).await
+    }
+
+    // What members' agents may do in the space: `read_write`, `read_only` or `none`.
+    pub async fn set_space_agents(&self, slug: String, agents: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.set_space_agents(slug, agents).await?) }).await
+    }
+
+    // Makes the member `user` the space's owner; this user stays on as an editor.
+    pub async fn transfer_space(&self, slug: String, user: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.transfer_space(slug, user).await?) }).await
+    }
+
+    // Deletes the space for every member; it then closes here.
+    pub async fn delete_space(&self, slug: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.delete_space(slug).await?) }).await
+    }
+
     // Makes the Server page at `path` and its sub-pages into a new space named `name`.
     pub async fn make_space(&self, path: String, name: String) -> Result<SpaceInfo, BridgeError> {
         let app = Arc::clone(&self.app);
@@ -153,6 +190,33 @@ impl CortexApp {
     pub async fn space_to_personal(&self, slug: String) -> Result<String, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move { Ok(app.space_to_personal(slug).await?) }).await
+    }
+
+    // The space or shared page this device is editing, as the app names it, or None when
+    // it edits none; its other members see it while the heartbeat lasts.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_editing(&self, path: Option<String>) {
+        self.app.set_editing(path);
+    }
+
+    // Who else is editing which pages of the space now, for a first look.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn space_presence(&self, slug: String) -> Vec<PageEditing> {
+        self.app
+            .space_presence(slug)
+            .into_iter()
+            .map(|page| PageEditing {
+                path: page.path,
+                editors: page
+                    .users
+                    .into_iter()
+                    .map(|user| PageEditor {
+                        user: user.user,
+                        name: user.name,
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     // The 50 newest changes in the space, before the commit `before` when given.
@@ -227,6 +291,10 @@ mod tests {
         })
         .unwrap();
         assert!(app.spaces().is_empty());
+        // Nothing to tell, and nobody else editing.
+        app.set_editing(Some("space:team:plan.md".to_owned()));
+        app.set_editing(None);
+        assert!(app.space_presence("team".to_owned()).is_empty());
         let refused = runtime()
             .block_on(app.create_space("Team".to_owned()))
             .err()
@@ -235,5 +303,20 @@ mod tests {
             refused.message,
             "Turn on Server and pair this device first."
         );
+        // A space this device doesn't have can't be changed.
+        runtime().block_on(async {
+            assert!(app.rename_space("team".into(), "Ops".into()).await.is_err());
+            assert!(
+                app.set_space_agents("team".into(), "none".into())
+                    .await
+                    .is_err()
+            );
+            assert!(
+                app.transfer_space("team".into(), "bob".into())
+                    .await
+                    .is_err()
+            );
+            assert!(app.delete_space("team".into()).await.is_err());
+        });
     }
 }

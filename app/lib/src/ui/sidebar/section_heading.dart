@@ -11,6 +11,7 @@ import '../../state/workspace.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
+import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'sync_mark.dart';
@@ -77,18 +78,15 @@ class SectionHeading extends StatelessWidget {
     final badge = _badge(section);
     final name = section.name;
     final binnable = section.writable && section.kind != SideKind.shared;
-    return DragTarget<DraggedPage>(
-      onWillAcceptWithDetails: (details) =>
-          section.writable && canMoveTo(details.data.path, null, section.id),
-      onAcceptWithDetails: (details) => workspace.movePage(details.data.path, side: section.id),
-      builder: (context, candidates, _) => Container(
+    return TopLevelDrop(
+      workspace: workspace,
+      section: section,
+      builder: (context, over) => Container(
         margin: const EdgeInsets.only(top: Space.sm, bottom: Space.xs),
         decoration: BoxDecoration(
-          color: candidates.isEmpty ? null : palette.hover,
+          color: over ? palette.hover : null,
           borderRadius: BorderRadius.circular(Space.radiusSm),
-          border: Border.all(
-            color: candidates.isEmpty ? palette.focus.withAlpha(0) : palette.focus,
-          ),
+          border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
         ),
         child: Row(
           children: [
@@ -106,38 +104,45 @@ class SectionHeading extends StatelessWidget {
                 ),
               ),
             ),
-            Flexible(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Font.small,
-                    fontWeight: FontWeight.w600,
-                    color: palette.muted,
+            // The name and its marks take the room left, so the buttons sit at the right edge.
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Font.small,
+                          fontWeight: FontWeight.w600,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                  if (section.kind == SideKind.server) ...[
+                    const SizedBox(width: 2),
+                    SyncMark(workspace: workspace),
+                  ],
+                  if (badge != null) ...[const SizedBox(width: 6), _Badge(badge)],
+                  if (section.sharer != null) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        section.sharer!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: Font.small, color: palette.faint),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            if (section.kind == SideKind.server) ...[
-              const SizedBox(width: 2),
-              SyncMark(workspace: workspace),
-            ],
-            if (badge != null) ...[const SizedBox(width: 6), _Badge(badge)],
-            if (section.sharer != null) ...[
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  section.sharer!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.small, color: palette.faint),
-                ),
-              ),
-            ],
-            const Spacer(),
+            CollapseAllButton(sidebar: sidebar, section: section),
             if (section.writable && section.kind != SideKind.shared)
               Pressable(
                 onPressed: () => workspace.newPage(section.id),
@@ -157,6 +162,108 @@ class SectionHeading extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// Takes a page dropped on it to the top level of `section` (docs/03 §4); `over` while one
+// it would take is held over it.
+class TopLevelDrop extends StatelessWidget {
+  const TopLevelDrop({
+    super.key,
+    required this.workspace,
+    required this.section,
+    required this.builder,
+  });
+
+  final Workspace workspace;
+  final Section section;
+  final Widget Function(BuildContext context, bool over) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<DraggedPage>(
+      onWillAcceptWithDetails: (details) =>
+          section.writable && canMoveTo(details.data.path, null, section.id),
+      onAcceptWithDetails: (details) => workspace.movePage(details.data.path, side: section.id),
+      builder: (context, candidates, _) => builder(context, candidates.isNotEmpty),
+    );
+  }
+}
+
+// The lone side's heading, "Pages", with Collapse all; a page dropped on it goes to the top
+// level, as on a side's heading when several show.
+class PagesHeading extends StatelessWidget {
+  const PagesHeading({super.key, required this.workspace, required this.section});
+
+  final Workspace workspace;
+  final Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return TopLevelDrop(
+      workspace: workspace,
+      section: section,
+      builder: (context, over) => Container(
+        height: 26,
+        padding: const EdgeInsets.only(left: Space.sm),
+        decoration: BoxDecoration(
+          color: over ? palette.hover : null,
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+          border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'Pages',
+                  style: TextStyle(
+                    fontSize: Font.small,
+                    fontWeight: FontWeight.w600,
+                    color: palette.faint,
+                  ),
+                ),
+              ),
+            ),
+            CollapseAllButton(sidebar: workspace.sidebar, section: section),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Folds every page of the section at once; shown while any is unfolded. Only the caret
+// turns, so folding stays instant (docs/03 §4).
+class CollapseAllButton extends StatelessWidget {
+  const CollapseAllButton({super.key, required this.sidebar, required this.section});
+
+  final SidebarState sidebar;
+  final Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueSelector<List<VisibleRow>, bool>(
+      listenable: sidebar.rowsOf(section.id),
+      select: (rows) => rows.any((shown) => shown.expanded),
+      builder: (context, unfolded, _) => unfolded
+          ? Tooltip(
+              message: 'Collapse all',
+              excludeFromSemantics: true,
+              child: Pressable(
+                onPressed: () => sidebar.collapseAll(section.id),
+                label: sidebar.sections.value.length < 2
+                    ? 'Collapse all pages'
+                    : 'Collapse all pages in ${section.name}',
+                padding: const EdgeInsets.all(4),
+                child: Icon(Icons.unfold_less, size: 14, color: palette.muted),
+              ),
+            )
+          : const SizedBox.shrink(),
     );
   }
 }

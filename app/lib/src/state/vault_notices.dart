@@ -1,0 +1,153 @@
+// The notices over the main area (React's App notices): the chosen vault couldn't open so
+// another did, the vault is on a network drive, pages opening the vault renamed or left
+// out, and spaces this device lost access to. Each stays until dismissed; the network one
+// is dismissed for good per vault on this device.
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/device_store.dart';
+import '../rust/api/vaults.dart';
+
+// A space taken away from this device: `kept` counts the unsynced edits kept under
+// `orphaned/<slug>`.
+class RemovedSpace {
+  const RemovedSpace(this.slug, this.name, this.kept);
+
+  final String slug;
+  final String name;
+  final int kept;
+}
+
+// What opening the vault renamed and left out.
+class VaultRenames {
+  const VaultRenames(this.renamed, this.tooLong, this.kept);
+
+  final List<RenamedPage> renamed;
+  final List<String> tooLong;
+  final List<KeptName> kept;
+
+  bool get isEmpty => renamed.isEmpty && tooLong.isEmpty && kept.isEmpty;
+}
+
+class VaultNotices {
+  VaultNotices(this._device);
+
+  final DeviceStore _device;
+  String _root = '';
+  // The open vault's folder name, for the fallback and network words.
+  var name = '';
+
+  final fallback = ValueNotifier<FallbackVault?>(null);
+  final network = ValueNotifier<bool>(false);
+  final renames = ValueNotifier<VaultRenames?>(null);
+  final removedSpaces = ValueNotifier<List<RemovedSpace>>(const []);
+
+  String get _networkKey => 'networkNotice:$_root';
+
+  // Takes what the vault said on opening.
+  void opened(VaultFacts facts, String name) {
+    _root = facts.root ?? '';
+    this.name = name;
+    fallback.value = facts.fallback;
+    network.value = facts.network && _device.read(_networkKey) != true;
+    final said = VaultRenames(facts.renamed, facts.tooLong, facts.kept);
+    renames.value = said.isEmpty ? null : said;
+  }
+
+  void dismissFallback() => fallback.value = null;
+
+  void dismissNetwork() {
+    _device.write(_networkKey, true);
+    network.value = false;
+  }
+
+  void dismissRenames() => renames.value = null;
+
+  // The `space-removed` event's `{ slug, name, kept }`; a space removed again replaces its
+  // notice.
+  void spaceRemoved(String payload) {
+    final Object? json;
+    try {
+      json = jsonDecode(payload);
+    } on FormatException {
+      return;
+    }
+    if (json case {'slug': final String slug, 'name': final String name}) {
+      final kept = switch (json['kept']) {
+        final int count => count,
+        _ => 0,
+      };
+      removedSpaces.value = [
+        for (final space in removedSpaces.value)
+          if (space.slug != slug) space,
+        RemovedSpace(slug, name, kept),
+      ];
+    }
+  }
+
+  void dismissSpace(String slug) => removedSpaces.value = [
+    for (final space in removedSpaces.value)
+      if (space.slug != slug) space,
+  ];
+
+  void dispose() {
+    fallback.dispose();
+    network.dispose();
+    renames.dispose();
+    removedSpaces.dispose();
+  }
+}
+
+String fallbackSummary(FallbackVault gone, String name) =>
+    'Couldn’t open “${gone.name}”, so CortexMD opened “$name” instead. ${gone.reason}';
+
+String networkSummary(String name) =>
+    '“$name” is on a network drive. CortexMD doesn’t support vaults there: edits can be lost '
+    'if the connection drops or another computer changes the same files. To keep them safe, '
+    'move the folder to a drive in this computer.';
+
+// Why a page kept a name some systems don't allow.
+String keptReason(String reason) => switch (reason) {
+  'inUse' => 'open in another app',
+  'noPermission' => 'CortexMD isn’t allowed to change it',
+  'noFreeName' => 'every other name for it is taken',
+  _ => 'renaming it didn’t work',
+};
+
+// What opening the vault renamed or left out, in words (React's renamedSummary).
+String renamedSummary(VaultRenames said) {
+  final words = <String>[];
+  final renamed = said.renamed;
+  if (renamed.isNotEmpty) {
+    final pages = renamed.length == 1
+        ? 'A page was renamed'
+        : '${renamed.length} pages were renamed';
+    final links = renamed.every((page) => page.linksUpdated)
+        ? 'Links to them were updated.'
+        : 'Some links still use the old names, so they lead nowhere: search for an old name '
+              'to find and fix them.';
+    words.add('$pages because some systems don’t allow their old names. $links');
+  }
+  final tooLong = said.tooLong;
+  if (tooLong.isNotEmpty) {
+    final one = tooLong.length == 1;
+    final them = one ? 'it' : 'them';
+    final pages = one ? 'A page is' : '${tooLong.length} pages are';
+    words.add(
+      '$pages left out because the folders above $them have names too long for some systems '
+      'to hold $them. Shorten a folder’s name to bring $them in.',
+    );
+  }
+  final kept = said.kept;
+  if (kept.isNotEmpty) {
+    words.add(
+      kept.length == 1
+          ? 'A page keeps a name some systems don’t allow, for the reason beside it. It’s '
+                'tried again each time the vault opens.'
+          : '${kept.length} pages keep names some systems don’t allow, for the reasons beside '
+                'them. They’re tried again each time the vault opens.',
+    );
+  }
+  return words.join(' ');
+}

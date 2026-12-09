@@ -4,9 +4,16 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+// Links the OS opens CortexMD with reach Dart here (lib/src/core/os_links.dart).
+static const char kLinksChannel[] = "cortexmd/links";
+static const char kLinkScheme[] = "cortexmd://";
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  // The one window, once made.
+  GtkWindow* window;
+  FlMethodChannel* links;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -43,8 +50,13 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  if (self->window != nullptr) {
+    gtk_window_present(self->window);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->window = window;
 
   // A header bar only on GNOME, whose windows all have one. Elsewhere (KDE,
   // tiling window managers) the window manager draws its own title bar, in the
@@ -60,7 +72,12 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, "CortexMD");
   }
 
-  gtk_window_set_default_size(window, 1280, 720);
+  // The Tauri app's window size and smallest size.
+  gtk_window_set_default_size(window, 1280, 800);
+  GdkGeometry smallest = {};
+  smallest.min_width = 640;
+  smallest.min_height = 480;
+  gtk_window_set_geometry_hints(window, nullptr, &smallest, GDK_HINT_MIN_SIZE);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -83,28 +100,37 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->links = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), kLinksChannel,
+      FL_METHOD_CODEC(codec));
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
+// Implements GApplication::command_line, in the running app for its own launch
+// and for each later one, which GApplication hands over and then ends.
+static gint my_application_command_line(GApplication* application,
+                                        GApplicationCommandLine* command_line) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
-
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+  gint argc = 0;
+  g_auto(GStrv) argv =
+      g_application_command_line_get_arguments(command_line, &argc);
+  if (self->window == nullptr) {
+    // Strip out the first argument as it is the binary name.
+    self->dart_entrypoint_arguments = g_strdupv(argc > 0 ? argv + 1 : argv);
+    g_application_activate(application);
+    return 0;
   }
-
-  g_application_activate(application);
-  *exit_status = 0;
-
-  return TRUE;
+  for (gint i = 1; i < argc; i++) {
+    if (g_str_has_prefix(argv[i], kLinkScheme)) {
+      g_autoptr(FlValue) link = fl_value_new_string(argv[i]);
+      fl_method_channel_invoke_method(self->links, "open", link, nullptr,
+                                      nullptr, nullptr);
+    }
+  }
+  gtk_window_present(self->window);
+  return 0;
 }
 
 // Implements GApplication::startup.
@@ -129,13 +155,13 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_object(&self->links);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -150,7 +176,15 @@ MyApplication* my_application_new() {
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
+  // A second launch, as by a cortexmd:// link, hands its arguments to the
+  // running app over D-Bus and quits.
+#ifdef CORTEXMD_SINGLE_INSTANCE
+  GApplicationFlags flags = G_APPLICATION_HANDLES_COMMAND_LINE;
+#else
+  GApplicationFlags flags = static_cast<GApplicationFlags>(
+      G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_COMMAND_LINE);
+#endif
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     flags, nullptr));
 }

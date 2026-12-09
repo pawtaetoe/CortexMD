@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -131,6 +132,139 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Moved Team back to personal and archived the space.'), findsOneWidget);
+  });
+
+  testWidgets('the owner’s menu lists every change, in the React app’s groups', (tester) async {
+    await pumpShell(tester, backend: _withTeam());
+    await _spaceMenu(tester);
+    for (final entry in [
+      'Members…',
+      'Recent changes',
+      'Rename…',
+      'Agents: read and write',
+      'Agents: read only',
+      'Agents: none',
+      'Transfer ownership…',
+      'Move back to personal…',
+      'Delete space…',
+    ]) {
+      expect(find.text(entry), findsOneWidget, reason: entry);
+    }
+  });
+
+  testWidgets('a member’s menu says only the owner can change the space', (tester) async {
+    final backend = FakeBackend(paired: true)
+      ..spaceList.add(
+        const SpaceInfo(
+          slug: 'team',
+          name: 'Team',
+          role: 'editor',
+          agents: 'read_write',
+          archived: false,
+          members: 2,
+        ),
+      );
+    await pumpShell(tester, backend: backend);
+    await _spaceMenu(tester);
+    expect(find.text('Members…'), findsOneWidget);
+    expect(find.text('Only its owner can change this space.'), findsOneWidget);
+    expect(find.text('Rename…'), findsNothing);
+    expect(find.text('Delete space…'), findsNothing);
+  });
+
+  testWidgets('an archived space’s owner can only delete it', (tester) async {
+    final backend = FakeBackend(paired: true)
+      ..spaceList.add(
+        const SpaceInfo(
+          slug: 'team',
+          name: 'Team',
+          role: 'owner',
+          agents: 'read_write',
+          archived: true,
+          members: 1,
+        ),
+      );
+    await pumpShell(tester, backend: backend);
+    await _spaceMenu(tester);
+    expect(find.text('Delete space…'), findsOneWidget);
+    expect(find.text('Rename…'), findsNothing);
+    expect(find.text('Transfer ownership…'), findsNothing);
+  });
+
+  testWidgets('Rename… renames the space, redrawing only its heading', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Rename…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('keep reaching it as @team'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Crew');
+    final counts = BuildCounts()..start();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(backend.spaceEdits.single, ('rename', 'team', 'Crew'));
+    expect(find.text('Renamed Team to Crew.'), findsOneWidget);
+    expect(counts.of(Sidebar), 0);
+  });
+
+  testWidgets('choosing what agents may do sets it and checks it', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Agents: read only'));
+    await tester.pumpAndSettle();
+    expect(backend.spaceEdits.single, ('agents', 'team', 'read_only'));
+    expect(find.text('Agents can now only read Team.'), findsOneWidget);
+
+    await _spaceMenu(tester);
+    final row = find.ancestor(
+      of: find.text('Agents: read only'),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.checked == true,
+      ),
+    );
+    expect(row, findsWidgets);
+  });
+
+  testWidgets('Transfer ownership… hands it to a full member', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Transfer ownership…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ada'), findsNothing);
+    await tester.tap(find.text('Grace'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer'));
+    await tester.pumpAndSettle();
+    expect(backend.spaceEdits.single, ('transfer', 'team', 'grace'));
+    expect(find.text('Grace now owns Team. You’re an editor.'), findsOneWidget);
+  });
+
+  testWidgets('Delete space… needs its name typed, then deletes it', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Delete space…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('It goes for all 2 members, you included'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Team');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete space'));
+    await tester.pumpAndSettle();
+    expect(backend.spaceEdits.single, ('delete', 'team', ''));
+    expect(backend.spaceList, isEmpty);
+    expect(find.text('Deleted Team.'), findsOneWidget);
+  });
+
+  testWidgets('a change the server refuses says why', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    backend.spaceEditFailures.add(
+      const BridgeError(code: 'FORBIDDEN', message: 'Only the owner can do that.'),
+    );
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Agents: none'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Couldn’t change agent access for Team. Only the owner can do that.'),
+      findsOne,
+    );
   });
 
   testWidgets('Recent changes lists who changed what, and a row unfolds its diff', (tester) async {

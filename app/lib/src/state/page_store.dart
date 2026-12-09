@@ -58,15 +58,43 @@ class PageStore {
 
   // Saves what was typed in `page` or its sub-pages, so a read of their files has it; false
   // when some of it couldn't be saved.
-  Future<bool> saveWithin(String page) async {
+  Future<bool> saveWithin(String page) => _save((path) => isWithin(path, page));
+
+  // Saves what was typed in every open page, as before switching vaults.
+  Future<bool> saveAll() => _save((_) => true);
+
+  Future<bool> _save(bool Function(String path) which) async {
     final open = [
       for (final MapEntry(key: path, value: edits) in _open.entries)
-        if (isWithin(path, page)) edits,
+        if (which(path)) edits,
     ];
     for (final edits in open) {
       await edits.flush();
     }
     return !open.any((edits) => edits.unsaved());
+  }
+
+  // Each open page's properties, by path; null where its frontmatter can't be read.
+  final _properties = <String, ValueListenable<Map<String, Object?>?>>{};
+
+  void showsProperties(String path, ValueListenable<Map<String, Object?>?> values) =>
+      _properties[path] = values;
+
+  void hidesProperties(String path, ValueListenable<Map<String, Object?>?> values) {
+    if (identical(_properties[path], values)) _properties.remove(path);
+  }
+
+  // The properties of the page at `path` while it is open; null otherwise, or when they
+  // can't be read.
+  Map<String, Object?>? propertiesOf(String path) => _properties[path]?.value;
+
+  // A property the page menu asked the open page to change, or add and change; the page
+  // clears it.
+  final propertyAsked = ValueNotifier<({String path, String key})?>(null);
+
+  void editProperty(String path, String key) {
+    propertyAsked.value = null;
+    propertyAsked.value = (path: path, key: key);
   }
 
   // Puts the cursor in the title of the page at `path`, selected, once it shows.

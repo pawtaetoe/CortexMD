@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/page_links.dart';
 import '../../rust/api/review.dart';
+import '../../ui/keys.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
@@ -114,7 +115,7 @@ class _PageEmbedBlockState extends State<PageEmbedBlock> {
   void _open() {
     final embed = _embed;
     if (embed == null || embed.path.isEmpty) return;
-    widget.editor.onOpenPage?.call(embed.path, embed.title);
+    widget.editor.onOpenPage?.call(embed.path, embed.title, clickIntent());
   }
 
   Future<void> _create() async {

@@ -7,10 +7,12 @@ import '../../core/backend.dart';
 import '../../rust/api/sharing.dart';
 import '../../rust/api/spaces.dart';
 import '../../state/share_state.dart';
+import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
 import '../popup.dart';
+import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../share/share_dialog.dart';
 import '../tokens.dart';
@@ -173,25 +175,243 @@ class _NameSpaceState extends State<_NameSpace> {
   }
 }
 
-// A space's ⋯ menu: Members…, Recent changes, and for its owner Move back to personal….
-List<MenuEntry?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo space) => [
-  MenuEntry('Members…', () => showMembers(context, workspace, space)),
-  MenuEntry('Recent changes', () => workspace.openChanges(space)),
-  if (space.role == 'owner' && !space.archived) ...[
-    null,
-    MenuEntry('Move back to personal…', () async {
-      final sure = await confirm(
-        context,
-        title: 'Move ${space.name} back to personal?',
-        body:
-            'Its pages are copied under a new page on your Server, and the space is archived '
-            'for everyone in it.',
-        action: 'Move back',
-      );
-      if (sure) await workspace.spaceToPersonal(space);
-    }, destructive: true),
-  ],
-];
+// A space's ⋯ menu (React's SpaceMenu): Members… and Recent changes for everyone; its owner
+// renames it, sets what agents may do, hands it on, moves it back to personal or deletes it.
+// An archived space can only be deleted, by its owner; others are told why they can't change
+// it.
+List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo space) {
+  final owner = space.role == 'owner';
+  final live = !space.archived;
+  final groups = <List<MenuItem>>[
+    [
+      MenuEntry('Members…', () => showMembers(context, workspace, space)),
+      MenuEntry('Recent changes', () => workspace.openChanges(space)),
+    ],
+    if (owner && live) ...[
+      [MenuEntry('Rename…', () => showRenameSpace(context, workspace, space))],
+      [
+        for (final (agents, label) in agentAccessChoices)
+          MenuEntry(
+            label,
+            () => workspace.setSpaceAgents(space, agents),
+            checked: space.agents == agents,
+          ),
+      ],
+      [
+        MenuEntry('Transfer ownership…', () => showTransferSpace(context, workspace, space)),
+        MenuEntry('Move back to personal…', () async {
+          final sure = await confirm(
+            context,
+            title: 'Move ${space.name} back to personal?',
+            body:
+                'Its pages are copied under a new page on your Server, and the space is '
+                'archived for everyone in it.',
+            action: 'Move back',
+          );
+          if (sure) await workspace.spaceToPersonal(space);
+        }),
+      ],
+    ],
+    if (owner)
+      [
+        MenuEntry('Delete space…', () async {
+          final others = space.members - 1;
+          final sure = await confirmTyped(
+            context,
+            title: 'Delete ${space.name}?',
+            body:
+                '${others > 0 ? 'It goes for all ${space.members} members, you included,' : 'It goes for you, its only member,'} '
+                'with every page in it. The server keeps a copy for 30 days, which its admin '
+                'can restore.',
+            action: 'Delete space',
+            name: space.name,
+          );
+          if (sure) await workspace.deleteSpace(space);
+        }, destructive: true),
+      ]
+    else
+      [
+        MenuNote(
+          lines: [
+            space.archived ? 'This space is archived.' : 'Only its owner can change this space.',
+          ],
+        ),
+      ],
+  ];
+  return [
+    for (final (at, group) in groups.indexed) ...[if (at > 0) null, ...group],
+  ];
+}
+
+// Rename…: every member sees the new name; its slug, and so its links, stay.
+Future<void> showRenameSpace(BuildContext context, Workspace workspace, SpaceInfo space) =>
+    showPanel<void>(
+      context,
+      (context) => _NameSpace(
+        title: 'Rename ${space.name}',
+        words:
+            'Every member sees the new name. Links and agents keep reaching it as '
+            '@${space.slug}.',
+        action: 'Rename',
+        initial: space.name,
+        onName: (name) async => name == space.name || await workspace.renameSpace(space, name),
+      ),
+    );
+
+// Transfer ownership…: another full member becomes its owner; the owner stays an editor.
+Future<void> showTransferSpace(BuildContext context, Workspace workspace, SpaceInfo space) =>
+    showPanel<void>(context, (context) => _Transfer(workspace: workspace, space: space));
+
+class _Transfer extends StatefulWidget {
+  const _Transfer({required this.workspace, required this.space});
+
+  final Workspace workspace;
+  final SpaceInfo space;
+
+  @override
+  State<_Transfer> createState() => _TransferState();
+}
+
+class _TransferState extends State<_Transfer> {
+  late Future<List<SpaceMember>> _members = _read();
+  SpaceMember? _picked;
+  var _busy = false;
+
+  Future<List<SpaceMember>> _read() => widget.workspace.backend.spaceMembers(widget.space.slug);
+
+  Future<void> _transfer() async {
+    final picked = _picked;
+    if (picked == null) return;
+    setState(() => _busy = true);
+    final done = await widget.workspace.transferSpace(widget.space, picked);
+    if (!mounted) return;
+    if (done) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final space = widget.space;
+    return PanelCard(
+      label: 'Transfer ${space.name}',
+      child: Padding(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PanelHeading('Transfer ${space.name}', onClose: () => Navigator.of(context).pop()),
+            const SizedBox(height: Space.xs),
+            Text(
+              'The member you choose becomes its owner, who manages its members and settings. '
+              'You stay on as an editor.',
+              style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+            ),
+            const SizedBox(height: Space.lg),
+            Flexible(
+              child: FutureBuilder<List<SpaceMember>>(
+                future: _members,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: FailureLine(
+                            'Couldn’t read its members. ${failureWords(snapshot.error!)}',
+                          ),
+                        ),
+                        LabelButton(
+                          'Try again',
+                          onPressed: () => setState(() => _members = _read()),
+                        ),
+                      ],
+                    );
+                  }
+                  final members = snapshot.data;
+                  // Room for two rows while they load, so the panel doesn't jump.
+                  if (members == null) return const SizedBox(height: 2 * 44);
+                  // Guests can't own a space, as they can't make one (docs/06 §3).
+                  final candidates = [
+                    for (final member in members)
+                      if (member.role != 'owner' && !member.guest) member,
+                  ];
+                  if (candidates.isEmpty) {
+                    return Text(
+                      'There’s nobody to hand it to yet. Add a member who isn’t a guest first.',
+                      style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+                    );
+                  }
+                  return ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final member in candidates)
+                        Pressable(
+                          onPressed: _busy ? null : () => setState(() => _picked = member),
+                          selected: _picked?.user == member.user,
+                          label: member.name,
+                          padding: const EdgeInsets.all(Space.sm),
+                          child: ExcludeSemantics(
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _picked?.user == member.user
+                                      ? Icons.radio_button_checked
+                                      : Icons.radio_button_unchecked,
+                                  size: 16,
+                                  color: palette.accent,
+                                ),
+                                const SizedBox(width: Space.sm),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        member.name,
+                                        style: TextStyle(fontSize: Font.ui, color: palette.text),
+                                      ),
+                                      Text(
+                                        member.email,
+                                        style: TextStyle(
+                                          fontSize: Font.small,
+                                          color: palette.muted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: Space.xl),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                LabelButton('Cancel', onPressed: _busy ? null : () => Navigator.of(context).pop()),
+                const SizedBox(width: Space.sm),
+                LabelButton(
+                  'Transfer',
+                  tone: ButtonTone.primary,
+                  busy: _busy,
+                  onPressed: _picked == null ? null : _transfer,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 Future<void> showMembers(BuildContext context, Workspace workspace, SpaceInfo space) =>
     showPanel<void>(context, (context) => _Members(workspace: workspace, space: space));

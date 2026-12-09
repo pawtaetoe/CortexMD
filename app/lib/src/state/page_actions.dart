@@ -50,6 +50,17 @@ extension PageActions on Workspace {
     notices.say('Copied the file path.');
   }
 
+  // The page's file, selected in the system's file manager; saved first, so the file holds
+  // what was typed.
+  Future<void> showInFileManager(String path) async {
+    if (!await _savedFirst(path)) return;
+    try {
+      await backend.revealPage(path);
+    } on Object catch (error) {
+      notices.error('Couldn’t show ${_titleOf(path)} in the file manager. ${failureWords(error)}');
+    }
+  }
+
   // The page's body as Markdown, as saved.
   Future<void> copyContents(String path) async {
     if (!await _savedFirst(path)) return;
@@ -120,6 +131,7 @@ extension PageActions on Workspace {
     views.forget(path);
     openViews.forget(path);
     pageFonts.forget(path);
+    headingFolds.forget(path);
     pins.forget(path);
     await refreshTrees();
     notices.say('Moved $title to the Bin.', actionLabel: 'Undo', action: () => _unbin(path, title));

@@ -1,5 +1,5 @@
 // The Pinned section at the top of the sidebar (docs/03 §4; the React app's Sidebar): the
-// pages pinned from the page menu, in the user's order, hidden while searching. A row opens
+// pages pinned from the page menu, in the user's order, over the trees. A row opens
 // its page and has the page menu, as a tree row does; it drags to a new place, a bar marking
 // where it lands, or moves with Alt+↑/↓. It rebuilds when the pins or the trees change, never
 // with the sections under it.
@@ -44,14 +44,14 @@ class PinnedSection extends StatelessWidget {
     final sidebar = workspace.sidebar;
     final pins = workspace.pins;
     return ListenableBuilder(
-      listenable: Listenable.merge([pins.paths, sidebar.treesShown, sidebar.filter]),
+      listenable: Listenable.merge([pins.paths, sidebar.treesShown]),
       builder: (context, _) {
         // A pin whose page isn't listed (gone, or its side closed) waits unshown.
         final shown = [
           for (final path in pins.paths.value)
             if (sidebar.titleOf(path) case final title?) (path, title),
         ];
-        if (shown.isEmpty || sidebar.filter.value.trim().isNotEmpty) {
+        if (shown.isEmpty) {
           return const SliverToBoxAdapter();
         }
         return SliverToBoxAdapter(

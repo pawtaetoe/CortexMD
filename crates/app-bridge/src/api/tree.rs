@@ -5,6 +5,7 @@
 // - `key`: its path without `.md`, side prefix included; unique within the trees.
 // - `path`: the page to open, None for a folder with no page of its own.
 // - `descendants`: how many rows follow it inside it, so folding skips them.
+// - `conflict`: set on a conflict copy (`<name>.conflict-<device>.md`, docs/03 §2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeRow {
     pub key: String,
@@ -13,6 +14,14 @@ pub struct TreeRow {
     pub icon: Option<String>,
     pub depth: u32,
     pub descendants: u32,
+    pub conflict: Option<ConflictCopy>,
+}
+
+// A conflict copy's page: `original` is the note beside it that it was kept from, None once
+// that note was binned, moved or renamed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictCopy {
+    pub original: Option<String>,
 }
 
 // Which kind of root a tree is (docs/03 §4, docs/06 §1, §10).

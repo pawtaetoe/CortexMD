@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -52,6 +53,18 @@ typedef IncomingFile = ({
   Future<Uint8List> Function() read,
 });
 
+Future<List<IncomingFile>> _pickFiles() async {
+  final picked = await FilePicker.platform.pickFiles(
+    dialogTitle: 'Choose files to add',
+    allowMultiple: true,
+  );
+  return [
+    for (final chosen in picked?.files ?? const <PlatformFile>[])
+      if (chosen.path case final path?)
+        (name: chosen.name, size: File(path).length, read: File(path).readAsBytes),
+  ];
+}
+
 class FileImport {
   FileImport({
     required this.backend,
@@ -65,8 +78,17 @@ class FileImport {
   final EditorController editor;
   final PageWrite _write;
   final status = ValueNotifier<ImportStatus?>(null);
+  // Asks for files in the system's dialog; tests give their own.
+  Future<List<IncomingFile>> Function() pick = _pickFiles;
 
   void dismiss() => status.value = null;
+
+  // The slash menu's File: files chosen in the system's dialog go in after the caret's block.
+  Future<void> choose() async {
+    if (!editor.editable) return;
+    final files = await pick();
+    if (files.isNotEmpty) await put(files);
+  }
 
   // A paste: the clipboard's image when it holds no text, or the image file `text` names.
   // True when it was a file, which then goes in.

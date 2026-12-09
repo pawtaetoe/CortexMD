@@ -4,10 +4,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/keys.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/blocks.dart';
+import '../model/folds.dart';
 import '../model/line.dart';
 import '../model/table_ops.dart';
 import 'floating_menu.dart';
@@ -93,6 +95,8 @@ class SlashMenuCard extends StatelessWidget {
                 icon: Icons.description_outlined,
                 hint: _folder(hit.path),
               ),
+            if (menu.creates)
+              MenuEntry('Create “${menu.query.trim()}”', icon: Icons.add, hint: 'New sub-page'),
           ];
     final heading = slash ? 'Blocks' : (menu.embeds ? 'Embed a page' : 'Link to page');
     return Semantics(
@@ -148,10 +152,11 @@ class _PanelLayer extends StatelessWidget {
   }
 
   Widget _panel(EditorPanel panel) => switch (panel) {
-    BlockMenuPanel(:final lineId, :final anchor) => _BlockMenu(
+    BlockMenuPanel(:final lineId, :final anchor, :final cell) => _BlockMenu(
       editor: editor,
       lineId: lineId,
       anchor: anchor,
+      cell: cell,
     ),
     TurnIntoPanel(:final lineId) => _TurnIntoMenu(editor: editor, lineId: lineId),
     LanguagePanel(:final lineId) => _LanguagePicker(editor: editor, lineId: lineId),
@@ -185,72 +190,120 @@ class _TableMenu extends StatelessWidget {
   final int row;
   final int column;
 
-  void _change(Map<String, Object?> Function(Map<String, Object?> table) change) {
-    final node = editor.document.byId(lineId)?.node;
-    if (node != null) editor.replaceAtom(lineId, change(node), typed: false);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final node = editor.document.byId(lineId)?.node;
-    if (node == null) return const SizedBox.shrink();
-    return KeyboardMenu(
-      heading: 'Table',
-      onClose: editor.closePanel,
-      entries: [
-        MenuEntry(
-          'Insert row above',
-          icon: Icons.north,
-          onPick: () => _change((t) => addRow(t, row)),
-        ),
-        MenuEntry(
-          'Insert row below',
-          icon: Icons.south,
-          onPick: () => _change((t) => addRow(t, row + 1)),
-        ),
-        MenuEntry(
-          'Insert column left',
-          icon: Icons.west,
-          onPick: () => _change((t) => addColumn(t, column)),
-        ),
-        MenuEntry(
-          'Insert column right',
-          icon: Icons.east,
-          onPick: () => _change((t) => addColumn(t, column + 1)),
-        ),
-        if (rowCount(node) > 1)
-          MenuEntry(
-            'Delete row',
-            icon: Icons.delete_outline,
-            danger: true,
-            onPick: () => _change((t) => removeRow(t, row)),
-          ),
-        if (columnCount(node) > 1)
-          MenuEntry(
-            'Delete column',
-            icon: Icons.delete_outline,
-            danger: true,
-            onPick: () => _change((t) => removeColumn(t, column)),
-          ),
-      ],
-    );
+    final entries = tableLineEntries(editor, lineId, row, column);
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return KeyboardMenu(onClose: editor.closePanel, entries: entries);
   }
 }
 
+// The Row and Column groups for cell (`row`, `column`) of table line `lineId`, as the
+// cell's menu and the block menu list them (React's lineItems). What can't apply is greyed
+// out; none when the table is gone.
+List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, int column) {
+  final node = editor.document.byId(lineId)?.node;
+  if (node == null) return const [];
+  void change(Map<String, Object?> Function(Map<String, Object?> table) change) {
+    // The table may have changed since the menu opened.
+    final now = editor.document.byId(lineId)?.node;
+    if (now != null) editor.replaceAtom(lineId, change(now), typed: false);
+  }
+
+  return [
+    const MenuEntry.heading('Row'),
+    MenuEntry(
+      'Insert row above',
+      icon: Icons.north,
+      enabled: canInsertRowAbove(row),
+      onPick: () => change((table) => addRow(table, row)),
+    ),
+    MenuEntry(
+      'Insert row below',
+      icon: Icons.south,
+      onPick: () => change((table) => addRow(table, row + 1)),
+    ),
+    MenuEntry(
+      'Duplicate row',
+      icon: Icons.copy_all_outlined,
+      onPick: () => change((table) => duplicateRow(table, row)),
+    ),
+    MenuEntry(
+      'Clear contents',
+      icon: Icons.format_clear,
+      onPick: () => change((table) => clearRow(table, row)),
+    ),
+    MenuEntry(
+      'Delete row',
+      icon: Icons.delete_outline,
+      danger: true,
+      enabled: canDeleteRow(node, row),
+      onPick: () => change((table) => removeRow(table, row)),
+    ),
+    const MenuEntry.heading('Column'),
+    MenuEntry(
+      'Insert column left',
+      icon: Icons.west,
+      onPick: () => change((table) => addColumn(table, column)),
+    ),
+    MenuEntry(
+      'Insert column right',
+      icon: Icons.east,
+      onPick: () => change((table) => addColumn(table, column + 1)),
+    ),
+    MenuEntry(
+      'Duplicate column',
+      icon: Icons.copy_all_outlined,
+      onPick: () => change((table) => duplicateColumn(table, column)),
+    ),
+    MenuEntry(
+      'Clear contents',
+      icon: Icons.format_clear,
+      onPick: () => change((table) => clearColumn(table, column)),
+    ),
+    MenuEntry(
+      'Delete column',
+      icon: Icons.delete_outline,
+      danger: true,
+      enabled: canDeleteColumn(node),
+      onPick: () => change((table) => removeColumn(table, column)),
+    ),
+  ];
+}
+
 class _BlockMenu extends StatelessWidget {
-  const _BlockMenu({required this.editor, required this.lineId, required this.anchor});
+  const _BlockMenu({
+    required this.editor,
+    required this.lineId,
+    required this.anchor,
+    required this.cell,
+  });
 
   final EditorController editor;
   final int lineId;
   final Rect anchor;
+  // The table cell being edited when the menu opened, if any.
+  final (int, int)? cell;
 
   @override
   Widget build(BuildContext context) {
-    final line = editor.document.byId(lineId);
+    final doc = editor.document;
+    final line = doc.byId(lineId);
     if (line == null) return const SizedBox.shrink();
+    final pages = editor.pages;
+    // Only blocks holding something become a page or move.
+    final moves = pages != null && editor.blockTitle(lineId) != null;
+    final folded = editor.isFolded(lineId);
+    final cell = this.cell;
+    final table = cell == null
+        ? const <MenuEntry>[]
+        : tableLineEntries(editor, lineId, cell.$1, cell.$2);
     return KeyboardMenu(
       onClose: editor.closePanel,
       entries: [
+        // With a cell of this table being edited, its row and column too: the keyboard way
+        // to them.
+        if (table.isNotEmpty) ...[...table, const MenuEntry.heading('Actions')],
         if (line.isText)
           MenuEntry(
             'Turn into',
@@ -258,10 +311,28 @@ class _BlockMenu extends StatelessWidget {
             hint: '›',
             onPick: () => editor.openPanel(TurnIntoPanel(anchor, lineId)),
           ),
+        if (canFold(doc, doc.indexOf(lineId)))
+          MenuEntry(
+            folded ? 'Expand section' : 'Collapse section',
+            icon: folded ? Icons.unfold_more : Icons.unfold_less,
+            onPick: () => editor.toggleFold(lineId),
+          ),
+        if (moves) ...[
+          MenuEntry(
+            'Turn into page',
+            icon: Icons.note_add_outlined,
+            onPick: () => pages.turnIntoPage(lineId),
+          ),
+          MenuEntry(
+            'Move to…',
+            icon: Icons.drive_file_move_outline,
+            onPick: () => pages.moveTo(lineId),
+          ),
+        ],
         MenuEntry(
           'Duplicate',
           icon: Icons.copy_all_outlined,
-          hint: 'Ctrl+D',
+          hint: keyLabel('D'),
           onPick: () => editor.duplicate(lineId),
         ),
         MenuEntry(
@@ -272,13 +343,13 @@ class _BlockMenu extends StatelessWidget {
         MenuEntry(
           'Move up',
           icon: Icons.arrow_upward,
-          hint: 'Ctrl+Shift+↑',
+          hint: keyLabel('↑', shift: true),
           onPick: () => editor.moveBlockStep(lineId, -1),
         ),
         MenuEntry(
           'Move down',
           icon: Icons.arrow_downward,
-          hint: 'Ctrl+Shift+↓',
+          hint: keyLabel('↓', shift: true),
           onPick: () => editor.moveBlockStep(lineId, 1),
         ),
         MenuEntry(

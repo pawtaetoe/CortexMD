@@ -163,7 +163,8 @@ sealed class MenuItem {
 }
 
 // One entry of a menu: `checked` marks the current choice, `destructive` reads in red, an
-// `icon` leads it, and one not `enabled` shows greyed out.
+// `icon` leads it, a `value` (a property's) follows it quietly, and one not `enabled` shows
+// greyed out.
 class MenuEntry extends MenuItem {
   const MenuEntry(
     this.label,
@@ -172,6 +173,7 @@ class MenuEntry extends MenuItem {
     this.destructive = false,
     this.icon,
     this.enabled = true,
+    this.value,
   });
 
   final String label;
@@ -180,6 +182,14 @@ class MenuEntry extends MenuItem {
   final bool destructive;
   final IconData? icon;
   final bool enabled;
+  final String? value;
+}
+
+// A group's name over its entries, as the page menu's Properties.
+class MenuHeading extends MenuItem {
+  const MenuHeading(this.label);
+
+  final String label;
 }
 
 // A labelled row of choices, one chosen (the page menu's width and text size): choosing one
@@ -203,6 +213,52 @@ class MenuChoices<T> extends MenuItem {
   final ValueChanged<T> onChosen;
 
   Widget _row() => _ChoicesRow<T>(choices: this);
+}
+
+// Quiet lines at a menu's foot that say something and do nothing: `lines` at once, then
+// `later`'s once read (none when it fails), as the page menu's last edited and word count.
+class MenuNote extends MenuItem {
+  const MenuNote({this.lines = const [], this.later});
+
+  final List<String> lines;
+  final Future<List<String>>? later;
+}
+
+class MenuNoteRows extends StatelessWidget {
+  const MenuNoteRows({super.key, required this.note});
+
+  final MenuNote note;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    Widget line(String text) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: Font.small, color: palette.muted, height: 1.35),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final each in note.lines) line(each),
+          if (note.later case final later?)
+            FutureBuilder<List<String>>(
+              future: later,
+              builder: (context, read) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [for (final each in read.data ?? const <String>[]) line(each)],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 // A menu under (or over, near the bottom) the widget at `context`, or from the window point
@@ -294,8 +350,26 @@ class _Menu extends StatelessWidget {
                           for (final (at, entry) in entries.indexed)
                             switch (entry) {
                               null => Divider(height: 9, thickness: 1, color: palette.border),
-                              MenuEntry() => _MenuRow(entry: entry, autofocus: at == 0),
+                              MenuEntry() => _MenuRow(
+                                entry: entry,
+                                autofocus: at == entries.indexWhere((each) => each is MenuEntry),
+                              ),
                               MenuChoices() => entry._row(),
+                              MenuNote() => MenuNoteRows(note: entry),
+                              MenuHeading(:final label) => Padding(
+                                padding: const EdgeInsets.fromLTRB(Space.sm, 6, Space.sm, 2),
+                                child: Semantics(
+                                  header: true,
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: Font.small,
+                                      fontWeight: FontWeight.w500,
+                                      color: palette.muted,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             },
                         ],
                       ),
@@ -370,6 +444,18 @@ class _MenuRowState extends State<_MenuRow> {
                 style: TextStyle(fontSize: Font.ui, color: colour),
               ),
             ),
+            if (entry.value case final value?) ...[
+              const SizedBox(width: Space.sm),
+              // Shrinks before the label does.
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: Font.small, color: palette.muted),
+                ),
+              ),
+            ],
             if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
           ],
         ),

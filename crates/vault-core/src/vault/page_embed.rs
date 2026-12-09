@@ -1,10 +1,14 @@
 // What a page embed (`![[page]]`, `![[page#Heading]]`) shows of its page: the body, or one
 // section of it, read from the file and never written (docs/03 §3, Page Embeds).
-use super::Vault;
+use serde_norway::Mapping;
+
+use super::{NoteDraft, Vault};
 use crate::error::Result;
+use crate::notes::actor::Actor;
 use crate::notes::envelope::Envelope;
 use crate::notes::path::VaultPath;
 use crate::notes::section::section;
+use crate::store::hash::RevHash;
 
 // An embedded page's title and Markdown; `markdown` is None when the heading named isn't
 // in it.
@@ -33,6 +37,24 @@ impl Vault {
         };
         Ok(EmbeddedPage { title, markdown })
     }
+
+    // A new empty page titled `title` at exactly `path`, as a link or embed to a missing page
+    // names it; ALREADY_EXISTS when it is there.
+    pub fn create_page_at(
+        &mut self,
+        path: &VaultPath,
+        title: &str,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let draft = NoteDraft {
+            title: title.to_owned(),
+            note_type: None,
+            body: String::new(),
+            tags: Vec::new(),
+            properties: Mapping::new(),
+        };
+        self.create(path, &draft, actor)
+    }
 }
 
 #[cfg(test)]
@@ -40,7 +62,7 @@ mod tests {
     use super::*;
     use crate::attachments::text_extractor::TextExtractor;
     use crate::error::ErrorCode;
-    use crate::notes::actor::{Actor, ActorKind};
+    use crate::notes::actor::ActorKind;
 
     fn setup() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
@@ -83,5 +105,20 @@ mod tests {
         let path = VaultPath::parse("projects/none.md").unwrap();
         let error = vault.embedded_page(&path, None).unwrap_err();
         assert_eq!(error.code(), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn a_missing_page_is_created_at_its_path_once() {
+        let (_dir, mut vault) = setup();
+        let human = Actor::new("me", ActorKind::Human);
+        let path = VaultPath::parse("projects/New Idea.md").unwrap();
+        vault.create_page_at(&path, "New Idea", &human).unwrap();
+        let page = vault.embedded_page(&path, None).unwrap();
+        assert_eq!(
+            (page.title.as_str(), page.markdown.as_deref()),
+            ("New Idea", Some(""))
+        );
+        let again = vault.create_page_at(&path, "New Idea", &human).unwrap_err();
+        assert_eq!(again.code(), ErrorCode::AlreadyExists);
     }
 }

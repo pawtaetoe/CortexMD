@@ -33,6 +33,7 @@ pub mod join_link;
 pub mod link_commands;
 #[cfg(test)]
 mod links_e2e_tests;
+pub mod mention_commands;
 pub mod notion_import;
 mod orphans;
 mod page_comments;

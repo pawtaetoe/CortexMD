@@ -7,14 +7,7 @@ import globals from 'globals'
 export default [
   // Agent worktrees under .claude/ hold their own copies and builds.
   {
-    ignores: [
-      'dist/',
-      'dist-webview/',
-      'src/webview/codec/',
-      'target/',
-      'src-tauri/target/',
-      '.claude/',
-    ],
+    ignores: ['dist/', 'dist-webview/', 'src/webview/codec/', 'target/', '.claude/'],
   },
   js.configs.recommended,
   {

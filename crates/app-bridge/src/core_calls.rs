@@ -375,7 +375,7 @@ impl From<CommandError> for BridgeError {
     }
 }
 
-// Words for codes app-core leaves to the window (src/vault/vault.js has the full set).
+// Words for the codes app-core sends without a message of its own.
 pub(crate) fn coded_words(code: &str) -> &'static str {
     match code {
         "NO_VAULT" => "No vault is open.",

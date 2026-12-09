@@ -9,11 +9,6 @@ target/
 # Agent worktrees and personal Claude settings; .claude/settings.json and hooks are shared.
 .claude/worktrees/
 .claude/settings.local.json
-# Built by `yarn sidecar` and `tauri build`.
-src-tauri/binaries/
-src-tauri/gen/schemas/
-# The Android project in src-tauri/gen/android is committed; its own .gitignore files
-# leave out build output, local.properties and what each build generates.
 # Tunnel tokens, auth keys and deploy keys for the compose files.
 deploy/*/secrets/
 deploy/*/.env

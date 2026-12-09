@@ -1,6 +1,6 @@
 // A page on the Server side is named `server:` + its path in the server's vault, a page in
 // a shared space `space:<slug>:` + its path in the space, and a Local page by its path alone
-// (src-tauri/src/sides.rs). `:` can't be in a page name or a slug, so a prefix is never part
+// (crates/app-core/src/sides.rs). `:` can't be in a page name or a slug, so a prefix is never part
 // of one. A side is 'local', 'server' or `space:<slug>`.
 
 export const SERVER_PREFIX = 'server:'

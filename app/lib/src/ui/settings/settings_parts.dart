@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../tokens.dart';
 
 class SettingsSection extends StatelessWidget {
@@ -63,28 +64,39 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: Font.ui, color: palette.text),
+        ),
+        if (detail != null)
+          Text(
+            detail!,
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
+          ),
+      ],
+    );
+    // A phone stacks the control under its words, so the explanation keeps the full width.
+    if (isPhone(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            words,
+            const SizedBox(height: Space.sm),
+            Align(alignment: Alignment.centerLeft, child: child),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: Space.sm),
       child: Row(
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(fontSize: Font.ui, color: palette.text),
-                ),
-                if (detail != null)
-                  Text(
-                    detail!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.small, color: palette.muted),
-                  ),
-              ],
-            ),
-          ),
+          Expanded(child: words),
           const SizedBox(width: Space.md),
           child,
         ],
@@ -105,6 +117,8 @@ class SettingsField extends StatelessWidget {
     this.obscure = false,
     this.maxLength,
     this.focusNode,
+    this.keyboardType,
+    this.autofillHints,
   });
 
   final TextEditingController controller;
@@ -119,6 +133,10 @@ class SettingsField extends StatelessWidget {
   final String? hint;
   final ValueChanged<String>? onSubmitted;
   final bool monospace;
+  // The keyboard a phone opens for the field, such as one with @ for email.
+  final TextInputType? keyboardType;
+  // What the platform may fill in, such as the account's email address.
+  final Iterable<String>? autofillHints;
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +160,8 @@ class SettingsField extends StatelessWidget {
           autofocus: autofocus,
           obscureText: obscure,
           maxLength: maxLength,
+          keyboardType: keyboardType,
+          autofillHints: autofillHints,
           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,
           enableSuggestions: false,

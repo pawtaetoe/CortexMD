@@ -201,6 +201,8 @@ class _ServerSettingsState extends State<ServerSettings> {
                         controller: _address,
                         label: 'Address',
                         hint: 'https://cortex.example.com',
+                        keyboardType: TextInputType.url,
+                        autofillHints: const [AutofillHints.url],
                         onSubmitted: (_) => _saveAddress(),
                       ),
                     ),

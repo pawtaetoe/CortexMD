@@ -95,6 +95,8 @@ class _EmailSignInState extends State<EmailSignIn> {
                 controller: _email,
                 label: 'Email',
                 hint: 'you@example.com',
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
                 onSubmitted: (_) => _send(),
               ),
             ),
@@ -412,7 +414,13 @@ class _PeopleSectionState extends State<PeopleSection>
             ),
             const SizedBox(width: Space.sm),
             Expanded(
-              child: SettingsField(controller: _email, label: 'Email', hint: 'alan@example.com'),
+              child: SettingsField(
+                controller: _email,
+                label: 'Email',
+                hint: 'alan@example.com',
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+              ),
             ),
             const SizedBox(width: Space.sm),
             LabelButton('Invite', tone: ButtonTone.primary, busy: _busy, onPressed: _send),

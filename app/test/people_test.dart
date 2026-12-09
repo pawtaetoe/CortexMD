@@ -240,9 +240,21 @@ void main() {
       expect(fake.people.peerList.first.githubLogin, isNull);
 
       await _tapShown(tester, find.text('Remove…').first);
-      expect(find.text('Remove Grace Hopper from your Peers?'), findsOneWidget);
+      expect(find.text('Remove Grace Hopper from People?'), findsOneWidget);
       await _tapShown(tester, find.text('Remove').last);
       expect(fake.people.peerList.map((peer) => peer.name), ['Linus']);
+    });
+
+    testWidgets('the GitHub username shows only while a GitHub token is set', (tester) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Add peer'));
+      expect(find.text('GitHub username (optional)'), findsNothing);
+      expect(find.textContaining('GitHub grace-h'), findsNothing);
+      expect(find.textContaining('assign an issue'), findsNothing);
+      expect(tester.widget<TextField>(_field('Email')).keyboardType, TextInputType.emailAddress);
     });
   });
 

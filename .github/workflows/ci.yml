@@ -24,9 +24,10 @@ on:
         type: boolean
         default: false
       test_desktop:
-        description: Build and package Linux and Windows without releasing them
-        type: boolean
-        default: false
+        description: Build and package desktop apps without releasing them
+        type: choice
+        options: [none, both, windows]
+        default: none
 
 # Never cancels a release half made.
 concurrency:
@@ -152,7 +153,8 @@ jobs:
     # builds and packages with no release to attach to, and keeps the packages for two days.
     if: >-
       !failure() && !cancelled() &&
-      (needs.release-draft.result == 'success' || inputs.test_desktop) &&
+      (needs.release-draft.result == 'success' || inputs.test_desktop == 'both' ||
+      inputs.test_desktop == 'windows') &&
       !inputs.android_release
     needs: release-draft
     runs-on: ${{ matrix.os }}
@@ -161,15 +163,13 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      # Linux on ubuntu-22.04, the oldest supported glibc, so its builds run on older systems
+      # too. A Windows-only test run leaves Linux out.
       matrix:
-        include:
-          # The oldest supported glibc, so the Linux builds run on older systems too.
-          - name: Linux
-            os: ubuntu-22.04
-            platform: linux
-          - name: Windows
-            os: windows-latest
-            platform: windows
+        include: >-
+          ${{ fromJSON(inputs.test_desktop == 'windows' &&
+          '[{"name":"Windows","os":"windows-latest","platform":"windows"}]' ||
+          '[{"name":"Linux","os":"ubuntu-22.04","platform":"linux"},{"name":"Windows","os":"windows-latest","platform":"windows"}]') }}
     env:
       VERSION: ${{ needs.release-draft.outputs.version || '0.0.0' }}
       TAG: ${{ needs.release-draft.outputs.tag }}
@@ -193,9 +193,10 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      # Windows naming rules on a real NTFS filesystem (docs/05 §5), before building on it.
+      # Windows naming rules on a real NTFS filesystem (docs/05 §5), before building on it. A
+      # test run only checks the build.
       - name: Filesystem tests
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.release-draft.result == 'success'
         run: cargo test -p vault-core -p cortex-mcp
       - name: Build the app
         working-directory: app

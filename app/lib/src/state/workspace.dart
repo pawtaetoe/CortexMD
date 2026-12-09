@@ -400,6 +400,8 @@ class Workspace {
     }
     if (moved.moves.isEmpty) return;
     _followMoves(moved.moves);
+    // The new parent unfolds, so the page stays in sight.
+    if (parent != null) sidebar.unfold(parent, show: false);
     await refreshTrees(moves: moved.moves);
     final now = movedPath(page, moved.moves);
     notices.say('Moved $title $where.', actionLabel: 'Undo', action: () => _undoMove(page, now));

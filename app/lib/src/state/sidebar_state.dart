@@ -233,9 +233,17 @@ class SidebarState {
     _refresh(sideOf(key));
   }
 
-  // Unfolds the page at `path`, so a sub-page just made shows under it.
-  void unfold(String path) {
-    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), ''))) _refresh(sideOf(path));
+  // Folds every page of the section `id` (Collapse all); nothing slides.
+  void collapseAll(String id) {
+    final before = _expanded.length;
+    _expanded.removeWhere((key) => sideOf(key) == id);
+    if (_expanded.length != before) _refresh(id);
+  }
+
+  // Unfolds the page at `path`, so a sub-page just made shows under it; `show: false` leaves
+  // it for the next showing of the trees.
+  void unfold(String path, {bool show = true}) {
+    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), '')) && show) _refresh(sideOf(path));
   }
 
   // Folds or unfolds a whole section, kept on the device; folding is instant.

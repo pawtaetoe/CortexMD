@@ -1,6 +1,7 @@
 // The sidebar (docs/03 §4 item 0): New page, the title search, the page trees (Server,
 // Shared with me and Spaces above Local while a server is open, each folding on its own),
 // and Settings at the foot, with the Bin there too when only Local shows.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/tree.dart';
@@ -11,6 +12,7 @@ import '../../state/workspace.dart';
 import '../page/page_menu.dart';
 import '../popup.dart';
 import '../pressable.dart';
+import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'pinned_section.dart';
@@ -30,6 +32,7 @@ class Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final sidebar = workspace.sidebar;
+    final current = workspace.tabs.current;
     return Semantics(
       container: true,
       explicitChildNodes: true,
@@ -50,15 +53,19 @@ class Sidebar extends StatelessWidget {
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
               if (!phone) ...[
-                _FootButton(
+                FootButton(
                   icon: Icons.calendar_month_outlined,
                   label: 'Calendar',
                   onPressed: workspace.openCalendar,
+                  current: current,
+                  shows: (target) => target is CalendarTarget,
                 ),
-                _FootButton(
+                FootButton(
                   icon: Icons.check_circle_outline,
                   label: 'Tasks',
                   onPressed: workspace.openTasks,
+                  current: current,
+                  shows: (target) => target is TasksTarget,
                 ),
               ],
               // Each side's heading has its own Bin while more than one shows.
@@ -66,17 +73,21 @@ class Sidebar extends StatelessWidget {
                 valueListenable: sidebar.sections,
                 builder: (context, sections, _) => sections.length > 1
                     ? const SizedBox.shrink()
-                    : _FootButton(
+                    : FootButton(
                         icon: Icons.delete_outline,
                         label: 'Bin',
                         onPressed: () => workspace.openBin(),
+                        current: current,
+                        shows: (target) => target is BinTarget,
                       ),
               ),
               if (!phone)
-                _FootButton(
+                FootButton(
                   icon: Icons.settings_outlined,
                   label: 'Settings',
                   onPressed: workspace.openSettings,
+                  current: current,
+                  shows: (target) => target is SettingsTarget,
                 ),
             ],
           ),
@@ -205,12 +216,33 @@ class _Trees extends StatelessWidget {
                     ),
                     if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
                   ],
-                  if (sections.length > 1)
-                    SliverToBoxAdapter(
-                      child: SectionHeading(workspace: workspace, section: section),
-                    ),
+                  SliverToBoxAdapter(
+                    child: sections.length > 1
+                        ? SectionHeading(workspace: workspace, section: section)
+                        : PagesHeading(workspace: workspace, section: section),
+                  ),
                   SideSection(workspace: workspace, section: section, onOpen: onOpen, touch: touch),
                 ],
+                // With one side, the room below its pages takes a page back to the top level.
+                if (sections.length == 1)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: TopLevelDrop(
+                      workspace: workspace,
+                      section: sections.single,
+                      builder: (context, over) => Container(
+                        constraints: const BoxConstraints(minHeight: rowExtent),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(Space.radiusSm),
+                          border: Border.all(
+                            color: over
+                                ? Palette.of(context).focus
+                                : Palette.of(context).focus.withAlpha(0),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             );
           },
@@ -405,27 +437,50 @@ class _TreeFailed extends StatelessWidget {
   }
 }
 
-class _FootButton extends StatelessWidget {
-  const _FootButton({required this.icon, required this.label, required this.onPressed});
+// A view at the sidebar's foot, marked current while the active tab shows it (React's
+// `aria-current="page"`). Only its own mark listens to the tab, so a switch rebuilds the
+// two buttons whose mark moved.
+class FootButton extends StatelessWidget {
+  const FootButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    required this.current,
+    required this.shows,
+  });
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
+  // What the active tab shows, and whether that is this button's view.
+  final ValueListenable<TabTarget> current;
+  final bool Function(TabTarget target) shows;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Pressable(
-      onPressed: onPressed,
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: palette.muted),
-          const SizedBox(width: Space.sm),
-          Text(
-            label,
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-        ],
+    return ValueSelector<TabTarget, bool>(
+      listenable: current,
+      select: shows,
+      // Pressable reads it out as selected, the current place.
+      builder: (context, open, _) => Pressable(
+        onPressed: onPressed,
+        selected: open,
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: open ? palette.text : palette.muted),
+            const SizedBox(width: Space.sm),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: Font.ui,
+                color: palette.text,
+                fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

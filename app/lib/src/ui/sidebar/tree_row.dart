@@ -2,6 +2,8 @@
 // listens to the open page, so a page switch rebuilds the two rows whose mark moved. A page
 // drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
 // row opens its page menu from its ⋯, a right-click or, on a phone, a long press.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -148,6 +150,10 @@ class TreeRowTile extends StatelessWidget {
                                 onDrop: onDrop,
                                 touch: touch,
                                 onHeld: menu,
+                                // A folded page unfolds once a drag rests on it.
+                                onRest: hasChildren && !shown.expanded
+                                    ? () => onToggle(row.key)
+                                    : null,
                                 child: body,
                               )
                             : body,
@@ -350,6 +356,9 @@ class _RowActionsState extends State<_RowActions> {
   }
 }
 
+// How long a drag rests on a folded page before it unfolds (React's UNFOLD_DELAY_MS).
+const unfoldDelay = Duration(milliseconds: 600);
+
 // Drags the row's page, and takes another page dropped on it inside. On a phone the drag
 // starts with a long press; let go without moving, the press opens the page menu instead.
 class _Dragging extends StatefulWidget {
@@ -359,6 +368,7 @@ class _Dragging extends StatefulWidget {
     required this.onDrop,
     required this.touch,
     required this.onHeld,
+    required this.onRest,
     required this.child,
   });
 
@@ -367,6 +377,8 @@ class _Dragging extends StatefulWidget {
   final void Function(String page, String parent) onDrop;
   final bool touch;
   final void Function(BuildContext anchor) onHeld;
+  // Unfolds the page after a drag it takes rests on it; null when it isn't folded.
+  final VoidCallback? onRest;
   final Widget child;
 
   @override
@@ -376,9 +388,28 @@ class _Dragging extends StatefulWidget {
 class _DraggingState extends State<_Dragging> {
   // How far a long press's drag has gone.
   var _travel = 0.0;
+  Timer? _resting;
+
+  @override
+  void dispose() {
+    _resting?.cancel();
+    super.dispose();
+  }
 
   void _ended(DraggableDetails details) {
     if (!details.wasAccepted && _travel < kTouchSlop && mounted) widget.onHeld(context);
+  }
+
+  bool _entered(String page) {
+    if (!canMoveTo(page, widget.path)) return false;
+    _resting?.cancel();
+    _resting = Timer(unfoldDelay, () => widget.onRest?.call());
+    return true;
+  }
+
+  void _left() {
+    _resting?.cancel();
+    _resting = null;
   }
 
   @override
@@ -389,8 +420,12 @@ class _DraggingState extends State<_Dragging> {
     final onDrop = widget.onDrop;
     final child = widget.child;
     return DragTarget<DraggedPage>(
-      onWillAcceptWithDetails: (details) => canMoveTo(details.data.path, path),
-      onAcceptWithDetails: (details) => onDrop(details.data.path, path),
+      onWillAcceptWithDetails: (details) => _entered(details.data.path),
+      onLeave: (_) => _left(),
+      onAcceptWithDetails: (details) {
+        _left();
+        onDrop(details.data.path, path);
+      },
       builder: (context, candidates, _) => DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(

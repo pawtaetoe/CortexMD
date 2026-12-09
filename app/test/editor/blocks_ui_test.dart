@@ -334,7 +334,7 @@ void main() {
     testWidgets('the add-column bar adds a column', (tester) async {
       final (editor, _) = await openPage(tester, doc([table()]));
 
-      await tester.tap(find.bySemanticsLabel('Add a column'));
+      await tester.tap(find.bySemanticsLabel('Add a column. Drag to add several.'));
       await tester.pumpAndSettle();
 
       expect(cells(bodyOf(editor)), ['A', 'B', '', '1', '2', '']);

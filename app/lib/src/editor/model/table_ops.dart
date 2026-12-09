@@ -129,6 +129,62 @@ Node addColumn(Node table, int at) => _table(table, [
     }(),
 ]);
 
+// A copy of row `at` right below it; a copied header row becomes a body row.
+Node duplicateRow(Node table, int at) {
+  final rows = _rows(table);
+  final copy = _row([
+    for (final cell in _cells(rows[at])) {...cell, 'type': 'tableCell'},
+  ]);
+  return _table(table, rows..insert(at + 1, copy));
+}
+
+// A copy of column `at` right of it, each cell as it was.
+Node duplicateColumn(Node table, int at) => _table(table, [
+  for (final row in _rows(table))
+    () {
+      final cells = _cells(row);
+      if (at < cells.length) cells.insert(at + 1, {...cells[at]});
+      return {...row, 'content': cells};
+    }(),
+]);
+
+// Row `at` with every cell emptied, the cells kept.
+Node clearRow(Node table, int at) {
+  var cleared = table;
+  for (var column = 0; column < _cells(_rows(table)[at]).length; column++) {
+    cleared = setCell(cleared, at, column, null);
+  }
+  return cleared;
+}
+
+// Column `at` with every cell emptied, the cells kept.
+Node clearColumn(Node table, int at) {
+  var cleared = table;
+  for (var row = 0; row < rowCount(table); row++) {
+    if (at < _cells(_rows(table)[row]).length) cleared = setCell(cleared, row, at, null);
+  }
+  return cleared;
+}
+
+bool _emptyCell(Node table, int row, int column) =>
+    (cellContent(table, row, column) ?? const []).isEmpty;
+
+bool isRowEmpty(Node table, int at) =>
+    [for (var column = 0; column < columnCount(table); column++) _emptyCell(table, at, column)]
+        .every((empty) => empty);
+
+bool isColumnEmpty(Node table, int at) =>
+    [for (var row = 0; row < rowCount(table); row++) _emptyCell(table, row, at)]
+        .every((empty) => empty);
+
+// Above the header row would make a second header, which Markdown can't hold.
+bool canInsertRowAbove(int at) => at > 0;
+
+// The header row stays, with one body row at least.
+bool canDeleteRow(Node table, int at) => at > 0 && rowCount(table) > 2;
+
+bool canDeleteColumn(Node table) => columnCount(table) > 1;
+
 // Takes column `at` out, keeping one column at least.
 Node removeColumn(Node table, int at) {
   if (columnCount(table) <= 1) return table;

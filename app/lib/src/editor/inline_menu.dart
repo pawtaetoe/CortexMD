@@ -248,11 +248,13 @@ sealed class EditorPanel {
   final Rect anchor;
 }
 
-// The block menu of the block at line `lineId`.
+// The block menu of the block at line `lineId`; for a table opened from a cell being
+// edited, that cell's (`row`, `column`), whose Row and Column it lists too.
 class BlockMenuPanel extends EditorPanel {
-  const BlockMenuPanel(super.anchor, this.lineId);
+  const BlockMenuPanel(super.anchor, this.lineId, {this.cell});
 
   final int lineId;
+  final (int, int)? cell;
 }
 
 // The block types the block at line `lineId` can turn into.

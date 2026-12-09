@@ -447,7 +447,8 @@ void main() {
       await tester.enterText(find.byType(TextField).last, r'\frac{a');
       await tester.pump();
 
-      expect(find.text('Unmatched brace.'), findsOneWidget);
+      expect(find.text('This formula has a mistake.'), findsOneWidget);
+      expect(find.text('Unmatched brace.'), findsNothing);
     });
 
     testWidgets('inline math draws in the line', (tester) async {
@@ -482,8 +483,14 @@ void main() {
       editor.replaceAtom(editor.idAt(0), mermaid('oops'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Unknown diagram type.'), findsOneWidget);
+      expect(find.text('This diagram can’t be drawn.'), findsOneWidget);
+      expect(find.textContaining('Unknown diagram type.'), findsNothing);
       expect(find.text('oops'), findsOneWidget);
+
+      await tester.tap(find.text('Details'));
+      await tester.pump();
+
+      expect(find.textContaining('Unknown diagram type.'), findsOneWidget);
     });
   });
 

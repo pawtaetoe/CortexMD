@@ -17,8 +17,10 @@ const _quad = 2;
 const _cubic = 3;
 const _close = 4;
 
-// A layout, or why there is none.
+// A layout, or in words for the user why there is none.
 typedef MathResult = ({MathLayout? layout, String? error});
+
+const _formulaMistake = 'This formula has a mistake.';
 
 // Insertion-ordered, so the first key is the least recently used.
 final _layouts = <(String, bool), MathResult>{};
@@ -33,7 +35,8 @@ MathResult layoutMath(EditorBackend backend, String tex, {required bool display}
   try {
     result = (layout: backend.mathLayout(tex, display: display), error: null);
   } on BridgeError catch (error) {
-    result = (layout: null, error: error.message);
+    debugPrint('Math failed to lay out: ${error.message}');
+    result = (layout: null, error: _formulaMistake);
   }
   if (_layouts.length >= _kept) _layouts.remove(_layouts.keys.first);
   return _layouts[key] = result;

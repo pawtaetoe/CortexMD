@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CortexMD
+Comment=Notes kept as plain Markdown files
+Exec=cortexmd %u
+Icon=cortexmd
+Terminal=false
+Categories=Office;
+MimeType=x-scheme-handler/cortexmd;
+StartupWMClass=md.cortex.app

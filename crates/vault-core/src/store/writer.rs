@@ -127,7 +127,7 @@ impl VaultWriter {
             let _guard = writer.lock.write()?;
             record_format(&writer.store.root)?;
             writer.store.recover()?;
-            writer.store.prune_history()?;
+            writer.store.prune_history(now())?;
             if serving {
                 writer.store.prune_sync()?;
             }
@@ -319,6 +319,13 @@ impl VaultWriter {
     pub fn forget_binned(&mut self, batch: i64) -> Result<bool> {
         let _guard = self.lock.write()?;
         self.store.state.forget_binned(batch)
+    }
+
+    // The pruning `open` runs, at a chosen time, so tests need not wait 30 days.
+    #[cfg(test)]
+    pub(crate) fn prune_at(&mut self, now: i64) -> Result<()> {
+        let _guard = self.lock.write()?;
+        self.store.prune_history(now)
     }
 
     pub fn mark_external(&mut self, page_id: &str) -> Result<()> {
@@ -805,8 +812,9 @@ impl Store {
         Ok(())
     }
 
-    fn prune_history(&mut self) -> Result<()> {
-        for hash in self.state.prune_history(now() - HISTORY_RETENTION_SECS)? {
+    // Drops history and Bin batches past retention as of `now`, then their unused blobs.
+    fn prune_history(&mut self, now: i64) -> Result<()> {
+        for hash in self.state.prune_history(now - HISTORY_RETENTION_SECS)? {
             match fs::remove_file(self.history_dir.join(hash.as_str())) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
                 _ => {}

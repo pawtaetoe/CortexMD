@@ -3948,6 +3948,94 @@ mod tests {
         assert!(vault.read(&note("a.md")).is_err());
     }
 
+    const DAY: i64 = 24 * 60 * 60;
+
+    // Bins `path`; returns its batch, when it was binned and its bytes' hash.
+    fn bin(vault: &mut Vault, path: &str, body: &str) -> (i64, i64, RevHash) {
+        let rev = put(vault, path, body, "hybrid");
+        vault.bin_page(&note(path), &rev, &human()).unwrap();
+        let entry = vault
+            .bin_entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.pages[0].path.as_str() == path)
+            .unwrap();
+        (entry.batch, entry.binned_at, entry.pages[0].hash.clone())
+    }
+
+    fn purge_at(vault: &mut Vault, now: i64) {
+        vault.writer_mut().unwrap().prune_at(now).unwrap();
+    }
+
+    #[test]
+    fn a_binned_page_stays_through_its_30th_day() {
+        let (_dir, mut vault) = setup();
+        let (batch, at, hash) = bin(&mut vault, "a.md", "Body\n");
+
+        purge_at(&mut vault, at + 30 * DAY - 3600);
+        assert_eq!(vault.bin_entries().unwrap()[0].batch, batch);
+        purge_at(&mut vault, at + 30 * DAY);
+        assert_eq!(vault.bin_entries().unwrap()[0].batch, batch);
+        assert!(vault.writer().unwrap().history_version(&hash).is_ok());
+    }
+
+    #[test]
+    fn a_binned_page_is_deleted_for_good_once_30_days_have_passed() {
+        let (_dir, mut vault) = setup();
+        let (batch, at, hash) = bin(&mut vault, "a.md", "Body\n");
+
+        purge_at(&mut vault, at + 30 * DAY + 1);
+        assert!(vault.bin_entries().unwrap().is_empty());
+        assert!(matches!(
+            vault.writer().unwrap().history_version(&hash),
+            Err(VaultError::NotFound(_))
+        ));
+        assert!(matches!(
+            vault.restore_binned(batch, &human()),
+            Err(VaultError::NotFound(_))
+        ));
+        assert!(vault.read(&note("a.md")).is_err());
+    }
+
+    #[test]
+    fn a_page_restored_before_its_30_days_outlives_the_purge() {
+        let (_dir, mut vault) = setup();
+        let (batch, at, _) = bin(&mut vault, "a.md", "Body\n");
+        vault.restore_binned(batch, &human()).unwrap();
+
+        purge_at(&mut vault, at + 31 * DAY);
+        assert!(vault.bin_entries().unwrap().is_empty());
+        assert!(text(&vault, "a.md").ends_with("Body\n"));
+    }
+
+    #[test]
+    fn purging_the_bin_of_a_sync_server_logs_no_change() {
+        let (_dir, mut vault) = setup();
+        vault.serve_sync().unwrap();
+        let (_, at, _) = bin(&mut vault, "gone.md", "Gone\n");
+        let (kept, _, _) = bin(&mut vault, "kept.md", "Kept\n");
+        vault.restore_binned(kept, &human()).unwrap();
+        fn conn(vault: &Vault) -> &rusqlite::Connection {
+            vault.writer().unwrap().state().conn()
+        }
+        let seq = crate::sync::log::max_seq(conn(&vault)).unwrap();
+
+        purge_at(&mut vault, at + 31 * DAY);
+        // Clients see the same log: the delete stays a tombstone, the restore stays live.
+        assert_eq!(crate::sync::log::max_seq(conn(&vault)).unwrap(), seq);
+        let latest = |path: &str| {
+            crate::sync::log::latest(conn(&vault), path)
+                .unwrap()
+                .unwrap()
+                .0
+        };
+        assert_eq!(latest("gone.md"), None);
+        assert_eq!(
+            latest("kept.md"),
+            Some(vault.read(&note("kept.md")).unwrap().1)
+        );
+    }
+
     #[test]
     fn a_duplicate_copies_sub_pages_and_points_its_links_at_the_copies() {
         let (_dir, mut vault) = setup();

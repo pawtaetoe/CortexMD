@@ -3,7 +3,6 @@
 
 use std::future::Future;
 use std::path::Path;
-use std::sync::Arc;
 
 use app_core::sides::Side;
 use app_core::{CommandError, Platform, Stores};
@@ -419,6 +418,8 @@ pub(crate) fn side_named(id: &str) -> Result<Side, BridgeError> {
 // benches never touch the user's keyring.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn stores(data_dir: &Path, isolated: bool) -> (Platform, Stores) {
+    use std::sync::Arc;
+
     use app_core::public_links::KeyringAddresses;
     use app_core::secret_store::Keyring;
 

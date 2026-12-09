@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
+use crate::agent_endpoint as endpoint;
 use crate::api::app::{BridgeError, CortexApp};
-use crate::core_calls::{on_runtime, typed};
 
 // The endpoint as Settings shows it: `status` is `off`, `running`, `portInUse` or `failed`;
 // `token_saved` false when the token lasts this session only.
@@ -22,30 +22,25 @@ pub struct AgentAccess {
 
 impl CortexApp {
     pub async fn agent_access(&self) -> Result<AgentAccess, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.agent_access_info().await?) }).await
+        endpoint::access(Arc::clone(&self.app)).await
     }
 
     pub async fn set_agent_access(&self, enabled: bool) -> Result<AgentAccess, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.set_agent_access(enabled).await?) }).await
+        endpoint::set_enabled(Arc::clone(&self.app), enabled).await
     }
 
     pub async fn set_agent_port(&self, port: u16) -> Result<AgentAccess, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.set_agent_port(port).await?) }).await
+        endpoint::set_port(Arc::clone(&self.app), port).await
     }
 
     // A new token; agents need the MCP config copied again.
     pub async fn new_agent_token(&self) -> Result<AgentAccess, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.new_agent_token().await?) }).await
+        endpoint::new_token(Arc::clone(&self.app)).await
     }
 
     // The MCP client config, with the endpoint's address and token, to paste into an agent.
     pub async fn agent_mcp_config(&self) -> Result<String, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move { Ok(app.agent_mcp_config().await?) }).await
+        endpoint::mcp_config(Arc::clone(&self.app)).await
     }
 }
 

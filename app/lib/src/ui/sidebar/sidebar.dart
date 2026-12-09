@@ -1,4 +1,4 @@
-// The sidebar (docs/03 §4 item 0): New page, the title search, the page trees (Server,
+// The sidebar (docs/03 §4 item 0): New page, the full-text search, the page trees (Server,
 // Shared with me and Spaces above Local while a server is open, each folding on its own),
 // and Settings at the foot, with the Bin there too when only Local shows.
 import 'package:flutter/foundation.dart';
@@ -16,6 +16,7 @@ import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import 'pinned_section.dart';
+import 'search_results.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
 
@@ -48,8 +49,20 @@ class Sidebar extends StatelessWidget {
               const SizedBox(height: Space.md),
               _SearchField(onChanged: sidebar.search),
               const SizedBox(height: Space.md),
+              // The search's results take the trees' place while the box holds words.
               Expanded(
-                child: _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
+                child: ValueSelector<String, bool>(
+                  listenable: sidebar.filter,
+                  select: (query) => query.trim().isNotEmpty,
+                  builder: (context, searching, _) => searching
+                      ? SearchResultsList(
+                          workspace: workspace,
+                          onOpen: onOpen,
+                          touch: phone,
+                          skeleton: const _TreeSkeleton(),
+                        )
+                      : _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
+                ),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
               if (!phone) ...[
@@ -156,6 +169,7 @@ class _SearchField extends StatelessWidget {
       style: TextStyle(fontSize: Font.ui, color: palette.text),
       decoration: InputDecoration(
         isDense: true,
+        // Searches what pages say, not only their titles.
         hintText: 'Search pages',
         hintStyle: TextStyle(color: palette.faint),
         prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
@@ -293,7 +307,6 @@ class SideSection extends StatelessWidget {
           if (sidebar.foldedOf(section.id).value) return const SliverToBoxAdapter();
           return SliverToBoxAdapter(
             child: _NoRows(
-              searching: sidebar.filter.value.trim().isNotEmpty,
               onNewPage: section.writable ? () => workspace.newPage(section.id) : null,
             ),
           );
@@ -336,21 +349,14 @@ class SideSection extends StatelessWidget {
 }
 
 class _NoRows extends StatelessWidget {
-  const _NoRows({required this.searching, required this.onNewPage});
+  const _NoRows({required this.onNewPage});
 
-  final bool searching;
   final VoidCallback? onNewPage;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
-    if (searching) {
-      return Padding(
-        padding: const EdgeInsets.all(Space.sm),
-        child: Text('No page titles match.', style: words),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.all(Space.sm),
       child: Column(

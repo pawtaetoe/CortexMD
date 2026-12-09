@@ -1,6 +1,7 @@
 // The shell end to end over an in-memory app-core.
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/state/sidebar_search.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
@@ -58,13 +59,13 @@ void main() {
     expect(find.text('Journal'), findsNWidgets(3));
   });
 
-  testWidgets('the search box keeps the matching titles', (tester) async {
+  testWidgets('the search box lists the pages whose text matches', (tester) async {
     await pumpShell(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Search pages'), 'spike');
+    await tester.pump(searchDelay);
     await tester.pumpAndSettle();
 
     expect(find.text('Editor spike'), findsOneWidget);
-    expect(find.text('Projects'), findsOneWidget);
     expect(find.text('Journal'), findsNothing);
   });
 

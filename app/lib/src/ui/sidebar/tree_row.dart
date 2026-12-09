@@ -76,7 +76,7 @@ class TreeRowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final row = shown.row;
     final path = row.path;
-    final hasChildren = row.descendants > 0 && shown.parentTitle == null;
+    final hasChildren = row.descendants > 0;
     final caret = SizedBox(
       width: touch ? touchTarget - Space.sm : _caretWidth,
       child: hasChildren
@@ -520,7 +520,6 @@ class RowBody extends StatelessWidget {
     final palette = Palette.of(context);
     final row = shown.row;
     final folder = row.path == null;
-    final parent = shown.parentTitle;
     final title = Text(
       row.title,
       maxLines: 1,
@@ -545,17 +544,6 @@ class RowBody extends StatelessWidget {
           Flexible(
             child: folder ? title : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
           ),
-          if (parent != null) ...[
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                parent,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
-              ),
-            ),
-          ],
           ?mark,
         ],
       ),

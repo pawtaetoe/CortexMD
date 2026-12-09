@@ -36,6 +36,7 @@ import 'phone_nav.dart';
 import 'pins.dart';
 import 'recents.dart';
 import 'sync_watch.dart';
+import 'sidebar_search.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
@@ -59,6 +60,8 @@ class Workspace {
       issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    // Made now, so it hears the first words typed.
+    pageSearch = SidebarSearch(backend, sidebar.filter);
     palette = PaletteState(
       backend,
       commands: _commands,
@@ -69,6 +72,8 @@ class Workspace {
 
   final Backend backend;
   final SidebarState sidebar;
+  // The sidebar's full-text search over what its search box holds.
+  late final SidebarSearch pageSearch;
   final Appearance appearance;
   final Spelling spelling;
   final Recents recents;
@@ -168,6 +173,7 @@ class Workspace {
     calendar.dispose();
     spelling.dispose();
     tasks.dispose();
+    pageSearch.dispose();
     _vaultChanges.close();
   }
 

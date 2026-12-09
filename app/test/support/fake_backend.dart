@@ -359,12 +359,20 @@ class FakeBackend implements Backend {
   String docOf(String markdown) => markdown;
 
   @override
-  Future<List<SearchHit>> search(String query) async => [
-    for (final side in pages.values)
-      for (final MapEntry(key: path, value: title) in side.entries)
-        if (title.toLowerCase().contains(query.toLowerCase()))
-          SearchHit(path: path, title: title, snippet: 'Body of $title.'),
-  ];
+  Future<List<SearchHit>> search(String query) async {
+    searches.add(query);
+    if (searchFails) throw BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
+    return [
+      for (final side in pages.values)
+        for (final MapEntry(key: path, value: title) in side.entries)
+          if ('$title Body of $title.'.toLowerCase().contains(query.toLowerCase()))
+            SearchHit(path: path, title: title, snippet: 'Body of $title.'),
+    ];
+  }
+
+  // The queries searched, in order; and whether a search fails.
+  final searches = <String>[];
+  var searchFails = false;
 
   @override
   Future<String> createPage(String side) async {

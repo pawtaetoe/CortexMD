@@ -131,6 +131,7 @@ class Workspace {
     final titles = sidebar.pageTitles;
     views.load(_root);
     pageFonts.load(_root);
+    spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);

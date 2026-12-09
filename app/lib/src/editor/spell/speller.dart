@@ -14,7 +14,7 @@ abstract interface class Speller {
   // Into the personal dictionary; throws a BridgeError in words when it can't be written.
   Future<void> add(String word);
 
-  // Not flagged again until the app closes.
+  // Not flagged again by this checker.
   void ignore(String word);
 }
 
@@ -24,4 +24,7 @@ abstract interface class SpellSource {
   ValueListenable<Speller?> get speller;
 
   void failed(String words);
+
+  // Not flagged again in this vault on this device, by any checker opened later too.
+  void ignore(String word);
 }

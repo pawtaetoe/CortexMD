@@ -97,7 +97,97 @@ impl From<Choice> for FolderChoice {
     }
 }
 
+// The open vault as its notices tell it (React's App notices): `root` None when none
+// opened; `fallback` the chosen folder that couldn't open at launch, so this one opened;
+// `network` on a network drive; and the pages renamed or left out on opening it, told
+// once: a second read has none.
+pub struct VaultFacts {
+    pub root: Option<String>,
+    pub read_only: bool,
+    pub network: bool,
+    pub fallback: Option<FallbackVault>,
+    pub renamed: Vec<RenamedPage>,
+    pub too_long: Vec<String>,
+    pub kept: Vec<KeptName>,
+}
+
+// The folder that couldn't open; `reason` says why and what to do.
+#[derive(Deserialize)]
+pub struct FallbackVault {
+    pub name: String,
+    pub reason: String,
+}
+
+// A page renamed so every system can hold it; paths from the vault root.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenamedPage {
+    pub from: String,
+    pub to: String,
+    pub links_updated: bool,
+}
+
+// A page that kept a name some systems don't allow: `reason` is `inUse`, `noPermission`,
+// `noFreeName` or `failed`.
+#[derive(Deserialize)]
+pub struct KeptName {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+enum Launched {
+    #[serde(rename_all = "camelCase")]
+    Open {
+        root: String,
+        read_only: bool,
+        network: bool,
+        unavailable: Option<FallbackVault>,
+        renamed: Vec<RenamedPage>,
+        too_long: Vec<String>,
+        kept: Vec<KeptName>,
+    },
+    Failed {},
+}
+
 impl CortexApp {
+    // The open vault and what its notices say; reading it takes the renames.
+    pub async fn vault_facts(&self) -> Result<VaultFacts, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            Ok(match typed(app.vault_info().await?)? {
+                Launched::Open {
+                    root,
+                    read_only,
+                    network,
+                    unavailable,
+                    renamed,
+                    too_long,
+                    kept,
+                } => VaultFacts {
+                    root: Some(root),
+                    read_only,
+                    network,
+                    fallback: unavailable,
+                    renamed,
+                    too_long,
+                    kept,
+                },
+                Launched::Failed {} => VaultFacts {
+                    root: None,
+                    read_only: false,
+                    network: false,
+                    fallback: None,
+                    renamed: Vec::new(),
+                    too_long: Vec::new(),
+                    kept: Vec::new(),
+                },
+            })
+        })
+        .await
+    }
+
     // The vault folders opened on this device, most recent first.
     pub async fn list_vaults(&self) -> Result<Vec<KnownVault>, BridgeError> {
         let app = Arc::clone(&self.app);
@@ -172,6 +262,17 @@ mod tests {
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].name, "Notes");
         assert!(listed.len() >= 2, "the first vault stays listed");
+    }
+
+    #[test]
+    fn a_freshly_opened_vault_has_its_root_and_nothing_to_tell() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let facts = runtime().block_on(app.vault_facts()).unwrap();
+        assert!(facts.root.is_some());
+        assert!(!facts.read_only);
+        assert!(facts.fallback.is_none());
+        assert!(facts.renamed.is_empty() && facts.too_long.is_empty() && facts.kept.is_empty());
     }
 
     #[test]

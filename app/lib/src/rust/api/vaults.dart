@@ -7,8 +7,26 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Choice`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Choice`, `Launched`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
+
+class FallbackVault {
+  final String name;
+  final String reason;
+
+  const FallbackVault({required this.name, required this.reason});
+
+  @override
+  int get hashCode => name.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FallbackVault &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          reason == other.reason;
+}
 
 class FolderChoice {
   final String status;
@@ -53,6 +71,24 @@ class FolderChoice {
           more == other.more;
 }
 
+class KeptName {
+  final String path;
+  final String reason;
+
+  const KeptName({required this.path, required this.reason});
+
+  @override
+  int get hashCode => path.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeptName &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          reason == other.reason;
+}
+
 class KnownVault {
   final String root;
   final String name;
@@ -73,4 +109,67 @@ class KnownVault {
           name == other.name &&
           open == other.open &&
           unavailable == other.unavailable;
+}
+
+class RenamedPage {
+  final String from;
+  final String to;
+  final bool linksUpdated;
+
+  const RenamedPage({required this.from, required this.to, required this.linksUpdated});
+
+  @override
+  int get hashCode => from.hashCode ^ to.hashCode ^ linksUpdated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RenamedPage &&
+          runtimeType == other.runtimeType &&
+          from == other.from &&
+          to == other.to &&
+          linksUpdated == other.linksUpdated;
+}
+
+class VaultFacts {
+  final String? root;
+  final bool readOnly;
+  final bool network;
+  final FallbackVault? fallback;
+  final List<RenamedPage> renamed;
+  final List<String> tooLong;
+  final List<KeptName> kept;
+
+  const VaultFacts({
+    this.root,
+    required this.readOnly,
+    required this.network,
+    this.fallback,
+    required this.renamed,
+    required this.tooLong,
+    required this.kept,
+  });
+
+  @override
+  int get hashCode =>
+      root.hashCode ^
+      readOnly.hashCode ^
+      network.hashCode ^
+      fallback.hashCode ^
+      renamed.hashCode ^
+      tooLong.hashCode ^
+      kept.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VaultFacts &&
+          runtimeType == other.runtimeType &&
+          root == other.root &&
+          readOnly == other.readOnly &&
+          network == other.network &&
+          fallback == other.fallback &&
+          renamed == other.renamed &&
+          tooLong == other.tooLong &&
+          kept == other.kept;
 }

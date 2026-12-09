@@ -552,6 +552,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required LinkChange change,
   });
 
+  Future<VaultFacts> vaultFacts();
+
   Future<bool> vaultReadOnly();
 
   Future<String?> vaultRoot();

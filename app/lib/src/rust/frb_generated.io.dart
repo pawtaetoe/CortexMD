@@ -141,6 +141,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FallbackVault dco_decode_box_autoadd_fallback_vault(dynamic raw);
+
+  @protected
   GitHubProblem dco_decode_box_autoadd_git_hub_problem(dynamic raw);
 
   @protected
@@ -243,6 +246,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FallbackVault dco_decode_fallback_vault(dynamic raw);
+
+  @protected
   FolderChoice dco_decode_folder_choice(dynamic raw);
 
   @protected
@@ -307,6 +313,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink dco_decode_join_link(dynamic raw);
+
+  @protected
+  KeptName dco_decode_kept_name(dynamic raw);
 
   @protected
   KnownVault dco_decode_known_vault(dynamic raw);
@@ -390,6 +399,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<IssueSummary> dco_decode_list_issue_summary(dynamic raw);
 
   @protected
+  List<KeptName> dco_decode_list_kept_name(dynamic raw);
+
+  @protected
   List<KnownVault> dco_decode_list_known_vault(dynamic raw);
 
   @protected
@@ -451,6 +463,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RelatedPage> dco_decode_list_related_page(dynamic raw);
+
+  @protected
+  List<RenamedPage> dco_decode_list_renamed_page(dynamic raw);
 
   @protected
   List<RepoChoice> dco_decode_list_repo_choice(dynamic raw);
@@ -570,6 +585,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FallbackVault? dco_decode_opt_box_autoadd_fallback_vault(dynamic raw);
+
+  @protected
   GitHubProblem? dco_decode_opt_box_autoadd_git_hub_problem(dynamic raw);
 
   @protected
@@ -670,6 +688,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RelatedPage dco_decode_related_page(dynamic raw);
+
+  @protected
+  RenamedPage dco_decode_renamed_page(dynamic raw);
 
   @protected
   RepoChoice dco_decode_repo_choice(dynamic raw);
@@ -819,6 +840,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
+  VaultFacts dco_decode_vault_facts(dynamic raw);
+
+  @protected
   ViewRow dco_decode_view_row(dynamic raw);
 
   @protected
@@ -923,6 +947,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FallbackVault sse_decode_box_autoadd_fallback_vault(SseDeserializer deserializer);
+
+  @protected
   GitHubProblem sse_decode_box_autoadd_git_hub_problem(SseDeserializer deserializer);
 
   @protected
@@ -1025,6 +1052,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FallbackVault sse_decode_fallback_vault(SseDeserializer deserializer);
+
+  @protected
   FolderChoice sse_decode_folder_choice(SseDeserializer deserializer);
 
   @protected
@@ -1089,6 +1119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink sse_decode_join_link(SseDeserializer deserializer);
+
+  @protected
+  KeptName sse_decode_kept_name(SseDeserializer deserializer);
 
   @protected
   KnownVault sse_decode_known_vault(SseDeserializer deserializer);
@@ -1172,6 +1205,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<IssueSummary> sse_decode_list_issue_summary(SseDeserializer deserializer);
 
   @protected
+  List<KeptName> sse_decode_list_kept_name(SseDeserializer deserializer);
+
+  @protected
   List<KnownVault> sse_decode_list_known_vault(SseDeserializer deserializer);
 
   @protected
@@ -1233,6 +1269,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RelatedPage> sse_decode_list_related_page(SseDeserializer deserializer);
+
+  @protected
+  List<RenamedPage> sse_decode_list_renamed_page(SseDeserializer deserializer);
 
   @protected
   List<RepoChoice> sse_decode_list_repo_choice(SseDeserializer deserializer);
@@ -1352,6 +1391,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FallbackVault? sse_decode_opt_box_autoadd_fallback_vault(SseDeserializer deserializer);
+
+  @protected
   GitHubProblem? sse_decode_opt_box_autoadd_git_hub_problem(SseDeserializer deserializer);
 
   @protected
@@ -1452,6 +1494,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RelatedPage sse_decode_related_page(SseDeserializer deserializer);
+
+  @protected
+  RenamedPage sse_decode_renamed_page(SseDeserializer deserializer);
 
   @protected
   RepoChoice sse_decode_repo_choice(SseDeserializer deserializer);
@@ -1601,6 +1646,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
+  VaultFacts sse_decode_vault_facts(SseDeserializer deserializer);
+
+  @protected
   ViewRow sse_decode_view_row(SseDeserializer deserializer);
 
   @protected
@@ -1709,6 +1757,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_fallback_vault(FallbackVault self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_git_hub_problem(GitHubProblem self, SseSerializer serializer);
 
   @protected
@@ -1814,6 +1865,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fallback_vault(FallbackVault self, SseSerializer serializer);
+
+  @protected
   void sse_encode_folder_choice(FolderChoice self, SseSerializer serializer);
 
   @protected
@@ -1878,6 +1932,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_join_link(JoinLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_kept_name(KeptName self, SseSerializer serializer);
 
   @protected
   void sse_encode_known_vault(KnownVault self, SseSerializer serializer);
@@ -1961,6 +2018,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_issue_summary(List<IssueSummary> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_kept_name(List<KeptName> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_known_vault(List<KnownVault> self, SseSerializer serializer);
 
   @protected
@@ -2022,6 +2082,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_related_page(List<RelatedPage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_renamed_page(List<RenamedPage> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_repo_choice(List<RepoChoice> self, SseSerializer serializer);
@@ -2141,6 +2204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_fallback_vault(FallbackVault? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_git_hub_problem(GitHubProblem? self, SseSerializer serializer);
 
   @protected
@@ -2241,6 +2307,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_related_page(RelatedPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_renamed_page(RenamedPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_repo_choice(RepoChoice self, SseSerializer serializer);
@@ -2388,6 +2457,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vault_facts(VaultFacts self, SseSerializer serializer);
 
   @protected
   void sse_encode_view_row(ViewRow self, SseSerializer serializer);

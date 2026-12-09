@@ -22,6 +22,7 @@ import 'appearance.dart';
 import 'calendar_state.dart';
 import 'issues_state.dart';
 import 'notices.dart';
+import 'page_actions.dart';
 import 'page_paths.dart';
 import 'page_fonts.dart';
 import 'page_store.dart';
@@ -277,10 +278,10 @@ class Workspace {
     return decoded is List ? decoded.whereType<String>() : const [];
   }
 
-  // Opens a task's page with the caret on its line.
-  Future<void> openTask(TaskItem task) {
+  // Opens a task's page with the caret on its line, here or in a new tab.
+  Future<void> openTask(TaskItem task, [OpenIn where = OpenIn.here]) {
     pages.reveal.value = (path: task.path, words: task.text);
-    return openPage(task.path, task.title);
+    return openPageIn(task.path, task.title, where);
   }
 
   // Opens the page in the active tab once it is read, so the last view stays until the

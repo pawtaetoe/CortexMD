@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/tree.dart';
 import '../../state/page_actions.dart';
 import '../../state/sidebar_state.dart';
+import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../page/page_menu.dart';
 import '../popup.dart';
@@ -19,8 +20,8 @@ class Sidebar extends StatelessWidget {
   const Sidebar({super.key, required this.workspace, required this.onOpen, this.phone = false});
 
   final Workspace workspace;
-  // Opens a page, its title morphing from the row.
-  final void Function(String path, String title) onOpen;
+  // Opens a page, its title morphing from the row, or in a new tab as the click asked.
+  final PageOpener onOpen;
   // On a phone the bottom bar has the Calendar, Tasks and Settings, and rows are taller.
   final bool phone;
 
@@ -163,7 +164,7 @@ class _Trees extends StatelessWidget {
   const _Trees({required this.workspace, required this.onOpen, required this.touch});
 
   final Workspace workspace;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
   final bool touch;
 
   @override
@@ -245,7 +246,7 @@ class SideSection extends StatelessWidget {
 
   final Workspace workspace;
   final Section section;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
   final bool touch;
 
   @override

@@ -1,10 +1,12 @@
-// The command palette (Ctrl+K, docs/03 §4 item 6): recent pages and commands, and a search
+// The command palette (Ctrl+K, ⌘K on macOS, docs/03 §4 item 6): recent pages and commands, and a search
 // box over app-core's search. Its backdrop fades in and its panel grows from 0.98 over
 // 120 ms (a fade alone under reduced motion); ↑/↓ select, Enter opens or runs, Esc closes.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../state/palette_state.dart';
+import '../../state/tabs_state.dart';
+import '../keys.dart';
 import '../motion.dart';
 import '../selector.dart';
 import '../title_morph.dart';
@@ -23,7 +25,7 @@ class PaletteLayer extends StatelessWidget {
   });
 
   final PaletteState palette;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
   // A phone's Search: the whole screen above the bottom bar, with no backdrop.
   final bool fullScreen;
 
@@ -107,7 +109,7 @@ class CommandPalette extends StatefulWidget {
   });
 
   final PaletteState palette;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
   final bool fullScreen;
 
   @override
@@ -141,11 +143,12 @@ class _CommandPaletteState extends State<CommandPalette> {
     super.dispose();
   }
 
-  void _choose(PaletteItem item) {
+  // Opens a page where the click asked, or runs a command.
+  void _choose(PaletteItem item, [OpenIn where = OpenIn.here]) {
     switch (item) {
       case PageItem(:final path, :final title):
         // The title morphs from the result, which stays up while the palette fades.
-        widget.onOpen(path, title);
+        widget.onOpen(path, title, where);
         _palette.hide();
       case CommandItem(:final command):
         _palette.hide();
@@ -272,7 +275,7 @@ class _Results extends StatelessWidget {
   const _Results({required this.palette, required this.onChoose, this.fill = false});
 
   final PaletteState palette;
-  final ValueChanged<PaletteItem> onChoose;
+  final void Function(PaletteItem item, [OpenIn where]) onChoose;
   // Whether the list takes all the height it is given, as a phone's Search does.
   final bool fill;
 
@@ -311,7 +314,8 @@ class _Results extends StatelessWidget {
             builder: (context, selected, _) => ResultRow(
               item: items[index],
               selected: selected,
-              onTap: () => onChoose(items[index]),
+              onTap: () => onChoose(items[index], clickIntent()),
+              onMiddleClick: () => onChoose(items[index], clickIntent(middle: true)),
             ),
           ),
         );
@@ -352,11 +356,18 @@ IconData _commandIcon(String id) => switch (id) {
 
 // One page or command; public so render-scope tests can count its rebuilds.
 class ResultRow extends StatelessWidget {
-  const ResultRow({super.key, required this.item, required this.selected, required this.onTap});
+  const ResultRow({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.onTap,
+    required this.onMiddleClick,
+  });
 
   final PaletteItem item;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback onMiddleClick;
 
   @override
   Widget build(BuildContext context) {
@@ -380,6 +391,7 @@ class ResultRow extends StatelessWidget {
       selected: selected,
       child: GestureDetector(
         onTap: onTap,
+        onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 6),
           padding: const EdgeInsets.symmetric(horizontal: 10),

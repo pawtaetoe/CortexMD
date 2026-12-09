@@ -9,8 +9,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../state/breadcrumbs.dart';
+import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
+import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../keys.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
@@ -61,11 +64,16 @@ class Breadcrumbs extends StatelessWidget {
         : BreadcrumbTrail(crumbs: trail.crumbs, onOpen: _open),
   );
 
-  // The open page is already open; any other opens in this tab.
-  void _open(CrumbPage page) {
-    if (page.path != path) workspace.openPage(page.path, page.title);
+  // The open page is already open here; any other opens where the click asked.
+  void _open(CrumbPage page, OpenIn where) {
+    if (page.path != path || where != OpenIn.here) {
+      workspace.openPageIn(page.path, page.title, where);
+    }
   }
 }
+
+// Opens a crumb's page where the click asked.
+typedef CrumbOpener = void Function(CrumbPage page, OpenIn where);
 
 // A phone's top bar keeps only the crumb before the page, then a slash; nothing at a lone
 // side's top level.
@@ -92,7 +100,7 @@ class ParentCrumb extends StatelessWidget {
                 Flexible(
                   child: _CrumbButton(
                     crumb: parent,
-                    onOpen: (page) => workspace.openPage(page.path, page.title),
+                    onOpen: (page, where) => workspace.openPageIn(page.path, page.title, where),
                     tall: true,
                   ),
                 ),
@@ -113,7 +121,7 @@ class BreadcrumbTrail extends StatelessWidget {
   const BreadcrumbTrail({super.key, required this.crumbs, required this.onOpen});
 
   final List<Crumb> crumbs;
-  final ValueChanged<CrumbPage> onOpen;
+  final CrumbOpener onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -169,15 +177,11 @@ class BreadcrumbTrail extends StatelessWidget {
 }
 
 // The menu of `pages`, `checked` marked, each opening its page.
-void _showPages(
-  BuildContext button,
-  List<CrumbPage> pages,
-  String? checked,
-  ValueChanged<CrumbPage> onOpen,
-) => showMenuFrom(button, [
-  for (final page in pages)
-    MenuEntry(page.title, () => onOpen(page), checked: page.path == checked),
-]);
+void _showPages(BuildContext button, List<CrumbPage> pages, String? checked, CrumbOpener onOpen) =>
+    showMenuFrom(button, [
+      for (final page in pages)
+        MenuEntry(page.title, () => onOpen(page, clickIntent()), checked: page.path == checked),
+    ]);
 
 TextStyle _crumbStyle(Palette palette, {bool current = false}) =>
     TextStyle(fontSize: Font.ui - 1, color: current ? palette.text : palette.muted);
@@ -186,7 +190,7 @@ class _CrumbButton extends StatelessWidget {
   const _CrumbButton({required this.crumb, required this.onOpen, this.tall = false});
 
   final Crumb crumb;
-  final ValueChanged<CrumbPage> onOpen;
+  final CrumbOpener onOpen;
   // A finger's height, on a phone's top bar.
   final bool tall;
 
@@ -216,8 +220,11 @@ class _CrumbButton extends StatelessWidget {
         builder: (button) => Pressable(
           // A side or a folder with no page lists what is in it.
           onPressed: path != null
-              ? () => onOpen((path: path, title: crumb.title))
+              ? () => onOpen((path: path, title: crumb.title), clickIntent())
               : () => _showPages(button, crumb.beside, crumb.checked, onOpen),
+          onMiddleClick: path == null
+              ? null
+              : () => onOpen((path: path, title: crumb.title), clickIntent(middle: true)),
           label: path != null ? null : 'Show pages in ${crumb.title}',
           padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 13 : 2),
           child: path != null ? text : ExcludeSemantics(child: text),
@@ -232,7 +239,7 @@ class _Folded extends StatelessWidget {
   const _Folded({required this.crumbs, required this.onOpen});
 
   final List<Crumb> crumbs;
-  final ValueChanged<CrumbPage> onOpen;
+  final CrumbOpener onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -242,7 +249,9 @@ class _Folded extends StatelessWidget {
         onPressed: () => showMenuFrom(button, [
           for (final crumb in crumbs)
             MenuEntry(crumb.title, () {
-              if (crumb.path case final path?) onOpen((path: path, title: crumb.title));
+              if (crumb.path case final path?) {
+                onOpen((path: path, title: crumb.title), clickIntent());
+              }
             }, enabled: crumb.path != null),
         ]),
         label: 'Show ${crumbs.map((crumb) => crumb.title).join(' / ')}',
@@ -258,7 +267,7 @@ class _BesideButton extends StatelessWidget {
   const _BesideButton({required this.crumb, required this.onOpen});
 
   final Crumb crumb;
-  final ValueChanged<CrumbPage> onOpen;
+  final CrumbOpener onOpen;
 
   @override
   Widget build(BuildContext context) {

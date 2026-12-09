@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import '../../state/tabs_state.dart';
 import '../flip.dart';
+import '../keys.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -172,6 +173,7 @@ class _TabStripState extends State<TabStrip> {
                   _EndButton(
                     onPressed: (_) => _tabs.open(const NewTabTarget()),
                     label: 'New tab',
+                    tooltip: 'New tab (${keyLabel('T')})',
                     icon: Icons.add,
                   ),
                   if (overflows)
@@ -250,11 +252,18 @@ class _TabStripState extends State<TabStrip> {
 
 // A button after the tabs, a fixed width so the tabs' room is known.
 class _EndButton extends StatelessWidget {
-  const _EndButton({required this.onPressed, required this.label, required this.icon});
+  const _EndButton({
+    required this.onPressed,
+    required this.label,
+    required this.icon,
+    this.tooltip,
+  });
 
   final ValueChanged<BuildContext> onPressed;
   final String label;
   final IconData icon;
+  // Shown on hover, with the shortcut; the label otherwise.
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -263,11 +272,15 @@ class _EndButton extends StatelessWidget {
       width: _endButton,
       child: Padding(
         padding: const EdgeInsets.only(left: Space.xs, bottom: Space.xs),
-        child: Pressable(
-          onPressed: () => onPressed(context),
-          label: label,
-          padding: const EdgeInsets.all(5),
-          child: Icon(icon, size: 16, color: palette.muted),
+        child: Tooltip(
+          message: tooltip ?? label,
+          excludeFromSemantics: true,
+          child: Pressable(
+            onPressed: () => onPressed(context),
+            label: label,
+            padding: const EdgeInsets.all(5),
+            child: Icon(icon, size: 16, color: palette.muted),
+          ),
         ),
       ),
     );
@@ -567,11 +580,15 @@ class TabFace extends StatelessWidget {
                     ),
                     Opacity(
                       opacity: showClose ? 1 : 0,
-                      child: Pressable(
-                        onPressed: showClose ? onClose : null,
-                        label: 'Close $title',
-                        padding: const EdgeInsets.all(2),
-                        child: Icon(Icons.close, size: 13, color: palette.muted),
+                      child: Tooltip(
+                        message: showClose ? 'Close tab (${keyLabel('W')})' : '',
+                        excludeFromSemantics: true,
+                        child: Pressable(
+                          onPressed: showClose ? onClose : null,
+                          label: 'Close $title',
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(Icons.close, size: 13, color: palette.muted),
+                        ),
                       ),
                     ),
                   ],

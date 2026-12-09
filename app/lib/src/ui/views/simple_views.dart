@@ -1,4 +1,4 @@
-// The column the views besides a page share (New tab, Settings, the Bin), and the New tab.
+// The column the views besides a page share (New tab, Settings, the Bin).
 import 'package:flutter/material.dart';
 
 import '../layout.dart';
@@ -56,18 +56,3 @@ class ViewColumn extends StatelessWidget {
 
 TextStyle viewWords(Palette palette) =>
     TextStyle(fontSize: Font.body, height: Font.bodyHeight, color: palette.muted);
-
-class NewTabView extends StatelessWidget {
-  const NewTabView({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return ViewColumn(
-      title: 'New tab',
-      children: [
-        Text('Open a page from the sidebar, or search with Ctrl+K.', style: viewWords(palette)),
-      ],
-    );
-  }
-}

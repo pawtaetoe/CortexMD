@@ -10,7 +10,9 @@ import 'package:flutter/services.dart';
 import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
+import '../../state/tabs_state.dart';
 import '../flip.dart';
+import '../keys.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
@@ -62,7 +64,7 @@ class TreeRowTile extends StatelessWidget {
   final ValueListenable<Map<String, SharedMark>> sharedMarks;
   // Whether its section takes moves.
   final bool writable;
-  final void Function(String path, String title) onOpen;
+  final PageOpener onOpen;
   final void Function(String key) onToggle;
   final void Function(String page, String parent) onDrop;
   final RowMenu onMenu;
@@ -91,7 +93,12 @@ class TreeRowTile extends StatelessWidget {
         shown: shown,
         open: open,
         mark: mark,
-        onPressed: path == null ? () => onToggle(row.key) : () => onOpen(path, row.title),
+        onPressed: path == null
+            ? () => onToggle(row.key)
+            : () => onOpen(path, row.title, clickIntent()),
+        onMiddleClick: path == null
+            ? null
+            : () => onOpen(path, row.title, clickIntent(middle: true)),
       ),
       child: path == null
           ? null
@@ -458,12 +465,15 @@ class RowBody extends StatelessWidget {
     required this.shown,
     required this.open,
     required this.onPressed,
+    this.onMiddleClick,
     this.mark,
   });
 
   final VisibleRow shown;
   final bool open;
   final VoidCallback onPressed;
+  // Opens the page in a new tab behind; none for a folder.
+  final VoidCallback? onMiddleClick;
   // Its shared mark, which listens on its own.
   final Widget? mark;
 
@@ -485,6 +495,7 @@ class RowBody extends StatelessWidget {
     );
     return Pressable(
       onPressed: onPressed,
+      onMiddleClick: onMiddleClick,
       selected: open,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: Row(

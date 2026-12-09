@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../state/appearance.dart';
+import '../state/page_actions.dart';
 import '../state/page_views.dart';
 import '../state/tabs_state.dart';
 import '../state/workspace.dart';
@@ -15,6 +16,7 @@ import 'github/admin_view.dart';
 import 'github/issues_view.dart';
 import 'history/history_sheet.dart';
 import 'join_sheet.dart';
+import 'keys.dart';
 import 'layout.dart';
 import 'motion.dart';
 import 'notice_layer.dart';
@@ -33,7 +35,7 @@ import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'tokens.dart';
 import 'views/bin_view.dart';
-import 'views/simple_views.dart';
+import 'views/new_tab_view.dart';
 
 // Under this window width the sidebar narrows, never below 16 rem.
 const _wideWindow = 1280.0;
@@ -42,7 +44,7 @@ double sidebarWidth(double window) => window >= _wideWindow
     ? Space.sidebarMax
     : (window * 0.3).clamp(Space.sidebarMin, Space.sidebarMax);
 
-// Ctrl+1 to 8 show that tab, Ctrl+9 the last.
+// Ctrl (⌘) +1 to 8 show that tab, +9 the last.
 const _digits = [
   LogicalKeyboardKey.digit1,
   LogicalKeyboardKey.digit2,
@@ -55,16 +57,23 @@ const _digits = [
   LogicalKeyboardKey.digit9,
 ];
 
+// Opens a page, its title flying from where it was clicked; a new tab opens as asked.
+void openFromClick(Workspace workspace, String path, String title, [OpenIn where = OpenIn.here]) {
+  if (where != OpenIn.here) {
+    workspace.openPageIn(path, title, where);
+    return;
+  }
+  titleMorph.launchFrom(path);
+  workspace.openPage(path, title);
+}
+
 class Shell extends StatelessWidget {
   const Shell({super.key, required this.workspace});
 
   final Workspace workspace;
 
-  // Opens a page, its title flying from where it was clicked.
-  void _open(String path, String title) {
-    titleMorph.launchFrom(path);
-    workspace.openPage(path, title);
-  }
+  void _open(String path, String title, [OpenIn where = OpenIn.here]) =>
+      openFromClick(workspace, path, title, where);
 
   @override
   Widget build(BuildContext context) {
@@ -75,19 +84,16 @@ class Shell extends StatelessWidget {
     workspace.pickMoveTarget = (path) => showMovePicker(context, workspace, path);
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _togglePalette,
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _togglePalette,
-        const SingleActivator(LogicalKeyboardKey.keyT, control: true): () =>
-            tabs.open(const NewTabTarget()),
-        const SingleActivator(LogicalKeyboardKey.keyT, control: true, shift: true):
-            workspace.reopenTab,
-        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () =>
-            tabs.close(tabs.activeId.value),
+        command(LogicalKeyboardKey.keyK): _togglePalette,
+        command(LogicalKeyboardKey.keyT): () => tabs.open(const NewTabTarget()),
+        command(LogicalKeyboardKey.keyT, shift: true): workspace.reopenTab,
+        command(LogicalKeyboardKey.keyW): () => tabs.close(tabs.activeId.value),
+        // Ctrl+Tab on every platform, as browsers have it.
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => tabs.step(1),
         const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true): () =>
             tabs.step(-1),
         for (final (index, digit) in _digits.indexed)
-          SingleActivator(digit, control: true): () => tabs.showNumbered(index + 1),
+          command(digit): () => tabs.showNumbered(index + 1),
         // Closes the history sheet wherever the focus is in the window.
         const SingleActivator(LogicalKeyboardKey.escape): () => workspace.history.value = null,
       },
@@ -204,7 +210,9 @@ class MainArea extends StatelessWidget {
                         pages: workspace.pages,
                         backend: workspace.backend,
                         spelling: workspace.spelling,
-                        onOpenPage: workspace.openPage,
+                        // A link held with Ctrl (⌘) opens in a new tab.
+                        onOpenPage: (path, title) =>
+                            workspace.openPageIn(path, title, clickIntent()),
                       ),
                     )
                   // One key for every folder layout, so a layout change keeps the view's state.
@@ -239,7 +247,13 @@ class MainArea extends StatelessWidget {
           ),
       ],
     ),
-    NewTabTarget() => empty ?? const NewTabView(),
+    NewTabTarget() =>
+      empty ??
+          NewTabView(
+            workspace: workspace,
+            onOpen: (path, title, [where = OpenIn.here]) =>
+                openFromClick(workspace, path, title, where),
+          ),
     SettingsTarget() => SettingsView(workspace: workspace),
     BinTarget(:final side) => BinView(workspace: workspace, side: side),
     CalendarTarget() => CalendarView(workspace: workspace),

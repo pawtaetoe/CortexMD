@@ -29,6 +29,21 @@ extension PageActions on Workspace {
     recents.opened(path, title);
   }
 
+  // Opens the page where a click asked (docs/03 §4 item 10): here, or in a new tab behind
+  // or in front of this one.
+  Future<void> openPageIn(String path, String title, OpenIn where) async {
+    switch (where) {
+      case OpenIn.here:
+        await openPage(path, title);
+      case OpenIn.front:
+        await openInNewTab(path, title);
+      case OpenIn.behind:
+        // The tab shows at once; its page is read meanwhile, so it is ready when chosen.
+        tabs.open(PageTarget(path, title), behind: true);
+        await pages.load(path);
+    }
+  }
+
   // The page's path inside its side's vault, as links and files name it.
   Future<void> copyPath(String path) async {
     await Clipboard.setData(ClipboardData(text: plainPath(path)));

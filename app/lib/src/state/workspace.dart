@@ -166,7 +166,8 @@ class Workspace {
     if (!await pages.saveAll()) {
       throw const BridgeError(
         code: 'NOT_SAVED',
-        message: 'Couldn’t save what you typed, so this vault stayed open. Your edits are still '
+        message:
+            'Couldn’t save what you typed, so this vault stayed open. Your edits are still '
             'there.',
       );
     }

@@ -50,10 +50,8 @@ Future<void> showConflictCompare(
             ? child
             : AnimatedBuilder(
                 animation: eased,
-                builder: (context, child) => Transform.translate(
-                  offset: Offset(12 * (1 - eased.value), 0),
-                  child: child,
-                ),
+                builder: (context, child) =>
+                    Transform.translate(offset: Offset(12 * (1 - eased.value), 0), child: child),
                 child: child,
               ),
       );
@@ -224,10 +222,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
               ),
             ),
             const SizedBox(height: Space.sm),
-            LabelButton(
-              'Try again',
-              onPressed: () => setState(() => _hunks = widget.compare()),
-            ),
+            LabelButton('Try again', onPressed: () => setState(() => _hunks = widget.compare())),
           ],
         ),
       );

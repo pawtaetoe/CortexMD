@@ -344,10 +344,7 @@ class _VaultList extends StatelessWidget {
         child: Row(
           children: [
             Expanded(child: detail),
-            LabelButton(
-              'Remove',
-              onPressed: forget == null ? null : () => forget(vault),
-            ),
+            LabelButton('Remove', onPressed: forget == null ? null : () => forget(vault)),
           ],
         ),
       );

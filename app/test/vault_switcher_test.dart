@@ -72,9 +72,7 @@ void main() {
     expect(backend.vaultsOpened, ['chosen']);
   });
 
-  testWidgets('a cancelled pick changes nothing; a refused folder offers another', (
-    tester,
-  ) async {
+  testWidgets('a cancelled pick changes nothing; a refused folder offers another', (tester) async {
     final backend = await pumpShell(tester);
     final workspace = _workspace(tester);
     workspace.pickFolder = () async => null;
@@ -101,9 +99,7 @@ void main() {
     expect(backend.vaultsOpened, isEmpty);
   });
 
-  testWidgets('a vault that can’t open says why, and Remove takes it off the list', (
-    tester,
-  ) async {
+  testWidgets('a vault that can’t open says why, and Remove takes it off the list', (tester) async {
     final backend = FakeBackend()
       ..vaults = const [
         KnownVault(root: '/vault', name: 'vault', open: true),

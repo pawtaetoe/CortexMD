@@ -134,9 +134,7 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
                       const SizedBox(width: Space.sm),
                       LabelButton(
                         'Apply',
-                        onPressed: _busy || port == null || port == access.port
-                            ? null
-                            : _applyPort,
+                        onPressed: _busy || port == null || port == access.port ? null : _applyPort,
                       ),
                     ],
                   ),

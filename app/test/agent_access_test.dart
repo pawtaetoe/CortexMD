@@ -37,9 +37,7 @@ Future<void> _openAgentAccess(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('Advanced shows the endpoint running, and turning it off says Off', (
-    tester,
-  ) async {
+  testWidgets('Advanced shows the endpoint running, and turning it off says Off', (tester) async {
     final backend = await pumpShell(tester);
     await _openAgentAccess(tester);
     expect(find.text('Running on port 7457'), findsOneWidget);

@@ -143,7 +143,10 @@ class _Header extends StatelessWidget {
       children: [
         Flexible(
           child: onVault == null
-              ? Padding(padding: const EdgeInsets.only(left: Space.sm), child: name)
+              ? Padding(
+                  padding: const EdgeInsets.only(left: Space.sm),
+                  child: name,
+                )
               : Pressable(
                   onPressed: onVault,
                   label: 'Vault: $vault. Switch vaults',

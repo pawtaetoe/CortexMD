@@ -22,7 +22,7 @@ pub enum VaultError {
     StaleRev { path: String, current: RevHash },
     // A review quote that matched no passage, or more than one (docs/02 §3, kb_review_note).
     #[error(
-        "the quote “{quote}” matched {matches} places in {path} outside existing review marks and code; quote one passage on one line exactly, with 3–5 words of context if it repeats"
+        "the quote “{quote}” matched {matches} places in this page outside existing review marks and code; quote one passage on one line exactly, with 3–5 words of context if it repeats"
     )]
     AmbiguousQuote {
         path: String,
@@ -30,7 +30,7 @@ pub enum VaultError {
         matches: usize,
     },
     // A sync push that could not merge; the server keeps `current` (docs/02 §4).
-    #[error("{path} changed on the server in a way that doesn't merge with this version")]
+    #[error("This page changed on the server in a way that can’t be merged with your version.")]
     Conflict { path: String, current: RevHash },
     // A manifest asked for changes older than the server keeps, or from another epoch.
     #[error(
@@ -45,7 +45,7 @@ pub enum VaultError {
         "this property can't be changed here because of how the frontmatter is written; edit it in the Markdown file"
     )]
     FrontmatterInvalid,
-    #[error("{path} wasn't saved because its frontmatter {problem}. Fix it and try again.")]
+    #[error("This page wasn’t saved because its details {problem}. Fix them and try again.")]
     FrontmatterRejected { path: String, problem: String },
     #[error("That's CortexMD's own data folder. Choose the vault folder that holds it.")]
     InAppFolder,

@@ -6,6 +6,9 @@ src/webview/codec/
 target/
 .cortex/
 *.log
+# Agent worktrees and personal Claude settings; .claude/settings.json and hooks are shared.
+.claude/worktrees/
+.claude/settings.local.json
 # Built by `yarn sidecar` and `tauri build`.
 src-tauri/binaries/
 src-tauri/gen/schemas/

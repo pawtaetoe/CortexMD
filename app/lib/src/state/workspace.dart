@@ -29,6 +29,7 @@ import 'page_store.dart';
 import 'page_views.dart';
 import 'palette_state.dart';
 import 'phone_nav.dart';
+import 'pins.dart';
 import 'recents.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
@@ -71,6 +72,8 @@ class Workspace {
   late final openViews = OpenViews(backend.device);
   // Pages' own fonts and text sizes.
   late final pageFonts = PageFonts(backend.device, appearance);
+  // Pages pinned to the top of the sidebar.
+  late final pins = Pins(backend.device);
   final CalendarState calendar;
   final TasksState tasks;
   final IssuesState issues;
@@ -134,6 +137,7 @@ class Workspace {
     views.load(_root);
     openViews.load(_root);
     pageFonts.load(_root);
+    pins.load(_root);
     spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
@@ -418,6 +422,7 @@ class Workspace {
     views.followMoves(moves);
     openViews.followMoves(moves);
     pageFonts.followMoves(moves);
+    pins.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its

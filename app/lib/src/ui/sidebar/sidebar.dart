@@ -13,6 +13,7 @@ import '../popup.dart';
 import '../pressable.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
+import 'pinned_section.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
 
@@ -184,6 +185,7 @@ class _Trees extends StatelessWidget {
             final local = sections.indexWhere((section) => section.kind == SideKind.local);
             return CustomScrollView(
               slivers: [
+                PinnedSection(workspace: workspace, onOpen: onOpen, touch: touch),
                 for (final (at, section) in sections.indexed) ...[
                   if (at == firstShared)
                     const SliverToBoxAdapter(child: GroupHeading('Shared with me')),

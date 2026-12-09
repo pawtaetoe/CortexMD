@@ -23,6 +23,7 @@ const _everything = [
   'Open in new tab',
   'Copy file path',
   'Copy page contents',
+  'Pin to sidebar',
   'Duplicate',
   'Rename',
   'Add sub-page',

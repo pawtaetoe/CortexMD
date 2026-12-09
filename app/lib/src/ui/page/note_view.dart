@@ -254,7 +254,7 @@ class _PageBodyState extends State<PageBody> {
         // Shown as they are where the page can't be edited.
         properties: IgnorePointer(
           ignoring: !editable,
-          child: PropertyBar(saver: _saver),
+          child: PropertyBar(saver: _saver, editable: editable),
         ),
       ),
     );

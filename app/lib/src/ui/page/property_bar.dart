@@ -60,9 +60,11 @@ String? _minimum(Map<String, Object?> properties, String key) {
 }
 
 class PropertyBar extends StatefulWidget {
-  const PropertyBar({super.key, required this.saver});
+  const PropertyBar({super.key, required this.saver, this.editable = true});
 
   final NoteSaver saver;
+  // A page that can't change shows its values with nothing to add or remove.
+  final bool editable;
 
   @override
   State<PropertyBar> createState() => _PropertyBarState();
@@ -131,10 +133,10 @@ class _PropertyBarState extends State<PropertyBar> {
                   key: ValueKey(key),
                   name: key,
                   problem: _problems[key],
-                  onRemove: () => _remove(key, properties),
+                  onRemove: widget.editable ? () => _remove(key, properties) : null,
                   child: _field(key, properties, fresh: !properties.containsKey(key)),
                 ),
-              if (missing.isNotEmpty)
+              if (missing.isNotEmpty && widget.editable)
                 _AddProperty(missing: missing, onAdd: (key) => setState(() => _adding.add(key))),
             ],
           ),
@@ -149,6 +151,14 @@ class _PropertyBarState extends State<PropertyBar> {
       'status' => StatusField(
         value: _scalar(properties[key]),
         onChanged: (status) => _set(key, status),
+      ),
+      'tags' when !widget.editable => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
+        child: Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [for (final tag in _tagsOf(properties[key])) TagChip(tag: tag)],
+        ),
       ),
       'tags' => TagsField(
         tags: _tagsOf(properties[key]),
@@ -178,7 +188,8 @@ class _PropertyRow extends StatelessWidget {
 
   final String name;
   final String? problem;
-  final VoidCallback onRemove;
+  // None where the page can't change.
+  final VoidCallback? onRemove;
   final Widget child;
 
   static const _labelWidth = 136.0;
@@ -214,12 +225,13 @@ class _PropertyRow extends StatelessWidget {
                 ),
               ),
               Expanded(child: child),
-              Pressable(
-                onPressed: onRemove,
-                label: 'Remove ${offer.label}',
-                padding: const EdgeInsets.all(8),
-                child: Icon(Icons.close, size: 14, color: palette.faint),
-              ),
+              if (onRemove != null)
+                Pressable(
+                  onPressed: onRemove,
+                  label: 'Remove ${offer.label}',
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(Icons.close, size: 14, color: palette.faint),
+                ),
             ],
           ),
           if (problem != null)

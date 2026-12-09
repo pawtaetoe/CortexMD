@@ -214,6 +214,27 @@ void main() {
     });
   });
 
+  testWidgets('a page that can’t change shows its values with nothing to add or remove', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..readOnly = true
+      ..properties['Journal.md'] = {
+        'status': 'done',
+        'tags': ['work'],
+      };
+    await pumpShell(tester, backend: backend);
+    await tester.tap(find.descendant(of: find.byType(RowBody), matching: find.text('Journal')));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(StatusChip, 'Done'), findsOneWidget);
+    expect(find.widgetWithText(TagChip, 'work'), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove tag work'), findsNothing);
+    expect(find.bySemanticsLabel('Remove Status'), findsNothing);
+    expect(find.text('Add a property'), findsNothing);
+    expect(find.text('Add icon'), findsNothing);
+  });
+
   testWidgets('a tag added redraws the bar, not the page’s art or the sidebar', (tester) async {
     await _openJournal(tester, {
       'tags': ['work'],

@@ -48,15 +48,22 @@ class _Field extends StatelessWidget {
   const _Field({required this.label, required this.onPressed, required this.child});
 
   final String label;
-  final VoidCallback? onPressed;
+  // Given the field's own context, which a menu opens under.
+  final void Function(BuildContext anchor) onPressed;
   final Widget child;
 
+  // Hugs its value.
   @override
-  Widget build(BuildContext context) => Pressable(
-    onPressed: onPressed,
-    label: label,
-    padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 5),
-    child: Align(alignment: Alignment.centerLeft, child: child),
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: Builder(
+      builder: (anchor) => Pressable(
+        onPressed: () => onPressed(anchor),
+        label: label,
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 5),
+        child: child,
+      ),
+    ),
   );
 }
 
@@ -80,15 +87,13 @@ class StatusField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = statuses[value] ?? value;
-    return Builder(
-      builder: (anchor) => _Field(
-        label: 'Status: ${shown.isEmpty ? 'empty' : shown}. Change status',
-        onPressed: () => showMenuFrom(anchor, [
-          for (final MapEntry(:key, value: label) in statuses.entries)
-            MenuEntry(label, () => onChanged(key), checked: key == value),
-        ]),
-        child: shown.isEmpty ? const _Empty() : StatusChip(status: value, label: shown),
-      ),
+    return _Field(
+      label: 'Status: ${shown.isEmpty ? 'empty' : shown}. Change status',
+      onPressed: (anchor) => showMenuFrom(anchor, [
+        for (final MapEntry(:key, value: label) in statuses.entries)
+          MenuEntry(label, () => onChanged(key), checked: key == value),
+      ]),
+      child: shown.isEmpty ? const _Empty() : StatusChip(status: value, label: shown),
     );
   }
 }
@@ -364,7 +369,7 @@ class DateField extends StatelessWidget {
       children: [
         _Field(
           label: '$label: ${shown.isEmpty ? 'empty' : shown}. Change $label',
-          onPressed: () => _pick(context),
+          onPressed: (_) => _pick(context),
           child: shown.isEmpty
               ? const _Empty()
               : Text(

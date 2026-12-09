@@ -1,25 +1,35 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/core/backend.dart';
 import 'src/core/device_store.dart';
+import 'src/core/link_handler.dart';
+import 'src/core/os_links.dart';
 import 'src/core/spell_calls.dart';
 import 'src/core/start_paths.dart';
 import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/ui/app.dart';
 
-// A `cortexmd://` invite or sign-in link the OS opened CortexMD with waits for the Join sheet.
+// A `cortexmd://` invite or sign-in link the OS opened CortexMD with, or hands it later,
+// waits for the Join sheet.
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  final link = args.where((arg) => arg.startsWith('cortexmd://')).firstOrNull;
+  final links = OsLinks(args);
+  if (Platform.isAndroid) unawaited(links.askForLaunchLink());
+  // Release builds only, so a dev or test run never takes the links from the installed app.
+  if (Platform.isLinux && kReleaseMode) {
+    unawaited(registerLinkHandler(Platform.environment, Platform.resolvedExecutable));
+  }
   runApp(
     CortexMdApp(
       start: () async {
         final backend = await startRust(await platformStartPaths());
-        if (link != null) backend.people.joinLinkArrived(link);
+        links.deliverTo(backend.people.joinLinkArrived);
         return backend;
       },
     ),

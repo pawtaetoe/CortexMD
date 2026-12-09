@@ -28,6 +28,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Invite and sign-in links (docs/06 §3), as the Tauri app took them. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cortexmd" android:host="join" />
+            </intent-filter>
             <!-- Text, links and pictures shared from other apps become a page (docs/03 §5). -->
             <intent-filter android:label="Save to CortexMD">
                 <action android:name="android.intent.action.SEND" />

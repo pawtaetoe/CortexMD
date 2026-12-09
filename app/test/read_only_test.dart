@@ -53,7 +53,7 @@ void main() {
   ) async {
     await pumpShell(tester, backend: FakeBackend()..readOnly = true);
     expect(find.byType(ReadOnlyBanner), findsOneWidget);
-    expect(find.textContaining('A newer version of CortexMD made this vault'), findsOneWidget);
+    expect(find.textContaining('A newer version of CortexMD made these notes'), findsOneWidget);
 
     await _open(tester, 'Journal');
     expect(find.byType(ReadOnlyBanner), findsOneWidget);

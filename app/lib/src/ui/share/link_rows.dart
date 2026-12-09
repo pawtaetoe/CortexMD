@@ -125,7 +125,7 @@ class _LinkRowState extends State<_LinkRow> {
     final palette = Palette.of(context);
     final via = _link.viaTitle;
     final level = levelName(linkLevels, _link.level);
-    final address = _link.name ?? (_link.slug.isEmpty ? 'code only' : '${_link.slug}-…');
+    final name = _link.name;
     return Container(
       margin: const EdgeInsets.only(bottom: Space.sm),
       padding: const EdgeInsets.all(Space.md),
@@ -143,7 +143,7 @@ class _LinkRowState extends State<_LinkRow> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$level, /s/$address',
+                      name == null ? level : '$level, $name',
                       style: TextStyle(fontSize: Font.ui, color: palette.text),
                     ),
                     Text(
@@ -301,7 +301,10 @@ class _LinkSettingsState extends State<_LinkSettings> {
         if (_link.password)
           Padding(
             padding: const EdgeInsets.only(top: Space.xs),
-            child: Text('Anyone given the address still sees its slug.', style: hint),
+            child: Text(
+              'Anyone who has the link is asked for the password to open it.',
+              style: hint,
+            ),
           ),
         const SizedBox(height: Space.sm),
         if (_canName)

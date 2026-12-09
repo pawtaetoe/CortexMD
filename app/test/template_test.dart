@@ -61,7 +61,7 @@ void main() {
 
     expect(find.text('New from “Meeting”'), findsOneWidget);
     expect(
-      find.text('Its {{title}}, {{date}} and {{time}} are filled in for the new page.'),
+      find.text('The page’s title, today’s date and the time fill in where the template asks.'),
       findsOneWidget,
     );
     await tester.enterText(find.widgetWithText(TextField, 'Untitled'), 'Standup');

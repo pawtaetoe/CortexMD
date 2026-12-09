@@ -336,7 +336,7 @@ class _BlockMenu extends StatelessWidget {
           onPick: () => editor.duplicate(lineId),
         ),
         MenuEntry(
-          'Copy as Markdown',
+          'Copy as text',
           icon: Icons.content_copy,
           onPick: () => Clipboard.setData(ClipboardData(text: editor.blockMarkdown(lineId))),
         ),

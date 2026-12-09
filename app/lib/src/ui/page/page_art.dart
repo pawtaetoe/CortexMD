@@ -340,7 +340,7 @@ class _Missing extends StatelessWidget {
     final palette = Palette.of(context);
     return Center(
       child: Text(
-        'This cover image isn’t in the vault.',
+        'This cover image can’t be found.',
         style: TextStyle(fontSize: Font.small, color: palette.muted),
       ),
     );

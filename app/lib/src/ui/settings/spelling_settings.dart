@@ -40,7 +40,7 @@ class SpellingSection extends StatelessWidget {
             if (languages == null) return const SizedBox.shrink();
             return SettingsRow(
               label: 'Language',
-              detail: 'Add Hunspell dictionaries (.aff and .dic) to the app’s dictionaries folder.',
+              detail: 'Choose the language your pages are checked in.',
               child: _LanguagePicker(
                 languages: languages,
                 chosen: spelling.language.value,

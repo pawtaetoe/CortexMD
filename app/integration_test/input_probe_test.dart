@@ -54,14 +54,9 @@ final _cases = [
   _Case('code fence', [_type('```js dt')], '```js\ndt\n```\n'),
   _Case('code fence, no language', [_type('``` dt')], '```\ndt\n```\n'),
   _Case('divider', [_type('---dt')], '---\n\ndt\n'),
-  _Case(
-    'divider, undo',
-    [_type('---'), _key('ctrl+z'), _type('dt')],
-    r'\---dt'
-        '\n',
-  ),
   _Case('equation', [_type(r'$$ x^2')], '\$\$\nx^2\n\$\$\n'),
-  // No shortcut: md-codec escapes them so they read back as text.
+  // No shortcut: text, which md-codec escapes where it would read back as a block.
+  _Case('divider, undo', [_type('---'), _key('ctrl+z'), _type('dt')], '---dt\n'),
   _Case('dashes after text stay text', [_type('a---')], 'a---\n'),
   _Case(
     'two dollars and a letter stay text',

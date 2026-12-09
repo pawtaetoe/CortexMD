@@ -75,12 +75,14 @@ const _statuses = ['active', 'review', 'backlog', 'done', 'archived'];
 
 // The calendar's, folder views' and Tasks view's pages, beside the generated ones: `events`
 // pages dated two a day around `today`, a Board page with `rows` sub-pages holding a status,
-// tags and a priority, and `tasks` to-do lines over pages of ten, due around `today` or not.
+// tags and a priority, a Shelf page with `shelf` sub-pages each related to a Board item, and
+// `tasks` to-do lines over pages of ten, due around `today` or not.
 void writeViewPages(
   Directory vault,
   String today, {
   int events = 300,
   int rows = 200,
+  int shelf = 500,
   int tasks = 1000,
 }) {
   final day = DateTime.parse(today);
@@ -104,6 +106,14 @@ void writeViewPages(
       'Board/Item $index.md',
       'title: Item $index\nstatus: ${_statuses[index % _statuses.length]}\n'
           'tags: [${_words[index % _words.length]}]\npriority: ${index * 7 % 31}\n',
+    );
+  }
+  page('Shelf.md', 'title: Shelf\n');
+  for (var index = 0; index < shelf; index++) {
+    page(
+      'Shelf/Book $index.md',
+      'title: Book $index\nstatus: ${_statuses[index % _statuses.length]}\n'
+          'date: ${dated(index % 60 - 30)}\nowner: "[[Board/Item ${index % rows}]]"\n',
     );
   }
   for (var first = 0; first < tasks; first += 10) {

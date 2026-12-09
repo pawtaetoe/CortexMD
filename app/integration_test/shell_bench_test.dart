@@ -9,6 +9,11 @@ import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
+import 'package:cortexmd/src/folder/saved_views.dart';
+import 'package:cortexmd/src/rust/api/saved_views.dart';
+import 'package:cortexmd/src/ui/folder/folder_board.dart';
+import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
+import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
@@ -41,6 +46,11 @@ const _budgets = {
   'Calendar month switch': 100.0,
   'Tasks view open': 100.0,
   'Table sort': 50.0,
+  // A page's folder read whole, as a page switch reads a page.
+  'Folder open, table': 100.0,
+  'Folder open, kanban': 100.0,
+  'Folder open, gallery': 100.0,
+  'Folder open, list': 100.0,
   'Share dialog open': 50.0,
 };
 
@@ -180,22 +190,55 @@ void main() {
       await rest();
     }
 
-    // Table sort: the Board's 200 rows by priority, then reversed.
+    // Table sort: the Board's 200 rows by priority, then reversed, sorted by vault-core.
     final board = sidebar.rowsOf('local').value.firstWhere((shown) => shown.row.title == 'Board');
     await workspace.openPage(board.row.path!, 'Board');
     workspace.views.set(board.row.path!, PageMode.table);
     await tester.pumpAndSettle();
     final folder = tester.widget<FolderTable>(find.byType(FolderTable)).folder;
     for (var round = 0; round < _rounds; round++) {
-      final next = folder.sort.value.pressed('priority');
+      final before = folder.rows.value;
+      final view = folder.view.value;
       await timer.time(
         'Table sort',
-        () => folder.sort.value = next,
-        () => find.byType(FolderTable).evaluate().isNotEmpty && folder.sort.value == next,
+        () => folder.change(
+          view.copyWith(
+            sorts: [FolderViewSort(property: 'priority', descending: round.isOdd)],
+          ),
+        ),
+        () => folder.rows.value != before && find.byType(FolderTable).evaluate().isNotEmpty,
       );
       await rest();
     }
     workspace.views.set(board.row.path!, PageMode.document);
+    await tester.pumpAndSettle();
+
+    // Folder open: the Shelf's 500 sub-pages in each layout, from its document; their
+    // relations resolved, and the Gallery's text read, by vault-core.
+    final shelf = sidebar.rowsOf('local').value.firstWhere((shown) => shown.row.title == 'Shelf');
+    final shelfPath = shelf.row.path!;
+    await workspace.openPage(shelfPath, 'Shelf');
+    await tester.pumpAndSettle();
+    for (final (mode, layout) in [
+      (PageMode.table, FolderTable),
+      (PageMode.kanban, FolderBoard),
+      (PageMode.gallery, FolderGallery),
+      (PageMode.list, FolderList),
+    ]) {
+      for (var round = 0; round < _rounds; round++) {
+        workspace.views.set(shelfPath, PageMode.document);
+        await rest();
+        await timer.time(
+          'Folder open, ${pageViewName(mode).toLowerCase()}',
+          () => workspace.views.set(shelfPath, mode),
+          () =>
+              find.byType(layout).evaluate().isNotEmpty &&
+              find.text('Book 0').evaluate().isNotEmpty,
+        );
+        await rest();
+      }
+    }
+    workspace.views.set(shelfPath, PageMode.document);
     await tester.pumpAndSettle();
 
     // Share dialog open: Local only here (no server), so it opens on its "can't share" state.

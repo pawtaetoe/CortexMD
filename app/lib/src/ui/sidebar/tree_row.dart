@@ -17,6 +17,7 @@ import '../flip.dart';
 import '../keys.dart';
 import '../layout.dart';
 import '../motion.dart';
+import '../presence_marks.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../title_morph.dart';
@@ -54,9 +55,12 @@ class TreeRowTile extends StatelessWidget {
     required this.onMenu,
     required this.onAddInside,
     this.touch = false,
+    this.editing,
   });
 
   final VisibleRow shown;
+  // Who else is editing which page; only a space's rows have it.
+  final Editing? editing;
   final int generation;
   // On a phone: taller rows, and a drag starts with a long press so a swipe scrolls.
   final bool touch;
@@ -104,10 +108,16 @@ class TreeRowTile extends StatelessWidget {
       ),
       child: path == null
           ? null
-          : ValueSelector<Map<String, SharedMark>, SharedMark?>(
-              listenable: sharedMarks,
-              select: (marks) => marks[path],
-              builder: (context, mark, _) => SharedMarkIcon(mark: mark),
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ValueSelector<Map<String, SharedMark>, SharedMark?>(
+                  listenable: sharedMarks,
+                  select: (marks) => marks[path],
+                  builder: (context, mark, _) => SharedMarkIcon(mark: mark),
+                ),
+                if (editing != null) EditorsDotFor(editing: editing!, path: path),
+              ],
             ),
     );
     final padding = EdgeInsets.only(left: shown.depth * _indent);

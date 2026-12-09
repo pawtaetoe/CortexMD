@@ -1,0 +1,166 @@
+// Someone else is editing a space page (docs/06 §8, Presence): a small green dot after its
+// title in the tree, its words the tooltip and read out with the title, and the same words
+// in the open page's header. Each fades in as they come; each listens to its page alone.
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../rust/api/spaces.dart';
+import '../state/presence_state.dart';
+import 'motion.dart';
+import 'selector.dart';
+import 'tokens.dart';
+
+typedef Editing = ValueListenable<Map<String, List<PageEditor>>>;
+
+// The header's words truncate past this, so the trail keeps its room.
+const _noteWidth = 260.0;
+
+// The tree row's dot, listening to its own page's editors.
+class EditorsDotFor extends StatelessWidget {
+  const EditorsDotFor({super.key, required this.editing, required this.path});
+
+  final Editing editing;
+  final String path;
+
+  @override
+  Widget build(BuildContext context) =>
+      ValueSelector<Map<String, List<PageEditor>>, List<PageEditor>?>(
+        listenable: editing,
+        select: (editing) => editing[path],
+        builder: (context, editors, _) =>
+            editors == null ? const SizedBox.shrink() : EditorsDot(editors: editors),
+      );
+}
+
+// Public so render-scope tests can count its builds.
+class EditorsDot extends StatelessWidget {
+  const EditorsDot({super.key, required this.editors});
+
+  final List<PageEditor> editors;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = editingWords(editors);
+    return Semantics(
+      label: ', $words',
+      child: Tooltip(
+        message: words,
+        excludeFromSemantics: true,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: _FadeIn(child: _Dot(ring: true)),
+        ),
+      ),
+    );
+  }
+}
+
+// The open page's header words, beside its menu.
+class EditorsNote extends StatelessWidget {
+  const EditorsNote({super.key, required this.editing, required this.path});
+
+  final Editing editing;
+  final String path;
+
+  @override
+  Widget build(BuildContext context) =>
+      ValueSelector<Map<String, List<PageEditor>>, List<PageEditor>?>(
+        listenable: editing,
+        select: (editing) => editing[path],
+        builder: (context, editors, _) {
+          if (editors == null) return const SizedBox.shrink();
+          final palette = Palette.of(context);
+          return Semantics(
+            liveRegion: true,
+            child: _FadeIn(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: _noteWidth),
+                padding: const EdgeInsets.only(left: Space.sm),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const _Dot(ring: false),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        editingWords(editors),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+// Tells the space's other members this page is being edited while focus is inside it, and
+// stops when focus leaves or the page closes. A page that can't be changed says nothing.
+class EditingReport extends StatefulWidget {
+  const EditingReport({super.key, required this.presence, required this.path, required this.child});
+
+  final PresenceState presence;
+  final String path;
+  final Widget child;
+
+  @override
+  State<EditingReport> createState() => _EditingReportState();
+}
+
+class _EditingReportState extends State<EditingReport> {
+  @override
+  void dispose() {
+    widget.presence.leftEditing(widget.path);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onFocusChange: (inside) => inside
+        ? widget.presence.editingHere(widget.path)
+        : widget.presence.leftEditing(widget.path),
+    child: widget.child,
+  );
+}
+
+class _Dot extends StatelessWidget {
+  const _Dot({required this.ring});
+
+  // A soft ring sets the tree's dot apart from a lit row.
+  final bool ring;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(
+        color: palette.ok,
+        shape: BoxShape.circle,
+        border: ring ? Border.all(color: palette.ok.withAlpha(60), width: 2, strokeAlign: 1) : null,
+      ),
+    );
+  }
+}
+
+class _FadeIn extends StatelessWidget {
+  const _FadeIn({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: Motion.reduced(context) ? Duration.zero : Motion.view,
+    curve: Motion.curve,
+    child: child,
+    builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+  );
+}

@@ -34,6 +34,7 @@ import 'page/read_only_banner.dart';
 import 'page/template_dialog.dart';
 import 'palette/command_palette.dart';
 import 'phone/phone_shell.dart';
+import 'presence_marks.dart';
 import 'settings/settings_view.dart';
 import 'share_sheet.dart';
 import 'spaces/changes_view.dart';
@@ -257,6 +258,12 @@ class MainArea extends StatelessWidget {
   Widget _page(String path, String title) =>
       PageAccess(workspace: workspace, path: path, page: (_) => _pageStack(path, title));
 
+  // A space page its members may change tells them while it is being edited.
+  Widget _reportingEditing(String path, Widget page) =>
+      sideOf(path).startsWith('space:') && workspace.readOnlyReason(path) == null
+      ? EditingReport(presence: workspace.presence, path: path, child: page)
+      : page;
+
   Widget _pageStack(String path, String title) => Stack(
     children: [
       Positioned.fill(
@@ -271,23 +278,26 @@ class MainArea extends StatelessWidget {
                     key: const ValueKey(PageMode.document),
                     workspace: workspace,
                     path: path,
-                    child: NoteView(
-                      path: path,
-                      title: title,
-                      pages: workspace.pages,
-                      backend: workspace.backend,
-                      spelling: workspace.spelling,
-                      // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
-                      onOpenPage: workspace.openPageIn,
-                      notices: workspace.notices,
-                      vaultChanges: workspace.vaultChanges,
-                      around: PagesAround(
-                        pick: (page) => _blocksTarget(context, page),
-                        made: () => unawaited(workspace.refreshTrees()),
-                        folds: workspace.headingFolds,
+                    child: _reportingEditing(
+                      path,
+                      NoteView(
+                        path: path,
+                        title: title,
+                        pages: workspace.pages,
+                        backend: workspace.backend,
+                        spelling: workspace.spelling,
+                        // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
+                        onOpenPage: workspace.openPageIn,
+                        notices: workspace.notices,
+                        vaultChanges: workspace.vaultChanges,
+                        around: PagesAround(
+                          pick: (page) => _blocksTarget(context, page),
+                          made: () => unawaited(workspace.refreshTrees()),
+                          folds: workspace.headingFolds,
+                        ),
+                        readOnly: workspace.lockedByVault(path),
+                        conflicts: workspace.conflicts,
                       ),
-                      readOnly: workspace.lockedByVault(path),
-                      conflicts: workspace.conflicts,
                     ),
                   )
                 // One key for every folder layout, so a layout change keeps the view's state.
@@ -315,6 +325,8 @@ class MainArea extends StatelessWidget {
                   child: Breadcrumbs(workspace: workspace, path: path),
                 ),
               ),
+              // Others editing it now.
+              EditorsNote(editing: workspace.presence.editing, path: path),
               const SizedBox(width: Space.sm),
               PageTools(workspace: workspace, path: path),
             ],

@@ -37,6 +37,7 @@ import 'page_views.dart';
 import 'palette_state.dart';
 import 'phone_nav.dart';
 import 'pins.dart';
+import 'presence_state.dart';
 import 'recents.dart';
 import 'sync_watch.dart';
 import 'sidebar_search.dart';
@@ -115,6 +116,8 @@ class Workspace {
   final history = ValueNotifier<String?>(null);
   // The spaces as the server last listed them.
   final spaces = ValueNotifier<List<SpaceInfo>>(const []);
+  // Who else is editing the spaces' pages, and which one this device edits.
+  late final presence = PresenceState(backend.spacePresence, backend.setEditing);
   // Make into a space…'s progress: pages copied and in all; null while none runs.
   final spaceProgress = ValueNotifier<(int, int)?>(null);
   // Import from Notion's progress, as Make into a space…'s.
@@ -212,6 +215,7 @@ class Workspace {
   void dispose() {
     _events?.cancel();
     _treesSoon?.cancel();
+    presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
     phoneNav.dispose();
     notices.dispose();
@@ -239,6 +243,7 @@ class Workspace {
       sidebar.showFailure(failureWords(error));
     }
     spaces.value = backend.spaces();
+    presence.spacesListed(spaces.value);
     final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
     if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
     if (sidebar.section('server') != null) {
@@ -335,6 +340,8 @@ class Workspace {
         sync.heard(event.payload);
       case 'space-removed':
         vaultNotices.spaceRemoved(event.payload);
+      case 'presence':
+        presence.heard(event.payload);
     }
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();

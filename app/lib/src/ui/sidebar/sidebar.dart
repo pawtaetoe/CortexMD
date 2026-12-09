@@ -357,6 +357,8 @@ class SideSection extends StatelessWidget {
                 animate: recent,
                 currentPath: workspace.tabs.currentPath,
                 sharedMarks: workspace.sharedMarks,
+                // Only spaces' pages have others editing them.
+                editing: section.id.startsWith('space:') ? workspace.presence.editing : null,
                 writable: section.writable,
                 onOpen: onOpen,
                 onToggle: sidebar.toggle,

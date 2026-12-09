@@ -13,8 +13,9 @@ import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
-Future<void> showVaultPanel(BuildContext context, Workspace workspace) =>
-    showPanel<void>(context, (context) => VaultPanel(workspace: workspace));
+// `picking` opens the folder picker at once, as the palette's Open vault folder… does.
+Future<void> showVaultPanel(BuildContext context, Workspace workspace, {bool picking = false}) =>
+    showPanel<void>(context, (context) => VaultPanel(workspace: workspace, picking: picking));
 
 // What the panel is doing.
 sealed class _Step {
@@ -51,9 +52,10 @@ class _Opening extends _Step {
 }
 
 class VaultPanel extends StatefulWidget {
-  const VaultPanel({super.key, required this.workspace});
+  const VaultPanel({super.key, required this.workspace, this.picking = false});
 
   final Workspace workspace;
+  final bool picking;
 
   @override
   State<VaultPanel> createState() => _VaultPanelState();
@@ -62,6 +64,13 @@ class VaultPanel extends StatefulWidget {
 class _VaultPanelState extends State<VaultPanel> {
   late Future<List<KnownVault>> _vaults = widget.workspace.backend.listVaults();
   _Step _step = const _Idle();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.picking) WidgetsBinding.instance.addPostFrameCallback((_) => _choose());
+  }
+
   // Why a listed vault couldn't open, above the list.
   String? _problem;
 

@@ -41,6 +41,7 @@ import 'tabs/tab_strip.dart';
 import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'tokens.dart';
+import 'vaults/vault_panel.dart';
 import 'views/bin_view.dart';
 import 'views/new_tab_view.dart';
 
@@ -91,6 +92,9 @@ class Shell extends StatelessWidget {
     workspace.pickMoveTarget = (path) => showMovePicker(context, workspace, path);
     workspace.nameFromTemplate = (template, title) =>
         showTemplateDialog(context, workspace, template, title);
+    workspace.chooseVaultFolder = onComputer(context)
+        ? () => showVaultPanel(context, workspace, picking: true)
+        : null;
     return CallbackShortcuts(
       bindings: {
         command(LogicalKeyboardKey.keyK): _togglePalette,

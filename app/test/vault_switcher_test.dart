@@ -3,9 +3,11 @@
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -70,6 +72,21 @@ void main() {
     await tester.tap(find.text('Use this folder'));
     await tester.pumpAndSettle();
     expect(backend.vaultsOpened, ['chosen']);
+  });
+
+  testWidgets('the palette’s Open vault folder… goes straight to the picker', (tester) async {
+    final backend = await pumpShell(tester);
+    _workspace(tester).pickFolder = () async => '/home/me/Recipes';
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(CommandPalette), 'vault folder');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open vault folder…'));
+    await tester.pumpAndSettle();
+    expect(backend.foldersChecked, ['/home/me/Recipes']);
+    expect(find.textContaining('Use “Recipes” as your vault?'), findsOneWidget);
   });
 
   testWidgets('a cancelled pick changes nothing; a refused folder offers another', (tester) async {

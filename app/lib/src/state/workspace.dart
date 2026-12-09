@@ -143,6 +143,8 @@ class Workspace {
   Future<void> Function(String path)? pickMoveTarget;
   // Asks the title of a page made from a template, as the shell shows it.
   Future<void> Function(String template, String title)? nameFromTemplate;
+  // Opens the vault switcher at the folder picker, as the shell shows it on a computer.
+  Future<void> Function()? chooseVaultFolder;
   // Whether the user signed in on the server is a guest, who can't make spaces; read once
   // the Server side shows.
   var guest = false;
@@ -763,6 +765,14 @@ class Workspace {
             () async => sidebar.showOnly(section.id),
             keywords: const ['side'],
           ),
+      // A computer's only: a phone's vault is the app's own folder.
+      if (chooseVaultFolder case final choose?)
+        PaletteCommand(
+          'open-vault',
+          'Open vault folder…',
+          choose,
+          keywords: const ['vault', 'folder', 'switch'],
+        ),
       // Nothing is made in a vault opened read-only.
       if (nameFromTemplate case final name? when !vaultReadOnly.value)
         for (final (path, title) in templates)

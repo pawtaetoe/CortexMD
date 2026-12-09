@@ -1,9 +1,11 @@
-// The vault's notices above every view (React's App notices): the fallback vault with
-// Choose folder…, a network drive, pages renamed or left out on opening, and spaces this
-// device lost access to with their kept edits. Each listens to its own notice only.
+// The vault's notices above every view (React's App notices): sync that needs the user, the
+// fallback vault with Choose folder…, a network drive, pages renamed or left out on opening,
+// and spaces this device lost access to with their kept edits. Each listens to its own
+// notice only.
 import 'package:flutter/material.dart';
 
 import '../rust/api/vaults.dart';
+import '../state/sync_watch.dart';
 import '../state/vault_notices.dart';
 import '../state/workspace.dart';
 import 'buttons.dart';
@@ -32,6 +34,20 @@ class VaultNoticeStack extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            _Pad(
+              // Gone once sync recovers.
+              ValueListenableBuilder<SyncView?>(
+                valueListenable: workspace.sync.view,
+                builder: (context, view, _) => view?.look == SyncLook.attention
+                    ? NoticeBox(
+                        margin: _gap,
+                        label: 'Sync needs you',
+                        words: view?.problem ?? 'This device isn’t syncing.',
+                        actions: [LabelButton('Open Settings', onPressed: workspace.openSettings)],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
             _Pad(
               ValueListenableBuilder<FallbackVault?>(
                 valueListenable: notices.fallback,

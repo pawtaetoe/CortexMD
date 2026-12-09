@@ -20,6 +20,7 @@ import '../../editor/widgets/editor_view.dart';
 import '../../editor/widgets/inline_look.dart';
 import '../../rust/api/page.dart';
 import '../../rust/api/review.dart';
+import '../../state/conflicts.dart';
 import '../../state/notices.dart';
 import '../../state/page_links.dart';
 import '../../state/page_store.dart';
@@ -29,6 +30,8 @@ import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
+import 'conflict_compare.dart';
+import 'conflict_notices.dart';
 import 'page_art.dart';
 import 'page_links_footer.dart';
 import 'property_bar.dart';
@@ -46,6 +49,7 @@ class NoteView extends StatelessWidget {
     this.vaultChanges,
     this.around,
     this.readOnly = false,
+    this.conflicts,
   });
 
   final String path;
@@ -65,6 +69,8 @@ class NoteView extends StatelessWidget {
   final PagesAround? around;
   // Shown as it is, whatever its own rights say: its vault opened read-only.
   final bool readOnly;
+  // Conflict copies, for the notices above the page and Compare.
+  final Conflicts? conflicts;
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +89,7 @@ class NoteView extends StatelessWidget {
           vaultChanges: vaultChanges,
           around: around,
           readOnly: readOnly,
+          conflicts: conflicts,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -135,6 +142,7 @@ class PageBody extends StatefulWidget {
     this.vaultChanges,
     this.around,
     this.readOnly = false,
+    this.conflicts,
   });
 
   final PageDoc doc;
@@ -147,6 +155,7 @@ class PageBody extends StatefulWidget {
   final Stream<List<String>>? vaultChanges;
   final PagesAround? around;
   final bool readOnly;
+  final Conflicts? conflicts;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -257,10 +266,79 @@ class _PageBodyState extends State<PageBody> {
           ignoring: !editable,
           child: PropertyBar(saver: _saver, editable: editable),
         ),
+        notices: _conflictNotices(editable),
       ),
     );
     widget.pages.reveal.addListener(_revealAsked);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _revealAsked());
+    widget.conflicts?.asked.addListener(_compareAsked);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealAsked();
+      _compareAsked();
+    });
+  }
+
+  // A save that went to a copy, and, on a copy, the page it was kept from.
+  Widget _conflictNotices(bool editable) {
+    final path = widget.doc.path;
+    final conflicts = widget.conflicts;
+    final copyOf = conflicts?.copyOf(path);
+    final original = copyOf?.original;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CopyNotice(
+          saving: _saver.state,
+          onOpenCopy: (copy) =>
+              widget.onOpenPage?.call(copy, conflicts?.titleOf(copy) ?? 'Untitled', OpenIn.here),
+          onCompare: editable ? _compare : null,
+        ),
+        if (conflicts != null && copyOf != null)
+          CopyOfNotice(
+            originalTitle: original == null ? null : conflicts.titleOf(original),
+            onCompare: conflicts.canCompare(path)
+                ? () => unawaited(conflicts.compareWithOriginal(path))
+                : null,
+          ),
+      ],
+    );
+  }
+
+  // Compare with original… opened this page to compare it with a copy.
+  void _compareAsked() {
+    final asked = widget.conflicts?.asked.value;
+    if (!mounted || asked == null || asked.page != widget.doc.path) return;
+    widget.conflicts!.asked.value = null;
+    unawaited(_compare(asked.copy));
+  }
+
+  // The Compare sheet for this page and its copy `copy`; what was typed is saved first.
+  Future<void> _compare(String copy) async {
+    await _saver.flush();
+    if (!mounted) return;
+    final backend = widget.backend;
+    final path = widget.doc.path;
+    // The copy as compared, so a keep is refused if it changed since.
+    var copyRev = '';
+    await showConflictCompare(
+      context,
+      title: _title.value,
+      compare: () async {
+        copyRev = (await backend.readPage(copy)).note.rev;
+        return backend.compareNotes(path, copy);
+      },
+      keep: (side) async {
+        await _saver.exclusive((rev) async {
+          if (side == KeptSide.mine) return backend.keepCopy(path, rev, copy, copyRev);
+          await backend.keepTheirs(path, rev, copy, copyRev);
+          return backend.readPage(path);
+        });
+        if (_saver.state.value is SaveConflict) _saver.state.value = const SaveIdle();
+        await widget.conflicts?.binned(copy);
+        widget.notices?.say(
+          side == KeptSide.mine ? 'Kept your version.' : 'Kept the page as it was.',
+        );
+      },
+    );
   }
 
   // The task line the Tasks view opened this page at: the selection goes to its end and it
@@ -297,6 +375,7 @@ class _PageBodyState extends State<PageBody> {
   void dispose() {
     widget.pages.closed(widget.doc.path, _edits);
     widget.pages.reveal.removeListener(_revealAsked);
+    widget.conflicts?.asked.removeListener(_compareAsked);
     _saver.leave();
     _editor.dispose();
     _review.dispose();
@@ -344,6 +423,7 @@ class _Header extends StatelessWidget {
     required this.hovered,
     required this.art,
     required this.properties,
+    required this.notices,
   });
 
   // The sidebar or palette title morphs into this page's.
@@ -360,6 +440,8 @@ class _Header extends StatelessWidget {
   // The cover and icon, above the title.
   final Widget art;
   final Widget properties;
+  // About conflict copies, under the properties.
+  final Widget notices;
 
   @override
   Widget build(BuildContext context) {
@@ -380,6 +462,7 @@ class _Header extends StatelessWidget {
             onEnter: onEnter,
           ),
           properties,
+          notices,
         ],
       ),
     );
@@ -503,14 +586,8 @@ class SaveLine extends StatelessWidget {
             SaveRunning() => ('Saving…', false),
             SaveDone(merged: false) => ('Saved', false),
             SaveDone(merged: true) => ('Saved, with changes made elsewhere', false),
-            SaveConflict(:final copy) => (
-              'This page changed elsewhere at the same time. Your edits are in “$copy”.',
-              true,
-            ),
-            SaveDeleted(:final copy) => (
-              'This page was deleted elsewhere. Your edits are in “$copy”.',
-              true,
-            ),
+            // The notice under the properties says these, with what to do.
+            SaveConflict() || SaveDeleted() => ('', false),
             SaveFailed(:final words) => ('Couldn’t save. $words', true),
           };
           final line = Semantics(

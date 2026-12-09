@@ -82,6 +82,11 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
   final appearance = workspace.appearance;
   final fonts = workspace.pageFonts;
   final groups = <List<MenuItem>>[
+    // A conflict copy leads with settling it.
+    [
+      if (workspace.conflicts.canCompare(path))
+        MenuEntry('Compare with original…', () => workspace.conflicts.compareWithOriginal(path)),
+    ],
     // Tabs are the desktop layout's.
     [
       if (!isPhone(context))

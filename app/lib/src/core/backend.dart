@@ -132,6 +132,17 @@ abstract interface class Backend implements EditorBackend {
 
   Future<void> restoreVersion(String path, String hash);
 
+  // A conflict copy against the note it was kept from (docs/03 §2, Overlap): `removed`
+  // lines are the note's (theirs), `added` the copy's (yours).
+  Future<List<List<DiffLine>>> compareNotes(String path, String copy);
+
+  // Keep mine: the copy, still at `copyRev`, over the note, still at `rev`, the copy binned;
+  // the note after. `STALE_REV` when either changed.
+  Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev);
+
+  // Keep theirs: the copy, still at `copyRev`, binned, the note at `rev` kept.
+  Future<void> keepTheirs(String path, String rev, String copy, String copyRev);
+
   Future<ServerState> serverState();
 
   Future<ServerState> setServer({required bool enabled, String? url});
@@ -450,6 +461,18 @@ class RustBackend implements Backend {
   @override
   Future<void> restoreVersion(String path, String hash) =>
       _app.restoreVersion(path: path, hash: hash);
+
+  @override
+  Future<List<List<DiffLine>>> compareNotes(String path, String copy) =>
+      _app.compareNotes(path: path, copy: copy);
+
+  @override
+  Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev) =>
+      _app.keepCopy(path: path, rev: rev, copy: copy, copyRev: copyRev);
+
+  @override
+  Future<void> keepTheirs(String path, String rev, String copy, String copyRev) =>
+      _app.keepTheirs(path: path, rev: rev, copy: copy, copyRev: copyRev);
 
   @override
   Future<ServerState> serverState() => _app.serverState();

@@ -166,6 +166,9 @@ class SidebarState {
   // The page's emoji, if it has one.
   String? iconOf(String path) => _rowOf(path)?.icon;
 
+  // Set when the page is a conflict copy, naming the note it was kept from.
+  ConflictCopy? conflictOf(String path) => _rowOf(path)?.conflict;
+
   // Where `path` sits, as "Local / Projects": its side while two or more show, then the
   // titles of the pages holding it, outermost first; '' at a lone side's top level.
   String placeOf(String path) {

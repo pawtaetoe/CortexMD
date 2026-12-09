@@ -7,6 +7,7 @@ import '../../core/backend.dart';
 import '../../rust/api/spaces.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../diff_hunk.dart';
 import '../motion.dart';
 import '../pressable.dart';
 import '../tokens.dart';
@@ -196,7 +197,7 @@ class _ChangeRowState extends State<_ChangeRow> {
                         diff.made ? 'Made this page.' : 'Deleted this page.',
                         style: TextStyle(fontSize: Font.small, color: palette.muted),
                       ),
-                    for (final hunk in diff.hunks) _Hunk(lines: hunk),
+                    for (final hunk in diff.hunks) DiffHunk(lines: hunk),
                     const SizedBox(height: Space.sm),
                     if (!diff.deleted)
                       Align(
@@ -212,53 +213,6 @@ class _ChangeRowState extends State<_ChangeRow> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _Hunk extends StatelessWidget {
-  const _Hunk({required this.lines});
-
-  final List<DiffLine> lines;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Container(
-      margin: const EdgeInsets.only(top: Space.xs),
-      decoration: BoxDecoration(
-        color: palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
-        border: Border.all(color: palette.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final line in lines)
-            Container(
-              color: switch (line.kind) {
-                'added' => palette.ok.withAlpha(36),
-                'removed' => palette.error.withAlpha(30),
-                _ => null,
-              },
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 1),
-              child: Text(
-                '${switch (line.kind) {
-                  'added' => '+ ',
-                  'removed' => '- ',
-                  _ => '  ',
-                }}${line.text}',
-                style: TextStyle(
-                  fontSize: Font.small,
-                  height: 1.5,
-                  fontFamily: Font.mono,
-                  fontFamilyFallback: Font.monoFallback,
-                  color: palette.text,
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }

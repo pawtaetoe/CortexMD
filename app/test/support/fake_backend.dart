@@ -132,17 +132,26 @@ String _prefix(String side) => side == 'server' ? 'server:' : '';
 
 String _key(String path) => path.replaceFirst(RegExp(r'\.md$'), '');
 
-// A side's pages as tree rows: parents before their sub-pages, siblings by path.
-List<TreeRow> rowsOf(Map<String, String> pages, String prefix) {
+// A side's pages as tree rows: parents before their sub-pages, siblings by path; conflict
+// copies (`conflicts`, copy to original) marked.
+List<TreeRow> rowsOf(
+  Map<String, String> pages,
+  String prefix, [
+  Map<String, String?> conflicts = const {},
+]) {
   final keys = [for (final path in pages.keys) _key(path)]
     ..sort((a, b) => a.replaceAll('/', '\u0000').compareTo(b.replaceAll('/', '\u0000')));
   return [
     for (final key in keys)
-      row(
-        '$key.md',
-        pages['$key.md']!,
+      TreeRow(
+        key: key,
+        path: '$key.md',
+        title: pages['$key.md']!,
         depth: '/'.allMatches(key.substring(prefix.length)).length,
         descendants: keys.where((other) => other.startsWith('$key/')).length,
+        conflict: conflicts.containsKey('$key.md')
+            ? ConflictCopy(original: conflicts['$key.md'])
+            : null,
       ),
   ];
 }
@@ -247,8 +256,62 @@ class FakeBackend implements Backend {
         writable: writable,
         rows: rowsOf(pages[id] ?? const {}, '$id:'),
       ),
-    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '')),
+    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '', conflicts)),
   ];
+
+  // Local conflict copies, copy to the note it was kept from (null once gone).
+  final conflicts = <String, String?>{};
+  // What compareNotes answers; a failure fails the next compare or keep.
+  List<List<DiffLine>> compared = const [
+    [
+      DiffLine(kind: 'same', text: 'Plans for the week'),
+      DiffLine(kind: 'removed', text: 'Ship the calendar'),
+      DiffLine(kind: 'added', text: 'Ship the calendar and the share dialog'),
+    ],
+  ];
+  final conflictFailures = <BridgeError>[];
+  // Keeps, as (side, note, copy, note rev, copy rev).
+  final kept = <(String, String, String, String, String)>[];
+
+  void _conflictMaybeFails() {
+    if (conflictFailures.isNotEmpty) throw conflictFailures.removeAt(0);
+  }
+
+  @override
+  Future<List<List<DiffLine>>> compareNotes(String path, String copy) async {
+    _conflictMaybeFails();
+    return compared;
+  }
+
+  @override
+  Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev) async {
+    _conflictMaybeFails();
+    kept.add(('mine', path, copy, rev, copyRev));
+    bodies[path] = (await readPage(copy)).docJson;
+    await binPage(copy);
+    conflicts.remove(copy);
+    final page = await readPage(path);
+    return PageDoc(
+      path: path,
+      title: page.title,
+      note: NoteBase(
+        frontmatter: page.note.frontmatter,
+        body: page.note.body,
+        review: page.note.review,
+        rev: 'rev-kept',
+        properties: page.note.properties,
+      ),
+      docJson: page.docJson,
+    );
+  }
+
+  @override
+  Future<void> keepTheirs(String path, String rev, String copy, String copyRev) async {
+    _conflictMaybeFails();
+    kept.add(('theirs', path, copy, rev, copyRev));
+    await binPage(copy);
+    conflicts.remove(copy);
+  }
 
   // Pages shared with the user, by side (`shared:<slug>`), and whether they take changes.
   final sharedRoots = <String, bool>{};
@@ -275,12 +338,26 @@ class FakeBackend implements Backend {
     );
   }
 
-  // Errors the next saves throw, in order.
+  // Errors the next saves throw, in order; then copies the next saves overlap into.
   final saveFailures = <BridgeError>[];
+  final saveConflicts = <String>[];
 
   @override
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
     if (saveFailures.isNotEmpty) throw saveFailures.removeAt(0);
+    if (saveConflicts.isNotEmpty) {
+      // The edits go to a copy beside the note, which stays as it was.
+      final copy = saveConflicts.removeAt(0);
+      _side(sideOf(path))[copy] = _titleOf(path) ?? 'Untitled';
+      conflicts[copy] = path;
+      final page = await readPage(path);
+      return SaveOutcome(
+        status: SaveStatus.conflict,
+        note: page.note,
+        docJson: page.docJson,
+        copy: copy,
+      );
+    }
     saved.add(body);
     savedFrontmatter.add(frontmatter);
     return SaveOutcome(

@@ -290,6 +290,7 @@ class MainArea extends StatelessWidget {
                         folds: workspace.headingFolds,
                       ),
                       readOnly: workspace.lockedByVault(path),
+                      conflicts: workspace.conflicts,
                     ),
                   )
                 // One key for every folder layout, so a layout change keeps the view's state.

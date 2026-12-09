@@ -23,6 +23,7 @@ import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
+import 'conflicts.dart';
 import 'issues_state.dart';
 import 'notices.dart';
 import 'page_actions.dart';
@@ -88,6 +89,15 @@ class Workspace {
   late final pins = Pins(backend.device);
   // The Server side's sync, for the mark beside its heading.
   late final sync = SyncWatch(backend.syncStatus);
+  // Conflict copies and Compare with original….
+  late final conflicts = Conflicts(
+    sidebar: sidebar,
+    pages: pages,
+    notices: notices,
+    writable: (path) => writable(path) && !lockedByVault(path),
+    open: openPage,
+    binned: _copyBinned,
+  );
   final CalendarState calendar;
   final TasksState tasks;
   final IssuesState issues;
@@ -211,6 +221,14 @@ class Workspace {
       // Read again with the trees; the server checks again when a space is made.
       debugPrint('Couldn’t read the account: ${failureWords(error)}');
     }
+  }
+
+  // A conflict copy a keep moved to the Bin: its tabs close and its pin goes.
+  Future<void> _copyBinned(String copy) async {
+    tabs.closeWithin(copy);
+    recents.forget(copy);
+    pins.forget(copy);
+    await refreshTrees();
   }
 
   // Whether pages may be made, moved or binned on the side of `path`.

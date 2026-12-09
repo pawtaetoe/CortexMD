@@ -544,8 +544,31 @@ class RowBody extends StatelessWidget {
           Flexible(
             child: folder ? title : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
           ),
+          if (row.conflict != null) const _ConflictMark(),
           ?mark,
         ],
+      ),
+    );
+  }
+}
+
+// A conflict copy: edits kept apart when they overlapped with changes made elsewhere.
+class _ConflictMark extends StatelessWidget {
+  const _ConflictMark();
+
+  @override
+  Widget build(BuildContext context) {
+    const words = 'Conflict copy';
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: words,
+        child: Icon(
+          Icons.call_split,
+          size: 13,
+          color: Palette.of(context).attention,
+          semanticLabel: words,
+        ),
       ),
     );
   }

@@ -110,7 +110,7 @@ class SavedFolderView {
   final String layout;
   final List<FolderViewFilter> filters;
   final List<FolderViewSort> sorts;
-  final List<String>? show_;
+  final List<String>? shown;
   final String? group;
 
   const SavedFolderView({
@@ -118,7 +118,7 @@ class SavedFolderView {
     required this.layout,
     required this.filters,
     required this.sorts,
-    this.show_,
+    this.shown,
     this.group,
   });
 
@@ -128,7 +128,7 @@ class SavedFolderView {
       layout.hashCode ^
       filters.hashCode ^
       sorts.hashCode ^
-      show_.hashCode ^
+      shown.hashCode ^
       group.hashCode;
 
   @override
@@ -140,7 +140,7 @@ class SavedFolderView {
           layout == other.layout &&
           filters == other.filters &&
           sorts == other.sorts &&
-          show_ == other.show_ &&
+          shown == other.shown &&
           group == other.group;
 }
 

@@ -25,14 +25,15 @@ pub struct FolderViewSort {
     pub descending: bool,
 }
 
-// A saved view: `layout` table, kanban, gallery or list; `show` None for the layout's
-// default properties; `group` None for a kanban by status, a list without sections.
+// A saved view: `layout` table, kanban, gallery or list; `shown` (the file's `show`) None for
+// the layout's default properties; `group` None for a kanban by status, a list without
+// sections.
 pub struct SavedFolderView {
     pub name: String,
     pub layout: String,
     pub filters: Vec<FolderViewFilter>,
     pub sorts: Vec<FolderViewSort>,
-    pub show: Option<Vec<String>>,
+    pub shown: Option<Vec<String>>,
     pub group: Option<String>,
 }
 
@@ -90,7 +91,7 @@ fn view_of(view: SavedView) -> SavedFolderView {
                 descending: sort.descending,
             })
             .collect(),
-        show: view.show,
+        shown: view.show,
         group: view.group,
     }
 }
@@ -127,7 +128,7 @@ fn saved_view(view: SavedFolderView) -> Result<SavedView, BridgeError> {
         layout,
         filters: filters_of(view.filters)?,
         sorts: sorts_of(view.sorts),
-        show: view.show,
+        show: view.shown,
         group: view.group,
     })
 }
@@ -292,7 +293,7 @@ mod tests {
                 property: "title".to_owned(),
                 descending: true,
             }],
-            show: Some(vec!["status".to_owned()]),
+            shown: Some(vec!["status".to_owned()]),
             group: None,
         }
     }

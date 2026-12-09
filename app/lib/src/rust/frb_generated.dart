@@ -7679,7 +7679,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       layout: dco_decode_String(arr[1]),
       filters: dco_decode_list_folder_view_filter(arr[2]),
       sorts: dco_decode_list_folder_view_sort(arr[3]),
-      show_: dco_decode_opt_list_String(arr[4]),
+      shown: dco_decode_opt_list_String(arr[4]),
       group: dco_decode_opt_String(arr[5]),
     );
   }
@@ -10288,14 +10288,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_layout = sse_decode_String(deserializer);
     var var_filters = sse_decode_list_folder_view_filter(deserializer);
     var var_sorts = sse_decode_list_folder_view_sort(deserializer);
-    var var_show_ = sse_decode_opt_list_String(deserializer);
+    var var_shown = sse_decode_opt_list_String(deserializer);
     var var_group = sse_decode_opt_String(deserializer);
     return SavedFolderView(
       name: var_name,
       layout: var_layout,
       filters: var_filters,
       sorts: var_sorts,
-      show_: var_show_,
+      shown: var_shown,
       group: var_group,
     );
   }
@@ -12443,7 +12443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.layout, serializer);
     sse_encode_list_folder_view_filter(self.filters, serializer);
     sse_encode_list_folder_view_sort(self.sorts, serializer);
-    sse_encode_opt_list_String(self.show_, serializer);
+    sse_encode_opt_list_String(self.shown, serializer);
     sse_encode_opt_String(self.group, serializer);
   }
 

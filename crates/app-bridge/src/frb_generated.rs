@@ -11838,14 +11838,14 @@ impl SseDecode for crate::api::saved_views::SavedFolderView {
             <Vec<crate::api::saved_views::FolderViewFilter>>::sse_decode(deserializer);
         let mut var_sorts =
             <Vec<crate::api::saved_views::FolderViewSort>>::sse_decode(deserializer);
-        let mut var_show_ = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_shown = <Option<Vec<String>>>::sse_decode(deserializer);
         let mut var_group = <Option<String>>::sse_decode(deserializer);
         return crate::api::saved_views::SavedFolderView {
             name: var_name,
             layout: var_layout,
             filters: var_filters,
             sorts: var_sorts,
-            show: var_show_,
+            shown: var_shown,
             group: var_group,
         };
     }
@@ -14858,7 +14858,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::saved_views::SavedFolderView 
             self.layout.into_into_dart().into_dart(),
             self.filters.into_into_dart().into_dart(),
             self.sorts.into_into_dart().into_dart(),
-            self.show.into_into_dart().into_dart(),
+            self.shown.into_into_dart().into_dart(),
             self.group.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -17262,7 +17262,7 @@ impl SseEncode for crate::api::saved_views::SavedFolderView {
         <String>::sse_encode(self.layout, serializer);
         <Vec<crate::api::saved_views::FolderViewFilter>>::sse_encode(self.filters, serializer);
         <Vec<crate::api::saved_views::FolderViewSort>>::sse_encode(self.sorts, serializer);
-        <Option<Vec<String>>>::sse_encode(self.show, serializer);
+        <Option<Vec<String>>>::sse_encode(self.shown, serializer);
         <Option<String>>::sse_encode(self.group, serializer);
     }
 }

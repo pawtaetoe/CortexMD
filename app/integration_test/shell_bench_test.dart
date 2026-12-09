@@ -9,6 +9,9 @@ import 'package:cortexmd/src/editor/widgets/page_embed_block.dart';
 import 'package:cortexmd/src/ui/page/page_links_footer.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
+import 'package:cortexmd/src/state/sidebar_search.dart';
+import 'package:cortexmd/src/ui/page/template_dialog.dart';
+import 'package:cortexmd/src/ui/sidebar/search_results.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
@@ -57,6 +60,10 @@ const _budgets = {
   // A page opened, then its foot's lists read from the index, as a page switch reads a page.
   'Mentioned in shown, every page naming it': 100.0,
   'Page with 2 embeds open': 100.0,
+  // Full text through app-core's index, results drawn; the typing pause left out.
+  'Sidebar search, results shown': 50.0,
+  'Collapse all': 50.0,
+  'Template dialog open': 50.0,
 };
 
 // A page every generated page names ("some words to select"), Mentioned in's worst case,
@@ -65,6 +72,9 @@ void _writeLinkPages(Directory vault) {
   File('${vault.path}/Words.md').writeAsStringSync('---\ntitle: Words\n---\n\nA short page.\n');
   File('${vault.path}/Embeds.md')
       .writeAsStringSync('---\ntitle: Embeds\n---\n\n![[Board]]\n\n![[Shelf]]\n');
+  Directory('${vault.path}/templates').createSync();
+  File('${vault.path}/templates/Meeting.md')
+      .writeAsStringSync('---\ntitle: Meeting\n---\n\n# {{title}}\n\nOn {{date}}.\n');
 }
 
 double _budgetFactor() {
@@ -286,6 +296,48 @@ void main() {
         await timer.time(label, () => workspace.openPage(path, path.replaceAll('.md', '')), shown);
         await rest();
       }
+    }
+
+    // Sidebar search: two queries in turn, each searched in full and its results drawn.
+    workspace.pageSearch.delay = Duration.zero;
+    for (var round = 0; round < _rounds; round++) {
+      final before = workspace.pageSearch.results.value;
+      await timer.time(
+        'Sidebar search, results shown',
+        () => sidebar.search(round.isEven ? 'sync' : 'select'),
+        () =>
+            workspace.pageSearch.results.value != before &&
+            workspace.pageSearch.results.value.status == SearchStatus.ready &&
+            find.byType(SearchResultRow).evaluate().isNotEmpty,
+      );
+      await rest();
+    }
+    sidebar.search('');
+    await rest();
+
+    // Collapse all, with a page unfolded before each round.
+    for (var round = 0; round < _rounds; round++) {
+      sidebar.toggle(parent.key);
+      await rest();
+      final before = sidebar.rowsOf('local').value.length;
+      await timer.time(
+        'Collapse all',
+        () => sidebar.collapseAll('local'),
+        () => sidebar.rowsOf('local').value.length < before,
+      );
+      await rest();
+    }
+
+    // The template dialog, as the palette's New from template opens it.
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Template dialog open',
+        () => showTemplateDialog(shell, workspace, 'templates/Meeting.md', 'Meeting'),
+        () => find.byType(TemplateDialog).evaluate().isNotEmpty,
+      );
+      await rest();
+      Navigator.of(shell).pop();
+      await rest();
     }
 
     final samples = await timer.collect();

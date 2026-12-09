@@ -32,6 +32,8 @@ class SidebarSearch {
   final Backend _backend;
   final ValueListenable<String> _query;
   final results = ValueNotifier<SearchResults>(SearchResults.idle);
+  // The bench sets none, timing the search itself.
+  var delay = searchDelay;
   Timer? _soon;
   var _asked = 0;
 
@@ -46,7 +48,7 @@ class SidebarSearch {
     if (results.value.status != SearchStatus.pending) {
       results.value = SearchResults(SearchStatus.pending, results.value.hits);
     }
-    _soon = Timer(searchDelay, () => _search(query, asked));
+    _soon = Timer(delay, () => _search(query, asked));
   }
 
   Future<void> _search(String query, int asked) async {

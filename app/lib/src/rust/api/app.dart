@@ -62,6 +62,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<CalendarRange> calendar({required String from, required String to, required String today});
 
+  Future<String> capture({required String text});
+
   Future<FolderChoice> checkVaultFolder({required String folder});
 
   Future<List<List<DiffLine>>> compareNotes({required String path, required String copy});
@@ -478,6 +480,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required List<int> bytes,
   });
 
+  void setEditing({String? path});
+
   Future<ServerState> setServer({required bool enabled, String? url});
 
   Future<void> setSpaceAgents({required String slug, required String agents});
@@ -518,6 +522,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<List<SpaceChange>> spaceChanges({required String slug, String? before});
 
   Future<List<SpaceMember>> spaceMembers({required String slug});
+
+  List<PageEditing> spacePresence({required String slug});
 
   Future<String> spaceToPersonal({required String slug});
 

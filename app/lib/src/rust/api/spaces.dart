@@ -67,6 +67,42 @@ class DiffLine {
           text == other.text;
 }
 
+class PageEditing {
+  final String path;
+  final List<PageEditor> editors;
+
+  const PageEditing({required this.path, required this.editors});
+
+  @override
+  int get hashCode => path.hashCode ^ editors.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageEditing &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          editors == other.editors;
+}
+
+class PageEditor {
+  final String user;
+  final String name;
+
+  const PageEditor({required this.user, required this.name});
+
+  @override
+  int get hashCode => user.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageEditor &&
+          runtimeType == other.runtimeType &&
+          user == other.user &&
+          name == other.name;
+}
+
 class SpaceChange {
   final String commit;
   final PlatformInt64 at;

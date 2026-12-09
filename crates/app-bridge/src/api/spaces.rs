@@ -58,6 +58,19 @@ pub struct ChangeDiff {
     pub hunks: Vec<Vec<DiffLine>>,
 }
 
+// Another member editing a page: `user` their id, `name` as others see it.
+pub struct PageEditor {
+    pub user: String,
+    pub name: String,
+}
+
+// Who else is editing a space page, its path as the app names it (docs/06 §8, Presence).
+// Later changes come as `presence` events, `{ slug, path, users: [{ user, name }] }`.
+pub struct PageEditing {
+    pub path: String,
+    pub editors: Vec<PageEditor>,
+}
+
 fn space(space: app_core::spaces::Space) -> SpaceInfo {
     SpaceInfo {
         slug: space.slug,
@@ -179,6 +192,33 @@ impl CortexApp {
         on_runtime(async move { Ok(app.space_to_personal(slug).await?) }).await
     }
 
+    // The space or shared page this device is editing, as the app names it, or None when
+    // it edits none; its other members see it while the heartbeat lasts.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_editing(&self, path: Option<String>) {
+        self.app.set_editing(path);
+    }
+
+    // Who else is editing which pages of the space now, for a first look.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn space_presence(&self, slug: String) -> Vec<PageEditing> {
+        self.app
+            .space_presence(slug)
+            .into_iter()
+            .map(|page| PageEditing {
+                path: page.path,
+                editors: page
+                    .users
+                    .into_iter()
+                    .map(|user| PageEditor {
+                        user: user.user,
+                        name: user.name,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     // The 50 newest changes in the space, before the commit `before` when given.
     pub async fn space_changes(
         &self,
@@ -251,6 +291,10 @@ mod tests {
         })
         .unwrap();
         assert!(app.spaces().is_empty());
+        // Nothing to tell, and nobody else editing.
+        app.set_editing(Some("space:team:plan.md".to_owned()));
+        app.set_editing(None);
+        assert!(app.space_presence("team".to_owned()).is_empty());
         let refused = runtime()
             .block_on(app.create_space("Team".to_owned()))
             .err()

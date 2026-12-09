@@ -429,6 +429,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MovedPage> dco_decode_list_moved_page(dynamic raw);
 
   @protected
+  List<PageEditing> dco_decode_list_page_editing(dynamic raw);
+
+  @protected
+  List<PageEditor> dco_decode_list_page_editor(dynamic raw);
+
+  @protected
   List<PageRelation> dco_decode_list_page_relation(dynamic raw);
 
   @protected
@@ -631,6 +637,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageDoc dco_decode_page_doc(dynamic raw);
+
+  @protected
+  PageEditing dco_decode_page_editing(dynamic raw);
+
+  @protected
+  PageEditor dco_decode_page_editor(dynamic raw);
 
   @protected
   PageEmbed dco_decode_page_embed(dynamic raw);
@@ -1235,6 +1247,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer);
 
   @protected
+  List<PageEditing> sse_decode_list_page_editing(SseDeserializer deserializer);
+
+  @protected
+  List<PageEditor> sse_decode_list_page_editor(SseDeserializer deserializer);
+
+  @protected
   List<PageRelation> sse_decode_list_page_relation(SseDeserializer deserializer);
 
   @protected
@@ -1437,6 +1455,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageDoc sse_decode_page_doc(SseDeserializer deserializer);
+
+  @protected
+  PageEditing sse_decode_page_editing(SseDeserializer deserializer);
+
+  @protected
+  PageEditor sse_decode_page_editor(SseDeserializer deserializer);
 
   @protected
   PageEmbed sse_decode_page_embed(SseDeserializer deserializer);
@@ -2048,6 +2072,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_page_editing(List<PageEditing> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_page_editor(List<PageEditor> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_page_relation(List<PageRelation> self, SseSerializer serializer);
 
   @protected
@@ -2250,6 +2280,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_editing(PageEditing self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_editor(PageEditor self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_embed(PageEmbed self, SseSerializer serializer);

@@ -516,6 +516,26 @@ class FakeBackend implements Backend {
     return path;
   }
 
+  // Quick captures in order; `captureFails` refuses the next one, `captureGate` holds it.
+  final captures = <String>[];
+  String? captureFails;
+  Completer<void>? captureGate;
+
+  @override
+  Future<String> capture(String text) async {
+    await captureGate?.future;
+    final refused = captureFails;
+    if (refused != null) {
+      captureFails = null;
+      throw BridgeError(code: 'IO', message: refused);
+    }
+    if (text.trim().isEmpty) {
+      throw const BridgeError(code: 'PATH_INVALID', message: 'Type something to capture first.');
+    }
+    captures.add(text);
+    return openToday();
+  }
+
   // A vault made by a newer CortexMD opens read-only.
   var readOnly = false;
 
@@ -1514,6 +1534,16 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> agentMcpConfig() async => '{"mcpServers":{"cortexmd":{}}}';
+
+  // What this device said it edits, in order; others editing by space slug.
+  final editingSaid = <String?>[];
+  final presence = <String, List<PageEditing>>{};
+
+  @override
+  void setEditing(String? path) => editingSaid.add(path);
+
+  @override
+  List<PageEditing> spacePresence(String slug) => [...?presence[slug]];
 
   @override
   String get appVersion => '0.0.0-test';

@@ -353,6 +353,13 @@ impl CortexApp {
         on_runtime(async move { Ok(app.open_today().await?) }).await
     }
 
+    // Quick capture (docs/03 §5): appends `text` as a line to today's inbox page, on the
+    // Server side while it is open, else Local; the inbox page's path.
+    pub async fn capture(&self, text: String) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.capture(text).await?) }).await
+    }
+
     // Moves the page at `path`, with its sub-pages, inside `parent`, or to the top level of
     // `side` (its own when None) when `parent` is None. Across sides the source goes to its
     // own side's Bin, which undoes it (docs/03 §4, Moving Across).
@@ -554,6 +561,27 @@ pub(crate) mod tests {
         assert_eq!(made, "sync.md");
         let text = std::fs::read_to_string(dir.path().join("CortexMD/sync.md")).unwrap();
         assert!(text.ends_with("# Sync\n"), "{text}");
+    }
+
+    #[test]
+    fn a_capture_goes_to_todays_inbox_and_an_empty_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let (inbox, today, empty) = runtime().block_on(async {
+            let inbox = app.capture("Call the plumber".to_owned()).await.unwrap();
+            let today = app.open_today().await.unwrap();
+            (
+                inbox,
+                today,
+                app.capture("  ".to_owned()).await.unwrap_err(),
+            )
+        });
+        assert_eq!(inbox, today);
+        assert!(inbox.starts_with("inbox/"), "{inbox}");
+        let text = std::fs::read_to_string(dir.path().join("CortexMD").join(&inbox)).unwrap();
+        assert!(text.contains("Call the plumber"), "{text}");
+        assert_eq!(empty.code, "PATH_INVALID");
+        assert_eq!(empty.message, "Type something to capture first.");
     }
 
     #[test]

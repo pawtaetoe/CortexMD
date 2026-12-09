@@ -78,6 +78,9 @@ abstract interface class Backend implements EditorBackend {
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
 
+  // Adds `text` as a line to today's inbox page; that page's path. Empty text is refused.
+  Future<String> capture(String text);
+
   // When `path` last changed and its body's word count, for its menu.
   Future<PageFacts> pageInfo(String path);
 
@@ -312,6 +315,13 @@ abstract interface class Backend implements EditorBackend {
 
   Future<String> agentMcpConfig();
 
+  // The space or shared page this device is editing, or null; its members see it.
+  void setEditing(String? path);
+
+  // Who else is editing which pages of the space now; later changes come as `presence`
+  // events.
+  List<PageEditing> spacePresence(String slug);
+
   // app-core's events (`vault-changed`, `sync-status`, ...), listened to once.
   Stream<AppEvent> get events;
 
@@ -404,6 +414,9 @@ class RustBackend implements Backend {
 
   @override
   Future<String> openToday() => _app.openToday();
+
+  @override
+  Future<String> capture(String text) => _app.capture(text: text);
 
   @override
   Future<PageFacts> pageInfo(String path) => _app.pageInfo(path: path);
@@ -729,6 +742,12 @@ class RustBackend implements Backend {
 
   @override
   Future<String> agentMcpConfig() => _app.agentMcpConfig();
+
+  @override
+  void setEditing(String? path) => _app.setEditing(path: path);
+
+  @override
+  List<PageEditing> spacePresence(String slug) => _app.spacePresence(slug: slug);
 
   @override
   Stream<AppEvent> get events => _app.events();

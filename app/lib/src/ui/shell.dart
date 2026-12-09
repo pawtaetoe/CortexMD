@@ -27,6 +27,7 @@ import 'notice_layer.dart';
 import 'page/breadcrumbs.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
+import 'page/page_access.dart';
 import 'page/page_menu.dart';
 import 'page/page_picker.dart';
 import 'page/read_only_banner.dart';
@@ -252,19 +253,9 @@ class MainArea extends StatelessWidget {
   }
 
   // A page, under the reason it can't be changed when its space or share says so (the
-  // vault's shows above every view).
-  Widget _page(String path, String title) {
-    final reason = workspace.lockedByVault(path) ? null : workspace.readOnlyReason(path);
-    final page = _pageStack(path, title);
-    if (reason == null) return page;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ReadOnlyBanner(reason: reason),
-        Expanded(child: page),
-      ],
-    );
-  }
+  // vault's shows above every view), made again when that changes.
+  Widget _page(String path, String title) =>
+      PageAccess(workspace: workspace, path: path, page: (_) => _pageStack(path, title));
 
   Widget _pageStack(String path, String title) => Stack(
     children: [

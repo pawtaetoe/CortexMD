@@ -1,7 +1,9 @@
 // Read-only pages (docs/03, Read-Only Vaults; the React app's banners and PageMenu footer): a
 // vault made by a newer CortexMD, a space the user only views or that is archived, and the
 // page menu's footer saying why, when the page last changed and how long it is.
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/page/read_only_banner.dart';
 import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -68,6 +70,48 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('Settings')));
     await tester.pumpAndSettle();
     expect(find.byType(ReadOnlyBanner), findsOneWidget);
+  });
+
+  testWidgets('an open page picks up being made read-only, and back, without reopening', (
+    tester,
+  ) async {
+    final backend = await pumpShell(tester, backend: _withSpace(role: 'editor'));
+    final workspace = tester.widget<Shell>(find.byType(Shell)).workspace;
+    await _open(tester, 'Plans');
+    expect(find.byType(ReadOnlyBanner), findsNothing);
+    expect(_title(tester, 'Plans').readOnly, isFalse);
+
+    // Read again with nothing changed: the page stays as it is.
+    var counts = BuildCounts()..start();
+    await workspace.refreshTrees();
+    await tester.pumpAndSettle();
+    expect(counts.of(PageBody), 0);
+
+    backend.spaceList[0] = const SpaceInfo(
+      slug: 'team',
+      name: 'Team',
+      role: 'viewer',
+      agents: 'read_write',
+      archived: false,
+      members: 2,
+    );
+    backend.rights['space:team:Plans.md'] = const PageRights(
+      access: EditAccess.read,
+      startsThreads: false,
+    );
+    counts = BuildCounts()..start();
+    await workspace.refreshTrees();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You’re a viewer in “Team”'), findsOneWidget);
+    expect(_title(tester, 'Plans').readOnly, isTrue);
+    expect(counts.of(PageBody), 1);
+
+    backend.spaceList[0] = _withSpace(role: 'editor').spaceList.single;
+    backend.rights.remove('space:team:Plans.md');
+    await workspace.refreshTrees();
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadOnlyBanner), findsNothing);
+    expect(_title(tester, 'Plans').readOnly, isFalse);
   });
 
   testWidgets('a vault of this version shows no banner and the page takes edits', (tester) async {

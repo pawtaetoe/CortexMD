@@ -55,4 +55,6 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `page_menu_screenshot_test.dart` writes `page-menu-<theme>.png` (a Server page's ⋯), `row-menu-<theme>.png` (a right-click on a sidebar row) and `move-picker-<theme>.png`, over the test `FakeBackend`, into `SHOT_DIR`.
 
+`editor_menus_screenshot_test.dart` writes `turn-into-<theme>.png` (the toolbar's Turn into), `block-menu-<theme>.png` (a heading's block menu) and `folded-<theme>.png` (a folded heading), over the test `FakeBackend`, into `SHOT_DIR`.
+
 `shell_parts_screenshot_test.dart` writes `breadcrumbs-<theme>.png` (a long trail folded, with a crumb's list open), `page-menu-look-<theme>.png` (the page menu's width, font and text size strips) and `tab-overflow-<theme>.png` (a full tab strip with All open tabs open), over the test `FakeBackend`, into `SHOT_DIR`.

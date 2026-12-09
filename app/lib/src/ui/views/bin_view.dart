@@ -50,8 +50,9 @@ class _BinViewState extends State<BinView> {
   Future<void> _restore(BinEntry item) async {
     setState(() => _busy.add(item.id));
     final done = await _workspace.restoreFromBin(widget.side, item);
-    if (mounted)
+    if (mounted) {
       setState(() => done ? _gone.add(item.id) : _busy.remove(item.id));
+    }
   }
 
   Future<void> _forget(BinEntry item) async {
@@ -66,8 +67,9 @@ class _BinViewState extends State<BinView> {
     if (!sure || !mounted) return;
     setState(() => _busy.add(item.id));
     final done = await _workspace.deleteForever(widget.side, item);
-    if (mounted)
+    if (mounted) {
       setState(() => done ? _gone.add(item.id) : _busy.remove(item.id));
+    }
   }
 
   // The sides that have a Bin: Local, Server and the spaces.

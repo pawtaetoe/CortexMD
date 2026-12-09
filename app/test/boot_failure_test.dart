@@ -50,7 +50,7 @@ void main() {
     await _pump(tester, const Size(1440, 900));
     await tester.tap(find.text('Choose another folder…'));
     await tester.pumpAndSettle();
-    expect(find.text('Vaults'), findsWidgets);
+    expect(find.text('Notes folders'), findsWidgets);
   });
 
   testWidgets('Try again opens the notes once they can be read', (tester) async {

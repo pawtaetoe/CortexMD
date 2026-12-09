@@ -21,8 +21,9 @@ pub enum VaultError {
     #[error("{path} changed since it was read; re-read it and retry")]
     StaleRev { path: String, current: RevHash },
     // A review quote that matched no passage, or more than one (docs/02 §3, kb_review_note).
+    // Only agents see it, so it names the page's path.
     #[error(
-        "the quote “{quote}” matched {matches} places in this page outside existing review marks and code; quote one passage on one line exactly, with 3–5 words of context if it repeats"
+        "the quote “{quote}” matched {matches} places in {path} outside existing review marks and code; quote one passage on one line exactly, with 3–5 words of context if it repeats"
     )]
     AmbiguousQuote {
         path: String,

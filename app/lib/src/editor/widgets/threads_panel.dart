@@ -85,8 +85,9 @@ class _OpenButton extends StatelessWidget {
     return ValueListenableBuilder<List<ReviewThread>>(
       valueListenable: review.threads,
       builder: (context, threads, _) {
-        if (threads.isEmpty && !review.rights.startsThreads)
+        if (threads.isEmpty && !review.rights.startsThreads) {
           return const SizedBox.shrink();
+        }
         final label = switch (threads.length) {
           0 => 'Comments',
           1 => '1 comment',

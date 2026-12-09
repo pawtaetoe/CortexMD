@@ -154,9 +154,9 @@ abstract final class Space {
   static const radiusSm = 6.0;
   static const radius = 8.0;
   static const radiusLg = 16.0;
-  // Sidebar width: 24 rem, narrower only in windows under 1280 px, never below 16 rem.
-  static const sidebarMax = 384.0;
-  static const sidebarMin = 256.0;
+  // Sidebar width: 21.6 rem, narrower only in windows under 1280 px, never below 14.4 rem.
+  static const sidebarMax = 345.6;
+  static const sidebarMin = 230.4;
   // Medium note width, the default (docs/03 §4, Note Width).
   static const noteWidth = 864.0;
   static const tabHeight = 40.0;

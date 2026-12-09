@@ -67,8 +67,8 @@ void main() {
     tester,
   ) async {
     await pumpShell(tester);
-    // The strip is 1440 less the sidebar's 384 and its divider: about 1,000 px for tabs, so
-    // six share it at 166 and seven at 142, over the narrowest (132); eight scroll.
+    // The strip is 1440 less the sidebar's 346 and its divider: about 1,040 px for tabs, so
+    // six share it at about 173 and seven at 148, over the narrowest (132); eight scroll.
     await _openTabs(tester, 5);
     final six = tester.getSize(_face('Page 1')).width;
     expect(six, lessThan(tabWidth));

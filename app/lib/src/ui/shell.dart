@@ -44,12 +44,12 @@ import 'tokens.dart';
 import 'views/bin_view.dart';
 import 'views/new_tab_view.dart';
 
-// Under this window width the sidebar narrows, never below 16 rem.
+// Under this window width the sidebar narrows, never below Space.sidebarMin.
 const _wideWindow = 1280.0;
 
 double sidebarWidth(double window) => window >= _wideWindow
     ? Space.sidebarMax
-    : (window * 0.3).clamp(Space.sidebarMin, Space.sidebarMax);
+    : (window * 0.27).clamp(Space.sidebarMin, Space.sidebarMax);
 
 // Ctrl (⌘) +1 to 8 show that tab, +9 the last.
 const _digits = [

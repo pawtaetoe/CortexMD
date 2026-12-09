@@ -14,6 +14,7 @@ import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:cortexmd/src/ui/tokens.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -145,7 +146,11 @@ void main() {
       final name = theme.name;
       workspace.appearance.setTheme(theme);
       await tester.pump(_settle);
-      await _shootPart(boundary, const Rect.fromLTWH(0, 0, 384, 460), '$out/pinned-$name.png');
+      await _shootPart(
+        boundary,
+        const Rect.fromLTWH(0, 0, Space.sidebarMax, 460),
+        '$out/pinned-$name.png',
+      );
 
       workspace.tabs.open(const NewTabTarget());
       await tester.pump(_settle);
@@ -154,7 +159,7 @@ void main() {
       await tester.pump(_settle);
 
       final heading = tester.getRect(find.byType(SyncMark)).inflate(4);
-      final strip = Rect.fromLTRB(0, heading.top, 384, heading.bottom);
+      final strip = Rect.fromLTRB(0, heading.top, Space.sidebarMax, heading.bottom);
       for (final (look, status) in [
         ('synced', backend.sync),
         ('syncing', const SyncStatus(reach: SyncReach.online, state: SyncState.syncing)),

@@ -321,8 +321,12 @@ impl VaultWriter {
         self.store.state.forget_binned(batch)
     }
 
-    // The pruning `open` runs, at a chosen time, so tests need not wait 30 days.
-    #[cfg(test)]
+    // The pruning `open` runs, again now, for a vault kept open for days.
+    pub(crate) fn prune(&mut self) -> Result<()> {
+        self.prune_at(now())
+    }
+
+    // As `prune`, at a chosen time, so tests need not wait 30 days.
     pub(crate) fn prune_at(&mut self, now: i64) -> Result<()> {
         let _guard = self.lock.write()?;
         self.store.prune_history(now)

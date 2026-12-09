@@ -1170,6 +1170,14 @@ impl Vault {
         }
     }
 
+    // Deletes Bin batches and history past 30 days, as opening does; read-only vaults keep none.
+    pub fn purge_bin(&mut self) -> Result<()> {
+        match self.writer.as_mut() {
+            Some(writer) => writer.prune(),
+            None => Ok(()),
+        }
+    }
+
     // Copies a page and its sub-pages beside it, named `<name>-copy` (then `-copy-2`, …) and
     // titled "<title> (copy)"; links among the copied pages point at the copies. Returns
     // the copy's path.

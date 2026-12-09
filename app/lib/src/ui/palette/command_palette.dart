@@ -1,6 +1,8 @@
 // The command palette (Ctrl+K, ⌘K on macOS, docs/03 §4 item 6): recent pages and commands, and a search
 // box over app-core's search. Its backdrop fades in and its panel grows from 0.98 over
-// 120 ms (a fade alone under reduced motion); ↑/↓ select, Enter opens or runs, Esc closes.
+// 120 ms (a fade alone under reduced motion); ↑/↓ or the pointer select, Enter opens or runs
+// (before a search answers, the top result once it does), Esc closes. Results sit under
+// Recent, Pages and Commands headings.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -14,6 +16,7 @@ import '../tokens.dart';
 
 const _panelWidth = 576.0;
 const _resultExtent = 52.0;
+const _headingExtent = 28.0;
 const _shownResults = 8;
 
 class PaletteLayer extends StatelessWidget {
@@ -164,8 +167,7 @@ class _CommandPaletteState extends State<CommandPalette> {
       case LogicalKeyboardKey.arrowUp:
         _palette.move(-1);
       case LogicalKeyboardKey.enter:
-        final item = _palette.chosen;
-        if (item != null) _choose(item);
+        _palette.choose(_choose);
       case LogicalKeyboardKey.escape:
         _palette.hide();
       default:
@@ -299,25 +301,38 @@ class _Results extends StatelessWidget {
           _ => null,
         };
         final items = results.items;
+        // Each group's heading, then its items' indexes.
+        final rows = <Object>[];
+        for (final (index, item) in items.indexed) {
+          final group = _groupOf(item);
+          if (index == 0 || _groupOf(items[index - 1]) != group) rows.add(group);
+          rows.add(index);
+        }
         final list = ListView.builder(
           shrinkWrap: !fill,
           padding: const EdgeInsets.symmetric(vertical: 6),
-          itemExtent: _resultExtent,
-          itemCount: items.length,
+          itemExtentBuilder: (row, _) =>
+              row >= rows.length ? null : (rows[row] is String ? _headingExtent : _resultExtent),
+          itemCount: rows.length,
           // A drag through a phone's results puts its keyboard away.
           keyboardDismissBehavior: fill
               ? ScrollViewKeyboardDismissBehavior.onDrag
               : ScrollViewKeyboardDismissBehavior.manual,
-          itemBuilder: (context, index) => ValueSelector<int, bool>(
-            listenable: palette.selected,
-            select: (selected) => selected == index,
-            builder: (context, selected, _) => ResultRow(
-              item: items[index],
-              selected: selected,
-              onTap: () => onChoose(items[index], clickIntent()),
-              onMiddleClick: () => onChoose(items[index], clickIntent(middle: true)),
+          itemBuilder: (context, row) => switch (rows[row]) {
+            final String group => _Heading(group),
+            final int index => ValueSelector<int, bool>(
+              listenable: palette.selected,
+              select: (selected) => selected == index,
+              builder: (context, selected, _) => ResultRow(
+                item: items[index],
+                selected: selected,
+                onTap: () => onChoose(items[index], clickIntent()),
+                onMiddleClick: () => onChoose(items[index], clickIntent(middle: true)),
+                onHover: () => palette.selected.value = index,
+              ),
             ),
-          ),
+            _ => const SizedBox.shrink(),
+          },
         );
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -333,7 +348,7 @@ class _Results extends StatelessWidget {
                   ? Expanded(child: list)
                   : ConstrainedBox(
                       constraints: const BoxConstraints(
-                        maxHeight: _resultExtent * _shownResults + Space.md,
+                        maxHeight: _resultExtent * _shownResults + _headingExtent * 2 + Space.md,
                       ),
                       child: list,
                     ),
@@ -344,7 +359,41 @@ class _Results extends StatelessWidget {
   }
 }
 
+String _groupOf(PaletteItem item) => switch (item) {
+  PageItem(recent: true) => 'Recent',
+  PageItem() => 'Pages',
+  CommandItem() => 'Commands',
+};
+
+// A group's name over its results, read out as a heading.
+class _Heading extends StatelessWidget {
+  const _Heading(this.name);
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, 0),
+    child: Semantics(
+      header: true,
+      child: Text(
+        name,
+        style: TextStyle(
+          fontSize: Font.small,
+          fontWeight: FontWeight.w500,
+          color: Palette.of(context).muted,
+        ),
+      ),
+    ),
+  );
+}
+
 IconData _commandIcon(String id) => switch (id) {
+  'view-document' => Icons.article_outlined,
+  'view-table' => Icons.table_chart_outlined,
+  'view-kanban' => Icons.view_kanban_outlined,
+  'view-gallery' => Icons.grid_view,
+  'view-list' => Icons.view_list_outlined,
   'new-page' => Icons.add,
   'today' => Icons.today_outlined,
   'settings' => Icons.settings_outlined,
@@ -363,27 +412,27 @@ class ResultRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.onMiddleClick,
+    required this.onHover,
   });
 
   final PaletteItem item;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onMiddleClick;
+  // The pointer moved over it, so it takes the highlight.
+  final VoidCallback onHover;
 
   @override
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
+    // Its group's heading says whether it is recent or a command.
     final (IconData icon, String title, String detail) = switch (item) {
       PageItem(:final title, :final snippet, :final recent) => (
         recent ? Icons.history : Icons.description_outlined,
         title.isEmpty ? 'Untitled' : title,
-        recent ? 'Recent' : snippet.replaceAll(RegExp(r'\s+'), ' ').trim(),
+        snippet.replaceAll(RegExp(r'\s+'), ' ').trim(),
       ),
-      CommandItem(:final command) => (
-        _commandIcon(command.id),
-        command.label,
-        command.hint.isEmpty ? 'Command' : command.hint,
-      ),
+      CommandItem(:final command) => (_commandIcon(command.id), command.label, command.hint),
     };
     final titleText = Text(
       title,
@@ -394,62 +443,68 @@ class ResultRow extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      child: GestureDetector(
-        onTap: onTap,
-        onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: selected ? colours.codeFill : null,
-            borderRadius: BorderRadius.circular(Space.radius),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: 16, color: colours.muted),
-              const SizedBox(width: Space.md),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    switch (item) {
-                      PageItem(:final path, :final place) => Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Flexible(
-                            child: MorphSource(path: path, fontSize: Font.ui, child: titleText),
-                          ),
-                          if (place.isNotEmpty) ...[
-                            const SizedBox(width: Space.sm),
-                            // Capped, so a deep place never squeezes the title out.
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 220),
-                              child: Text(
-                                place,
-                                semanticsLabel: ', in $place',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: Font.small, color: colours.muted),
-                              ),
+      // A real pointer move only; rows passing under a still pointer as the list scrolls don't
+      // take the highlight.
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onHover: (_) => onHover(),
+        child: GestureDetector(
+          onTap: onTap,
+          onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: selected ? colours.codeFill : null,
+              borderRadius: BorderRadius.circular(Space.radius),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, size: 16, color: colours.muted),
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      switch (item) {
+                        PageItem(:final path, :final place) => Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Flexible(
+                              child: MorphSource(path: path, fontSize: Font.ui, child: titleText),
                             ),
+                            if (place.isNotEmpty) ...[
+                              const SizedBox(width: Space.sm),
+                              // Capped, so a deep place never squeezes the title out.
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 220),
+                                child: Text(
+                                  place,
+                                  semanticsLabel: ', in $place',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: Font.small, color: colours.muted),
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
-                      ),
-                      CommandItem() => titleText,
-                    },
-                    if (detail.isNotEmpty)
-                      Text(
-                        detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.small, color: colours.muted),
-                      ),
-                  ],
+                        ),
+                        CommandItem() => titleText,
+                      },
+                      if (detail.isNotEmpty)
+                        Text(
+                          detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: Font.small, color: colours.muted),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

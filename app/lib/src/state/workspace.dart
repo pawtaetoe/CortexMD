@@ -14,6 +14,7 @@ import '../core/presence.dart';
 import '../editor/file_import.dart';
 import '../editor/page_changes.dart';
 import '../editor/widgets/embed_block.dart';
+import '../folder/saved_views.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
 import '../rust/api/people.dart';
@@ -764,6 +765,17 @@ class Workspace {
           () => pickMoveTarget!(open),
           keywords: const ['parent', 'nest', 'organize', 'organise'],
         ),
+      // The open page's other views, as its menu offers them.
+      if (tabs.currentPath.value case final open?)
+        for (final mode in PageMode.values)
+          if (mode != views.of(open).value)
+            PaletteCommand(
+              'view-${mode.name}',
+              'Show as ${pageViewName(mode).toLowerCase()}',
+              () async => views.set(open, mode),
+              keywords: const ['view', 'table', 'kanban', 'board', 'gallery', 'list', 'database'],
+              hint: _viewHints[mode]!,
+            ),
       if (sides.length > 1)
         for (final section in sides)
           PaletteCommand(
@@ -795,6 +807,15 @@ class Workspace {
     ];
   }
 }
+
+// What each view command does, as React's palette says it.
+const _viewHints = {
+  PageMode.document: 'Show this page as a document again',
+  PageMode.table: 'Show the pages inside this one as a table',
+  PageMode.kanban: 'Show the pages inside this one as a board by status',
+  PageMode.gallery: 'Show the pages inside this one as cards',
+  PageMode.list: 'Show the pages inside this one as a list',
+};
 
 // Why a vault made by a newer CortexMD takes no changes (React's READ_ONLY_HINT).
 const readOnlyVaultHint =

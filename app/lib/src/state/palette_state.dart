@@ -77,16 +77,39 @@ class PaletteState {
   final results = ValueNotifier<PaletteResults>(PaletteResults.empty);
   final selected = ValueNotifier<int>(0);
   var _asked = 0;
+  // A search is out, so the pages listed may be the last query's.
+  var _pending = false;
+  // The text typed last, trimmed and lower-cased.
+  var _needle = '';
+  // Enter pressed before this query's pages arrived: runs the top result once they do.
+  void Function(PaletteItem item)? _queued;
 
   void show() {
     if (open.value) return;
     _asked++;
+    _pending = false;
+    _queued = null;
     results.value = _idle();
     selected.value = 0;
     open.value = true;
   }
 
-  void hide() => open.value = false;
+  void hide() {
+    _queued = null;
+    open.value = false;
+  }
+
+  // Runs the selected item; while a search is out, the top result runs once it answers,
+  // unless the selected item is a command matching the text typed.
+  void choose(void Function(PaletteItem item) run) {
+    final item = chosen;
+    final current = item is CommandItem && item.command.matches(_needle);
+    if (_pending && !current) {
+      _queued = run;
+    } else if (item != null) {
+      run(item);
+    }
+  }
 
   PaletteResults _idle() => PaletteResults('', [
     for (final page in recents())
@@ -97,13 +120,17 @@ class PaletteState {
   // Searches for `query`; only the newest search's answer shows.
   Future<void> search(String query) async {
     final asked = ++_asked;
+    // Typing again forgets an Enter waiting on the last query.
+    _queued = null;
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
+      _pending = false;
       results.value = _idle();
       selected.value = 0;
       return;
     }
-    final needle = trimmed.toLowerCase();
+    _pending = true;
+    final needle = _needle = trimmed.toLowerCase();
     final matching = [
       for (final command in commands())
         if (command.matches(needle)) CommandItem(command),
@@ -120,8 +147,12 @@ class PaletteState {
       found = PaletteResults(trimmed, matching, failure: failureWords(error));
     }
     if (asked != _asked) return;
+    _pending = false;
     results.value = found;
     selected.value = 0;
+    final run = _queued;
+    _queued = null;
+    if (run != null && found.items.isNotEmpty) run(found.items.first);
   }
 
   // Moves the selection by `by`, round from the ends.

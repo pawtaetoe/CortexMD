@@ -15,6 +15,7 @@ import '../pressable.dart';
 import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
+import '../vaults/vault_panel.dart';
 import 'pinned_section.dart';
 import 'search_results.dart';
 import 'section_heading.dart';
@@ -45,7 +46,12 @@ class Sidebar extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _Header(onNewPage: () => workspace.newPage()),
+              _Header(
+                vault: workspace.vaultName,
+                // A phone's vault is the app's own folder; there is no other to open.
+                onVault: phone ? null : () => showVaultPanel(context, workspace),
+                onNewPage: () => workspace.newPage(),
+              ),
               const SizedBox(height: Space.md),
               _SearchField(onChanged: sidebar.search),
               const SizedBox(height: Space.md),
@@ -111,26 +117,47 @@ class Sidebar extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onNewPage});
+  const _Header({required this.vault, required this.onVault, required this.onNewPage});
 
+  // The open vault's name; pressing it opens the vault switcher, where there is one.
+  final String vault;
+  final VoidCallback? onVault;
   final VoidCallback onNewPage;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final name = Text(
+      vault,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: Font.ui,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+        color: palette.text,
+      ),
+    );
+    final onVault = this.onVault;
     return Row(
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: Space.sm),
-          child: Text(
-            'CortexMD',
-            style: TextStyle(
-              fontSize: Font.ui,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.2,
-              color: palette.text,
-            ),
-          ),
+        Flexible(
+          child: onVault == null
+              ? Padding(padding: const EdgeInsets.only(left: Space.sm), child: name)
+              : Pressable(
+                  onPressed: onVault,
+                  label: 'Vault: $vault. Switch vaults',
+                  child: ExcludeSemantics(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: name),
+                        const SizedBox(width: 2),
+                        Icon(Icons.unfold_more, size: 14, color: palette.muted),
+                      ],
+                    ),
+                  ),
+                ),
         ),
         const Spacer(),
         Pressable(

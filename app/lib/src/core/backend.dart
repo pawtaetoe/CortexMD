@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../editor/editor_backend.dart';
+import '../rust/api/agents.dart';
 import '../rust/api/app.dart';
 import '../rust/api/diagram.dart' as rust_diagram;
 import '../rust/api/files.dart';
@@ -24,6 +25,7 @@ import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
+import '../rust/api/vaults.dart';
 import '../rust/api/views.dart';
 import 'device_store.dart';
 import 'github_calls.dart';
@@ -274,6 +276,43 @@ abstract interface class Backend implements EditorBackend {
   Future<List<SpaceChange>> spaceChanges(String slug, {String? before});
 
   Future<ChangeDiff> spaceChangeDiff(String path, String commit);
+
+  // A space owner's changes: its name, what members' agents may do (`read_write`,
+  // `read_only` or `none`), a new owner, and deleting it for everyone.
+  Future<void> renameSpace(String slug, String name);
+
+  Future<void> setSpaceAgents(String slug, String agents);
+
+  Future<void> transferSpace(String slug, String user);
+
+  Future<void> deleteSpace(String slug);
+
+  // The vault folders opened on this device, most recent first (docs/03 §5).
+  Future<List<KnownVault>> listVaults();
+
+  // Checks a picked folder, kept for `openChosenVault`.
+  Future<FolderChoice> checkVaultFolder(String folder);
+
+  // Each switches the open vault; the window starts over after.
+  Future<void> openChosenVault();
+
+  Future<void> openKnownVault(String root);
+
+  Future<void> forgetVault(String root);
+
+  // Shows the page's file in the system's file manager; desktop only.
+  Future<void> revealPage(String path);
+
+  // Agent access (docs/02 §6): the local MCP endpoint agents on this device use.
+  Future<AgentAccess> agentAccess();
+
+  Future<AgentAccess> setAgentAccess(bool enabled);
+
+  Future<AgentAccess> setAgentPort(int port);
+
+  Future<AgentAccess> newAgentToken();
+
+  Future<String> agentMcpConfig();
 
   // app-core's events (`vault-changed`, `sync-status`, ...), listened to once.
   Stream<AppEvent> get events;
@@ -648,6 +687,53 @@ class RustBackend implements Backend {
   @override
   Future<ChangeDiff> spaceChangeDiff(String path, String commit) =>
       _app.spaceChangeDiff(path: path, commit: commit);
+
+  @override
+  Future<void> renameSpace(String slug, String name) => _app.renameSpace(slug: slug, name: name);
+
+  @override
+  Future<void> setSpaceAgents(String slug, String agents) =>
+      _app.setSpaceAgents(slug: slug, agents: agents);
+
+  @override
+  Future<void> transferSpace(String slug, String user) =>
+      _app.transferSpace(slug: slug, user: user);
+
+  @override
+  Future<void> deleteSpace(String slug) => _app.deleteSpace(slug: slug);
+
+  @override
+  Future<List<KnownVault>> listVaults() => _app.listVaults();
+
+  @override
+  Future<FolderChoice> checkVaultFolder(String folder) => _app.checkVaultFolder(folder: folder);
+
+  @override
+  Future<void> openChosenVault() => _app.openChosenVault();
+
+  @override
+  Future<void> openKnownVault(String root) => _app.openKnownVault(root: root);
+
+  @override
+  Future<void> forgetVault(String root) => _app.forgetVault(root: root);
+
+  @override
+  Future<void> revealPage(String path) => _app.revealPage(path: path);
+
+  @override
+  Future<AgentAccess> agentAccess() => _app.agentAccess();
+
+  @override
+  Future<AgentAccess> setAgentAccess(bool enabled) => _app.setAgentAccess(enabled: enabled);
+
+  @override
+  Future<AgentAccess> setAgentPort(int port) => _app.setAgentPort(port: port);
+
+  @override
+  Future<AgentAccess> newAgentToken() => _app.newAgentToken();
+
+  @override
+  Future<String> agentMcpConfig() => _app.agentMcpConfig();
 
   @override
   Stream<AppEvent> get events => _app.events();

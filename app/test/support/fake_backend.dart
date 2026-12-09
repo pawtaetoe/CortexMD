@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/files.dart';
 import 'package:cortexmd/src/rust/api/import.dart';
@@ -23,6 +24,7 @@ import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
 
@@ -1369,6 +1371,126 @@ class FakeBackend implements Backend {
       ],
     ],
   );
+
+  // A space owner's changes, as (what, slug, value); a failure fails the next one.
+  final spaceEdits = <(String, String, String)>[];
+  final spaceEditFailures = <BridgeError>[];
+
+  void _spaceEdit(String what, String slug, String value, SpaceInfo Function(SpaceInfo) after) {
+    if (spaceEditFailures.isNotEmpty) throw spaceEditFailures.removeAt(0);
+    spaceEdits.add((what, slug, value));
+    final at = spaceList.indexWhere((each) => each.slug == slug);
+    if (at >= 0) spaceList[at] = after(spaceList[at]);
+  }
+
+  SpaceInfo _spaceWith(SpaceInfo space, {String? name, String? agents, String? role}) =>
+      SpaceInfo(
+        slug: space.slug,
+        name: name ?? space.name,
+        role: role ?? space.role,
+        agents: agents ?? space.agents,
+        archived: space.archived,
+        members: space.members,
+      );
+
+  @override
+  Future<void> renameSpace(String slug, String name) async =>
+      _spaceEdit('rename', slug, name, (space) => _spaceWith(space, name: name));
+
+  @override
+  Future<void> setSpaceAgents(String slug, String agents) async =>
+      _spaceEdit('agents', slug, agents, (space) => _spaceWith(space, agents: agents));
+
+  @override
+  Future<void> transferSpace(String slug, String user) async =>
+      _spaceEdit('transfer', slug, user, (space) => _spaceWith(space, role: 'editor'));
+
+  @override
+  Future<void> deleteSpace(String slug) async {
+    _spaceEdit('delete', slug, '', (space) => space);
+    spaceList.removeWhere((each) => each.slug == slug);
+  }
+
+  // The vault folders opened here, and what checking a picked folder answers.
+  var vaults = <KnownVault>[
+    const KnownVault(root: '/vault', name: 'vault', open: true),
+    const KnownVault(root: '/home/me/Work notes', name: 'Work notes', open: false),
+  ];
+  var folderChoice = const FolderChoice(
+    status: 'confirm',
+    name: 'Recipes',
+    message: '',
+    network: false,
+    folder: 'notes',
+    notes: 12,
+    more: false,
+  );
+  // Vaults opened (a root, or `chosen`), checked and forgotten; a failure fails the next open.
+  final vaultsOpened = <String>[];
+  final foldersChecked = <String>[];
+  final vaultFailures = <BridgeError>[];
+
+  @override
+  Future<List<KnownVault>> listVaults() async => [...vaults];
+
+  @override
+  Future<FolderChoice> checkVaultFolder(String folder) async {
+    foldersChecked.add(folder);
+    return folderChoice;
+  }
+
+  @override
+  Future<void> openChosenVault() async {
+    if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
+    vaultsOpened.add('chosen');
+  }
+
+  @override
+  Future<void> openKnownVault(String root) async {
+    if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
+    vaultsOpened.add(root);
+  }
+
+  @override
+  Future<void> forgetVault(String root) async =>
+      vaults = [for (final each in vaults) if (each.root != root) each];
+
+  // Pages shown in the file manager; nothing opens on the desktop.
+  final revealed = <String>[];
+
+  @override
+  Future<void> revealPage(String path) async => revealed.add(path);
+
+  var agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: true);
+  var endpointTokens = 0;
+
+  @override
+  Future<AgentAccess> agentAccess() async => agents;
+
+  @override
+  Future<AgentAccess> setAgentAccess(bool enabled) async => agents = AgentAccess(
+    enabled: enabled,
+    port: agents.port,
+    status: enabled ? 'running' : 'off',
+    tokenSaved: agents.tokenSaved,
+  );
+
+  @override
+  Future<AgentAccess> setAgentPort(int port) async => agents = AgentAccess(
+    enabled: agents.enabled,
+    port: port,
+    status: agents.status,
+    tokenSaved: agents.tokenSaved,
+  );
+
+  @override
+  Future<AgentAccess> newAgentToken() async {
+    endpointTokens++;
+    return agents;
+  }
+
+  @override
+  Future<String> agentMcpConfig() async => '{"mcpServers":{"cortexmd":{}}}';
 
   @override
   String get appVersion => '0.0.0-test';

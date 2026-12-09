@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../core/incoming_shares.dart';
+import '../core/pick_folder.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
 import '../editor/file_import.dart';
@@ -117,6 +118,10 @@ class Workspace {
   final notionProgress = ValueNotifier<(int, int)?>(null);
   // Picks the Notion export; tests give their own.
   Future<String?> Function() pickZip = pickNotionZip;
+  // Picks a folder to open as a vault; tests give their own.
+  Future<String?> Function() pickFolder = pickVaultFolder;
+  // Starts the window over on the vault now open, as the app's root does it.
+  Future<void> Function()? restart;
   // What other apps share in, from the phone's share sheet; tests give their own.
   Stream<IncomingShare> Function() shares = incomingShares;
   // Whether the person at a phone passed its biometric or device-credential prompt, before
@@ -148,6 +153,26 @@ class Workspace {
   var _opening = 0;
 
   String get _tabsKey => 'tabs:${_root ?? ''}';
+
+  // The open vault's folder name, as the vault switcher shows it.
+  String get vaultName {
+    final parts = (_root ?? '').split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty);
+    return parts.isEmpty ? 'CortexMD' : parts.last;
+  }
+
+  // Switches vaults with `open`, what was typed saved first, then starts the window over.
+  // Throws when the edits couldn't be saved or `open` fails; nothing changed then.
+  Future<void> switchVault(Future<void> Function() open) async {
+    if (!await pages.saveAll()) {
+      throw const BridgeError(
+        code: 'NOT_SAVED',
+        message: 'Couldn’t save what you typed, so this vault stayed open. Your edits are still '
+            'there.',
+      );
+    }
+    await open();
+    await restart?.call();
+  }
 
   // Reads the trees, then restores the tabs and recents kept for this vault.
   Future<void> start() async {

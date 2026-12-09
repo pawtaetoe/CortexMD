@@ -58,10 +58,15 @@ class PageStore {
 
   // Saves what was typed in `page` or its sub-pages, so a read of their files has it; false
   // when some of it couldn't be saved.
-  Future<bool> saveWithin(String page) async {
+  Future<bool> saveWithin(String page) => _save((path) => isWithin(path, page));
+
+  // Saves what was typed in every open page, as before switching vaults.
+  Future<bool> saveAll() => _save((_) => true);
+
+  Future<bool> _save(bool Function(String path) which) async {
     final open = [
       for (final MapEntry(key: path, value: edits) in _open.entries)
-        if (isWithin(path, page)) edits,
+        if (which(path)) edits,
     ];
     for (final edits in open) {
       await edits.flush();

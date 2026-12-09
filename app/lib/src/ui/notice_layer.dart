@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../state/notices.dart';
+import 'layout.dart';
 import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';
@@ -47,6 +48,8 @@ class NoticeLayer extends StatelessWidget {
                       notice: notice,
                       onAct: () => notices.act(notice),
                       onClose: () => notices.dismiss(notice.id),
+                      onHold: () => notices.pause(notice.id),
+                      onRelease: () => notices.resume(notice.id),
                     ),
                 ],
               ),
@@ -115,19 +118,48 @@ class ImportProgressCard extends StatelessWidget {
 }
 
 class _NoticeCard extends StatefulWidget {
-  const _NoticeCard({super.key, required this.notice, required this.onAct, required this.onClose});
+  const _NoticeCard({
+    super.key,
+    required this.notice,
+    required this.onAct,
+    required this.onClose,
+    required this.onHold,
+    required this.onRelease,
+  });
 
   final Notice notice;
   final VoidCallback onAct;
   final VoidCallback onClose;
+  // The pointer or focus came onto the card, and left it again.
+  final VoidCallback onHold;
+  final VoidCallback onRelease;
 
   @override
   State<_NoticeCard> createState() => _NoticeCardState();
 }
 
+// The dismiss button's side: WCAG's 24 px, and a phone's touch target.
+const _closeSide = 24.0;
+const _closeIcon = 16.0;
+
 class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderStateMixin {
   late final _in = AnimationController(vsync: this, duration: Motion.overlay)..forward();
   late final _eased = CurvedAnimation(parent: _in, curve: Motion.curve);
+  var _hovered = false;
+  var _focused = false;
+
+  // The notice's clock stops while either holds it.
+  void _hold({bool? hovered, bool? focused}) {
+    final before = _hovered || _focused;
+    _hovered = hovered ?? _hovered;
+    _focused = focused ?? _focused;
+    if (before == (_hovered || _focused)) return;
+    if (before) {
+      widget.onRelease();
+    } else {
+      widget.onHold();
+    }
+  }
 
   @override
   void dispose() {
@@ -151,62 +183,73 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
           child: child,
         ),
       ),
-      child: Semantics(
-        liveRegion: true,
-        container: true,
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 520, minWidth: 280),
-          margin: const EdgeInsets.only(top: Space.sm),
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.sm, Space.sm),
-          decoration: BoxDecoration(
-            color: palette.raised,
-            borderRadius: BorderRadius.circular(Space.radius + 2),
-            border: Border.all(color: error ? palette.error : palette.border),
-            boxShadow: const [
-              BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
-            ],
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (error) ...[
-                  Icon(Icons.error_outline, size: 16, color: palette.error),
-                  const SizedBox(width: Space.sm),
+      child: MouseRegion(
+        onEnter: (_) => _hold(hovered: true),
+        onExit: (_) => _hold(hovered: false),
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (focused) => _hold(focused: focused),
+          child: Semantics(
+            liveRegion: true,
+            container: true,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 520, minWidth: 280),
+              margin: const EdgeInsets.only(top: Space.sm),
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.sm, Space.sm),
+              decoration: BoxDecoration(
+                color: palette.raised,
+                borderRadius: BorderRadius.circular(Space.radius + 2),
+                border: Border.all(color: error ? palette.error : palette.border),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
                 ],
-                Flexible(
-                  child: Text(
-                    notice.words,
-                    style: TextStyle(
-                      fontSize: Font.ui,
-                      height: 1.4,
-                      color: error ? palette.error : palette.text,
-                    ),
-                  ),
-                ),
-                if (notice.actionLabel != null) ...[
-                  const SizedBox(width: Space.md),
-                  Pressable(
-                    onPressed: widget.onAct,
-                    child: Text(
-                      notice.actionLabel!,
-                      style: TextStyle(
-                        fontSize: Font.ui,
-                        fontWeight: FontWeight.w600,
-                        color: palette.link,
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (error) ...[
+                      Icon(Icons.error_outline, size: 16, color: palette.error),
+                      const SizedBox(width: Space.sm),
+                    ],
+                    Flexible(
+                      child: Text(
+                        notice.words,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          height: 1.4,
+                          color: error ? palette.error : palette.text,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-                const SizedBox(width: Space.xs),
-                Pressable(
-                  onPressed: widget.onClose,
-                  label: 'Dismiss',
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(Icons.close, size: 14, color: palette.muted),
+                    if (notice.actionLabel != null) ...[
+                      const SizedBox(width: Space.md),
+                      Pressable(
+                        onPressed: widget.onAct,
+                        child: Text(
+                          notice.actionLabel!,
+                          style: TextStyle(
+                            fontSize: Font.ui,
+                            fontWeight: FontWeight.w600,
+                            color: palette.link,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: Space.xs),
+                    Pressable(
+                      onPressed: widget.onClose,
+                      label: 'Dismiss',
+                      padding: EdgeInsets.all(
+                        ((isPhone(context) ? touchTarget : _closeSide) - _closeIcon) / 2,
+                      ),
+                      child: Icon(Icons.close, size: _closeIcon, color: palette.muted),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

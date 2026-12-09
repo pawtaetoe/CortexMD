@@ -19,6 +19,13 @@ pub(crate) struct ListedNote {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    #[serde(default)]
+    pub conflict: Option<ListedConflict>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedConflict {
+    pub original: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -143,6 +143,30 @@ impl CortexApp {
         on_runtime(async move { Ok(app.remove_space_member(slug, user).await?) }).await
     }
 
+    // Renames the space; its slug, and so its links, stay.
+    pub async fn rename_space(&self, slug: String, name: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.rename_space(slug, name).await?) }).await
+    }
+
+    // What members' agents may do in the space: `read_write`, `read_only` or `none`.
+    pub async fn set_space_agents(&self, slug: String, agents: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.set_space_agents(slug, agents).await?) }).await
+    }
+
+    // Makes the member `user` the space's owner; this user stays on as an editor.
+    pub async fn transfer_space(&self, slug: String, user: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.transfer_space(slug, user).await?) }).await
+    }
+
+    // Deletes the space for every member; it then closes here.
+    pub async fn delete_space(&self, slug: String) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.delete_space(slug).await?) }).await
+    }
+
     // Makes the Server page at `path` and its sub-pages into a new space named `name`.
     pub async fn make_space(&self, path: String, name: String) -> Result<SpaceInfo, BridgeError> {
         let app = Arc::clone(&self.app);
@@ -235,5 +259,20 @@ mod tests {
             refused.message,
             "Turn on Server and pair this device first."
         );
+        // A space this device doesn't have can't be changed.
+        runtime().block_on(async {
+            assert!(app.rename_space("team".into(), "Ops".into()).await.is_err());
+            assert!(
+                app.set_space_agents("team".into(), "none".into())
+                    .await
+                    .is_err()
+            );
+            assert!(
+                app.transfer_space("team".into(), "bob".into())
+                    .await
+                    .is_err()
+            );
+            assert!(app.delete_space("team".into()).await.is_err());
+        });
     }
 }

@@ -3,13 +3,15 @@
 
 use std::collections::HashMap;
 
-use crate::api::tree::TreeRow;
+use crate::api::tree::{ConflictCopy, TreeRow};
 
-// A listed page: its path as the app names it (side prefix kept) and its title and icon.
+// A listed page: its path as the app names it (side prefix kept), its title and icon, and
+// the note it was kept from when it is a conflict copy.
 pub(crate) struct Listed {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    pub conflict: Option<ConflictCopy>,
 }
 
 struct TreeNode {
@@ -17,6 +19,7 @@ struct TreeNode {
     path: Option<String>,
     title: String,
     icon: Option<String>,
+    conflict: Option<ConflictCopy>,
     children: Vec<usize>,
 }
 
@@ -38,6 +41,7 @@ pub(crate) fn tree_rows(prefix: &str, pages: Vec<Listed>) -> Vec<TreeRow> {
         node.path = Some(page.path);
         node.title = page.title;
         node.icon = page.icon;
+        node.conflict = page.conflict;
     }
     let mut roots = std::mem::take(&mut nodes.roots);
     sort_by_title(&mut roots, &nodes.all);
@@ -66,6 +70,7 @@ impl Nodes {
             path: None,
             title: name.to_owned(),
             icon: None,
+            conflict: None,
             children: Vec::new(),
         });
         self.at.insert(key.to_owned(), index);
@@ -95,6 +100,7 @@ fn flatten(index: usize, depth: u32, nodes: &mut [TreeNode], rows: &mut Vec<Tree
         path: node.path.take(),
         title: std::mem::take(&mut node.title),
         icon: node.icon.take(),
+        conflict: node.conflict.take(),
         depth,
         descendants: 0,
     });
@@ -113,6 +119,7 @@ mod tests {
             path: path.to_owned(),
             title: title.to_owned(),
             icon: None,
+            conflict: None,
         }
     }
 

@@ -9,7 +9,7 @@ use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
 use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus, page_doc};
-use crate::api::tree::SideTree;
+use crate::api::tree::{ConflictCopy, SideTree};
 use crate::core_calls::{
     AttachmentInfo, Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved,
     PageInfo, ServerActive, VaultOpen, base_of, on_runtime, side_named, stores, typed,
@@ -205,6 +205,9 @@ impl CortexApp {
                     path: note.path,
                     title: note.title,
                     icon: note.icon,
+                    conflict: note.conflict.map(|conflict| ConflictCopy {
+                        original: conflict.original,
+                    }),
                 })
                 .collect();
             let roots = Roots {

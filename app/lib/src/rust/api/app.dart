@@ -56,6 +56,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<CalendarRange> calendar({required String from, required String to, required String today});
 
+  Future<List<List<DiffLine>>> compareNotes({required String path, required String copy});
+
   Future<String> copyLink({required String id});
 
   Future<NewAgentToken> createAgentToken({required String name});
@@ -80,6 +82,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<String> createSubPage({required String parent});
 
   Future<String> createTitledSubPage({required String parent, required String title});
+
+  Future<void> deleteSpace({required String slug});
 
   Future<ThreadAnswer> deleteThreadComment({
     required String path,
@@ -317,6 +321,20 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String deviceName,
   });
 
+  Future<PageDoc> keepCopy({
+    required String path,
+    required String rev,
+    required String copy,
+    required String copyRev,
+  });
+
+  Future<void> keepTheirs({
+    required String path,
+    required String rev,
+    required String copy,
+    required String copyRev,
+  });
+
   Future<List<LinkedChange>> linkAllMentions({required String target});
 
   Future<LinkedChange> linkMention({
@@ -389,6 +407,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<Account> renameAccount({required String name});
 
+  Future<void> renameSpace({required String slug, required String name});
+
   Future<PageDoc> replyThread({
     required String path,
     required String rev,
@@ -435,6 +455,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<ServerState> setServer({required bool enabled, String? url});
+
+  Future<void> setSpaceAgents({required String slug, required String agents});
 
   Future<void> setSpaceRole({required String slug, required String user, required String role});
 
@@ -493,6 +515,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   JoinLink? takeJoinLink();
 
   Future<TaskList> tasks({required TaskFilter filter});
+
+  Future<void> transferSpace({required String slug, required String user});
 
   Future<void> undoLinks({required List<LinkedChange> pages});
 

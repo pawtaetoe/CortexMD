@@ -1,4 +1,5 @@
 pub mod app;
+pub mod conflicts;
 pub mod diagram;
 pub mod files;
 pub mod github;

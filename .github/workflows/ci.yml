@@ -1,8 +1,9 @@
 # One workflow for releases (docs/05 §1). Actions minutes are limited, so it runs only for a
 # version tag pushed (`v*`) or by hand; merges to main cost nothing. The checks that Linux
-# runners would repeat (fmt, clippy, tests, lint, benchmarks, E2E, the server image) run
-# locally before every push instead. What can't run locally runs here: the Windows build and
-# its filesystem tests, the macOS filesystem tests (by hand) and the signed Android build.
+# runners would repeat (fmt, clippy, tests, lint, Flutter's analyzer and tests, benchmarks, the
+# server image) run locally before every push instead. What can't run locally runs here: the
+# Windows build and its filesystem tests, the macOS filesystem tests (by hand) and the signed
+# Android build.
 name: CI
 
 on:
@@ -30,6 +31,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The Flutter the app is built and tested with locally (`flutter --version`).
+  FLUTTER_VERSION: 3.47.9
 
 jobs:
   # Case-insensitive naming rules on a real macOS filesystem (docs/05 §5), by hand only: the
@@ -45,7 +48,7 @@ jobs:
       - run: cargo test -p vault-core -p cortex-mcp
 
   # A draft release for a version tag, or for a release run by hand from main, filled by the
-  # builds below, then published.
+  # builds below, then published. The version comes from app/pubspec.yaml alone.
   release-draft:
     name: Release (draft)
     if: >-
@@ -57,29 +60,86 @@ jobs:
     outputs:
       id: ${{ steps.draft.outputs.id }}
       tag: ${{ steps.draft.outputs.tag }}
+      version: ${{ steps.draft.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_ONLY: ${{ inputs.android_release }}
+          RUN: ${{ github.run_number }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          # A pushed tag names its own release; a run by hand gets a build tag.
+          version=$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' app/pubspec.yaml)
+          if [ -z "$version" ]; then
+            echo "::error::No version in app/pubspec.yaml."
+            exit 1
+          fi
+          # A pushed tag names its own release and must match the app's version; a run by hand
+          # gets a build tag.
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             tag="$GITHUB_REF_NAME"
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::Tag $tag doesn't match version $version in app/pubspec.yaml."
+              exit 1
+            fi
+            title="CortexMD $version"
           else
-            tag="v${version}-build.${{ github.run_number }}"
+            tag="v${version}-build.${RUN}"
+            title="CortexMD $version (build $RUN)"
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          android="The Android APK installs directly; the AAB is for Google Play."
           if [ "$ANDROID_ONLY" = "true" ]; then
-            notes="Android build of ${GITHUB_SHA::7}. ${android} Desktop builds are in the latest release that has them."
+            echo "Android build of ${GITHUB_SHA::7}. The APK installs directly; the AAB is for Google Play. Desktop builds are in the latest release that has them." > notes.md
           else
-            notes="Build of ${GITHUB_SHA::7}. ${android} The desktop installers aren't signed yet, so Windows SmartScreen may warn before it runs; there are no automatic updates yet (docs/05 §1)."
+            cat > notes.md <<'NOTES'
+          CortexMD is now a native app on every computer and phone. It looks and works as before, starts faster and feels smoother, and your notes are still plain Markdown files in the same folder.
+
+          ## Updating from the earlier CortexMD
+
+          Your notes, your settings, the vault you chose, your server connection and sign-in, your GitHub tokens, your agent access settings and your Peers carry over by themselves. Nothing needs to be exported first.
+
+          A few things were kept by the old app's window and can't be read by the new one, so they start fresh once:
+
+          - Pinned pages and recent pages
+          - Open tabs and the last page you had open
+          - Folded headings, and folded sections in the sidebar
+          - The note width, and each page's own font and text size (the defaults in Settings → Appearance carry over)
+          - Whether a folder shows as a document, table or kanban (saved views carry over)
+          - A dismissed "network drive" notice, which may show once more
+          - The Issues filters and the repository picked in Manage repository
+
+          ### Windows
+
+          1. Download `CortexMD_<version>_windows_x64_setup.exe` and run it. Windows SmartScreen may say it "protected your PC", because the installer isn't signed yet: choose **More info**, then **Run anyway**. No administrator rights are needed.
+          2. Then remove the old CortexMD in **Settings → Apps**. If it asks whether to delete the app's data, leave that unticked.
+
+          If you'd rather not install anything, the `.zip` holds the same app: unpack it anywhere and run `cortexmd.exe`.
+
+          ### Linux
+
+          Download the `.AppImage`, make it executable (`chmod +x`) and run it, or unpack the `.tar.gz` anywhere and run `cortexmd` inside it. It needs GTK 3, which desktop Linux systems already have. If you installed the old `.deb` or `.rpm`, remove that package; your data stays.
+
+          ### Android
+
+          Install the `.apk` over the old app; Android may ask you to allow installs from your browser or file manager first. Your pages stay, as the new app takes the old one's place.
+
+          If Android says "App not installed" or that the package conflicts, the old app was installed from a different build. Don't uninstall it before your pages are safe: turn on a server and sync first, or ask for help, because uninstalling removes the pages kept on the phone.
+
+          ## What's new
+
+          - A native window on Linux and Windows, and a native Android app, with smoother scrolling, typing and page switching.
+          - Spell check while you type, with your own dictionary of words.
+          - A Tasks view: every to-do across your pages, by due date, with Board and List.
+          - Saved views for folders: Table, Kanban, Gallery and List, with filters, sorting and grouping.
+          - "Mentioned in" under each page, with one click to link a mention, and page embeds with `![[Page]]`.
+          - Pinned pages, breadcrumbs, background tabs (Ctrl+click), and a sync mark next to Server.
+
+          The installers aren't signed yet and there are no automatic updates yet: download each new version from this page.
+          NOTES
+            sed -i "s/<version>/$version/g" notes.md
           fi
-          gh release create "$tag" --draft --target "$GITHUB_SHA" \
-            --title "CortexMD ${version} (build ${{ github.run_number }})" --notes "$notes"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
           echo "id=$(gh release view "$tag" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
 
   release-desktop:
@@ -90,6 +150,7 @@ jobs:
       !inputs.android_release
     needs: release-draft
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     permissions:
       contents: write
     strategy:
@@ -99,34 +160,78 @@ jobs:
           # The oldest supported glibc, so the Linux builds run on older systems too.
           - name: Linux
             os: ubuntu-22.04
+            platform: linux
           - name: Windows
             os: windows-latest
+            platform: windows
+    env:
+      VERSION: ${{ needs.release-draft.outputs.version }}
+      TAG: ${{ needs.release-draft.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-      - name: Install Tauri system libraries
+      - name: Install Linux build libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+          sudo apt-get install -y ninja-build libgtk-3-dev libdbus-1-dev liblzma-dev libstdc++-12-dev
+      - uses: dtolnay/rust-toolchain@stable
+      # The workspace's target folder, and the one cargokit builds the bridge in.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: flutter-${{ matrix.platform }}
+          cache-directories: app/build/${{ matrix.platform }}/x64/release/plugins/app_bridge/cargokit_build
+      # The Flutter SDK and pub's packages, cached.
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
       # Windows naming rules on a real NTFS filesystem (docs/05 §5), before building on it.
       - name: Filesystem tests
         if: runner.os == 'Windows'
         run: cargo test -p vault-core -p cortex-mcp
-      - run: yarn install --frozen-lockfile
-      # Builds the sidecar and frontend first (tauri.conf.json beforeBuildCommand), then
-      # uploads the AppImage, .deb and .rpm, or the NSIS and MSI installers.
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          releaseId: ${{ needs.release-draft.outputs.id }}
-          tauriScript: yarn tauri
+      - name: Build the app
+        working-directory: app
+        run: flutter build ${{ matrix.platform }} --release
+      # Extracts attachment text beside the app (docs/02 §2), as the Tauri sidecar did.
+      - name: Build the text extractor
+        run: cargo build --release --locked -p vault-core --bin cortex-extract
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/appimagetool"
+          tool="$RUNNER_TEMP/appimagetool/appimagetool"
+          curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum -c -
+          chmod +x "$tool"
+          APPIMAGETOOL="$tool" app/tool/package-linux.sh "$VERSION" dist
+      # A zip to unpack anywhere and a per-user installer that registers cortexmd:// links.
+      # The Visual C++ runtime goes in too, as a fresh Windows may not have it.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $release = "app\build\windows\x64\runner\Release"
+          Copy-Item target\release\cortex-extract.exe $release
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:SystemRoot\System32\$dll" $release
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $dist = (Resolve-Path dist).Path
+          Compress-Archive -Path "$release\*" -DestinationPath "$dist\CortexMD_${env:VERSION}_windows_x64.zip"
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+            if (-not (Test-Path $iscc)) {
+              choco install innosetup -y --no-progress
+            }
+          }
+          & $iscc "/DAppVersion=$env:VERSION" "/DSourceDir=$((Resolve-Path $release).Path)" "/DOutputDir=$dist" app\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Attach to the release
+        shell: bash
+        run: gh release upload "$TAG" dist/*
 
   # A signed APK to install directly and an AAB to upload to Google Play, both signed with
   # the Play upload key from secrets (docs/05 §1). Skipped, with a warning, until they're set.
@@ -142,6 +247,11 @@ jobs:
       UPLOAD_KEY: ${{ secrets.ANDROID_UPLOAD_KEY }}
       UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
       UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+      VERSION: ${{ needs.release-draft.outputs.version }}
+      TAG: ${{ needs.release-draft.outputs.tag }}
+      # Play refuses a versionCode it has seen, so each run's number is the next one, as it was
+      # for the Tauri app's builds.
+      BUILD: ${{ github.run_number }}
     steps:
       - id: key
         run: |
@@ -161,52 +271,48 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
+          cache-dependency-path: app/android/**/*.gradle*
+      # 64-bit ARM only, as the Tauri app's builds were.
       - if: steps.key.outputs.set == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - if: steps.key.outputs.set == 'true'
         uses: Swatinem/rust-cache@v2
-      - if: steps.key.outputs.set == 'true'
-        uses: actions/setup-node@v4
         with:
-          node-version: 24
-          cache: yarn
+          key: flutter-android
+          cache-directories: app/build/app_bridge/build
+      - if: steps.key.outputs.set == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
       - if: steps.key.outputs.set == 'true'
         name: Write the upload key
         run: |
-          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           echo "$UPLOAD_KEY" | base64 --decode > "$RUNNER_TEMP/upload.jks"
           {
             echo "storeFile=$RUNNER_TEMP/upload.jks"
             echo "keyAlias=$UPLOAD_KEY_ALIAS"
             echo "password=$UPLOAD_KEY_PASSWORD"
-          } > src-tauri/gen/android/keystore.properties
+          } > app/android/key.properties
       - if: steps.key.outputs.set == 'true'
-        run: yarn install --frozen-lockfile
-      # Play refuses a versionCode it has seen, so each run's number is the next one.
-      - if: steps.key.outputs.set == 'true'
-        run: >-
-          yarn tauri android build --apk --aab --target aarch64
-          --config '{"bundle":{"android":{"versionCode":${{ github.run_number }}}}}'
+        name: Build the APK and AAB
+        working-directory: app
+        run: |
+          flutter build apk --release --target-platform android-arm64 --build-number "$BUILD"
+          flutter build appbundle --release --target-platform android-arm64 --build-number "$BUILD"
       - if: steps.key.outputs.set == 'true'
         name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release-draft.outputs.tag }}
         run: |
-          shopt -s globstar nullglob
-          version=$(node -p "require('./package.json').version")
-          out=src-tauri/gen/android/app/build/outputs
-          apks=($out/apk/**/*release*.apk)
-          aabs=($out/bundle/**/*.aab)
-          if [ ${#apks[@]} -ne 1 ] || [ ${#aabs[@]} -ne 1 ]; then
-            echo "::error::Expected one release APK and one AAB: ${apks[*]} ${aabs[*]}"
-            exit 1
-          fi
-          cp "${apks[0]}" "CortexMD_${version}_android.apk"
-          cp "${aabs[0]}" "CortexMD_${version}_android.aab"
-          gh release upload "$TAG" "CortexMD_${version}_android.apk" "CortexMD_${version}_android.aab"
+          out=app/build/app/outputs
+          cp "$out/flutter-apk/app-release.apk" "CortexMD_${VERSION}_android.apk"
+          cp "$out/bundle/release/app-release.aab" "CortexMD_${VERSION}_android.aab"
+          gh release upload "$TAG" "CortexMD_${VERSION}_android.apk" "CortexMD_${VERSION}_android.aab"
 
   release-publish:
     name: Release (publish)

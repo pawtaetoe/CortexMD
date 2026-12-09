@@ -1,7 +1,9 @@
 name: cortexmd
 description: "CortexMD's native app: Flutter over the Rust app-core through flutter_rust_bridge."
 publish_to: 'none'
-version: 0.1.0+1
+# The release's version, read by CI for the release's name and files; Android's
+# versionCode is the CI run number (--build-number).
+version: 0.2.0+1
 
 environment:
   sdk: ^3.13.7

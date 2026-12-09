@@ -1,5 +1,5 @@
 // Settings (docs/03 §4 item 11): Appearance, then the Server and, once paired, the account,
-// its devices and people, then Peers, Spelling, Import, Advanced (folded: GitHub and agent
+// its devices and people, then Share with, Spelling, Import, Advanced (folded: GitHub and agent
 // tokens) and About.
 import 'package:flutter/material.dart';
 

@@ -1,5 +1,5 @@
 // The Share dialog (docs/06 §10): Invite only and Public link side by side. Invites pick a
-// person from Peers (or the server's people), or take any email as a new guest, at Can view,
+// person from Share with (or the server's people), or take any email as a new guest, at Can view,
 // comment or edit; everyone with access shows, with access through a page above named. Links
 // each have a level, an expiry, an optional password, and Copy or New code; Revoke asks first.
 // A link's address shows once, after it is made or given a new code, and is never logged.

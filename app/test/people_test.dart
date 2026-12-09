@@ -1,4 +1,4 @@
-// Join links, the account's sections, Peers, Settings → Advanced, Import from Notion and the
+// Join links, the account's sections, Share with, Settings → Advanced, Import from Notion and the
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
@@ -218,7 +218,7 @@ void main() {
     });
   });
 
-  group('Peers', () {
+  group('Share with', () {
     testWidgets('adds, edits and removes a peer', (tester) async {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);
@@ -240,7 +240,7 @@ void main() {
       expect(fake.people.peerList.first.githubLogin, isNull);
 
       await _tapShown(tester, find.text('Remove…').first);
-      expect(find.text('Remove Grace Hopper from People?'), findsOneWidget);
+      expect(find.text('Remove Grace Hopper from the people you share with?'), findsOneWidget);
       await _tapShown(tester, find.text('Remove').last);
       expect(fake.people.peerList.map((peer) => peer.name), ['Linus']);
     });

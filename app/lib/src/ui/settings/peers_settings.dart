@@ -1,4 +1,4 @@
-// Settings → People (docs/06 §11): the people the user works with, offered first when sharing
+// Settings → Share with (docs/06 §11): the people the user works with, offered first when sharing
 // a page or assigning an issue. Kept on the server once one is set up, else on this device.
 // Adding or removing a person changes nobody's access. A GitHub username shows only once a
 // GitHub token is set in Advanced, as issues are the only thing it helps with.
@@ -66,7 +66,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
       _name.clear();
       _email.clear();
       _login.clear();
-      widget.workspace.notices.say('Added $name to People.');
+      widget.workspace.notices.say('Added $name to the people you share with.');
       await reload();
     } on Object catch (error) {
       if (mounted) setState(() => _problem = failureWords(error));
@@ -98,14 +98,14 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
   Future<void> _remove(Peer peer) async {
     final sure = await confirm(
       context,
-      title: 'Remove ${peer.name} from People?',
+      title: 'Remove ${peer.name} from the people you share with?',
       body: 'Pages shared with ${peer.name} stay shared; they just stop being offered first.',
       action: 'Remove',
     );
     if (!sure) return;
     try {
       await widget.workspace.backend.people.removePeer(peer.id);
-      widget.workspace.notices.say('Removed ${peer.name} from People.');
+      widget.workspace.notices.say('Removed ${peer.name} from the people you share with.');
       await reload();
     } on Object catch (error) {
       widget.workspace.notices.error('Couldn’t remove ${peer.name}. ${failureWords(error)}');
@@ -117,7 +117,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     final palette = Palette.of(context);
     final list = loaded;
     return SettingsSection(
-      title: 'People',
+      title: 'Share with',
       note:
           'People you work with, offered first when you share a page'
           '${_githubOn ? ' or assign an issue' : ''}. '

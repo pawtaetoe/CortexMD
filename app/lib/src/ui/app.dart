@@ -7,9 +7,46 @@ import '../core/backend.dart';
 import '../state/appearance.dart';
 import '../state/workspace.dart';
 import 'motion.dart';
+import 'layout.dart';
 import 'pressable.dart';
 import 'shell.dart';
 import 'tokens.dart';
+import 'vaults/vault_panel.dart';
+
+// The pickers' corners, a little rounder than a menu's.
+const _pickerRadius = 10.0;
+
+// One colour when selected, another (clear by default) otherwise.
+WidgetStateColor _whenSelected(Color selected, [Color otherwise = Colors.transparent]) =>
+    WidgetStateColor.resolveWith(
+      (states) => states.contains(WidgetState.selected) ? selected : otherwise,
+    );
+
+// The date and time pickers in the app's stone and indigo, not Material's lavender.
+DatePickerThemeData _datePicker(Palette palette) => DatePickerThemeData(
+  backgroundColor: palette.raised,
+  surfaceTintColor: Colors.transparent,
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_pickerRadius)),
+  headerForegroundColor: palette.text,
+  dayBackgroundColor: _whenSelected(palette.accentFill),
+  dayForegroundColor: _whenSelected(palette.onAccent, palette.text),
+  yearBackgroundColor: _whenSelected(palette.accentFill),
+  yearForegroundColor: _whenSelected(palette.onAccent, palette.text),
+  todayForegroundColor: _whenSelected(palette.onAccent, palette.link),
+  todayBorder: BorderSide(color: palette.link),
+);
+
+TimePickerThemeData _timePicker(Palette palette) => TimePickerThemeData(
+  backgroundColor: palette.raised,
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_pickerRadius)),
+  dialBackgroundColor: palette.codeFill,
+  dialHandColor: palette.accentFill,
+  dialTextColor: _whenSelected(palette.onAccent, palette.text),
+  hourMinuteColor: _whenSelected(palette.accentFill, palette.codeFill),
+  hourMinuteTextColor: _whenSelected(palette.onAccent, palette.text),
+  dayPeriodColor: _whenSelected(palette.accentFill),
+  dayPeriodTextColor: _whenSelected(palette.onAccent, palette.text),
+);
 
 ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   brightness: brightness,
@@ -25,6 +62,8 @@ ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
     cursorColor: palette.accent,
     selectionColor: palette.linkLine.withAlpha(140),
   ),
+  datePickerTheme: _datePicker(palette),
+  timePickerTheme: _timePicker(palette),
 );
 
 class CortexMdApp extends StatefulWidget {
@@ -73,6 +112,8 @@ class Boot extends StatefulWidget {
 
 class _BootState extends State<Boot> {
   Workspace? _workspace;
+  // The workspace that failed to start, which the folder switcher opens over.
+  Workspace? _failed;
   String? _failure;
   late final AppLifecycleListener _lifecycle;
 
@@ -88,14 +129,19 @@ class _BootState extends State<Boot> {
 
   Future<void> _open() async {
     setState(() => _failure = null);
+    _failed?.dispose();
+    _failed = null;
+    Workspace? workspace;
     try {
-      final workspace = Workspace(_backend ??= await widget.start())..restart = _restart;
+      workspace = Workspace(_backend ??= await widget.start())..restart = _restart;
       await workspace.start();
       if (!mounted) return;
       setState(() => _workspace = workspace);
       widget.onOpen?.call(workspace);
     } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
+      if (!mounted) return;
+      _failed = workspace;
+      setState(() => _failure = failureWords(error));
     }
   }
 
@@ -111,6 +157,7 @@ class _BootState extends State<Boot> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _failed?.dispose();
     _workspace?.dispose();
     super.dispose();
   }
@@ -118,11 +165,19 @@ class _BootState extends State<Boot> {
   @override
   Widget build(BuildContext context) {
     final workspace = _workspace;
+    final failed = _failed;
     return AnimatedSwitcher(
       duration: Motion.switchFor(context),
       child: workspace != null
           ? Shell(key: const ValueKey('shell'), workspace: workspace)
-          : _Opening(failure: _failure, onRetry: _open),
+          : _Opening(
+              failure: _failure,
+              onRetry: _open,
+              // Only on a computer, where the notes are a folder to pick.
+              onChoose: failed == null || !onComputer(context)
+                  ? null
+                  : () => showVaultPanel(context, failed, picking: true),
+            ),
     );
   }
 }
@@ -159,15 +214,26 @@ class Themed extends StatelessWidget {
 }
 
 class _Opening extends StatelessWidget {
-  const _Opening({required this.failure, required this.onRetry});
+  const _Opening({required this.failure, required this.onRetry, required this.onChoose});
 
   final String? failure;
   final VoidCallback onRetry;
+  // Opens the folder switcher at the picker; null where the notes aren't a folder to pick.
+  final VoidCallback? onChoose;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final failure = this.failure;
+    final choose = onChoose;
+    final notes = onComputer(context) ? 'your notes folder' : 'your notes';
+    Widget link(String label, VoidCallback onPressed) => Pressable(
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: TextStyle(fontSize: Font.ui, color: palette.link),
+      ),
+    );
     return ColoredBox(
       color: palette.page,
       child: Center(
@@ -177,7 +243,7 @@ class _Opening extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                failure == null ? 'Opening your vault…' : 'Couldn’t open your vault.',
+                failure == null ? 'Opening your notes…' : 'Couldn’t open $notes.',
                 style: TextStyle(fontSize: Font.body, color: palette.muted),
               ),
               if (failure != null) ...[
@@ -188,12 +254,13 @@ class _Opening extends StatelessWidget {
                   style: TextStyle(fontSize: Font.ui, color: palette.error),
                 ),
                 const SizedBox(height: Space.md),
-                Pressable(
-                  onPressed: onRetry,
-                  child: Text(
-                    'Try again',
-                    style: TextStyle(fontSize: Font.ui, color: palette.link),
-                  ),
+                Wrap(
+                  spacing: Space.md,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    link('Try again', onRetry),
+                    if (choose != null) link('Choose another folder…', choose),
+                  ],
                 ),
               ],
             ],

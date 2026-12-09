@@ -275,8 +275,12 @@ class FakeBackend implements Backend {
     );
   }
 
+  // Errors the next saves throw, in order.
+  final saveFailures = <BridgeError>[];
+
   @override
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
+    if (saveFailures.isNotEmpty) throw saveFailures.removeAt(0);
     saved.add(body);
     savedFrontmatter.add(frontmatter);
     return SaveOutcome(

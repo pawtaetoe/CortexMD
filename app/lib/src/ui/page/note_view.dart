@@ -240,6 +240,7 @@ class _PageBodyState extends State<PageBody> {
         title: _title,
         renaming: widget.pages.renaming,
         saving: _saver.state,
+        onRetry: _saver.retry,
         editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,
@@ -336,6 +337,7 @@ class _Header extends StatelessWidget {
     required this.title,
     required this.renaming,
     required this.saving,
+    required this.onRetry,
     required this.editable,
     required this.onTitle,
     required this.onEnter,
@@ -349,6 +351,7 @@ class _Header extends StatelessWidget {
   final ValueListenable<String> title;
   final ValueNotifier<String?> renaming;
   final ValueListenable<SaveState> saving;
+  final VoidCallback onRetry;
   final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
@@ -366,7 +369,7 @@ class _Header extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SaveLine(saving: saving),
+          SaveLine(saving: saving, onRetry: onRetry),
           art,
           _TitleField(
             title: title,
@@ -479,11 +482,13 @@ class _TitleFieldState extends State<_TitleField> {
   }
 }
 
-// What the last save did, in a quiet line above the title; read out when it goes wrong.
-class _SaveLine extends StatelessWidget {
-  const _SaveLine({required this.saving});
+// What the last save did, in a quiet line above the title; read out when it goes wrong. A
+// failed save offers Retry, which saves at once. Public so tests can count its rebuilds.
+class SaveLine extends StatelessWidget {
+  const SaveLine({super.key, required this.saving, required this.onRetry});
 
   final ValueListenable<SaveState> saving;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -508,7 +513,7 @@ class _SaveLine extends StatelessWidget {
             ),
             SaveFailed(:final words) => ('Couldn’t save. $words', true),
           };
-          return Semantics(
+          final line = Semantics(
             liveRegion: problem,
             child: Text(
               words,
@@ -521,6 +526,25 @@ class _SaveLine extends StatelessWidget {
                 color: problem ? palette.error : palette.faint,
               ),
             ),
+          );
+          if (state is! SaveFailed) return line;
+          return Row(
+            children: [
+              Flexible(child: line),
+              const SizedBox(width: Space.xs),
+              Pressable(
+                onPressed: onRetry,
+                padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+                child: Text(
+                  'Retry',
+                  style: TextStyle(
+                    fontSize: Font.small,
+                    fontWeight: FontWeight.w500,
+                    color: palette.error,
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),

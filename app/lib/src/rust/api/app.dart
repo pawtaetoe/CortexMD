@@ -79,6 +79,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> createSubPage({required String parent});
 
+  Future<String> createTitledSubPage({required String parent, required String title});
+
   Future<ThreadAnswer> deleteThreadComment({
     required String path,
     required String id,
@@ -332,6 +334,15 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<MentionList> mentions({required String path, required int from});
 
+  Future<PageDoc> moveBlocks({
+    required String path,
+    required String rev,
+    required String body,
+    required String blocks,
+    required String to,
+    String? title,
+  });
+
   Future<PageMoves> movePage({required String path, String? parent, String? side});
 
   Future<IssuedLink> newLinkCode({required String path, required String id});
@@ -463,6 +474,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String anchor,
     required String text,
   });
+
+  Future<String> subPagePath({required String parent, required String title});
 
   Future<SyncStatus> syncStatus();
 

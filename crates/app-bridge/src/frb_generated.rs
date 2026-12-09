@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1235789559;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -449855286;
 
 // Section: executor
 
@@ -1184,6 +1184,68 @@ fn wire__crate__api__app__CortexApp_create_sub_page_impl(
                         let output_ok = crate::api::app::CortexApp::create_sub_page(
                             &*api_that_guard,
                             api_parent,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__app__CortexApp_create_titled_sub_page_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CortexApp_create_titled_sub_page",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
+            >>::sse_decode(&mut deserializer);
+            let api_parent = <String>::sse_decode(&mut deserializer);
+            let api_title = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::app::BridgeError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::app::CortexApp::create_titled_sub_page(
+                            &*api_that_guard,
+                            api_parent,
+                            api_title,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -6011,6 +6073,76 @@ fn wire__crate__api__app__CortexApp_mentions_impl(
         },
     )
 }
+fn wire__crate__api__app__CortexApp_move_blocks_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CortexApp_move_blocks",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
+            >>::sse_decode(&mut deserializer);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_rev = <String>::sse_decode(&mut deserializer);
+            let api_body = <String>::sse_decode(&mut deserializer);
+            let api_blocks = <String>::sse_decode(&mut deserializer);
+            let api_to = <String>::sse_decode(&mut deserializer);
+            let api_title = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::app::BridgeError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::app::CortexApp::move_blocks(
+                            &*api_that_guard,
+                            api_path,
+                            api_rev,
+                            api_body,
+                            api_blocks,
+                            api_to,
+                            api_title,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__app__CortexApp_move_page_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8720,6 +8852,68 @@ fn wire__crate__api__app__CortexApp_start_thread_impl(
                             api_path,
                             api_anchor,
                             api_text,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__app__CortexApp_sub_page_path_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CortexApp_sub_page_path",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
+            >>::sse_decode(&mut deserializer);
+            let api_parent = <String>::sse_decode(&mut deserializer);
+            let api_title = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::app::BridgeError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::app::CortexApp::sub_page_path(
+                            &*api_that_guard,
+                            api_parent,
+                            api_title,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -13102,503 +13296,513 @@ fn pde_ffi_dispatcher_primary_impl(
         19 => {
             wire__crate__api__app__CortexApp_create_sub_page_impl(port, ptr, rust_vec_len, data_len)
         }
-        20 => wire__crate__api__app__CortexApp_delete_thread_comment_impl(
+        20 => wire__crate__api__app__CortexApp_create_titled_sub_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => wire__crate__api__app__CortexApp_device_code_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__app__CortexApp_devices_impl(port, ptr, rust_vec_len, data_len),
-        23 => {
+        21 => wire__crate__api__app__CortexApp_delete_thread_comment_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        22 => wire__crate__api__app__CortexApp_device_code_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__app__CortexApp_devices_impl(port, ptr, rust_vec_len, data_len),
+        24 => {
             wire__crate__api__app__CortexApp_duplicate_page_impl(port, ptr, rust_vec_len, data_len)
         }
-        24 => wire__crate__api__app__CortexApp_edit_peer_impl(port, ptr, rust_vec_len, data_len),
-        25 => {
+        25 => wire__crate__api__app__CortexApp_edit_peer_impl(port, ptr, rust_vec_len, data_len),
+        26 => {
             wire__crate__api__app__CortexApp_edit_properties_impl(port, ptr, rust_vec_len, data_len)
         }
-        26 => wire__crate__api__app__CortexApp_events_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__app__CortexApp_folder_views_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__app__CortexApp_foreground_impl(port, ptr, rust_vec_len, data_len),
-        29 => {
+        27 => wire__crate__api__app__CortexApp_events_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__app__CortexApp_folder_views_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__app__CortexApp_foreground_impl(port, ptr, rust_vec_len, data_len),
+        30 => {
             wire__crate__api__app__CortexApp_forget_binned_impl(port, ptr, rust_vec_len, data_len)
         }
-        30 => wire__crate__api__app__CortexApp_github_admin_add_deploy_key_impl(
+        31 => wire__crate__api__app__CortexApp_github_admin_add_deploy_key_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__app__CortexApp_github_admin_add_hook_impl(
+        32 => wire__crate__api__app__CortexApp_github_admin_add_hook_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__app__CortexApp_github_admin_archive_impl(
+        33 => wire__crate__api__app__CortexApp_github_admin_archive_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__app__CortexApp_github_admin_cancel_invitation_impl(
+        34 => wire__crate__api__app__CortexApp_github_admin_cancel_invitation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__app__CortexApp_github_admin_cancel_run_impl(
+        35 => wire__crate__api__app__CortexApp_github_admin_cancel_run_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__app__CortexApp_github_admin_collaborators_impl(
+        36 => wire__crate__api__app__CortexApp_github_admin_collaborators_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__app__CortexApp_github_admin_delete_deploy_key_impl(
+        37 => wire__crate__api__app__CortexApp_github_admin_delete_deploy_key_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__app__CortexApp_github_admin_delete_hook_impl(
+        38 => wire__crate__api__app__CortexApp_github_admin_delete_hook_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__app__CortexApp_github_admin_delete_secret_impl(
+        39 => wire__crate__api__app__CortexApp_github_admin_delete_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__app__CortexApp_github_admin_delete_variable_impl(
+        40 => wire__crate__api__app__CortexApp_github_admin_delete_variable_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__app__CortexApp_github_admin_deliveries_impl(
+        41 => wire__crate__api__app__CortexApp_github_admin_deliveries_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        41 => wire__crate__api__app__CortexApp_github_admin_deploy_keys_impl(
+        42 => wire__crate__api__app__CortexApp_github_admin_deploy_keys_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__app__CortexApp_github_admin_dispatch_impl(
+        43 => wire__crate__api__app__CortexApp_github_admin_dispatch_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__app__CortexApp_github_admin_environments_impl(
+        44 => wire__crate__api__app__CortexApp_github_admin_environments_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__app__CortexApp_github_admin_hooks_impl(
+        45 => wire__crate__api__app__CortexApp_github_admin_hooks_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => wire__crate__api__app__CortexApp_github_admin_invitations_impl(
+        46 => wire__crate__api__app__CortexApp_github_admin_invitations_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__app__CortexApp_github_admin_invite_impl(
+        47 => wire__crate__api__app__CortexApp_github_admin_invite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__app__CortexApp_github_admin_ping_hook_impl(
+        48 => wire__crate__api__app__CortexApp_github_admin_ping_hook_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__app__CortexApp_github_admin_protect_default_impl(
+        49 => wire__crate__api__app__CortexApp_github_admin_protect_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__app__CortexApp_github_admin_redeliver_impl(
+        50 => wire__crate__api__app__CortexApp_github_admin_redeliver_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__app__CortexApp_github_admin_remove_collaborator_impl(
+        51 => wire__crate__api__app__CortexApp_github_admin_remove_collaborator_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__app__CortexApp_github_admin_repo_settings_impl(
+        52 => wire__crate__api__app__CortexApp_github_admin_repo_settings_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__app__CortexApp_github_admin_repos_impl(
+        53 => wire__crate__api__app__CortexApp_github_admin_repos_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__app__CortexApp_github_admin_rerun_failed_impl(
+        54 => wire__crate__api__app__CortexApp_github_admin_rerun_failed_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        54 => wire__crate__api__app__CortexApp_github_admin_ruleset_impl(
+        55 => wire__crate__api__app__CortexApp_github_admin_ruleset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__app__CortexApp_github_admin_rulesets_impl(
+        56 => wire__crate__api__app__CortexApp_github_admin_rulesets_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        56 => wire__crate__api__app__CortexApp_github_admin_runs_impl(
+        57 => wire__crate__api__app__CortexApp_github_admin_runs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__app__CortexApp_github_admin_secrets_impl(
+        58 => wire__crate__api__app__CortexApp_github_admin_secrets_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__app__CortexApp_github_admin_set_enforcement_impl(
+        59 => wire__crate__api__app__CortexApp_github_admin_set_enforcement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__app__CortexApp_github_admin_set_role_impl(
+        60 => wire__crate__api__app__CortexApp_github_admin_set_role_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        60 => wire__crate__api__app__CortexApp_github_admin_set_secret_impl(
+        61 => wire__crate__api__app__CortexApp_github_admin_set_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => wire__crate__api__app__CortexApp_github_admin_set_topics_impl(
+        62 => wire__crate__api__app__CortexApp_github_admin_set_topics_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__app__CortexApp_github_admin_set_variable_impl(
+        63 => wire__crate__api__app__CortexApp_github_admin_set_variable_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__app__CortexApp_github_admin_settings_impl(
+        64 => wire__crate__api__app__CortexApp_github_admin_settings_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__app__CortexApp_github_admin_unlock_impl(
+        65 => wire__crate__api__app__CortexApp_github_admin_unlock_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => wire__crate__api__app__CortexApp_github_admin_update_repo_impl(
+        66 => wire__crate__api__app__CortexApp_github_admin_update_repo_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        66 => wire__crate__api__app__CortexApp_github_admin_variables_impl(
+        67 => wire__crate__api__app__CortexApp_github_admin_variables_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__app__CortexApp_github_admin_workflows_impl(
+        68 => wire__crate__api__app__CortexApp_github_admin_workflows_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__app__CortexApp_github_available_repos_impl(
+        69 => wire__crate__api__app__CortexApp_github_available_repos_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__app__CortexApp_github_board_impl(port, ptr, rust_vec_len, data_len),
-        70 => {
+        70 => wire__crate__api__app__CortexApp_github_board_impl(port, ptr, rust_vec_len, data_len),
+        71 => {
             wire__crate__api__app__CortexApp_github_comment_impl(port, ptr, rust_vec_len, data_len)
         }
-        71 => wire__crate__api__app__CortexApp_github_create_issue_impl(
+        72 => wire__crate__api__app__CortexApp_github_create_issue_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => wire__crate__api__app__CortexApp_github_edit_issue_impl(
+        73 => wire__crate__api__app__CortexApp_github_edit_issue_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__app__CortexApp_github_issue_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__app__CortexApp_github_issue_note_impl(
+        74 => wire__crate__api__app__CortexApp_github_issue_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__app__CortexApp_github_issue_note_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => {
+        76 => {
             wire__crate__api__app__CortexApp_github_issues_impl(port, ptr, rust_vec_len, data_len)
         }
-        76 => {
+        77 => {
             wire__crate__api__app__CortexApp_github_projects_impl(port, ptr, rust_vec_len, data_len)
         }
-        77 => {
+        78 => {
             wire__crate__api__app__CortexApp_github_refresh_impl(port, ptr, rust_vec_len, data_len)
         }
-        78 => wire__crate__api__app__CortexApp_github_remove_admin_token_impl(
+        79 => wire__crate__api__app__CortexApp_github_remove_admin_token_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__app__CortexApp_github_remove_token_impl(
+        80 => wire__crate__api__app__CortexApp_github_remove_token_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => {
+        81 => {
             wire__crate__api__app__CortexApp_github_resolve_impl(port, ptr, rust_vec_len, data_len)
         }
-        81 => wire__crate__api__app__CortexApp_github_set_admin_token_impl(
+        82 => wire__crate__api__app__CortexApp_github_set_admin_token_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        82 => wire__crate__api__app__CortexApp_github_set_repos_impl(
+        83 => wire__crate__api__app__CortexApp_github_set_repos_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        83 => wire__crate__api__app__CortexApp_github_set_status_impl(
+        84 => wire__crate__api__app__CortexApp_github_set_status_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__app__CortexApp_github_set_token_impl(
+        85 => wire__crate__api__app__CortexApp_github_set_token_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        85 => {
+        86 => {
             wire__crate__api__app__CortexApp_github_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        86 => {
+        87 => {
             wire__crate__api__app__CortexApp_github_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        87 => wire__crate__api__app__CortexApp_history_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__app__CortexApp_import_file_impl(port, ptr, rust_vec_len, data_len),
-        89 => {
+        88 => wire__crate__api__app__CortexApp_history_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__app__CortexApp_import_file_impl(port, ptr, rust_vec_len, data_len),
+        90 => {
             wire__crate__api__app__CortexApp_import_notion_impl(port, ptr, rust_vec_len, data_len)
         }
-        90 => {
+        91 => {
             wire__crate__api__app__CortexApp_invite_person_impl(port, ptr, rust_vec_len, data_len)
         }
-        92 => wire__crate__api__app__CortexApp_join_server_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__app__CortexApp_link_all_mentions_impl(
+        93 => wire__crate__api__app__CortexApp_join_server_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__app__CortexApp_link_all_mentions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        94 => wire__crate__api__app__CortexApp_link_mention_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__app__CortexApp_linked_from_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__app__CortexApp_make_space_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__app__CortexApp_mentioning_page_count_impl(
+        95 => wire__crate__api__app__CortexApp_link_mention_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__app__CortexApp_linked_from_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__app__CortexApp_make_space_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__app__CortexApp_mentioning_page_count_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        98 => wire__crate__api__app__CortexApp_mentions_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__app__CortexApp_move_page_impl(port, ptr, rust_vec_len, data_len),
-        100 => {
+        99 => wire__crate__api__app__CortexApp_mentions_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__app__CortexApp_move_blocks_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__app__CortexApp_move_page_impl(port, ptr, rust_vec_len, data_len),
+        102 => {
             wire__crate__api__app__CortexApp_new_link_code_impl(port, ptr, rust_vec_len, data_len)
         }
-        101 => wire__crate__api__app__CortexApp_open_today_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__app__CortexApp_page_access_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__app__CortexApp_page_embed_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__app__CortexApp_page_links_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__app__CortexApp_page_trees_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__app__CortexApp_pair_server_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__app__CortexApp_peers_impl(port, ptr, rust_vec_len, data_len),
-        109 => {
+        103 => wire__crate__api__app__CortexApp_open_today_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__app__CortexApp_page_access_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__app__CortexApp_page_embed_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__app__CortexApp_page_links_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__app__CortexApp_page_trees_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__app__CortexApp_pair_server_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__app__CortexApp_peers_impl(port, ptr, rust_vec_len, data_len),
+        111 => {
             wire__crate__api__app__CortexApp_people_to_pick_impl(port, ptr, rust_vec_len, data_len)
         }
-        110 => {
+        112 => {
             wire__crate__api__app__CortexApp_promote_person_impl(port, ptr, rust_vec_len, data_len)
         }
-        112 => wire__crate__api__app__CortexApp_read_page_impl(port, ptr, rust_vec_len, data_len),
-        113 => {
+        114 => wire__crate__api__app__CortexApp_read_page_impl(port, ptr, rust_vec_len, data_len),
+        115 => {
             wire__crate__api__app__CortexApp_reinvite_person_impl(port, ptr, rust_vec_len, data_len)
         }
-        114 => wire__crate__api__app__CortexApp_remove_peer_impl(port, ptr, rust_vec_len, data_len),
-        115 => {
+        116 => wire__crate__api__app__CortexApp_remove_peer_impl(port, ptr, rust_vec_len, data_len),
+        117 => {
             wire__crate__api__app__CortexApp_remove_person_impl(port, ptr, rust_vec_len, data_len)
         }
-        116 => wire__crate__api__app__CortexApp_remove_space_member_impl(
+        118 => wire__crate__api__app__CortexApp_remove_space_member_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        117 => {
+        119 => {
             wire__crate__api__app__CortexApp_rename_account_impl(port, ptr, rust_vec_len, data_len)
         }
-        118 => {
+        120 => {
             wire__crate__api__app__CortexApp_reply_thread_impl(port, ptr, rust_vec_len, data_len)
         }
-        119 => {
+        121 => {
             wire__crate__api__app__CortexApp_resolve_thread_impl(port, ptr, rust_vec_len, data_len)
         }
-        120 => {
+        122 => {
             wire__crate__api__app__CortexApp_restore_binned_impl(port, ptr, rust_vec_len, data_len)
         }
-        121 => {
+        123 => {
             wire__crate__api__app__CortexApp_restore_version_impl(port, ptr, rust_vec_len, data_len)
         }
-        122 => wire__crate__api__app__CortexApp_revoke_agent_token_impl(
+        124 => wire__crate__api__app__CortexApp_revoke_agent_token_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        123 => {
+        125 => {
             wire__crate__api__app__CortexApp_revoke_device_impl(port, ptr, rust_vec_len, data_len)
         }
-        124 => wire__crate__api__app__CortexApp_revoke_link_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__app__CortexApp_save_folder_views_impl(
+        126 => wire__crate__api__app__CortexApp_revoke_link_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__app__CortexApp_save_folder_views_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => wire__crate__api__app__CortexApp_save_page_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__app__CortexApp_search_impl(port, ptr, rust_vec_len, data_len),
-        128 => {
+        128 => wire__crate__api__app__CortexApp_save_page_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__app__CortexApp_search_impl(port, ptr, rust_vec_len, data_len),
+        130 => {
             wire__crate__api__app__CortexApp_server_people_impl(port, ptr, rust_vec_len, data_len)
         }
-        129 => {
+        131 => {
             wire__crate__api__app__CortexApp_server_state_impl(port, ptr, rust_vec_len, data_len)
         }
-        130 => wire__crate__api__app__CortexApp_set_server_impl(port, ptr, rust_vec_len, data_len),
-        131 => {
+        132 => wire__crate__api__app__CortexApp_set_server_impl(port, ptr, rust_vec_len, data_len),
+        133 => {
             wire__crate__api__app__CortexApp_set_space_role_impl(port, ptr, rust_vec_len, data_len)
         }
-        132 => {
+        134 => {
             wire__crate__api__app__CortexApp_set_task_done_impl(port, ptr, rust_vec_len, data_len)
         }
-        133 => {
+        135 => {
             wire__crate__api__app__CortexApp_share_impact_impl(port, ptr, rust_vec_len, data_len)
         }
-        134 => wire__crate__api__app__CortexApp_share_into_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__app__CortexApp_share_page_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__app__CortexApp_sign_in_by_email_impl(
+        136 => wire__crate__api__app__CortexApp_share_into_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__app__CortexApp_share_page_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__app__CortexApp_sign_in_by_email_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        138 => wire__crate__api__app__CortexApp_space_change_diff_impl(
+        140 => wire__crate__api__app__CortexApp_space_change_diff_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        139 => {
+        141 => {
             wire__crate__api__app__CortexApp_space_changes_impl(port, ptr, rust_vec_len, data_len)
         }
-        140 => {
+        142 => {
             wire__crate__api__app__CortexApp_space_members_impl(port, ptr, rust_vec_len, data_len)
         }
-        141 => wire__crate__api__app__CortexApp_space_to_personal_impl(
+        143 => wire__crate__api__app__CortexApp_space_to_personal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        143 => wire__crate__api__app__CortexApp_start_impl(port, ptr, rust_vec_len, data_len),
-        144 => {
+        145 => wire__crate__api__app__CortexApp_start_impl(port, ptr, rust_vec_len, data_len),
+        146 => {
             wire__crate__api__app__CortexApp_start_thread_impl(port, ptr, rust_vec_len, data_len)
         }
-        145 => wire__crate__api__app__CortexApp_sync_status_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__app__CortexApp_tasks_impl(port, ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__app__CortexApp_undo_links_impl(port, ptr, rust_vec_len, data_len),
-        149 => {
+        147 => {
+            wire__crate__api__app__CortexApp_sub_page_path_impl(port, ptr, rust_vec_len, data_len)
+        }
+        148 => wire__crate__api__app__CortexApp_sync_status_impl(port, ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__app__CortexApp_tasks_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__app__CortexApp_undo_links_impl(port, ptr, rust_vec_len, data_len),
+        152 => {
             wire__crate__api__app__CortexApp_unshare_page_impl(port, ptr, rust_vec_len, data_len)
         }
-        150 => wire__crate__api__app__CortexApp_update_link_impl(port, ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__app__CortexApp_vault_root_impl(port, ptr, rust_vec_len, data_len),
-        152 => wire__crate__api__app__CortexApp_view_rows_impl(port, ptr, rust_vec_len, data_len),
-        153 => {
+        153 => wire__crate__api__app__CortexApp_update_link_impl(port, ptr, rust_vec_len, data_len),
+        154 => wire__crate__api__app__CortexApp_vault_root_impl(port, ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__app__CortexApp_view_rows_impl(port, ptr, rust_vec_len, data_len),
+        156 => {
             wire__crate__api__spell__SpellChecker_add_word_impl(port, ptr, rust_vec_len, data_len)
         }
-        154 => wire__crate__api__spell__SpellChecker_check_lines_impl(
+        157 => wire__crate__api__spell__SpellChecker_check_lines_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__spell__SpellChecker_open_impl(port, ptr, rust_vec_len, data_len),
-        158 => {
+        160 => wire__crate__api__spell__SpellChecker_open_impl(port, ptr, rust_vec_len, data_len),
+        161 => {
             wire__crate__api__spell__SpellChecker_platform_impl(port, ptr, rust_vec_len, data_len)
         }
-        159 => {
+        162 => {
             wire__crate__api__spell__SpellChecker_suggest_impl(port, ptr, rust_vec_len, data_len)
         }
-        160 => wire__crate__api__files__clipboard_image_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__page__page_markdown_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__files__pdf_first_page_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__diagram__render_mermaid_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__spell__spell_languages_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__files__clipboard_image_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__page__page_markdown_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__files__pdf_first_page_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__diagram__render_mermaid_impl(port, ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__spell__spell_languages_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13612,20 +13816,20 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         7 => wire__crate__api__app__CortexApp_app_version_impl(ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__app__CortexApp_join_link_arrived_impl(ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__app__CortexApp_page_rights_impl(ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__app__CortexApp_read_join_link_impl(ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__app__CortexApp_shared_marks_impl(ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__app__CortexApp_spaces_impl(ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__app__CortexApp_take_join_link_impl(ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__spell__SpellChecker_ignore_word_impl(ptr, rust_vec_len, data_len),
-        156 => wire__crate__api__spell__SpellChecker_language_impl(ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__page__doc_of_impl(ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__page_links__embeds_page_impl(ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__page__markdown_of_impl(ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__math__math_layout_impl(ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__review__review_threads_impl(ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__page__set_properties_impl(ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__app__CortexApp_join_link_arrived_impl(ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__app__CortexApp_page_rights_impl(ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__app__CortexApp_read_join_link_impl(ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__app__CortexApp_shared_marks_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__app__CortexApp_spaces_impl(ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__app__CortexApp_take_join_link_impl(ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__spell__SpellChecker_ignore_word_impl(ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__spell__SpellChecker_language_impl(ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__page__doc_of_impl(ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__page_links__embeds_page_impl(ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__page__markdown_of_impl(ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__math__math_layout_impl(ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__review__review_threads_impl(ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__page__set_properties_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

@@ -6,6 +6,7 @@ pub mod github_admin;
 pub mod import;
 pub mod math;
 pub mod page;
+pub mod page_blocks;
 pub mod page_links;
 pub mod people;
 pub mod review;

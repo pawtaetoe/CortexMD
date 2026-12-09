@@ -1,6 +1,6 @@
-// The phone's bottom bar (docs/03 §5): five places and Capture, each an icon over its name,
-// 56 px tall above the gesture bar. Each item listens to whether it is the current one, so a
-// switch rebuilds the two items whose mark moved.
+// The phone's bottom bar (docs/03 §5): five places, each an icon over its name, 56 px tall
+// above the gesture bar, and the Capture button floating above it. Each item listens to
+// whether it is the current one, so a switch rebuilds the two items whose mark moved.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -21,20 +21,11 @@ IconData _icon(Destination place, bool current) => switch (place) {
 };
 
 class BottomNav extends StatelessWidget {
-  const BottomNav({
-    super.key,
-    required this.nav,
-    required this.onReselect,
-    required this.onCapture,
-    required this.readOnly,
-  });
+  const BottomNav({super.key, required this.nav, required this.onReselect});
 
   final PhoneNav nav;
   // A tap on the place already shown (Pages opens its list).
   final ValueChanged<Destination> onReselect;
-  // Opens the quick capture sheet; off while the vault is read-only.
-  final VoidCallback onCapture;
-  final ValueListenable<bool> readOnly;
 
   Widget _place(Destination place) => Expanded(
     child: ValueSelector<Destination, bool>(
@@ -64,20 +55,7 @@ class BottomNav extends StatelessWidget {
           top: false,
           child: SizedBox(
             height: bottomBarHeight,
-            child: Row(
-              children: [
-                _place(Destination.pages),
-                _place(Destination.search),
-                Expanded(
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: readOnly,
-                    builder: (context, readOnly, _) =>
-                        CaptureItem(onTap: readOnly ? null : onCapture),
-                  ),
-                ),
-                for (final place in Destination.values.skip(2)) _place(place),
-              ],
-            ),
+            child: Row(children: [for (final place in Destination.values) _place(place)]),
           ),
         ),
       ),
@@ -108,32 +86,68 @@ class NavItem extends StatelessWidget {
   );
 }
 
-// Capture: an action, not a place, so it is never the current one. Off, saying why, while
-// the vault is read-only.
-class CaptureItem extends StatelessWidget {
-  const CaptureItem({super.key, required this.onTap});
+// Capture: an action, not a place, so it floats above the bar rather than sitting among the
+// places. It shows on Pages, the Calendar and Tasks, fading in and out as they come and go.
+const _capturePlaces = {Destination.pages, Destination.calendar, Destination.tasks};
+
+class CaptureButton extends StatelessWidget {
+  const CaptureButton({
+    super.key,
+    required this.nav,
+    required this.onCapture,
+    required this.readOnly,
+  });
+
+  final PhoneNav nav;
+  // Opens the quick capture sheet; off while the vault is read-only.
+  final VoidCallback onCapture;
+  final ValueListenable<bool> readOnly;
+
+  @override
+  Widget build(BuildContext context) => ValueSelector<Destination, bool>(
+    listenable: nav.current,
+    select: _capturePlaces.contains,
+    builder: (context, shown, _) => AnimatedSwitcher(
+      duration: Motion.switchFor(context),
+      switchInCurve: Motion.curve,
+      switchOutCurve: Motion.curve,
+      child: shown
+          ? ValueListenableBuilder<bool>(
+              key: const ValueKey('capture'),
+              valueListenable: readOnly,
+              builder: (context, readOnly, _) => _CaptureFace(onTap: readOnly ? null : onCapture),
+            )
+          : const SizedBox.shrink(),
+    ),
+  );
+}
+
+// Off, saying why, while the vault is read-only.
+class _CaptureFace extends StatelessWidget {
+  const _CaptureFace({required this.onTap});
 
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final face = Semantics(
-      button: true,
-      enabled: onTap != null,
-      label: 'Capture',
-      hint: onTap == null ? readOnlyVaultHint : 'Add a line to today’s inbox page',
-      excludeSemantics: true,
-      child: InkResponse(
-        onTap: onTap,
-        containedInkWell: true,
-        highlightShape: BoxShape.rectangle,
-        child: Opacity(
-          opacity: onTap == null ? 0.45 : 1,
-          child: const _Face(icon: Icons.add_box_outlined, label: 'Capture', current: false),
-        ),
+    final palette = Palette.of(context);
+    return Semantics(
+      hint: onTap == null ? null : 'Add a line to today’s inbox page',
+      child: FloatingActionButton(
+        onPressed: onTap,
+        heroTag: null,
+        tooltip: onTap == null ? readOnlyVaultHint : 'Capture',
+        backgroundColor: onTap == null ? palette.accentFill.withAlpha(115) : palette.accentFill,
+        foregroundColor: palette.onAccent,
+        elevation: 2,
+        focusElevation: 2,
+        hoverElevation: 2,
+        highlightElevation: 2,
+        disabledElevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Space.radiusLg)),
+        child: const Icon(Icons.edit_note, size: 28),
       ),
     );
-    return onTap == null ? Tooltip(message: readOnlyVaultHint, child: face) : face;
   }
 }
 

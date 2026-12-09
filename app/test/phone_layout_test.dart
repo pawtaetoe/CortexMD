@@ -18,6 +18,7 @@ import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/shell_harness.dart';
@@ -35,6 +36,18 @@ Future<void> _go(WidgetTester tester, String label) async {
 }
 
 Destination _current(WidgetTester tester) => shellWorkspace(tester).phoneNav.current.value;
+
+// How many times the app asked the system to leave, counting from now.
+List<int> _watchExits(WidgetTester tester) {
+  final exits = <int>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'SystemNavigator.pop') exits.add(exits.length + 1);
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  return exits;
+}
 
 void main() {
   for (final MapEntry(key: name, value: size) in _phones.entries) {
@@ -54,7 +67,7 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
-      testWidgets('a page opens from the list, and its bar opens the list in a drawer', (
+      testWidgets('a page opens from the list, and Pages opens the list in a drawer', (
         tester,
       ) async {
         await pumpShell(tester, size: size);
@@ -64,7 +77,7 @@ void main() {
         expect(find.byTooltip('History'), findsOneWidget);
         expect(find.bySemanticsLabel('Page menu'), findsOneWidget);
 
-        await tester.tap(find.byTooltip('Pages'));
+        await tester.tap(_place('Pages'));
         await tester.pumpAndSettle();
         expect(find.byType(Drawer), findsOneWidget);
         await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('Projects')));
@@ -133,6 +146,66 @@ void main() {
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(_current(tester), Destination.pages);
+      });
+
+      testWidgets('a page’s bar goes back in place of the list button while it can', (
+        tester,
+      ) async {
+        await pumpShell(tester, size: size);
+        // Opened from nothing, a page's bar has its list button, then Back once it can go.
+        shellWorkspace(tester).tabs.open(const PageTarget('Journal.md', 'Journal'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Pages'), findsOneWidget);
+        expect(find.byTooltip('Back'), findsNothing);
+
+        await shellWorkspace(tester).openPage('Projects.md', 'Projects');
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Back'), findsOneWidget);
+        expect(find.byTooltip('Pages'), findsNothing);
+
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
+        expect(find.byTooltip('Pages'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('Back walks back through pages and leaves the app only from the page list', (
+        tester,
+      ) async {
+        final exits = _watchExits(tester);
+        await pumpShell(tester, size: size);
+        await tester.tap(find.text('Journal'));
+        await tester.pumpAndSettle();
+        await shellWorkspace(tester).openPage('Projects.md', 'Projects');
+        await tester.pumpAndSettle();
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(shellWorkspace(tester).tabs.current.value, isA<NewTabTarget>());
+        expect(exits, isEmpty);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(exits, [1]);
+      });
+
+      testWidgets('Back from a page with nowhere to go back to shows the page list first', (
+        tester,
+      ) async {
+        final exits = _watchExits(tester);
+        await pumpShell(tester, size: size);
+        shellWorkspace(tester).tabs.open(const PageTarget('Journal.md', 'Journal'));
+        await tester.pumpAndSettle();
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(shellWorkspace(tester).tabs.current.value, isA<NewTabTarget>());
+        expect(find.text('Reading list'), findsOneWidget);
+        expect(exits, isEmpty);
       });
 
       testWidgets('a dialog takes the whole screen', (tester) async {

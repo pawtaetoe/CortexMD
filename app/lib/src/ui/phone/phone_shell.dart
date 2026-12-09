@@ -1,8 +1,10 @@
 // The phone layout (docs/03 §5, Phone Layout): one view at a time over a bottom bar of
-// Pages, Search, Capture, Calendar, Tasks and Settings, inside the screen's safe area. Pages has a
-// top bar whose button opens the page tree in a drawer; with nothing open the tree is the
-// view itself. The bottom bar steps aside while the keyboard is up, and Back walks out of
-// Search, the drawer and the other places before it leaves the app.
+// Pages, Search, Calendar, Tasks and Settings, inside the screen's safe area, with Capture
+// floating above it. Pages has a top bar whose button opens the page tree in a drawer, or
+// goes back once the page has somewhere to go back to; with nothing open the tree is the view
+// itself. The bottom bar and Capture step aside while the keyboard is up, and Back walks out
+// of Search, the drawer, the other places and the pages opened one from another before it
+// leaves the app from the page list.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,6 +14,7 @@ import '../../state/workspace.dart';
 import '../history/history_sheet.dart';
 import '../join_sheet.dart';
 import '../layout.dart';
+import '../motion.dart';
 import '../notice_layer.dart';
 import '../page/breadcrumbs.dart';
 import '../page/page_menu.dart';
@@ -78,8 +81,13 @@ class _PhoneShellState extends State<PhoneShell> {
       widget.workspace.history.value = null;
     } else if (_nav.current.value != Destination.pages) {
       _nav.go(Destination.pages);
-    } else {
+    } else if (widget.workspace.tabs.current.value is NewTabTarget) {
+      // Only the page list leaves the app.
       SystemNavigator.pop();
+    } else if (widget.workspace.tabs.canGoBack.value) {
+      widget.workspace.goBack();
+    } else {
+      widget.workspace.tabs.show(const NewTabTarget());
     }
   }
 
@@ -146,13 +154,15 @@ class _PhoneShellState extends State<PhoneShell> {
             ],
           ),
         ),
-        bottomNavigationBar: _AboveKeyboard(
-          child: BottomNav(
+        floatingActionButton: _AboveKeyboard(
+          child: CaptureButton(
             nav: _nav,
-            onReselect: _reselected,
             onCapture: () => showCaptureSheet(context, workspace),
             readOnly: workspace.vaultReadOnly,
           ),
+        ),
+        bottomNavigationBar: _AboveKeyboard(
+          child: BottomNav(nav: _nav, onReselect: _reselected),
         ),
       ),
     );
@@ -198,10 +208,27 @@ class _PagesBar extends StatelessWidget {
           ),
           child: Row(
             children: [
-              IconButton(
-                tooltip: 'Pages',
-                onPressed: onOpenList,
-                icon: Icon(Icons.menu, color: palette.muted),
+              // Back while there is somewhere to go back to, else the page list's button.
+              ValueListenableBuilder<bool>(
+                valueListenable: workspace.tabs.canGoBack,
+                builder: (context, canGoBack, _) => AnimatedSwitcher(
+                  duration: Motion.switchFor(context),
+                  switchInCurve: Motion.curve,
+                  switchOutCurve: Motion.curve,
+                  child: canGoBack
+                      ? IconButton(
+                          key: const ValueKey('back'),
+                          tooltip: 'Back',
+                          onPressed: workspace.goBack,
+                          icon: Icon(Icons.arrow_back, color: palette.muted),
+                        )
+                      : IconButton(
+                          key: const ValueKey('pages'),
+                          tooltip: 'Pages',
+                          onPressed: onOpenList,
+                          icon: Icon(Icons.menu, color: palette.muted),
+                        ),
+                ),
               ),
               // The page's parent, then its title.
               Expanded(

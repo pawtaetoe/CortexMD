@@ -351,6 +351,7 @@ IconData _commandIcon(String id) => switch (id) {
   'bin' => Icons.delete_outline,
   'history' => Icons.history,
   'move' => Icons.drive_file_move_outline,
+  _ when id.startsWith('template:') => Icons.note_add_outlined,
   _ => Icons.swap_vert,
 };
 
@@ -378,7 +379,11 @@ class ResultRow extends StatelessWidget {
         title.isEmpty ? 'Untitled' : title,
         recent ? 'Recent' : snippet.replaceAll(RegExp(r'\s+'), ' ').trim(),
       ),
-      CommandItem(:final command) => (_commandIcon(command.id), command.label, 'Command'),
+      CommandItem(:final command) => (
+        _commandIcon(command.id),
+        command.label,
+        command.hint.isEmpty ? 'Command' : command.hint,
+      ),
     };
     final titleText = Text(
       title,

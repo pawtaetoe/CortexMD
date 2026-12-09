@@ -126,6 +126,8 @@ class Workspace {
   Future<bool> Function(String title, String body, String action)? askFirst;
   // Asks where a page moves to (Move to…), as the shell shows it.
   Future<void> Function(String path)? pickMoveTarget;
+  // Asks the title of a page made from a template, as the shell shows it.
+  Future<void> Function(String template, String title)? nameFromTemplate;
   // Whether the user signed in on the server is a guest, who can't make spaces; read once
   // the Server side shows.
   var guest = false;
@@ -386,6 +388,21 @@ class Workspace {
     }
   }
 
+  // The templates, by title: pages under the root `templates/` folder in any case, on either
+  // side (React's isTemplate).
+  List<(String, String)> get templates => [
+    for (final MapEntry(key: path, value: title) in sidebar.pageTitles.entries)
+      if (plainPath(path).toLowerCase().startsWith('templates/')) (path, title),
+  ]..sort((a, b) => a.$2.toLowerCase().compareTo(b.$2.toLowerCase()));
+
+  // A page made from `template` and titled `title`, its placeholders filled, then opened;
+  // throws for the naming dialog to say why it wasn't made.
+  Future<void> newFromTemplate(String template, String title) async {
+    final path = await backend.newFromTemplate(template, title);
+    await refreshTrees();
+    await openPage(path, sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title));
+  }
+
   // Today's inbox page, made when new (docs/03 §4 item 7).
   Future<void> openToday() async {
     try {
@@ -643,6 +660,7 @@ class Workspace {
   List<PaletteCommand> _commands() {
     final sections = sidebar.sections.value;
     final sides = sections.where((section) => section.id == 'server' || section.id == 'local');
+    final serverOpen = sections.any((section) => section.id == 'server');
     return [
       PaletteCommand('new-page', 'New page', newPage, keywords: const ['create', 'add']),
       PaletteCommand('today', 'Open Today', openToday, keywords: const ['daily', 'journal']),
@@ -700,6 +718,18 @@ class Workspace {
             'Switch to ${section.name}',
             () async => sidebar.showOnly(section.id),
             keywords: const ['side'],
+          ),
+      // Nothing is made in a vault opened read-only.
+      if (nameFromTemplate case final name? when !vaultReadOnly.value)
+        for (final (path, title) in templates)
+          PaletteCommand(
+            'template:$path',
+            'New from template: $title',
+            () => name(path, title),
+            keywords: const ['new', 'template', 'create', 'page'],
+            hint: serverOpen
+                ? 'A new page from this ${sidebar.section(sideOf(path))?.name ?? 'Local'} template'
+                : 'A new page from this template, its placeholders filled',
           ),
     ];
   }

@@ -10,11 +10,13 @@ import 'recents.dart';
 // Something the palette runs, named as the user knows it.
 @immutable
 class PaletteCommand {
-  const PaletteCommand(this.id, this.label, this.run, {this.keywords = const []});
+  const PaletteCommand(this.id, this.label, this.run, {this.keywords = const [], this.hint = ''});
 
   final String id;
   final String label;
   final List<String> keywords;
+  // What it does, under its name; none says "Command".
+  final String hint;
   final Future<void> Function() run;
 
   bool matches(String needle) =>

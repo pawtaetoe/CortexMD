@@ -30,6 +30,7 @@ import 'page/note_view.dart';
 import 'page/page_menu.dart';
 import 'page/page_picker.dart';
 import 'page/read_only_banner.dart';
+import 'page/template_dialog.dart';
 import 'palette/command_palette.dart';
 import 'phone/phone_shell.dart';
 import 'settings/settings_view.dart';
@@ -88,6 +89,8 @@ class Shell extends StatelessWidget {
     workspace.askFirst = (title, body, action) =>
         confirm(context, title: title, body: body, action: action);
     workspace.pickMoveTarget = (path) => showMovePicker(context, workspace, path);
+    workspace.nameFromTemplate = (template, title) =>
+        showTemplateDialog(context, workspace, template, title);
     return CallbackShortcuts(
       bindings: {
         command(LogicalKeyboardKey.keyK): _togglePalette,

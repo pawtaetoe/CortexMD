@@ -331,16 +331,49 @@ class EditorController {
     final after = DocSelection.inLine(line.lineId, line.selection);
     final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
     _commit(edit, EditKind.typing, from, after, typed: line);
-    if (inserted.endsWith(' ') && line.selection.isCollapsed && inlineMenu.value == null) {
-      final shortcut = Edit(_doc);
-      final caret = markdownShortcut(shortcut, index, line.selection.extentOffset);
-      if (caret != null) {
-        _commit(shortcut, EditKind.other, after, DocSelection.collapsed(caret));
-        // The trigger left the line, so there is no typed character for a menu to follow.
-        return;
-      }
+    // The trigger leaves the line, so there is no typed character for a menu to follow.
+    if (inserted.isNotEmpty &&
+        line.selection.isCollapsed &&
+        inlineMenu.value == null &&
+        _shortcut(index, after, inserted)) {
+      return;
     }
     _trackMenu(line.lineId, prefix, inserted);
+  }
+
+  // Markdown just typed (`inserted`) at a paragraph's start, the caret `after` it, turned
+  // into its block as an undo step of its own, so undo gives the typed trigger back. False
+  // when none was.
+  bool _shortcut(int index, DocSelection after, String inserted) {
+    final edit = Edit(_doc);
+    final caret = after.extent.offset;
+    final line = _doc[index];
+    final block = caret == line.length ? typedBlock(_doc, index) : null;
+    if (block != null) {
+      replaceText(edit, index, 0, caret, '', const []);
+      final math = block['type'] == 'blockMath';
+      final below = _insertBlock(edit, index, block, editing: math);
+      _commit(edit, EditKind.other, after, DocSelection.collapsed(below), focus: !math);
+      return true;
+    }
+    if (!inserted.endsWith(' ')) return false;
+    final shortcut = markdownShortcut(edit, index, caret);
+    if (shortcut == null) return false;
+    _commit(edit, EditKind.other, after, DocSelection.collapsed(shortcut));
+    return true;
+  }
+
+  // Puts block `node` in at line `index` (insertAtom); the caret's place on the line after
+  // it. With `editing`, the block opens its own editor, taking the focus, once built.
+  DocPosition _insertBlock(
+    Edit edit,
+    int index,
+    Map<String, Object?> node, {
+    required bool editing,
+  }) {
+    final id = insertAtom(edit, index, node);
+    if (editing) _editOnMount = id;
+    return DocPosition(_doc[_doc.indexOf(id) + 1].id, 0);
   }
 
   // Text arrived in the focused first line of a selection across lines before its keys
@@ -964,15 +997,9 @@ class EditorController {
     replaceText(edit, index, menu.start, menu.end.clamp(menu.start, line.length), '', const []);
     var focus = true;
     DocPosition caret = DocPosition(line.id, menu.start);
-    int atom(Map<String, Object?> node, {bool editing = true}) {
-      final id = insertAtom(edit, index, node);
-      final after = _doc.indexOf(id) + 1;
-      caret = DocPosition(_doc[after].id, 0);
-      if (editing) {
-        _editOnMount = id;
-        focus = false;
-      }
-      return id;
+    void atom(Map<String, Object?> node, {bool editing = true}) {
+      caret = _insertBlock(edit, index, node, editing: editing);
+      focus = !editing;
     }
 
     switch (item.action) {

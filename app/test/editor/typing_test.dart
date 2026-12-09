@@ -81,6 +81,108 @@ void main() {
     });
   });
 
+  group('blocks typed as shortcuts', () {
+    const rule = {'type': 'horizontalRule'};
+    Map<String, Object?> math(String latex) => {
+      'type': 'blockMath',
+      'attrs': {'latex': latex},
+    };
+
+    testWidgets('`---` makes a divider on its third dash, and typing goes on below it', (
+      tester,
+    ) async {
+      final editor = await openEmptyLine(tester);
+
+      await typeAsPlatform(tester, '---');
+      expect(bodyOf(editor), doc([rule, p(''), p('end')]));
+      final platform = await typeAsPlatform(tester, 'dt');
+
+      expect(bodyOf(editor), doc([rule, p('dt'), p('end')]));
+      expect(platform, 'dt');
+    });
+
+    testWidgets('undo after `---` gives back the dashes typed', (tester) async {
+      final editor = await openEmptyLine(tester);
+      await typeAsPlatform(tester, '---');
+
+      await press(tester, LogicalKeyboardKey.keyZ, control: true);
+
+      expect(bodyOf(editor), doc([p('---'), p('end')]));
+    });
+
+    testWidgets('`---` after other text stays text', (tester) async {
+      final editor = await openEmptyLine(tester);
+
+      final platform = await typeAsPlatform(tester, 'a---');
+
+      expect(bodyOf(editor), doc([p('a---'), p('end')]));
+      expect(platform, 'a---');
+    });
+
+    testWidgets('`---` before text already on the line stays text', (tester) async {
+      final (editor, _) = await openPage(tester, doc([p('dt')]));
+      await caret(tester, editor, 0, 0);
+
+      await typeAsPlatform(tester, '---');
+
+      expect(bodyOf(editor), doc([p('---dt')]));
+    });
+
+    testWidgets('`\$\$ ` makes an equation whose TeX takes what is typed next', (tester) async {
+      final editor = await openEmptyLine(tester);
+
+      await typeAsPlatform(tester, r'$$ ');
+      await tester.pump();
+      final platform = await typeAsPlatform(tester, 'x^2');
+
+      expect(bodyOf(editor), doc([math('x^2'), p(''), p('end')]));
+      expect(platform, 'x^2');
+    });
+
+    // Undo from the page: the TeX field's own keys undo only what is typed in it.
+    testWidgets('undo after `\$\$ ` gives back the dollars typed', (tester) async {
+      final editor = await openEmptyLine(tester);
+      await typeAsPlatform(tester, r'$$ ');
+      await tester.pump();
+      await caret(tester, editor, 1, 0);
+
+      await press(tester, LogicalKeyboardKey.keyZ, control: true);
+
+      expect(bodyOf(editor), doc([p(r'$$ '), p('end')]));
+    });
+
+    testWidgets('`\$\$` and a letter, with no space, stays text', (tester) async {
+      final editor = await openEmptyLine(tester);
+
+      await typeAsPlatform(tester, r'$$x');
+
+      expect(bodyOf(editor), doc([p(r'$$x'), p('end')]));
+    });
+
+    testWidgets('`---` on a list item\'s first line stays text', (tester) async {
+      final (editor, _) = await openPage(
+        tester,
+        doc([
+          bullets([
+            [p('')],
+          ]),
+        ]),
+      );
+      await caret(tester, editor, 0, 0);
+
+      await typeAsPlatform(tester, '---');
+
+      expect(
+        bodyOf(editor),
+        doc([
+          bullets([
+            [p('---')],
+          ]),
+        ]),
+      );
+    });
+  });
+
   group('to-do typed as a shortcut', () {
     testWidgets('Enter at the end makes a new to-do and typing fills it', (tester) async {
       final editor = await openEmptyLine(tester);

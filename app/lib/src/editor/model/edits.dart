@@ -318,15 +318,20 @@ final _task = RegExp(r'^\[( |x)?\] $');
 final _quote = RegExp(r'^> $');
 final _fence = RegExp(r'^```([A-Za-z0-9_+#.-]*) $');
 
+// Whether line `index` is a paragraph Markdown typed at its start can turn into a block:
+// not a list item's first line, which is already a block of its own kind.
+bool _shortcutTakes(EditorDocument doc, int index) {
+  final line = doc[index];
+  final depth = line.itemDepth;
+  return line.kind == LineKind.paragraph && !(depth >= 0 && startsFrame(doc, index, depth));
+}
+
 // Markdown typed at the start of a paragraph turns it into that block (`# `, `- `, `* `,
 // `1. `, `[] `, `> `, ```` ```lang ````), the trigger removed; `caret` is just after it.
-// Not on a list item's first line, which is already a block of its own kind.
 DocPosition? markdownShortcut(Edit edit, int index, int caret) {
   final doc = edit.doc;
   final line = doc[index];
-  if (line.kind != LineKind.paragraph) return null;
-  final depth = line.itemDepth;
-  if (depth >= 0 && startsFrame(doc, index, depth)) return null;
+  if (!_shortcutTakes(doc, index)) return null;
   final typed = line.text.substring(0, caret);
   final rest = line.inline.slice(caret);
   final here = DocPosition(line.id, 0);
@@ -368,6 +373,21 @@ DocPosition? markdownShortcut(Edit edit, int index, int caret) {
     line.withPath([...line.path, ...listFrames(doc, index, type, attrs)]).copyWith(inline: rest),
   );
   return here;
+}
+
+// The block a paragraph holding only `---` (as its third `-` is typed) or `$$ ` turns
+// into, as the React editor's input rules do: a divider, or an empty equation. Null for
+// anything else.
+Map<String, Object?>? typedBlock(EditorDocument doc, int index) {
+  if (!_shortcutTakes(doc, index)) return null;
+  return switch (doc[index].text) {
+    '---' => const {'type': 'horizontalRule'},
+    r'$$ ' => const {
+      'type': 'blockMath',
+      'attrs': {'latex': ''},
+    },
+    _ => null,
+  };
 }
 
 // The list and item frames that make line `index` an item of a `type` list, joining the

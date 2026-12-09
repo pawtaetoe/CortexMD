@@ -65,8 +65,9 @@ class Workspace {
   final Appearance appearance;
   final Spelling spelling;
   final Recents recents;
-  // Which pages show as a Table or Kanban.
+  // Which pages show as a Table, Kanban, Gallery or List, and which saved view is open.
   final PageViews views;
+  late final openViews = OpenViews(backend.device);
   // Pages' own fonts and text sizes.
   late final pageFonts = PageFonts(backend.device, appearance);
   final CalendarState calendar;
@@ -130,6 +131,7 @@ class Workspace {
     await refreshTrees();
     final titles = sidebar.pageTitles;
     views.load(_root);
+    openViews.load(_root);
     pageFonts.load(_root);
     spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
@@ -413,6 +415,7 @@ class Workspace {
     tabs.followMoves(moves);
     recents.followMoves(moves);
     views.followMoves(moves);
+    openViews.followMoves(moves);
     pageFonts.followMoves(moves);
   }
 

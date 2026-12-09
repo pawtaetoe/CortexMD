@@ -1,12 +1,14 @@
-// A page's sub-pages as Table rows and Kanban cards (docs/03 §4 item 3), ported from
-// src/folders/folderRows.js: columns, cell kinds, sorting, filtering and grouping.
+// A page's sub-pages as Table rows, Kanban and Gallery cards and List lines (docs/03 §4 item
+// 3), ported from src/folders/folderRows.js: columns, cell kinds and grouping. Filtering and
+// sorting are vault-core's, through the bridge.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-import '../rust/api/views.dart';
+import '../rust/api/saved_views.dart';
 
-// A sub-page with its frontmatter read.
+// A sub-page with its frontmatter read; `relations` the pages its `[[link]]` properties
+// name, by key; `image` and `excerpt` its gallery card's, when asked for.
 @immutable
 class FolderRow {
   const FolderRow({
@@ -15,16 +17,22 @@ class FolderRow {
     required this.rev,
     required this.properties,
     this.icon,
+    this.relations = const {},
+    this.image,
+    this.excerpt,
   });
 
-  factory FolderRow.of(FolderPage page) {
-    final decoded = jsonDecode(page.propertiesJson);
+  factory FolderRow.of(ViewRow row) {
+    final decoded = jsonDecode(row.propertiesJson);
     return FolderRow(
-      path: page.path,
-      title: page.title,
-      icon: page.icon,
-      rev: page.rev,
+      path: row.path,
+      title: row.title,
+      icon: row.icon,
+      rev: row.rev,
       properties: decoded is Map<String, Object?> ? decoded : const {},
+      relations: {for (final relation in row.relations) relation.property: relation.pages},
+      image: row.image,
+      excerpt: row.excerpt,
     );
   }
 
@@ -33,13 +41,25 @@ class FolderRow {
   final String? icon;
   final String rev;
   final Map<String, Object?> properties;
+  final Map<String, List<RelatedPage>> relations;
+  final String? image;
+  final String? excerpt;
 
-  FolderRow withProperty(String key, Object? value) => FolderRow(
+  // The row with `key` set to `value` (null removes it); `related` the pages a relation's
+  // new value names, when it is one.
+  FolderRow withProperty(String key, Object? value, {List<RelatedPage>? related}) => FolderRow(
     path: path,
     title: title,
     icon: icon,
     rev: rev,
     properties: {...properties, key: value}..removeWhere((_, value) => value == null),
+    relations: {
+      for (final MapEntry(key: each, :value) in relations.entries)
+        if (each != key) each: value,
+      key: ?related,
+    },
+    image: image,
+    excerpt: excerpt,
   );
 }
 
@@ -83,12 +103,14 @@ int compareText(String a, String b) {
 }
 
 // The Table's columns after the title: each frontmatter key some row has.
-List<String> tableColumns(List<FolderRow> rows) {
-  final keys = <String>{
-    for (final row in rows)
-      for (final key in row.properties.keys)
-        if (!_notColumns.contains(key)) key,
-  };
+List<String> tableColumns(List<FolderRow> rows) => orderColumns({
+  for (final row in rows)
+    for (final key in row.properties.keys)
+      if (!_notColumns.contains(key)) key,
+});
+
+// Keys the property bar knows first, in its order, then the rest by name.
+List<String> orderColumns(Set<String> keys) {
   int rank(String key) {
     final at = _leading.indexOf(key);
     return at < 0 ? _leading.length : at;
@@ -110,7 +132,11 @@ String statusLabel(String status) {
 String accessLabel(String value) =>
     accessLevels.where((each) => each.$1 == value).firstOrNull?.$2 ?? value;
 
-enum CellKind { status, access, tags, date, time, check, list, text }
+enum CellKind { status, access, tags, date, time, check, relation, list, text }
+
+// A row's cell kind: a relation when its value is made of `[[links]]`.
+CellKind kindOf(FolderRow row, String key) =>
+    row.relations.containsKey(key) ? CellKind.relation : cellKind(key, row.properties[key]);
 
 CellKind cellKind(String key, Object? value) => switch (key) {
   'status' => CellKind.status,
@@ -149,73 +175,6 @@ List<String> tagsOf(Map<String, Object?> properties) => switch (properties['tags
   _ => const [],
 };
 
-// How the rows are ordered: by title or a column, ascending (1) or descending (-1).
-@immutable
-class FolderSort {
-  const FolderSort(this.key, [this.direction = 1]);
-
-  final String key;
-  final int direction;
-
-  // A header pressed: ascending first, then descending.
-  FolderSort pressed(String column) =>
-      column == key ? FolderSort(key, -direction) : FolderSort(column);
-
-  @override
-  bool operator ==(Object other) =>
-      other is FolderSort && other.key == key && other.direction == direction;
-
-  @override
-  int get hashCode => Object.hash(key, direction);
-}
-
-int _statusRank(String value) {
-  final at = statuses.indexWhere((each) => each.$1 == value);
-  return at < 0 ? statuses.length : at;
-}
-
-String _sortText(FolderRow row, String key) => switch (key) {
-  'title' => row.title,
-  'tags' => tagsOf(row.properties).join(', '),
-  _ => cellText(row.properties[key]),
-};
-
-// Rows by `sort`: status in workflow order, numbers by value, empty cells last either way.
-List<FolderRow> sortRows(List<FolderRow> rows, FolderSort sort) {
-  final key = sort.key;
-  int order(FolderRow a, FolderRow b) {
-    final (x, y) = (_sortText(a, key), _sortText(b, key));
-    final empty = (x.isEmpty ? 1 : 0) - (y.isEmpty ? 1 : 0);
-    if (empty != 0 || x.isEmpty) return empty != 0 ? empty : compareText(a.title, b.title);
-    final (vx, vy) = (a.properties[key], b.properties[key]);
-    final int byValue;
-    if (key == 'status') {
-      final rank = _statusRank(x) - _statusRank(y);
-      byValue = rank != 0 ? rank : compareText(x, y);
-    } else if (vx is num && vy is num) {
-      byValue = vx.compareTo(vy);
-    } else {
-      byValue = compareText(x, y);
-    }
-    final directed = sort.direction * byValue;
-    return directed != 0 ? directed : compareText(a.title, b.title);
-  }
-
-  return [...rows]..sort(order);
-}
-
-// Rows whose title or any cell holds `query`, any case.
-List<FolderRow> filterRows(List<FolderRow> rows, String query) {
-  final needle = query.trim().toLowerCase();
-  if (needle.isEmpty) return rows;
-  return [
-    for (final row in rows)
-      if (row.title.toLowerCase().contains(needle) ||
-          row.properties.values.any((value) => cellText(value).toLowerCase().contains(needle)))
-        row,
-  ];
-}
-
 // Keys that work as a select: status always, and any other key whose values are short plain
 // text with few distinct values (never dates, times, lists or yes/no).
 const _mostGroups = 12;
@@ -226,7 +185,7 @@ List<String> groupKeys(List<FolderRow> rows) {
   for (final row in rows) {
     for (final MapEntry(:key, :value) in row.properties.entries) {
       if (_notColumns.contains(key) || refused.contains(key)) continue;
-      final kind = cellKind(key, value);
+      final kind = kindOf(row, key);
       if (kind != CellKind.text && kind != CellKind.status && kind != CellKind.access) {
         refused.add(key);
         continue;

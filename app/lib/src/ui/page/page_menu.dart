@@ -12,7 +12,7 @@ import '../../state/page_paths.dart';
 import '../../state/page_views.dart';
 import '../../state/workspace.dart';
 import '../confirm.dart';
-import '../folder/folder_view.dart';
+import '../../folder/saved_views.dart';
 import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';

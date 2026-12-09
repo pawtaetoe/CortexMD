@@ -12,6 +12,7 @@ import '../rust/api/files.dart' as rust_files show clipboardImage, pdfFirstPage;
 import '../rust/api/import.dart';
 import '../rust/api/review.dart';
 import '../rust/api/review.dart' as rust_review show reviewThreads;
+import '../rust/api/saved_views.dart';
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
@@ -144,11 +145,24 @@ abstract interface class Backend implements EditorBackend {
     required String side,
   });
 
-  // A page's sub-pages with their frontmatter, for its Table and Kanban views.
-  Future<FolderPages> folderView(String path);
-
   // Sets or removes frontmatter keys of the page as it is now; its new rev.
   Future<String> editProperties(String path, List<PropertyEdit> edits);
+
+  // A page's saved views from the file beside it; one that can't be read gives warnings.
+  Future<FolderViewSet> folderViews(String path);
+
+  // Writes a page's saved views over the file at `rev` (null for none yet); its new rev.
+  Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev});
+
+  // A page's sub-pages that pass `filters` and hold `search`, in `sorts`' order (by title
+  // without), with gallery cards when `previews`.
+  Future<ViewRows> viewRows(
+    String path, {
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    String search = '',
+    bool previews = false,
+  });
 
   // The Share dialog (docs/06 §10): who has access, invites and public links.
   Future<PageAccess> pageAccess(String path);
@@ -407,11 +421,25 @@ class RustBackend implements Backend {
   );
 
   @override
-  Future<FolderPages> folderView(String path) => _app.folderView(path: path);
-
-  @override
   Future<String> editProperties(String path, List<PropertyEdit> edits) =>
       _app.editProperties(path: path, edits: edits);
+
+  @override
+  Future<FolderViewSet> folderViews(String path) => _app.folderViews(path: path);
+
+  @override
+  Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev}) =>
+      _app.saveFolderViews(path: path, views: views, rev: rev);
+
+  @override
+  Future<ViewRows> viewRows(
+    String path, {
+    required List<FolderViewFilter> filters,
+    required List<FolderViewSort> sorts,
+    String search = '',
+    bool previews = false,
+  }) =>
+      _app.viewRows(path: path, filters: filters, sorts: sorts, search: search, previews: previews);
 
   @override
   Future<PageAccess> pageAccess(String path) => _app.pageAccess(path: path);

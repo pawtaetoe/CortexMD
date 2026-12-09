@@ -1,29 +1,39 @@
 // The Kanban board: a column per value of the grouping property (the five statuses always
-// show), a card per sub-page. A card dragged to another column takes its value; "No …" clears
-// it. A card opens its page; its menu moves it from the keyboard.
+// show), a card per sub-page with the properties the view shows. A card dragged to another
+// column takes its value; "No …" clears it. A card opens its page; its menu moves it from
+// the keyboard.
 import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart';
+import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../tokens.dart';
-import 'folder_table.dart';
+import 'property_value.dart';
+import 'relation_picker.dart';
 
 const _columnWidth = 264.0;
 
+// The key a view groups by: its own, or status.
+String groupOf(FolderState folder) => folder.view.value.group ?? 'status';
+
 class FolderBoard extends StatelessWidget {
-  const FolderBoard({super.key, required this.folder, required this.onOpen});
+  const FolderBoard({super.key, required this.folder, required this.links});
 
   final FolderState folder;
-  final ValueChanged<FolderRow> onOpen;
+  final FolderLinks links;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([folder.shown, folder.group]),
+    listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
     builder: (context, _) {
-      final key = folder.group.value;
-      final groups = groupRows(folder.shown.value, key);
+      final key = groupOf(folder);
+      final groups = groupRows(folder.rows.value, key);
+      final shown = [
+        for (final each in shownKeys(folder.view.value, folder.properties.value))
+          if (each != key) each,
+      ];
       return Scrollbar(
         child: ListView(
           scrollDirection: Axis.horizontal,
@@ -34,8 +44,9 @@ class FolderBoard extends StatelessWidget {
                 group: group,
                 groups: groups,
                 groupKey: key,
+                shown: shown,
                 folder: folder,
-                onOpen: onOpen,
+                links: links,
               ),
           ],
         ),
@@ -50,15 +61,17 @@ class _Column extends StatelessWidget {
     required this.group,
     required this.groups,
     required this.groupKey,
+    required this.shown,
     required this.folder,
-    required this.onOpen,
+    required this.links,
   });
 
   final RowGroup group;
   final List<RowGroup> groups;
   final String groupKey;
+  final List<String> shown;
   final FolderState folder;
-  final ValueChanged<FolderRow> onOpen;
+  final FolderLinks links;
 
   void _moveTo(FolderRow row, String value) =>
       folder.edit(row, groupKey, value.isEmpty ? null : value);
@@ -116,9 +129,10 @@ class _Column extends StatelessWidget {
                       _Card(
                         key: ValueKey(row.path),
                         row: row,
+                        shown: shown,
                         groups: groups,
                         current: group.value,
-                        onOpen: onOpen,
+                        links: links,
                         onMove: (value) => _moveTo(row, value),
                       ),
                   ],
@@ -136,23 +150,27 @@ class _Card extends StatelessWidget {
   const _Card({
     super.key,
     required this.row,
+    required this.shown,
     required this.groups,
     required this.current,
-    required this.onOpen,
+    required this.links,
     required this.onMove,
   });
 
   final FolderRow row;
+  final List<String> shown;
   final List<RowGroup> groups;
   final String current;
-  final ValueChanged<FolderRow> onOpen;
+  final FolderLinks links;
   final ValueChanged<String> onMove;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final tags = tagsOf(row.properties);
-    final date = row.properties['date'];
+    final present = [
+      for (final key in shown)
+        if (cellText(row.properties[key]).isNotEmpty) key,
+    ];
     Widget card({bool lifted = false}) => Container(
       width: _columnWidth - 2 * Space.sm,
       padding: const EdgeInsets.all(Space.sm + 2),
@@ -173,14 +191,14 @@ class _Card extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: palette.text),
           ),
-          if (tags.isNotEmpty || date is String) ...[
+          if (present.isNotEmpty) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 4,
               runSpacing: 4,
               children: [
-                if (date is String) StatusChip(date),
-                for (final tag in tags) StatusChip(tag),
+                for (final key in present)
+                  PropertyValue(row: row, name: key, onOpen: links.openPage),
               ],
             ),
           ],
@@ -196,7 +214,7 @@ class _Card extends StatelessWidget {
         child: Stack(
           children: [
             Pressable(
-              onPressed: () => onOpen(row),
+              onPressed: () => links.openRow(row),
               label: 'Open ${row.title}',
               padding: EdgeInsets.zero,
               child: card(),

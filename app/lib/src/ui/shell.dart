@@ -207,8 +207,9 @@ class MainArea extends StatelessWidget {
                         onOpenPage: workspace.openPage,
                       ),
                     )
+                  // One key for every folder layout, so a layout change keeps the view's state.
                   : FolderView(
-                      key: ValueKey(view),
+                      key: const ValueKey('folder'),
                       workspace: workspace,
                       path: path,
                       title: title,

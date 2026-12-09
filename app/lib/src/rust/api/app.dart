@@ -94,8 +94,6 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Stream<AppEvent> events();
 
-  Future<FolderPages> folderView({required String path});
-
   Future<FolderViewSet> folderViews({required String path});
 
   Future<void> foreground();

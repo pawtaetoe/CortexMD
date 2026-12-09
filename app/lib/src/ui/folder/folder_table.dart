@@ -1,33 +1,40 @@
-// The Table: a row per sub-page, a column per property. A header sorts by its column
-// (again to reverse); a cell edits in place: statuses and agent access from a menu, yes/no as
-// a box, the rest as text (tags split at commas). Enter keeps an edit, Esc drops it.
+// The Table: a row per sub-page, a column per property the view shows. A header sorts by its
+// column (again to reverse); a cell edits in place: statuses and agent access from a menu,
+// yes/no as a box, a relation's pages from the page picker, the rest as text (tags split at
+// commas, "Link a page" to make it a relation). Enter keeps an edit, Esc drops it.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../folder/folder_rows.dart';
+import '../../folder/saved_views.dart';
+import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../tokens.dart';
+import 'property_value.dart';
+import 'relation_picker.dart';
 
 const _titleWidth = 260.0;
 const _cellWidth = 160.0;
 const _rowHeight = 36.0;
 
 class FolderTable extends StatelessWidget {
-  const FolderTable({super.key, required this.folder, required this.onOpen});
+  const FolderTable({super.key, required this.folder, required this.links});
 
   final FolderState folder;
-  final ValueChanged<FolderRow> onOpen;
+  final FolderLinks links;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return ValueListenableBuilder<List<FolderRow>>(
-      valueListenable: folder.shown,
-      builder: (context, rows, _) {
-        final columns = tableColumns(folder.rows.value);
+    return ListenableBuilder(
+      listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
+      builder: (context, _) {
+        final rows = folder.rows.value;
+        final view = folder.view.value;
+        final columns = shownKeys(view, folder.properties.value);
         final width = _titleWidth + columns.length * _cellWidth;
         return Scrollbar(
           child: SingleChildScrollView(
@@ -37,24 +44,16 @@ class FolderTable extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ValueListenableBuilder<FolderSort>(
-                    valueListenable: folder.sort,
-                    builder: (context, sort, _) => _Header(
-                      columns: columns,
-                      sort: sort,
-                      onSort: (column) => folder.sort.value = sort.pressed(column),
-                    ),
+                  _Header(
+                    columns: columns,
+                    sort: view.sorts.firstOrNull,
+                    onSort: (column) =>
+                        folder.change(view.copyWith(sorts: [_pressed(view, column)])),
                   ),
                   Divider(height: 1, thickness: 1, color: palette.border),
                   Expanded(
                     child: rows.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(Space.md),
-                            child: Text(
-                              'No sub-pages match the filter.',
-                              style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                            ),
-                          )
+                        ? const NoMatches()
                         : ListView.builder(
                             itemExtent: _rowHeight,
                             itemCount: rows.length,
@@ -63,7 +62,7 @@ class FolderTable extends StatelessWidget {
                               row: rows[index],
                               columns: columns,
                               folder: folder,
-                              onOpen: onOpen,
+                              links: links,
                             ),
                           ),
                   ),
@@ -77,25 +76,45 @@ class FolderTable extends StatelessWidget {
   }
 }
 
+// A header pressed: ascending first, then descending.
+FolderViewSort _pressed(SavedFolderView view, String column) {
+  final sort = view.sorts.firstOrNull;
+  final again = sort != null && sort.property == column && !sort.descending;
+  return FolderViewSort(property: column, descending: again);
+}
+
+// What a view says when its filters keep none of the sub-pages.
+class NoMatches extends StatelessWidget {
+  const NoMatches({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(Space.md),
+    child: Text(
+      'No sub-pages match. Change the filter or the search to see more.',
+      style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
+    ),
+  );
+}
+
 class _Header extends StatelessWidget {
   const _Header({required this.columns, required this.sort, required this.onSort});
 
   final List<String> columns;
-  final FolderSort sort;
+  final FolderViewSort? sort;
   final ValueChanged<String> onSort;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     Widget heading(String key, String label, double width) {
-      final sorted = sort.key == key;
+      final sorted = sort?.property == key;
+      final down = sort?.descending ?? false;
       return SizedBox(
         width: width,
         child: Pressable(
           onPressed: () => onSort(key),
-          label: sorted
-              ? '$label, sorted ${sort.direction > 0 ? 'ascending' : 'descending'}'
-              : 'Sort by $label',
+          label: sorted ? '$label, sorted ${down ? 'descending' : 'ascending'}' : 'Sort by $label',
           padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
           child: ExcludeSemantics(
             child: Row(
@@ -114,7 +133,7 @@ class _Header extends StatelessWidget {
                 ),
                 if (sorted)
                   Icon(
-                    sort.direction > 0 ? Icons.arrow_upward : Icons.arrow_downward,
+                    down ? Icons.arrow_downward : Icons.arrow_upward,
                     size: 13,
                     color: palette.muted,
                   ),
@@ -140,13 +159,13 @@ class _Row extends StatelessWidget {
     required this.row,
     required this.columns,
     required this.folder,
-    required this.onOpen,
+    required this.links,
   });
 
   final FolderRow row;
   final List<String> columns;
   final FolderState folder;
-  final ValueChanged<FolderRow> onOpen;
+  final FolderLinks links;
 
   @override
   Widget build(BuildContext context) {
@@ -160,7 +179,7 @@ class _Row extends StatelessWidget {
           SizedBox(
             width: _titleWidth,
             child: Pressable(
-              onPressed: () => onOpen(row),
+              onPressed: () => links.openRow(row),
               label: 'Open ${row.title}',
               child: Row(
                 children: [
@@ -185,7 +204,7 @@ class _Row extends StatelessWidget {
           for (final key in columns)
             SizedBox(
               width: _cellWidth,
-              child: FolderCell(row: row, column: key, folder: folder),
+              child: FolderCell(row: row, column: key, folder: folder, links: links),
             ),
         ],
       ),
@@ -195,11 +214,18 @@ class _Row extends StatelessWidget {
 
 // One property of a row, edited in place.
 class FolderCell extends StatefulWidget {
-  const FolderCell({super.key, required this.row, required this.column, required this.folder});
+  const FolderCell({
+    super.key,
+    required this.row,
+    required this.column,
+    required this.folder,
+    required this.links,
+  });
 
   final FolderRow row;
   final String column;
   final FolderState folder;
+  final FolderLinks links;
 
   @override
   State<FolderCell> createState() => _FolderCellState();
@@ -211,7 +237,7 @@ class _FolderCellState extends State<FolderCell> {
 
   Object? get _value => widget.row.properties[widget.column];
 
-  CellKind get _kind => cellKind(widget.column, _value);
+  CellKind get _kind => kindOf(widget.row, widget.column);
 
   @override
   void dispose() {
@@ -259,6 +285,12 @@ class _FolderCellState extends State<FolderCell> {
     if (value != _value) widget.folder.edit(widget.row, widget.column, value);
   }
 
+  // Makes the cell a relation to a page chosen in the picker.
+  Future<void> _link() async {
+    _stop();
+    await widget.links.linkPage(widget.row, widget.column);
+  }
+
   void _choose(List<(String, String)> options, String noneLabel) => showMenuFrom(context, [
     for (final (value, label) in options)
       MenuEntry(
@@ -269,6 +301,19 @@ class _FolderCellState extends State<FolderCell> {
     null,
     MenuEntry(noneLabel, () => widget.folder.edit(widget.row, widget.column, null)),
   ]);
+
+  void _relationMenu() {
+    final pages = widget.row.relations[widget.column] ?? const <RelatedPage>[];
+    showMenuFrom(context, [
+      MenuEntry('Link a page…', () => widget.links.linkPage(widget.row, widget.column)),
+      null,
+      for (final (at, page) in pages.indexed)
+        MenuEntry(
+          'Remove ${page.title}',
+          () => unlink(widget.folder, widget.row, widget.column, at),
+        ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -288,11 +333,26 @@ class _FolderCellState extends State<FolderCell> {
             style: TextStyle(fontSize: Font.ui, color: palette.text),
             decoration: InputDecoration(
               isDense: true,
-              labelText: null,
               hintText: label,
               errorText: _invalid,
               errorStyle: const TextStyle(fontSize: 0, height: 0),
               contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 9),
+              suffixIcon: _kind == CellKind.text
+                  ? Tooltip(
+                      message: 'Link a page',
+                      child: TapRegion(
+                        // Pressing it leaves the edit to the picker, not to a tap outside.
+                        groupId: EditableText,
+                        child: Pressable(
+                          onPressed: _link,
+                          label: 'Link a page',
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(Icons.link, size: 15, color: palette.muted),
+                        ),
+                      ),
+                    )
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
               border: OutlineInputBorder(
                 borderSide: BorderSide(color: _invalid == null ? palette.focus : palette.error),
               ),
@@ -316,6 +376,37 @@ class _FolderCellState extends State<FolderCell> {
         ),
       );
     }
+    if (kind == CellKind.relation) {
+      final pages = widget.row.relations[widget.column]!;
+      return Row(
+        children: [
+          Expanded(
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.centerLeft,
+                maxWidth: double.infinity,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final page in pages)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: PageChip(page: page, onOpen: widget.links.openPage),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Pressable(
+            onPressed: _relationMenu,
+            label: 'Change $label of ${widget.row.title}',
+            padding: const EdgeInsets.all(4),
+            child: Icon(Icons.expand_more, size: 15, color: palette.faint),
+          ),
+        ],
+      );
+    }
     final shown = switch (kind) {
       CellKind.status => _value == null ? '' : statusLabel(cellText(_value)),
       CellKind.access => _value == null ? '' : accessLabel(cellText(_value)),
@@ -325,7 +416,7 @@ class _FolderCellState extends State<FolderCell> {
     final VoidCallback onPressed = switch (kind) {
       CellKind.status => () => _choose(statuses, 'No status'),
       CellKind.access => () => _choose(accessLevels, 'Clear'),
-      // Lists and maps beyond tags are kept as written; edit them on the page.
+      // Lists and maps beyond tags and relations are kept as written; edit them on the page.
       CellKind.list => () {},
       _ => _start,
     };
@@ -347,25 +438,30 @@ class _FolderCellState extends State<FolderCell> {
   }
 }
 
-// A status as a soft chip.
+// A status or tag as a soft chip; `spoken` leads what screen readers say for it.
 class StatusChip extends StatelessWidget {
-  const StatusChip(this.label, {super.key});
+  const StatusChip(this.label, {super.key, this.spoken = ''});
 
   final String label;
+  final String spoken;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-      decoration: BoxDecoration(
-        color: palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
-        border: Border.all(color: palette.border),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: Font.small, color: palette.text),
+    return Semantics(
+      label: '$spoken$label',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+        decoration: BoxDecoration(
+          color: palette.codeFill,
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+          border: Border.all(color: palette.border),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: Font.small, color: palette.text),
+        ),
       ),
     );
   }

@@ -1,4 +1,4 @@
-// The Calendar and a page's Table and Kanban views (docs/03 §4 items 3 and 9), from the index
+// The Calendar and the property writes of a page's folder views (docs/03 §4 items 3 and 9),
 // through app-core; every change is one of app-core's property writes or page creates.
 
 use std::sync::Arc;
@@ -6,9 +6,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::api::app::{BridgeError, CortexApp};
-use crate::core_calls::{
-    Created, ListedEvent, ListedFolder, ListedTask, invalid, on_runtime, side_named, typed,
-};
+use crate::core_calls::{Created, ListedEvent, ListedTask, invalid, on_runtime, side_named, typed};
 
 // An event page; `end` is `date` for a one-day event, `time` None for an all-day one.
 pub struct CalendarEvent {
@@ -37,21 +35,6 @@ pub struct CalendarRange {
     pub events: Vec<CalendarEvent>,
     pub tasks: Vec<CalendarTask>,
     pub overdue: Vec<CalendarTask>,
-}
-
-// A sub-page in a Table or Kanban view; `properties_json` its frontmatter as a JSON object.
-pub struct FolderPage {
-    pub path: String,
-    pub title: String,
-    pub icon: Option<String>,
-    pub rev: String,
-    pub properties_json: String,
-}
-
-// `more`: the page holds more sub-pages than a view lists (2,000).
-pub struct FolderPages {
-    pub pages: Vec<FolderPage>,
-    pub more: bool,
 }
 
 // One frontmatter key to set to `value_json` (JSON), or to remove when None.
@@ -177,29 +160,6 @@ impl CortexApp {
         .await
     }
 
-    // The sub-pages of the page at `path` with their frontmatter, by title.
-    pub async fn folder_view(&self, path: String) -> Result<FolderPages, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move {
-            let listed: ListedFolder = typed(app.folder_view(path).await?)?;
-            Ok(FolderPages {
-                pages: listed
-                    .notes
-                    .into_iter()
-                    .map(|note| FolderPage {
-                        path: note.path,
-                        title: note.title,
-                        icon: note.icon,
-                        rev: note.rev,
-                        properties_json: note.properties.to_string(),
-                    })
-                    .collect(),
-                more: listed.more,
-            })
-        })
-        .await
-    }
-
     // Sets or removes frontmatter keys of the page as it is now, in one write that never
     // leaves a conflict copy; the page's new rev.
     pub async fn edit_properties(
@@ -316,32 +276,6 @@ mod tests {
         assert_eq!(overdue[0].date, "2026-12-01");
         assert_ne!(rev, overdue[0].rev);
         assert_eq!(left, 0);
-    }
-
-    #[test]
-    fn a_folder_lists_sub_pages_with_their_properties_as_json() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "work.md", "---\ntitle: Work\n---\n");
-        write(
-            dir.path(),
-            "work/a.md",
-            "---\ntitle: A\nstatus: active\npoints: 3\n---\n",
-        );
-        write(dir.path(), "work/b.md", "---\ntitle: B\n---\n");
-        let app = started(dir.path());
-        let listed = runtime()
-            .block_on(app.folder_view("work.md".to_owned()))
-            .unwrap();
-        let titles: Vec<_> = listed
-            .pages
-            .iter()
-            .map(|page| page.title.as_str())
-            .collect();
-        assert_eq!(titles, ["A", "B"]);
-        assert!(!listed.more);
-        let properties: Value = serde_json::from_str(&listed.pages[0].properties_json).unwrap();
-        assert_eq!(properties["status"], "active");
-        assert_eq!(properties["points"], 3);
     }
 
     #[test]

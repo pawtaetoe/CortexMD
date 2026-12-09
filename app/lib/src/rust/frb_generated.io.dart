@@ -225,12 +225,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
-  FolderPage dco_decode_folder_page(dynamic raw);
-
-  @protected
-  FolderPages dco_decode_folder_pages(dynamic raw);
-
-  @protected
   FolderViewFilter dco_decode_folder_view_filter(dynamic raw);
 
   @protected
@@ -337,9 +331,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DispatchInput> dco_decode_list_dispatch_input(dynamic raw);
-
-  @protected
-  List<FolderPage> dco_decode_list_folder_page(dynamic raw);
 
   @protected
   List<FolderViewFilter> dco_decode_list_folder_view_filter(dynamic raw);
@@ -941,12 +932,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
-  FolderPage sse_decode_folder_page(SseDeserializer deserializer);
-
-  @protected
-  FolderPages sse_decode_folder_pages(SseDeserializer deserializer);
-
-  @protected
   FolderViewFilter sse_decode_folder_view_filter(SseDeserializer deserializer);
 
   @protected
@@ -1053,9 +1038,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DispatchInput> sse_decode_list_dispatch_input(SseDeserializer deserializer);
-
-  @protected
-  List<FolderPage> sse_decode_list_folder_page(SseDeserializer deserializer);
 
   @protected
   List<FolderViewFilter> sse_decode_list_folder_view_filter(SseDeserializer deserializer);
@@ -1664,12 +1646,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
-  void sse_encode_folder_page(FolderPage self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_folder_pages(FolderPages self, SseSerializer serializer);
-
-  @protected
   void sse_encode_folder_view_filter(FolderViewFilter self, SseSerializer serializer);
 
   @protected
@@ -1776,9 +1752,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_dispatch_input(List<DispatchInput> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_folder_page(List<FolderPage> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_folder_view_filter(List<FolderViewFilter> self, SseSerializer serializer);

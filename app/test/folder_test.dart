@@ -1,7 +1,17 @@
 // A page's sub-pages as a Table and a Kanban board: the row maths, the page menu's view
 // switch, sorting, filtering, inline edits, grouping, moves and render scope.
 import 'package:cortexmd/src/folder/folder_rows.dart';
+import 'package:cortexmd/src/folder/saved_views.dart';
+import 'package:cortexmd/src/rust/api/saved_views.dart';
+import 'package:cortexmd/src/state/folder_state.dart';
+import 'package:cortexmd/src/state/page_views.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/choice_strip.dart';
+import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
+import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
+import 'package:cortexmd/src/ui/folder/folder_view.dart';
+import 'package:cortexmd/src/ui/folder/view_tabs.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/material.dart';
@@ -42,16 +52,19 @@ void main() {
       expect(tableColumns(rows), ['status', 'tags', 'date', 'alpha', 'zeta']);
     });
 
-    test('sorting puts empty cells last either way and numbers by value', () {
-      final rows = [
-        _row('Ten', {'n': 10}),
-        _row('None', {}),
-        _row('Two', {'n': 2}),
-      ];
-      List<String> titles(FolderSort sort) => [for (final row in sortRows(rows, sort)) row.title];
-      expect(titles(const FolderSort('n')), ['Two', 'Ten', 'None']);
-      expect(titles(const FolderSort('n', -1)), ['Ten', 'Two', 'None']);
-      expect(titles(const FolderSort('status')), ['None', 'Ten', 'Two']);
+    test('a filter being written keeps nothing out until it is whole', () {
+      FolderViewFilter filter(String condition, [String? value]) =>
+          FolderViewFilter(property: 'due', condition: condition, value: value);
+      expect(isComplete(filter('is')), isFalse);
+      expect(isComplete(filter('is', 'x')), isTrue);
+      expect(isComplete(filter('before', '2026-12')), isFalse);
+      expect(isComplete(filter('before', '2026-12-01')), isTrue);
+      expect(isComplete(filter('is empty')), isTrue);
+    });
+
+    test('a new view takes a free name, any case', () {
+      expect(freeName('Gallery', ['Table']), 'Gallery');
+      expect(freeName('Gallery', ['gallery', 'Gallery 2']), 'Gallery 3');
     });
 
     test('status groups list all five in order, others by name, then No status', () {
@@ -97,7 +110,7 @@ void main() {
     expect(style.decoration, isNot(TextDecoration.underline));
   });
 
-  testWidgets('a header sorts, again to reverse, and the filter narrows the rows', (tester) async {
+  testWidgets('a header sorts, again to reverse, and the search narrows the rows', (tester) async {
     await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'table');
     double top(String title) => tester.getTopLeft(find.text(title).last).dy;
@@ -109,10 +122,153 @@ void main() {
     await tester.pumpAndSettle();
     expect(top('Editor spike'), lessThan(top('Native app')));
 
-    await tester.enterText(find.widgetWithText(TextField, 'Filter'), 'flutter');
+    await tester.enterText(find.widgetWithText(TextField, 'Search'), 'flutter');
     await tester.pumpAndSettle();
     expect(find.text('Editor spike'), findsNothing);
     expect(find.text('Native app'), findsOneWidget);
+  });
+
+  testWidgets('a filter keeps the rows matching it, and the first view saves it', (tester) async {
+    final backend = await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'table');
+
+    await tester.tap(find.text('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a filter'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Value'), 'active');
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Close').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Editor spike'), findsNothing);
+    expect(find.text('Filter (1)'), findsOneWidget);
+    // With no saved views the filter is the page's own, written nowhere.
+    await tester.pump(saveDelay);
+    expect(backend.viewSaves, isEmpty);
+
+    await tester.tap(find.text('Add a view'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gallery').last);
+    await tester.pumpAndSettle();
+    await tester.pump(saveDelay);
+    await tester.pumpAndSettle();
+    final (path, views) = backend.viewSaves.single;
+    expect(path, 'Projects.md');
+    expect(views.single.name, 'Gallery');
+    expect(views.single.layout, 'gallery');
+    expect(views.single.filters.single.value, 'active');
+    expect(shellWorkspace(tester).views.of('Projects.md').value, PageMode.gallery);
+  });
+
+  testWidgets('saved views show as tabs, and a tab opens its view', (tester) async {
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        const SavedFolderView(name: 'All', layout: 'table', filters: [], sorts: []),
+        const SavedFolderView(
+          name: 'Backlog',
+          layout: 'list',
+          filters: [FolderViewFilter(property: 'status', condition: 'is', value: 'backlog')],
+          sorts: [],
+        ),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    expect(find.byType(FolderTable), findsOneWidget);
+    expect(find.text('Native app'), findsWidgets);
+
+    await tester.tap(find.bySemanticsLabel('Open the view Backlog'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FolderList), findsOneWidget);
+    expect(find.text('Native app'), findsNothing);
+    expect(find.text('Editor spike'), findsOneWidget);
+    expect(shellWorkspace(tester).openViews.of('Projects.md').value, 'Backlog');
+    expect(shellWorkspace(tester).views.of('Projects.md').value, PageMode.list);
+  });
+
+  testWidgets('a views file read in part shows a plain warning and is left alone', (tester) async {
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        const SavedFolderView(name: 'All', layout: 'table', filters: [], sorts: []),
+      ]
+      ..viewWarnings['Projects.md'] = ['View 2 has a layout CortexMD doesn’t know: “timeline”.'];
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    await tester.pump(saveDelay);
+
+    expect(find.textContaining('couldn’t be read'), findsOneWidget);
+    expect(find.textContaining('“timeline”'), findsOneWidget);
+    expect(find.text('Native app'), findsWidgets);
+    expect(backend.viewSaves, isEmpty);
+  });
+
+  testWidgets('a relation shows its pages as chips that open them', (tester) async {
+    final backend = _projects();
+    backend.properties['Projects/Native app.md']!['owner'] = '[[Journal]]';
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'list');
+    await tester.tap(find.text('Show properties'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('owner'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Close').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsLabel('Open Journal'));
+    await tester.pumpAndSettle();
+    final shown = shellWorkspace(tester).tabs.active.target.value;
+    expect(shown, isA<PageTarget>());
+    expect((shown as PageTarget).path, 'Journal.md');
+  });
+
+  testWidgets('a text cell links a page chosen in the picker, as a plain [[link]]', (tester) async {
+    final backend = _projects();
+    backend.properties['Projects/Native app.md']!['owner'] = 'me';
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^owner of Native app')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Link a page'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Link Journal'));
+    await tester.pumpAndSettle();
+
+    expect(backend.properties['Projects/Native app.md']!['owner'], '[[Journal]]');
+    expect(find.bySemanticsLabel('Open Journal'), findsOneWidget);
+  });
+
+  testWidgets('the gallery shows a card per sub-page with its text', (tester) async {
+    final backend = _projects()
+      ..previews['Projects/Native app.md'] = (null, 'Build the Flutter shell first.');
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'gallery');
+
+    expect(find.byType(FolderGallery), findsOneWidget);
+    expect(find.text('Build the Flutter shell first.'), findsOneWidget);
+    expect(find.bySemanticsLabel('Open Editor spike'), findsOneWidget);
+  });
+
+  testWidgets('changing a filter redraws the view body, not the tabs or toolbar', (tester) async {
+    await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'table');
+    await tester.tap(find.text('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a filter'));
+    await tester.pumpAndSettle();
+
+    final counts = BuildCounts()..start();
+    await tester.enterText(find.widgetWithText(TextField, 'Value'), 'backlog');
+    await tester.pumpAndSettle();
+    counts.stop();
+
+    expect(find.text('Native app'), findsNothing);
+    expect(counts.of(FolderView), 0);
+    expect(counts.of(ViewTabs), 0);
+    // The toolbar's strip stays; the panel's own buttons redraw with it.
+    expect(counts.of(ChoiceStrip<PageMode>), 0);
+    expect(counts.of(Sidebar), 0);
+    expect(counts.of(TabStrip), 0);
+    expect(counts.of(FolderCell), greaterThan(0));
   });
 
   testWidgets('a cell edits in place and a status comes from a menu', (tester) async {

@@ -17,8 +17,8 @@ const _quad = 2;
 const _cubic = 3;
 const _close = 4;
 
-// A layout, or in words for the user why there is none.
-typedef MathResult = ({MathLayout? layout, String? error});
+// A layout, or in words for the user why there is none, with RaTeX's own words as detail.
+typedef MathResult = ({MathLayout? layout, String? error, String? detail});
 
 const _formulaMistake = 'This formula has a mistake.';
 
@@ -33,10 +33,9 @@ MathResult layoutMath(EditorBackend backend, String tex, {required bool display}
   if (kept != null) return _layouts[key] = kept;
   MathResult result;
   try {
-    result = (layout: backend.mathLayout(tex, display: display), error: null);
+    result = (layout: backend.mathLayout(tex, display: display), error: null, detail: null);
   } on BridgeError catch (error) {
-    debugPrint('Math failed to lay out: ${error.message}');
-    result = (layout: null, error: _formulaMistake);
+    result = (layout: null, error: _formulaMistake, detail: error.message);
   }
   if (_layouts.length >= _kept) _layouts.remove(_layouts.keys.first);
   return _layouts[key] = result;

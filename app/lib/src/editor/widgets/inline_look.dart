@@ -172,7 +172,7 @@ class _MathChip extends StatelessWidget {
     final size = style.fontSize ?? Font.body;
     final result = editor == null ? null : layoutMath(editor.backend, latex, display: false);
     final shown = switch (result) {
-      (layout: final layout?, error: _) => MathPaint(
+      (layout: final layout?, error: _, detail: _) => MathPaint(
         layout: layout,
         fontSize: size * 1.1,
         color: style.color ?? palette.text,

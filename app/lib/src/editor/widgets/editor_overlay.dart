@@ -14,6 +14,7 @@ import '../model/line.dart';
 import '../model/table_ops.dart';
 import 'floating_menu.dart';
 import 'format_toolbar.dart';
+import 'math_error.dart';
 import 'math_view.dart';
 import 'spell_menu.dart';
 
@@ -735,12 +736,12 @@ class _MathEditorState extends State<_MathEditor> {
           Padding(
             padding: const EdgeInsets.all(Space.sm),
             child: switch (result) {
-              (layout: final layout?, error: _) => Center(
+              (layout: final layout?, error: _, detail: _) => Center(
                 child: MathPaint(layout: layout, fontSize: Font.body, color: palette.text),
               ),
-              (layout: _, error: final error) => Text(
-                error ?? '',
-                style: TextStyle(fontSize: Font.small, color: palette.error),
+              (layout: _, error: final error, detail: final detail) => MathError(
+                words: error ?? '',
+                detail: detail,
               ),
             },
           ),

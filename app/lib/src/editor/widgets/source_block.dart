@@ -10,6 +10,7 @@ import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import 'atom_block.dart';
 import 'diagram_view.dart';
+import 'math_error.dart';
 import 'math_view.dart';
 
 enum SourceKind { math, mermaid }
@@ -169,7 +170,7 @@ class _MathBlock extends StatelessWidget {
       );
     }
     return switch (layoutMath(editor.backend, tex, display: true)) {
-      (layout: final layout?, error: _) => Semantics(
+      (layout: final layout?, error: _, detail: _) => Semantics(
         label: 'Equation $tex',
         child: Center(
           child: SingleChildScrollView(
@@ -183,14 +184,11 @@ class _MathBlock extends StatelessWidget {
           ),
         ),
       ),
-      (layout: _, error: final error) => Column(
+      (layout: _, error: final error, detail: final detail) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(tex, style: codeStyle(palette).copyWith(color: palette.error)),
-          Text(
-            error ?? '',
-            style: TextStyle(fontSize: Font.small, color: palette.error),
-          ),
+          MathError(words: error ?? '', detail: detail),
         ],
       ),
     };

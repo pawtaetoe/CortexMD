@@ -449,6 +449,16 @@ void main() {
 
       expect(find.text('This formula has a mistake.'), findsOneWidget);
       expect(find.text('Unmatched brace.'), findsNothing);
+
+      await tester.tap(find.text('Details'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unmatched brace.'), findsOneWidget);
+
+      await tester.tap(find.text('Hide details'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unmatched brace.'), findsNothing);
     });
 
     testWidgets('inline math draws in the line', (tester) async {

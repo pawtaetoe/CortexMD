@@ -6,7 +6,8 @@
 # and vault are untouched. With --ime every key goes through a real fcitx5 there (GTK's
 # fcitx module, as on a desktop using it), and pinyin cases run too. Needs Xvfb and xdotool;
 # --ime needs fcitx5 with the pinyin addon and fcitx5-gtk. Prints the INPUT_ lines; exits
-# non-zero on a failure, or after 15 minutes.
+# non-zero on a failure, or after 15 minutes. INPUT_PROBE_TARGET runs another probe in
+# integration_test/ the same way (status_tap_probe_test.dart clicks the status chip).
 # Usage: app/tool/input-probe.sh [--ime] [log file]
 set -euo pipefail
 ime=0
@@ -100,7 +101,8 @@ fi
 GDK_BACKEND=x11 GTK_IM_MODULE=$im GTK_USE_PORTAL=0 GDK_DEBUG=no-portals INPUT_PROBE=1 \
   INPUT_PROBE_DISPLAY=$display INPUT_PROBE_IME=$ime \
   timeout --kill-after=30s 15m flutter drive --profile -d linux \
-  --driver=test_driver/integration_test.dart --target=integration_test/input_probe_test.dart \
+  --driver=test_driver/integration_test.dart \
+  --target="integration_test/${INPUT_PROBE_TARGET:-input_probe_test.dart}" \
   >"$log" 2>&1
 status=$?
 [[ $ime == 1 ]] && XDG_CONFIG_HOME=$work fcitx5-remote -e 2>/dev/null

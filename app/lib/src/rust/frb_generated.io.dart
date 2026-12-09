@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/agents.dart';
 import 'api/app.dart';
 import 'api/diagram.dart';
 import 'api/files.dart';
@@ -22,6 +23,7 @@ import 'api/spaces.dart';
 import 'api/spell.dart';
 import 'api/tasks.dart';
 import 'api/tree.dart';
+import 'api/vaults.dart';
 import 'api/views.dart';
 
 import 'dart:async';
@@ -110,6 +112,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminUnlock dco_decode_admin_unlock(dynamic raw);
+
+  @protected
+  AgentAccess dco_decode_agent_access(dynamic raw);
 
   @protected
   AgentTokenEntry dco_decode_agent_token_entry(dynamic raw);
@@ -238,6 +243,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FolderChoice dco_decode_folder_choice(dynamic raw);
+
+  @protected
   FolderViewFilter dco_decode_folder_view_filter(dynamic raw);
 
   @protected
@@ -299,6 +307,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink dco_decode_join_link(dynamic raw);
+
+  @protected
+  KnownVault dco_decode_known_vault(dynamic raw);
 
   @protected
   LineMisspellings dco_decode_line_misspellings(dynamic raw);
@@ -377,6 +388,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IssueSummary> dco_decode_list_issue_summary(dynamic raw);
+
+  @protected
+  List<KnownVault> dco_decode_list_known_vault(dynamic raw);
 
   @protected
   List<LineMisspellings> dco_decode_list_line_misspellings(dynamic raw);
@@ -787,6 +801,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TreeRow dco_decode_tree_row(dynamic raw);
 
   @protected
+  int dco_decode_u_16(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -877,6 +894,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AdminUnlock sse_decode_admin_unlock(SseDeserializer deserializer);
+
+  @protected
+  AgentAccess sse_decode_agent_access(SseDeserializer deserializer);
 
   @protected
   AgentTokenEntry sse_decode_agent_token_entry(SseDeserializer deserializer);
@@ -1005,6 +1025,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FolderChoice sse_decode_folder_choice(SseDeserializer deserializer);
+
+  @protected
   FolderViewFilter sse_decode_folder_view_filter(SseDeserializer deserializer);
 
   @protected
@@ -1066,6 +1089,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink sse_decode_join_link(SseDeserializer deserializer);
+
+  @protected
+  KnownVault sse_decode_known_vault(SseDeserializer deserializer);
 
   @protected
   LineMisspellings sse_decode_line_misspellings(SseDeserializer deserializer);
@@ -1144,6 +1170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IssueSummary> sse_decode_list_issue_summary(SseDeserializer deserializer);
+
+  @protected
+  List<KnownVault> sse_decode_list_known_vault(SseDeserializer deserializer);
 
   @protected
   List<LineMisspellings> sse_decode_list_line_misspellings(SseDeserializer deserializer);
@@ -1554,6 +1583,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TreeRow sse_decode_tree_row(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1648,6 +1680,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_admin_unlock(AdminUnlock self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_agent_access(AgentAccess self, SseSerializer serializer);
 
   @protected
   void sse_encode_agent_token_entry(AgentTokenEntry self, SseSerializer serializer);
@@ -1779,6 +1814,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_folder_choice(FolderChoice self, SseSerializer serializer);
+
+  @protected
   void sse_encode_folder_view_filter(FolderViewFilter self, SseSerializer serializer);
 
   @protected
@@ -1840,6 +1878,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_join_link(JoinLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_known_vault(KnownVault self, SseSerializer serializer);
 
   @protected
   void sse_encode_line_misspellings(LineMisspellings self, SseSerializer serializer);
@@ -1918,6 +1959,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_issue_summary(List<IssueSummary> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_known_vault(List<KnownVault> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_line_misspellings(List<LineMisspellings> self, SseSerializer serializer);
@@ -2326,6 +2370,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_tree_row(TreeRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

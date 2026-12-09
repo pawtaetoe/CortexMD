@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod app;
 pub mod conflicts;
 pub mod diagram;
@@ -6,6 +7,7 @@ pub mod github;
 pub mod github_admin;
 pub mod import;
 pub mod math;
+pub mod opener;
 pub mod page;
 pub mod page_blocks;
 pub mod page_links;
@@ -19,4 +21,5 @@ pub mod spaces;
 pub mod spell;
 pub mod tasks;
 pub mod tree;
+pub mod vaults;
 pub mod views;

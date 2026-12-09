@@ -376,12 +376,19 @@ impl From<CommandError> for BridgeError {
 }
 
 // Words for codes app-core leaves to the window (src/vault/vault.js has the full set).
-fn coded_words(code: &str) -> &'static str {
+pub(crate) fn coded_words(code: &str) -> &'static str {
     match code {
         "NO_VAULT" => "No vault is open.",
         "NOT_FOUND" => "That page isn’t there any more.",
         "READ_ONLY" => "This vault is read-only, so nothing was changed.",
         "PATH_INVALID" => "That name can’t be used for a page.",
+        "IN_APP_FOLDER" => {
+            "That’s CortexMD’s own data folder. Choose the vault folder that holds it."
+        }
+        "TOO_BROAD" => {
+            "Choose a folder inside your home folder, not the whole drive or home folder."
+        }
+        "BUSY" => "A vault is already opening. Wait for it, then try again.",
         _ => "Something went wrong. Try again.",
     }
 }

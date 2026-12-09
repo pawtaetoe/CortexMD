@@ -14,6 +14,7 @@ import 'api/github_admin.dart';
 import 'api/import.dart';
 import 'api/math.dart';
 import 'api/page.dart';
+import 'api/page_links.dart';
 import 'api/people.dart';
 import 'api/review.dart';
 import 'api/saved_views.dart';
@@ -224,6 +225,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditedProperties dco_decode_edited_properties(dynamic raw);
 
   @protected
+  EmbedState dco_decode_embed_state(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
@@ -299,7 +303,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkChange dco_decode_link_change(dynamic raw);
 
   @protected
+  LinkedChange dco_decode_linked_change(dynamic raw);
+
+  @protected
   LinkedNote dco_decode_linked_note(dynamic raw);
+
+  @protected
+  LinkingPage dco_decode_linking_page(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -368,10 +378,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LineMisspellings> dco_decode_list_line_misspellings(dynamic raw);
 
   @protected
+  List<LinkedChange> dco_decode_list_linked_change(dynamic raw);
+
+  @protected
+  List<LinkingPage> dco_decode_list_linking_page(dynamic raw);
+
+  @protected
   List<List<DiffLine>> dco_decode_list_list_diff_line(dynamic raw);
 
   @protected
   List<MathPath> dco_decode_list_math_path(dynamic raw);
+
+  @protected
+  List<Mention> dco_decode_list_mention(dynamic raw);
+
+  @protected
+  List<MentioningPage> dco_decode_list_mentioning_page(dynamic raw);
 
   @protected
   List<MovedPage> dco_decode_list_moved_page(dynamic raw);
@@ -494,6 +516,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MathPath dco_decode_math_path(dynamic raw);
 
   @protected
+  Mention dco_decode_mention(dynamic raw);
+
+  @protected
+  MentionList dco_decode_mention_list(dynamic raw);
+
+  @protected
+  MentioningPage dco_decode_mentioning_page(dynamic raw);
+
+  @protected
   MovedPage dco_decode_moved_page(dynamic raw);
 
   @protected
@@ -561,6 +592,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageDoc dco_decode_page_doc(dynamic raw);
+
+  @protected
+  PageEmbed dco_decode_page_embed(dynamic raw);
 
   @protected
   PageLinkList dco_decode_page_link_list(dynamic raw);
@@ -946,6 +980,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditedProperties sse_decode_edited_properties(SseDeserializer deserializer);
 
   @protected
+  EmbedState sse_decode_embed_state(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
@@ -1021,7 +1058,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkChange sse_decode_link_change(SseDeserializer deserializer);
 
   @protected
+  LinkedChange sse_decode_linked_change(SseDeserializer deserializer);
+
+  @protected
   LinkedNote sse_decode_linked_note(SseDeserializer deserializer);
+
+  @protected
+  LinkingPage sse_decode_linking_page(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -1090,10 +1133,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LineMisspellings> sse_decode_list_line_misspellings(SseDeserializer deserializer);
 
   @protected
+  List<LinkedChange> sse_decode_list_linked_change(SseDeserializer deserializer);
+
+  @protected
+  List<LinkingPage> sse_decode_list_linking_page(SseDeserializer deserializer);
+
+  @protected
   List<List<DiffLine>> sse_decode_list_list_diff_line(SseDeserializer deserializer);
 
   @protected
   List<MathPath> sse_decode_list_math_path(SseDeserializer deserializer);
+
+  @protected
+  List<Mention> sse_decode_list_mention(SseDeserializer deserializer);
+
+  @protected
+  List<MentioningPage> sse_decode_list_mentioning_page(SseDeserializer deserializer);
 
   @protected
   List<MovedPage> sse_decode_list_moved_page(SseDeserializer deserializer);
@@ -1216,6 +1271,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MathPath sse_decode_math_path(SseDeserializer deserializer);
 
   @protected
+  Mention sse_decode_mention(SseDeserializer deserializer);
+
+  @protected
+  MentionList sse_decode_mention_list(SseDeserializer deserializer);
+
+  @protected
+  MentioningPage sse_decode_mentioning_page(SseDeserializer deserializer);
+
+  @protected
   MovedPage sse_decode_moved_page(SseDeserializer deserializer);
 
   @protected
@@ -1283,6 +1347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageDoc sse_decode_page_doc(SseDeserializer deserializer);
+
+  @protected
+  PageEmbed sse_decode_page_embed(SseDeserializer deserializer);
 
   @protected
   PageLinkList sse_decode_page_link_list(SseDeserializer deserializer);
@@ -1675,6 +1742,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_edited_properties(EditedProperties self, SseSerializer serializer);
 
   @protected
+  void sse_encode_embed_state(EmbedState self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -1750,7 +1820,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_link_change(LinkChange self, SseSerializer serializer);
 
   @protected
+  void sse_encode_linked_change(LinkedChange self, SseSerializer serializer);
+
+  @protected
   void sse_encode_linked_note(LinkedNote self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_linking_page(LinkingPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -1819,10 +1895,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_line_misspellings(List<LineMisspellings> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_linked_change(List<LinkedChange> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_linking_page(List<LinkingPage> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_list_diff_line(List<List<DiffLine>> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_math_path(List<MathPath> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_mention(List<Mention> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_mentioning_page(List<MentioningPage> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_moved_page(List<MovedPage> self, SseSerializer serializer);
@@ -1945,6 +2033,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_math_path(MathPath self, SseSerializer serializer);
 
   @protected
+  void sse_encode_mention(Mention self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mention_list(MentionList self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mentioning_page(MentioningPage self, SseSerializer serializer);
+
+  @protected
   void sse_encode_moved_page(MovedPage self, SseSerializer serializer);
 
   @protected
@@ -2012,6 +2109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_page_doc(PageDoc self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_embed(PageEmbed self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_link_list(PageLinkList self, SseSerializer serializer);

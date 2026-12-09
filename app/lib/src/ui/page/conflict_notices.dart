@@ -82,8 +82,10 @@ class NoticeBox extends StatelessWidget {
     this.quiet = false,
     this.below,
     this.label,
+    this.margin = const EdgeInsets.only(bottom: Space.md),
   });
 
+  final EdgeInsets margin;
   final String words;
   final List<Widget> actions;
   final bool quiet;
@@ -99,7 +101,7 @@ class NoticeBox extends StatelessWidget {
       style: TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text),
     );
     return Padding(
-      padding: const EdgeInsets.only(bottom: Space.md),
+      padding: margin,
       child: Semantics(
         liveRegion: true,
         container: true,

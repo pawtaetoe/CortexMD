@@ -9,9 +9,9 @@ import 'workspace.dart';
 
 // What members' agents may do in a space, in the menu's order (docs/06 §4).
 const agentAccessChoices = [
-  ('read_write', 'Agents can read and write'),
-  ('read_only', 'Agents can only read'),
-  ('none', 'No agents'),
+  ('read_write', 'Agents: read and write'),
+  ('read_only', 'Agents: read only'),
+  ('none', 'Agents: none'),
 ];
 
 extension SpaceActions on Workspace {

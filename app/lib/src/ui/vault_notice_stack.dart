@@ -13,6 +13,9 @@ import 'tokens.dart';
 // Pages listed before "and N more".
 const _shown = 5;
 
+// Room above each notice; the first keeps clear of the tabs.
+const _gap = EdgeInsets.only(top: Space.md);
+
 class VaultNoticeStack extends StatelessWidget {
   const VaultNoticeStack({super.key, required this.workspace});
 
@@ -45,13 +48,11 @@ class VaultNoticeStack extends StatelessWidget {
               ValueListenableBuilder<bool>(
                 valueListenable: notices.network,
                 builder: (context, shows, _) => shows
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: Space.md),
-                        child: NoticeBox(
-                          label: 'Network drive',
-                          words: networkSummary(notices.name),
-                          actions: [LabelButton('Dismiss', onPressed: notices.dismissNetwork)],
-                        ),
+                    ? NoticeBox(
+                        margin: _gap,
+                        label: 'Network drive',
+                        words: networkSummary(notices.name),
+                        actions: [LabelButton('Dismiss', onPressed: notices.dismissNetwork)],
                       )
                     : const SizedBox.shrink(),
               ),
@@ -127,15 +128,13 @@ class FallbackNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final choose = onChoose;
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.md),
-      child: NoticeBox(
-        words: words,
-        actions: [
-          if (choose != null) LabelButton('Choose folder…', onPressed: choose),
-          LabelButton('Dismiss', onPressed: onDismiss),
-        ],
-      ),
+    return NoticeBox(
+      margin: _gap,
+      words: words,
+      actions: [
+        if (choose != null) LabelButton('Choose folder…', onPressed: choose),
+        LabelButton('Dismiss', onPressed: onDismiss),
+      ],
     );
   }
 }
@@ -161,53 +160,51 @@ class RenamedNotice extends StatelessWidget {
         ? 'Renamed and left-out pages'
         : 'Pages left out';
     final small = TextStyle(fontSize: Font.small, height: 1.5, color: palette.text);
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.md),
-      child: NoticeBox(
-        quiet: true,
-        label: label,
-        words: renamedSummary(renames),
-        below: Padding(
-          padding: const EdgeInsets.only(top: Space.xs),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ..._rows(renamed, small, (page) {
-                return Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: '${_bare(page.from)} → '),
+    return NoticeBox(
+      margin: _gap,
+      quiet: true,
+      label: label,
+      words: renamedSummary(renames),
+      below: Padding(
+        padding: const EdgeInsets.only(top: Space.xs),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ..._rows(renamed, small, (page) {
+              return Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '${_bare(page.from)} → '),
+                    TextSpan(
+                      text: _bare(page.to),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+                style: small,
+                semanticsLabel: '${_bare(page.from)} is now ${_bare(page.to)}',
+              );
+            }),
+            ..._rows(leftOut, small, (page) {
+              final (path, reason) = page;
+              return Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: _bare(path)),
+                    if (reason != null)
                       TextSpan(
-                        text: _bare(page.to),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        text: ': $reason',
+                        style: TextStyle(color: palette.muted),
                       ),
-                    ],
-                  ),
-                  style: small,
-                  semanticsLabel: '${_bare(page.from)} is now ${_bare(page.to)}',
-                );
-              }),
-              ..._rows(leftOut, small, (page) {
-                final (path, reason) = page;
-                return Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: _bare(path)),
-                      if (reason != null)
-                        TextSpan(
-                          text: ': $reason',
-                          style: TextStyle(color: palette.muted),
-                        ),
-                    ],
-                  ),
-                  style: small,
-                );
-              }),
-            ],
-          ),
+                  ],
+                ),
+                style: small,
+              );
+            }),
+          ],
         ),
-        actions: [LabelButton('Dismiss', onPressed: onDismiss)],
       ),
+      actions: [LabelButton('Dismiss', onPressed: onDismiss)],
     );
   }
 
@@ -240,20 +237,18 @@ class SpaceRemovedNotice extends StatelessWidget {
     final kept = space.kept > 0;
     final page = keptPage;
     final where = page == null ? 'in CortexMD’s data folder' : 'in your Server pages';
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.md),
-      child: NoticeBox(
-        label: 'No access to ${space.name}',
-        words: [
-          'You no longer have access to “${space.name}”.',
-          if (kept) 'Your unsynced edits are in orphaned/${space.slug}, $where.',
-        ].join(' '),
-        actions: [
-          if (kept && page != null)
-            LabelButton('Open orphaned/${space.slug}', onPressed: () => onOpen(page.$1, page.$2)),
-          LabelButton('Dismiss', onPressed: onDismiss),
-        ],
-      ),
+    return NoticeBox(
+      margin: _gap,
+      label: 'No access to ${space.name}',
+      words: [
+        'You no longer have access to “${space.name}”.',
+        if (kept) 'Your unsynced edits are in orphaned/${space.slug}, $where.',
+      ].join(' '),
+      actions: [
+        if (kept && page != null)
+          LabelButton('Open orphaned/${space.slug}', onPressed: () => onOpen(page.$1, page.$2)),
+        LabelButton('Dismiss', onPressed: onDismiss),
+      ],
     );
   }
 }

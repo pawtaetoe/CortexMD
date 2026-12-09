@@ -141,9 +141,9 @@ void main() {
       'Members…',
       'Recent changes',
       'Rename…',
-      'Agents can read and write',
-      'Agents can only read',
-      'No agents',
+      'Agents: read and write',
+      'Agents: read only',
+      'Agents: none',
       'Transfer ownership…',
       'Move back to personal…',
       'Delete space…',
@@ -209,14 +209,14 @@ void main() {
   testWidgets('choosing what agents may do sets it and checks it', (tester) async {
     final backend = await pumpShell(tester, backend: _withTeam());
     await _spaceMenu(tester);
-    await tester.tap(find.text('Agents can only read'));
+    await tester.tap(find.text('Agents: read only'));
     await tester.pumpAndSettle();
     expect(backend.spaceEdits.single, ('agents', 'team', 'read_only'));
     expect(find.text('Agents can now only read Team.'), findsOneWidget);
 
     await _spaceMenu(tester);
     final row = find.ancestor(
-      of: find.text('Agents can only read'),
+      of: find.text('Agents: read only'),
       matching: find.byWidgetPredicate(
         (widget) => widget is Semantics && widget.properties.checked == true,
       ),
@@ -259,7 +259,7 @@ void main() {
       const BridgeError(code: 'FORBIDDEN', message: 'Only the owner can do that.'),
     );
     await _spaceMenu(tester);
-    await tester.tap(find.text('No agents'));
+    await tester.tap(find.text('Agents: none'));
     await tester.pumpAndSettle();
     expect(
       find.text('Couldn’t change agent access for Team. Only the owner can do that.'),

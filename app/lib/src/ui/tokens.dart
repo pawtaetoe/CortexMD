@@ -47,6 +47,7 @@ class Palette {
     required this.muted,
     required this.faint,
     required this.accent,
+    required this.accentText,
     required this.focus,
     required this.link,
     required this.linkLine,
@@ -75,6 +76,8 @@ class Palette {
   final Color muted;
   final Color faint;
   final Color accent;
+  // The accent as text on the page, at 4.5:1 or more.
+  final Color accentText;
   final Color focus;
   final Color link;
   final Color linkLine;
@@ -95,10 +98,11 @@ class Palette {
     selected: Hue.stone200,
     border: Hue.stone200,
     text: Hue.stone800,
-    muted: Hue.stone500,
-    faint: Hue.stone400,
+    muted: Hue.stone600,
+    faint: Hue.stone500,
     accent: Hue.indigo500,
-    focus: Hue.indigo400,
+    accentText: Hue.indigo600,
+    focus: Hue.indigo600,
     link: Hue.indigo700,
     linkLine: Hue.indigo300,
     codeFill: Hue.stone100,
@@ -117,9 +121,10 @@ class Palette {
     selected: Hue.stone800,
     border: Hue.stone800,
     text: Hue.stone100,
-    muted: Hue.stone400,
-    faint: Hue.stone500,
+    muted: Hue.stone300,
+    faint: Hue.stone400,
     accent: Hue.indigo400,
+    accentText: Hue.indigo400,
     focus: Hue.indigo400,
     link: Hue.indigo300,
     linkLine: Hue.indigo900,

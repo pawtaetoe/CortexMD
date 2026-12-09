@@ -388,7 +388,7 @@ class _PersonLine extends StatelessWidget {
             ),
             if (badge != null) ...[
               const SizedBox(width: 6),
-              Text(badge!, style: TextStyle(fontSize: 11, color: palette.faint)),
+              Text(badge!, style: TextStyle(fontSize: Font.small, color: palette.faint)),
             ],
           ],
         ),

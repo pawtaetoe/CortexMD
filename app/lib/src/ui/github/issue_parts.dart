@@ -170,7 +170,7 @@ class LabelPill extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: TextStyle(fontSize: Font.small - 1, color: palette.text),
+        style: TextStyle(fontSize: Font.small, color: palette.text),
       ),
     );
   }

@@ -23,6 +23,10 @@ on:
         description: Run the filesystem tests on macOS (bills 10×)
         type: boolean
         default: false
+      test_desktop:
+        description: Build and package Linux and Windows without releasing them
+        type: boolean
+        default: false
 
 # Never cancels a release half made.
 concurrency:
@@ -144,9 +148,11 @@ jobs:
 
   release-desktop:
     name: Release (${{ matrix.name }})
-    # Explicit, as a job is skipped whenever any job before it was, however far back.
+    # Explicit, as a job is skipped whenever any job before it was, however far back. A test run
+    # builds and packages with no release to attach to, and keeps the packages for two days.
     if: >-
-      !failure() && !cancelled() && needs.release-draft.result == 'success' &&
+      !failure() && !cancelled() &&
+      (needs.release-draft.result == 'success' || inputs.test_desktop) &&
       !inputs.android_release
     needs: release-draft
     runs-on: ${{ matrix.os }}
@@ -165,7 +171,7 @@ jobs:
             os: windows-latest
             platform: windows
     env:
-      VERSION: ${{ needs.release-draft.outputs.version }}
+      VERSION: ${{ needs.release-draft.outputs.version || '0.0.0' }}
       TAG: ${{ needs.release-draft.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -230,8 +236,16 @@ jobs:
           & $iscc "/DAppVersion=$env:VERSION" "/DSourceDir=$((Resolve-Path $release).Path)" "/DOutputDir=$dist" app\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Attach to the release
+        if: needs.release-draft.result == 'success'
         shell: bash
         run: gh release upload "$TAG" dist/*
+      - name: Keep the test packages
+        if: needs.release-draft.result != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cortexmd-${{ matrix.platform }}
+          path: dist/
+          retention-days: 2
 
   # A signed APK to install directly and an AAB to upload to Google Play, both signed with
   # the Play upload key from secrets (docs/05 §1). Skipped, with a warning, until they're set.

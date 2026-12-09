@@ -83,6 +83,21 @@ final _cases = [
   _Case('slash divider', [_type('/divider'), _settle, _key('Return'), _type('dt')], '---\n\ndt\n'),
   _Case('page link [[', [_type('[[Oth'), _settle, _key('Return'), _type(' dt')], '[[Other]] dt\n'),
   _Case('page link @', [_type('@Oth'), _settle, _key('Return'), _type(' dt')], '[[Other]] dt\n'),
+  _Case('page embed ![[', [
+    _type('![[Oth'),
+    _settle,
+    _key('Return'),
+    _type('dt'),
+  ], '![[Other]]\n\ndt\n'),
+  _Case('slash embed', [
+    _type('/embed'),
+    _settle,
+    _key('Return'),
+    _type('Oth'),
+    _settle,
+    _key('Return'),
+    _type('dt'),
+  ], '![[Other]]\n\ndt\n'),
   _Case('to-do, Enter, more', [
     _type('[] dt'),
     _key('Return'),

@@ -5,6 +5,8 @@
 import 'dart:io';
 
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
+import 'package:cortexmd/src/editor/widgets/page_embed_block.dart';
+import 'package:cortexmd/src/ui/page/page_links_footer.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
@@ -52,7 +54,18 @@ const _budgets = {
   'Folder open, gallery': 100.0,
   'Folder open, list': 100.0,
   'Share dialog open': 50.0,
+  // A page opened, then its foot's lists read from the index, as a page switch reads a page.
+  'Mentioned in shown, every page naming it': 100.0,
+  'Page with 2 embeds open': 100.0,
 };
+
+// A page every generated page names ("some words to select"), Mentioned in's worst case,
+// and a page embedding two others whole, both in view.
+void _writeLinkPages(Directory vault) {
+  File('${vault.path}/Words.md').writeAsStringSync('---\ntitle: Words\n---\n\nA short page.\n');
+  File('${vault.path}/Embeds.md')
+      .writeAsStringSync('---\ntitle: Embeds\n---\n\n![[Board]]\n\n![[Shelf]]\n');
+}
 
 double _budgetFactor() {
   final value = Platform.environment['BENCH_BUDGET_FACTOR'];
@@ -74,6 +87,7 @@ void main() {
     final pages = vaultPages(_pages);
     writeVault(Directory('${home.path}/CortexMD'), pages);
     writeViewPages(Directory('${home.path}/CortexMD'), todayDay());
+    _writeLinkPages(Directory('${home.path}/CortexMD'));
     final workspace = await startRealApp(tester, home);
     final timer = FrameTimer();
     final tabs = workspace.tabs;
@@ -252,6 +266,26 @@ void main() {
       await rest();
       Navigator.of(shell).pop();
       await rest();
+    }
+
+    // Mentioned in and embeds: each page opened from another, until its foot or embeds show.
+    bool footListed(String path) => tester
+        .widgetList<PageLinksFooter>(find.byType(PageLinksFooter))
+        .any((foot) => foot.links.path == path && foot.links.view.value.mentioning.isNotEmpty);
+    for (final (label, path, shown) in [
+      ('Mentioned in shown, every page naming it', 'Words.md', () => footListed('Words.md')),
+      (
+        'Page with 2 embeds open',
+        'Embeds.md',
+        () => find.byType(EmbeddedRows).evaluate().length == 2,
+      ),
+    ]) {
+      for (var round = 0; round < _rounds; round++) {
+        await workspace.openPage(top[0].row.path!, top[0].row.title);
+        await rest();
+        await timer.time(label, () => workspace.openPage(path, path.replaceAll('.md', '')), shown);
+        await rest();
+      }
     }
 
     final samples = await timer.collect();

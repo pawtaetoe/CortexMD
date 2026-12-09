@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Types into the app's editor with real X key events (integration_test/input_probe_test.dart):
-# Markdown shortcuts, menus, Enter and Backspace in to-dos and a paste, each checked in the
+# Markdown shortcuts, menus, page links and embeds (`[[`, `@`, `![[`), Enter and Backspace
+# in to-dos and a paste, each checked in the
 # Markdown saved to disk. Runs in a private Xvfb and D-Bus session over a throwaway home,
 # so the desktop's display, input method, windows and vault are untouched. With --ime every
 # key goes through a real fcitx5 there (GTK's fcitx module, as on a desktop using it), and

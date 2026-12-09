@@ -16,3 +16,5 @@ pub(crate) mod schema;
 pub(crate) mod section;
 pub(crate) mod tasks;
 pub(crate) mod template;
+pub(crate) mod view_rows;
+pub(crate) mod views;

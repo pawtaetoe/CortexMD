@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::index::index_db::{
     CalendarEvent, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote, ListedTask,
-    NoteListing, SearchFilter, SearchHit, TaskQuery,
+    NoteListing, NotePreview, SearchFilter, SearchHit, TaskQuery,
 };
 use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::{VaultPath, fold};
@@ -31,10 +31,11 @@ pub struct ScanReport {
     pub non_portable: bool,
 }
 
-// The notes under a folder, and whether any page there has a name that isn't portable
-// or differs from another page's or folder's only in case.
+// The notes and pages' views files under a folder, and whether any page there has a name
+// that isn't portable or differs from another page's or folder's only in case.
 pub(crate) struct NoteFiles {
     pub notes: Vec<(VaultPath, PathBuf)>,
+    pub views: Vec<VaultPath>,
     pub non_portable: bool,
 }
 
@@ -211,6 +212,14 @@ impl Indexer {
         self.db.folder_notes(folder, limit)
     }
 
+    pub(crate) fn folder_previews(&self, folder: &str) -> Result<HashMap<String, NotePreview>> {
+        self.db.folder_previews(folder)
+    }
+
+    pub(crate) fn note_listing(&self, path: &str) -> Result<Option<NoteListing>> {
+        self.db.note_listing(path)
+    }
+
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
         self.db.events_between(from, to)
     }
@@ -274,9 +283,11 @@ fn existing<T>(result: io::Result<T>) -> Result<Option<T>> {
     }
 }
 
-// Every `.md` note under `start` (inside `root`), skipping hidden folders, symlinks, and invalid names.
+// Every `.md` note and `.views.yaml` file under `start` (inside `root`), skipping hidden
+// folders, symlinks, and invalid names.
 pub(crate) fn note_files(root: &Path, start: &Path) -> Result<NoteFiles> {
     let mut found = Vec::new();
+    let mut views = Vec::new();
     let mut non_portable = false;
     let mut pending = vec![start.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -298,6 +309,7 @@ pub(crate) fn note_files(root: &Path, start: &Path) -> Result<NoteFiles> {
                 continue;
             }
             match vault_path(root, &entry.path()) {
+                Some((path, _)) if path.is_views() => views.push(path),
                 Some((path, exact)) => {
                     non_portable |= !exact;
                     found.push((path, entry.path()));
@@ -309,6 +321,7 @@ pub(crate) fn note_files(root: &Path, start: &Path) -> Result<NoteFiles> {
     non_portable |= has_case_twins(&found);
     Ok(NoteFiles {
         notes: found,
+        views,
         non_portable,
     })
 }
@@ -326,13 +339,11 @@ fn has_case_twins(notes: &[(VaultPath, PathBuf)]) -> bool {
     })
 }
 
-// Every note and attachment on disk, as sync sees the vault.
+// Every note, views file and attachment on disk, as sync sees the vault.
 pub(crate) fn vault_files(root: &Path) -> Result<Vec<VaultPath>> {
-    let mut files: Vec<VaultPath> = note_files(root, root)?
-        .notes
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
+    let found = note_files(root, root)?;
+    let mut files: Vec<VaultPath> = found.notes.into_iter().map(|(path, _)| path).collect();
+    files.extend(found.views);
     files.extend(attachment_files(root)?);
     Ok(files)
 }
@@ -368,14 +379,15 @@ pub(crate) fn mtime_nanos(meta: &fs::Metadata) -> Result<i64> {
     Ok(modified.as_nanos() as i64)
 }
 
-// The note's path, and whether it is spelled that way on disk (not only once in NFC).
+// The note's or views file's path, and whether it is spelled that way on disk (not only once
+// in NFC).
 fn vault_path(root: &Path, file: &Path) -> Option<(VaultPath, bool)> {
     let relative = file.strip_prefix(root).ok()?;
     let segments: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
     let raw = segments?.join("/");
     let path = VaultPath::parse(&raw).ok()?;
     let exact = path.as_str() == raw;
-    path.is_note().then_some((path, exact))
+    (!path.is_attachment()).then_some((path, exact))
 }
 
 #[cfg(test)]

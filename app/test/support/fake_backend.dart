@@ -1383,15 +1383,14 @@ class FakeBackend implements Backend {
     if (at >= 0) spaceList[at] = after(spaceList[at]);
   }
 
-  SpaceInfo _spaceWith(SpaceInfo space, {String? name, String? agents, String? role}) =>
-      SpaceInfo(
-        slug: space.slug,
-        name: name ?? space.name,
-        role: role ?? space.role,
-        agents: agents ?? space.agents,
-        archived: space.archived,
-        members: space.members,
-      );
+  SpaceInfo _spaceWith(SpaceInfo space, {String? name, String? agents, String? role}) => SpaceInfo(
+    slug: space.slug,
+    name: name ?? space.name,
+    role: role ?? space.role,
+    agents: agents ?? space.agents,
+    archived: space.archived,
+    members: space.members,
+  );
 
   @override
   Future<void> renameSpace(String slug, String name) async =>
@@ -1452,8 +1451,10 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<void> forgetVault(String root) async =>
-      vaults = [for (final each in vaults) if (each.root != root) each];
+  Future<void> forgetVault(String root) async => vaults = [
+    for (final each in vaults)
+      if (each.root != root) each,
+  ];
 
   // Pages shown in the file manager; nothing opens on the desktop. A failure fails the next.
   final revealed = <String>[];

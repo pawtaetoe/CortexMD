@@ -29,6 +29,7 @@ import '../layout.dart';
 import '../pressable.dart';
 import '../title_morph.dart';
 import '../tokens.dart';
+import 'page_art.dart';
 import 'page_links_footer.dart';
 import 'property_bar.dart';
 
@@ -159,6 +160,7 @@ class _PageBodyState extends State<PageBody> {
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
   late final Widget _view;
+  final _hovered = ValueNotifier(false);
   late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
 
   bool _unsaved() => _saver.hasUnsaved;
@@ -241,6 +243,14 @@ class _PageBodyState extends State<PageBody> {
         editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,
+        hovered: _hovered,
+        art: PageArt(
+          path: doc.path,
+          saver: _saver,
+          backend: backend,
+          editable: editable,
+          hovered: _hovered,
+        ),
         // Shown as they are where the page can't be edited.
         properties: IgnorePointer(
           ignoring: !editable,
@@ -292,6 +302,7 @@ class _PageBodyState extends State<PageBody> {
     _files?.dispose();
     _links.dispose();
     _title.dispose();
+    _hovered.dispose();
     super.dispose();
   }
 
@@ -328,6 +339,8 @@ class _Header extends StatelessWidget {
     required this.editable,
     required this.onTitle,
     required this.onEnter,
+    required this.hovered,
+    required this.art,
     required this.properties,
   });
 
@@ -339,24 +352,33 @@ class _Header extends StatelessWidget {
   final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
+  // Whether the pointer is over the header, which shows the art's quiet buttons.
+  final ValueNotifier<bool> hovered;
+  // The cover and icon, above the title.
+  final Widget art;
   final Widget properties;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SaveLine(saving: saving),
-        _TitleField(
-          title: title,
-          renaming: renaming,
-          path: path,
-          readOnly: !editable,
-          onChanged: onTitle,
-          onEnter: onEnter,
-        ),
-        properties,
-      ],
+    return MouseRegion(
+      onEnter: (_) => hovered.value = true,
+      onExit: (_) => hovered.value = false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SaveLine(saving: saving),
+          art,
+          _TitleField(
+            title: title,
+            renaming: renaming,
+            path: path,
+            readOnly: !editable,
+            onChanged: onTitle,
+            onEnter: onEnter,
+          ),
+          properties,
+        ],
+      ),
     );
   }
 }

@@ -11,6 +11,7 @@ import '../core/incoming_shares.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
 import '../editor/file_import.dart';
+import '../editor/page_changes.dart';
 import '../editor/widgets/embed_block.dart';
 import '../rust/api/app.dart';
 import '../rust/api/import.dart';
@@ -200,6 +201,7 @@ class Workspace {
         final paths = _paths(event.payload).toList();
         pages.changed(paths);
         EmbedLookups.vaultChanged();
+        PageChanges.changed(paths);
         _vaultChanges.add(paths);
         calendar.changed();
         tasks.changed();

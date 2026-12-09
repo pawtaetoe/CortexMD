@@ -9,7 +9,9 @@ import 'model/line.dart';
 
 enum MenuKind { slash, link }
 
-// A menu typed at the caret: `trigger` (`/`, `[[` or `@`) stands at `start` in line
+const embedTrigger = '![[';
+
+// A menu typed at the caret: `trigger` (`/`, `[[`, `![[` or `@`) stands at `start` in line
 // `lineId`, and `query` is what follows it up to the caret.
 @immutable
 class InlineMenu {
@@ -35,6 +37,9 @@ class InlineMenu {
 
   int get end => start + trigger.length + query.length;
 
+  // A page-link menu typed as `![[` (or Embed a page) puts the page in as an embed.
+  bool get embeds => trigger == embedTrigger;
+
   List<SlashItem> get items => kind == MenuKind.slash ? slashItemsFor(query) : const [];
 
   int get count => kind == MenuKind.slash ? items.length : hits.length;
@@ -50,7 +55,7 @@ class InlineMenu {
   );
 }
 
-enum SlashAction { turnInto, divider, math, mermaid, table, pageLink }
+enum SlashAction { turnInto, divider, math, mermaid, table, pageLink, pageEmbed }
 
 // One block the slash menu puts in (the React app's slash items, less pages and files).
 @immutable
@@ -179,6 +184,12 @@ const slashItems = [
     Icons.link,
     SlashAction.pageLink,
     keywords: ['link', 'page', 'wikilink', 'mention'],
+  ),
+  SlashItem(
+    'Embed a page',
+    Icons.chrome_reader_mode_outlined,
+    SlashAction.pageEmbed,
+    keywords: ['embed', 'page', 'transclude', 'include', 'section'],
   ),
 ];
 

@@ -36,6 +36,7 @@ class EditorController {
     this.pagePath = '',
     this.onOpenPage,
     this.access = EditAccess.edit,
+    this.above = const [],
     SpellSource? spelling,
   }) : _doc = document,
        _shapes = shapesOf(document, const {}) {
@@ -52,6 +53,8 @@ class EditorController {
   // What the page's role or share level allows: under Edit the document can't change,
   // though it can still be selected and copied (docs/06, "Can comment").
   final EditAccess access;
+  // The pages of the embeds holding this one, outermost first; empty for the page itself.
+  final List<String> above;
   // Told after every change to the document, for saving.
   VoidCallback? onEdited;
   // Scrolls line `index` into view when its row isn't built; set by the view.
@@ -70,6 +73,12 @@ class EditorController {
   SpellLines? _spell;
 
   bool get editable => access == EditAccess.edit;
+
+  // A page shown inside another's embed: read only, without handles or thread margins.
+  bool get embedded => above.isNotEmpty;
+
+  // The pages an embed in this one is held by, this one last, for loops and depth.
+  List<String> get embedChain => [...above, pagePath];
 
   PageReview? get review => _review;
 
@@ -908,6 +917,11 @@ class EditorController {
     final menu = switch (inserted) {
       '/' when spaced => open(MenuKind.slash, prefix, '/'),
       '@' when spaced => open(MenuKind.link, prefix, '@'),
+      '[' when prefix > 1 && text.substring(prefix - 2, prefix) == '![' => open(
+        MenuKind.link,
+        prefix - 2,
+        embedTrigger,
+      ),
       '[' when prefix > 0 && text.codeUnitAt(prefix - 1) == 0x5B => open(
         MenuKind.link,
         prefix - 1,
@@ -1023,31 +1037,35 @@ class EditorController {
         });
       case SlashAction.table:
         atom(newTable(3, 3));
-      case SlashAction.pageLink:
+      case SlashAction.pageLink || SlashAction.pageEmbed:
         replaceText(
           edit,
           index,
           menu.start,
           menu.start,
-          '[[',
+          _linkTrigger(item),
           _doc[index].inline.marksAt(menu.start),
         );
-        caret = DocPosition(line.id, menu.start + 2);
+        caret = DocPosition(line.id, menu.start + _linkTrigger(item).length);
     }
     _commit(edit, EditKind.other, before, DocSelection.collapsed(caret), focus: focus);
-    if (item.action == SlashAction.pageLink) {
+    if (item.action case SlashAction.pageLink || SlashAction.pageEmbed) {
       final open = InlineMenu(
         kind: MenuKind.link,
         lineId: line.id,
         start: menu.start,
-        trigger: '[[',
+        trigger: _linkTrigger(item),
       );
       inlineMenu.value = open;
     }
     return true;
   }
 
-  // The trigger and query typed become a link to `hit`.
+  static String _linkTrigger(SlashItem item) =>
+      item.action == SlashAction.pageEmbed ? embedTrigger : '[[';
+
+  // The trigger and query typed become a link to `hit`, or, typed as `![[`, an embed of
+  // it on its own line: `![[page]]` in the file.
   bool _linkPage(InlineMenu menu, SearchHit hit) {
     final index = _doc.indexOf(menu.lineId);
     if (index < 0) return false;
@@ -1055,6 +1073,17 @@ class EditorController {
     final target = hit.path
         .replaceFirst(RegExp(r'^[a-z]+:(?:[^/:]+:)?'), '')
         .replaceFirst(RegExp(r'\.md$'), '');
+    if (menu.embeds) {
+      final before = _here;
+      final edit = Edit(_doc);
+      replaceText(edit, index, menu.start, menu.end.clamp(menu.start, line.length), '', const []);
+      final caret = _insertBlock(edit, index, {
+        'type': 'fileEmbed',
+        'attrs': {'src': target, 'name': null},
+      }, editing: false);
+      _commit(edit, EditKind.other, before, DocSelection.collapsed(caret));
+      return true;
+    }
     final link = Inline([
       InlineRun(atomChar, const [], {
         'type': 'wikilink',

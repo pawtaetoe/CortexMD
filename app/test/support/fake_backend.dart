@@ -14,6 +14,7 @@ import 'package:cortexmd/src/rust/api/files.dart';
 import 'package:cortexmd/src/rust/api/import.dart';
 import 'package:cortexmd/src/rust/api/math.dart';
 import 'package:cortexmd/src/rust/api/page.dart';
+import 'package:cortexmd/src/rust/api/page_links.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
@@ -484,6 +485,101 @@ class FakeBackend implements Backend {
   @override
   Future<void> forgetBinned(String side, int id) async =>
       binned[side]?.removeWhere((each) => each.id == id);
+
+  // Pages linking to each page; pages naming each without a link, in the index's order.
+  final linking = <String, List<LinkingPage>>{};
+  final mentioning = <String, List<MentioningPage>>{};
+  // Link it and Link all, as (page, rev, start, target) and targets; pages undone.
+  final linkedMentions = <(String, String, int, String)>[];
+  final linkedAll = <String>[];
+  final undoneLinks = <LinkedChange>[];
+  // Reads of Linked from and of Mentioned in, by page.
+  final linkReads = <String>[];
+  // Mentioning pages one list holds.
+  var mentionPageSize = 20;
+
+  @override
+  Future<List<LinkingPage>> linkedFrom(String path) async {
+    linkReads.add(path);
+    return [...?linking[path]];
+  }
+
+  @override
+  Future<MentionList> mentions(String path, {int from = 0}) async {
+    final all = mentioning[path] ?? const [];
+    final end = (from + mentionPageSize).clamp(0, all.length);
+    return MentionList(pages: all.sublist(from, end), next: end < all.length ? end : null);
+  }
+
+  @override
+  Future<int> mentioningPageCount(String path) async => mentioning[path]?.length ?? 0;
+
+  @override
+  Future<LinkedChange> linkMention(String page, String rev, int start, String target) async {
+    _maybeFail();
+    linkedMentions.add((page, rev, start, target));
+    final pages = mentioning[target] ?? [];
+    final at = pages.indexWhere((each) => each.path == page);
+    if (at >= 0) {
+      final old = pages[at];
+      final left = old.mentions.where((mention) => mention.start != start).toList();
+      if (left.isEmpty) {
+        pages.removeAt(at);
+      } else {
+        pages[at] = MentioningPage(
+          path: old.path,
+          title: old.title,
+          rev: '$rev+',
+          mentions: left,
+          more: old.more,
+        );
+      }
+    }
+    return LinkedChange(path: page, before: rev, after: '$rev+');
+  }
+
+  @override
+  Future<List<LinkedChange>> linkAllMentions(String target) async {
+    _maybeFail();
+    linkedAll.add(target);
+    final pages = mentioning.remove(target) ?? const [];
+    return [
+      for (final page in pages)
+        LinkedChange(path: page.path, before: page.rev, after: '${page.rev}+'),
+    ];
+  }
+
+  @override
+  Future<void> undoLinks(List<LinkedChange> pages) async => undoneLinks.addAll(pages);
+
+  // What each page embed shows, by `src`; a missing page otherwise. Reads, as (page, src).
+  final embeds = <String, PageEmbed>{};
+  final embedReads = <(String, String)>[];
+  final namedPages = <String>[];
+
+  // A page embed here names no file extension, or names a heading.
+  @override
+  bool embedsPage(String src) => src.contains('#') || !RegExp(r'\.[A-Za-z0-9]{1,8}$').hasMatch(src);
+
+  @override
+  Future<PageEmbed> pageEmbed(String page, String src, List<String> above) async {
+    embedReads.add((page, src));
+    final path = '${src.split('#').first}.md';
+    if (above.contains(path)) {
+      return PageEmbed(state: EmbedState.loop, path: '', title: _key(path));
+    }
+    if (above.length > 2) {
+      return const PageEmbed(state: EmbedState.tooDeep, path: '', title: '');
+    }
+    return embeds[src] ?? PageEmbed(state: EmbedState.missing, path: path, title: _key(path));
+  }
+
+  @override
+  Future<String> createNamedPage(String path) async {
+    namedPages.add(path);
+    _side(sideOf(path))[path] = _key(path).split('/').last;
+    return path;
+  }
 
   @override
   Future<List<PageVersion>> history(String path) async => [...?versions[path]];

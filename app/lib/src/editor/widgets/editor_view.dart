@@ -1,5 +1,5 @@
 // The editor: the page's lines in a lazy list at the note's width, under a header (the
-// title and properties), with its menus, toolbar and review threads floating over it. Rows
+// title and properties) and over a footer (the pages linking to it), with its menus, toolbar and review threads floating over it. Rows
 // are kept per line, so a change that adds or moves lines rebuilds only the rows it touched.
 // A drag near the top or bottom edge scrolls the page; files dropped on it go in.
 import 'dart:async';
@@ -29,10 +29,18 @@ const _edge = 56.0;
 const _fastest = 18.0;
 
 class EditorView extends StatefulWidget {
-  const EditorView({super.key, required this.editor, required this.header, this.files});
+  const EditorView({
+    super.key,
+    required this.editor,
+    required this.header,
+    this.footer,
+    this.files,
+  });
 
   final EditorController editor;
   final Widget header;
+  // Below the page's lines (Linked from, Mentioned in), built once it scrolls near.
+  final Widget? footer;
   // Takes files dropped on the page; none where it can't be edited.
   final FileImport? files;
 
@@ -128,6 +136,13 @@ class _EditorViewState extends State<EditorView> {
     child: widget.header,
   );
 
+  late final Widget? _footer = widget.footer == null
+      ? null
+      : Padding(
+          padding: const EdgeInsets.only(left: handleGutter, right: threadGutter),
+          child: widget.footer,
+        );
+
   Future<void> _dropped(DropDoneDetails details) async {
     final files = [
       for (final item in details.files.whereType<DropItemFile>())
@@ -168,7 +183,7 @@ class _EditorViewState extends State<EditorView> {
                 phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),
-              itemCount: _editor.lineCount + 2,
+              itemCount: _editor.lineCount + (_footer == null ? 2 : 3),
               findChildIndexCallback: (key) {
                 if (key is! ValueKey<(int, int)>) return null;
                 final (generation, id) = key.value;
@@ -178,6 +193,7 @@ class _EditorViewState extends State<EditorView> {
               },
               itemBuilder: (context, index) {
                 if (index == 0) return _header;
+                if (index > _editor.lineCount + 1) return _footer!;
                 if (index > _editor.lineCount) {
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,

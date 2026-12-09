@@ -16,6 +16,8 @@ import '../rust/api/saved_views.dart';
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;
+import '../rust/api/page_links.dart';
+import '../rust/api/page_links.dart' as rust_links show embedsPage;
 import '../rust/api/settings.dart';
 import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
@@ -94,6 +96,24 @@ abstract interface class Backend implements EditorBackend {
   Future<String> restoreBinned(String side, int id);
 
   Future<void> forgetBinned(String side, int id);
+
+  // Pages linking to `path`, each with the line holding the link.
+  Future<List<LinkingPage>> linkedFrom(String path);
+
+  // Pages naming `path`'s title without linking it, a list at a time from `from`.
+  Future<MentionList> mentions(String path, {int from = 0});
+
+  // How many pages Link all would change.
+  Future<int> mentioningPageCount(String path);
+
+  // Makes the mention at `start` in `page`, still at `rev`, a link to `target`.
+  Future<LinkedChange> linkMention(String page, String rev, int start, String target);
+
+  // Links every unlinked mention of `target` in one write; the pages changed.
+  Future<List<LinkedChange>> linkAllMentions(String target);
+
+  // Puts the pages a link changed back, unless they changed since.
+  Future<void> undoLinks(List<LinkedChange> pages);
 
   Future<List<PageVersion>> history(String path);
 
@@ -348,6 +368,36 @@ class RustBackend implements Backend {
 
   @override
   Future<void> forgetBinned(String side, int id) => _app.forgetBinned(side: side, id: id);
+
+  @override
+  Future<List<LinkingPage>> linkedFrom(String path) => _app.linkedFrom(path: path);
+
+  @override
+  Future<MentionList> mentions(String path, {int from = 0}) =>
+      _app.mentions(path: path, from: from);
+
+  @override
+  Future<int> mentioningPageCount(String path) => _app.mentioningPageCount(path: path);
+
+  @override
+  Future<LinkedChange> linkMention(String page, String rev, int start, String target) =>
+      _app.linkMention(page: page, rev: rev, start: start, target: target);
+
+  @override
+  Future<List<LinkedChange>> linkAllMentions(String target) => _app.linkAllMentions(target: target);
+
+  @override
+  Future<void> undoLinks(List<LinkedChange> pages) => _app.undoLinks(pages: pages);
+
+  @override
+  bool embedsPage(String src) => rust_links.embedsPage(src: src);
+
+  @override
+  Future<PageEmbed> pageEmbed(String page, String src, List<String> above) =>
+      _app.pageEmbed(page: page, src: src, above: above);
+
+  @override
+  Future<String> createNamedPage(String path) => _app.createNamedPage(path: path);
 
   @override
   Future<List<PageVersion>> history(String path) => _app.history(path: path);

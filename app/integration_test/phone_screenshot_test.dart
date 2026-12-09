@@ -1,5 +1,5 @@
 // Screenshots of the phone layout in SHOT_DIR, light then dark, at 390×844 with a status
-// bar and gesture bar: phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,
+// bar and gesture bar: phone-{pages,page,search,calendar,tasks-list,tasks-board,
 // tasks-empty,settings,settings-advanced,keyboard,dialog,share}-<theme>.png, over the test
 // FakeBackend with Android's look. Skips when SHOT_DIR is unset (README).
 import 'dart:io';
@@ -76,12 +76,6 @@ void main() {
       await workspace.openPage('Journal.md', 'Journal');
       await tester.pump(_settle);
       await _shoot(boundary, '$out/phone-page-$name.png');
-
-      await tester.tap(find.byTooltip('Pages'));
-      await tester.pump(_settle);
-      await _shoot(boundary, '$out/phone-drawer-$name.png');
-      Navigator.of(tester.element(find.byType(Drawer))).pop();
-      await tester.pump(_settle);
 
       nav.go(Destination.search);
       await tester.pump(_settle);

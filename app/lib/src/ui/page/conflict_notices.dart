@@ -72,26 +72,44 @@ class CopyOfNotice extends StatelessWidget {
 }
 
 // A soft amber box with a warning mark, the words and their buttons; read out when it shows.
+// `quiet` makes it grey with an info mark, for news that isn't a warning; `below` goes under
+// the words, as a list of pages; `label` names it for screen readers.
 class NoticeBox extends StatelessWidget {
-  const NoticeBox({super.key, required this.words, required this.actions});
+  const NoticeBox({
+    super.key,
+    required this.words,
+    required this.actions,
+    this.quiet = false,
+    this.below,
+    this.label,
+  });
 
   final String words;
   final List<Widget> actions;
+  final bool quiet;
+  final Widget? below;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final tint = quiet ? palette.muted : palette.attention;
+    final text = Text(
+      words,
+      style: TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.md),
       child: Semantics(
         liveRegion: true,
         container: true,
+        label: label,
         child: Container(
           padding: const EdgeInsets.all(Space.md),
           decoration: BoxDecoration(
-            color: palette.attention.withAlpha(24),
+            color: tint.withAlpha(quiet ? 16 : 24),
             borderRadius: BorderRadius.circular(Space.radius),
-            border: Border.all(color: palette.attention.withAlpha(90)),
+            border: Border.all(color: tint.withAlpha(quiet ? 60 : 90)),
           ),
           child: Wrap(
             spacing: Space.sm,
@@ -105,15 +123,22 @@ class NoticeBox extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: ExcludeSemantics(
-                      child: Icon(Icons.warning_amber_rounded, size: 16, color: palette.attention),
+                      child: Icon(
+                        quiet ? Icons.info_outline : Icons.warning_amber_rounded,
+                        size: 16,
+                        color: tint,
+                      ),
                     ),
                   ),
                   const SizedBox(width: Space.sm),
                   Flexible(
-                    child: Text(
-                      words,
-                      style: TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text),
-                    ),
+                    child: switch (below) {
+                      final below? => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [text, below],
+                      ),
+                      null => text,
+                    },
                   ),
                 ],
               ),

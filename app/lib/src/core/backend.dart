@@ -51,8 +51,9 @@ abstract interface class Backend implements EditorBackend {
   // resumes. Progress comes as `notion-import-progress` events.
   Future<NotionImportDone> importNotion(String zip);
 
-  // The open vault's folder, which keys what is kept per vault; null with none open.
-  Future<String?> vaultRoot();
+  // The open vault: its folder, which keys what is kept per vault, whether it is read-only,
+  // and what its notices say. Its renames are told once.
+  Future<VaultFacts> vaultFacts();
 
   // Server, Shared with me and the spaces while a server is open, then Local.
   Future<List<SideTree>> pageTrees();
@@ -76,9 +77,6 @@ abstract interface class Backend implements EditorBackend {
 
   // Today's inbox page, made when new; its path.
   Future<String> openToday();
-
-  // Whether the open vault is read-only, as one made by a newer CortexMD is.
-  Future<bool> vaultReadOnly();
 
   // When `path` last changed and its body's word count, for its menu.
   Future<PageFacts> pageInfo(String path);
@@ -349,7 +347,7 @@ class RustBackend implements Backend {
   Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);
 
   @override
-  Future<String?> vaultRoot() => _app.vaultRoot();
+  Future<VaultFacts> vaultFacts() => _app.vaultFacts();
 
   @override
   Future<List<SideTree>> pageTrees() => _app.pageTrees();
@@ -406,9 +404,6 @@ class RustBackend implements Backend {
 
   @override
   Future<String> openToday() => _app.openToday();
-
-  @override
-  Future<bool> vaultReadOnly() => _app.vaultReadOnly();
 
   @override
   Future<PageFacts> pageInfo(String path) => _app.pageInfo(path: path);

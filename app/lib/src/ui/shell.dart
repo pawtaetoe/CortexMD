@@ -41,6 +41,7 @@ import 'tabs/tab_strip.dart';
 import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'tokens.dart';
+import 'vault_notice_stack.dart';
 import 'vaults/vault_panel.dart';
 import 'views/bin_view.dart';
 import 'views/new_tab_view.dart';
@@ -193,6 +194,7 @@ class MainArea extends StatelessWidget {
         children: [
           // Above every view, outside their scrolling, so it stays in sight.
           VaultReadOnlyBanner(readOnly: workspace.vaultReadOnly),
+          VaultNoticeStack(workspace: workspace),
           Expanded(
             child: ValueListenableBuilder<TabTarget>(
               valueListenable: tabs.current,

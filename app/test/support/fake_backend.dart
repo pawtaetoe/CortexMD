@@ -232,8 +232,29 @@ class FakeBackend implements Backend {
 
   String? _titleOf(String path) => pages[sideOf(path)]?[path];
 
+  // What the open vault's notices say; told once, as the bridge does.
+  var network = false;
+  FallbackVault? fallback;
+  var renamed = <RenamedPage>[];
+  var tooLong = <String>[];
+  var keptNames = <KeptName>[];
+
   @override
-  Future<String?> vaultRoot() async => '/vault';
+  Future<VaultFacts> vaultFacts() async {
+    final facts = VaultFacts(
+      root: '/vault',
+      readOnly: readOnly,
+      network: network,
+      fallback: fallback,
+      renamed: renamed,
+      tooLong: tooLong,
+      kept: keptNames,
+    );
+    renamed = [];
+    tooLong = [];
+    keptNames = [];
+    return facts;
+  }
 
   @override
   Future<List<SideTree>> pageTrees() async => [
@@ -497,9 +518,6 @@ class FakeBackend implements Backend {
 
   // A vault made by a newer CortexMD opens read-only.
   var readOnly = false;
-
-  @override
-  Future<bool> vaultReadOnly() async => readOnly;
 
   // 9 December 2026, 14:30 UTC.
   static const edited = 1796826600;

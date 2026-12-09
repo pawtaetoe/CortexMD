@@ -43,6 +43,7 @@ import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
 import 'tasks_state.dart';
+import 'vault_notices.dart';
 
 // Events after which the trees are read again: outside edits, sync opening or closing the
 // Server side, and the spaces and shared pages listed again.
@@ -105,6 +106,7 @@ class Workspace {
   final PageStore pages;
   final tabs = TabsState();
   final notices = Notices();
+  late final vaultNotices = VaultNotices(backend.device);
   late final PaletteState palette;
   // The phone's bottom bar.
   late final phoneNav = PhoneNav(tabs, palette);
@@ -184,8 +186,10 @@ class Workspace {
     // The dictionary opens on a bridge worker while the trees are read.
     unawaited(spelling.start());
     try {
-      _root = await backend.vaultRoot();
-      vaultReadOnly.value = await backend.vaultReadOnly();
+      final facts = await backend.vaultFacts();
+      _root = facts.root;
+      vaultReadOnly.value = facts.readOnly;
+      vaultNotices.opened(facts, vaultName);
     } on Object catch (error) {
       debugPrint('Couldn’t tell which vault is open: ${failureWords(error)}');
     }
@@ -210,6 +214,7 @@ class Workspace {
     tabs.changes.removeListener(_keepTabs);
     phoneNav.dispose();
     notices.dispose();
+    vaultNotices.dispose();
     calendar.dispose();
     spelling.dispose();
     tasks.dispose();
@@ -327,6 +332,8 @@ class Workspace {
         _takeJoinLink();
       case 'sync-status':
         sync.heard(event.payload);
+      case 'space-removed':
+        vaultNotices.spaceRemoved(event.payload);
     }
     if (_treeEvents.contains(event.name)) {
       _treesSoon?.cancel();

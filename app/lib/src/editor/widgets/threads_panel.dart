@@ -85,7 +85,8 @@ class _OpenButton extends StatelessWidget {
     return ValueListenableBuilder<List<ReviewThread>>(
       valueListenable: review.threads,
       builder: (context, threads, _) {
-        if (threads.isEmpty && !review.rights.startsThreads) return const SizedBox.shrink();
+        if (threads.isEmpty && !review.rights.startsThreads)
+          return const SizedBox.shrink();
         final label = switch (threads.length) {
           0 => 'Comments',
           1 => '1 comment',
@@ -94,7 +95,10 @@ class _OpenButton extends StatelessWidget {
         return Pressable(
           label: 'Open comments',
           onPressed: review.show,
-          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.sm,
+            vertical: Space.xs,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -135,7 +139,12 @@ class ThreadsPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
+              padding: const EdgeInsets.fromLTRB(
+                Space.lg,
+                Space.md,
+                Space.sm,
+                Space.sm,
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -164,7 +173,10 @@ class ThreadsPanel extends StatelessWidget {
             Expanded(
               child: view is ThreadDraft
                   ? _Draft(review: review, passage: view.passage)
-                  : _Threads(review: review, focus: view is ThreadsOpen ? view.focus : null),
+                  : _Threads(
+                      review: review,
+                      focus: view is ThreadsOpen ? view.focus : null,
+                    ),
             ),
           ],
         ),
@@ -194,7 +206,9 @@ class _Note extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  note.problem ? Icons.error_outline : Icons.check_circle_outline,
+                  note.problem
+                      ? Icons.error_outline
+                      : Icons.check_circle_outline,
                   size: 16,
                   color: note.problem ? palette.error : palette.ok,
                 ),
@@ -250,7 +264,11 @@ class _ThreadsState extends State<_Threads> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = _keys[focus]?.currentContext;
       if (context != null && mounted) {
-        Scrollable.ensureVisible(context, duration: Motion.view, curve: Motion.curve);
+        Scrollable.ensureVisible(
+          context,
+          duration: Motion.view,
+          curve: Motion.curve,
+        );
       }
     });
   }
@@ -268,12 +286,21 @@ class _ThreadsState extends State<_Threads> {
               widget.review.rights.startsThreads
                   ? 'No comments yet. Select a passage on the page, then choose Comment.'
                   : 'No comments on this page.',
-              style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+              style: TextStyle(
+                fontSize: Font.ui,
+                height: 1.5,
+                color: palette.muted,
+              ),
             ),
           );
         }
         return ListView(
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl),
+          padding: const EdgeInsets.fromLTRB(
+            Space.lg,
+            Space.xs,
+            Space.lg,
+            Space.xl,
+          ),
           children: [
             for (final thread in threads)
               Padding(
@@ -294,7 +321,12 @@ class _ThreadsState extends State<_Threads> {
 
 // One thread; lights its passage on the page while the pointer is over it.
 class ThreadCard extends StatefulWidget {
-  const ThreadCard({super.key, required this.review, required this.thread, required this.focused});
+  const ThreadCard({
+    super.key,
+    required this.review,
+    required this.thread,
+    required this.focused,
+  });
 
   final PageReview review;
   final ReviewThread thread;
@@ -340,8 +372,16 @@ class _ThreadCardState extends State<ThreadCard> {
     final thread = widget.thread;
     final change = thread.change;
     final tint = change != null ? Hue.indigo500 : Hue.amber600;
-    final small = TextStyle(fontSize: Font.small, height: 1.4, color: palette.muted);
-    final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final small = TextStyle(
+      fontSize: Font.small,
+      height: 1.4,
+      color: palette.muted,
+    );
+    final body = TextStyle(
+      fontSize: Font.ui,
+      height: 1.45,
+      color: palette.text,
+    );
     return MouseRegion(
       onEnter: (_) => _review.hovered.value = thread.id,
       onExit: (_) {
@@ -405,18 +445,26 @@ class _ThreadCardState extends State<ThreadCard> {
                   Expanded(
                     child: Text(
                       comment.writer,
-                      style: small.copyWith(fontWeight: FontWeight.w600, color: palette.text),
+                      style: small.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: palette.text,
+                      ),
                     ),
                   ),
                   ValueListenableBuilder<String?>(
                     valueListenable: _review.me,
-                    builder: (context, me, _) => me != null && me == comment.writer
+                    builder: (context, me, _) =>
+                        me != null && me == comment.writer
                         ? Pressable(
                             label: 'Delete your comment',
                             onPressed: () => _delete(index),
                             padding: const EdgeInsets.all(2),
                             radius: Space.xs,
-                            child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
+                            child: Icon(
+                              Icons.delete_outline,
+                              size: 16,
+                              color: palette.muted,
+                            ),
                           )
                         : const SizedBox.shrink(),
                   ),
@@ -436,7 +484,10 @@ class _ThreadCardState extends State<ThreadCard> {
                 isDense: true,
                 hintText: 'Reply',
                 hintStyle: body.copyWith(color: palette.faint),
-                contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Space.sm,
+                  vertical: 8,
+                ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(Space.radiusSm),
                   borderSide: BorderSide(color: palette.border),
@@ -451,17 +502,36 @@ class _ThreadCardState extends State<ThreadCard> {
             const SizedBox(height: Space.sm),
             ValueListenableBuilder<bool>(
               valueListenable: _review.busy,
-              builder: (context, busy, _) => Wrap(
-                spacing: Space.sm,
-                runSpacing: Space.sm,
-                alignment: WrapAlignment.end,
-                children: [
-                  if (change != null)
-                    LabelButton('Accept', busy: busy, onPressed: () => _review.accept(thread.id)),
-                  LabelButton('Resolve', busy: busy, onPressed: () => _review.resolve(thread.id)),
-                  LabelButton('Reply', tone: ButtonTone.primary, busy: busy, onPressed: _send),
-                ],
-              ),
+              builder: (context, busy, _) =>
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _reply,
+                    builder: (context, reply, _) => Wrap(
+                      spacing: Space.sm,
+                      runSpacing: Space.sm,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        if (change != null)
+                          LabelButton(
+                            'Accept',
+                            busy: busy,
+                            onPressed: () => _review.accept(thread.id),
+                          ),
+                        LabelButton(
+                          'Resolve',
+                          busy: busy,
+                          onPressed: () => _review.resolve(thread.id),
+                        ),
+                        // Only a reply with text gets the filled button.
+                        if (reply.text.trim().isNotEmpty)
+                          LabelButton(
+                            'Reply',
+                            tone: ButtonTone.primary,
+                            busy: busy,
+                            onPressed: _send,
+                          ),
+                      ],
+                    ),
+                  ),
             ),
           ],
         ),
@@ -499,9 +569,18 @@ class _DraftState extends State<_Draft> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final body = TextStyle(
+      fontSize: Font.ui,
+      height: 1.45,
+      color: palette.text,
+    );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl),
+      padding: const EdgeInsets.fromLTRB(
+        Space.lg,
+        Space.xs,
+        Space.lg,
+        Space.xl,
+      ),
       children: [
         Container(
           padding: const EdgeInsets.only(left: Space.sm),
@@ -544,8 +623,17 @@ class _DraftState extends State<_Draft> {
             spacing: Space.sm,
             alignment: WrapAlignment.end,
             children: [
-              LabelButton('Cancel', busy: busy, onPressed: () => widget.review.show()),
-              LabelButton('Comment', tone: ButtonTone.primary, busy: busy, onPressed: _send),
+              LabelButton(
+                'Cancel',
+                busy: busy,
+                onPressed: () => widget.review.show(),
+              ),
+              LabelButton(
+                'Comment',
+                tone: ButtonTone.primary,
+                busy: busy,
+                onPressed: _send,
+              ),
             ],
           ),
         ),

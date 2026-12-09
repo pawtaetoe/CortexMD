@@ -11,6 +11,7 @@ import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/ui/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -98,7 +99,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.widgetWithText(TextField, 'Reply'), 'Done.');
-    await tester.tap(find.text('Reply').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LabelButton, 'Reply'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Resolve'));
     await tester.pumpAndSettle();

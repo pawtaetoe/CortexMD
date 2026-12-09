@@ -1288,14 +1288,27 @@ class EditorController {
   // ---- Spelling ----
 
   // A right-click or long press at `global` in line `lineId`: on a misspelled word, its
-  // suggestions open under it. False elsewhere, for the gesture to do what it does.
+  // suggestions open under it, the word selected for Cut and Copy unless the click was in
+  // a wider selection. False elsewhere, for the gesture to do what it does.
   bool openSpellMenu(int lineId, Offset global) {
     final handle = _handles[lineId];
     final line = handle?.controller;
     final render = handle?.render;
     if (_spell == null || line == null || render == null) return false;
-    final range = line.misspellingAt(render.getPositionForPoint(global).offset);
+    final offset = render.getPositionForPoint(global).offset;
+    final range = line.misspellingAt(offset);
     if (range == null) return false;
+    final index = _doc.indexOf(lineId);
+    final selected = _range();
+    final inSelection =
+        selected != null &&
+        !_collapsed(selected) &&
+        selected.contains(index) &&
+        (selected.startLine != index || selected.startOffset <= offset) &&
+        (selected.endLine != index || offset <= selected.endOffset);
+    if (!inSelection) {
+      setSelection(DocSelection(DocPosition(lineId, range.start), DocPosition(lineId, range.end)));
+    }
     final boxes = render.getBoxesForSelection(
       TextSelection(baseOffset: range.start, extentOffset: range.end),
     );

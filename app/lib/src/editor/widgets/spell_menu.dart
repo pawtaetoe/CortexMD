@@ -1,11 +1,16 @@
 // The menu a right-click or long press on a misspelled word opens: its suggestions, then
-// Add to dictionary and Ignore. The actions are there at once; suggestions fill in above
-// them as the checker finds them.
+// Add to dictionary and Ignore, then Cut, Copy and Paste. The actions are there at once;
+// suggestions fill in above them as the checker finds them.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import 'floating_menu.dart';
+
+// The platform's way of writing the shortcut with `key`.
+String _shortcut(String key) =>
+    defaultTargetPlatform == TargetPlatform.macOS ? '⌘$key' : 'Ctrl+$key';
 
 class SpellMenu extends StatefulWidget {
   const SpellMenu({super.key, required this.editor, required this.panel});
@@ -51,6 +56,20 @@ class _SpellMenuState extends State<SpellMenu> {
                 'Ignore',
                 icon: Icons.visibility_off_outlined,
                 onPick: () => editor.ignoreWord(panel.word),
+              ),
+              // The selection (the word, unless the click was in a wider one).
+              MenuEntry('Cut', icon: Icons.content_cut, hint: _shortcut('X'), onPick: editor.cut),
+              MenuEntry(
+                'Copy',
+                icon: Icons.content_copy_outlined,
+                hint: _shortcut('C'),
+                onPick: editor.copy,
+              ),
+              MenuEntry(
+                'Paste',
+                icon: Icons.content_paste,
+                hint: _shortcut('V'),
+                onPick: editor.paste,
               ),
             ],
           ),

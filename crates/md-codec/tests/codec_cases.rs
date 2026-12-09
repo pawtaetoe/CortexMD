@@ -166,6 +166,23 @@ fn literal_text_survives_serialize_then_parse() {
     }
 }
 
+// docs/agent/03 §3, Page Embeds: a page or section embed is an embed block kept as typed.
+#[test]
+fn page_and_section_embeds_round_trip_unchanged() {
+    for (markdown, src) in [
+        ("![[plan]]\n", "plan"),
+        ("![[projects/plan#Goals]]\n", "projects/plan#Goals"),
+        ("![[Road plan#Next steps|Plan]]\n", "Road plan#Next steps"),
+    ] {
+        let doc = to_json(&parse(markdown));
+        assert_eq!(doc["content"][0]["type"], "fileEmbed", "{markdown:?}");
+        assert_eq!(doc["content"][0]["attrs"]["src"], src, "{markdown:?}");
+        assert_eq!(round_trip(markdown), markdown);
+    }
+    let mixed = "Intro\n\n![[plan#Goals]]\n\nAfter\n";
+    assert_eq!(round_trip(mixed), mixed);
+}
+
 // docs/agent/03 §3: only http, https, mailto and relative hrefs become links.
 #[test]
 fn links_with_other_schemes_stay_text() {

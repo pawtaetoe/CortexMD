@@ -18,9 +18,9 @@ use crate::github_host::GitHubHost;
 use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
-    FolderViewParams, LogSessionParams, MoveEventParams, MoveNoteParams, PatchMode,
-    PatchSectionParams, PathParams, ReadParams, ReviewModeParam, ReviewParams, SearchParams,
-    SetTaskDoneParams, TaskStatusParam, TasksParams,
+    FolderViewParams, LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
+    PatchSectionParams, ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams,
+    TaskStatusParam, TasksParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
@@ -29,6 +29,8 @@ const MAX_TASK_LIMIT: usize = 500;
 // Where project notes live, as vault-core keeps them (docs/02 §3).
 const PROJECTS_DIR: &str = "projects";
 const SNIPPET_LINES: usize = 2;
+// Pages one kb_outline unlinked list holds.
+const UNLINKED_PAGES: usize = 20;
 const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
 read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
 with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_review_note \
@@ -145,9 +147,10 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). Inspect structure before reading."
+        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). With unlinked: true, also the pages naming its title without linking it (unlinked: path, title, rev_hash, and each mention's line and sentence), 20 pages at a time from unlinked_from; unlinked_next continues. Inspect structure before reading."
     )]
-    async fn kb_outline(&self, Parameters(params): Parameters<PathParams>) -> CallToolResult {
+    async fn kb_outline(&self, Parameters(params): Parameters<OutlineParams>) -> CallToolResult {
+        let (unlinked, unlinked_from) = (params.unlinked, params.unlinked_from);
         let result = self
             .on_parsed(
                 &params.path,
@@ -159,7 +162,15 @@ impl CortexMcp {
                             .map_err(|error| error.naming(path.as_str()))?,
                         None => vault.outline(&path)?,
                     };
-                    Ok(json!({
+                    // A guest sees only the pages shared with them, so no unlinked list
+                    // reaches past them.
+                    let mentions = match (unlinked, lens) {
+                        (true, None) => {
+                            Some(vault.unlinked_mentions(&path, unlinked_from, UNLINKED_PAGES)?)
+                        }
+                        _ => None,
+                    };
+                    let mut outline = json!({
                         "path": side.name(path.as_str()),
                         "rev_hash": outline.rev_hash.as_str(),
                         "headings": outline.headings.iter().map(|heading| json!({
@@ -173,7 +184,21 @@ impl CortexMcp {
                             "line": link.line,
                             "snippet": link.snippet,
                         })).collect::<Vec<Value>>(),
-                    }))
+                    });
+                    if let Some(mentions) = mentions {
+                        outline["unlinked"] = mentions.pages.iter().map(|page| json!({
+                            "path": side.name(&page.path),
+                            "title": page.title,
+                            "rev_hash": page.rev_hash.as_str(),
+                            "mentions": page.mentions.iter().map(|mention| json!({
+                                "line": mention.line,
+                                "sentence": format!("{}{}{}", mention.before, mention.name, mention.after),
+                            })).collect::<Vec<Value>>(),
+                            "more_mentions": page.more,
+                        })).collect::<Vec<Value>>().into();
+                        outline["unlinked_next"] = json!(mentions.next);
+                    }
+                    Ok(outline)
                 },
             )
             .await;

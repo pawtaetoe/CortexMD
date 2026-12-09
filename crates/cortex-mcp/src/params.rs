@@ -49,9 +49,17 @@ pub(crate) struct SearchParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct PathParams {
+pub(crate) struct OutlineParams {
     #[schemars(description = "Note path, with or without .md")]
     pub path: String,
+    #[schemars(
+        description = "Also list pages naming this note's title without linking it, with each sentence"
+    )]
+    #[serde(default)]
+    pub unlinked: bool,
+    #[schemars(description = "Where the unlinked list continues: the unlinked_next a call gave")]
+    #[serde(default)]
+    pub unlinked_from: usize,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

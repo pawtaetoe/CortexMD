@@ -299,6 +299,36 @@ async fn outline_and_read_show_structure_lines_and_rev() {
 }
 
 #[tokio::test]
+async fn outline_lists_unlinked_mentions_only_when_asked() {
+    let plan = "---\ntitle: Road plan\n---\nGoals.\n";
+    let ideas =
+        "Links to [[plan|the road plan]].\n\nWe follow the Road Plan. `road plan` in code.\n";
+    let harness = connect(&[("plan.md", plan), ("ideas.md", ideas)]).await;
+
+    let plain = harness
+        .call("kb_outline", json!({ "path": "plan" }))
+        .await
+        .ok();
+    assert!(plain.get("unlinked").is_none());
+
+    let outline = harness
+        .call("kb_outline", json!({ "path": "plan", "unlinked": true }))
+        .await
+        .ok();
+    assert_eq!(
+        outline["unlinked"],
+        json!([{
+            "path": "ideas.md",
+            "title": "ideas",
+            "rev_hash": harness.rev("ideas.md"),
+            "mentions": [{ "line": 3, "sentence": "We follow the Road Plan." }],
+            "more_mentions": 0,
+        }]),
+    );
+    assert_eq!(outline["unlinked_next"], Value::Null);
+}
+
+#[tokio::test]
 async fn search_filters_and_returns_what_an_edit_needs() {
     let essay = "---\ntitle: Raft essay\ntype: essay\nstatus: draft\nwrite_policy: review_only\n---\nConsensus line one.\nConsensus line two.\nConsensus line three.\n";
     let plan =

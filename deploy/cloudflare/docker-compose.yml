@@ -46,7 +46,7 @@ services:
     networks: [internal]
 
   cloudflared:
-    image: docker.io/cloudflare/cloudflared:2025.11.1
+    image: docker.io/cloudflare/cloudflared:2026.12.0
     restart: unless-stopped
     # `info`, never `debug`, so request URLs are not logged (docs/05 §2).
     command: tunnel --no-autoupdate --loglevel info run --token-file /run/secrets/tunnel_token

@@ -174,4 +174,4 @@ CortexMD is in early development. The file format and sync protocol may still ch
 
 ## License
 
-CortexMD is released under the MIT License.
+CortexMD is released under the [MIT License](LICENSE).

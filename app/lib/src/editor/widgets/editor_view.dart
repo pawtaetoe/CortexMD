@@ -4,6 +4,7 @@
 // A drag near the top or bottom edge scrolls the page; files dropped on it go in.
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -21,12 +22,15 @@ import 'editor_overlay.dart';
 import 'inline_look.dart';
 import 'keyboard_bar.dart';
 import 'line_row.dart';
+import 'row_heights.dart';
 import 'thread_margin.dart';
 import 'threads_panel.dart';
 
 // How near an edge a drag starts the page scrolling, and its fastest step per frame.
 const _edge = 56.0;
 const _fastest = 18.0;
+// The space under the last line that a click puts the caret at its end from.
+const _belowLines = 120.0;
 
 class EditorView extends StatefulWidget {
   const EditorView({
@@ -51,6 +55,7 @@ class EditorView extends StatefulWidget {
 class _EditorViewState extends State<EditorView> {
   final _scroll = ScrollController();
   final _rows = <int, Widget>{};
+  final _heights = RowHeights();
   var _generation = 0;
   Timer? _edgeTimer;
   Offset? _pointer;
@@ -121,8 +126,40 @@ class _EditorViewState extends State<EditorView> {
     _editor.dragged(pointer);
   }
 
-  Widget _row(int id) =>
-      _rows[id] ??= LineRow(key: ValueKey((_editor.generation, id)), editor: _editor, lineId: id);
+  Widget _row(int id) => _rows[id] ??= MeasuredRow(
+    key: ValueKey((_editor.generation, id)),
+    onHeight: (height) {
+      final doc = _editor.document;
+      final index = doc.indexOf(id);
+      if (index >= 0) _heights.record(doc[index], height);
+    },
+    child: LineRow(editor: _editor, lineId: id),
+  );
+
+  // The page's content height: items are the header, the lines, the space below them
+  // and the footer.
+  double _estimate(int lastIndex, double trailing) {
+    final lines = _editor.lineCount;
+    final finalItem = _footer == null ? lines + 1 : lines + 2;
+    if (lastIndex >= finalItem) return _heights.end(trailing);
+    final unbuilt = math.max(0, lines - lastIndex);
+    return _heights.estimate(
+      trailing: trailing,
+      after: Iterable.generate(unbuilt, (n) => _editor.document[lastIndex + n]),
+      fixed: (lastIndex <= lines ? _belowLines : 0) + _heights.footer,
+    );
+  }
+
+  // Notifications from the page's own list, not a scrolling block inside it.
+  bool _scrolled(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification && notification.dragDetails != null) {
+      _heights.hold();
+    } else if (notification is ScrollEndNotification) {
+      _heights.release();
+    }
+    return false;
+  }
 
   // A click below the last line puts the caret at the end of the last text line.
   void _clickBelow() {
@@ -133,7 +170,12 @@ class _EditorViewState extends State<EditorView> {
 
   late final Widget _header = _Gutters(child: widget.header);
 
-  late final Widget? _footer = widget.footer == null ? null : _Gutters(child: widget.footer!);
+  late final Widget? _footer = widget.footer == null
+      ? null
+      : MeasuredRow(
+          onHeight: (height) => _heights.footer = height,
+          child: _Gutters(child: widget.footer!),
+        );
 
   Future<void> _dropped(DropDoneDetails details) async {
     final files = [
@@ -152,9 +194,11 @@ class _EditorViewState extends State<EditorView> {
         if (_generation != _editor.generation) {
           _generation = _editor.generation;
           _rows.clear();
+          _heights.clear();
         }
         final doc = _editor.document;
         _rows.removeWhere((id, _) => doc.indexOf(id) < 0);
+        _heights.retain((id) => doc.indexOf(id) >= 0);
         return LayoutBuilder(
           builder: (context, constraints) {
             // A phone's page keeps only the handle's gutter and a finger's width of margin.
@@ -165,7 +209,7 @@ class _EditorViewState extends State<EditorView> {
                     gutter + Space.xs,
                     double.infinity,
                   );
-            return ListView.builder(
+            return ListView.custom(
               controller: _scroll,
               // The header's save line takes the top 20 of the page's usual 56; each row's
               // block handle (and fold caret) stands in the left margin, its thread icons in
@@ -177,31 +221,35 @@ class _EditorViewState extends State<EditorView> {
                 phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),
-              itemCount: _editor.lineCount + (_footer == null ? 2 : 3),
-              findChildIndexCallback: (key) {
-                if (key is! ValueKey<(int, int)>) return null;
-                final (generation, id) = key.value;
-                if (generation != _editor.generation) return null;
-                final index = doc.indexOf(id);
-                return index < 0 ? null : index + 1;
-              },
-              itemBuilder: (context, index) {
-                if (index == 0) return _header;
-                if (index > _editor.lineCount + 1) return _footer!;
-                if (index > _editor.lineCount) {
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _clickBelow,
-                    child: const SizedBox(height: 120),
-                  );
-                }
-                return _row(_editor.idAt(index - 1));
-              },
+              childrenDelegate: EstimatedRows(
+                (context, index) {
+                  if (index == 0) return _header;
+                  if (index > _editor.lineCount + 1) return _footer!;
+                  if (index > _editor.lineCount) {
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _clickBelow,
+                      child: const SizedBox(height: _belowLines),
+                    );
+                  }
+                  return _row(_editor.idAt(index - 1));
+                },
+                childCount: _editor.lineCount + (_footer == null ? 2 : 3),
+                findChildIndexCallback: (key) {
+                  if (key is! ValueKey<(int, int)>) return null;
+                  final (generation, id) = key.value;
+                  if (generation != _editor.generation) return null;
+                  final index = doc.indexOf(id);
+                  return index < 0 ? null : index + 1;
+                },
+                estimate: _estimate,
+              ),
             );
           },
         );
       },
     );
+    list = NotificationListener<ScrollNotification>(onNotification: _scrolled, child: list);
     // Blocks selected with Esc hold the focus here, around the rows, for their keys.
     list = Focus(
       focusNode: _editor.blocksFocus,

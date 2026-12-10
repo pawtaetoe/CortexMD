@@ -129,6 +129,7 @@ class ServerState {
   final String? user;
   final String? deviceId;
   final bool active;
+  final bool signedIn;
   final bool tokenSaved;
 
   const ServerState({
@@ -137,6 +138,7 @@ class ServerState {
     this.user,
     this.deviceId,
     required this.active,
+    required this.signedIn,
     required this.tokenSaved,
   });
 
@@ -147,6 +149,7 @@ class ServerState {
       user.hashCode ^
       deviceId.hashCode ^
       active.hashCode ^
+      signedIn.hashCode ^
       tokenSaved.hashCode;
 
   @override
@@ -159,6 +162,7 @@ class ServerState {
           user == other.user &&
           deviceId == other.deviceId &&
           active == other.active &&
+          signedIn == other.signedIn &&
           tokenSaved == other.tokenSaved;
 }
 

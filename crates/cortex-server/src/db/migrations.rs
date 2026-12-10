@@ -232,6 +232,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (user_id, vault_id, op_id)
     ) WITHOUT ROWID;
     CREATE INDEX comment_ops_by_time ON comment_ops (at);",
+    // Password sign-in (docs/06 §3): an Argon2id hash per user. Users from before have none
+    // until an invite, a reset link or `cortex-server password` sets one. Pairing codes are
+    // gone, so their table is dropped.
+    "ALTER TABLE users ADD COLUMN password_hash TEXT;
+    DROP TABLE pairing_codes;",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its
@@ -336,6 +341,21 @@ mod tests {
         };
         assert_eq!(count("devices"), 1);
         assert_eq!(count("agent_tokens"), 1);
+        // No password yet, and pairing codes are gone.
+        let password: Option<String> = conn
+            .query_row("SELECT password_hash FROM users WHERE id = 7", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(password, None);
+        let pairing: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'pairing_codes')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!pairing);
 
         // References still point at the rebuilt table and cascade from it.
         let enforced: bool = conn

@@ -1,6 +1,7 @@
-// `cortexmd://join?server=<url>&code=<code>` links (docs/06 §3): invites and sign-in links
-// that pair this device. Opened from another app (a deep link, desktop and Android) or pasted
-// into Settings, a link only fills in the Join sheet; nothing pairs until the user confirms.
+// `cortexmd://join?server=<url>&code=<code>` links (docs/06 §3): invites, and password-reset
+// links (`&reset=1`), which set a password and sign this device in. Opened from another app (a
+// deep link, desktop and Android) or pasted into Settings, a link only fills in the Join sheet;
+// nothing changes until the user picks a password and confirms.
 
 use std::sync::Mutex;
 
@@ -17,18 +18,19 @@ const SCHEME: &str = "cortexmd";
 const JOIN: &str = "join";
 // The event the window hears when a link arrived; it then takes it with `take_join_link`.
 const JOIN_LINK: &str = "join-link";
-// Pairing codes are 10 Crockford characters with a dash; anything far longer isn't one.
+// Codes are 10 Crockford characters with a dash; anything far longer isn't one.
 const MAX_CODE_LEN: usize = 64;
 
 const NOT_A_LINK: &str = "That isn’t a CortexMD invite link. It starts with cortexmd://join.";
 
 // A link read and checked: the server's address as `checked_url` keeps it, the host to name
-// it by, and the code.
+// it by, the code, and whether it resets a forgotten password rather than invites.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct JoinLink {
     server: String,
     host: String,
     code: String,
+    reset: bool,
 }
 
 // The link `text` names, or why it can't be used, in words for the user. A server that isn't
@@ -65,10 +67,16 @@ pub fn read(text: &str) -> Result<JoinLink, &'static str> {
             )
         })
         .unwrap_or_else(|| server.clone());
-    Ok(JoinLink { server, host, code })
+    let reset = value("reset").as_deref() == Some("1");
+    Ok(JoinLink {
+        server,
+        host,
+        code,
+        reset,
+    })
 }
 
-// The link that pairs a device with `code` at the server at `server`.
+// The invite link for `code` at the server at `server`.
 pub fn build(server: &str, code: &str) -> String {
     let mut url = Url::parse(&format!("{SCHEME}://{JOIN}")).expect("the join link's base parses");
     url.query_pairs_mut()
@@ -125,10 +133,23 @@ mod tests {
                 server: "https://notes.example.com".into(),
                 host: "notes.example.com".into(),
                 code: "ABCDE-FGHIJ".into(),
+                reset: false,
             }
         );
         let tunnel = read("cortexmd://join?code=K&server=http://100.64.0.2:8080").unwrap();
         assert_eq!(tunnel.host, "100.64.0.2:8080");
+    }
+
+    #[test]
+    fn a_reset_link_says_so() {
+        let reset = |text: &str| read(text).unwrap().reset;
+        assert!(reset(
+            "cortexmd://join?server=https%3A%2F%2Fa.example.com&code=ABCDE-FGHIJ&reset=1"
+        ));
+        assert!(!reset(
+            "cortexmd://join?server=https%3A%2F%2Fa.example.com&code=ABCDE-FGHIJ&reset=0"
+        ));
+        assert!(!reset(&build("https://a.example.com", "ABCDE-FGHIJ")));
     }
 
     #[test]

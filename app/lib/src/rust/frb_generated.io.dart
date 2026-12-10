@@ -216,9 +216,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConflictCopy dco_decode_conflict_copy(dynamic raw);
 
   @protected
-  DeviceCode dco_decode_device_code(dynamic raw);
-
-  @protected
   DeviceEntry dco_decode_device_entry(dynamic raw);
 
   @protected
@@ -1032,9 +1029,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConflictCopy sse_decode_conflict_copy(SseDeserializer deserializer);
-
-  @protected
-  DeviceCode sse_decode_device_code(SseDeserializer deserializer);
 
   @protected
   DeviceEntry sse_decode_device_entry(SseDeserializer deserializer);
@@ -1857,9 +1851,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_conflict_copy(ConflictCopy self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_device_code(DeviceCode self, SseSerializer serializer);
 
   @protected
   void sse_encode_device_entry(DeviceEntry self, SseSerializer serializer);

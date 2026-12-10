@@ -6,7 +6,7 @@
 
 Your notes are plain Markdown files on your own disk. You edit them in a Notion-style block editor, and any agent or text editor can read them too.
 
-![Version](https://img.shields.io/badge/version-0.2.0-5b5bd6)
+![Version](https://img.shields.io/badge/version-0.3.0-5b5bd6)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android-555)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
@@ -80,8 +80,13 @@ The app works without a server. To sync between devices or share with others, ru
 cd deploy/caddy
 echo "CORTEX_DOMAIN=notes.example.com" > .env
 docker compose up -d
+```
+
+Then, in the app, open **Settings → Server**, type the server's address and press **Continue**. A new server offers **Create admin account**. After that, everyone signs in with their email and password. Whoever reaches a new server first becomes its admin, so create the account straight after starting the server. You can also create the admin from the command line, which asks for the password:
+
+```sh
 docker compose exec server cortex-server init --admin <name> --email <email>
-docker compose exec server cortex-server pair <name>    # prints a code to pair the app
+docker compose exec server cortex-server password <name>   # set or reset anyone's password
 ```
 
 The image is `ghcr.io/pawtaetoe/cortex-server`. The comments in each Compose file cover email invites, public page links and off-site Git backups.

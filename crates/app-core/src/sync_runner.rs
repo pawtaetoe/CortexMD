@@ -451,9 +451,8 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(MemoryStore::new(true));
         let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
-        link.set(true, Some(server.url.clone())).await.unwrap();
-        let code = server.directory.create_pairing_code("alice").unwrap();
-        link.pair(&code, "Laptop").await.unwrap();
+        let alice = server.login("alice").await;
+        link.connect(&server.url, &alice, "Laptop").await.unwrap();
         let copy = open_copy(&dir.path().join("copy"), &dir.path().join("cache")).unwrap();
         let copy = VaultService::start(Some(copy)).unwrap();
         let link = Arc::new(link);

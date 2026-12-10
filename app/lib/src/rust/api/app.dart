@@ -88,6 +88,14 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> createPage({required String side});
 
+  Future<ServerState> createServerAdmin({
+    required String server,
+    required String name,
+    required String email,
+    required String password,
+    required String deviceName,
+  });
+
   Future<SpaceInfo> createSpace({required String name});
 
   Future<String> createSubPage({required String parent});
@@ -101,8 +109,6 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String id,
     required int index,
   });
-
-  Future<DeviceCode> deviceCode();
 
   Future<List<DeviceEntry>> devices();
 
@@ -331,6 +337,7 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<ServerState> joinServer({
     required String server,
     required String code,
+    required String password,
     required String deviceName,
   });
 
@@ -406,8 +413,6 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<SideTree>> pageTrees();
 
-  Future<ServerState> pairServer({required String code, required String deviceName});
-
   Future<PeerList> peers();
 
   Future<List<PickPerson>> peopleToPick();
@@ -468,6 +473,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<SearchHit>> search({required String query});
 
+  Future<bool> serverNeedsAdmin({required String server});
+
   Future<List<ServerPerson>> serverPeople();
 
   Future<ServerState> serverState();
@@ -519,6 +526,13 @@ abstract class CortexApp implements RustOpaqueInterface {
   List<SharedMark> sharedMarks();
 
   Future<void> signInByEmail({required String server, required String email});
+
+  Future<ServerState> signInToServer({
+    required String server,
+    required String email,
+    required String password,
+    required String deviceName,
+  });
 
   Future<ChangeDiff> spaceChangeDiff({required String path, required String commit});
 

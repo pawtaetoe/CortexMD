@@ -1,5 +1,5 @@
-// Bearer tokens and pairing codes: made from the OS random source, stored only as SHA-256
-// hashes, and checked in constant time.
+// Bearer tokens and one-time invite and reset codes: made from the OS random source, stored
+// only as SHA-256 hashes, and checked in constant time.
 
 use std::fmt::Write as _;
 use std::io;
@@ -13,7 +13,7 @@ const SECRET_BYTES: usize = 32;
 const SELECTOR_BYTES: usize = 8;
 // Crockford base32: no I, L, O or U, so a code read aloud or retyped can't be misread.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-// 10 symbols, 50 bits; with the /pair rate limit and 10-minute life, out of guessing range.
+// 10 symbols, 50 bits; with the /join rate limit, out of guessing range.
 const CODE_LEN: usize = 10;
 
 // Which table a token belongs to; a token of one kind never matches the other's.
@@ -75,7 +75,7 @@ impl<'a> PresentedToken<'a> {
     }
 }
 
-// A one-time pairing code for people to type, shown as `XXXXX-XXXXX`.
+// A one-time code for people to read or type, shown as `XXXXX-XXXXX`.
 pub fn new_pairing_code() -> io::Result<String> {
     let mut bytes = [0_u8; CODE_LEN];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;

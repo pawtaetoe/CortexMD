@@ -130,6 +130,9 @@ const localPages = {
 
 const serverPages = {'server:Team notes.md': 'Team notes', 'server:Roadmap.md': 'Roadmap'};
 
+// The password the fake server takes.
+const fakePassword = 'violet kettle orbit';
+
 String _prefix(String side) => side == 'server' ? 'server:' : '';
 
 String _key(String path) => path.replaceFirst(RegExp(r'\.md$'), '');
@@ -802,6 +805,7 @@ class FakeBackend implements Backend {
     user: paired ? 'ada' : null,
     deviceId: paired ? 'this-device' : null,
     active: paired,
+    signedIn: paired,
     tokenSaved: paired,
   );
 
@@ -820,14 +824,62 @@ class FakeBackend implements Backend {
     return _server;
   }
 
+  // Whether the fake server still needs its first admin.
+  var needsAdmin = false;
+  // Each sign-in or admin made: the address, email and device name, never the password.
+  final signIns = <(String, String, String)>[];
+
   @override
-  Future<ServerState> pairServer(String code, String deviceName) async {
-    if (code != 'ABCD-1234') {
-      throw const BridgeError(code: 'PAIRING', message: 'That pairing code isn’t valid.');
+  Future<bool> serverNeedsAdmin(String url) async {
+    if (!url.startsWith('https://')) {
+      throw const BridgeError(
+        code: 'SERVER_OFFLINE',
+        message: 'Couldn’t reach the server. Check the address and that the server is running.',
+      );
     }
+    return needsAdmin;
+  }
+
+  ServerState _signedIn(String url, String email, String deviceName) {
+    signIns.add((url, email, deviceName));
+    serverUrl = url;
     paired = true;
     pages['server'] = {...serverPages};
     return _server;
+  }
+
+  @override
+  Future<ServerState> signInToServer({
+    required String url,
+    required String email,
+    required String password,
+    required String deviceName,
+  }) async {
+    if (password != fakePassword) {
+      throw const BridgeError(
+        code: 'NOT_FOUND',
+        message: 'That email and password don’t match. Check them and try again.',
+      );
+    }
+    return _signedIn(url, email, deviceName);
+  }
+
+  @override
+  Future<ServerState> createServerAdmin({
+    required String url,
+    required String name,
+    required String email,
+    required String password,
+    required String deviceName,
+  }) async {
+    if (password.length < 8) {
+      throw const BridgeError(
+        code: 'POLICY_DENIED',
+        message: 'Use at least 8 characters for the password.',
+      );
+    }
+    needsAdmin = false;
+    return _signedIn(url, email, deviceName);
   }
 
   @override

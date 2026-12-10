@@ -5,9 +5,10 @@ import '../layout.dart';
 import '../tokens.dart';
 
 class ViewColumn extends StatelessWidget {
-  const ViewColumn({super.key, required this.title, required this.children, this.trailing});
+  const ViewColumn({super.key, this.title, required this.children, this.trailing});
 
-  final String title;
+  // None for New tab, so it doesn't read as a page.
+  final String? title;
   final List<Widget> children;
   // Beside the title, such as the Bin's side switch.
   final Widget? trailing;
@@ -24,28 +25,30 @@ class ViewColumn extends StatelessWidget {
         return ListView(
           padding: EdgeInsets.fromLTRB(side, isPhone(context) ? Space.xl : 56, side, 120),
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: Font.title,
-                        fontWeight: FontWeight.w600,
-                        height: 1.2,
-                        letterSpacing: -0.6,
-                        color: palette.text,
+            if (title case final title?) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: Font.title,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
+                          letterSpacing: -0.6,
+                          color: palette.text,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                ?trailing,
-              ],
-            ),
-            const SizedBox(height: Space.lg),
+                  ?trailing,
+                ],
+              ),
+              const SizedBox(height: Space.lg),
+            ],
             ...children,
           ],
         );

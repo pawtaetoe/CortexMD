@@ -1,4 +1,4 @@
-// Link codes and passwords never reach the request log (docs/05 §2, Secrets at Rest). Its
+// Link codes, invite codes and passwords never reach the request log (docs/05 §2, Secrets at Rest). Its
 // own test binary, so no other test's thread races the scoped log subscriber.
 mod common;
 
@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
-use common::{ADMIN, PUBLIC_URL, TestServer, json};
+use common::{ADMIN, PASSWORD, PUBLIC_URL, TestServer, json};
 use serde_json::json;
 use vault_core::ActorKind;
 
@@ -81,10 +81,19 @@ async fn codes_and_passwords_never_reach_the_log() {
     ] {
         server.send_public(request).await;
     }
+    // Account passwords and invite codes, right and wrong.
+    let wrong = "wrong guess of a password";
+    let new = "amber lantern meadow";
+    let invite = server.directory.invite(ADMIN).unwrap().code;
+    server.login("alice@example.com", PASSWORD, "Phone").await;
+    server.login("alice@example.com", wrong, "Phone").await;
+    server.join(&invite, new, "Tablet").await;
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("/s/{link}/api/page"), "{log}");
     assert!(log.contains("/s/{link}/unlock"), "{log}");
-    for secret in [code, STRONG] {
+    assert!(log.contains("/api/v1/login"), "{log}");
+    assert!(log.contains("/api/v1/join"), "{log}");
+    for secret in [code, STRONG, PASSWORD, wrong, new, &invite] {
         assert!(!log.contains(secret), "{secret} in {log}");
     }
 }

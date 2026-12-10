@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use vault_core::{ErrorCode, VaultError};
 
+use crate::domain::accounts::AccountError;
 use crate::domain::directory::DirectoryError;
 use crate::domain::git::GitError;
 
@@ -18,7 +19,8 @@ pub enum ApiError {
     // A code with words for people, or none.
     Code(ErrorCode, Option<String>),
     Vault(VaultError),
-    // Missing, unknown, revoked or wrong-kind token, or a bad pairing code.
+    // Missing, unknown, revoked or wrong-kind token, a used invite or reset code, or a
+    // wrong sign-in.
     Unauthorized,
     RateLimited(Duration),
     // Logged in full; the client sees only `INTERNAL`.
@@ -144,7 +146,10 @@ impl From<DirectoryError> for ApiError {
     fn from(error: DirectoryError) -> Self {
         let exists = |message: &str| Self::Code(ErrorCode::AlreadyExists, Some(message.into()));
         match error {
-            DirectoryError::InvalidCode => Self::Unauthorized,
+            DirectoryError::InvalidCode | DirectoryError::WrongPassword => Self::Unauthorized,
+            DirectoryError::AlreadyInitialized => {
+                exists("This server already has an admin. Sign in instead.")
+            }
             DirectoryError::DeviceNameTaken => exists(&error.to_string()),
             DirectoryError::EmailTaken => {
                 exists("Someone on this server already has that email address.")
@@ -214,6 +219,18 @@ impl From<DirectoryError> for ApiError {
             DirectoryError::LinkNameTaken => exists("That link name is taken."),
             DirectoryError::Vault(error) => Self::Vault(error),
             other => Self::Internal(other.to_string()),
+        }
+    }
+}
+
+// A weak password is refused in words; a full queue of checks is a short wait.
+impl From<AccountError> for ApiError {
+    fn from(error: AccountError) -> Self {
+        match error {
+            AccountError::Weak(rule) => Self::denied(&rule.to_string()),
+            AccountError::Busy => Self::RateLimited(Duration::from_secs(1)),
+            AccountError::Failed(error) => Self::Internal(error),
+            AccountError::Directory(error) => error.into(),
         }
     }
 }

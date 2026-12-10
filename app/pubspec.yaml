@@ -3,7 +3,7 @@ description: "CortexMD's native app: Flutter over the Rust app-core through flut
 publish_to: 'none'
 # The release's version, read by CI for the release's name and files; Android's
 # versionCode is the CI run number (--build-number).
-version: 0.2.0+1
+version: 0.3.0+1
 
 environment:
   sdk: ^3.13.7

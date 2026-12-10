@@ -13,10 +13,8 @@ use vault_core::{Actor, ActorKind};
 
 use crate::db::links::LinkRow;
 use crate::domain::directory::{DeviceSession, DirectoryError};
-use crate::domain::links::{
-    LinkChange, LinkLevel, LinkScope, MAX_PASSWORD_CHARS, NewLink, PasswordError, PublicLinks,
-    strong_enough,
-};
+use crate::domain::links::{LinkChange, LinkLevel, LinkScope, NewLink, PublicLinks, strong_enough};
+use crate::domain::passwords::{MAX_PASSWORD_CHARS, PasswordError};
 use crate::domain::shares;
 use crate::http::shares::{Via, note, owned};
 use crate::http::sync::on_vault;

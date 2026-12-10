@@ -96,6 +96,15 @@ void main() {
     expect(shellWorkspace(tester).tabs.current.value, const PageTarget('Journal.md', 'Journal'));
   });
 
+  testWidgets('has no page title, and its search box opens the palette', (tester) async {
+    await pumpShell(tester);
+    final view = find.byType(NewTabView);
+    expect(find.descendant(of: view, matching: find.text('New tab')), findsNothing);
+    await tester.tap(find.descendant(of: view, matching: find.text('Search pages')));
+    await tester.pumpAndSettle();
+    expect(shellWorkspace(tester).palette.open.value, isTrue);
+  });
+
   testWidgets('New page makes a page and opens it here', (tester) async {
     final fake = await pumpShell(tester);
     await tester.tap(find.descendant(of: find.byType(NewTabView), matching: find.text('New page')));

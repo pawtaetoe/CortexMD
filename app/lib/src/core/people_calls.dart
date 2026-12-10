@@ -1,6 +1,6 @@
-// What the window asks about people (docs/06 §3, §11; docs/03 §4): join links opened or
-// pasted, sign-in by emailed link, a pairing code for another device, the server's people
-// for its admin, and the user's Share with people. Invite links are shown to copy, never logged.
+// What the window asks about people (docs/06 §3, §11; docs/03 §4): invite and password-reset
+// links opened or pasted, Forgot password, the server's people for its admin, and the user's
+// Share with people. Invite links are shown to copy, never logged; nor are passwords.
 import '../rust/api/app.dart';
 import '../rust/api/people.dart';
 import '../rust/api/settings.dart';
@@ -15,14 +15,13 @@ abstract interface class PeopleCalls {
   // A link this app was started with.
   void joinLinkArrived(String text);
 
-  // Pairs with the link's server; a used or expired code changes nothing.
-  Future<ServerState> joinServer(String server, String code, String deviceName);
+  // Sets the password the link's code allows and signs in at its server; a used or expired
+  // code changes nothing.
+  Future<ServerState> joinServer(String server, String code, String password, String deviceName);
 
-  // The server emails a sign-in link; it answers alike whether the address has an account.
+  // Forgot password: the server emails a reset link; it answers alike whether the address
+  // has an account.
   Future<void> signInByEmail(String server, String email);
-
-  // A 10-minute pairing code for another device of this user.
-  Future<DeviceCode> deviceCode();
 
   Future<List<ServerPerson>> serverPeople();
 
@@ -59,15 +58,12 @@ class RustPeopleCalls implements PeopleCalls {
   void joinLinkArrived(String text) => _app.joinLinkArrived(text: text);
 
   @override
-  Future<ServerState> joinServer(String server, String code, String deviceName) =>
-      _app.joinServer(server: server, code: code, deviceName: deviceName);
+  Future<ServerState> joinServer(String server, String code, String password, String deviceName) =>
+      _app.joinServer(server: server, code: code, password: password, deviceName: deviceName);
 
   @override
   Future<void> signInByEmail(String server, String email) =>
       _app.signInByEmail(server: server, email: email);
-
-  @override
-  Future<DeviceCode> deviceCode() => _app.deviceCode();
 
   @override
   Future<List<ServerPerson>> serverPeople() => _app.serverPeople();

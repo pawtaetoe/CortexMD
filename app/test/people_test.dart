@@ -7,6 +7,7 @@ import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/notice_layer.dart';
 import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -56,21 +57,51 @@ Future<void> _tapShown(WidgetTester tester, Finder target) async {
 
 void main() {
   group('Join links', () {
-    testWidgets('a link CortexMD opened with asks to join, then pairs', (tester) async {
+    testWidgets('an invite asks for a password to choose, then signs in', (tester) async {
       final fake = FakeBackend()..paired = false;
       fake.people.joinLinkArrived(_invite);
       await pumpShell(tester, backend: fake);
       await tester.pumpAndSettle();
 
       expect(find.text('Join cortex.example.com?'), findsOneWidget);
-      expect(find.text('INVITE-1'), findsOneWidget);
+      // The code stays out of sight; the password is what the person types.
+      expect(find.text('INVITE-1'), findsNothing);
       await tester.tap(find.text('Join'));
       await tester.pumpAndSettle();
+      expect(find.text('Choose a password first.'), findsOneWidget);
 
+      final password = _field('Choose a password');
+      expect(tester.widget<TextField>(password).autofillHints, [AutofillHints.newPassword]);
+      await tester.enterText(password, 'short');
+      await tester.tap(find.text('Join'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use at least 8 characters for the password.'), findsOneWidget);
+      expect(fake.people.joins, isEmpty);
+
+      await tester.enterText(password, fakePassword);
+      await tester.tap(find.text('Join'));
+      await tester.pumpAndSettle();
       expect(fake.people.joins.single.$1, 'https://cortex.example.com');
       expect(find.byType(JoinSheet), findsNothing);
       expect(
         find.text('Joined cortex.example.com. Its pages show in the sidebar.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a reset link asks for a new password', (tester) async {
+      final fake = FakeBackend()..paired = false;
+      fake.people.joinLinkArrived('$_invite&reset=1');
+      await pumpShell(tester, backend: fake);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Choose a new password'), findsOneWidget);
+      await tester.enterText(_field('New password'), fakePassword);
+      await tester.tap(find.text('Save and sign in'));
+      await tester.pumpAndSettle();
+      expect(fake.people.joins, hasLength(1));
+      expect(
+        find.text('Password changed. You’re signed in to cortex.example.com.'),
         findsOneWidget,
       );
     });
@@ -81,9 +112,13 @@ void main() {
       await pumpShell(tester, backend: fake);
       await tester.pumpAndSettle();
 
+      await tester.enterText(_field('Choose a password'), fakePassword);
       await tester.tap(find.text('Join'));
       await tester.pumpAndSettle();
-      expect(find.text('That invite was already used. Ask for a new one.'), findsOneWidget);
+      expect(
+        find.text('That link isn’t valid anymore: it was used or has expired. Ask for a new one.'),
+        findsOneWidget,
+      );
       expect(fake.paired, isFalse);
     });
 
@@ -100,14 +135,14 @@ void main() {
       );
     });
 
-    testWidgets('an invite link pasted as the address turns Save into Join…', (tester) async {
+    testWidgets('an invite link pasted as the address turns Continue into Join…', (tester) async {
       final fake = FakeBackend()
         ..paired = false
         ..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
 
-      await tester.enterText(_field('Address'), _invite);
+      await tester.enterText(_field('Server address'), _invite);
       await tester.pump();
       await tester.tap(find.text('Join…'));
       await tester.pumpAndSettle();
@@ -116,21 +151,25 @@ void main() {
   });
 
   group('Account', () {
-    testWidgets('before pairing, sign-in by email sends a link', (tester) async {
+    testWidgets('Forgot password emails a reset link to the address typed', (tester) async {
       final fake = FakeBackend()
         ..paired = false
         ..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
+      await _tapShown(tester, find.text('Continue'));
 
-      await tester.enterText(_field('Email'), 'ada@example.com');
-      await tester.tap(find.text('Email me a link'));
-      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(of: find.byType(ServerSignIn), matching: _field('Email')),
+        'ada@example.com',
+      );
+      await _tapShown(tester, find.text('Forgot password?'));
+      await _tapShown(tester, find.text('Email me a link'));
       expect(fake.people.emailed, ['ada@example.com']);
       expect(
         find.text(
-          'If ada@example.com has an account on cortex.example.com, a sign-in link is on its '
-          'way. Open it on this device.',
+          'If ada@example.com has an account on cortex.example.com, a link to choose a new '
+          'password is on its way. Open it on this device.',
         ),
         findsOneWidget,
       );
@@ -169,19 +208,15 @@ void main() {
       expect(find.descendant(of: account, matching: find.text('Ada Lovelace')), findsOneWidget);
     });
 
-    testWidgets('Add device shows a code with Copy and New code', (tester) async {
+    testWidgets('Devices lists the account’s devices with no pairing code', (tester) async {
       await pumpShell(
         tester,
         backend: FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com',
       );
       await _openSettings(tester);
-      await _scrollTo(tester, find.text('Add device'));
-      await tester.tap(find.text('Add device'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('WXYZ-5678'), findsOneWidget);
-      expect(find.text('Copy code'), findsOneWidget);
-      expect(find.text('New code'), findsOneWidget);
+      await _scrollTo(tester, find.text('Laptop (this device)'));
+      expect(find.text('Add device'), findsNothing);
+      expect(find.textContaining('sign in on it with your email and password'), findsOneWidget);
     });
 
     testWidgets('an invite shows its link once, and removing a person needs their name', (

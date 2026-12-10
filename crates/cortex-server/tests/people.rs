@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
-use common::{ADMIN, RecordingMailer, SERVER_URL, TestServer, bytes, idle_worker, json};
+use common::{ADMIN, PASSWORD, RecordingMailer, SERVER_URL, TestServer, bytes, idle_worker, json};
 use cortex_server::db::users::{self, NewUser};
-use cortex_server::db::{ServerDb, login_codes, now, pairing_codes};
+use cortex_server::db::{ServerDb, login_codes, now};
 use cortex_server::domain::secrets::{hash, normalize_code};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -38,9 +38,9 @@ async fn sign_in(server: &TestServer, email: &str) -> axum::response::Response {
         .await
 }
 
-// The device token a code pairs, or the failing status.
+// The device token joining with a code gives, setting `PASSWORD`, or the failing status.
 async fn pair_with(server: &TestServer, code: &str) -> Result<String, StatusCode> {
-    let response = server.pair(code, "Phone").await;
+    let response = server.join(code, PASSWORD, "Phone").await;
     match response.status() {
         StatusCode::OK => Ok(json(response).await["token"].as_str().unwrap().to_owned()),
         status => Err(status),
@@ -249,8 +249,7 @@ async fn expired_codes_do_not_pair() {
         past,
     )
     .unwrap();
-    pairing_codes::insert(db.conn(), &code_hash("CCCCC-CCCCC"), server.admin.id, past).unwrap();
-    for code in ["AAAAA-AAAAA", "BBBBB-BBBBB", "CCCCC-CCCCC"] {
+    for code in ["AAAAA-AAAAA", "BBBBB-BBBBB"] {
         assert_eq!(
             pair_with(&server, code).await,
             Err(StatusCode::UNAUTHORIZED),

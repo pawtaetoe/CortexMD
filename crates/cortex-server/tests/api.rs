@@ -21,7 +21,7 @@ async fn init_makes_one_admin_with_a_vault() {
     assert_eq!(server.admin.vault_id.len(), 16);
     let again = server
         .directory
-        .init_admin("bob", "bob@example.com", |vault_id| {
+        .init_admin("bob", "bob@example.com", None, |vault_id| {
             create_vault(&server.data, vault_id)
         });
     assert!(matches!(again, Err(DirectoryError::AlreadyInitialized)));
@@ -35,56 +35,18 @@ async fn init_refuses_bad_names_and_emails_and_keeps_nothing() {
     let directory = cortex_server::domain::directory::Directory::open(&data.server_db()).unwrap();
     let make = |vault_id: &str| create_vault(&data, vault_id);
     assert!(matches!(
-        directory.init_admin("Alice", "alice@example.com", make),
+        directory.init_admin("Alice", "alice@example.com", None, make),
         Err(DirectoryError::InvalidUserName),
     ));
     assert!(matches!(
-        directory.init_admin("alice", "alice", make),
+        directory.init_admin("alice", "alice", None, make),
         Err(DirectoryError::InvalidEmail),
     ));
-    let failed = directory.init_admin("alice", "alice@example.com", |_| {
+    let failed = directory.init_admin("alice", "alice@example.com", None, |_| {
         Err(vault_core::VaultError::ReadOnly)
     });
     assert!(matches!(failed, Err(DirectoryError::Vault(_))));
     assert!(directory.users().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn pairing_issues_a_device_token_once_per_code() {
-    let server = TestServer::start(&[], idle_worker()).await;
-    let code = server.directory.create_pairing_code(ADMIN).unwrap();
-    let response = server.pair(&code.to_lowercase(), "Alice's Laptop").await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let paired = json(response).await;
-    assert_eq!(paired["user"], ADMIN);
-    assert_eq!(paired["device_id"], "alice-alice-s-laptop");
-    let token = paired["token"].as_str().unwrap();
-    assert!(token.starts_with("cxd_"));
-
-    let reused = server.pair(&code, "Another").await;
-    assert_eq!(reused.status(), StatusCode::UNAUTHORIZED);
-    assert!(bytes(reused).await.is_empty());
-
-    let second = server.directory.create_pairing_code(ADMIN).unwrap();
-    let response = server.pair(&second, "alice's laptop").await;
-    assert_eq!(json(response).await["device_id"], "alice-alice-s-laptop-2");
-
-    let devices = server.directory.devices().unwrap();
-    assert_eq!(devices.len(), 2);
-    assert_eq!(devices[0].name, "Alice's Laptop");
-}
-
-#[tokio::test]
-async fn unknown_codes_fail_and_pairing_is_rate_limited() {
-    let server = TestServer::start(&[], idle_worker()).await;
-    for _ in 0..10 {
-        let response = server.pair("AAAAA-AAAAA", "Phone").await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-    let code = server.directory.create_pairing_code(ADMIN).unwrap();
-    let limited = server.pair(&code, "Phone").await;
-    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(limited.headers().contains_key(header::RETRY_AFTER));
 }
 
 #[tokio::test]

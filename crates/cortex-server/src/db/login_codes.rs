@@ -1,4 +1,5 @@
-// Invite and sign-in codes (docs/06 §3), kept as hashes like pairing codes.
+// Invite and password-reset codes (docs/06 §3), kept only as hashes. A reset code is kind
+// `signin`, the name it had when it signed a device in by email.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -44,7 +45,7 @@ pub fn delete_of_user(conn: &Connection, user_id: i64, kind: LoginKind) -> DbRes
     Ok(())
 }
 
-// Uses up a live code in one statement, so it pairs at most once; its user, if it was live.
+// Uses up a live code in one statement, so it works at most once; its user, if it was live.
 pub fn consume(conn: &Connection, code_hash: &str) -> DbResult<Option<i64>> {
     conn.query_row(
         "DELETE FROM login_codes

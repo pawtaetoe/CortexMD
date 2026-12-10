@@ -26,9 +26,8 @@ use vault_core::{MAX_ATTACHMENT_BYTES, Vault};
 use crate::db::links::LinkRow;
 use crate::domain::client_ip::IpKey;
 use crate::domain::link_guard::Failed;
-use crate::domain::links::{
-    LinkScope, PasswordError, PublicLinks, SESSION_COOKIE_PREFIX, SESSION_SECS,
-};
+use crate::domain::links::{LinkScope, PublicLinks, SESSION_COOKIE_PREFIX, SESSION_SECS};
+use crate::domain::passwords::PasswordError;
 use crate::domain::shares::{self, Grant, ShareView};
 use crate::domain::vault_host::HostedVault;
 use crate::http::{ApiError, AppState, blocking, log_request};

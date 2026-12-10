@@ -21,9 +21,10 @@ use crate::domain::git_worker::WorkerSettings;
 use crate::domain::github::ServerGitHub;
 use crate::domain::github_worker::{GitHubWorker, GitHubWorkerContext, REFRESH_EVERY};
 use crate::domain::link_guard::LinkGuard;
-use crate::domain::links::{LinkKey, Passwords, PublicLinks};
+use crate::domain::links::{LinkKey, PublicLinks};
 use crate::domain::mail::{Mail, SmtpMailer};
 use crate::domain::mirror_thread::MirrorThread;
+use crate::domain::passwords::Passwords;
 use crate::domain::presence::{Presence, SystemClock};
 use crate::domain::vault_host::VaultHost;
 use crate::http::{AppState, public_router, router};
@@ -41,7 +42,11 @@ pub async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     }
     let directory = Arc::new(Directory::open(&data.server_db())?);
     if directory.users()?.is_empty() {
-        tracing::warn!("No users yet: run `cortex-server init --admin <name> --email <email>`");
+        // Whoever reaches a server without users can make themself its admin.
+        tracing::warn!(
+            "No users yet: run `cortex-server init --admin <name> --email <email>`, or create \
+            the admin in the app before others can reach this server"
+        );
     }
     let events = EventBus::default();
     let git = Arc::new(Git::new(config.backup_key.as_deref(), &data.known_hosts()));

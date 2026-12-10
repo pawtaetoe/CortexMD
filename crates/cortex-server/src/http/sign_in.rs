@@ -1,6 +1,7 @@
-// `POST /api/v1/signin { email }` (docs/06 §3): always `202` with no body, so it never says
-// whether an address has an account. The address is only queued; the lookup and the email
-// happen off the request path (`domain::sign_in`). Rate-limited per client IP and address.
+// `POST /api/v1/signin { email }` (docs/06 §3), Forgot password: always `202` with no body,
+// so it never says whether an address has an account. The address is only queued; the lookup
+// and the reset email happen off the request path (`domain::sign_in`). Rate-limited per
+// client IP and address.
 
 use std::net::SocketAddr;
 use std::time::Instant;
@@ -38,8 +39,7 @@ pub async fn sign_in(
         .sign_in_ip_limit
         .check(ip, now)
         .map_err(ApiError::RateLimited)?;
-    let email = request.email.trim().to_ascii_lowercase();
-    if email.len() <= MAX_EMAIL_CHARS {
+    if let Some(email) = address_key(&request.email) {
         state
             .sign_in_address_limit
             .check(email.clone(), now)
@@ -47,4 +47,10 @@ pub async fn sign_in(
         queue.request(email);
     }
     Ok(StatusCode::ACCEPTED)
+}
+
+// An address as rate limits count it: trimmed and lower-cased; `None` when too long for mail.
+pub(super) fn address_key(email: &str) -> Option<String> {
+    let email = email.trim().to_ascii_lowercase();
+    (email.len() <= MAX_EMAIL_CHARS).then_some(email)
 }

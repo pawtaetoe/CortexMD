@@ -385,12 +385,17 @@ class Workspace {
   // A link pasted into Settings opens the Join sheet; throws when it isn't one.
   void offerJoin(String text) => joinLink.value = backend.people.readJoinLink(text);
 
-  // Joins the link's server once the user confirmed; the sheet shows a failure.
-  Future<void> join(JoinLink link, String deviceName) async {
-    await backend.people.joinServer(link.server, link.code, deviceName);
+  // Sets the password the link allows and signs in at its server once the user confirmed;
+  // the sheet shows a failure.
+  Future<void> join(JoinLink link, String password, String deviceName) async {
+    await backend.people.joinServer(link.server, link.code, password, deviceName);
     joinLink.value = null;
     await refreshTrees();
-    notices.say('Joined ${link.host}. Its pages show in the sidebar.');
+    notices.say(
+      link.reset
+          ? 'Password changed. You’re signed in to ${link.host}.'
+          : 'Joined ${link.host}. Its pages show in the sidebar.',
+    );
   }
 
   // Import from Notion… (docs/03 §6): picks the export, follows its progress, then opens the

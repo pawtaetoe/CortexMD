@@ -19,7 +19,7 @@ use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup, root_folder};
 use crate::sync_runner::RunOutcome;
 use crate::sync_runner::tests::{put, text};
 
-// One member's device: its pairing, personal vault (for orphans) and spaces.
+// One member's device: its sign-in, personal vault (for orphans) and spaces.
 pub(crate) struct Device {
     pub(crate) dir: tempfile::TempDir,
     pub(crate) link: Arc<ServerLink>,
@@ -35,8 +35,8 @@ pub(crate) async fn device(server: &Running, user: &str, name: &str) -> Device {
         dir.path().to_path_buf(),
         Arc::new(MemoryStore::new(true)),
     ));
-    let code = server.directory.create_pairing_code(user).unwrap();
-    link.join(&server.url, &code, name).await.unwrap();
+    let credentials = server.login(user).await;
+    link.connect(&server.url, &credentials, name).await.unwrap();
     std::fs::create_dir(dir.path().join("me")).unwrap();
     let vault = Vault::open(dir.path().join("me"), &dir.path().join("me-cache")).unwrap();
     let personal = VaultService::start(Some(vault)).unwrap();

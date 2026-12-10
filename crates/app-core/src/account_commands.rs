@@ -19,8 +19,8 @@ const MAX_DISPLAY_NAME_LEN: usize = 64;
 const DISPLAY_NAME_RULE: &str = "Use up to 64 characters, on one line.";
 
 pub(crate) const REFUSED: &str =
-    "The server no longer accepts this device. Pair it again in Settings → Server.";
-const NOT_PAIRED: &str = "Turn on Server and pair this device first.";
+    "The server no longer accepts this device. Sign in again in Settings → Server.";
+const NOT_PAIRED: &str = "Turn on Server and sign in first.";
 const ADMIN_ONLY: &str = "Only the server’s admin can do that.";
 const UNEXPECTED: &str =
     "The server answered in a way CortexMD doesn’t understand. Check that both are up to date.";
@@ -113,13 +113,6 @@ pub struct Device {
     created_at: i64,
     last_seen_at: Option<i64>,
     current: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceCode {
-    code: String,
-    expires_at: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -275,14 +268,6 @@ impl App {
         Ok(Some(info(self).await))
     }
 
-    pub async fn server_device_code(&self) -> CommandResult<DeviceCode> {
-        let session = session(&self.server).await?;
-        let api = self.server.api();
-        api.post_empty(&session, "/api/v1/devices/code")
-            .await
-            .map_err(failed)
-    }
-
     pub async fn server_agent_tokens(&self) -> CommandResult<Vec<AgentToken>> {
         let session = session(&self.server).await?;
         let api = self.server.api();
@@ -377,26 +362,19 @@ mod tests {
     use super::*;
     use crate::agent_token::tests::MemoryStore;
     use crate::server_api::tests::serve;
+    use crate::server_link::tests::{stub_sign_in, with_stub_sign_in};
 
-    // A server pairing `alice` as `alice-laptop`, with the routes each test adds.
+    // A server signing `alice` in as `alice-laptop`, with the routes each test adds.
     async fn paired(routes: Router) -> (ServerLink, tempfile::TempDir) {
-        let app = routes.route(
-            "/api/v1/pair",
-            post(|| async {
-                axum::Json(
-                    json!({ "user": "alice", "device_id": "alice-laptop", "token": "cxd_a_b" }),
-                )
-            }),
-        );
-        let (url, _) = serve(app).await;
+        let (url, _) = serve(with_stub_sign_in(routes)).await;
         let dir = tempfile::tempdir().unwrap();
         let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(true)));
-        link.join(&url, "ABCDE-FGHIJ", "Laptop").await.unwrap();
+        stub_sign_in(&link, &url).await;
         (link, dir)
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn nothing_is_asked_before_pairing() {
+    async fn nothing_is_asked_before_signing_in() {
         let dir = tempfile::tempdir().unwrap();
         let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(true)));
         let error = me(&link).await.unwrap_err();
@@ -503,7 +481,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_refused_device_is_told_to_pair_again() {
+    async fn a_refused_device_is_told_to_sign_in_again() {
         let routes = Router::new().route(
             "/api/v1/me",
             get(|| async { axum::http::StatusCode::UNAUTHORIZED }),

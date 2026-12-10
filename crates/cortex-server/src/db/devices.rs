@@ -114,6 +114,15 @@ pub fn revoke(conn: &Connection, device_id: &str, user_id: Option<i64>) -> DbRes
     Ok(changed == 1)
 }
 
+// Revokes every live device of `user_id`.
+pub fn revoke_all_of(conn: &Connection, user_id: i64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE devices SET revoked = 1 WHERE user_id = ?1 AND revoked = 0",
+        params![user_id],
+    )?;
+    Ok(())
+}
+
 pub fn touch(conn: &Connection, device_id: &str) -> DbResult<()> {
     let at = now();
     conn.execute(

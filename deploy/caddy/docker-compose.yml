@@ -7,7 +7,8 @@
 #   to it, and uncomment its block in the Caddyfile and the CORTEX_PUBLIC_* lines below.
 # - docker compose up -d
 # - docker compose exec server cortex-server init --admin <name> --email <email>
-# - docker compose exec server cortex-server pair <name>
+#   (asks for the admin's password), before the address is reachable from outside.
+# - In the app, Settings → Server: type the address, Continue, then sign in.
 
 services:
   caddy:
@@ -28,7 +29,7 @@ services:
     networks: [internal]
 
   server:
-    image: ghcr.io/pawtaetoe/cortex-server:0.2.0
+    image: ghcr.io/pawtaetoe/cortex-server:0.3.0
     restart: unless-stopped
     init: true
     environment:
@@ -42,7 +43,7 @@ services:
       # CORTEX_PUBLIC_PROXY: caddy
       # With a backup deploy key (see below):
       # CORTEX_BACKUP_KEY: /run/secrets/backup_key
-      # Email for invites and sign-in links, over TLS (465, or STARTTLS on any other port).
+      # Email for invites and password resets, over TLS (465, or STARTTLS on any other port).
       # Put the password in ./secrets/smtp_password and uncomment its secret below too.
       # CORTEX_SERVER_URL is where apps reach this server; emailed links point there.
       # CORTEX_SERVER_URL: https://${CORTEX_DOMAIN}

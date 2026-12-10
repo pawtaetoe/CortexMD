@@ -139,6 +139,7 @@ pub(crate) struct Server {
     pub user: Option<String>,
     pub device_id: Option<String>,
     pub active: bool,
+    pub signed_in: bool,
     pub token_saved: bool,
 }
 

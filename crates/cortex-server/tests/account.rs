@@ -5,7 +5,6 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::{ADMIN, TestServer, idle_worker, json};
-use cortex_server::db::now;
 use serde_json::{Value, json};
 
 async fn ok_json(
@@ -132,21 +131,6 @@ async fn revoking_this_device_signs_it_out() {
         server.get("/api/v1/me", Some(&laptop)).await.status(),
         StatusCode::UNAUTHORIZED,
     );
-}
-
-#[tokio::test]
-async fn add_device_gives_a_ten_minute_code_for_the_same_user() {
-    let server = TestServer::start(&["bob"], idle_worker()).await;
-    let bobs = server.paired_token("bob", "Laptop").await;
-    let before = now();
-    let issued = ok_json(&server, Method::POST, "/api/v1/devices/code", &bobs, None).await;
-    let expires_at = issued["expiresAt"].as_i64().unwrap();
-    assert!(
-        (before + 600..=now() + 600).contains(&expires_at),
-        "{expires_at}"
-    );
-    let response = server.pair(issued["code"].as_str().unwrap(), "Phone").await;
-    assert_eq!(json(response).await["user"], "bob");
 }
 
 #[tokio::test]

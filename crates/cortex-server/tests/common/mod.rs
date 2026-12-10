@@ -333,10 +333,17 @@ impl TestServer {
     // A device token for `user`, who is given `PASSWORD`. The device is added as a sign-in
     // adds it, without the route, so its per-address limit never counts helpers.
     pub async fn paired_token(&self, user: &str, device_name: &str) -> String {
-        let hash = self.passwords.hash(PASSWORD.to_owned()).await.unwrap();
-        let found = self.directory.set_password(user, &hash).unwrap();
+        // The password is set once, since replacing it signs out the user's devices.
+        let email = self.directory.user(user).unwrap().email;
+        let (id, hash) = match self.directory.password_of(&email).unwrap() {
+            Some(found) => found,
+            None => {
+                let hash = self.passwords.hash(PASSWORD.to_owned()).await.unwrap();
+                (self.directory.set_password(user, &hash).unwrap().id, hash)
+            }
+        };
         self.directory
-            .add_device(found.id, &hash, device_name)
+            .add_device(id, &hash, device_name)
             .unwrap()
             .token
     }

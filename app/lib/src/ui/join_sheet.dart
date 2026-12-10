@@ -163,7 +163,7 @@ class _JoinSheetState extends State<JoinSheet> {
             Text(
               reset
                   ? 'Your account on $host gets this new password, and this device signs in '
-                        'with it. Your other devices stay signed in.'
+                        'with it. Your other devices are signed out.'
                   : 'Choose the password for your account on the CortexMD server at $host. '
                         'This device signs in with it, and the pages you share there show in '
                         'the sidebar. Pages under This device stay here.',

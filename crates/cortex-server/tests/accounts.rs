@@ -268,11 +268,37 @@ async fn forgot_password_mails_a_link_that_sets_a_new_one() {
             .status(),
         StatusCode::OK
     );
-    // A reset leaves other devices signed in.
+    // A reset signs out the devices signed in before it.
     assert_eq!(
         server.get("/api/v1/me", Some(&old_device)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let phone = json(response).await;
+    let phone_token = phone["token"].as_str().unwrap();
+    assert_eq!(
+        server.get("/api/v1/me", Some(phone_token)).await.status(),
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn a_first_password_keeps_devices_and_a_new_one_signs_them_out() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let laptop = server.paired_token(ADMIN, "Laptop").await;
+    // An account from before passwords.
+    let db = ServerDb::open(&server.data.server_db()).unwrap();
+    db.conn()
+        .execute("UPDATE users SET password_hash = NULL", [])
+        .unwrap();
+    let me = |token: String| {
+        let server = &server;
+        async move { server.get("/api/v1/me", Some(&token)).await.status() }
+    };
+
+    server.directory.set_password(ADMIN, "hash-one").unwrap();
+    assert_eq!(me(laptop.clone()).await, StatusCode::OK);
+    server.directory.set_password(ADMIN, "hash-two").unwrap();
+    assert_eq!(me(laptop).await, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

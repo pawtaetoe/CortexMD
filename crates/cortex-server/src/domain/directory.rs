@@ -523,19 +523,20 @@ impl Directory {
         self.db().in_transaction(|tx| {
             let user_id =
                 login_codes::consume(tx, &code_hash)?.ok_or(DirectoryError::InvalidCode)?;
-            if !users::set_password_hash(tx, user_id, password_hash)? {
+            if users::by_id(tx, user_id)?.is_none() {
                 return Err(DirectoryError::InvalidCode);
             }
+            replace_password(tx, user_id, password_hash)?;
             issue_device(tx, stored_user(tx, user_id)?, device_name, issued)
         })
     }
 
-    // Sets or resets `user`'s password, as the admin does from the CLI. Their devices stay.
+    // Sets or resets `user`'s password, as the admin does from the CLI.
     pub fn set_password(&self, user: &str, password_hash: &str) -> DirectoryResult<UserRow> {
         self.db().in_transaction(|tx| {
             let user = users::by_name(tx, user)?
                 .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
-            users::set_password_hash(tx, user.id, password_hash)?;
+            replace_password(tx, user.id, password_hash)?;
             Ok(user)
         })
     }
@@ -785,6 +786,16 @@ fn insert_admin(
     )?;
     create_vault(&vault_id)?;
     Ok(id)
+}
+
+// Sets `user_id`'s password. Replacing an existing one signs out all their devices;
+// a first password (accounts from before passwords) leaves them signed in.
+fn replace_password(tx: &Transaction, user_id: i64, password_hash: &str) -> DirectoryResult<()> {
+    if users::password_hash(tx, user_id)?.is_some() {
+        devices::revoke_all_of(tx, user_id)?;
+    }
+    users::set_password_hash(tx, user_id, password_hash)?;
+    Ok(())
 }
 
 // Stores a device named `device_name` for `user` with `issued`'s token, under a

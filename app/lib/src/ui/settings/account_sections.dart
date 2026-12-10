@@ -84,8 +84,8 @@ class _ForgotPasswordState extends State<ForgotPassword> {
       children: [
         const SizedBox(height: Space.md),
         Text(
-          'The server emails you a link to choose a new password. Your other devices stay '
-          'signed in.',
+          'The server emails you a link to choose a new password. Your other devices are '
+          'signed out.',
           style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
         ),
         const SizedBox(height: Space.sm),

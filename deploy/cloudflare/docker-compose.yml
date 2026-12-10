@@ -9,7 +9,8 @@
 #   the CORTEX_PUBLIC_* lines below (docs/05 §2, Cloudflare Tunnel Setup).
 # - docker compose up -d
 # - docker compose exec server cortex-server init --admin <name> --email <email>
-# - docker compose exec server cortex-server pair <name>
+#   (asks for the admin's password), before the address is reachable from outside.
+# - In the app, Settings → Server: type the address, Continue, then sign in.
 
 services:
   server:
@@ -27,7 +28,7 @@ services:
       # CORTEX_PUBLIC_PROXY: cloudflare
       # With a backup deploy key (see below):
       # CORTEX_BACKUP_KEY: /run/secrets/backup_key
-      # Email for invites and sign-in links, over TLS (465, or STARTTLS on any other port).
+      # Email for invites and password resets, over TLS (465, or STARTTLS on any other port).
       # Put the password in ./secrets/smtp_password and uncomment its secret below too.
       # CORTEX_SERVER_URL is where apps reach this server; emailed links point there.
       # CORTEX_SERVER_URL: https://sync.notes.example.com

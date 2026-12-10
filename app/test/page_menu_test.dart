@@ -1,6 +1,8 @@
 // The page menu (docs/03 §4; the React app's PageMenu): one menu from the page's ⋯, a row's
 // ⋯, a right-click or a long press, its entries by what the page allows, and each entry's
 // action.
+import 'dart:convert';
+
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
@@ -100,6 +102,12 @@ bool _titleSelected(WidgetTester tester, String title) {
   return field.focusNode.hasFocus && selection.start == 0 && selection.end == title.length;
 }
 
+// The properties the last save wrote (the fake backend's frontmatter is their JSON).
+Map<String, Object?> _savedProperties(FakeBackend backend) {
+  final saved = backend.savedFrontmatter.last;
+  return (jsonDecode(saved.substring(4, saved.length - 5)) as Map).cast<String, Object?>();
+}
+
 // Keeps what Clipboard.setData writes in `copied`.
 void _watchClipboard(WidgetTester tester, void Function(String? text) copied) {
   final messenger = tester.binding.defaultBinaryMessenger;
@@ -116,10 +124,19 @@ void main() {
       await pumpShell(tester);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
-      // The open page also lists the properties it can add (page_menu_properties_test).
+      // The open page also lists the properties it can add (page_menu_properties_test), and
+      // the agent entries after the strips, apart from the everyday ones.
       final added = ['Add property…'];
+      const agent = ['Agent', 'Agent access', 'Read only', 'Request agent review…'];
       final at = _everything.indexOf('Layout');
-      expect(_entries(tester), [..._everything.take(at), ...added, ..._everything.skip(at)]);
+      final more = _everything.indexOf('More…');
+      expect(_entries(tester), [
+        ..._everything.take(at),
+        ...added,
+        ..._everything.skip(at).take(more - at),
+        ...agent,
+        'More…',
+      ]);
       expect(find.text('Share…'), findsNothing);
       expect(find.text('Make into a space…'), findsNothing);
     });
@@ -303,6 +320,124 @@ void main() {
       expect(counts.of(TabFace), 0);
       expect(counts.of(MainArea), 0);
       expect(counts.of(PageBody), 0);
+    });
+  });
+
+  group('Request agent review', () {
+    const asked = 'Copied the review prompt for your agent.';
+
+    Future<void> request(WidgetTester tester, String mode) async {
+      await _pageMenu(tester);
+      await _choose(tester, 'Request agent review…');
+      await _choose(tester, mode);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('on a Local page with only Local showing, asks for comments only', (tester) async {
+      String? copied;
+      final backend = await pumpShell(tester);
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments only');
+      expect(
+        copied,
+        'Please review the CortexMD page “Journal” (Journal.md) with the kb_review_note tool, '
+        'mode comment_only.\n'
+        '1. Read it with kb_read for its text and rev_hash.\n'
+        '2. Comment only: point out problems and ask questions, without rewriting anything. '
+        'Leave out `suggestion`.\n'
+        '3. Quote each passage exactly from one line of the text, with a few more words if it '
+        'repeats.\n'
+        '4. Send every annotation in one kb_review_note call with that rev_hash. Change the '
+        'page no other way.',
+      );
+      expect(find.text(asked), findsOneWidget);
+      expect(_savedProperties(backend)['review_mode'], 'comment_only');
+    });
+
+    testWidgets('on a Server page names it as it is, and asks for changes too', (tester) async {
+      String? copied;
+      final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Roadmap');
+      await request(tester, 'Comments and changes');
+      expect(
+        copied,
+        'Please review the CortexMD page “Roadmap” (Roadmap.md) with the kb_review_note tool, '
+        'mode suggest.\n'
+        '1. Read it with kb_read for its text and rev_hash.\n'
+        '2. Comment, and where a passage should change, give its replacement text as '
+        '`suggestion` (one line).\n'
+        '3. Quote each passage exactly from one line of the text, with a few more words if it '
+        'repeats.\n'
+        '4. Send every annotation in one kb_review_note call with that rev_hash. Change the '
+        'page no other way.',
+      );
+      expect(_savedProperties(backend)['review_mode'], 'suggest');
+    });
+
+    testWidgets('on a Local page while the Server side shows, names it under @local/', (
+      tester,
+    ) async {
+      String? copied;
+      await pumpShell(tester, backend: FakeBackend(paired: true));
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments only');
+      expect(copied, contains('page “Journal” (@local/Journal.md) with'));
+    });
+
+    testWidgets('changes review_mode when it differs', (tester) async {
+      final backend = FakeBackend()..properties['Journal.md'] = {'review_mode': 'comment_only'};
+      await pumpShell(tester, backend: backend);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments and changes');
+      expect(_savedProperties(backend)['review_mode'], 'suggest');
+    });
+
+    testWidgets('leaves the file alone when review_mode already matches', (tester) async {
+      String? copied;
+      final backend = FakeBackend()..properties['Journal.md'] = {'review_mode': 'suggest'};
+      await pumpShell(tester, backend: backend);
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments and changes');
+      expect(copied, contains('mode suggest.'));
+      expect(backend.savedFrontmatter, isEmpty);
+    });
+
+    testWidgets('copies nothing when app-core refuses the mode', (tester) async {
+      String? copied;
+      final backend = FakeBackend();
+      await pumpShell(tester, backend: backend);
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      backend.propertyRefusal = 'review_mode must be one of the listed values.';
+      await request(tester, 'Comments only');
+      expect(copied, isNull);
+      expect(
+        find.text(
+          'Couldn’t ask for a review of Journal. review_mode must be one of the listed values.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('is not offered on a page that can\'t change', (tester) async {
+      final backend = FakeBackend();
+      await pumpShell(tester, backend: backend);
+      shellWorkspace(tester).vaultReadOnly.value = true;
+      await shellWorkspace(tester).refreshTrees();
+      await _open(tester, 'Journal');
+      await _pageMenu(tester);
+      expect(_entries(tester), isNot(contains('Request agent review…')));
+      expect(_entries(tester), contains('Agent access'));
+    });
+
+    testWidgets('is not offered for a page that isn\'t open', (tester) async {
+      await pumpShell(tester);
+      await _rowMenu(tester, 'Journal');
+      expect(_entries(tester), isNot(contains('Request agent review…')));
     });
   });
 

@@ -23,6 +23,7 @@ import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
+import 'agent_review.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
@@ -282,6 +283,9 @@ class Workspace {
 
   // Whether pages may be made, moved or binned on the side of `path`.
   bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
+
+  // Whether the Server side shows, which Local's paths are told apart from by agents.
+  bool get serverShown => sidebar.sections.value.any((section) => section.id == 'server');
 
   // Whether `path` is a page of a vault opened read-only, which its own rights don't say.
   bool lockedByVault(String path) => vaultReadOnly.value && sideOf(path) == 'local';
@@ -753,7 +757,6 @@ class Workspace {
   List<PaletteCommand> _commands() {
     final sections = sidebar.sections.value;
     final sides = sections.where((section) => section.id == 'server' || section.id == 'local');
-    final serverOpen = sections.any((section) => section.id == 'server');
     return [
       PaletteCommand('new-page', 'New page', newPage, keywords: const ['create', 'add']),
       PaletteCommand('today', 'Open Today', openToday, keywords: const ['daily', 'journal']),
@@ -804,6 +807,15 @@ class Workspace {
           () => pickMoveTarget!(open),
           keywords: const ['parent', 'nest', 'organize', 'organise'],
         ),
+      if (tabs.currentPath.value case final open? when canRequestReview(open))
+        for (final mode in ReviewMode.values)
+          PaletteCommand(
+            'review-${mode.value}',
+            'Request agent review: ${mode.label.toLowerCase()}',
+            () => requestAgentReview(open, mode),
+            keywords: mode.keywords,
+            hint: mode.hint,
+          ),
       // The open page's other views, as its menu offers them.
       if (tabs.currentPath.value case final open?)
         for (final mode in PageMode.values)
@@ -839,7 +851,7 @@ class Workspace {
             'New from template: $title',
             () => name(path, title),
             keywords: const ['new', 'template', 'create', 'page'],
-            hint: serverOpen
+            hint: serverShown
                 ? 'A new page from this template, in ${sidebar.section(sideOf(path))?.name ?? 'This device'}'
                 : 'A new page from this template, its placeholders filled',
           ),

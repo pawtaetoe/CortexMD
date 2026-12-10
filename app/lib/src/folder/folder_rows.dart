@@ -81,6 +81,15 @@ const accessLevels = [
   ('agent_managed', 'Agent-managed'),
 ];
 
+// What each level lets agents do, in a line (docs/01 §2).
+const accessHints = {
+  'human_locked': 'Agents can read this note but never change it.',
+  'review_only': 'Agents leave comments and suggestions in the margin.',
+  'append_only': 'Agents add entries under Session Log or Decisions.',
+  'hybrid': 'Agents can edit sections and move the note.',
+  'agent_managed': 'Agents keep this note up to date themselves.',
+};
+
 // Shown elsewhere (the title and icon in the first column) or never (cover, page id).
 const _notColumns = {'title', 'icon', 'cover', 'id'};
 // Keys the property bar knows lead, in its order; the rest follow by name.

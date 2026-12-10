@@ -141,6 +141,78 @@ void main() {
     });
   });
 
+  group('Request agent review', () {
+    testWidgets('the open page offers both, with their hints, and one copies its prompt', (
+      tester,
+    ) async {
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final backend = await pumpShell(tester);
+      await _openJournal(tester);
+      final labels = [
+        for (final command in shellWorkspace(tester).palette.commands()) command.label,
+      ];
+      expect(
+        labels,
+        containsAll([
+          'Request agent review: comments only',
+          'Request agent review: comments and changes',
+        ]),
+      );
+
+      await _openPalette(tester);
+      await tester.enterText(_inPalette(find.byType(TextField)), 'feedback');
+      await tester.pumpAndSettle();
+      expect(
+        _inPalette(find.text('Copy a prompt asking your agent to comment on this page')),
+        findsOneWidget,
+      );
+      expect(
+        _inPalette(find.text('Copy a prompt asking your agent to comment and propose changes')),
+        findsOneWidget,
+      );
+      await tester.tap(_inPalette(find.text('Request agent review: comments and changes')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(
+        copied,
+        contains('page “Journal” (Journal.md) with the kb_review_note tool, mode suggest.'),
+      );
+      expect(find.text('Copied the review prompt for your agent.'), findsOneWidget);
+      expect(backend.savedFrontmatter.last, contains('"review_mode":"suggest"'));
+    });
+
+    testWidgets('"edit" finds only the one that proposes changes', (tester) async {
+      await pumpShell(tester);
+      await _openJournal(tester);
+      await _openPalette(tester);
+      await tester.enterText(_inPalette(find.byType(TextField)), 'edit');
+      await tester.pumpAndSettle();
+      expect(_inPalette(find.text('Request agent review: comments and changes')), findsOneWidget);
+      expect(_inPalette(find.text('Request agent review: comments only')), findsNothing);
+    });
+
+    testWidgets('with no page open there are none', (tester) async {
+      await pumpShell(tester);
+      final ids = [for (final command in shellWorkspace(tester).palette.commands()) command.id];
+      expect(ids.where((id) => id.startsWith('review-')), isEmpty);
+    });
+
+    testWidgets('a page that can\'t change has none', (tester) async {
+      await pumpShell(tester);
+      shellWorkspace(tester).vaultReadOnly.value = true;
+      await shellWorkspace(tester).refreshTrees();
+      await _openJournal(tester);
+      final ids = [for (final command in shellWorkspace(tester).palette.commands()) command.id];
+      expect(ids.where((id) => id.startsWith('review-')), isEmpty);
+    });
+  });
+
   group('headings', () {
     testWidgets('recent pages and commands sit under their headings', (tester) async {
       await pumpShell(tester);

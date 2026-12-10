@@ -17,8 +17,10 @@ Future<void> _pageMenuOf(WidgetTester tester, String title) async {
   await tester.pumpAndSettle();
 }
 
-// Opens the page menu's More submenu.
+// Opens the page menu's More submenu; on a phone the menu scrolls to it.
 Future<void> _moreOf(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('More…'));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('More…'));
   await tester.pumpAndSettle();
 }

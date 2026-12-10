@@ -1,6 +1,7 @@
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/state/agent_review.dart';
 import 'package:cortexmd/src/state/notices.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
 import 'package:cortexmd/src/state/palette_state.dart';
@@ -30,6 +31,37 @@ void main() {
   final rows = rowsOf(localPages, '');
   final local = tree('local', SideKind.local, 'This device', rows);
   final server = tree('server', SideKind.server, 'Synced', rowsOf(serverPages, 'server:'));
+
+  group('agentPath', () {
+    test('a Server page is named as it is', () {
+      expect(agentPath('server:Team notes.md', serverShown: true), 'Team notes.md');
+    });
+
+    test('a Local page is named as it is while only Local shows', () {
+      expect(agentPath('Journal.md', serverShown: false), 'Journal.md');
+      expect(agentPath('Projects/Native app.md', serverShown: false), 'Projects/Native app.md');
+    });
+
+    test('a Local page is named under @local/ while the Server side shows', () {
+      expect(agentPath('Journal.md', serverShown: true), '@local/Journal.md');
+      expect(
+        agentPath('Projects/Native app.md', serverShown: true),
+        '@local/Projects/Native app.md',
+      );
+    });
+
+    test('a space page is named under its slug, whatever shows', () {
+      expect(agentPath('space:team:Plans/Q1.md', serverShown: true), '@team/Plans/Q1.md');
+      expect(agentPath('space:team:Plans/Q1.md', serverShown: false), '@team/Plans/Q1.md');
+    });
+
+    test('a page shared with the user is named under @shared/ and its root', () {
+      expect(
+        agentPath('shared:plan:Plan/Notes.md', serverShown: true),
+        '@shared/plan/Plan/Notes.md',
+      );
+    });
+  });
 
   group('sidebar rows', () {
     test('folded pages hide their sub-pages', () {

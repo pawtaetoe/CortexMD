@@ -163,8 +163,8 @@ sealed class MenuItem {
 }
 
 // One entry of a menu: `checked` marks the current choice, `destructive` reads in red, an
-// `icon` leads it, a `value` (a property's) follows it quietly, and one not `enabled` shows
-// greyed out.
+// `icon` leads it, a `value` (a property's) follows it quietly, a `hint` says in a line under
+// it what it does, and one not `enabled` shows greyed out.
 class MenuEntry extends MenuItem {
   const MenuEntry(
     this.label,
@@ -174,6 +174,7 @@ class MenuEntry extends MenuItem {
     this.icon,
     this.enabled = true,
     this.value,
+    this.hint,
   });
 
   final String label;
@@ -183,6 +184,7 @@ class MenuEntry extends MenuItem {
   final IconData? icon;
   final bool enabled;
   final String? value;
+  final String? hint;
 }
 
 // A group's name over its entries, as the page menu's Properties.
@@ -437,11 +439,22 @@ class _MenuRowState extends State<_MenuRow> {
               const SizedBox(width: Space.sm),
             ],
             Expanded(
-              child: Text(
-                entry.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.ui, color: colour),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: Font.ui, color: colour),
+                  ),
+                  if (entry.hint case final hint?)
+                    Text(
+                      hint,
+                      style: TextStyle(fontSize: Font.small, color: palette.muted, height: 1.3),
+                    ),
+                ],
               ),
             ),
             if (entry.value case final value?) ...[

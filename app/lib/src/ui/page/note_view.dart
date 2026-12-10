@@ -229,7 +229,7 @@ class _PageBodyState extends State<PageBody> {
           : null;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
-    widget.pages.showsProperties(doc.path, _saver.properties);
+    widget.pages.showsSaver(doc.path, _saver);
     _links = PageLinks(
       backend: backend,
       path: doc.path,
@@ -375,7 +375,7 @@ class _PageBodyState extends State<PageBody> {
   @override
   void dispose() {
     widget.pages.closed(widget.doc.path, _edits);
-    widget.pages.hidesProperties(widget.doc.path, _saver.properties);
+    widget.pages.hidesSaver(widget.doc.path, _saver);
     widget.pages.reveal.removeListener(_revealAsked);
     widget.conflicts?.asked.removeListener(_compareAsked);
     _saver.leave();

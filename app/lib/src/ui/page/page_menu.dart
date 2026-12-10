@@ -1,11 +1,14 @@
 // The tools over a page (docs/03 §4): History, and its ⋯ menu, the one menu a page has,
 // opened from the page's ⋯, a sidebar row's ⋯, a right-click on the row or a long press on
 // a phone. Its groups: open, edit and Move to Bin, the properties, the strips for the page's
-// layout, the notes' width and the page's font and text size, then a More submenu of the
-// file's own entries. Pages that can't change offer only what leaves them as they are; a
-// page shared with the user can't be moved, renamed, duplicated or binned.
+// layout, the notes' width and the page's font and text size, the agent entries (access and
+// asking for a review), then a More submenu of the file's own entries. Pages that can't change
+// offer only what leaves them as they are; a page shared with the user can't be moved,
+// renamed, duplicated or binned.
 import 'package:flutter/material.dart';
 
+import '../../folder/folder_rows.dart' show accessHints, accessLevels;
+import '../../state/agent_review.dart';
 import '../../state/appearance.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
@@ -166,6 +169,8 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         onChosen: (size) => fonts.chooseSize(path, size),
       ),
     ],
+    // For people running agents, so after the everyday groups and a divider.
+    _agent(context, workspace, path, writes: writes),
     // The file's own entries, out of the everyday ones; a phone's vault is private to the app.
     [
       MenuEntry(
@@ -231,6 +236,48 @@ List<List<MenuItem>> _properties(
           ]),
         ),
     ],
+  ];
+}
+
+// What agents may do with the open page: its Agent access, which reads Read only until set
+// (docs/01 §2, Safe Default), and asking one for a review. Pages not open in an editor list
+// none, and a page that can't change shows its access greyed out and offers no review.
+List<MenuItem> _agent(
+  BuildContext context,
+  Workspace workspace,
+  String path, {
+  required bool writes,
+}) {
+  final values = workspace.pages.propertiesOf(path);
+  if (values == null) return const [];
+  final policy = values['write_policy'];
+  final level = policy is String && accessHints.containsKey(policy) ? policy : 'human_locked';
+  return [
+    const MenuHeading('Agent'),
+    MenuEntry(
+      'Agent access',
+      () => showMenuFrom(context, [
+        const MenuHeading('Agent access'),
+        for (final (value, label) in accessLevels)
+          MenuEntry(
+            label,
+            () => workspace.setAgentAccess(path, value),
+            checked: value == level,
+            hint: accessHints[value],
+          ),
+      ]),
+      value: accessLevels.firstWhere((each) => each.$1 == level).$2,
+      enabled: writes,
+    ),
+    if (workspace.canRequestReview(path))
+      MenuEntry(
+        'Request agent review…',
+        () => showMenuFrom(context, [
+          const MenuHeading('Request agent review'),
+          for (final mode in ReviewMode.values)
+            MenuEntry(mode.label, () => workspace.requestAgentReview(path, mode), hint: mode.hint),
+        ]),
+      ),
   ];
 }
 

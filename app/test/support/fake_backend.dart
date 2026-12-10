@@ -402,8 +402,14 @@ class FakeBackend implements Backend {
   String _jsonIn(String frontmatter) =>
       frontmatter.isEmpty ? '{}' : frontmatter.replaceAll(RegExp(r'^---\n|\n---\n$'), '');
 
+  // Words app-core refuses property edits with, as for a value of the wrong shape.
+  String? propertyRefusal;
+
   @override
   EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits) {
+    if (propertyRefusal case final refusal?) {
+      throw BridgeError(code: 'FRONTMATTER_INVALID', message: refusal);
+    }
     final properties = {...jsonDecode(_jsonIn(frontmatter)) as Map<String, Object?>};
     for (final MapEntry(:key, :value) in edits.entries) {
       if (value == null) {

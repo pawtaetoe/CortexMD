@@ -102,15 +102,14 @@ jobs:
             echo "Android build of ${GITHUB_SHA::7}. The APK installs directly; the AAB is for Google Play. Desktop builds are in the latest release that has them." > notes.md
           else
             cat > notes.md <<'NOTES'
-          Signing in to your server is now just its address, your email and a password. Pairing codes are gone.
+          A smaller release: a better Notion import, quieter mentions and a clearer Bin.
 
-          ## Updating from 0.2.0
+          ## Updating from 0.3.0
 
-          Update the server and the app together: the 0.2.0 app can't sign in to a 0.3.0 server. Your notes and settings carry over.
+          The app and server work with either version of the other, so update them in any order. Your notes and settings carry over, and nobody is signed out.
 
-          - **Server:** pull `ghcr.io/pawtaetoe/cortex-server:<version>`. Devices that are already signed in stay signed in.
-          - **Passwords:** accounts made before 0.3.0 have no password yet. The admin sets one with `cortex-server password <name>` on the server, or sends a fresh invite link. You need it only to sign in on a new device.
-          - **New server:** after you type its address, the app offers **Create admin account**. You can also run `cortex-server init` on the server, which now asks for a password.
+          - **Server:** pull `ghcr.io/pawtaetoe/cortex-server:<version>`.
+          - **Coming from 0.2.0:** read the 0.3.0 release notes first. The server and app must both move to 0.3.0 or later together, and older accounts need a password.
 
           ### Windows
 
@@ -126,17 +125,10 @@ jobs:
 
           ## What's new
 
-          - Sign in with email and password, like most apps. Invite links ask the new person to pick a password, and **Forgot password** emails a reset link when the server has email set up. A new password signs your account out on every device.
-          - The sidebar's two sides are now called **Synced** and **This device**.
-          - The page menu has an **Agent** group: choose what agents may do with a page, or ask an agent to review it.
-          - On a phone, a shared page's top bar says who else is editing it.
-          - When your notes folder can't be opened, **Try again** opens it once it's back.
-          - Back and forward through a tab's pages with Alt+Left and Alt+Right or the mouse buttons, and the sidebar unfolds to the open page.
-          - Pick dates, times and filter values instead of typing them.
-          - Plainer words throughout, readable faint text, clearer focus rings and bigger small buttons.
-          - A notice above every page when sync stops and needs you.
-          - A formula or diagram that can't be drawn shows a plain sentence, with the details behind a **Details** button.
-          - The Bin empties pages older than 30 days once a day.
+          - **Notion import** keeps your page tree from newer Notion exports, which put sub-pages in folders named after the page, and takes each page's full title from its heading instead of the shortened file name. Database rows are no longer imported twice.
+          - **Mentioned in:** a page named in capitals, such as SIT, is found only where it's written in capitals, so ordinary words like "sit" no longer show up.
+          - **Bin:** the Bin now sits at the foot of the sidebar and is always there, instead of an icon beside each side's heading that looked like "delete". New page on a heading has a tooltip.
+          - **Server admins:** `cortex-server users list` shows whether each account has a password.
 
           The installers aren't signed yet and there are no automatic updates yet: download each new version from this page.
           NOTES

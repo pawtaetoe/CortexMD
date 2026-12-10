@@ -429,6 +429,44 @@ fn database_rows_in_a_folder_named_by_title_or_untitled_join_their_database() {
 }
 
 #[test]
+fn a_title_cut_short_in_its_file_name_is_read_from_the_page_heading() {
+    let mut f = fixture();
+    let all = "Name,Owner\nFix the login page so it remembers the last user,Bea\n";
+    let zip = f.zip(
+        "export.zip",
+        &[
+            (
+                &md("Standup 14 00 → 15 00", HOME_ID),
+                b"# Standup 14:00 \xe2\x86\x92 15:00\n\nNotes.\n",
+            ),
+            (&format!("Bugs {TASKS_ID}_all.csv"), all.as_bytes()),
+            (
+                &format!("Bugs/{}", md("Fix the login page so it remembers", ROW_ID)),
+                b"# Fix the login page so it remembers the last user\n\nOwner: Bea\n\nSteps.\n",
+            ),
+        ],
+    );
+    let imported = f.import(&zip);
+
+    // The row's page matches its CSV row, so no second copy is made.
+    assert_eq!(imported.pages, 3);
+    let standup = format!("{IMPORT}/standup-14-00-15-00.md");
+    assert_eq!(
+        f.properties(&standup).get("title"),
+        Some(&value("Standup 14:00 → 15:00"))
+    );
+    assert_eq!(f.body(&standup), "Notes.\n");
+    let row = format!("{IMPORT}/bugs/fix-the-login-page-so-it-remembers-the-last-user.md");
+    let properties = f.properties(&row);
+    assert_eq!(
+        properties.get("title"),
+        Some(&value("Fix the login page so it remembers the last user"))
+    );
+    assert_eq!(properties.get("owner"), Some(&value("Bea")));
+    assert_eq!(f.body(&row), "Steps.\n");
+}
+
+#[test]
 fn pages_nested_past_the_path_limit_are_shortened_then_left_out() {
     let mut f = fixture();
     let title = |level: usize| format!("{level} {}", "word ".repeat(20).trim_end());

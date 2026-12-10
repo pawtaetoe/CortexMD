@@ -76,6 +76,34 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
     converted
 }
 
+// The page's title as its `# Title` heading has it, as file names cut long titles short and
+// drop some characters; `file_title` when it has none, or the heading adds only an icon.
+pub(crate) fn full_title(text: &str, file_title: &str) -> String {
+    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+    let heading = match heading(&lines) {
+        (_, Some(heading)) if !heading.is_empty() && !heading.ends_with(file_title) => heading,
+        _ => return file_title.to_owned(),
+    };
+    match heading.split_once(' ') {
+        Some((icon, rest)) if is_emoji(icon) && !file_title.starts_with(icon) => rest.trim(),
+        _ => heading,
+    }
+    .to_owned()
+}
+
+// The index of the first line that isn't blank, and its text if it is a `# Title`.
+fn heading<'a>(lines: &[&'a str]) -> (usize, Option<&'a str>) {
+    let start = lines
+        .iter()
+        .take_while(|line| line.trim().is_empty())
+        .count();
+    let heading = lines
+        .get(start)
+        .and_then(|line| line.strip_prefix("# "))
+        .map(str::trim);
+    (start, heading)
+}
+
 // The lines after the leading `# Title`, when there is one. An emoji before the title is the
 // page's icon.
 fn without_title<'a, 'b>(
@@ -83,14 +111,10 @@ fn without_title<'a, 'b>(
     title: &str,
     icon: &mut Option<String>,
 ) -> &'b [&'a str] {
-    let start = lines
-        .iter()
-        .take_while(|line| line.trim().is_empty())
-        .count();
-    let Some(heading) = lines.get(start).and_then(|line| line.strip_prefix("# ")) else {
+    let (start, heading) = heading(lines);
+    let Some(heading) = heading else {
         return &lines[start..];
     };
-    let heading = heading.trim();
     if let Some(before) = heading.strip_suffix(title).map(str::trim)
         && is_emoji(before)
     {

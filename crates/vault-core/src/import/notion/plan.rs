@@ -8,6 +8,7 @@ use serde_norway::Mapping;
 
 use super::archive::Archive;
 use super::csv::Table;
+use super::markdown::full_title;
 use crate::error::{Result, VaultError};
 use crate::notes::path::{MAX_PATH_CHARS, VaultPath, fold};
 use crate::vault::slugify;
@@ -84,8 +85,13 @@ impl Plan {
             let (title, id) = split_id(last_segment(stem));
             let index = plan.nodes.len();
             let is_database = files.csv.is_some() || files.all_csv.is_some();
+            let file_title = title_or_untitled(title);
+            let full = match &files.md {
+                Some(md) => full_title(&String::from_utf8_lossy(&archive.read(md)?), &file_title),
+                None => file_title,
+            };
             plan.nodes.push(Node {
-                title: title_or_untitled(title),
+                title: full,
                 md: files.md.clone(),
                 columns: Vec::new(),
                 is_database,

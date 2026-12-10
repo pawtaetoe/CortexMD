@@ -170,11 +170,15 @@ class SidebarState {
   ConflictCopy? conflictOf(String path) => _rowOf(path)?.conflict;
 
   // Where `path` sits, as "Local / Projects": its side while two or more show, then the
-  // titles of the pages holding it, outermost first; '' at a lone side's top level.
+  // titles of the pages holding it, outermost first, a plain folder by its name; '' at a lone
+  // side's top level.
   String placeOf(String path) {
     final holders = <String>[];
     for (var at = parentOf(path); at != null; at = parentOf(at)) {
-      holders.insert(0, titleOf(at) ?? plainPath(at).split('/').last);
+      holders.insert(
+        0,
+        titleOf(at) ?? plainPath(at).split('/').last.replaceFirst(RegExp(r'\.md$'), ''),
+      );
     }
     final side = sections.value.length > 1 ? section(sideOf(path))?.name : null;
     return [?side, ...holders].join(' / ');

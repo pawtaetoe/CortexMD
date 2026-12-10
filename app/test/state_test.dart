@@ -94,6 +94,16 @@ void main() {
       expect(titles(state.rowsOf('local').value), ['Garden', 'Tomatoes', 'Watering']);
     });
 
+    test('a page’s place names its holders by title, or by name where none is a page', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      expect(state.placeOf('Projects/Native app.md'), 'Projects');
+      expect(state.placeOf('Templates/Meeting notes.md'), 'Templates');
+      expect(state.placeOf('Journal.md'), '');
+
+      state.showTrees([server, local]);
+      expect(state.placeOf('Templates/Meeting notes.md'), 'This device / Templates');
+    });
+
     test('revealing a page of a folded section unfolds the section', () {
       final state = SidebarState(MemoryDeviceStore())..showTrees([server, local]);
       state.toggleSection('server');

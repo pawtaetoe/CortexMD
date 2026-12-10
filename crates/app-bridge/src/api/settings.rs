@@ -11,17 +11,19 @@ use crate::core_calls::{Device, MadeToken, Me, Server, Token, on_runtime, typed}
 
 // What Settings → Server shows.
 // - `active`: the Server side is open.
-// - `token_saved`: false without a credential store, so pairing lasts this session.
+// - `signed_in`: this device has its token now; without it, Settings asks to sign in.
+// - `token_saved`: false without a credential store, so signing in lasts this session.
 pub struct ServerState {
     pub enabled: bool,
     pub url: Option<String>,
     pub user: Option<String>,
     pub device_id: Option<String>,
     pub active: bool,
+    pub signed_in: bool,
     pub token_saved: bool,
 }
 
-// `can_email`: the server can send email, so sign-in by emailed link is offered.
+// `can_email`: the server can send email, so Forgot password is offered.
 pub struct Account {
     pub name: String,
     pub email: String,
@@ -30,7 +32,7 @@ pub struct Account {
     pub can_email: bool,
 }
 
-// A device paired as the user; times in unix seconds.
+// A device signed in as the user; times in unix seconds.
 pub struct DeviceEntry {
     pub device_id: String,
     pub name: String,
@@ -47,7 +49,7 @@ pub struct AgentTokenEntry {
 }
 
 // Whether the server answers this device: offline when nothing answered in time, refused
-// when it no longer accepts the device (pair again).
+// when it no longer accepts the device (sign in again).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SyncReach {
@@ -69,7 +71,7 @@ pub enum SyncState {
 
 // The Server side's sync, as the sidebar's sync mark shows it (docs/03 §4); the same shape
 // as the `sync-status` event's payload.
-// - `reach`: None while the server is off or this device isn't paired.
+// - `reach`: None while the server is off or this device isn't signed in.
 // - `last_synced`: unix seconds, None until a round finishes this session.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +95,7 @@ pub(crate) fn server_state(server: Server) -> ServerState {
         user: server.user,
         device_id: server.device_id,
         active: server.active,
+        signed_in: server.signed_in,
         token_saved: server.token_saved,
     }
 }
@@ -132,17 +135,47 @@ impl CortexApp {
             .await
     }
 
-    // Pairs this device with the code `cortex-server pair` printed.
-    pub async fn pair_server(
+    // Whether the server at `server` still needs its first admin, so Settings offers to create
+    // one rather than sign in.
+    pub async fn server_needs_admin(&self, server: String) -> Result<bool, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.server_setup_status(server).await?) }).await
+    }
+
+    // Signs this device in at `server` with an email and password. The password goes to
+    // app-core and the server only, and is never logged.
+    pub async fn sign_in_to_server(
         &self,
-        code: String,
+        server: String,
+        email: String,
+        password: String,
         device_name: String,
     ) -> Result<ServerState, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
-            Ok(server_state(typed(
-                app.pair_server(code, device_name).await?,
-            )?))
+            let signed_in = app
+                .sign_in_server(server, email, password, device_name)
+                .await?;
+            Ok(server_state(typed(signed_in)?))
+        })
+        .await
+    }
+
+    // Makes the first admin of the empty server at `server` and signs this device in as them.
+    pub async fn create_server_admin(
+        &self,
+        server: String,
+        name: String,
+        email: String,
+        password: String,
+        device_name: String,
+    ) -> Result<ServerState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let made = app
+                .create_server_admin(server, name, email, password, device_name)
+                .await?;
+            Ok(server_state(typed(made)?))
         })
         .await
     }
@@ -243,7 +276,7 @@ mod tests {
     use crate::runtime::runtime;
 
     #[test]
-    fn without_a_server_settings_say_to_pair_first() {
+    fn without_a_server_settings_say_to_sign_in_first() {
         let dir = tempfile::tempdir().unwrap();
         let app = CortexApp::start(StartPaths {
             data_dir: dir.path().join("data").display().to_string(),
@@ -253,7 +286,7 @@ mod tests {
             isolated: true,
         })
         .unwrap();
-        let (state, account, refused) = runtime().block_on(async {
+        let (state, account, refused, empty) = runtime().block_on(async {
             let state = app.server_state().await.unwrap();
             let account = app.account().await.err().unwrap();
             let refused = app
@@ -261,14 +294,23 @@ mod tests {
                 .await
                 .err()
                 .unwrap();
-            (state, account, refused)
+            let empty = app
+                .sign_in_to_server(
+                    "https://notes.example.com".to_owned(),
+                    "alice@example.com".to_owned(),
+                    String::new(),
+                    "Laptop".to_owned(),
+                )
+                .await
+                .err()
+                .unwrap();
+            (state, account, refused, empty)
         });
-        assert!(!state.enabled && !state.active);
-        assert_eq!(
-            account.message,
-            "Turn on Server and pair this device first."
-        );
+        assert!(!state.enabled && !state.active && !state.signed_in);
+        assert_eq!(account.message, "Turn on Server and sign in first.");
         assert_eq!(refused.code, "PATH_INVALID");
+        // An empty password is refused before anything is sent.
+        assert_eq!(empty.message, "Enter a password.");
     }
 
     #[test]

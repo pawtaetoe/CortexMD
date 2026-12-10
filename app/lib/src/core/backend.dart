@@ -150,7 +150,25 @@ abstract interface class Backend implements EditorBackend {
 
   Future<ServerState> setServer({required bool enabled, String? url});
 
-  Future<ServerState> pairServer(String code, String deviceName);
+  // Whether the server at `url` still needs its first admin, so Settings offers to create one.
+  Future<bool> serverNeedsAdmin(String url);
+
+  // Signs this device in at `url`; a wrong email or password changes nothing.
+  Future<ServerState> signInToServer({
+    required String url,
+    required String email,
+    required String password,
+    required String deviceName,
+  });
+
+  // Makes the first admin of the empty server at `url` and signs this device in as them.
+  Future<ServerState> createServerAdmin({
+    required String url,
+    required String name,
+    required String email,
+    required String password,
+    required String deviceName,
+  });
 
   // What the Server side's sync is doing; later changes come as `sync-status` events.
   Future<SyncStatus> syncStatus();
@@ -535,8 +553,30 @@ class RustBackend implements Backend {
       _app.setServer(enabled: enabled, url: url);
 
   @override
-  Future<ServerState> pairServer(String code, String deviceName) =>
-      _app.pairServer(code: code, deviceName: deviceName);
+  Future<bool> serverNeedsAdmin(String url) => _app.serverNeedsAdmin(server: url);
+
+  @override
+  Future<ServerState> signInToServer({
+    required String url,
+    required String email,
+    required String password,
+    required String deviceName,
+  }) => _app.signInToServer(server: url, email: email, password: password, deviceName: deviceName);
+
+  @override
+  Future<ServerState> createServerAdmin({
+    required String url,
+    required String name,
+    required String email,
+    required String password,
+    required String deviceName,
+  }) => _app.createServerAdmin(
+    server: url,
+    name: name,
+    email: email,
+    password: password,
+    deviceName: deviceName,
+  );
 
   @override
   Future<Account> account() => _app.account();

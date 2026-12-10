@@ -3,6 +3,7 @@ import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/sidebar_search.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
+import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -319,45 +320,99 @@ void main() {
     expect(find.text('Replaced by you on Laptop'), findsNothing);
   });
 
-  testWidgets('Settings takes a server address while the server is off, then turns on', (
-    tester,
-  ) async {
+  // The sign-in step's field labelled `label`; Peers has an Email field too.
+  Finder signInField(String label) =>
+      find.descendant(of: find.byType(ServerSignIn), matching: field(label));
+
+  // Types `url` as the server's address and presses Continue.
+  Future<void> continueTo(WidgetTester tester, String url) async {
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use a server'), findsNothing);
+    await tester.enterText(field('Server address'), url);
+    // Below Appearance's rows, out of a 900 px window.
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Settings signs in with an address, email and password', (tester) async {
     final backend = FakeBackend();
     await pumpShell(tester, backend: backend);
-    await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
-    expect(find.text('Off'), findsOneWidget);
+    await continueTo(tester, 'http://notes.example.org');
+    expect(find.textContaining('Couldn’t reach the server.'), findsOneWidget);
+    expect(find.text('Sign in'), findsNothing);
 
-    await tester.enterText(field('Address'), 'https://notes.example.org');
-    final serverSwitch = find.descendant(
-      of: find.widgetWithText(SettingsRow, 'Use a server'),
-      matching: find.byType(Switch),
+    await tester.enterText(field('Server address'), 'https://cortex.example.com');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to cortex.example.com'), findsOneWidget);
+    expect(find.text('Forgot password?'), findsOneWidget);
+    await tester.enterText(signInField('Email'), 'ada@example.com');
+    final password = field('Password');
+    expect(tester.widget<TextField>(password).obscureText, isTrue);
+    expect(tester.widget<TextField>(password).autofillHints, [AutofillHints.password]);
+    await tester.tap(find.bySemanticsLabel('Show password'));
+    await tester.pump();
+    expect(tester.widget<TextField>(password).obscureText, isFalse);
+
+    await tester.enterText(password, 'wrong guess');
+    await tester.ensureVisible(find.text('Sign in'));
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('That email and password don’t match. Check them and try again.'),
+      findsOneWidget,
     );
-    await tester.ensureVisible(serverSwitch);
-    await tester.pumpAndSettle();
-    await tester.tap(serverSwitch);
-    await tester.pumpAndSettle();
+    expect(backend.paired, isFalse);
 
-    expect(backend.serverUrl, 'https://notes.example.org');
-    expect(find.text('On, not paired yet'), findsOneWidget);
+    // Editing the address goes back to the address step.
+    await tester.enterText(field('Server address'), 'https://cortex.example.co');
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to cortex.example.com'), findsNothing);
+    await tester.enterText(field('Server address'), 'https://cortex.example.com');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.enterText(signInField('Email'), 'ada@example.com');
+    await tester.enterText(field('Password'), fakePassword);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(backend.signIns.single.$1, 'https://cortex.example.com');
+    expect(backend.signIns.single.$2, 'ada@example.com');
+    expect(find.text('Connected as ada'), findsOneWidget);
+    expect(sidebarRow('Roadmap'), findsOneWidget);
+    expect(find.text('Sign in to cortex.example.com'), findsNothing);
   });
 
-  testWidgets('Settings pairs with a server and shows a new token once', (tester) async {
-    final backend = FakeBackend()..serverUrl = 'https://cortex.example.com';
+  testWidgets('a new server offers to create its admin account', (tester) async {
+    final backend = FakeBackend()..needsAdmin = true;
+    await pumpShell(tester, backend: backend);
+    await continueTo(tester, 'https://cortex.example.com');
+    expect(find.text('Create the admin account'), findsOneWidget);
+    expect(find.text('Forgot password?'), findsNothing);
+    final password = field('Choose a password');
+    expect(tester.widget<TextField>(password).autofillHints, [AutofillHints.newPassword]);
+
+    await tester.enterText(field('Your name'), 'Ada');
+    await tester.enterText(signInField('Email'), 'ada@example.com');
+    await tester.enterText(password, 'short');
+    await tester.ensureVisible(find.text('Create account'));
+    await tester.tap(find.text('Create account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use at least 8 characters for the password.'), findsOneWidget);
+
+    await tester.enterText(password, fakePassword);
+    await tester.tap(find.text('Create account'));
+    await tester.pumpAndSettle();
+    expect(backend.needsAdmin, isFalse);
+    expect(find.text('Connected as ada'), findsOneWidget);
+  });
+
+  testWidgets('Settings shows a new agent token once', (tester) async {
+    final backend = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
     await pumpShell(tester, backend: backend);
     await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(field('Pairing code'), 'WRONG');
-    // Below Appearance's rows, out of a 900 px window.
-    await tester.ensureVisible(find.text('Pair'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Pair'));
-    await tester.pumpAndSettle();
-    expect(find.text('That pairing code isn’t valid.'), findsOneWidget);
-
-    await tester.enterText(field('Pairing code'), 'ABCD-1234');
-    await tester.tap(find.text('Pair'));
     await tester.pumpAndSettle();
     expect(find.text('Connected as ada'), findsOneWidget);
     expect(sidebarRow('Roadmap'), findsOneWidget);

@@ -1,8 +1,6 @@
-// The account's parts beside Settings → Server (docs/03 §4, docs/06 §3): signing in by an
-// emailed link, a pairing code for another device with its countdown, and People for the
-// server's admin. An invite link shows once to copy and is never logged.
-import 'dart:async';
-
+// The account's parts beside Settings → Server (docs/03 §4, docs/06 §3): Forgot password,
+// which emails a reset link, and People for the server's admin. An invite link shows once to
+// copy and is never logged.
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -24,20 +22,22 @@ Future<void> _copy(BuildContext context, String text, String said) async {
   }
 }
 
-// Sign in with email, before this device is paired: the server emails a link that opens the
-// Join sheet. It answers alike whether the address has an account.
-class EmailSignIn extends StatefulWidget {
-  const EmailSignIn({super.key, required this.workspace, required this.server});
+// Forgot password: the server emails a link that opens the Join sheet, which asks for a new
+// password. It answers alike whether the address has an account.
+class ForgotPassword extends StatefulWidget {
+  const ForgotPassword({super.key, required this.workspace, required this.server, this.email = ''});
 
   final Workspace workspace;
   final String server;
+  // The address typed for signing in, filled in to start with.
+  final String email;
 
   @override
-  State<EmailSignIn> createState() => _EmailSignInState();
+  State<ForgotPassword> createState() => _ForgotPasswordState();
 }
 
-class _EmailSignInState extends State<EmailSignIn> {
-  final _email = TextEditingController();
+class _ForgotPasswordState extends State<ForgotPassword> {
+  late final _email = TextEditingController(text: widget.email);
   String? _said;
   String? _failure;
   var _busy = false;
@@ -65,7 +65,8 @@ class _EmailSignInState extends State<EmailSignIn> {
       if (mounted) {
         setState(
           () => _said =
-              'If $email has an account on $host, a sign-in link is on its way. Open it on this device.',
+              'If $email has an account on $host, a link to choose a new password is on its way. '
+              'Open it on this device.',
         );
       }
     } on Object catch (error) {
@@ -81,9 +82,10 @@ class _EmailSignInState extends State<EmailSignIn> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: Space.lg),
+        const SizedBox(height: Space.md),
         Text(
-          'Or sign in with email: the server sends a link that pairs this device.',
+          'The server emails you a link to choose a new password. Your other devices stay '
+          'signed in.',
           style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
         ),
         const SizedBox(height: Space.sm),
@@ -101,7 +103,7 @@ class _EmailSignInState extends State<EmailSignIn> {
               ),
             ),
             const SizedBox(width: Space.sm),
-            LabelButton('Email me a link', busy: _busy, onPressed: _send),
+            LabelButton('Email me a link', tone: ButtonTone.primary, busy: _busy, onPressed: _send),
           ],
         ),
         if (_said != null)
@@ -113,116 +115,6 @@ class _EmailSignInState extends State<EmailSignIn> {
                 _said!,
                 style: TextStyle(fontSize: Font.ui, color: palette.text),
               ),
-            ),
-          ),
-        if (_failure != null) FailureLine(_failure!),
-      ],
-    );
-  }
-}
-
-// Add device: a 10-minute pairing code with its countdown, Copy code and New code.
-class AddDeviceCode extends StatefulWidget {
-  const AddDeviceCode({super.key, required this.workspace});
-
-  final Workspace workspace;
-
-  @override
-  State<AddDeviceCode> createState() => _AddDeviceCodeState();
-}
-
-class _AddDeviceCodeState extends State<AddDeviceCode> {
-  DeviceCode? _code;
-  Timer? _tick;
-  String? _failure;
-  var _busy = false;
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _make() async {
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final code = await widget.workspace.backend.people.deviceCode();
-      _tick?.cancel();
-      _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-      if (mounted) setState(() => _code = code);
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final code = _code;
-    final left = code == null
-        ? Duration.zero
-        : DateTime.fromMillisecondsSinceEpoch(code.expiresAt * 1000).difference(DateTime.now());
-    final expired = code != null && left.isNegative;
-    if (expired) _tick?.cancel();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: Space.md),
-        if (code == null)
-          LabelButton('Add device', busy: _busy, onPressed: _make)
-        else
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(Space.md),
-            decoration: BoxDecoration(
-              color: palette.codeFill,
-              borderRadius: BorderRadius.circular(Space.radius),
-              border: Border.all(color: palette.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'On the other device, turn on the server in Settings and type this code.',
-                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                ),
-                const SizedBox(height: Space.sm),
-                SelectableText(
-                  code.code,
-                  style: TextStyle(
-                    fontSize: Font.body + 6,
-                    letterSpacing: 2,
-                    fontWeight: FontWeight.w600,
-                    color: expired ? palette.faint : palette.text,
-                  ),
-                ),
-                const SizedBox(height: Space.xs),
-                Text(
-                  expired
-                      ? 'This code has run out. Make a new one.'
-                      : 'Works for ${left.inMinutes}:${(left.inSeconds % 60).toString().padLeft(2, '0')} more',
-                  style: TextStyle(fontSize: Font.small, color: palette.muted),
-                ),
-                const SizedBox(height: Space.md),
-                Row(
-                  children: [
-                    LabelButton(
-                      'Copy code',
-                      tone: ButtonTone.primary,
-                      onPressed: expired ? null : () => _copy(context, code.code, 'Code copied'),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    LabelButton('New code', busy: _busy, onPressed: _make),
-                  ],
-                ),
-              ],
             ),
           ),
         if (_failure != null) FailureLine(_failure!),

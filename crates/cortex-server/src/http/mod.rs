@@ -1,6 +1,7 @@
-// The main listener's routes (docs/02 §1): `/api/v1` for paired devices and `/mcp` for
+// The main listener's routes (docs/02 §1): `/api/v1` for signed-in devices and `/mcp` for
 // agents. Handlers parse, check access and delegate; they hold no vault logic.
 
+mod accounts;
 mod agent_tokens;
 mod auth;
 mod comments;
@@ -12,7 +13,6 @@ mod links;
 pub mod mcp;
 mod me;
 mod members;
-mod pair;
 mod peers;
 mod people;
 mod public;
@@ -42,6 +42,7 @@ use crate::domain::git::Git;
 use crate::domain::github::ServerGitHub;
 use crate::domain::links::PublicLinks;
 use crate::domain::mail::Mail;
+use crate::domain::passwords::Passwords;
 use crate::domain::presence::{Presence, SystemClock};
 use crate::domain::rate_limit::RateLimiter;
 use crate::domain::sign_in::SignInQueue;
@@ -51,15 +52,20 @@ pub use error::{ApiError, status_for};
 pub use mcp::{AgentContext, McpServices};
 pub use public::router as public_router;
 
-// Pairing attempts per client IP per window (docs/05 §2, Rate Limits).
-const PAIR_ATTEMPTS: u32 = 10;
-const PAIR_WINDOW: Duration = Duration::from_secs(60);
-// Sign-in requests per client IP and per email address (docs/06 §3).
+// Setup and join attempts per client IP per window (docs/05 §2, Rate Limits).
+const JOIN_ATTEMPTS: u32 = 10;
+const JOIN_WINDOW: Duration = Duration::from_secs(60);
+// Password sign-ins per client IP, and per email address so one account's guesses stay slow.
+const LOGIN_IP_ATTEMPTS: u32 = 10;
+const LOGIN_IP_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_ADDRESS_ATTEMPTS: u32 = 5;
+const LOGIN_ADDRESS_WINDOW: Duration = Duration::from_secs(15 * 60);
+// Password-reset emails asked for per client IP and per email address (docs/06 §3).
 const SIGN_IN_IP_ATTEMPTS: u32 = 10;
 const SIGN_IN_IP_WINDOW: Duration = Duration::from_secs(60);
 const SIGN_IN_ADDRESS_ATTEMPTS: u32 = 3;
 const SIGN_IN_ADDRESS_WINDOW: Duration = Duration::from_secs(15 * 60);
-// How often an open event stream checks its device is still paired.
+// How often an open event stream checks its device is still signed in.
 const DEVICE_RECHECK: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -69,7 +75,11 @@ pub struct AppState {
     pub events: EventBus,
     pub git: Arc<Git>,
     pub proxy: TrustedProxy,
-    pub pair_limit: Arc<RateLimiter>,
+    // Account passwords; a cheaper cost in tests.
+    pub passwords: Arc<Passwords>,
+    pub join_limit: Arc<RateLimiter>,
+    pub login_ip_limit: Arc<RateLimiter>,
+    pub login_address_limit: Arc<RateLimiter<String>>,
     pub sign_in_ip_limit: Arc<RateLimiter>,
     pub sign_in_address_limit: Arc<RateLimiter<String>>,
     pub mcp: Arc<McpServices>,
@@ -77,7 +87,8 @@ pub struct AppState {
     pub presence: Arc<Presence>,
     // The admin's GitHub mirror, with GITHUB_SERVER_TOKEN; only their agents reach it.
     pub github: Option<Arc<ServerGitHub>>,
-    // With SMTP: invite mail, and the queue email sign-in goes through. Set by `with_mail`.
+    // With SMTP: invite mail, and the queue password-reset mail goes through. Set by
+    // `with_mail`.
     mail: Option<Arc<Mail>>,
     sign_ins: Option<SignInQueue>,
     // An open event stream ends within this long of its device's revocation.
@@ -103,7 +114,13 @@ impl AppState {
             events,
             git,
             proxy,
-            pair_limit: Arc::new(RateLimiter::new(PAIR_ATTEMPTS, PAIR_WINDOW)),
+            passwords: Arc::new(Passwords::default()),
+            join_limit: Arc::new(RateLimiter::new(JOIN_ATTEMPTS, JOIN_WINDOW)),
+            login_ip_limit: Arc::new(RateLimiter::new(LOGIN_IP_ATTEMPTS, LOGIN_IP_WINDOW)),
+            login_address_limit: Arc::new(RateLimiter::new(
+                LOGIN_ADDRESS_ATTEMPTS,
+                LOGIN_ADDRESS_WINDOW,
+            )),
             sign_in_ip_limit: Arc::new(RateLimiter::new(SIGN_IN_IP_ATTEMPTS, SIGN_IN_IP_WINDOW)),
             sign_in_address_limit: Arc::new(RateLimiter::new(
                 SIGN_IN_ADDRESS_ATTEMPTS,
@@ -118,8 +135,8 @@ impl AppState {
         }
     }
 
-    // Turns on email: invites are mailed and sign-in by email works. The returned task
-    // sends sign-in mail and ends once every copy of this state is dropped.
+    // Turns on email: invites are mailed and Forgot password works. The returned task sends
+    // reset mail and ends once every copy of this state is dropped.
     pub fn with_mail(&mut self, mail: Arc<Mail>) -> JoinHandle<()> {
         let (queue, task) = SignInQueue::start(Arc::clone(&self.directory), Arc::clone(&mail));
         self.mail = Some(mail);
@@ -138,7 +155,6 @@ pub fn router(state: AppState) -> Router {
     let device_routes = Router::new()
         .route("/me", get(me::get).patch(me::edit))
         .route("/devices", get(devices::list))
-        .route("/devices/code", post(devices::code))
         .route("/devices/{device_id}", delete(devices::revoke))
         .route(
             "/agent-tokens",
@@ -199,7 +215,9 @@ pub fn router(state: AppState) -> Router {
             auth::require_device,
         ));
     let api = Router::new()
-        .route("/pair", post(pair::pair))
+        .route("/setup", get(accounts::setup_status).post(accounts::set_up))
+        .route("/login", post(accounts::log_in))
+        .route("/join", post(accounts::join))
         .route("/signin", post(sign_in::sign_in))
         .merge(device_routes);
     Router::new()

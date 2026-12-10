@@ -1,6 +1,6 @@
-// The server the Server side belongs to (docs/02 §1, §4): its address, this device's
-// pairing and device token, the user's vault there, and whether the server answers. Sync
-// itself is in `sync_runner`.
+// The server the Server side belongs to (docs/02 §1, §4): its address, signing this device
+// in with a password and keeping its device token, the user's vault there, and whether the
+// server answers. Sync itself is in `sync_runner`. Passwords go only to the server.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ const SETTINGS_FILE: &str = "server.json";
 const SERVER_VAULTS_FOLDER: &str = "server-vaults";
 // Hex chars of the address's hash naming its copy's folder.
 const COPY_NAME_LEN: usize = 16;
-// Pairing and status checks give up after this; a server that slow counts as offline.
+// Sign-in and status checks give up after this; a server that slow counts as offline.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const TOKEN_PREFIX: &str = "cxd_";
 
@@ -33,8 +33,8 @@ const NOT_AN_ADDRESS: &str =
 
 // Kept on the device, in the app's data folder; the token is in the credential store (a
 // file on mobile, `secret_store`).
-// `user` and `device_id` are set once paired, `vault_id` (the user's own vault there) once
-// sync first asks for it.
+// `user` and `device_id` are set once signed in, `vault_id` (the user's own vault there)
+// once sync first asks for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerSettings {
@@ -109,21 +109,83 @@ pub enum Reach {
     Online,
     // Nothing answered in time: no network, or the server or its tunnel is down.
     Offline,
-    // It answered but refused the device token: revoked, so pairing again is needed.
+    // It answered but refused the device token: revoked, so signing in again is needed.
     Refused,
 }
 
-// What pairing failed on, in words for the user.
+// What signing in failed on; its caller words it for the user.
 #[derive(Debug, PartialEq, Eq)]
-pub enum PairError {
+pub enum SignInError {
     Unreachable,
-    BadCode,
+    // A wrong email or password, or a used or expired link.
+    Refused,
     TooManyTries,
+    // The server refused in words for people, such as a password too easy to guess.
+    Rejected(String),
     // The server answered in a way this build doesn't understand.
     Unexpected(String),
 }
 
-// A device token and who it acts for, from `/api/v1/pair`.
+// How this device signs in. Not `Debug`, so a password can't end up in a log line.
+pub enum Credentials {
+    Login {
+        email: String,
+        password: String,
+    },
+    // The server's first admin, while it has no users.
+    Setup {
+        name: String,
+        email: String,
+        password: String,
+    },
+    // An invite or password-reset code, and the password it sets.
+    Join {
+        code: String,
+        password: String,
+    },
+}
+
+impl Credentials {
+    fn route(&self) -> &'static str {
+        match self {
+            Self::Login { .. } => "/api/v1/login",
+            Self::Setup { .. } => "/api/v1/setup",
+            Self::Join { .. } => "/api/v1/join",
+        }
+    }
+
+    fn body(&self, device_name: &str) -> serde_json::Value {
+        match self {
+            Self::Login { email, password } => serde_json::json!({
+                "email": email, "password": password, "deviceName": device_name,
+            }),
+            Self::Setup {
+                name,
+                email,
+                password,
+            } => serde_json::json!({
+                "name": name, "email": email, "password": password, "deviceName": device_name,
+            }),
+            Self::Join { code, password } => serde_json::json!({
+                "code": code, "password": password, "deviceName": device_name,
+            }),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupStatus {
+    needs_admin: bool,
+}
+
+// A refusal's words, when the server gave some.
+#[derive(Deserialize)]
+struct Refusal {
+    message: Option<String>,
+}
+
+// A device token and who it acts for, from signing in.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Paired {
     pub user: String,
@@ -185,36 +247,43 @@ impl ServerClient {
         Self { http, stream }
     }
 
-    // Exchanges a one-time pairing code for a device token (docs/02 §1, Device Tokens).
-    pub async fn pair(
-        &self,
-        url: &str,
-        code: &str,
-        device_name: &str,
-    ) -> Result<Paired, PairError> {
-        let body = serde_json::json!({ "code": code, "device_name": device_name });
+    // Whether the server at `url` still needs its first admin (`GET /api/v1/setup`).
+    pub async fn needs_admin(&self, url: &str) -> Result<bool, SignInError> {
         let response = self
             .http
-            .post(format!("{url}/api/v1/pair"))
-            .json(&body)
+            .get(format!("{url}/api/v1/setup"))
             .send()
             .await
-            .map_err(|error| {
-                eprintln!("Couldn't reach the server to pair: {error}");
-                PairError::Unreachable
-            })?;
-        match response.status() {
-            StatusCode::OK => {}
-            StatusCode::TOO_MANY_REQUESTS => return Err(PairError::TooManyTries),
-            status if status.is_client_error() => return Err(PairError::BadCode),
-            status => return Err(PairError::Unexpected(status.to_string())),
-        }
-        let paired: Paired = response
+            .map_err(unreachable)?;
+        let response = answered(response).await?;
+        let status: SetupStatus = response
             .json()
             .await
-            .map_err(|error| PairError::Unexpected(error.to_string()))?;
+            .map_err(|error| SignInError::Unexpected(error.to_string()))?;
+        Ok(status.needs_admin)
+    }
+
+    // Signs in with `credentials` for a device token (docs/02 §1, Device Tokens).
+    pub async fn sign_in(
+        &self,
+        url: &str,
+        credentials: &Credentials,
+        device_name: &str,
+    ) -> Result<Paired, SignInError> {
+        let response = self
+            .http
+            .post(format!("{url}{}", credentials.route()))
+            .json(&credentials.body(device_name))
+            .send()
+            .await
+            .map_err(unreachable)?;
+        let paired: Paired = answered(response)
+            .await?
+            .json()
+            .await
+            .map_err(|error| SignInError::Unexpected(error.to_string()))?;
         if !paired.token.starts_with(TOKEN_PREFIX) {
-            return Err(PairError::Unexpected("not a device token".to_owned()));
+            return Err(SignInError::Unexpected("not a device token".to_owned()));
         }
         Ok(paired)
     }
@@ -281,6 +350,28 @@ impl ServerClient {
     }
 }
 
+fn unreachable(error: reqwest::Error) -> SignInError {
+    eprintln!("Couldn't reach the server to sign in: {error}");
+    SignInError::Unreachable
+}
+
+// A sign-in answer when it succeeded, else why not.
+async fn answered(response: reqwest::Response) -> Result<reqwest::Response, SignInError> {
+    match response.status() {
+        status if status.is_success() => Ok(response),
+        StatusCode::UNAUTHORIZED => Err(SignInError::Refused),
+        StatusCode::TOO_MANY_REQUESTS => Err(SignInError::TooManyTries),
+        status if status.is_client_error() => {
+            let refusal = response.json::<Refusal>().await.ok();
+            match refusal.and_then(|refusal| refusal.message) {
+                Some(message) => Err(SignInError::Rejected(message)),
+                None => Err(SignInError::Unexpected(status.to_string())),
+            }
+        }
+        status => Err(SignInError::Unexpected(status.to_string())),
+    }
+}
+
 // The device token in use, and whether it outlives this session.
 #[derive(Clone, Debug, Default)]
 struct DeviceToken {
@@ -319,7 +410,7 @@ impl ServerLink {
     }
 
     // Reads the kept device token; the store may wait on the OS, so this runs off the async
-    // runtime. Without a store the device must pair again each session.
+    // runtime. Without a store the device must sign in again each session.
     pub async fn load_token(&self) {
         let mut state = self.state.lock().await;
         let store = Arc::clone(&self.store);
@@ -331,7 +422,7 @@ impl ServerLink {
             },
             Ok(Ok(_)) => DeviceToken::default(),
             Ok(Err(error)) => {
-                eprintln!("The credential store is unavailable, so pair again: {error}");
+                eprintln!("The credential store is unavailable, so sign in again: {error}");
                 DeviceToken::default()
             }
             Err(error) => {
@@ -350,7 +441,14 @@ impl ServerLink {
         self.state.lock().await.1.saved
     }
 
-    // Turns the server on or off at `url`. A new address drops the pairing, which belongs to
+    // Whether this device is signed in now: it has a device and its token. Without a
+    // credential store the token goes with the session, so the next one must sign in again.
+    pub async fn signed_in(&self) -> bool {
+        let state = self.state.lock().await;
+        state.0.paired() && state.1.value.is_some()
+    }
+
+    // Turns the server on or off at `url`. A new address drops the sign-in, which belongs to
     // the old server; its copy stays in its own folder.
     pub async fn set(&self, enabled: bool, url: Option<String>) -> io::Result<ServerSettings> {
         let mut state = self.state.lock().await;
@@ -368,24 +466,22 @@ impl ServerLink {
         Ok(settings)
     }
 
-    // Pairs this device with the server set now, keeping the token in the credential store,
-    // or for this session only when there is none.
-    pub async fn pair(&self, code: &str, device_name: &str) -> Result<ServerSettings, PairError> {
-        let url = self.state.lock().await.0.url.clone();
-        self.join(&url.ok_or(PairError::Unreachable)?, code, device_name)
-            .await
+    // Whether the server at `url` (checked) still needs its first admin.
+    pub async fn needs_admin(&self, url: &str) -> Result<bool, SignInError> {
+        self.client.needs_admin(url).await
     }
 
-    // Pairs this device with the server at `url` (checked), which becomes the one set, on.
-    // A failed try leaves the settings and any earlier pairing as they were.
-    pub async fn join(
+    // Signs this device in at `url` (checked) with `credentials`; that server becomes the one
+    // set, on. The token is kept in the credential store, or for this session only when there
+    // is none. A failed try leaves the settings and any earlier sign-in as they were.
+    pub async fn connect(
         &self,
         url: &str,
-        code: &str,
+        credentials: &Credentials,
         device_name: &str,
-    ) -> Result<ServerSettings, PairError> {
+    ) -> Result<ServerSettings, SignInError> {
         let mut state = self.state.lock().await;
-        let paired = self.client.pair(url, code, device_name).await?;
+        let paired = self.client.sign_in(url, credentials, device_name).await?;
         let store = Arc::clone(&self.store);
         let token = paired.token.clone();
         let saved = tokio::task::spawn_blocking(move || store.save(&token))
@@ -401,11 +497,11 @@ impl ServerLink {
         settings.url = Some(url.to_owned());
         settings.user = Some(paired.user);
         settings.device_id = Some(paired.device_id);
-        // Pairing may be as another user, whose vault sync asks for afresh.
+        // Signing in may be as another user, whose vault sync asks for afresh.
         settings.vault_id = None;
         settings
             .save(&self.data_dir)
-            .map_err(|error| PairError::Unexpected(error.to_string()))?;
+            .map_err(|error| SignInError::Unexpected(error.to_string()))?;
         state.0 = settings.clone();
         state.1 = DeviceToken {
             value: Some(paired.token),
@@ -414,7 +510,7 @@ impl ServerLink {
         Ok(settings)
     }
 
-    // Whether the server answers; None while it is off or this device isn't paired.
+    // Whether the server answers; None while it is off or this device isn't signed in.
     pub async fn reach(&self) -> Option<Reach> {
         let (settings, token) = self.state.lock().await.clone();
         if !settings.enabled || !settings.paired() {
@@ -427,7 +523,7 @@ impl ServerLink {
     }
 
     // What sync needs, asking the server for the user's vault and keeping it with the
-    // pairing the first time; None while the server is off or this device isn't paired.
+    // sign-in the first time; None while the server is off or this device isn't signed in.
     pub async fn sync_target(&self) -> Result<Option<SyncTarget>, Reach> {
         let mut state = self.state.lock().await;
         let settings = &state.0;
@@ -462,7 +558,7 @@ impl ServerLink {
     }
 
     // What sync needs for the space `vault_id`; None while the server is off or this device
-    // isn't paired.
+    // isn't signed in.
     pub async fn space_target(&self, vault_id: &str) -> Result<Option<SyncTarget>, Reach> {
         match self.session().await {
             None => Ok(None),
@@ -482,7 +578,7 @@ impl ServerLink {
     }
 
     // The server and device token for an account call; None while the server is off or
-    // this device isn't paired, `Refused` when the token didn't last the session.
+    // this device isn't signed in, `Refused` when the token didn't last the session.
     pub async fn session(&self) -> Option<Result<Session, Reach>> {
         let (settings, token) = self.state.lock().await.clone();
         if !settings.enabled || !settings.paired() {
@@ -497,8 +593,8 @@ impl ServerLink {
         )
     }
 
-    // Forgets this device's pairing with the server set now, its token too, as after it
-    // revoked itself; the address stays, so pairing again is one code away.
+    // Forgets this device's sign-in with the server set now, its token too, as after it
+    // revoked itself; the address stays, so signing in again needs only the password.
     pub async fn sign_out(&self) -> io::Result<ServerSettings> {
         let mut state = self.state.lock().await;
         let mut settings = state.0.clone();
@@ -540,7 +636,8 @@ pub(crate) mod tests {
     use cortex_server::domain::git::Git;
     use cortex_server::domain::git_worker::WorkerSettings;
     use cortex_server::domain::link_guard::LinkGuard;
-    use cortex_server::domain::links::{LinkKey, Passwords, PublicLinks};
+    use cortex_server::domain::links::{LinkKey, PublicLinks};
+    use cortex_server::domain::passwords::Passwords;
     use cortex_server::domain::presence::SystemClock;
     use cortex_server::domain::vault_host::{VaultHost, create_vault};
     use cortex_server::http::{AppState, public_router, router};
@@ -598,6 +695,9 @@ pub(crate) mod tests {
         assert!(one.starts_with("/data/server-vaults"));
     }
 
+    // A password the account rules take, which `Running::login` gives each user.
+    pub(crate) const PASSWORD: &str = "violet kettle orbit";
+
     // A real cortex-server on a local port, with `alice` as admin.
     pub(crate) struct Running {
         pub(crate) url: String,
@@ -605,10 +705,21 @@ pub(crate) mod tests {
         pub(crate) public_url: Option<String>,
         pub(crate) directory: Arc<Directory>,
         pub(crate) vaults: Arc<VaultHost>,
+        passwords: Arc<Passwords>,
         dir: tempfile::TempDir,
     }
 
     impl Running {
+        // Gives `user` the password `PASSWORD`; returns how they sign in with it.
+        pub(crate) async fn login(&self, user: &str) -> Credentials {
+            let hash = self.passwords.hash(PASSWORD.to_owned()).await.unwrap();
+            let found = self.directory.set_password(user, &hash).unwrap();
+            Credentials::Login {
+                email: found.email,
+                password: PASSWORD.to_owned(),
+            }
+        }
+
         // Makes a full user named `name`, with a personal vault; returns their user name.
         pub(crate) fn add_user(&self, name: &str, email: &str) -> String {
             let data = DataDir::new(self.dir.path());
@@ -652,7 +763,9 @@ pub(crate) mod tests {
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
         directory
-            .init_admin("alice", "alice@example.com", |id| create_vault(&data, id))
+            .init_admin("alice", "alice@example.com", None, |id| {
+                create_vault(&data, id)
+            })
             .unwrap();
         let events = EventBus::default();
         let git = Arc::new(Git::new(None, &data.known_hosts()));
@@ -679,6 +792,9 @@ pub(crate) mod tests {
             TrustedProxy::None,
             CancellationToken::new(),
         );
+        // Debug builds hash slowly, so tests use a small cost.
+        let passwords = Arc::new(Passwords::with_cost(64, 1));
+        state.passwords = Arc::clone(&passwords);
         let public_url = match public {
             true => {
                 // Bound first, as each link's address names it.
@@ -706,35 +822,64 @@ pub(crate) mod tests {
             public_url,
             directory,
             vaults,
+            passwords,
             dir,
         }
     }
 
+    pub(crate) fn login(email: &str, password: &str) -> Credentials {
+        Credentials::Login {
+            email: email.to_owned(),
+            password: password.to_owned(),
+        }
+    }
+
+    // `routes` plus a stand-in sign-in that lets `alice` in as `alice-laptop`.
+    pub(crate) fn with_stub_sign_in(routes: axum::Router) -> axum::Router {
+        let grant = serde_json::json!({
+            "user": "alice", "device_id": "alice-laptop", "token": "cxd_a_b",
+        });
+        routes.route(
+            "/api/v1/login",
+            axum::routing::post(move || async move { axum::Json(grant) }),
+        )
+    }
+
+    // Signs `link` in at a stand-in server built with `with_stub_sign_in`.
+    pub(crate) async fn stub_sign_in(link: &ServerLink, url: &str) {
+        let alice = login("alice@example.com", PASSWORD);
+        link.connect(url, &alice, "Laptop").await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
-    async fn pairing_keeps_the_token_and_the_server_then_answers() {
+    async fn signing_in_keeps_the_token_and_the_server_then_answers() {
         let server = serve().await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(MemoryStore::new(true));
         let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
         assert_eq!(link.reach().await, None);
-        link.set(true, Some(server.url.clone())).await.unwrap();
+        let alice = server.login("alice").await;
+        assert_eq!(link.needs_admin(&server.url).await, Ok(false));
 
         assert_eq!(
-            link.pair("AAAAA-AAAAA", "Laptop").await,
-            Err(PairError::BadCode)
+            link.connect(
+                &server.url,
+                &login("alice@example.com", "wrong guess"),
+                "Laptop"
+            )
+            .await,
+            Err(SignInError::Refused)
         );
-        let code = server.directory.create_pairing_code("alice").unwrap();
-        let settings = link.pair(&code, "Laptop").await.unwrap();
+        let settings = link.connect(&server.url, &alice, "Laptop").await.unwrap();
+        assert!(settings.enabled);
         assert_eq!(settings.user.as_deref(), Some("alice"));
         assert_eq!(settings.device_id.as_deref(), Some("alice-laptop"));
         assert!(link.token_saved().await);
         let kept = store.kept.lock().unwrap().clone().unwrap();
         assert!(kept.starts_with("cxd_"));
         assert_eq!(link.reach().await, Some(Reach::Online));
-        // The code was used up.
-        assert_eq!(link.pair(&code, "Laptop").await, Err(PairError::BadCode));
 
-        // The next launch finds the pairing and the token again.
+        // The next launch finds the sign-in and the token again.
         let next = ServerLink::new(dir.path().to_path_buf(), store);
         next.load_token().await;
         assert_eq!(next.settings().await, settings);
@@ -746,29 +891,45 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn joining_pairs_with_the_server_named_and_a_failed_try_changes_nothing() {
+    async fn joining_signs_in_at_the_server_named_and_a_failed_try_changes_nothing() {
         let server = serve().await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(MemoryStore::new(true));
         let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
         let old = Some("https://old.example.com".to_owned());
         link.set(false, old.clone()).await.unwrap();
+        let join = |code: &str, password: &str| Credentials::Join {
+            code: code.to_owned(),
+            password: password.to_owned(),
+        };
 
+        let code = server.directory.invite("alice").unwrap().code;
         assert_eq!(
-            link.join(&server.url, "AAAAA-AAAAA", "Laptop").await,
-            Err(PairError::BadCode)
+            link.connect(&server.url, &join("AAAAA-AAAAA", PASSWORD), "Laptop")
+                .await,
+            Err(SignInError::Refused)
+        );
+        // The server's words for a weak password reach the caller.
+        assert_eq!(
+            link.connect(&server.url, &join(&code, "short"), "Laptop")
+                .await,
+            Err(SignInError::Rejected(
+                "Use at least 8 characters for the password.".to_owned()
+            ))
         );
         assert_eq!(link.settings().await.url, old);
         assert!(link.session().await.is_none());
 
-        let code = server.directory.create_pairing_code("alice").unwrap();
-        let settings = link.join(&server.url, &code, "Laptop").await.unwrap();
+        let settings = link
+            .connect(&server.url, &join(&code, PASSWORD), "Laptop")
+            .await
+            .unwrap();
         assert!(settings.enabled);
         assert_eq!(settings.url.as_deref(), Some(server.url.as_str()));
         let session = link.session().await.unwrap().unwrap();
         assert!(session.token.starts_with("cxd_"));
 
-        // Signing out keeps the address but not the pairing or its token.
+        // Signing out keeps the address but not the sign-in or its token.
         let out = link.sign_out().await.unwrap();
         assert_eq!((out.user, out.device_id), (None, None));
         assert_eq!(out.url.as_deref(), Some(server.url.as_str()));
@@ -777,29 +938,29 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn without_a_credential_store_pairing_lasts_the_session() {
+    async fn without_a_credential_store_signing_in_lasts_the_session() {
         let server = serve().await;
         let dir = tempfile::tempdir().unwrap();
         let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(false)));
-        link.set(true, Some(server.url.clone())).await.unwrap();
-        let code = server.directory.create_pairing_code("alice").unwrap();
-        link.pair(&code, "Laptop").await.unwrap();
+        let alice = server.login("alice").await;
+        link.connect(&server.url, &alice, "Laptop").await.unwrap();
         assert!(!link.token_saved().await);
+        assert!(link.signed_in().await);
         assert_eq!(link.reach().await, Some(Reach::Online));
 
         let next = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(false)));
         next.load_token().await;
+        assert!(!next.signed_in().await);
         assert_eq!(next.reach().await, Some(Reach::Refused));
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_server_that_doesnt_answer_is_offline_and_a_new_address_unpairs() {
+    async fn a_server_that_doesnt_answer_is_offline_and_a_new_address_signs_out() {
         let server = serve().await;
         let dir = tempfile::tempdir().unwrap();
         let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(true)));
-        link.set(true, Some(server.url.clone())).await.unwrap();
-        let code = server.directory.create_pairing_code("alice").unwrap();
-        link.pair(&code, "Laptop").await.unwrap();
+        let alice = server.login("alice").await;
+        link.connect(&server.url, &alice, "Laptop").await.unwrap();
 
         // A port nothing listens on.
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -809,9 +970,10 @@ pub(crate) mod tests {
         assert_eq!((settings.user, settings.device_id), (None, None));
         assert_eq!(link.reach().await, None);
         assert_eq!(
-            link.pair("AAAAA-AAAAA", "Laptop").await,
-            Err(PairError::Unreachable)
+            link.connect(&gone, &alice, "Laptop").await,
+            Err(SignInError::Unreachable)
         );
+        assert_eq!(link.needs_admin(&gone).await, Err(SignInError::Unreachable));
         assert_eq!(
             ServerClient::new().reach(&gone, "cxd_x_y").await,
             Reach::Offline

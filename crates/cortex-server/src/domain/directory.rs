@@ -15,15 +15,13 @@ use crate::db::devices::{self, DeviceRow, NewDevice};
 use crate::db::login_codes::{self, LoginKind};
 use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
-use crate::db::{ServerDb, backup_remotes, links, now, pairing_codes};
+use crate::db::{ServerDb, backup_remotes, links, now};
 use crate::domain::names::{device_id, device_slug, is_valid_user_name, user_name_candidate};
 use crate::domain::secrets::{
     IssuedToken, PresentedToken, TokenKind, hash, new_pairing_code, normalize_code, random_hex,
 };
 
-// A pairing code works this long (docs/02 §1, Pairing).
-pub const PAIRING_CODE_SECS: i64 = 10 * 60;
-// Invite and sign-in links work this long (docs/06 §3).
+// Invite and password-reset links work this long (docs/06 §3).
 pub const INVITE_CODE_SECS: i64 = 7 * 24 * 60 * 60;
 pub const SIGN_IN_CODE_SECS: i64 = 15 * 60;
 // Random bytes in a vault id: 16 hex characters.
@@ -120,8 +118,11 @@ pub enum DirectoryError {
     #[error("a backup remote is an SSH URL, like git@host:me/notes.git or ssh://host/notes.git")]
     InvalidRemote,
     // Unknown, expired or used: one answer, so a guess learns nothing.
-    #[error("that pairing code isn't valid")]
+    #[error("that link has expired or was already used")]
     InvalidCode,
+    // An unknown email, a wrong password or an account without one: one answer for all.
+    #[error("that email and password don't match")]
+    WrongPassword,
     #[error("too many devices named like this one")]
     DeviceNameTaken,
     #[error("couldn't make the vault: {0}")]
@@ -148,7 +149,7 @@ pub struct AgentSession {
     pub token_id: String,
 }
 
-// What `POST /api/v1/pair` hands the new device.
+// What signing in, setting up or joining hands the new device.
 #[derive(Debug)]
 pub struct Paired {
     pub user: String,
@@ -164,11 +165,12 @@ pub struct NewAgentToken {
     pub token: String,
 }
 
-// A one-time code as issued, shown this once.
-#[derive(Debug)]
-pub struct IssuedCode {
-    pub code: String,
-    pub expires_at: i64,
+// The first admin as the app sets them up: `name` is the name people see.
+pub struct NewAdmin<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+    pub password_hash: &'a str,
+    pub device_name: &'a str,
 }
 
 // A user with a fresh invite or sign-in code for them.
@@ -286,12 +288,14 @@ impl Directory {
         self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    // Makes the first user, an admin, with a personal vault that `create_vault` makes
-    // under the new vault id. Nothing is kept if it fails.
+    // Makes the first user, an admin named `name`, with `password_hash` if given and a
+    // personal vault that `create_vault` makes under the new vault id. Nothing is kept if it
+    // fails.
     pub fn init_admin(
         &self,
         name: &str,
         email: &str,
+        password_hash: Option<&str>,
         create_vault: impl FnOnce(&str) -> Result<(), VaultError>,
     ) -> DirectoryResult<UserRow> {
         if !is_valid_user_name(name) {
@@ -299,22 +303,38 @@ impl Directory {
         }
         let email = normalize_email(email)?;
         self.db().in_transaction(|tx| {
+            let id = insert_admin(tx, name, name, &email, create_vault)?;
+            if let Some(password_hash) = password_hash {
+                users::set_password_hash(tx, id, password_hash)?;
+            }
+            stored_user(tx, id)
+        })
+    }
+
+    // Whether the server has no users yet, so the app may set up its admin.
+    pub fn needs_admin(&self) -> DirectoryResult<bool> {
+        Ok(!users::any(self.db().conn())?)
+    }
+
+    // Makes the first admin from the app, with their password and this device, as
+    // `init_admin` does. Refused once there is any user, checked in the same transaction, so
+    // only the first to ask gets it.
+    pub fn set_up_admin(
+        &self,
+        admin: &NewAdmin,
+        create_vault: impl FnOnce(&str) -> Result<(), VaultError>,
+    ) -> DirectoryResult<Paired> {
+        let display_name = checked_display_name(admin.name)?;
+        let email = normalize_email(admin.email)?;
+        let issued = IssuedToken::new(TokenKind::Device)?;
+        self.db().in_transaction(|tx| {
             if users::any(tx)? {
                 return Err(DirectoryError::AlreadyInitialized);
             }
-            let vault_id = random_hex(VAULT_ID_BYTES)?;
-            let id = users::insert(
-                tx,
-                &NewUser {
-                    name,
-                    display_name: name,
-                    email: &email,
-                    vault_id: Some(&vault_id),
-                    admin: true,
-                },
-            )?;
-            create_vault(&vault_id)?;
-            stored_user(tx, id)
+            let name = free_user_name(tx, &display_name, &email)?;
+            let id = insert_admin(tx, &name, &display_name, &email, create_vault)?;
+            users::set_password_hash(tx, id, admin.password_hash)?;
+            issue_device(tx, stored_user(tx, id)?, admin.device_name, issued)
         })
     }
 
@@ -443,7 +463,7 @@ impl Directory {
         })
     }
 
-    // A sign-in code for the account at `email`, or `None` if there is none.
+    // A password-reset code for the account at `email`, or `None` if there is none.
     pub fn sign_in_code(&self, email: &str) -> DirectoryResult<Option<LoginCode>> {
         let Ok(email) = normalize_email(email) else {
             return Ok(None);
@@ -463,64 +483,60 @@ impl Directory {
         Ok(Some(LoginCode { user, code }))
     }
 
-    // A one-time code that pairs a device for `user` within 10 minutes; stored hashed.
-    pub fn create_pairing_code(&self, user: &str) -> DirectoryResult<String> {
-        Ok(self.issue_pairing_code(user)?.code)
+    // The user at `email` and their password hash; `None` for an unknown address or an
+    // account without a password yet.
+    pub fn password_of(&self, email: &str) -> DirectoryResult<Option<(i64, String)>> {
+        let Ok(email) = normalize_email(email) else {
+            return Ok(None);
+        };
+        Ok(users::password_by_email(self.db().conn(), &email)?)
     }
 
-    // `create_pairing_code`, with when the code expires.
-    pub fn issue_pairing_code(&self, user: &str) -> DirectoryResult<IssuedCode> {
-        let code = new_pairing_code()?;
-        let expires_at = now() + PAIRING_CODE_SECS;
-        let db = self.db();
-        let user = users::by_name(db.conn(), user)?
-            .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
-        pairing_codes::insert(
-            db.conn(),
-            &hash(&normalize_code(&code)),
-            user.id,
-            expires_at,
-        )?;
-        Ok(IssuedCode { code, expires_at })
-    }
-
-    // Uses up a pairing, invite or sign-in `code` and pairs a device named `device_name`,
-    // with a new token and a `<user>-<device-slug>` id unique on the server.
-    pub fn pair(&self, code: &str, device_name: &str) -> DirectoryResult<Paired> {
+    // Adds a device named `device_name` for `user_id` once their password checked out against
+    // `verified_hash`; refused if the password changed meanwhile.
+    pub fn add_device(
+        &self,
+        user_id: i64,
+        verified_hash: &str,
+        device_name: &str,
+    ) -> DirectoryResult<Paired> {
         let issued = IssuedToken::new(TokenKind::Device)?;
-        let name = label(device_name);
-        let slug = device_slug(&name);
+        self.db().in_transaction(|tx| {
+            if users::password_hash(tx, user_id)?.as_deref() != Some(verified_hash) {
+                return Err(DirectoryError::WrongPassword);
+            }
+            let user = users::by_id(tx, user_id)?.ok_or(DirectoryError::WrongPassword)?;
+            issue_device(tx, user, device_name, issued)
+        })
+    }
+
+    // Uses up an invite or password-reset `code`, sets the user's password to
+    // `password_hash` and adds a device named `device_name`, all or nothing.
+    pub fn join(
+        &self,
+        code: &str,
+        password_hash: &str,
+        device_name: &str,
+    ) -> DirectoryResult<Paired> {
+        let issued = IssuedToken::new(TokenKind::Device)?;
         let code_hash = hash(&normalize_code(code));
         self.db().in_transaction(|tx| {
-            let user_id = match pairing_codes::consume(tx, &code_hash)? {
-                Some(user_id) => user_id,
-                None => login_codes::consume(tx, &code_hash)?.ok_or(DirectoryError::InvalidCode)?,
-            };
-            let user = users::by_id(tx, user_id)?.ok_or(DirectoryError::InvalidCode)?;
-            let mut candidates = (1..=MAX_DEVICE_SUFFIX).map(|n| device_id(&user.name, &slug, n));
-            let device_id = loop {
-                let Some(candidate) = candidates.next() else {
-                    return Err(DirectoryError::DeviceNameTaken);
-                };
-                if !devices::exists(tx, &candidate)? {
-                    break candidate;
-                }
-            };
-            devices::insert(
-                tx,
-                &NewDevice {
-                    device_id: &device_id,
-                    user_id,
-                    name: &name,
-                    selector: &issued.selector,
-                    token_hash: &issued.secret_hash,
-                },
-            )?;
-            Ok(Paired {
-                user: user.name,
-                device_id,
-                token: issued.token,
-            })
+            let user_id =
+                login_codes::consume(tx, &code_hash)?.ok_or(DirectoryError::InvalidCode)?;
+            if !users::set_password_hash(tx, user_id, password_hash)? {
+                return Err(DirectoryError::InvalidCode);
+            }
+            issue_device(tx, stored_user(tx, user_id)?, device_name, issued)
+        })
+    }
+
+    // Sets or resets `user`'s password, as the admin does from the CLI. Their devices stay.
+    pub fn set_password(&self, user: &str, password_hash: &str) -> DirectoryResult<UserRow> {
+        self.db().in_transaction(|tx| {
+            let user = users::by_name(tx, user)?
+                .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
+            users::set_password_hash(tx, user.id, password_hash)?;
+            Ok(user)
         })
     }
 
@@ -742,6 +758,68 @@ pub(super) fn space_access(space: SpaceRow, role: &str) -> DirectoryResult<Vault
         name: space.name,
         slug: Some(space.slug),
         archived: space.archived,
+    })
+}
+
+// Inserts the first user, an admin, and makes their vault; refused once there is any user.
+fn insert_admin(
+    tx: &Transaction,
+    name: &str,
+    display_name: &str,
+    email: &str,
+    create_vault: impl FnOnce(&str) -> Result<(), VaultError>,
+) -> DirectoryResult<i64> {
+    if users::any(tx)? {
+        return Err(DirectoryError::AlreadyInitialized);
+    }
+    let vault_id = random_hex(VAULT_ID_BYTES)?;
+    let id = users::insert(
+        tx,
+        &NewUser {
+            name,
+            display_name,
+            email,
+            vault_id: Some(&vault_id),
+            admin: true,
+        },
+    )?;
+    create_vault(&vault_id)?;
+    Ok(id)
+}
+
+// Stores a device named `device_name` for `user` with `issued`'s token, under a
+// `<user>-<device-slug>` id unique on the server.
+fn issue_device(
+    tx: &Transaction,
+    user: UserRow,
+    device_name: &str,
+    issued: IssuedToken,
+) -> DirectoryResult<Paired> {
+    let name = label(device_name);
+    let slug = device_slug(&name);
+    let mut candidates = (1..=MAX_DEVICE_SUFFIX).map(|n| device_id(&user.name, &slug, n));
+    let device_id = loop {
+        let Some(candidate) = candidates.next() else {
+            return Err(DirectoryError::DeviceNameTaken);
+        };
+        if !devices::exists(tx, &candidate)? {
+            break candidate;
+        }
+    };
+    devices::insert(
+        tx,
+        &NewDevice {
+            device_id: &device_id,
+            user_id: user.id,
+            name: &name,
+            selector: &issued.selector,
+            token_hash: &issued.secret_hash,
+        },
+    )?;
+    Ok(Paired {
+        user: user.name,
+        device_id,
+        token: issued.token,
     })
 }
 

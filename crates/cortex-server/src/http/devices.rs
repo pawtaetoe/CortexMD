@@ -1,5 +1,5 @@
-// `/api/v1/devices` (docs/06 §3, More Devices): the caller's own live devices, revoking one
-// (this one too, which signs it out), and a 10-minute code to pair another.
+// `/api/v1/devices` (docs/06 §3, More Devices): the caller's own live devices, and revoking
+// one (this one too, which signs it out). Another device is added by signing in on it.
 
 use std::sync::Arc;
 
@@ -20,13 +20,6 @@ pub struct Device {
     last_seen_at: Option<i64>,
     // The device making this request.
     current: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PairingCode {
-    code: String,
-    expires_at: i64,
 }
 
 pub async fn list(
@@ -61,16 +54,4 @@ pub async fn revoke(
     blocking(move || Ok(directory.revoke_own_device(user_id, &id)?)).await?;
     tracing::info!(%device_id, "Device revoked");
     Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn code(
-    State(state): State<AppState>,
-    Extension(session): Extension<DeviceSession>,
-) -> Result<Json<PairingCode>, ApiError> {
-    let directory = Arc::clone(&state.directory);
-    let issued = blocking(move || Ok(directory.issue_pairing_code(&session.user.name)?)).await?;
-    Ok(Json(PairingCode {
-        code: issued.code,
-        expires_at: issued.expires_at,
-    }))
 }

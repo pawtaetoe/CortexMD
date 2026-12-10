@@ -1,5 +1,6 @@
-// Settings → Server (docs/03 §4): the switch, the address, pairing, the server's status, and
-// the Server side's vault, a copy kept in the app's data folder (docs/02 §4).
+// Settings → Server (docs/03 §4): the switch, the address, signing in with a password, the
+// server's status, and the Server side's vault, a copy kept in the app's data folder
+// (docs/02 §4).
 
 use std::fs;
 use std::path::Path;
@@ -12,12 +13,15 @@ use crate::account_commands::{failed, invalid};
 use crate::commands::{CommandError, CommandResult};
 use crate::peers::checked_email;
 use crate::server_api::ApiError;
-use crate::server_link::{PairError, Reach, ServerSettings, checked_url, copy_folder};
+use crate::server_link::{
+    Credentials, Reach, ServerSettings, SignInError, checked_url, copy_folder,
+};
 use crate::sync_runner::{RunOutcome, SyncStatus};
 
 // What Settings shows without asking the server.
 // - `active`: the Server side is open, so the sidebar shows it.
-// - `tokenSaved`: false when there is no credential store, so pairing lasts this session.
+// - `signedIn`: this device has its token now, so the account can be reached.
+// - `tokenSaved`: false when there is no credential store, so signing in lasts this session.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
@@ -26,6 +30,7 @@ pub struct ServerInfo {
     user: Option<String>,
     device_id: Option<String>,
     active: bool,
+    signed_in: bool,
     token_saved: bool,
 }
 
@@ -43,34 +48,63 @@ pub(crate) async fn info(state: &App) -> ServerInfo {
         user,
         device_id,
         active: state.sides.server_open().await,
+        signed_in: state.server.signed_in().await,
         token_saved: state.server.token_saved().await,
     }
 }
 
-const NO_EMAIL: &str = "This server can’t send email. Ask its admin for an invite link.";
+const NO_EMAIL: &str =
+    "This server can’t send email. Ask its admin to reset your password or send a new invite.";
 
-fn pair_failed(error: PairError) -> CommandError {
+const WRONG_PASSWORD: &str = "That email and password don’t match. Check them and try again.";
+const USED_LINK: &str =
+    "That link isn’t valid anymore: it was used or has expired. Ask for a new one.";
+
+// Words for a failed sign-in; `refused` says what a refusal means for this kind of try.
+fn sign_in_failed(error: SignInError, refused: &str) -> CommandError {
     match error {
-        PairError::Unreachable => CommandError::new(
+        SignInError::Unreachable => CommandError::new(
             ErrorCode::ServerOffline,
             "Couldn’t reach the server. Check the address and that the server is running.",
         ),
-        PairError::BadCode => CommandError::new(
-            ErrorCode::NotFound,
-            "That pairing code isn’t valid or has expired. Run cortex-server pair for a new one.",
-        ),
-        PairError::TooManyTries => CommandError::new(
+        SignInError::Refused => CommandError::new(ErrorCode::NotFound, refused),
+        SignInError::TooManyTries => CommandError::new(
             ErrorCode::Busy,
-            "Too many pairing tries. Wait a minute, then try again.",
+            "Too many tries. Wait a few minutes, then try again.",
         ),
-        PairError::Unexpected(error) => {
-            eprintln!("Pairing failed: {error}");
+        SignInError::Rejected(message) => CommandError::new(ErrorCode::PolicyDenied, message),
+        SignInError::Unexpected(error) => {
+            eprintln!("Signing in failed: {error}");
             CommandError::new(
                 ErrorCode::Internal,
                 "The server answered in a way CortexMD doesn’t understand. Check that both are up to date.",
             )
         }
     }
+}
+
+// `url` checked, else words for the user.
+fn server_url(url: &str) -> CommandResult<String> {
+    checked_url(url).map_err(|why| CommandError::new(ErrorCode::PathInvalid, why))
+}
+
+// `text` trimmed, refused with `missing` when empty.
+fn required(text: &str, missing: &str) -> CommandResult<String> {
+    match text.trim() {
+        "" => Err(CommandError::new(ErrorCode::PathInvalid, missing)),
+        trimmed => Ok(trimmed.to_owned()),
+    }
+}
+
+// A password as typed, refused when empty; spaces count, so it is never trimmed.
+fn typed_password(password: String) -> CommandResult<String> {
+    if password.is_empty() {
+        return Err(CommandError::new(
+            ErrorCode::PathInvalid,
+            "Enter a password.",
+        ));
+    }
+    Ok(password)
 }
 
 // Syncs after a page moved into or out of the Server side; None once the server has it,
@@ -97,7 +131,7 @@ pub async fn server_answers(state: &App) -> CommandResult<()> {
         Some(Reach::Online) => Ok(()),
         Some(Reach::Refused) => Err(CommandError::new(
             ErrorCode::ServerOffline,
-            "The server no longer accepts this device. Pair it again in Settings, then move the page.",
+            "The server no longer accepts this device. Sign in again in Settings, then move the page.",
         )),
         Some(Reach::Offline) | None => Err(CommandError::new(
             ErrorCode::ServerOffline,
@@ -106,7 +140,7 @@ pub async fn server_answers(state: &App) -> CommandResult<()> {
     }
 }
 
-// Opens the copy of the server `settings` name as the Server side when it is on and paired,
+// Opens the copy of the server `settings` name as the Server side when it is on and signed in,
 // else closes the Server side. Its folder is made and marked on first use.
 pub async fn open_server_side(state: &App, settings: &ServerSettings) -> CommandResult<()> {
     let root = match (&settings.url, &settings.device_id) {
@@ -140,7 +174,7 @@ pub async fn open_server_side(state: &App, settings: &ServerSettings) -> Command
     } else {
         state.syncer.heard(None);
     }
-    // The stream follows the new pairing, and the spaces open or close with it.
+    // The stream follows the new sign-in, and the spaces open or close with it.
     state.events.relinked();
     state.spaces.refresh_soon();
     Ok(())
@@ -158,7 +192,7 @@ impl App {
         Ok(info(self).await)
     }
 
-    // Turns the server on or off at `url`; the Server side opens when it is on and paired, and
+    // Turns the server on or off at `url`; the Server side opens when it is on and signed in, and
     // closes when it is off. A non-HTTPS address is refused unless it is a private tunnel's.
     pub async fn set_server(
         &self,
@@ -167,9 +201,7 @@ impl App {
     ) -> CommandResult<ServerInfo> {
         let url = match url.as_deref().map(str::trim) {
             None | Some("") => None,
-            Some(typed) => Some(
-                checked_url(typed).map_err(|why| CommandError::new(ErrorCode::PathInvalid, why))?,
-            ),
+            Some(typed) => Some(server_url(typed)?),
         };
         if enabled && url.is_none() {
             let message = "Enter the server’s address first.";
@@ -184,62 +216,90 @@ impl App {
         Ok(info(self).await)
     }
 
-    // Pairs this device with the code `cortex-server pair <user>` printed, then opens the
-    // Server side.
-    pub async fn pair_server(
-        &self,
-        code: String,
-        device_name: String,
-    ) -> CommandResult<ServerInfo> {
-        let device_name = device_name.trim();
-        if code.trim().is_empty() || device_name.is_empty() {
-            let message = "Enter the pairing code and a name for this device.";
-            return Err(CommandError::new(ErrorCode::PathInvalid, message));
-        }
-        let settings = self
-            .server
-            .pair(code.trim(), device_name)
+    // Whether the server at `url` still needs its first admin, so Settings offers to create one.
+    pub async fn server_setup_status(&self, url: String) -> CommandResult<bool> {
+        let url = server_url(&url)?;
+        self.server
+            .needs_admin(&url)
             .await
-            .map_err(pair_failed)?;
-        open_server_side(self, &settings).await?;
-        Ok(info(self).await)
+            .map_err(|error| sign_in_failed(error, WRONG_PASSWORD))
     }
 
-    // Pairs this device with the server at `url` using the code from an invite or sign-in link,
-    // once the user confirmed it, then opens the Server side. A failed try changes nothing.
+    // Signs this device in at `url` with an email and password, then opens the Server side.
+    // A failed try changes nothing.
+    pub async fn sign_in_server(
+        &self,
+        url: String,
+        email: String,
+        password: String,
+        device_name: String,
+    ) -> CommandResult<ServerInfo> {
+        let credentials = Credentials::Login {
+            email: required(&email, "Enter your email address.")?,
+            password: typed_password(password)?,
+        };
+        self.connect_server(&url, credentials, &device_name, WRONG_PASSWORD)
+            .await
+    }
+
+    // Makes the first admin of the empty server at `url` and signs this device in as them.
+    pub async fn create_server_admin(
+        &self,
+        url: String,
+        name: String,
+        email: String,
+        password: String,
+        device_name: String,
+    ) -> CommandResult<ServerInfo> {
+        let credentials = Credentials::Setup {
+            name: required(&name, "Enter your name.")?,
+            email: checked_email(&email).map_err(invalid)?,
+            password: typed_password(password)?,
+        };
+        self.connect_server(&url, credentials, &device_name, WRONG_PASSWORD)
+            .await
+    }
+
+    // Sets the password an invite or reset link's code allows, once the user confirmed the
+    // link, and signs this device in at `url`. A failed try changes nothing.
     pub async fn join_server(
         &self,
         url: String,
         code: String,
+        password: String,
         device_name: String,
     ) -> CommandResult<ServerInfo> {
-        let url =
-            checked_url(&url).map_err(|why| CommandError::new(ErrorCode::PathInvalid, why))?;
-        let device_name = device_name.trim();
-        if code.trim().is_empty() || device_name.is_empty() {
-            let message = "Enter the code and a name for this device.";
-            return Err(CommandError::new(ErrorCode::PathInvalid, message));
-        }
+        let credentials = Credentials::Join {
+            code: required(&code, "Enter the code from the link.")?,
+            password: typed_password(password)?,
+        };
+        self.connect_server(&url, credentials, &device_name, USED_LINK)
+            .await
+    }
+
+    async fn connect_server(
+        &self,
+        url: &str,
+        credentials: Credentials,
+        device_name: &str,
+        refused: &str,
+    ) -> CommandResult<ServerInfo> {
+        let url = server_url(url)?;
+        let device_name = required(device_name, "Enter a name for this device.")?;
         let settings = self
             .server
-            .join(&url, code.trim(), device_name)
+            .connect(&url, &credentials, &device_name)
             .await
-            .map_err(|error| match error {
-                PairError::BadCode => CommandError::new(
-                    ErrorCode::NotFound,
-                    "That link isn’t valid anymore: it was used or has expired. Ask for a new one.",
-                ),
-                other => pair_failed(other),
-            })?;
+            .map_err(|error| sign_in_failed(error, refused))?;
         open_server_side(self, &settings).await?;
         Ok(info(self).await)
     }
 
-    // Asks the server at `url` to email a sign-in link to `email`. The server answers alike
-    // whether or not the address has an account; one that can't send email is refused saying so.
+    // Asks the server at `url` to email a password-reset link to `email` (Forgot password).
+    // The server answers alike whether or not the address has an account; one that can't send
+    // email is refused saying so.
     pub async fn server_sign_in(&self, url: String, email: String) -> CommandResult<()> {
-        let url =
-            checked_url(&url).map_err(|why| CommandError::new(ErrorCode::PathInvalid, why))?;
+        let url = server_url(&url)?;
         let email = checked_email(&email).map_err(invalid)?;
         self.server
             .api()
@@ -251,7 +311,7 @@ impl App {
                 }
                 ApiError::RateLimited(_) => CommandError::new(
                     ErrorCode::Busy,
-                    "Too many sign-in emails asked for. Wait 15 minutes, then try again.",
+                    "Too many reset emails asked for. Wait 15 minutes, then try again.",
                 ),
                 other => failed(other),
             })

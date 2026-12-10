@@ -1,7 +1,6 @@
-// Joining a server from an invite or sign-in link, signing in by email, Settings → Devices'
-// pairing code, People for the server's admin, and Peers (docs/06 §3, §11; docs/03 §4). The
-// device token stays in app-core; an invite link is handed to the window to copy and is
-// never logged.
+// Joining a server from an invite or password-reset link, Forgot password, People for the
+// server's admin, and Peers (docs/06 §3, §11; docs/03 §4). The device token stays in app-core;
+// an invite link is handed to the window to copy and is never logged, nor is a password.
 
 use std::sync::Arc;
 
@@ -12,20 +11,13 @@ use crate::api::settings::{ServerState, server_state};
 use crate::core_calls::{Server, on_runtime, typed};
 
 // A `cortexmd://join` link read and checked: the server's address, its host to name it by,
-// and the code.
+// the code, and `reset` when it is for a forgotten password rather than an invite.
 #[derive(Deserialize)]
 pub struct JoinLink {
     pub server: String,
     pub host: String,
     pub code: String,
-}
-
-// A pairing code for another device of this user; `expires_at` in unix seconds.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceCode {
-    pub code: String,
-    pub expires_at: i64,
+    pub reset: bool,
 }
 
 // Someone on the server, as its admin sees them.
@@ -93,32 +85,28 @@ impl CortexApp {
         typed(app_core::join_link::read_join_link(text)?)
     }
 
-    // Pairs this device with the server at `server` using a link's code, once the user
-    // confirmed; a used or expired code changes nothing.
+    // Sets the password a link's code allows and signs this device in at `server`, once the
+    // user confirmed; a used or expired code changes nothing.
     pub async fn join_server(
         &self,
         server: String,
         code: String,
+        password: String,
         device_name: String,
     ) -> Result<ServerState, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
-            let joined: Server = typed(app.join_server(server, code, device_name).await?)?;
-            Ok(server_state(joined))
+            let joined = app.join_server(server, code, password, device_name).await?;
+            Ok(server_state(typed::<Server>(joined)?))
         })
         .await
     }
 
-    // Asks the server at `server` to email a sign-in link; it answers alike whether or not
-    // the address has an account.
+    // Forgot password: asks the server at `server` to email a reset link; it answers alike
+    // whether or not the address has an account.
     pub async fn sign_in_by_email(&self, server: String, email: String) -> Result<(), BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move { Ok(app.server_sign_in(server, email).await?) }).await
-    }
-
-    pub async fn device_code(&self) -> Result<DeviceCode, BridgeError> {
-        let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.server_device_code().await?) }).await
     }
 
     pub async fn server_people(&self) -> Result<Vec<ServerPerson>, BridgeError> {
@@ -222,6 +210,13 @@ mod tests {
             .read_join_link("cortexmd://join?server=https://a.example.com&code=K1".to_owned())
             .unwrap();
         assert_eq!(link.server, "https://a.example.com");
+        assert!(!link.reset);
+        let reset = app
+            .read_join_link(
+                "cortexmd://join?server=https://a.example.com&code=K1&reset=1".to_owned(),
+            )
+            .unwrap();
+        assert!(reset.reset);
         assert!(app.read_join_link("cortexmd://pair".to_owned()).is_err());
     }
 
@@ -251,20 +246,25 @@ mod tests {
     }
 
     #[test]
-    fn a_join_without_a_name_changes_nothing() {
+    fn a_join_without_a_password_or_name_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let app = started(dir.path());
-        let refused = runtime()
-            .block_on(app.join_server(
-                "https://a.example.com".to_owned(),
-                "K1".to_owned(),
-                " ".to_owned(),
-            ))
-            .err()
-            .unwrap();
+        let join = |password: &str, name: &str| {
+            runtime()
+                .block_on(app.join_server(
+                    "https://a.example.com".to_owned(),
+                    "K1".to_owned(),
+                    password.to_owned(),
+                    name.to_owned(),
+                ))
+                .err()
+                .unwrap()
+                .message
+        };
+        assert_eq!(join("", "Laptop"), "Enter a password.");
         assert_eq!(
-            refused.message,
-            "Enter the code and a name for this device."
+            join("violet kettle orbit", " "),
+            "Enter a name for this device."
         );
         let state = runtime().block_on(app.server_state()).unwrap();
         assert!(!state.enabled);

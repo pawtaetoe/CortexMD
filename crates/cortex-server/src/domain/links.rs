@@ -8,14 +8,10 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use argon2::{Algorithm, Argon2, Params, Version};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
-use tokio::sync::Semaphore;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::db::links::{self, LinkRow};
@@ -23,6 +19,7 @@ use crate::db::{now, users};
 use crate::domain::client_ip::TrustedProxy;
 use crate::domain::directory::{Directory, DirectoryError, DirectoryResult};
 use crate::domain::link_guard::LinkGuard;
+use crate::domain::passwords::Passwords;
 use crate::domain::secrets::{hash, random_bytes, random_hex};
 use crate::domain::shares::{Grant, Level, SUSPENDED_SHARE_KEEP_SECS};
 
@@ -44,23 +41,12 @@ const MAX_SLUG_CHARS: usize = 40;
 const MAX_NAME_CHARS: usize = 64;
 // A named link's password (Decided Defaults 10).
 const MIN_NAMED_PASSWORD_CHARS: usize = 10;
-// Longer passwords are refused, so hashing one stays cheap.
-pub const MAX_PASSWORD_CHARS: usize = 256;
 // A link's served bases are kept as long as sync keeps versions (docs/02 §4).
 const LINK_BASE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 // Write limits per write link (Decided Defaults 24).
 pub const LINK_UPLOAD_BYTES: i64 = 500 * 1000 * 1000;
 pub const LINK_PAGES_PER_DAY: i64 = 1000;
 const DAY_SECS: i64 = 24 * 60 * 60;
-// Argon2id with 64 MiB, 3 passes and 1 lane (Password).
-const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
-const ARGON2_PASSES: u32 = 3;
-const ARGON2_LANES: u32 = 1;
-const ARGON2_SALT_BYTES: usize = 16;
-const ARGON2_OUTPUT_BYTES: usize = 32;
-// At most 2 checks at once; this many more wait, and the rest are turned away.
-const PASSWORD_CHECKS: usize = 2;
-const PASSWORD_QUEUE: usize = 8;
 
 // The secret codes are hashed with, kept in its own file.
 pub struct LinkKey {
@@ -302,121 +288,6 @@ pub fn segment_for(slug: &str, code: &str) -> String {
         true => code.to_owned(),
         false => format!("{slug}-{code}"),
     }
-}
-
-// A password hash or check couldn't run now.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PasswordError {
-    // The queue of checks waiting is full.
-    Busy,
-    Failed(String),
-}
-
-// Argon2id hashing of link passwords, at most 2 at a time with a short queue, so a flood of
-// unlock requests can't exhaust memory.
-pub struct Passwords {
-    memory_kib: u32,
-    passes: u32,
-    permits: Arc<Semaphore>,
-    waiting: AtomicUsize,
-}
-
-impl Default for Passwords {
-    fn default() -> Self {
-        Self::with_cost(ARGON2_MEMORY_KIB, ARGON2_PASSES)
-    }
-}
-
-impl Passwords {
-    // Hashing at another cost, for tests; a stored hash names the cost it was made with.
-    pub fn with_cost(memory_kib: u32, passes: u32) -> Self {
-        Self {
-            memory_kib,
-            passes,
-            permits: Arc::new(Semaphore::new(PASSWORD_CHECKS)),
-            waiting: AtomicUsize::new(0),
-        }
-    }
-
-    // `argon2id$m=<kib>,t=<passes>,p=1$<salt hex>$<hash hex>`.
-    pub async fn hash(&self, password: String) -> Result<String, PasswordError> {
-        let salt = random_hex(ARGON2_SALT_BYTES)
-            .map_err(|error| PasswordError::Failed(error.to_string()))?;
-        let (memory, passes) = (self.memory_kib, self.passes);
-        let digest = self
-            .run(move || argon2id(&password, &salt, memory, passes).map(|digest| (salt, digest)))
-            .await?;
-        let (salt, digest) = digest;
-        Ok(format!(
-            "argon2id$m={memory},t={passes},p={ARGON2_LANES}${salt}${digest}"
-        ))
-    }
-
-    // Whether `password` matches `stored`, compared in constant time.
-    pub async fn verify(&self, password: String, stored: String) -> Result<bool, PasswordError> {
-        let Some((memory, passes, salt, expected)) = parse_hash(&stored) else {
-            return Err(PasswordError::Failed(
-                "a stored link password hash is damaged".into(),
-            ));
-        };
-        let digest = self
-            .run(move || argon2id(&password, &salt, memory, passes))
-            .await?;
-        Ok(digest.as_bytes().ct_eq(expected.as_bytes()).into())
-    }
-
-    async fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
-    ) -> Result<T, PasswordError> {
-        if self.waiting.fetch_add(1, Ordering::SeqCst) >= PASSWORD_CHECKS + PASSWORD_QUEUE {
-            self.waiting.fetch_sub(1, Ordering::SeqCst);
-            return Err(PasswordError::Busy);
-        }
-        let permit = Arc::clone(&self.permits).acquire_owned().await;
-        let result = match permit {
-            Ok(permit) => tokio::task::spawn_blocking(move || {
-                let result = work();
-                drop(permit);
-                result
-            })
-            .await
-            .unwrap_or_else(|error| Err(PasswordError::Failed(error.to_string()))),
-            Err(error) => Err(PasswordError::Failed(error.to_string())),
-        };
-        self.waiting.fetch_sub(1, Ordering::SeqCst);
-        result
-    }
-}
-
-fn argon2id(password: &str, salt: &str, memory: u32, passes: u32) -> Result<String, PasswordError> {
-    let failed = |error: argon2::Error| PasswordError::Failed(error.to_string());
-    let params =
-        Params::new(memory, passes, ARGON2_LANES, Some(ARGON2_OUTPUT_BYTES)).map_err(failed)?;
-    let mut out = [0_u8; ARGON2_OUTPUT_BYTES];
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(password.as_bytes(), salt.as_bytes(), &mut out)
-        .map_err(failed)?;
-    Ok(out.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-fn parse_hash(stored: &str) -> Option<(u32, u32, String, String)> {
-    let mut parts = stored.split('$');
-    if parts.next()? != "argon2id" {
-        return None;
-    }
-    let mut memory = None;
-    let mut passes = None;
-    for setting in parts.next()?.split(',') {
-        match setting.split_once('=')? {
-            ("m", value) => memory = value.parse().ok(),
-            ("t", value) => passes = value.parse().ok(),
-            _ => {}
-        }
-    }
-    let salt = parts.next()?.to_owned();
-    let digest = parts.next()?.to_owned();
-    Some((memory?, passes?, salt, digest))
 }
 
 // A link as the owner makes it; the password comes hashed, with whether it passed
@@ -896,29 +767,5 @@ mod tests {
         assert!(!strong_enough("password12"));
         assert!(!strong_enough("short"));
         assert!(strong_enough("correct horse battery staple"));
-    }
-
-    #[tokio::test]
-    async fn a_password_matches_only_its_own_hash() {
-        let passwords = Passwords::with_cost(8, 1);
-        let stored = passwords.hash("open sesame".to_owned()).await.unwrap();
-        assert!(stored.starts_with("argon2id$m=8,t=1,p=1$"), "{stored}");
-        assert!(!stored.contains("open sesame"));
-        assert_eq!(
-            passwords
-                .verify("open sesame".to_owned(), stored.clone())
-                .await,
-            Ok(true)
-        );
-        assert_eq!(
-            passwords.verify("open sesame!".to_owned(), stored).await,
-            Ok(false)
-        );
-    }
-
-    #[test]
-    fn the_default_cost_is_the_documented_one() {
-        let passwords = Passwords::default();
-        assert_eq!((passwords.memory_kib, passwords.passes), (65_536, 3));
     }
 }

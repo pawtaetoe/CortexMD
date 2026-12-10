@@ -1,5 +1,5 @@
-// Invite and sign-in email (docs/06 §3): short plain text with the join link and how long
-// it works. Sent over SMTP with TLS; the codes and links in them are never logged.
+// Invite and password-reset email (docs/06 §3): short plain text with the join link and how
+// long it works. Sent over SMTP with TLS; the codes and links in them are never logged.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,9 +107,9 @@ impl Mail {
         let body = format!(
             "Hi {name},\n\n\
             You're invited to the CortexMD server at {server}. Open this link on a device \
-            with CortexMD to join:\n\n\
+            with CortexMD to join and choose your password:\n\n\
             {link}\n\n\
-            Or add the server in CortexMD and enter this code: {code}\n\n\
+            If it doesn't open CortexMD, paste it into the address field in Settings → Server.\n\n\
             The link works once, within 7 days.\n",
             name = user.display_name,
             server = self.server_url,
@@ -146,32 +146,41 @@ impl Mail {
             .await
     }
 
-    // Emails `user` a sign-in link for `code`, valid 15 minutes.
+    // Emails `user` a link for `code` that sets a new password, valid 15 minutes.
     pub async fn sign_in(&self, user: &UserRow, code: &str) -> Result<(), MailError> {
-        let link = join_link(&self.server_url, code);
+        let link = reset_link(&self.server_url, code);
         let body = format!(
-            "Open this link on the device you want to sign in on:\n\n\
+            "Hi {name},\n\n\
+            To reset your CortexMD password, open this link on a device with CortexMD and \
+            choose a new password:\n\n\
             {link}\n\n\
-            It works once, within 15 minutes. If you didn't ask to sign in, ignore this \
-            email.\n",
+            It works once, within 15 minutes, and signs that device in. If you didn't ask to \
+            reset your password, ignore this email; your password stays as it is.\n",
+            name = user.display_name,
         );
         self.mailer
             .send(Email {
                 to: user.email.clone(),
-                subject: "Sign in to CortexMD".to_owned(),
+                subject: "Reset your CortexMD password".to_owned(),
                 body,
             })
             .await
     }
 }
 
-// `cortexmd://join?server=<url>&code=<code>`, which the app opens to pair (docs/06 §3).
+// `cortexmd://join?server=<url>&code=<code>`, which the app opens to join and choose a
+// password (docs/06 §3).
 pub fn join_link(server_url: &str, code: &str) -> String {
     format!(
         "cortexmd://join?server={}&code={}",
         query_value(server_url),
         query_value(code),
     )
+}
+
+// A join link marked `reset=1`, so the app asks for a new password.
+pub fn reset_link(server_url: &str, code: &str) -> String {
+    format!("{}&reset=1", join_link(server_url, code))
 }
 
 // Percent-encodes everything but RFC 3986 unreserved characters.
@@ -196,6 +205,10 @@ mod tests {
         assert_eq!(
             join_link("https://notes.example.com:8443/x", "ABCDE-FGHJK"),
             "cortexmd://join?server=https%3A%2F%2Fnotes.example.com%3A8443%2Fx&code=ABCDE-FGHJK",
+        );
+        assert_eq!(
+            reset_link("https://notes.example.com", "ABCDE-FGHJK"),
+            "cortexmd://join?server=https%3A%2F%2Fnotes.example.com&code=ABCDE-FGHJK&reset=1",
         );
     }
 

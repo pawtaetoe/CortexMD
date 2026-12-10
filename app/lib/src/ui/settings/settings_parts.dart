@@ -1,10 +1,12 @@
 // The pieces Settings' sections share: a section with its heading and note, a labelled row,
-// a text field, a line saying what failed, and a mixin reading what a section shows.
+// a text field and a password field, a line saying what failed, and a mixin reading what a
+// section shows.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../buttons.dart';
 import '../layout.dart';
+import '../pressable.dart';
 import '../tokens.dart';
 
 class SettingsSection extends StatelessWidget {
@@ -119,6 +121,7 @@ class SettingsField extends StatelessWidget {
     this.focusNode,
     this.keyboardType,
     this.autofillHints,
+    this.suffix,
   });
 
   final TextEditingController controller;
@@ -137,6 +140,8 @@ class SettingsField extends StatelessWidget {
   final TextInputType? keyboardType;
   // What the platform may fill in, such as the account's email address.
   final Iterable<String>? autofillHints;
+  // A control at the field's end, such as a password's Show.
+  final Widget? suffix;
 
   @override
   Widget build(BuildContext context) {
@@ -180,9 +185,68 @@ class SettingsField extends StatelessWidget {
             contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 9),
             enabledBorder: border(palette.fieldLine),
             focusedBorder: border(palette.focus),
+            suffixIcon: suffix,
+            suffixIconConstraints: const BoxConstraints(),
           ),
         ),
       ],
+    );
+  }
+}
+
+// Shown under a new password; the server's own rule says when one is refused.
+const passwordAdvice =
+    'At least 8 characters. A few unrelated words are easy to remember and hard to guess.';
+
+// A password field with Show and Hide. `newPassword` tells autofill to offer a new one
+// rather than fill the saved one.
+class PasswordField extends StatefulWidget {
+  const PasswordField({
+    super.key,
+    required this.controller,
+    this.label = 'Password',
+    this.newPassword = false,
+    this.onSubmitted,
+    this.focusNode,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final bool newPassword;
+  final ValueChanged<String>? onSubmitted;
+  final FocusNode? focusNode;
+
+  @override
+  State<PasswordField> createState() => _PasswordFieldState();
+}
+
+class _PasswordFieldState extends State<PasswordField> {
+  var _shown = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return SettingsField(
+      controller: widget.controller,
+      focusNode: widget.focusNode,
+      label: widget.label,
+      obscure: !_shown,
+      keyboardType: TextInputType.visiblePassword,
+      autofillHints: [widget.newPassword ? AutofillHints.newPassword : AutofillHints.password],
+      onSubmitted: widget.onSubmitted,
+      suffix: Padding(
+        padding: const EdgeInsets.only(right: Space.xs),
+        child: Pressable(
+          label: _shown ? 'Hide password' : 'Show password',
+          onPressed: () => setState(() => _shown = !_shown),
+          padding: const EdgeInsets.all(Space.xs),
+          child: Icon(
+            _shown ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            size: 16,
+            color: palette.muted,
+          ),
+        ),
+      ),
     );
   }
 }

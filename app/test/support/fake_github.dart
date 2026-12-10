@@ -537,18 +537,34 @@ class FakePeople implements PeopleCalls {
     if (uri?.scheme != 'cortexmd' || server == null || code == null) {
       throw const BridgeError(code: 'PATH_INVALID', message: 'That isn’t a CortexMD invite link.');
     }
-    return JoinLink(server: server, host: Uri.parse(server).host, code: code);
+    return JoinLink(
+      server: server,
+      host: Uri.parse(server).host,
+      code: code,
+      reset: uri?.queryParameters['reset'] == '1',
+    );
   }
 
   @override
   void joinLinkArrived(String text) => waiting = readJoinLink(text);
 
   @override
-  Future<ServerState> joinServer(String server, String code, String deviceName) async {
+  Future<ServerState> joinServer(
+    String server,
+    String code,
+    String password,
+    String deviceName,
+  ) async {
     if (code == 'USED') {
       throw const BridgeError(
-        code: 'PAIRING',
-        message: 'That invite was already used. Ask for a new one.',
+        code: 'NOT_FOUND',
+        message: 'That link isn’t valid anymore: it was used or has expired. Ask for a new one.',
+      );
+    }
+    if (password.length < 8) {
+      throw const BridgeError(
+        code: 'POLICY_DENIED',
+        message: 'Use at least 8 characters for the password.',
       );
     }
     joins.add((server, code, deviceName));
@@ -557,10 +573,6 @@ class FakePeople implements PeopleCalls {
 
   @override
   Future<void> signInByEmail(String server, String email) async => emailed.add(email);
-
-  @override
-  Future<DeviceCode> deviceCode() async =>
-      const DeviceCode(code: 'WXYZ-5678', expiresAt: 1765181400);
 
   @override
   Future<List<ServerPerson>> serverPeople() async => [...serverList];

@@ -12,7 +12,7 @@ use vault_core::ErrorCode;
 
 use crate::server_link::Session;
 
-// A server that slow counts as offline, as for pairing.
+// A server that slow counts as offline, as for signing in.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
 // How a call failed.
@@ -20,7 +20,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 pub enum ApiError {
     // Nothing answered in time.
     Offline,
-    // The device token was refused: revoked, so pairing again is needed.
+    // The device token was refused: revoked, so signing in again is needed.
     Refused,
     // Too many tries; the seconds to wait when the server said.
     RateLimited(Option<u64>),

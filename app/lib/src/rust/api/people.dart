@@ -7,33 +7,21 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-class DeviceCode {
-  final String code;
-  final PlatformInt64 expiresAt;
-
-  const DeviceCode({required this.code, required this.expiresAt});
-
-  @override
-  int get hashCode => code.hashCode ^ expiresAt.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is DeviceCode &&
-          runtimeType == other.runtimeType &&
-          code == other.code &&
-          expiresAt == other.expiresAt;
-}
-
 class JoinLink {
   final String server;
   final String host;
   final String code;
+  final bool reset;
 
-  const JoinLink({required this.server, required this.host, required this.code});
+  const JoinLink({
+    required this.server,
+    required this.host,
+    required this.code,
+    required this.reset,
+  });
 
   @override
-  int get hashCode => server.hashCode ^ host.hashCode ^ code.hashCode;
+  int get hashCode => server.hashCode ^ host.hashCode ^ code.hashCode ^ reset.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -42,7 +30,8 @@ class JoinLink {
           runtimeType == other.runtimeType &&
           server == other.server &&
           host == other.host &&
-          code == other.code;
+          code == other.code &&
+          reset == other.reset;
 }
 
 class Peer {

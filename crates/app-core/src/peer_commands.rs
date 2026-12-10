@@ -1,5 +1,5 @@
 // Settings → Peers and the people pickers (docs/06 §11): the user's Peers on the server when
-// one is on and paired, else on this device. Device Peers go up with `peers/import` the first
+// one is on and signed in, else on this device. Device Peers go up with `peers/import` the first
 // time the server answers, and the server's list is kept on the device for offline pickers.
 
 use serde::Serialize;
@@ -221,20 +221,13 @@ mod tests {
     use super::*;
     use crate::agent_token::tests::MemoryStore;
     use crate::server_api::tests::serve;
+    use crate::server_link::tests::{stub_sign_in, with_stub_sign_in};
 
-    // A server pairing `alice` and keeping her Peers, recording each upload.
+    // A server signing `alice` in and keeping her Peers, recording each upload.
     async fn peer_server(uploads: Arc<Mutex<Vec<Value>>>) -> (String, tokio::task::AbortHandle) {
         let listed = json!([{ "id": 1, "name": "Bea", "email": "bea@example.com", "user": "bea", "githubLogin": "bea-k" }]);
         let on_list = listed.clone();
         let app = Router::new()
-            .route(
-                "/api/v1/pair",
-                post(|| async {
-                    axum::Json(
-                        json!({ "user": "alice", "device_id": "alice-laptop", "token": "cxd_a_b" }),
-                    )
-                }),
-            )
             .route(
                 "/api/v1/peers",
                 get(move || async move { axum::Json(on_list) }),
@@ -246,7 +239,7 @@ mod tests {
                     axum::Json(listed)
                 }),
             );
-        serve(app).await
+        serve(with_stub_sign_in(app)).await
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -265,7 +258,7 @@ mod tests {
         assert_eq!(before.kept, Kept::Device);
         assert_eq!(before.peers.len(), 1);
 
-        link.join(&url, "ABCDE-FGHIJ", "Laptop").await.unwrap();
+        stub_sign_in(&link, &url).await;
         let after = list(&link, &book).await.unwrap();
         assert_eq!(after.kept, Kept::Server);
         assert_eq!(after.peers[0].user.as_deref(), Some("bea"));
@@ -301,26 +294,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_duplicate_email_on_the_server_reads_as_one() {
-        let app = Router::new()
-            .route(
-                "/api/v1/pair",
-                post(|| async {
-                    axum::Json(
-                        json!({ "user": "alice", "device_id": "alice-laptop", "token": "cxd_a_b" }),
-                    )
-                }),
-            )
-            .route(
-                "/api/v1/peers",
-                post(|| async {
-                    let body = json!({ "code": "ALREADY_EXISTS" });
-                    (axum::http::StatusCode::CONFLICT, axum::Json(body))
-                }),
-            );
-        let (url, _server) = serve(app).await;
+        let app = Router::new().route(
+            "/api/v1/peers",
+            post(|| async {
+                let body = json!({ "code": "ALREADY_EXISTS" });
+                (axum::http::StatusCode::CONFLICT, axum::Json(body))
+            }),
+        );
+        let (url, _server) = serve(with_stub_sign_in(app)).await;
         let dir = tempfile::tempdir().unwrap();
         let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(true)));
-        link.join(&url, "ABCDE-FGHIJ", "Laptop").await.unwrap();
+        stub_sign_in(&link, &url).await;
         let draft = PeerDraft::checked("Bea", "bea@example.com", None).unwrap();
         let error = add(&link, &PeerBook::load(dir.path()), draft)
             .await

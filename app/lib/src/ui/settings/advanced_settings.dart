@@ -1,6 +1,6 @@
 // Settings → Advanced: what developers use, folded away so the rest of Settings reads plainly.
 // Opening it shows Issues and Manage repository once a repository is connected, the GitHub
-// tokens and repositories, agent access on this computer, and, while a server is paired,
+// tokens and repositories, agent access on this computer, and, while signed in to a server,
 // the agent tokens.
 import 'package:flutter/material.dart';
 
@@ -27,7 +27,7 @@ class AdvancedSettings extends StatefulWidget {
 
 class _AdvancedSettingsState extends State<AdvancedSettings> {
   var _open = false;
-  // Whether a server is paired, read on opening, for the agent tokens.
+  // Whether this device is signed in to a server, read on opening, for the agent tokens.
   var _paired = false;
 
   Future<void> _toggle() async {
@@ -35,7 +35,7 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
     if (!_open) return;
     try {
       final ServerState state = await widget.workspace.backend.serverState();
-      if (mounted) setState(() => _paired = state.enabled && state.tokenSaved);
+      if (mounted) setState(() => _paired = state.enabled && state.signedIn);
     } on Object catch (error) {
       debugPrint('Couldn’t read the server settings: ${failureWords(error)}');
     }

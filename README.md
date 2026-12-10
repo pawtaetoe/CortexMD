@@ -80,8 +80,13 @@ The app works without a server. To sync between devices or share with others, ru
 cd deploy/caddy
 echo "CORTEX_DOMAIN=notes.example.com" > .env
 docker compose up -d
+```
+
+Then, in the app, open **Settings → Server**, type the server's address and press **Continue**. A new server offers **Create admin account**. After that, everyone signs in with their email and password. Whoever reaches a new server first becomes its admin, so create the account straight after starting the server. You can also create the admin from the command line, which asks for the password:
+
+```sh
 docker compose exec server cortex-server init --admin <name> --email <email>
-docker compose exec server cortex-server pair <name>    # prints a code to pair the app
+docker compose exec server cortex-server password <name>   # set or reset anyone's password
 ```
 
 The image is `ghcr.io/pawtaetoe/cortex-server`. The comments in each Compose file cover email invites, public page links and off-site Git backups.

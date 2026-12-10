@@ -1,18 +1,25 @@
 // The admin CLI, run inside the container (`docker compose exec server cortex-server ...`,
 // docs/05 §2). It parses arguments, calls the directory and prints; tokens and codes are
-// printed once and never logged.
+// printed once and never logged. Passwords are asked for on the terminal without echo, or
+// read from standard input with `--password-stdin`, and never printed.
 
 use std::error::Error;
-use std::io::{self, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 
 use crate::app;
 use crate::config::Config;
-use crate::domain::directory::{Directory, INVITE_CODE_SECS, PAIRING_CODE_SECS};
+use crate::domain::accounts::{self, new_password_hash};
+use crate::domain::directory::{Directory, INVITE_CODE_SECS};
 use crate::domain::links::LinkKey;
 use crate::domain::mail::join_link;
+use crate::domain::passwords::Passwords;
 use crate::domain::vault_host::create_vault;
+
+const PASSWORD_STDIN_HELP: &str =
+    "Read the password from the first line of standard input, as scripts and Docker do";
 
 #[derive(Parser)]
 #[command(name = "cortex-server", version, about = "CortexMD server")]
@@ -23,15 +30,21 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "Create the admin user and their personal vault")]
+    #[command(about = "Create the admin user, their password and their personal vault")]
     Init {
         #[arg(long)]
         admin: String,
         #[arg(long)]
         email: String,
+        #[arg(long, help = PASSWORD_STDIN_HELP)]
+        password_stdin: bool,
     },
-    #[command(about = "Print a one-time pairing code for a new device, valid for 10 minutes")]
-    Pair { user: String },
+    #[command(about = "Set or reset a user's password; their signed-in devices stay")]
+    Password {
+        user: String,
+        #[arg(long, help = PASSWORD_STDIN_HELP)]
+        password_stdin: bool,
+    },
     #[command(about = "Add a full user with a personal vault and print their invite, valid 7 days")]
     Invite { name: String, email: String },
     #[command(about = "List or remove users")]
@@ -39,7 +52,7 @@ enum Command {
         #[command(subcommand)]
         command: UsersCommand,
     },
-    #[command(about = "List or revoke paired devices")]
+    #[command(about = "List or revoke signed-in devices")]
     Devices {
         #[command(subcommand)]
         command: DevicesCommand,
@@ -117,22 +130,32 @@ impl Cli {
         }
         let data = config.data;
         std::fs::create_dir_all(data.root())?;
-        let directory = Directory::open(&data.server_db())?;
+        let directory = Arc::new(Directory::open(&data.server_db())?);
+        let passwords = Passwords::default();
         let mut out = io::stdout().lock();
         match self.command {
-            Command::Init { admin, email } => {
-                let user = directory
-                    .init_admin(&admin, &email, |vault_id| create_vault(&data, vault_id))?;
+            Command::Init {
+                admin,
+                email,
+                password_stdin,
+            } => {
+                let password = read_password(password_stdin)?;
+                let password_hash =
+                    new_password_hash(&passwords, password, &[&admin, &email]).await?;
+                let user = directory.init_admin(&admin, &email, Some(&password_hash), |id| {
+                    create_vault(&data, id)
+                })?;
                 LinkKey::load_or_create(&data.link_key())?;
                 writeln!(out, "Created {} with vault {}", user.name, user.vault_id)?;
             }
-            Command::Pair { user } => {
-                let code = directory.create_pairing_code(&user)?;
-                writeln!(
-                    out,
-                    "Pairing code for {user}: {code}\nEnter it in Add Device within {} minutes.",
-                    PAIRING_CODE_SECS / 60,
-                )?;
+            Command::Password {
+                user,
+                password_stdin,
+            } => {
+                let password = read_password(password_stdin)?;
+                accounts::set_password(Arc::clone(&directory), &passwords, user.clone(), password)
+                    .await?;
+                writeln!(out, "Set the password for {user}")?;
             }
             Command::Invite { name, email } => {
                 let login = directory
@@ -257,5 +280,81 @@ impl Cli {
             Command::Serve => unreachable!("served above"),
         }
         Ok(())
+    }
+}
+
+// The password from standard input's first line, or asked for twice on the terminal.
+fn read_password(from_stdin: bool) -> Result<String, Box<dyn Error>> {
+    if from_stdin {
+        return Ok(first_line(io::stdin().lock())?);
+    }
+    if !io::stdin().is_terminal() {
+        return Err(
+            "no terminal to ask for the password on; pipe it in with --password-stdin".into(),
+        );
+    }
+    let password = rpassword::prompt_password("Password: ")?;
+    if rpassword::prompt_password("Repeat the password: ")? != password {
+        return Err("the two passwords differ; nothing was changed".into());
+    }
+    Ok(password)
+}
+
+// The first line of `input` without its line ending; an empty one is refused.
+fn first_line(mut input: impl BufRead) -> io::Result<String> {
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let password = line.trim_end_matches(['\r', '\n']);
+    if password.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "standard input held no password",
+        ));
+    }
+    Ok(password.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_piped_password_is_its_first_line_as_typed() {
+        let read = |text: &str| first_line(text.as_bytes()).ok();
+        assert_eq!(read("violet kettle\n"), Some("violet kettle".to_owned()));
+        assert_eq!(
+            read("  spaced  \r\nsecond\n"),
+            Some("  spaced  ".to_owned())
+        );
+        assert_eq!(read("no newline"), Some("no newline".to_owned()));
+        assert_eq!(read(""), None);
+        assert_eq!(read("\n"), None);
+    }
+
+    #[test]
+    fn init_takes_a_piped_password_and_password_names_its_user() {
+        let cli = Cli::try_parse_from([
+            "cortex-server",
+            "init",
+            "--admin",
+            "alice",
+            "--email",
+            "alice@example.com",
+            "--password-stdin",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Init {
+                password_stdin: true,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from(["cortex-server", "password", "bob"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Password { ref user, password_stdin: false } if user == "bob"
+        ));
+        assert!(Cli::try_parse_from(["cortex-server", "pair", "bob"]).is_err());
     }
 }

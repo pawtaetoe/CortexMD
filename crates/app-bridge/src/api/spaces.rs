@@ -299,10 +299,7 @@ mod tests {
             .block_on(app.create_space("Team".to_owned()))
             .err()
             .unwrap();
-        assert_eq!(
-            refused.message,
-            "Turn on Server and pair this device first."
-        );
+        assert_eq!(refused.message, "Turn on Server and sign in first.");
         // A space this device doesn't have can't be changed.
         runtime().block_on(async {
             assert!(app.rename_space("team".into(), "Ops".into()).await.is_err());

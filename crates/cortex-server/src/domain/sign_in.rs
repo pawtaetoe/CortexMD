@@ -1,6 +1,6 @@
-// Email sign-in (docs/06 §3) off the request path: the route only queues the address, and
-// one task looks it up and mails a link if it has an account. So a known and an unknown
-// address take the same path and the same time to answer.
+// Forgot password (docs/06 §3) off the request path: the route only queues the address, and
+// one task looks it up and mails a reset link if it has an account. So a known and an
+// unknown address take the same path and the same time to answer.
 
 use std::sync::Arc;
 

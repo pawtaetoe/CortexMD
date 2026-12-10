@@ -1,9 +1,7 @@
 // Settings' Server sections (docs/06, docs/05 §6) over app-core's server commands: the
-// address and pairing, then, once paired, the account and its devices. Agent tokens are
-// here too, shown under Settings → Advanced; a new one shows once, until Done, and is
-// never logged or kept.
-import 'dart:io';
-
+// address, then signing in with a password (or creating the admin of a new server), then,
+// once signed in, the account and its devices. Agent tokens are here too, shown under
+// Settings → Advanced; a new one shows once, until Done, and is never logged or kept.
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -13,8 +11,10 @@ import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../motion.dart';
 import '../tokens.dart';
 import 'account_sections.dart';
+import 'server_sign_in.dart';
 import 'settings_parts.dart';
 
 class ServerSettings extends StatefulWidget {
@@ -31,24 +31,18 @@ class _ServerSettingsState extends State<ServerSettings> {
   String? _failure;
   var _busy = false;
   final _address = TextEditingController();
-  final _code = TextEditingController();
-  final _deviceName = TextEditingController(text: _hostName());
+  // The address Continue checked, so the sign-in step shows for it; null on the address step.
+  String? _target;
+  var _needsAdmin = false;
 
   Workspace get _workspace => widget.workspace;
   Backend get _backend => _workspace.backend;
-
-  static String _hostName() {
-    try {
-      return Platform.localHostname;
-    } on Object {
-      return 'This computer';
-    }
-  }
 
   @override
   void initState() {
     super.initState();
     _workspace.joinLink.addListener(_joined);
+    _address.addListener(_addressEdited);
     _read();
   }
 
@@ -56,9 +50,12 @@ class _ServerSettingsState extends State<ServerSettings> {
   void dispose() {
     _workspace.joinLink.removeListener(_joined);
     _address.dispose();
-    _code.dispose();
-    _deviceName.dispose();
     super.dispose();
+  }
+
+  // Editing the address after Continue goes back to the address step.
+  void _addressEdited() {
+    if (_target != null && _address.text.trim() != _target) setState(() => _target = null);
   }
 
   Future<void> _read() async {
@@ -131,17 +128,38 @@ class _ServerSettingsState extends State<ServerSettings> {
     done: 'Server address saved.',
   );
 
-  void _pair() {
-    final code = _code.text.trim();
-    if (code.isEmpty) {
-      setState(() => _failure = 'Type the pairing code from the server first.');
+  // Asks the server whether it has an admin yet, then shows how to sign in to it.
+  Future<void> _continue() async {
+    final url = _address.text.trim();
+    if (url.isEmpty) {
+      setState(() => _failure = 'Enter the server’s address first.');
       return;
     }
-    _run(() async {
-      final state = await _backend.pairServer(code, _deviceName.text.trim());
-      _code.clear();
-      return state;
-    }, done: 'Paired. Synced pages show in the sidebar.');
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      final needsAdmin = await _backend.serverNeedsAdmin(url);
+      if (mounted) {
+        setState(() {
+          _needsAdmin = needsAdmin;
+          _target = url;
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _failure = failureWords(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signedIn(ServerState state) async {
+    if (!mounted) return;
+    _show(state);
+    setState(() => _target = null);
+    await _workspace.refreshTrees();
+    _workspace.notices.say('Signed in. Synced pages show in the sidebar.');
   }
 
   Future<void> _signOut(ServerState state) async {
@@ -150,7 +168,7 @@ class _ServerSettingsState extends State<ServerSettings> {
       title: 'Sign out of the server?',
       body:
           'This device stops syncing and its Synced pages leave the sidebar. Pages under This '
-          'device stay. Pair again with a new code to come back.',
+          'device stay. Sign in again with your password to come back.',
       action: 'Sign out',
     );
     if (!sure || !mounted) return;
@@ -162,7 +180,19 @@ class _ServerSettingsState extends State<ServerSettings> {
   Widget build(BuildContext context) {
     final state = _state;
     final palette = Palette.of(context);
-    final paired = state != null && state.enabled && state.tokenSaved;
+    final signedIn = state != null && state.signedIn;
+    final target = _target;
+    void submitAddress() {
+      if (_isLink(_address.text)) return _offerJoin();
+      if (!signedIn) {
+        _continue();
+      } else if (state.enabled) {
+        _saveAddress();
+      } else {
+        _turn(true);
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -178,85 +208,73 @@ class _ServerSettingsState extends State<ServerSettings> {
                 style: TextStyle(fontSize: Font.ui, color: palette.muted),
               ),
             if (state != null) ...[
-              SettingsRow(
-                label: 'Use a server',
-                detail: state.enabled
-                    ? paired
-                          ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
-                          : 'On, not paired yet'
-                    : 'Off',
-                child: Switch(
-                  value: state.enabled,
-                  onChanged: _busy ? null : _turn,
-                  activeTrackColor: palette.accentFill,
+              if (signedIn) ...[
+                SettingsRow(
+                  label: 'Use a server',
+                  detail: state.enabled
+                      ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
+                      : 'Off',
+                  child: Switch(
+                    value: state.enabled,
+                    onChanged: _busy ? null : _turn,
+                    activeTrackColor: palette.accentFill,
+                  ),
                 ),
-              ),
-              // Shown while off too: turning on needs the address first.
-              const SizedBox(height: Space.sm),
+                const SizedBox(height: Space.sm),
+              ],
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
                     child: SettingsField(
                       controller: _address,
-                      label: 'Address',
+                      label: 'Server address',
                       hint: 'https://cortex.example.com',
                       keyboardType: TextInputType.url,
                       autofillHints: const [AutofillHints.url],
-                      onSubmitted: (_) => state.enabled ? _saveAddress() : _turn(true),
+                      onSubmitted: (_) => submitAddress(),
                     ),
                   ),
                   ValueListenableBuilder<TextEditingValue>(
                     valueListenable: _address,
-                    builder: (context, value, _) => _isLink(value.text)
-                        ? Padding(
-                            padding: const EdgeInsets.only(left: Space.sm),
-                            child: LabelButton(
-                              'Join…',
+                    builder: (context, value, _) {
+                      final button = _isLink(value.text)
+                          ? LabelButton('Join…', tone: ButtonTone.primary, onPressed: _offerJoin)
+                          : !signedIn
+                          ? LabelButton(
+                              'Continue',
                               tone: ButtonTone.primary,
-                              onPressed: _offerJoin,
-                            ),
-                          )
-                        : state.enabled
-                        ? Padding(
-                            padding: const EdgeInsets.only(left: Space.sm),
-                            child: LabelButton('Save', busy: _busy, onPressed: _saveAddress),
-                          )
-                        : const SizedBox.shrink(),
+                              busy: _busy,
+                              onPressed: _continue,
+                            )
+                          : state.enabled
+                          ? LabelButton('Save', busy: _busy, onPressed: _saveAddress)
+                          : null;
+                      if (button == null) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(left: Space.sm),
+                        child: button,
+                      );
+                    },
                   ),
                 ],
               ),
-              if (state.enabled && !state.tokenSaved && state.url != null)
-                EmailSignIn(workspace: _workspace, server: state.url!),
-              if (state.enabled && !state.tokenSaved) ...[
-                const SizedBox(height: Space.lg),
-                Text(
-                  'Pair this device: make a pairing code on the server (Settings → Devices on a '
-                  'paired device, or the server’s admin page), then type it here.',
-                  style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
-                ),
-                const SizedBox(height: Space.sm),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: SettingsField(
-                        controller: _code,
-                        label: 'Pairing code',
-                        monospace: true,
-                        onSubmitted: (_) => _pair(),
+              // The second step fades in at full height; nothing animates height.
+              AnimatedSwitcher(
+                duration: Motion.switchFor(context),
+                switchInCurve: Motion.curve,
+                switchOutCurve: Motion.curve,
+                child: signedIn || target == null
+                    ? const SizedBox.shrink()
+                    : ServerSignIn(
+                        key: ValueKey((target, _needsAdmin)),
+                        workspace: _workspace,
+                        url: target,
+                        needsAdmin: _needsAdmin,
+                        onSignedIn: _signedIn,
                       ),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    Expanded(
-                      child: SettingsField(controller: _deviceName, label: 'This device’s name'),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    LabelButton('Pair', tone: ButtonTone.primary, busy: _busy, onPressed: _pair),
-                  ],
-                ),
-              ],
-              if (paired) ...[
+              ),
+              if (signedIn) ...[
                 const SizedBox(height: Space.md),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -271,7 +289,7 @@ class _ServerSettingsState extends State<ServerSettings> {
             if (_failure != null) FailureLine(_failure!),
           ],
         ),
-        if (paired) ...[
+        if (signedIn && state.enabled) ...[
           _AccountSection(backend: _backend),
           _DevicesSection(workspace: _workspace, onSignedOut: _read),
           PeopleSection(workspace: _workspace),
@@ -452,7 +470,7 @@ class _DevicesSectionState extends State<_DevicesSection>
       title: device.current ? 'Sign this device out?' : 'Revoke ${device.name}?',
       body: device.current
           ? 'This device stops syncing. Pages under This device stay.'
-          : '${device.name} stops syncing and has to be paired again to come back.',
+          : '${device.name} stops syncing and has to sign in again to come back.',
       action: device.current ? 'Sign out' : 'Revoke',
     );
     if (!sure || !mounted) return;
@@ -480,7 +498,9 @@ class _DevicesSectionState extends State<_DevicesSection>
     final devices = loaded;
     return SettingsSection(
       title: 'Devices',
-      note: 'The devices paired with your account. Revoke one you no longer use.',
+      note:
+          'The devices signed in to your account. To add one, sign in on it with your email '
+          'and password. Revoke one you no longer use.',
       children: [
         ...loadState(context),
         if (devices != null)
@@ -496,7 +516,6 @@ class _DevicesSectionState extends State<_DevicesSection>
                 onPressed: () => _revoke(device),
               ),
             ),
-        AddDeviceCode(workspace: widget.workspace),
       ],
     );
   }

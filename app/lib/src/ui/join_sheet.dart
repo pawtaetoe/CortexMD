@@ -1,7 +1,8 @@
-// The Join sheet (docs/03 §4, Joining): a `cortexmd://` invite or sign-in link, opened from
-// another app or pasted into Settings, asks "Join <host>?" with this device's name and the
-// code filled in. It says when joining stops syncing with another server. Pairing happens
-// before the settings switch, so a used or expired code changes nothing.
+// The Join sheet (docs/03 §4, Joining): a `cortexmd://` invite or password-reset link, opened
+// from another app or pasted into Settings, asks "Join <host>?" (or, for a reset, "Choose a
+// new password") with a password to set and this device's name. It says when joining stops
+// syncing with another server. Signing in happens before the settings switch, so a used or
+// expired code, or a password the server refuses, changes nothing.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -68,6 +69,7 @@ class JoinSheet extends StatefulWidget {
 }
 
 class _JoinSheetState extends State<JoinSheet> {
+  final _password = TextEditingController();
   final _deviceName = TextEditingController(text: _hostName());
   ServerState? _current;
   String? _failure;
@@ -98,6 +100,7 @@ class _JoinSheetState extends State<JoinSheet> {
 
   @override
   void dispose() {
+    _password.dispose();
     _deviceName.dispose();
     super.dispose();
   }
@@ -106,13 +109,18 @@ class _JoinSheetState extends State<JoinSheet> {
   String? get _leaving {
     final current = _current;
     final url = current?.url;
-    if (current == null || !current.tokenSaved || url == null) return null;
+    if (current == null || !current.signedIn || url == null) return null;
     final host = Uri.tryParse(url)?.host ?? url;
     return host == widget.link.host ? null : host;
   }
 
   Future<void> _join() async {
+    if (_busy) return;
     final name = _deviceName.text.trim();
+    if (_password.text.isEmpty) {
+      setState(() => _failure = 'Choose a password first.');
+      return;
+    }
     if (name.isEmpty) {
       setState(
         () => _failure = 'Name this device, so you can tell it apart in Settings → Devices.',
@@ -124,7 +132,7 @@ class _JoinSheetState extends State<JoinSheet> {
       _failure = null;
     });
     try {
-      await widget.workspace.join(widget.link, name);
+      await widget.workspace.join(widget.link, _password.text, name);
       if (mounted) Navigator.of(context).pop();
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));
@@ -137,9 +145,12 @@ class _JoinSheetState extends State<JoinSheet> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final leaving = _leaving;
+    final reset = widget.link.reset;
+    final host = widget.link.host;
     final words = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted);
+    final heading = reset ? 'Choose a new password' : 'Join $host?';
     return PanelCard(
-      label: 'Join ${widget.link.host}',
+      label: heading,
       width: 460,
       child: Padding(
         padding: const EdgeInsets.all(Space.xl),
@@ -147,11 +158,15 @@ class _JoinSheetState extends State<JoinSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Join ${widget.link.host}?', onClose: () => Navigator.of(context).pop()),
+            PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
             const SizedBox(height: Space.sm),
             Text(
-              'This device pairs with the CortexMD server at ${widget.link.host}, and the pages '
-              'you share there show in the sidebar. Pages under This device stay here.',
+              reset
+                  ? 'Your account on $host gets this new password, and this device signs in '
+                        'with it. Your other devices stay signed in.'
+                  : 'Choose the password for your account on the CortexMD server at $host. '
+                        'This device signs in with it, and the pages you share there show in '
+                        'the sidebar. Pages under This device stay here.',
               style: words,
             ),
             if (leaving != null) ...[
@@ -180,25 +195,24 @@ class _JoinSheetState extends State<JoinSheet> {
               ),
             ],
             const SizedBox(height: Space.lg),
+            AutofillGroup(
+              child: PasswordField(
+                controller: _password,
+                label: reset ? 'New password' : 'Choose a password',
+                newPassword: true,
+                onSubmitted: (_) => _join(),
+              ),
+            ),
+            const SizedBox(height: Space.xs),
+            Text(
+              passwordAdvice,
+              style: TextStyle(fontSize: Font.small, color: palette.muted),
+            ),
+            const SizedBox(height: Space.md),
             SettingsField(
               controller: _deviceName,
               label: 'This device’s name',
               onSubmitted: (_) => _join(),
-            ),
-            const SizedBox(height: Space.md),
-            Text(
-              'Invite code',
-              style: TextStyle(fontSize: Font.small, color: palette.muted),
-            ),
-            const SizedBox(height: Space.xs),
-            SelectableText(
-              widget.link.code,
-              style: TextStyle(
-                fontSize: Font.body,
-                letterSpacing: 1.5,
-                fontWeight: FontWeight.w600,
-                color: palette.text,
-              ),
             ),
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
@@ -207,7 +221,12 @@ class _JoinSheetState extends State<JoinSheet> {
               children: [
                 LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
                 const SizedBox(width: Space.sm),
-                LabelButton('Join', tone: ButtonTone.primary, busy: _busy, onPressed: _join),
+                LabelButton(
+                  reset ? 'Save and sign in' : 'Join',
+                  tone: ButtonTone.primary,
+                  busy: _busy,
+                  onPressed: _join,
+                ),
               ],
             ),
           ],

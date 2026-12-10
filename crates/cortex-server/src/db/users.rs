@@ -159,6 +159,37 @@ pub fn set_display_name(conn: &Connection, id: i64, display_name: &str) -> DbRes
     Ok(changed == 1)
 }
 
+// The user at `email` (lower-cased) and their password hash, if they have one.
+pub fn password_by_email(conn: &Connection, email: &str) -> DbResult<Option<(i64, String)>> {
+    conn.query_row(
+        "SELECT id, password_hash FROM users
+        WHERE lower(email) = ?1 AND password_hash IS NOT NULL",
+        [email],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+}
+
+// `id`'s password hash; `None` without one or without the user.
+pub fn password_hash(conn: &Connection, id: i64) -> DbResult<Option<String>> {
+    conn.query_row(
+        "SELECT password_hash FROM users WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
+// Whether a user `id` was there to set the password of.
+pub fn set_password_hash(conn: &Connection, id: i64, password_hash: &str) -> DbResult<bool> {
+    let changed = conn.execute(
+        "UPDATE users SET password_hash = ?2 WHERE id = ?1",
+        params![id, password_hash],
+    )?;
+    Ok(changed == 1)
+}
+
 // Gives a guest the vault `vault_id`; whether they were a guest.
 pub fn promote(conn: &Connection, id: i64, vault_id: &str) -> DbResult<bool> {
     let changed = conn.execute(

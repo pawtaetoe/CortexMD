@@ -21,8 +21,9 @@ use cortex_server::domain::git::Git;
 use cortex_server::domain::git_worker::WorkerSettings;
 use cortex_server::domain::github::ServerGitHub;
 use cortex_server::domain::link_guard::LinkGuard;
-use cortex_server::domain::links::{LinkKey, Passwords, PublicLinks};
+use cortex_server::domain::links::{LinkKey, PublicLinks};
 use cortex_server::domain::mail::{Email, Mail, MailError, Mailer};
+use cortex_server::domain::passwords::Passwords;
 use cortex_server::domain::presence::{Clock, Presence};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, public_router, router};
@@ -36,10 +37,14 @@ use vault_core::{Actor, ActorKind, NoteDraft, RevHash, VaultPath, YamlMapping};
 pub const ADMIN: &str = "alice";
 // Where emailed links point in tests.
 pub const SERVER_URL: &str = "https://notes.example.com";
+// A password the account rules take, which `paired_token` gives each user it signs in.
+pub const PASSWORD: &str = "violet kettle orbit";
 
 pub struct TestServer {
     pub data: DataDir,
     pub directory: Arc<Directory>,
+    // Account passwords at a test's cost, as the routes hash them.
+    pub passwords: Arc<Passwords>,
     pub vaults: Arc<VaultHost>,
     pub events: EventBus,
     pub git: Arc<Git>,
@@ -173,7 +178,7 @@ impl TestServer {
         let data = DataDir::new(dir.path());
         let directory = Arc::new(Directory::open(&data.server_db()).unwrap());
         let admin = directory
-            .init_admin(ADMIN, "alice@example.com", |vault_id| {
+            .init_admin(ADMIN, "alice@example.com", None, |vault_id| {
                 create_vault(&data, vault_id)
             })
             .unwrap();
@@ -216,6 +221,8 @@ impl TestServer {
         );
         // Revoked devices' event streams end within a test's patience.
         state.device_recheck = Duration::from_millis(100);
+        let passwords = Arc::new(Passwords::with_cost(64, 1));
+        state.passwords = Arc::clone(&passwords);
         let clock = Arc::new(ManualClock::new());
         let presence = Arc::new(Presence::new(
             events.clone(),
@@ -253,6 +260,7 @@ impl TestServer {
         Self {
             data,
             directory,
+            passwords,
             vaults,
             events,
             git,
@@ -302,23 +310,35 @@ impl TestServer {
         self.send(request.body(body).unwrap()).await
     }
 
-    pub async fn pair(&self, code: &str, device_name: &str) -> Response<Body> {
-        let body = serde_json::json!({ "code": code, "device_name": device_name });
-        self.send(
-            Request::post("/api/v1/pair")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body.to_string()))
-                .unwrap(),
-        )
-        .await
+    // `POST /api/v1/login` with `email` and `password`.
+    pub async fn login(&self, email: &str, password: &str, device_name: &str) -> Response<Body> {
+        let body = json!({ "email": email, "password": password, "deviceName": device_name });
+        self.call(Method::POST, "/api/v1/login", None, Some(body))
+            .await
     }
 
-    // A device token for `user`, through the pairing route.
+    // `POST /api/v1/join` with an invite or reset `code` and the password it sets.
+    pub async fn join(&self, code: &str, password: &str, device_name: &str) -> Response<Body> {
+        let body = json!({ "code": code, "password": password, "deviceName": device_name });
+        self.call(Method::POST, "/api/v1/join", None, Some(body))
+            .await
+    }
+
+    // Gives `user` the password `PASSWORD`.
+    pub async fn set_password(&self, user: &str) {
+        let hash = self.passwords.hash(PASSWORD.to_owned()).await.unwrap();
+        self.directory.set_password(user, &hash).unwrap();
+    }
+
+    // A device token for `user`, who is given `PASSWORD`. The device is added as a sign-in
+    // adds it, without the route, so its per-address limit never counts helpers.
     pub async fn paired_token(&self, user: &str, device_name: &str) -> String {
-        let code = self.directory.create_pairing_code(user).unwrap();
-        let response = self.pair(&code, device_name).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        json(response).await["token"].as_str().unwrap().to_owned()
+        let hash = self.passwords.hash(PASSWORD.to_owned()).await.unwrap();
+        let found = self.directory.set_password(user, &hash).unwrap();
+        self.directory
+            .add_device(found.id, &hash, device_name)
+            .unwrap()
+            .token
     }
 
     // Writes `bytes` to the admin's note at `path` through the vault's writer.

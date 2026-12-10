@@ -897,9 +897,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::agent_token::tests::MemoryStore;
     use crate::server_api::tests::serve;
+    use crate::server_link::tests::{stub_sign_in, with_stub_sign_in};
     use crate::space_sync::record_synced;
 
-    // A stand-in server pairing `alice`, listing what `vaults` holds now, and keeping each
+    // A stand-in server signing `alice` in, listing what `vaults` holds now, and keeping each
     // presence sent.
     pub(crate) struct Fake {
         vaults: Arc<Mutex<Value>>,
@@ -936,14 +937,6 @@ pub(crate) mod tests {
         let into = Arc::clone(&posted);
         let app = Router::new()
             .route(
-                "/api/v1/pair",
-                post(|| async {
-                    axum::Json(
-                        json!({ "user": "alice", "device_id": "alice-laptop", "token": "cxd_a_b" }),
-                    )
-                }),
-            )
-            .route(
                 "/api/v1/vaults",
                 get(move || {
                     let listed = lock(&listed).clone();
@@ -975,13 +968,13 @@ pub(crate) mod tests {
                     },
                 ),
             );
-        let (url, _) = serve(app).await;
+        let (url, _) = serve(with_stub_sign_in(app)).await;
         let dir = tempfile::tempdir().unwrap();
         let link = Arc::new(ServerLink::new(
             dir.path().to_path_buf(),
             Arc::new(MemoryStore::new(true)),
         ));
-        link.join(&url, "ABCDE-FGHIJ", "Laptop").await.unwrap();
+        stub_sign_in(&link, &url).await;
         std::fs::create_dir(dir.path().join("me")).unwrap();
         let vault = Vault::open(dir.path().join("me"), &dir.path().join("me-cache")).unwrap();
         let personal = VaultService::start(Some(vault)).unwrap();

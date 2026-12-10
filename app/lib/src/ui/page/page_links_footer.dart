@@ -1,6 +1,7 @@
 // The foot of a page (docs/03 §4): Linked from, the pages linking here with the line that
-// links, then Mentioned in, the pages naming this one without a link, each sentence with
-// the name picked out, Link it on each and Link all over them. Read when it first shows.
+// links, then Pages that mention it, the pages naming this one without a link, each sentence
+// with the name picked out, Link it on each and Link all over them. Read when it first shows.
+// A part with no pages doesn't show, and a page with neither shows nothing.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/page_links.dart';
@@ -41,64 +42,63 @@ class _PageLinksFooterState extends State<PageLinksFooter> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.xl, bottom: Space.xxl),
-      child: ValueListenableBuilder<PageLinksView>(
-        valueListenable: widget.links.view,
-        builder: (context, view, _) {
-          final failure = view.failure;
-          if (failure != null && view.linking.isEmpty && view.mentioning.isEmpty) {
-            return _Failed(words: failure, onRetry: widget.links.load);
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Divider(height: 1, thickness: 1, color: palette.border),
-              const SizedBox(height: Space.lg),
-              _Heading(title: 'Linked from', count: view.loading ? null : view.linking.length),
-              if (view.loading)
-                const _Quiet('Looking for links…')
-              else if (view.linking.isEmpty)
-                const _Quiet('No pages link here yet.')
-              else
-                for (final page in view.linking) _LinkingRow(page: page, onOpen: widget.onOpenPage),
-              const SizedBox(height: Space.xl),
-              _Heading(
-                title: 'Mentioned in',
-                count: view.loading ? null : view.mentioning.length,
-                more: view.next != null,
-                action: widget.editable && view.mentioning.isNotEmpty
-                    ? LabelButton(
-                        'Link all',
-                        busy: view.busy.isNotEmpty,
-                        onPressed: view.busy.isEmpty ? () => widget.links.linkAll(_ask) : null,
-                      )
-                    : null,
-              ),
-              if (view.loading)
-                const _Quiet('Looking for mentions…')
-              else if (view.mentioning.isEmpty)
-                const _Quiet('No other page names this one without a link.')
-              else ...[
-                for (final page in view.mentioning)
-                  _MentionCard(
-                    key: ValueKey(page.path),
-                    page: page,
-                    busy: view.busy.contains(page.path),
-                    editable: widget.editable,
-                    onOpen: widget.onOpenPage,
-                    onLink: (mention) => widget.links.linkOne(page, mention),
-                  ),
-                if (view.next != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: LabelButton('Show more pages', onPressed: widget.links.showMore),
-                  ),
-              ],
-            ],
-          );
-        },
-      ),
+    return ValueListenableBuilder<PageLinksView>(
+      valueListenable: widget.links.view,
+      builder: (context, view, _) {
+        final failure = view.failure;
+        final empty = view.linking.isEmpty && view.mentioning.isEmpty;
+        // Nothing shows while reading, nor when no page links or names this one.
+        if (failure == null && (view.loading || empty)) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: Space.xl, bottom: Space.xxl),
+          child: failure != null && empty
+              ? _Failed(words: failure, onRetry: widget.links.load)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Divider(height: 1, thickness: 1, color: palette.border),
+                    const SizedBox(height: Space.lg),
+                    if (view.linking.isNotEmpty) ...[
+                      _Heading(title: 'Linked from', count: view.linking.length),
+                      for (final page in view.linking)
+                        _LinkingRow(page: page, onOpen: widget.onOpenPage),
+                    ],
+                    if (view.linking.isNotEmpty && view.mentioning.isNotEmpty)
+                      const SizedBox(height: Space.xl),
+                    if (view.mentioning.isNotEmpty) ...[
+                      _Heading(
+                        title: 'Pages that mention it',
+                        count: view.mentioning.length,
+                        more: view.next != null,
+                        action: widget.editable
+                            ? LabelButton(
+                                'Link all',
+                                busy: view.busy.isNotEmpty,
+                                onPressed: view.busy.isEmpty
+                                    ? () => widget.links.linkAll(_ask)
+                                    : null,
+                              )
+                            : null,
+                      ),
+                      for (final page in view.mentioning)
+                        _MentionCard(
+                          key: ValueKey(page.path),
+                          page: page,
+                          busy: view.busy.contains(page.path),
+                          editable: widget.editable,
+                          onOpen: widget.onOpenPage,
+                          onLink: (mention) => widget.links.linkOne(page, mention),
+                        ),
+                      if (view.next != null)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: LabelButton('Show more pages', onPressed: widget.links.showMore),
+                        ),
+                    ],
+                  ],
+                ),
+        );
+      },
     );
   }
 }
@@ -107,8 +107,7 @@ class _Heading extends StatelessWidget {
   const _Heading({required this.title, required this.count, this.more = false, this.action});
 
   final String title;
-  // Null while reading.
-  final int? count;
+  final int count;
   // More than `count` match.
   final bool more;
   final Widget? action;
@@ -116,7 +115,6 @@ class _Heading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final count = this.count;
     final action = this.action;
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
@@ -129,34 +127,17 @@ class _Heading extends StatelessWidget {
               style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
             ),
           ),
-          if (count != null && count > 0) ...[
-            const SizedBox(width: Space.sm),
-            Text(
-              more ? '$count+' : '$count',
-              style: TextStyle(fontSize: Font.small, color: palette.faint),
-            ),
-          ],
+          const SizedBox(width: Space.sm),
+          Text(
+            more ? '$count+' : '$count',
+            style: TextStyle(fontSize: Font.small, color: palette.faint),
+          ),
           const Spacer(),
           ?action,
         ],
       ),
     );
   }
-}
-
-class _Quiet extends StatelessWidget {
-  const _Quiet(this.words);
-
-  final String words;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: Space.xs),
-    child: Text(
-      words,
-      style: TextStyle(fontSize: Font.ui, color: Palette.of(context).faint),
-    ),
-  );
 }
 
 // A page's title that opens it.

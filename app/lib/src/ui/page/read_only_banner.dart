@@ -57,5 +57,5 @@ class VaultReadOnlyBanner extends StatelessWidget {
 
 // The React app's words for it, which say what still works.
 const _vaultWords =
-    'A newer version of CortexMD made this vault, so you can read and search your notes here '
+    'A newer version of CortexMD made these notes, so you can read and search them here '
     'but not change them. Update CortexMD to edit them.';

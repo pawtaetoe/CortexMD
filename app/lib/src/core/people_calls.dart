@@ -1,6 +1,6 @@
 // What the window asks about people (docs/06 §3, §11; docs/03 §4): join links opened or
 // pasted, sign-in by emailed link, a pairing code for another device, the server's people
-// for its admin, and the user's Peers. Invite links are shown to copy, never logged.
+// for its admin, and the user's Share with people. Invite links are shown to copy, never logged.
 import '../rust/api/app.dart';
 import '../rust/api/people.dart';
 import '../rust/api/settings.dart';

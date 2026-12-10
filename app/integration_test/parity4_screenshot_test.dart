@@ -168,7 +168,7 @@ void main() {
       workspace.appearance.setTheme(theme);
       workspace.phoneNav.go(Destination.pages);
       await tester.pump(_settle);
-      await tester.tap(find.byType(CaptureItem));
+      await tester.tap(find.byType(CaptureButton));
       await tester.pump(_settle);
       await tester.enterText(
         find.descendant(of: find.byType(CaptureSheet), matching: find.byType(EditableText)),

@@ -153,7 +153,7 @@ class SectionHeading extends StatelessWidget {
             if (binnable)
               Pressable(
                 onPressed: () => workspace.openBin(section.id),
-                label: '$name Bin',
+                label: 'Bin in $name',
                 padding: const EdgeInsets.all(4),
                 child: Icon(Icons.delete_outline, size: 14, color: palette.muted),
               ),

@@ -28,10 +28,7 @@ services:
     networks: [internal]
 
   server:
-    build:
-      context: ../..
-      dockerfile: deploy/Dockerfile
-    image: cortex-server:latest
+    image: ghcr.io/pawtaetoe/cortex-server:0.2.0
     restart: unless-stopped
     init: true
     environment:

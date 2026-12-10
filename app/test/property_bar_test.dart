@@ -186,7 +186,7 @@ void main() {
       expect(backend.covers['Journal.md'], 'cover1.png');
       expect(find.byType(PageCover), findsOneWidget);
       // The fake vault has no such file.
-      expect(find.text('This cover image isn’t in the vault.'), findsOneWidget);
+      expect(find.text('This cover image can’t be found.'), findsOneWidget);
 
       await _tap(tester, find.text('Remove cover'));
       await _settle(tester);

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../rust/api/app.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_backend.dart';
 import 'atom_block.dart';
@@ -83,10 +84,11 @@ class _DiagramViewState extends State<DiagramView> {
           Padding(
             padding: const EdgeInsets.only(bottom: Space.xs),
             child: Text(
-              'This diagram can’t be drawn. $error',
+              'This diagram can’t be drawn.',
               style: TextStyle(fontSize: Font.small, color: palette.error),
             ),
           ),
+          if (error.isNotEmpty) _Details(text: error, palette: palette),
           CodeBox(text: widget.source, label: 'Mermaid', palette: palette),
         ],
       );
@@ -106,6 +108,39 @@ class _DiagramViewState extends State<DiagramView> {
               ),
             )
           : Center(child: SvgPicture.string(svg, key: ValueKey(svg.hashCode))),
+    );
+  }
+}
+
+// The drawing library's own words, kept behind a "Details" button.
+class _Details extends StatefulWidget {
+  const _Details({required this.text, required this.palette});
+
+  final String text;
+  final Palette palette;
+
+  @override
+  State<_Details> createState() => _DetailsState();
+}
+
+class _DetailsState extends State<_Details> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(fontSize: Font.small, color: widget.palette.muted);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Pressable(
+            onPressed: () => setState(() => _open = !_open),
+            child: Text(_open ? 'Hide details' : 'Details', style: style),
+          ),
+          if (_open) Text(widget.text, style: style),
+        ],
+      ),
     );
   }
 }

@@ -259,7 +259,7 @@ class FakeBackend implements Backend {
   @override
   Future<List<SideTree>> pageTrees() async => [
     if (pages.containsKey('server'))
-      tree('server', SideKind.server, 'Server', rowsOf(pages['server']!, 'server:')),
+      tree('server', SideKind.server, 'Synced', rowsOf(pages['server']!, 'server:')),
     for (final space in spaceList)
       SideTree(
         id: 'space:${space.slug}',
@@ -279,7 +279,7 @@ class FakeBackend implements Backend {
         writable: writable,
         rows: rowsOf(pages[id] ?? const {}, '$id:'),
       ),
-    tree('local', SideKind.local, 'Local', rowsOf(pages['local']!, '', conflicts)),
+    tree('local', SideKind.local, 'This device', rowsOf(pages['local']!, '', conflicts)),
   ];
 
   // Local conflict copies, copy to the note it was kept from (null once gone).
@@ -402,8 +402,14 @@ class FakeBackend implements Backend {
   String _jsonIn(String frontmatter) =>
       frontmatter.isEmpty ? '{}' : frontmatter.replaceAll(RegExp(r'^---\n|\n---\n$'), '');
 
+  // Words app-core refuses property edits with, as for a value of the wrong shape.
+  String? propertyRefusal;
+
   @override
   EditedProperties setProperties(String path, String frontmatter, Map<String, Object?> edits) {
+    if (propertyRefusal case final refusal?) {
+      throw BridgeError(code: 'FRONTMATTER_INVALID', message: refusal);
+    }
     final properties = {...jsonDecode(_jsonIn(frontmatter)) as Map<String, Object?>};
     for (final MapEntry(:key, :value) in edits.entries) {
       if (value == null) {
@@ -1486,6 +1492,18 @@ class FakeBackend implements Backend {
   Future<void> openKnownVault(String root) async {
     if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
     vaultsOpened.add(root);
+  }
+
+  // Holds Try again open until completed, when set.
+  Completer<void>? reopening;
+
+  // Opens the saved folder as `reopened`, clearing the fallback as app-core does.
+  @override
+  Future<void> reopenVault() async {
+    await reopening?.future;
+    if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
+    vaultsOpened.add('reopened');
+    fallback = null;
   }
 
   @override

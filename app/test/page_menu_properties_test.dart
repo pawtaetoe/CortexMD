@@ -181,6 +181,119 @@ void main() {
     expect(_inMenu('Type: project'), findsOneWidget);
   });
 
+  group('Agent access', () {
+    // The entry sits low in the long menu, so it scrolls into view first.
+    Future<void> tapInMenu(WidgetTester tester, String text) async {
+      await tester.ensureVisible(_inMenu(text));
+      await tester.pumpAndSettle();
+      await tester.tap(_inMenu(text));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an unset page reads Read only, its safe default', (tester) async {
+      await _openJournal(tester, {});
+      await _openMenu(tester);
+      expect(_inMenu('Agent'), findsOneWidget);
+      expect(_inMenu('Agent access'), findsOneWidget);
+      expect(_inMenu('Read only'), findsOneWidget);
+    });
+
+    testWidgets('a set page shows its level, and an unknown value reads Read only', (tester) async {
+      await _openJournal(tester, {'write_policy': 'hybrid'});
+      await _openMenu(tester);
+      expect(_inMenu('Can edit'), findsOneWidget);
+      expect(_inMenu('Read only'), findsNothing);
+    });
+
+    testWidgets('an invalid value reads Read only, as agents treat it', (tester) async {
+      await _openJournal(tester, {'write_policy': 'anything'});
+      await _openMenu(tester);
+      expect(_inMenu('Read only'), findsOneWidget);
+    });
+
+    testWidgets('it lists each level with what it lets agents do, the current one checked', (
+      tester,
+    ) async {
+      await _openJournal(tester, {'write_policy': 'hybrid'});
+      await _openMenu(tester);
+      await tapInMenu(tester, 'Agent access');
+      for (final text in [
+        'Read only',
+        'Agents can read this note but never change it.',
+        'Comment only',
+        'Agents leave comments and suggestions in the margin.',
+        'Append to logs',
+        'Agents add entries under Session Log or Decisions.',
+        'Can edit',
+        'Agents can edit sections and move the note.',
+        'Agent-managed',
+        'Agents keep this note up to date themselves.',
+      ]) {
+        expect(_inMenu(text), findsOneWidget, reason: text);
+      }
+      final check = find.descendant(of: _menu, matching: find.byIcon(Icons.check));
+      expect(check, findsOneWidget);
+      // The mark sits on Can edit's row, between its name and its hint.
+      final mark = tester.getCenter(check).dy;
+      expect(mark, greaterThan(tester.getRect(_inMenu('Can edit')).top));
+      expect(
+        mark,
+        lessThan(tester.getRect(_inMenu('Agents can edit sections and move the note.')).bottom),
+      );
+    });
+
+    testWidgets('choosing one saves write_policy and the entry shows it', (tester) async {
+      final backend = await _openJournal(tester, {});
+      await _openMenu(tester);
+      await tapInMenu(tester, 'Agent access');
+      await tapInMenu(tester, 'Comment only');
+      await _settle(tester);
+      expect(_saved(backend)['write_policy'], 'review_only');
+
+      await _openMenu(tester);
+      expect(_inMenu('Comment only'), findsOneWidget);
+    });
+
+    testWidgets('app-core refusing the value says so', (tester) async {
+      final backend = await _openJournal(tester, {});
+      backend.propertyRefusal = 'write_policy must be one of the listed values.';
+      await _openMenu(tester);
+      await tapInMenu(tester, 'Agent access');
+      await tapInMenu(tester, 'Can edit');
+      await _settle(tester);
+      expect(
+        find.text(
+          'Couldn’t change agent access for Journal. write_policy must be one of the listed values.',
+        ),
+        findsOneWidget,
+      );
+      expect(backend.savedFrontmatter, isEmpty);
+    });
+
+    testWidgets('a page that can\'t change shows its level greyed out, opening nothing', (
+      tester,
+    ) async {
+      final backend = FakeBackend();
+      await pumpShell(tester, backend: backend);
+      shellWorkspace(tester).vaultReadOnly.value = true;
+      backend.properties['Journal.md'] = {'write_policy': 'review_only'};
+      await shellWorkspace(tester).refreshTrees();
+      await tester.tap(find.descendant(of: find.byType(RowBody), matching: find.text('Journal')));
+      await tester.pumpAndSettle();
+      await _openMenu(tester);
+      expect(_inMenu('Comment only'), findsOneWidget);
+      await tapInMenu(tester, 'Agent access');
+      expect(_inMenu('Append to logs'), findsNothing);
+    });
+
+    testWidgets('a page that isn\'t open lists none, from its row\'s menu', (tester) async {
+      await _openJournal(tester, {});
+      await tester.tap(find.bySemanticsLabel(RegExp('^Options for Reading list')).first);
+      await tester.pumpAndSettle();
+      expect(_inMenu('Agent access'), findsNothing);
+    });
+  });
+
   testWidgets('choosing Status rebuilds the bar and no page body, art or row', (tester) async {
     await _openJournal(tester, {'status': 'review'});
     await _openMenu(tester);

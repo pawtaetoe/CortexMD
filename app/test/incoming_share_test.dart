@@ -27,6 +27,14 @@ Future<void> _share(WidgetTester tester, IncomingShare share) async {
 Finder _inSheet(String text) =>
     find.descendant(of: find.byType(ShareSheet), matching: find.text(text));
 
+// The sheet's title field, holding `text`.
+Finder _titled(String text) => find.descendant(
+  of: find.byType(ShareSheet),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is EditableText && widget.controller.text == text,
+  ),
+);
+
 // Types `query` in the sheet's page search, and waits out its pause.
 Future<void> _find(WidgetTester tester, String query) async {
   final field = find.descendant(of: find.byType(ShareSheet), matching: find.byType(TextField));
@@ -63,9 +71,10 @@ void main() {
     final fake = await pumpShell(tester);
     await _share(tester, const IncomingShare(text: _link));
     expect(find.text('Save to CortexMD'), findsOneWidget);
-    expect(find.text(_link), findsNWidgets(2));
+    expect(find.text(_link), findsOneWidget);
+    expect(_titled('A great read'), findsOneWidget);
 
-    await tester.enterText(find.widgetWithText(TextField, _link), 'Reading');
+    await tester.enterText(find.widgetWithText(TextField, 'A great read'), 'Reading');
     await tester.tap(find.text('Save as new page'));
     await tester.pumpAndSettle();
     expect(fake.sharedIn, [('Reading.md', _link)]);
@@ -73,6 +82,12 @@ void main() {
     final current = shellWorkspace(tester).tabs.current.value;
     expect(current, isA<PageTarget>().having((page) => page.path, 'path', 'Reading.md'));
     expect(find.text('Saved to “Reading”.'), findsOneWidget);
+  });
+
+  testWidgets('a link-only share is titled by its host', (tester) async {
+    await pumpShell(tester);
+    await _share(tester, const IncomingShare(text: 'https://example.com/post'));
+    expect(_titled('example.com'), findsOneWidget);
   });
 
   testWidgets('a share goes at the end of a page found by name', (tester) async {

@@ -23,6 +23,7 @@ import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
+import 'agent_review.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
@@ -65,6 +66,8 @@ class Workspace {
       issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    tabs.listedTitle = sidebar.titleOf;
+    tabs.currentPath.addListener(_revealOpenPage);
     // Made now, so it hears the first words typed.
     pageSearch = SidebarSearch(backend, sidebar.filter);
     palette = PaletteState(
@@ -217,6 +220,7 @@ class Workspace {
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
+    tabs.currentPath.removeListener(_revealOpenPage);
     phoneNav.dispose();
     notices.dispose();
     vaultNotices.dispose();
@@ -230,6 +234,13 @@ class Workspace {
   Stream<List<String>> get vaultChanges => _vaultChanges.stream;
 
   void _keepTabs() => backend.device.write(_tabsKey, tabs.snapshot());
+
+  // However a page comes to show (a link, a crumb, a search, a tab, Back), the tree unfolds
+  // to its row.
+  void _revealOpenPage() {
+    final open = tabs.currentPath.value;
+    if (open != null) sidebar.revealPage(open);
+  }
 
   // Reads the trees again; rows `moves` shifted slide from where they showed.
   Future<void> refreshTrees({List<MovedPage> moves = const []}) async {
@@ -272,6 +283,9 @@ class Workspace {
 
   // Whether pages may be made, moved or binned on the side of `path`.
   bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
+
+  // Whether the Server side shows, which Local's paths are told apart from by agents.
+  bool get serverShown => sidebar.sections.value.any((section) => section.id == 'server');
 
   // Whether `path` is a page of a vault opened read-only, which its own rights don't say.
   bool lockedByVault(String path) => vaultReadOnly.value && sideOf(path) == 'local';
@@ -433,6 +447,19 @@ class Workspace {
     phoneNav.beforePageOpens();
     tabs.show(PageTarget(path, title));
     recents.opened(path, title);
+  }
+
+  // Back in the active tab, to the page or view it showed before; a page is read first, as
+  // opening one does, and a newer open wins.
+  Future<void> goBack() => _travel(tabs.backTarget, tabs.back);
+
+  Future<void> goForward() => _travel(tabs.forwardTarget, tabs.forward);
+
+  Future<void> _travel(TabTarget? to, bool Function() go) async {
+    if (to == null) return;
+    final opening = ++_opening;
+    if (to is PageTarget) await pages.load(to.path);
+    if (opening == _opening) go();
   }
 
   // The side New page uses: the first shown, Server while a server is open.
@@ -730,7 +757,6 @@ class Workspace {
   List<PaletteCommand> _commands() {
     final sections = sidebar.sections.value;
     final sides = sections.where((section) => section.id == 'server' || section.id == 'local');
-    final serverOpen = sections.any((section) => section.id == 'server');
     return [
       PaletteCommand('new-page', 'New page', newPage, keywords: const ['create', 'add']),
       PaletteCommand('today', 'Open Today', openToday, keywords: const ['daily', 'journal']),
@@ -781,6 +807,15 @@ class Workspace {
           () => pickMoveTarget!(open),
           keywords: const ['parent', 'nest', 'organize', 'organise'],
         ),
+      if (tabs.currentPath.value case final open? when canRequestReview(open))
+        for (final mode in ReviewMode.values)
+          PaletteCommand(
+            'review-${mode.value}',
+            'Request agent review: ${mode.label.toLowerCase()}',
+            () => requestAgentReview(open, mode),
+            keywords: mode.keywords,
+            hint: mode.hint,
+          ),
       // The open page's other views, as its menu offers them.
       if (tabs.currentPath.value case final open?)
         for (final mode in PageMode.values)
@@ -804,9 +839,9 @@ class Workspace {
       if (chooseVaultFolder case final choose?)
         PaletteCommand(
           'open-vault',
-          'Open vault folder…',
+          'Open notes folder…',
           choose,
-          keywords: const ['vault', 'folder', 'switch'],
+          keywords: const ['vault', 'notes', 'folder', 'switch'],
         ),
       // Nothing is made in a vault opened read-only.
       if (nameFromTemplate case final name? when !vaultReadOnly.value)
@@ -816,8 +851,8 @@ class Workspace {
             'New from template: $title',
             () => name(path, title),
             keywords: const ['new', 'template', 'create', 'page'],
-            hint: serverOpen
-                ? 'A new page from this ${sidebar.section(sideOf(path))?.name ?? 'Local'} template'
+            hint: serverShown
+                ? 'A new page from this template, in ${sidebar.section(sideOf(path))?.name ?? 'This device'}'
                 : 'A new page from this template, its placeholders filled',
           ),
     ];

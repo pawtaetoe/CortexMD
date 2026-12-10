@@ -1,5 +1,7 @@
 use std::io;
+use std::sync::mpsc as std_mpsc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
@@ -7,6 +9,9 @@ use crate::vault::Vault;
 
 // Commands waiting for the vault thread before callers wait to enqueue.
 const QUEUE_LEN: usize = 64;
+
+// How often an open vault re-runs the 30-day Bin purge that opening runs.
+const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 type Task = Box<dyn FnOnce(&mut Option<Vault>) + Send>;
 
@@ -20,10 +25,17 @@ pub struct VaultGone;
 pub struct VaultService {
     tasks: Option<mpsc::Sender<Task>>,
     owner: Option<JoinHandle<()>>,
+    // Dropping it wakes the purge timer to stop.
+    stop_purges: Option<std_mpsc::Sender<()>>,
+    purges: Option<JoinHandle<()>>,
 }
 
 impl VaultService {
     pub fn start(vault: Option<Vault>) -> io::Result<Self> {
+        Self::start_purging_every(vault, PURGE_EVERY)
+    }
+
+    pub(crate) fn start_purging_every(vault: Option<Vault>, every: Duration) -> io::Result<Self> {
         let (tasks, mut queue) = mpsc::channel::<Task>(QUEUE_LEN);
         let owner = thread::Builder::new()
             .name("vault".to_owned())
@@ -33,9 +45,16 @@ impl VaultService {
                     task(&mut vault);
                 }
             })?;
+        let (stop_purges, stopped) = std_mpsc::channel();
+        let queue = tasks.downgrade();
+        let purges = thread::Builder::new()
+            .name("vault-purge".to_owned())
+            .spawn(move || purge_until_stopped(&queue, &stopped, every))?;
         Ok(Self {
             tasks: Some(tasks),
             owner: Some(owner),
+            stop_purges: Some(stop_purges),
+            purges: Some(purges),
         })
     }
 
@@ -101,9 +120,37 @@ async fn enqueue<T: Send + 'static>(
     result.await.map_err(|_| VaultGone)
 }
 
+// Queues the Bin purge on whichever vault is open, every `every`, until `stopped` hangs up.
+fn purge_until_stopped(
+    queue: &mpsc::WeakSender<Task>,
+    stopped: &std_mpsc::Receiver<()>,
+    every: Duration,
+) {
+    while let Err(std_mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
+        let Some(tasks) = queue.upgrade() else {
+            return;
+        };
+        let purge: Task = Box::new(|open| {
+            if let Some(vault) = open
+                && let Err(error) = vault.purge_bin()
+            {
+                eprintln!("Couldn't empty old pages from the Bin: {error}");
+            }
+        });
+        if tasks.blocking_send(purge).is_err() {
+            return;
+        }
+    }
+}
+
 impl Drop for VaultService {
-    // Finishes queued work, then closes the vault so its workers stop cleanly.
+    // Stops the purge timer, finishes queued work, then closes the vault so its workers
+    // stop cleanly.
     fn drop(&mut self) {
+        drop(self.stop_purges.take());
+        if let Some(purges) = self.purges.take() {
+            let _ = purges.join();
+        }
         drop(self.tasks.take());
         if let Some(owner) = self.owner.take() {
             let _ = owner.join();
@@ -113,7 +160,11 @@ impl Drop for VaultService {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+    use crate::notes::actor::{Actor, ActorKind};
+    use crate::notes::path::VaultPath;
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
@@ -157,5 +208,53 @@ mod tests {
         // Dropping the service joins its thread: the queue holds it open no longer.
         drop(service);
         assert!(root(queue).is_err());
+    }
+
+    // Saves and bins `path`, binned `days_ago`.
+    fn bin_aged(vault: &mut Vault, path: &str, days_ago: i64) {
+        let human = Actor::new("me", ActorKind::Human);
+        let path = VaultPath::parse(path).unwrap();
+        let rev = vault
+            .save(&path, b"---\ntitle: T\n---\nBody\n", None, &human)
+            .unwrap();
+        vault.bin_page(&path, &rev, &human).unwrap();
+        let conn = vault.writer().unwrap().state().conn();
+        conn.execute(
+            "UPDATE bin SET binned_at = binned_at - ?1 WHERE path = ?2",
+            rusqlite::params![days_ago * 24 * 60 * 60, path.as_str()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_open_vault_empties_pages_binned_over_30_days_ago_on_its_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(dir.path(), cache.path()).unwrap();
+        bin_aged(&mut vault, "old.md", 31);
+        bin_aged(&mut vault, "new.md", 29);
+        let service =
+            VaultService::start_purging_every(Some(vault), Duration::from_millis(10)).unwrap();
+        let binned = || {
+            let entries = block_on(service.run(|vault| vault.bin_entries().unwrap())).unwrap();
+            let paths = entries.iter().flat_map(|entry| &entry.pages);
+            paths
+                .map(|page| page.path.as_str().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while binned().len() > 1 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(binned(), ["new.md"]);
+    }
+
+    #[test]
+    fn closing_doesnt_wait_for_the_next_purge() {
+        let service = VaultService::start(None).unwrap();
+        let started = Instant::now();
+        drop(service);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

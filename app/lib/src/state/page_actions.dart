@@ -1,10 +1,11 @@
 // What a page's ⋯ menu does (docs/03 §4, Page Header; the React app's PageMenu): open it in
-// a new tab, copy its path or its Markdown, duplicate it, rename it, add a sub-page, show its
-// history, and move it to the Bin with Undo. Each saves what was typed in the page first,
-// so the files it reads or moves hold it.
+// a new tab, copy its path or its Markdown, ask an agent to review it, duplicate it, rename
+// it, add a sub-page, show its history, and move it to the Bin with Undo. Each saves what was
+// typed in the page first, so the files it reads or moves hold it.
 import 'package:flutter/services.dart';
 
 import '../core/backend.dart';
+import 'agent_review.dart';
 import 'page_paths.dart';
 import 'tabs_state.dart';
 import 'workspace.dart';
@@ -48,6 +49,42 @@ extension PageActions on Workspace {
   Future<void> copyPath(String path) async {
     await Clipboard.setData(ClipboardData(text: plainPath(path)));
     notices.say('Copied the file path.');
+  }
+
+  // Sets how far agents may change the open page (its `write_policy`); says so when app-core
+  // refuses.
+  void setAgentAccess(String path, String level) {
+    try {
+      pages.setProperty(path, 'write_policy', level);
+    } on Object catch (error) {
+      notices.error('Couldn’t change agent access for ${_titleOf(path)}. ${failureWords(error)}');
+    }
+  }
+
+  // Whether an agent's review can be asked for the page: it is open in an editor, which
+  // holds its properties, and can change.
+  bool canRequestReview(String path) => writable(path) && pages.propertiesOf(path) != null;
+
+  // Asks the user's agent to review the open page: sets its `review_mode` if it differs, saved
+  // before the prompt goes out so the file holds it, and copies the prompt.
+  Future<void> requestAgentReview(String path, ReviewMode mode) async {
+    try {
+      if (pages.propertiesOf(path)?['review_mode'] != mode.value) {
+        pages.setProperty(path, 'review_mode', mode.value);
+      }
+    } on Object catch (error) {
+      notices.error('Couldn’t ask for a review of ${_titleOf(path)}. ${failureWords(error)}');
+      return;
+    }
+    if (!await _savedFirst(path)) return;
+    final prompt = reviewPrompt(
+      path: path,
+      title: sidebar.titleOf(path) ?? 'Untitled',
+      mode: mode,
+      serverShown: serverShown,
+    );
+    await Clipboard.setData(ClipboardData(text: prompt));
+    notices.say('Copied the review prompt for your agent.');
   }
 
   // The page's file, selected in the system's file manager; saved first, so the file holds

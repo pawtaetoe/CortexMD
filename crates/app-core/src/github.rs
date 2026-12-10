@@ -74,6 +74,15 @@ pub enum Problem {
     Failed { message: String },
 }
 
+impl Problem {
+    // Any other failure, in words for the user; the cause goes to the log.
+    fn failed() -> Self {
+        Self::Failed {
+            message: "GitHub didn’t answer. Try again in a minute.".to_owned(),
+        }
+    }
+}
+
 // - `last_refreshed`: unix seconds, null until a round finishes this session.
 // - `status_moves`: the token may move project items between Status columns.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -299,12 +308,16 @@ impl GitHubWork {
         let connect = Arc::clone(&self.connect);
         self.runtime
             .spawn_blocking(move || {
-                let api = connect(&token).map_err(|message| Problem::Failed { message })?;
+                let api = connect(&token).map_err(|message| {
+                    eprintln!("Connecting to GitHub failed: {message}");
+                    Problem::failed()
+                })?;
                 available_repos(api.as_ref(), now()).map_err(|error| problem_from(&error))
             })
             .await
-            .map_err(|error| Problem::Failed {
-                message: error.to_string(),
+            .map_err(|error| {
+                eprintln!("Listing GitHub repositories failed: {error}");
+                Problem::failed()
             })?
     }
 
@@ -550,9 +563,7 @@ fn problem_from(error: &Error) -> Problem {
         Error::Api(ApiError::RateLimited { .. }) => Problem::RateLimited,
         error => {
             eprintln!("GitHub refresh failed: {error}");
-            Problem::Failed {
-                message: error.to_string(),
-            }
+            Problem::failed()
         }
     }
 }
@@ -583,9 +594,7 @@ fn problem_in(repo: &RepoName, text: &str) -> Problem {
         }
     } else {
         eprintln!("Refreshing {repo} from GitHub failed: {text}");
-        Problem::Failed {
-            message: format!("{repo}: {text}"),
-        }
+        Problem::failed()
     }
 }
 
@@ -869,7 +878,7 @@ mod tests {
         assert_eq!(
             problem_in(&repo, &server),
             Problem::Failed {
-                message: "o/r: GitHub answered 502".to_owned()
+                message: "GitHub didn’t answer. Try again in a minute.".to_owned()
             }
         );
     }

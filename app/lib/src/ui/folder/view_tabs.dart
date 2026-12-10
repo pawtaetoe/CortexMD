@@ -63,12 +63,24 @@ class _ViewTabsState extends State<ViewTabs> {
     setState(() => _renaming = null);
   }
 
-  void _menu(BuildContext anchor, int at, {Offset? point}) => showMenuFrom(anchor, [
-    MenuEntry('Rename', () => _startRename(at), icon: Icons.edit_outlined),
-    MenuEntry('Duplicate', () => _folder.duplicate(at), icon: Icons.copy_outlined),
-    null,
-    MenuEntry('Delete', () => _folder.delete(at), icon: Icons.delete_outline, destructive: true),
-  ], at: point);
+  // The view's layout is its own, so it is chosen here, not on the page.
+  void _menu(BuildContext anchor, int at, {Offset? point}) {
+    final layout = modeOf(_folder.layoutAt(at));
+    showMenuFrom(anchor, [
+      MenuEntry('Rename', () => _startRename(at), icon: Icons.edit_outlined),
+      MenuEntry('Duplicate', () => _folder.duplicate(at), icon: Icons.copy_outlined),
+      null,
+      for (final mode in layoutNames.keys)
+        MenuEntry(
+          'Show as ${pageViewName(mode).toLowerCase()}',
+          () => _folder.chooseLayoutAt(at, mode),
+          icon: layoutIcon(mode),
+          checked: mode == layout,
+        ),
+      null,
+      MenuEntry('Delete', () => _folder.delete(at), icon: Icons.delete_outline, destructive: true),
+    ], at: point);
+  }
 
   void _add(BuildContext anchor) => showMenuFrom(anchor, [
     for (final mode in layoutNames.keys)

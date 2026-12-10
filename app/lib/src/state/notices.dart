@@ -1,5 +1,6 @@
 // Notices (toasts): what an action did, with Undo where it can be undone, and errors in
-// words for the user. Each leaves on its own after a while, or when closed.
+// words for the user. Each leaves on its own after a while, or when closed; errors stay until
+// closed. A notice being read (pointer or focus on it) isn't taken away.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -22,6 +23,8 @@ const _shownAtOnce = 3;
 
 class Notices {
   final shown = ValueNotifier<List<Notice>>(const []);
+  // How long each timed notice stays, and its running timer.
+  final _stays = <int, Duration>{};
   final _timers = <int, Timer>{};
   var _nextId = 0;
 
@@ -35,21 +38,39 @@ class Notices {
     final notice = Notice(_nextId++, words, tone: tone, actionLabel: actionLabel, action: action);
     final list = [...shown.value, notice];
     while (list.length > _shownAtOnce) {
-      _timers.remove(list.removeAt(0).id)?.cancel();
+      _forget(list.removeAt(0).id);
     }
     shown.value = list;
     final stay = switch ((tone, action)) {
-      (NoticeTone.error, _) => const Duration(seconds: 10),
+      (NoticeTone.error, _) => null,
       (_, null) => const Duration(seconds: 5),
       _ => const Duration(seconds: 8),
     };
-    _timers[notice.id] = Timer(stay, () => dismiss(notice.id));
+    if (stay == null) return;
+    _stays[notice.id] = stay;
+    resume(notice.id);
   }
 
   void error(String words) => say(words, tone: NoticeTone.error);
 
-  void dismiss(int id) {
+  // Stops a notice's clock while it is hovered or focused.
+  void pause(int id) => _timers.remove(id)?.cancel();
+
+  // Starts a timed notice's full time again, once the pointer and focus have left it.
+  void resume(int id) {
+    final stay = _stays[id];
+    if (stay == null) return;
     _timers.remove(id)?.cancel();
+    _timers[id] = Timer(stay, () => dismiss(id));
+  }
+
+  void _forget(int id) {
+    _stays.remove(id);
+    _timers.remove(id)?.cancel();
+  }
+
+  void dismiss(int id) {
+    _forget(id);
     final list = shown.value.where((notice) => notice.id != id).toList();
     if (list.length != shown.value.length) shown.value = list;
   }
@@ -65,5 +86,6 @@ class Notices {
       timer.cancel();
     }
     _timers.clear();
+    _stays.clear();
   }
 }

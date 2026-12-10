@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart';
 import '../../rust/api/saved_views.dart';
+import '../page/property_fields.dart' show DateKind, dateWords;
 import '../pressable.dart';
 import '../tokens.dart';
 import 'folder_table.dart';
@@ -38,6 +39,16 @@ class PropertyValue extends StatelessWidget {
         semanticLabel: '$label: ${value == true ? 'checked' : 'not checked'}',
       ),
       CellKind.access => _text(context, '$label: ', accessLabel(cellText(value))),
+      CellKind.date => _text(
+        context,
+        '$label: ',
+        dateWords(context, DateKind.date, cellText(value)),
+      ),
+      CellKind.time => _text(
+        context,
+        '$label: ',
+        dateWords(context, DateKind.time, cellText(value)),
+      ),
       _ => _text(context, '$label: ', cellText(value)),
     };
   }

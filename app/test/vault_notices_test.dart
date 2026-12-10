@@ -1,5 +1,7 @@
-// The vault's notices (React's App notices): the fallback vault with Choose folder…, a
-// network drive dismissed for good, pages renamed or left out, and a space taken away.
+// The vault's notices (React's App notices): the fallback vault with Try again and Choose
+// folder…, a network drive dismissed for good, pages renamed or left out, and a space taken
+// away.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cortexmd/src/rust/api/app.dart';
@@ -8,6 +10,7 @@ import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/vault_notice_stack.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -15,21 +18,73 @@ import 'support/shell_harness.dart';
 
 Workspace _workspace(WidgetTester tester) => tester.widget<Shell>(find.byType(Shell)).workspace;
 
-void main() {
-  testWidgets('a fallback vault says why and offers Choose folder…', (tester) async {
-    final backend = FakeBackend()
+const _summary =
+    'Couldn’t open “Work”, so CortexMD opened “vault” instead. The folder isn’t there anymore.';
+
+FakeBackend _fellBack() =>
+    FakeBackend()
       ..fallback = const FallbackVault(name: 'Work', reason: 'The folder isn’t there anymore.');
-    await pumpShell(tester, backend: backend);
-    expect(
-      find.text(
-        'Couldn’t open “Work”, so CortexMD opened “vault” instead. The folder isn’t there anymore.',
-      ),
-      findsOneWidget,
-    );
+
+void main() {
+  testWidgets('a fallback vault says why and offers Try again, then Choose folder…', (
+    tester,
+  ) async {
+    await pumpShell(tester, backend: _fellBack());
+    expect(find.text(_summary), findsOneWidget);
+    final retry = tester.getTopLeft(find.text('Try again'));
+    final choose = tester.getTopLeft(find.text('Choose folder…'));
+    expect(retry.dx < choose.dx || retry.dy < choose.dy, isTrue);
     _workspace(tester).pickFolder = () async => null;
     await tester.tap(find.text('Choose folder…'));
     await tester.pumpAndSettle();
     expect(find.text('Open another folder…'), findsOneWidget);
+  });
+
+  testWidgets('Try again opens the saved folder and the notice goes', (tester) async {
+    final backend = await pumpShell(tester, backend: _fellBack());
+    final before = _workspace(tester);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(backend.vaultsOpened, ['reopened']);
+    expect(identical(_workspace(tester), before), isFalse);
+    expect(find.text(_summary), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('a failed Try again keeps the notice with the new reason', (tester) async {
+    const still =
+        'Still couldn’t open “Work”. The folder is missing. If it’s on a drive that isn’t '
+        'connected, connect it and try again.';
+    final backend = await pumpShell(tester, backend: _fellBack());
+    backend.vaultFailures.add(const BridgeError(code: 'NOT_FOUND', message: still));
+    final before = _workspace(tester);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(backend.vaultsOpened, isEmpty);
+    expect(identical(_workspace(tester), before), isTrue);
+    expect(find.text(still), findsOneWidget);
+    expect(find.text(_summary), findsNothing);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Try again');
+  });
+
+  testWidgets('a second Try again while the first opens does nothing', (tester) async {
+    final backend = await pumpShell(tester, backend: _fellBack());
+    final gate = backend.reopening = Completer<void>();
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    expect(find.text('Opening “Work”…'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(backend.vaultsOpened, ['reopened']);
+  });
+
+  testWidgets('with no fallback there is no Try again', (tester) async {
+    await pumpShell(tester);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('Choose folder…'), findsNothing);
   });
 
   testWidgets('the network notice is dismissed for good on this device', (tester) async {
@@ -88,7 +143,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'You no longer have access to “Team”. Your unsynced edits are in orphaned/team, in your Server pages.',
+        'You no longer have access to “Team”. Your unsynced edits are in orphaned/team, in your Synced pages.',
       ),
       findsOneWidget,
     );

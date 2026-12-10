@@ -1,9 +1,11 @@
-// The vault's notices above every view (React's App notices): the fallback vault with
-// Choose folder…, a network drive, pages renamed or left out on opening, and spaces this
-// device lost access to with their kept edits. Each listens to its own notice only.
+// The vault's notices above every view (React's App notices): sync that needs the user, the
+// fallback vault with Try again and Choose folder…, a network drive, pages renamed or left out on opening,
+// and spaces this device lost access to with their kept edits. Each listens to its own
+// notice only.
 import 'package:flutter/material.dart';
 
 import '../rust/api/vaults.dart';
+import '../state/sync_watch.dart';
 import '../state/vault_notices.dart';
 import '../state/workspace.dart';
 import 'buttons.dart';
@@ -33,14 +35,39 @@ class VaultNoticeStack extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Pad(
+              // Gone once sync recovers.
+              ValueListenableBuilder<SyncView?>(
+                valueListenable: workspace.sync.view,
+                builder: (context, view, _) => view?.look == SyncLook.attention
+                    ? NoticeBox(
+                        margin: _gap,
+                        label: 'Sync needs you',
+                        words: view?.problem ?? 'This device isn’t syncing.',
+                        actions: [LabelButton('Open Settings', onPressed: workspace.openSettings)],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+            _Pad(
               ValueListenableBuilder<FallbackVault?>(
                 valueListenable: notices.fallback,
                 builder: (context, gone, _) => gone == null
                     ? const SizedBox.shrink()
-                    : FallbackNotice(
-                        words: fallbackSummary(gone, notices.name),
-                        onChoose: workspace.chooseVaultFolder,
-                        onDismiss: notices.dismissFallback,
+                    : ValueListenableBuilder<FallbackRetry>(
+                        valueListenable: notices.fallbackRetry,
+                        builder: (context, retry, _) => FallbackNotice(
+                          words: switch (retry) {
+                            RetryReady() => fallbackSummary(gone, notices.name),
+                            RetryOpening() => 'Opening “${gone.name}”…',
+                            RetryRefused(:final words) => words,
+                          },
+                          retry: retry,
+                          onRetry: () => notices.retryFallback(
+                            () => workspace.switchVault(workspace.backend.reopenVault),
+                          ),
+                          onChoose: workspace.chooseVaultFolder,
+                          onDismiss: notices.dismissFallback,
+                        ),
                       ),
               ),
             ),
@@ -113,27 +140,58 @@ class _Pad extends StatelessWidget {
   );
 }
 
-class FallbackNotice extends StatelessWidget {
+// Its buttons are off while Try again opens; after a failed one, focus goes back to Try again.
+class FallbackNotice extends StatefulWidget {
   const FallbackNotice({
     super.key,
     required this.words,
+    required this.retry,
+    required this.onRetry,
     required this.onChoose,
     required this.onDismiss,
   });
 
   final String words;
+  final FallbackRetry retry;
+  final VoidCallback onRetry;
   final VoidCallback? onChoose;
   final VoidCallback onDismiss;
 
   @override
+  State<FallbackNotice> createState() => _FallbackNoticeState();
+}
+
+class _FallbackNoticeState extends State<FallbackNotice> {
+  final _retryFocus = FocusNode(debugLabel: 'Try again');
+
+  @override
+  void didUpdateWidget(FallbackNotice old) {
+    super.didUpdateWidget(old);
+    // A fast failure may skip the opening frame, so any new refusal counts.
+    if (widget.retry is RetryRefused && !identical(old.retry, widget.retry)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _retryFocus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _retryFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final choose = onChoose;
+    final busy = widget.retry is RetryOpening;
+    final choose = widget.onChoose;
     return NoticeBox(
       margin: _gap,
-      words: words,
+      words: widget.words,
       actions: [
-        if (choose != null) LabelButton('Choose folder…', onPressed: choose),
-        LabelButton('Dismiss', onPressed: onDismiss),
+        LabelButton('Try again', onPressed: widget.onRetry, busy: busy, focusNode: _retryFocus),
+        if (choose != null) LabelButton('Choose folder…', onPressed: choose, busy: busy),
+        LabelButton('Dismiss', onPressed: widget.onDismiss, busy: busy),
       ],
     );
   }
@@ -236,7 +294,7 @@ class SpaceRemovedNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final kept = space.kept > 0;
     final page = keptPage;
-    final where = page == null ? 'in CortexMD’s data folder' : 'in your Server pages';
+    final where = page == null ? 'in CortexMD’s data folder' : 'in your Synced pages';
     return NoticeBox(
       margin: _gap,
       label: 'No access to ${space.name}',

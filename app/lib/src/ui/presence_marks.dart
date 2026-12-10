@@ -1,6 +1,6 @@
 // Someone else is editing a space page (docs/06 §8, Presence): a small green dot after its
 // title in the tree, its words the tooltip and read out with the title, and the same words
-// in the open page's header. Each fades in as they come; each listens to its page alone.
+// in the open page's header, or on a phone, a line under its title. Each fades in as they come; each listens to its page alone.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -55,12 +55,14 @@ class EditorsDot extends StatelessWidget {
   }
 }
 
-// The open page's header words, beside its menu.
+// The open page's words: in the header beside its menu, or, as a line, under a phone's
+// title, where it keeps its height with no one editing so the bar never moves as they come.
 class EditorsNote extends StatelessWidget {
-  const EditorsNote({super.key, required this.editing, required this.path});
+  const EditorsNote({super.key, required this.editing, required this.path, this.asLine = false});
 
   final Editing editing;
   final String path;
+  final bool asLine;
 
   @override
   Widget build(BuildContext context) =>
@@ -68,29 +70,42 @@ class EditorsNote extends StatelessWidget {
         listenable: editing,
         select: (editing) => editing[path],
         builder: (context, editors, _) {
-          if (editors == null) return const SizedBox.shrink();
+          if (editors == null && !asLine) return const SizedBox.shrink();
           final palette = Palette.of(context);
+          final words = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const _Dot(ring: false),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  // A no-break space holds the line's height while it is empty.
+                  editors == null ? ' ' : editingWords(editors),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: asLine ? Font.small : Font.ui, color: palette.muted),
+                ),
+              ),
+            ],
+          );
+          if (asLine) {
+            return AnimatedOpacity(
+              opacity: editors == null ? 0 : 1,
+              duration: Motion.reduced(context) ? Duration.zero : Motion.view,
+              curve: Motion.curve,
+              child: ExcludeSemantics(
+                excluding: editors == null,
+                child: Semantics(liveRegion: true, child: words),
+              ),
+            );
+          }
           return Semantics(
             liveRegion: true,
             child: _FadeIn(
               child: Container(
                 constraints: const BoxConstraints(maxWidth: _noteWidth),
                 padding: const EdgeInsets.only(left: Space.sm),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const _Dot(ring: false),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        editingWords(editors),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                      ),
-                    ),
-                  ],
-                ),
+                child: words,
               ),
             ),
           );

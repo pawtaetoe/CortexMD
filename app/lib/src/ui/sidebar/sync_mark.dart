@@ -48,7 +48,7 @@ String syncWords(BuildContext context, SyncView view) {
     SyncLook.syncing => 'Syncing…',
     SyncLook.attention => view.problem ?? 'Sync needs you',
     SyncLook.offline =>
-      'Offline. Server pages stay editable and sync when the server is back. $lastSynced.',
+      'Offline. Synced pages stay editable and sync when the server is back. $lastSynced.',
     SyncLook.synced => lastSynced,
   };
 }

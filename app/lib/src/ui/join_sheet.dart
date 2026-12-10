@@ -151,7 +151,7 @@ class _JoinSheetState extends State<JoinSheet> {
             const SizedBox(height: Space.sm),
             Text(
               'This device pairs with the CortexMD server at ${widget.link.host}, and the pages '
-              'you share there show in the sidebar. Your Local pages stay on this device.',
+              'you share there show in the sidebar. Pages under This device stay here.',
               style: words,
             ),
             if (leaving != null) ...[

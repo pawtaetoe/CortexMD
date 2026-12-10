@@ -430,6 +430,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> renameSpace({required String slug, required String name});
 
+  Future<void> reopenVault();
+
   Future<PageDoc> replyThread({
     required String path,
     required String rev,

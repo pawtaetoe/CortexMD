@@ -128,6 +128,7 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
                         child: SettingsField(
                           controller: _port,
                           label: 'Port',
+                          keyboardType: TextInputType.number,
                           onSubmitted: (_) => _applyPort(),
                         ),
                       ),

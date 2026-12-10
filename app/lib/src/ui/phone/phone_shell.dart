@@ -1,22 +1,27 @@
 // The phone layout (docs/03 §5, Phone Layout): one view at a time over a bottom bar of
-// Pages, Search, Capture, Calendar, Tasks and Settings, inside the screen's safe area. Pages has a
-// top bar whose button opens the page tree in a drawer; with nothing open the tree is the
-// view itself. The bottom bar steps aside while the keyboard is up, and Back walks out of
-// Search, the drawer and the other places before it leaves the app.
+// Pages, Search, Calendar, Tasks and Settings, inside the screen's safe area, with Capture
+// floating above it. Pages has a top bar whose button opens the page tree in a drawer, or
+// goes back once the page has somewhere to go back to; with nothing open the tree is the view
+// itself. The bottom bar and Capture step aside while the keyboard is up, and Back walks out
+// of Search, the drawer, the other places and the pages opened one from another before it
+// leaves the app from the page list.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../state/page_paths.dart';
 import '../../state/phone_nav.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../history/history_sheet.dart';
 import '../join_sheet.dart';
 import '../layout.dart';
+import '../motion.dart';
 import '../notice_layer.dart';
 import '../page/breadcrumbs.dart';
 import '../page/page_menu.dart';
 import '../palette/command_palette.dart';
 import '../popup.dart';
+import '../presence_marks.dart';
 import '../pressable.dart';
 import '../shell.dart';
 import '../sidebar/sidebar.dart';
@@ -78,8 +83,13 @@ class _PhoneShellState extends State<PhoneShell> {
       widget.workspace.history.value = null;
     } else if (_nav.current.value != Destination.pages) {
       _nav.go(Destination.pages);
-    } else {
+    } else if (widget.workspace.tabs.current.value is NewTabTarget) {
+      // Only the page list leaves the app.
       SystemNavigator.pop();
+    } else if (widget.workspace.tabs.canGoBack.value) {
+      widget.workspace.goBack();
+    } else {
+      widget.workspace.tabs.show(const NewTabTarget());
     }
   }
 
@@ -146,13 +156,15 @@ class _PhoneShellState extends State<PhoneShell> {
             ],
           ),
         ),
-        bottomNavigationBar: _AboveKeyboard(
-          child: BottomNav(
+        floatingActionButton: _AboveKeyboard(
+          child: CaptureButton(
             nav: _nav,
-            onReselect: _reselected,
             onCapture: () => showCaptureSheet(context, workspace),
             readOnly: workspace.vaultReadOnly,
           ),
+        ),
+        bottomNavigationBar: _AboveKeyboard(
+          child: BottomNav(nav: _nav, onReselect: _reselected),
         ),
       ),
     );
@@ -172,7 +184,8 @@ class _AboveKeyboard extends StatelessWidget {
 }
 
 // Pages' top bar: the button that opens the page tree, the open page's title, and its
-// History and menu. Other places draw their own headings.
+// History and menu, with who else is editing a space page on a line under them. Other
+// places draw their own headings.
 class _PagesBar extends StatelessWidget {
   const _PagesBar({required this.workspace, required this.onOpenList});
 
@@ -191,62 +204,109 @@ class _PagesBar extends StatelessWidget {
         }
         final path = target is PageTarget ? target.path : null;
         return Container(
-          height: touchTarget + Space.xs,
           padding: const EdgeInsets.symmetric(horizontal: Space.xs),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: palette.border)),
           ),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Pages',
-                onPressed: onOpenList,
-                icon: Icon(Icons.menu, color: palette.muted),
-              ),
-              // The page's parent, then its title.
-              Expanded(
-                child: Row(
-                  children: [
-                    if (path != null)
-                      Flexible(
-                        child: ParentCrumb(workspace: workspace, path: path),
-                      ),
-                    Flexible(
-                      child: Text(
-                        _barTitle(target),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Font.ui,
-                          fontWeight: FontWeight.w500,
-                          color: palette.muted,
-                        ),
+          // Eases the line's height in and out between a space page and the others.
+          child: AnimatedSize(
+            duration: Motion.switchFor(context),
+            curve: Motion.curve,
+            alignment: Alignment.topCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(height: touchTarget + Space.xs, child: _barRow(palette, target, path)),
+                // A space page keeps a line under its title for who else is editing it.
+                if (path != null && sideOf(path).startsWith('space:'))
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      left: kMinInteractiveDimension,
+                      right: Space.sm,
+                      bottom: Space.xs,
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: EditorsNote(
+                        editing: workspace.presence.editing,
+                        path: path,
+                        asLine: true,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              if (path != null) ...[
-                IconButton(
-                  tooltip: 'History',
-                  onPressed: workspace.openHistory,
-                  icon: Icon(Icons.history, color: palette.muted),
-                ),
-                Builder(
-                  builder: (button) => Pressable(
-                    onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
-                    label: 'Page menu',
-                    padding: const EdgeInsets.all(Space.md),
-                    child: Icon(Icons.more_horiz, size: 20, color: palette.muted),
                   ),
-                ),
               ],
-            ],
+            ),
           ),
         );
       },
     );
   }
+
+  Widget _barRow(Palette palette, TabTarget target, String? path) => Row(
+    children: [
+      // Back while there is somewhere to go back to, else the page list's button.
+      ValueListenableBuilder<bool>(
+        valueListenable: workspace.tabs.canGoBack,
+        builder: (context, canGoBack, _) => AnimatedSwitcher(
+          duration: Motion.switchFor(context),
+          switchInCurve: Motion.curve,
+          switchOutCurve: Motion.curve,
+          child: canGoBack
+              ? IconButton(
+                  key: const ValueKey('back'),
+                  tooltip: 'Back',
+                  onPressed: workspace.goBack,
+                  icon: Icon(Icons.arrow_back, color: palette.muted),
+                )
+              : IconButton(
+                  key: const ValueKey('pages'),
+                  tooltip: 'Pages',
+                  onPressed: onOpenList,
+                  icon: Icon(Icons.menu, color: palette.muted),
+                ),
+        ),
+      ),
+      // The page's parent, then its title.
+      Expanded(
+        child: Row(
+          children: [
+            if (path != null)
+              Flexible(
+                child: ParentCrumb(workspace: workspace, path: path),
+              ),
+            Flexible(
+              child: Text(
+                _barTitle(target),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Font.ui,
+                  fontWeight: FontWeight.w500,
+                  color: palette.muted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (path != null) ...[
+        IconButton(
+          tooltip: 'History',
+          onPressed: workspace.openHistory,
+          icon: Icon(Icons.history, color: palette.muted),
+        ),
+        Builder(
+          builder: (button) => Pressable(
+            onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
+            label: 'Page menu',
+            padding: const EdgeInsets.all(Space.md),
+            child: Icon(Icons.more_horiz, size: 20, color: palette.muted),
+          ),
+        ),
+      ],
+    ],
+  );
 
   String _barTitle(TabTarget target) => switch (target) {
     PageTarget(:final path, :final title) =>

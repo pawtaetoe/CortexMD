@@ -815,7 +815,11 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       final name = theme.name;
       await _shoot(boundary, '$shots/editor-embed-$name.png');
-      await tester.scrollUntilVisible(find.text('Mentioned in'), 300, scrollable: lines.first);
+      await tester.scrollUntilVisible(
+        find.text('Pages that mention it'),
+        300,
+        scrollable: lines.first,
+      );
       await tester.pump(_settle);
       await _shoot(boundary, '$shots/editor-mentioned-in-$name.png');
       await tester.scrollUntilVisible(

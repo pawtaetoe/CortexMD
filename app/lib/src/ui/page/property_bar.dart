@@ -197,8 +197,7 @@ class _PropertyBarState extends State<PropertyBar> {
           return Padding(
             padding: const EdgeInsets.only(bottom: Space.lg),
             child: Text(
-              'This note’s properties can’t be edited here because its frontmatter can’t be read. '
-              'Fix the YAML at the top of the file to edit them.',
+              'This page’s details can’t be read, so they can’t be changed here.',
               style: TextStyle(fontSize: Font.small, color: palette.muted),
             ),
           );

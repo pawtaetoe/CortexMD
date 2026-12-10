@@ -20,6 +20,10 @@ Finder _row(String title) => find.descendant(of: find.byType(RowBody), matching:
 Finder _titleField(String title) =>
     find.byWidgetPredicate((widget) => widget is EditableText && widget.controller.text == title);
 
+// A diff line by what a screen reader hears of it.
+Finder _spoken(String words) =>
+    find.byWidgetPredicate((widget) => widget is Text && widget.semanticsLabel == words);
+
 // A copy of Journal beside it, as a sync that overlapped leaves one; `original` null when
 // Journal has gone.
 FakeBackend _withCopy({bool original = true}) {
@@ -51,7 +55,7 @@ void main() {
     expect(counts.of(EditorView), 0);
   });
 
-  testWidgets('Compare shows both sides and Keep mine writes the copy over the page', (
+  testWidgets('Compare shows both sides and Use my copy writes the copy over the page', (
     tester,
   ) async {
     final backend = await pumpShell(tester);
@@ -65,11 +69,11 @@ void main() {
     await tester.tap(find.text('Compare'));
     await tester.pumpAndSettle();
     expect(find.text('Compare versions'), findsOneWidget);
-    expect(find.text('- Ship the calendar'), findsOneWidget);
-    expect(find.text('+ Ship the calendar and the share dialog'), findsOneWidget);
+    expect(_spoken('On the page now: Ship the calendar'), findsOneWidget);
+    expect(_spoken('Your copy: Ship the calendar and the share dialog'), findsOneWidget);
 
     final counts = BuildCounts()..start();
-    await tester.tap(find.text('Keep mine'));
+    await tester.tap(find.text('Use my copy'));
     await tester.pumpAndSettle();
     expect(backend.kept.single.$1, 'mine');
     expect(backend.kept.single.$3, _copy);
@@ -99,7 +103,7 @@ void main() {
     expect(find.text('Compare versions'), findsOneWidget);
     expect(find.text('Journal'), findsWidgets);
 
-    await tester.tap(find.text('Keep theirs'));
+    await tester.tap(find.text('Keep the page'));
     await tester.pumpAndSettle();
     expect(backend.kept.single.$1, 'theirs');
     expect(backend.kept.single.$2, 'Journal.md');
@@ -129,7 +133,7 @@ void main() {
     backend.conflictFailures.add(
       const BridgeError(code: 'STALE_REV', message: 'The page changed.'),
     );
-    await tester.tap(find.text('Keep mine'));
+    await tester.tap(find.text('Use my copy'));
     await tester.pumpAndSettle();
     expect(find.textContaining('changed while this was open, so nothing was changed'), findsOne);
     expect(find.byType(ConflictCompare), findsOneWidget);

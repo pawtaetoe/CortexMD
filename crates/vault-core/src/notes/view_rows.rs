@@ -150,11 +150,67 @@ fn status_rank(status: &str) -> usize {
         .unwrap_or(STATUSES.len())
 }
 
-// Any case first, then exact, so "a" and "A" keep one order.
+// Natural order any case, then exact, so "a" and "A" keep one order. Mirrors the
+// app's `compareNatural`: "Item 2" before "Item 10", and "02" ties with "2".
 pub fn compare_text(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| a.cmp(b))
+    compare_folded(a, b).then_with(|| a.cmp(b))
+}
+
+// Lowercased chars compared one by one, digit runs by value.
+fn compare_folded(a: &str, b: &str) -> Ordering {
+    let mut left = a.chars().flat_map(char::to_lowercase).peekable();
+    let mut right = b.chars().flat_map(char::to_lowercase).peekable();
+    // Inside a text run, where a run of digits ends it and so sorts first.
+    let mut in_text = false;
+    loop {
+        let (x, y) = match (left.peek(), right.peek()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(&x), Some(&y)) => (x, y),
+        };
+        let order = match (x.is_ascii_digit(), y.is_ascii_digit()) {
+            (true, true) => {
+                in_text = false;
+                compare_numbers(&mut left, &mut right)
+            }
+            (true, false) if in_text => Ordering::Less,
+            (false, true) if in_text => Ordering::Greater,
+            _ => {
+                in_text = true;
+                left.next();
+                right.next();
+                x.cmp(&y)
+            }
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+}
+
+// Takes a digit run from each side and orders them by value, leading zeros ignored.
+fn compare_numbers(
+    left: &mut std::iter::Peekable<impl Iterator<Item = char>>,
+    right: &mut std::iter::Peekable<impl Iterator<Item = char>>,
+) -> Ordering {
+    while left.next_if_eq(&'0').is_some() {}
+    while right.next_if_eq(&'0').is_some() {}
+    let mut first_difference = Ordering::Equal;
+    loop {
+        let x = left.next_if(char::is_ascii_digit);
+        let y = right.next_if(char::is_ascii_digit);
+        match (x, y) {
+            (None, None) => return first_difference,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                if first_difference.is_eq() {
+                    first_difference = x.cmp(&y);
+                }
+            }
+        }
+    }
 }
 
 // A page a relation property names: `[[slug#heading|alias]]` as `slug` and its alias.
@@ -452,6 +508,49 @@ mod tests {
             ["B", "A", "C"]
         );
         assert_eq!(sorted(&rows, &[by(TITLE, true)]), ["C", "B", "A"]);
+    }
+
+    #[test]
+    fn text_sorts_numbers_in_it_by_value() {
+        use Ordering::{Equal, Greater, Less};
+        let cases = [
+            ("Item 2", "Item 10", Less),
+            ("item 10", "Item 9", Greater),
+            ("v1.10", "v1.9", Greater),
+            ("9", "10", Less),
+            // Leading zeros tie on value, then the exact text decides.
+            ("02", "2", Less),
+            ("Item 007", "item 7", Less),
+            ("0", "00", Less),
+            // Any case first, then exact.
+            ("apple", "Banana", Less),
+            ("A", "a", Less),
+            ("same", "same", Equal),
+            // A shorter text run, ended by digits or nothing, sorts first.
+            ("a1", "a b", Less),
+            ("a", "a1", Less),
+            ("", "a", Less),
+            // At the start of a run, digits and other text compare as written.
+            ("1", " ", Greater),
+            ("99", "a", Less),
+        ];
+        for (a, b, order) in cases {
+            assert_eq!(compare_text(a, b), order, "{a:?} vs {b:?}");
+            assert_eq!(compare_text(b, a), order.reverse(), "{b:?} vs {a:?}");
+        }
+    }
+
+    #[test]
+    fn title_sorts_are_natural() {
+        let rows = [
+            ("Week 10", json!({})),
+            ("week 2", json!({})),
+            ("Week 1", json!({})),
+        ];
+        assert_eq!(
+            sorted(&rows, &[by(TITLE, false)]),
+            ["Week 1", "week 2", "Week 10"]
+        );
     }
 
     #[test]

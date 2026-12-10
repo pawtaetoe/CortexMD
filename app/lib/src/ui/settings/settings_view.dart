@@ -1,5 +1,5 @@
 // Settings (docs/03 §4 item 11): Appearance, then the Server and, once paired, the account,
-// its devices and people, then Peers, Spelling, Import, Advanced (folded: GitHub and agent
+// its devices and people, then Share with, Spelling, Import, Advanced (folded: GitHub and agent
 // tokens) and About.
 import 'package:flutter/material.dart';
 
@@ -7,6 +7,7 @@ import '../../state/appearance.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import '../layout.dart';
 import '../page/look_names.dart';
 import '../tokens.dart';
 import '../views/simple_views.dart';
@@ -35,7 +36,9 @@ class SettingsView extends StatelessWidget {
               valueListenable: appearance.theme,
               builder: (context, theme, _) => SettingsRow(
                 label: 'Theme',
-                detail: 'System follows your computer’s light or dark setting.',
+                detail:
+                    'System follows your ${isPhone(context) ? 'device’s' : 'computer’s'} light or '
+                    'dark setting.',
                 child: ChoiceStrip<ThemeChoice>(
                   label: 'Theme',
                   values: ThemeChoice.values,
@@ -133,8 +136,8 @@ class SettingsView extends StatelessWidget {
             ),
             const SizedBox(height: Space.xs),
             Text(
-              'Your pages are Markdown files in your vault folder, readable by any editor '
-              'and by AI agents.',
+              'Your pages are Markdown files${isPhone(context) ? '' : ' in your notes folder'}, '
+              'readable by any editor and by AI agents.',
               style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
             ),
           ],

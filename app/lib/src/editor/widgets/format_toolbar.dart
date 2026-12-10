@@ -57,6 +57,7 @@ class ToolbarCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final review = editor.review;
+    final hit = minHit(context);
     Widget button(String label, IconData icon, String? mark, VoidCallback onPressed) {
       final on = mark != null && editor.selectionHasMark(mark);
       return Tooltip(
@@ -71,6 +72,9 @@ class ToolbarCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(Space.radiusSm),
             onTap: onPressed,
             child: Container(
+              // A finger's size on a phone, where the toolbar shows for commenting.
+              constraints: BoxConstraints(minWidth: hit, minHeight: hit),
+              alignment: Alignment.center,
               padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
                 color: on ? palette.selected : null,

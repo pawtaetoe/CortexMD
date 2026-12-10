@@ -66,7 +66,7 @@ class ShareState {
       readFailure.value = failureWords(first?.error ?? error);
       return;
     }
-    // The picker can wait; Peers alone when the server's people can't be read.
+    // The picker can wait; Share with alone when the server's people can't be read.
     unawaited(
       _backend.peopleToPick().then(
         (found) => people.value = found,

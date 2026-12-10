@@ -1,4 +1,4 @@
-// Join links, the account's sections, Peers, Settings → Advanced, Import from Notion and the
+// Join links, the account's sections, Share with, Settings → Advanced, Import from Notion and the
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
@@ -218,7 +218,7 @@ void main() {
     });
   });
 
-  group('Peers', () {
+  group('Share with', () {
     testWidgets('adds, edits and removes a peer', (tester) async {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);
@@ -240,9 +240,21 @@ void main() {
       expect(fake.people.peerList.first.githubLogin, isNull);
 
       await _tapShown(tester, find.text('Remove…').first);
-      expect(find.text('Remove Grace Hopper from your Peers?'), findsOneWidget);
+      expect(find.text('Remove Grace Hopper from the people you share with?'), findsOneWidget);
       await _tapShown(tester, find.text('Remove').last);
       expect(fake.people.peerList.map((peer) => peer.name), ['Linus']);
+    });
+
+    testWidgets('the GitHub username shows only while a GitHub token is set', (tester) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Add peer'));
+      expect(find.text('GitHub username (optional)'), findsNothing);
+      expect(find.textContaining('GitHub grace-h'), findsNothing);
+      expect(find.textContaining('assign an issue'), findsNothing);
+      expect(tester.widget<TextField>(_field('Email')).keyboardType, TextInputType.emailAddress);
     });
   });
 

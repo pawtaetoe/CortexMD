@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
+import '../editor/note_saver.dart';
 import '../editor/page_changes.dart';
 import '../rust/api/page.dart';
 import 'page_paths.dart';
@@ -74,19 +75,28 @@ class PageStore {
     return !open.any((edits) => edits.unsaved());
   }
 
-  // Each open page's properties, by path; null where its frontmatter can't be read.
-  final _properties = <String, ValueListenable<Map<String, Object?>?>>{};
+  // The saver of each page open in an editor, by path; it holds the page's properties, null
+  // where its frontmatter can't be read.
+  final _savers = <String, NoteSaver>{};
 
-  void showsProperties(String path, ValueListenable<Map<String, Object?>?> values) =>
-      _properties[path] = values;
+  void showsSaver(String path, NoteSaver saver) => _savers[path] = saver;
 
-  void hidesProperties(String path, ValueListenable<Map<String, Object?>?> values) {
-    if (identical(_properties[path], values)) _properties.remove(path);
+  void hidesSaver(String path, NoteSaver saver) {
+    if (identical(_savers[path], saver)) _savers.remove(path);
   }
 
   // The properties of the page at `path` while it is open; null otherwise, or when they
   // can't be read.
-  Map<String, Object?>? propertiesOf(String path) => _properties[path]?.value;
+  Map<String, Object?>? propertiesOf(String path) => _savers[path]?.properties.value;
+
+  // Sets property `key` of the open page at `path` (removes it on null), saved with its body;
+  // false when the page isn't open. Throws the BridgeError app-core refuses a value with.
+  bool setProperty(String path, String key, Object? value) {
+    final saver = _savers[path];
+    if (saver == null) return false;
+    saver.setProperty(key, value);
+    return true;
+  }
 
   // A property the page menu asked the open page to change, or add and change; the page
   // clears it.

@@ -132,7 +132,7 @@ void main() {
     await pumpShell(tester);
     await tester.tap(find.text('Bin'));
     await tester.pumpAndSettle();
-    expect(find.text('The Bin is empty. Pages you delete wait here.'), findsOneWidget);
+    expect(find.text('The Bin is empty. Deleted pages wait here for 30 days.'), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -210,19 +210,19 @@ void main() {
 
   testWidgets('with a server, sections fold and a page drags across to Server', (tester) async {
     final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
-    expect(find.text('Server'), findsOneWidget);
-    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Synced'), findsOneWidget);
+    expect(find.text('This device'), findsOneWidget);
     expect(find.text('Spaces hold pages you work on with others.'), findsOneWidget);
 
-    await tester.tap(find.bySemanticsLabel('Fold Server'));
+    await tester.tap(find.bySemanticsLabel('Fold Synced'));
     await tester.pumpAndSettle();
     expect(sidebarRow('Roadmap'), findsNothing);
-    await tester.tap(find.bySemanticsLabel('Unfold Server'));
+    await tester.tap(find.bySemanticsLabel('Unfold Synced'));
     await tester.pumpAndSettle();
 
-    await drag(tester, sidebarRow('Journal'), find.text('Server'));
+    await drag(tester, sidebarRow('Journal'), find.text('Synced'));
     expect(backend.pages['server'], contains('server:Journal.md'));
-    expect(find.text('Moved Journal to Server.'), findsOneWidget);
+    expect(find.text('Moved Journal to Synced.'), findsOneWidget);
 
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
@@ -294,7 +294,7 @@ void main() {
     await tester.tap(find.text('Delete forever'));
     await tester.pumpAndSettle();
     expect(backend.binned['local'], isEmpty);
-    expect(find.text('The Bin is empty. Pages you delete wait here.'), findsOneWidget);
+    expect(find.text('The Bin is empty. Deleted pages wait here for 30 days.'), findsOneWidget);
   });
 
   testWidgets('History lists versions and restores one', (tester) async {

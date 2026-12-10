@@ -1,6 +1,7 @@
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/tree.dart';
+import 'package:cortexmd/src/state/agent_review.dart';
 import 'package:cortexmd/src/state/notices.dart';
 import 'package:cortexmd/src/state/page_paths.dart';
 import 'package:cortexmd/src/state/palette_state.dart';
@@ -28,8 +29,39 @@ PaletteState palette(FakeBackend backend, {List<RecentPage> recents = const []})
 
 void main() {
   final rows = rowsOf(localPages, '');
-  final local = tree('local', SideKind.local, 'Local', rows);
-  final server = tree('server', SideKind.server, 'Server', rowsOf(serverPages, 'server:'));
+  final local = tree('local', SideKind.local, 'This device', rows);
+  final server = tree('server', SideKind.server, 'Synced', rowsOf(serverPages, 'server:'));
+
+  group('agentPath', () {
+    test('a Server page is named as it is', () {
+      expect(agentPath('server:Team notes.md', serverShown: true), 'Team notes.md');
+    });
+
+    test('a Local page is named as it is while only Local shows', () {
+      expect(agentPath('Journal.md', serverShown: false), 'Journal.md');
+      expect(agentPath('Projects/Native app.md', serverShown: false), 'Projects/Native app.md');
+    });
+
+    test('a Local page is named under @local/ while the Server side shows', () {
+      expect(agentPath('Journal.md', serverShown: true), '@local/Journal.md');
+      expect(
+        agentPath('Projects/Native app.md', serverShown: true),
+        '@local/Projects/Native app.md',
+      );
+    });
+
+    test('a space page is named under its slug, whatever shows', () {
+      expect(agentPath('space:team:Plans/Q1.md', serverShown: true), '@team/Plans/Q1.md');
+      expect(agentPath('space:team:Plans/Q1.md', serverShown: false), '@team/Plans/Q1.md');
+    });
+
+    test('a page shared with the user is named under @shared/ and its root', () {
+      expect(
+        agentPath('shared:plan:Plan/Notes.md', serverShown: true),
+        '@shared/plan/Plan/Notes.md',
+      );
+    });
+  });
 
   group('sidebar rows', () {
     test('folded pages hide their sub-pages', () {
@@ -68,6 +100,60 @@ void main() {
       expect(titles(again.rowsOf('server').value), contains('Roadmap'));
     });
 
+    test('revealing a page unfolds the pages holding it, instantly', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      expect(titles(state.rowsOf('local').value), isNot(contains('Native app')));
+
+      state.revealPage('Projects/Native app.md');
+
+      final shown = state.rowsOf('local').value;
+      expect(titles(shown), contains('Native app'));
+      expect(shown.every((row) => row.slide == 0 && !row.fresh), isTrue);
+      expect(state.isExpanded('Projects'), isTrue);
+    });
+
+    test('revealing a page nested deeper unfolds every parent, even a folder with no page', () {
+      final deep = tree('local', SideKind.local, 'This device', [
+        row('Garden', 'Garden', descendants: 2),
+        row('Garden/Tomatoes.md', 'Tomatoes', depth: 1, descendants: 1),
+        row('Garden/Tomatoes/Watering.md', 'Watering', depth: 2),
+      ]);
+      final state = SidebarState(MemoryDeviceStore())..showTrees([deep]);
+      expect(titles(state.rowsOf('local').value), ['Garden']);
+
+      state.revealPage('Garden/Tomatoes/Watering.md');
+
+      expect(titles(state.rowsOf('local').value), ['Garden', 'Tomatoes', 'Watering']);
+    });
+
+    test('a page’s place names its holders by title, or by name where none is a page', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      expect(state.placeOf('Projects/Native app.md'), 'Projects');
+      expect(state.placeOf('Templates/Meeting notes.md'), 'Templates');
+      expect(state.placeOf('Journal.md'), '');
+
+      state.showTrees([server, local]);
+      expect(state.placeOf('Templates/Meeting notes.md'), 'This device / Templates');
+    });
+
+    test('revealing a page of a folded section unfolds the section', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([server, local]);
+      state.toggleSection('server');
+      state.revealPage('server:Roadmap.md');
+      expect(titles(state.rowsOf('server').value), contains('Roadmap'));
+    });
+
+    test('revealing a top-level page, or one already in sight, changes no rows', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      var changes = 0;
+      state.rowsOf('local').addListener(() => changes++);
+      state.revealPage('Journal.md');
+      state.toggle('Projects');
+      changes = 0;
+      state.revealPage('Projects/Native app.md');
+      expect(changes, 0);
+    });
+
     test('rows a move shifted slide from where they showed, and new ones fade in', () {
       final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
       final moved = rowsOf(
@@ -78,7 +164,7 @@ void main() {
       );
       state.toggle('Projects');
       state.showTrees(
-        [tree('local', SideKind.local, 'Local', moved)],
+        [tree('local', SideKind.local, 'This device', moved)],
         moves: [const MovedPage(from: 'Journal.md', to: 'Projects/Journal.md')],
       );
 
@@ -200,6 +286,130 @@ void main() {
         [const PageTarget('a.md', 'A'), isA<SettingsTarget>()],
       );
       expect(again.current.value, isA<SettingsTarget>());
+    });
+
+    test('a tab names a page as the page list does', () {
+      final names = {'a.md': 'Heading One'};
+      final tabs = TabsState()..listedTitle = (path) => names[path];
+      tabs.show(const PageTarget('a.md', 'basics'));
+      expect(tabs.current.value, const PageTarget('a.md', 'Heading One'));
+      // A page the list doesn't have keeps the title it was opened with.
+      tabs.open(const PageTarget('new.md', 'Fresh'));
+      expect(tabs.current.value, const PageTarget('new.md', 'Fresh'));
+      // Kept tabs come back under the listed name too.
+      final again = TabsState()..listedTitle = (path) => names[path];
+      again.restore({
+        'active': 0,
+        'tabs': [
+          {'page': 'a.md', 'title': 'basics'},
+        ],
+      }, (_) => true);
+      expect(again.current.value, const PageTarget('a.md', 'Heading One'));
+    });
+  });
+
+  group('tab history', () {
+    PageTarget page(String name) => PageTarget('$name.md', name);
+
+    TabsState atC() => TabsState()
+      ..show(page('a'))
+      ..show(page('b'))
+      ..show(page('c'));
+
+    test('a new tab has nowhere to go', () {
+      final tabs = TabsState();
+      expect(tabs.canGoBack.value, isFalse);
+      expect(tabs.canGoForward.value, isFalse);
+      expect(tabs.back(), isFalse);
+      expect(tabs.forward(), isFalse);
+    });
+
+    test('back and forward walk the pages shown, the New tab first', () {
+      final tabs = atC();
+      expect(tabs.canGoBack.value, isTrue);
+      expect(tabs.canGoForward.value, isFalse);
+
+      expect(tabs.back(), isTrue);
+      expect(tabs.current.value, page('b'));
+      expect(tabs.canGoForward.value, isTrue);
+      expect(tabs.back(), isTrue);
+      expect(tabs.back(), isTrue);
+      expect(tabs.current.value, isA<NewTabTarget>());
+      expect(tabs.canGoBack.value, isFalse);
+      expect(tabs.back(), isFalse);
+
+      expect(tabs.forward(), isTrue);
+      expect(tabs.forward(), isTrue);
+      expect(tabs.forward(), isTrue);
+      expect(tabs.current.value, page('c'));
+      expect(tabs.forward(), isFalse);
+      expect(tabs.currentPath.value, 'c.md');
+    });
+
+    test('showing a page after going back drops what was ahead', () {
+      final tabs = atC()..back();
+      tabs.show(page('d'));
+      expect(tabs.canGoForward.value, isFalse);
+      tabs.back();
+      expect(tabs.current.value, page('b'));
+    });
+
+    test('showing the page already shown, or it renamed, is not a step', () {
+      final tabs = TabsState()..show(page('a'));
+      tabs.show(page('a'));
+      tabs.show(const PageTarget('a.md', 'Renamed'));
+      expect(tabs.current.value, const PageTarget('a.md', 'Renamed'));
+      tabs.back();
+      expect(tabs.current.value, isA<NewTabTarget>());
+    });
+
+    test('each tab keeps its own history', () {
+      final tabs = TabsState()
+        ..show(page('a'))
+        ..open(page('b'));
+      expect(tabs.canGoBack.value, isFalse);
+      tabs.select(tabs.tabs.value.first.id);
+      expect(tabs.canGoBack.value, isTrue);
+      tabs.back();
+      expect(tabs.current.value, isA<NewTabTarget>());
+    });
+
+    test('it keeps the last 50 steps', () {
+      final tabs = TabsState();
+      for (var at = 0; at < 60; at++) {
+        tabs.show(page('p$at'));
+      }
+      var steps = 0;
+      while (tabs.back()) {
+        steps++;
+      }
+      expect(steps, 50);
+      expect(tabs.current.value, page('p9'));
+    });
+
+    test('pages that moved are followed, and pages binned are dropped', () {
+      final tabs = atC();
+      tabs.followMoves([const MovedPage(from: 'b.md', to: 'x/b.md')]);
+      tabs.back();
+      expect(tabs.current.value, const PageTarget('x/b.md', 'b'));
+      tabs.forward();
+
+      tabs.closeWithin('x/b.md');
+      tabs.back();
+      expect(tabs.current.value, page('a'));
+      tabs.forward();
+      expect(tabs.current.value, page('c'));
+    });
+
+    test('canGoBack tells only when it flips', () {
+      final tabs = atC();
+      var flips = 0;
+      tabs.canGoBack.addListener(() => flips++);
+      tabs.back();
+      tabs.back();
+      expect(flips, 0);
+      tabs.back();
+      expect(flips, 1);
     });
   });
 

@@ -3,6 +3,7 @@
 // column takes its value; "No …" clears it. A card opens its page; its menu moves it from
 // the keyboard.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
@@ -205,37 +206,47 @@ class _Card extends StatelessWidget {
         ],
       ),
     );
+    Future<void> moveMenu(BuildContext anchor) => showMenuFrom(anchor, [
+      for (final group in groups)
+        if (group.value != current) MenuEntry('Move to ${group.label}', () => onMove(group.value)),
+    ]);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: Draggable<FolderRow>(
         data: row,
         feedback: Material(type: MaterialType.transparency, child: card(lifted: true)),
         childWhenDragging: Opacity(opacity: 0.35, child: card()),
-        child: Stack(
-          children: [
-            Pressable(
-              onPressed: () => links.openRow(row),
-              label: 'Open ${row.title}',
-              padding: EdgeInsets.zero,
-              child: card(),
-            ),
-            Positioned(
-              top: 2,
-              right: 2,
-              child: Builder(
-                builder: (button) => Pressable(
-                  onPressed: () => showMenuFrom(button, [
-                    for (final group in groups)
-                      if (group.value != current)
-                        MenuEntry('Move to ${group.label}', () => onMove(group.value)),
-                  ]),
-                  label: 'Move ${row.title}',
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
+        // The Menu key or Shift+F10 on the card or its ⋯ opens the same menu.
+        child: Builder(
+          builder: (cardContext) => CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.contextMenu): () => moveMenu(cardContext),
+              const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
+                  moveMenu(cardContext),
+            },
+            child: Stack(
+              children: [
+                Pressable(
+                  onPressed: () => links.openRow(row),
+                  label: 'Open ${row.title}',
+                  padding: EdgeInsets.zero,
+                  child: card(),
                 ),
-              ),
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: Builder(
+                    builder: (button) => Pressable(
+                      onPressed: () => moveMenu(button),
+                      label: 'Move ${row.title}',
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

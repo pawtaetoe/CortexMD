@@ -299,6 +299,9 @@ abstract interface class Backend implements EditorBackend {
 
   Future<void> openKnownVault(String root);
 
+  // Tries again the saved folder that couldn't open at launch.
+  Future<void> reopenVault();
+
   Future<void> forgetVault(String root);
 
   // Shows the page's file in the system's file manager; desktop only.
@@ -721,6 +724,9 @@ class RustBackend implements Backend {
 
   @override
   Future<void> openKnownVault(String root) => _app.openKnownVault(root: root);
+
+  @override
+  Future<void> reopenVault() => _app.reopenVault();
 
   @override
   Future<void> forgetVault(String root) => _app.forgetVault(root: root);

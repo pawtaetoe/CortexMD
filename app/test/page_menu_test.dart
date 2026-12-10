@@ -1,6 +1,8 @@
 // The page menu (docs/03 §4; the React app's PageMenu): one menu from the page's ⋯, a row's
 // ⋯, a right-click or a long press, its entries by what the page allows, and each entry's
 // action.
+import 'dart:convert';
+
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
@@ -22,21 +24,19 @@ import 'support/shell_harness.dart';
 
 const _everything = [
   'Open in new tab',
-  'Copy file path',
-  'Copy page contents',
-  'Show in file manager',
   'Pin to sidebar',
   'Duplicate',
   'Rename',
   'Add sub-page',
   'Move to…',
-  'Version history',
-  'Show as document',
-  'Show as table',
-  'Show as kanban',
-  'Show as gallery',
-  'Show as list',
-  // The strips: the notes' width, then the page's font and text size.
+  'Move to Bin',
+  // The strips: the layout, the notes' width, then the page's font and text size.
+  'Layout',
+  'Document',
+  'Table',
+  'Kanban',
+  'Gallery',
+  'List',
   'Page width',
   'S',
   'M',
@@ -49,17 +49,10 @@ const _everything = [
   'S',
   'M',
   'L',
-  'Move to Bin',
+  'More…',
 ];
 
-const _writes = [
-  'Duplicate',
-  'Rename',
-  'Add sub-page',
-  'Move to…',
-  'Version history',
-  'Move to Bin',
-];
+const _writes = ['Duplicate', 'Rename', 'Add sub-page', 'Move to…', 'Move to Bin'];
 
 Finder _row(String title) => find.descendant(of: find.byType(Sidebar), matching: find.text(title));
 
@@ -109,6 +102,12 @@ bool _titleSelected(WidgetTester tester, String title) {
   return field.focusNode.hasFocus && selection.start == 0 && selection.end == title.length;
 }
 
+// The properties the last save wrote (the fake backend's frontmatter is their JSON).
+Map<String, Object?> _savedProperties(FakeBackend backend) {
+  final saved = backend.savedFrontmatter.last;
+  return (jsonDecode(saved.substring(4, saved.length - 5)) as Map).cast<String, Object?>();
+}
+
 // Keeps what Clipboard.setData writes in `copied`.
 void _watchClipboard(WidgetTester tester, void Function(String? text) copied) {
   final messenger = tester.binding.defaultBinaryMessenger;
@@ -125,10 +124,19 @@ void main() {
       await pumpShell(tester);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
-      // The open page also lists the properties it can add (page_menu_properties_test).
+      // The open page also lists the properties it can add (page_menu_properties_test), and
+      // the agent entries after the strips, apart from the everyday ones.
       final added = ['Add property…'];
-      final at = _everything.indexOf('Version history');
-      expect(_entries(tester), [..._everything.take(at), ...added, ..._everything.skip(at)]);
+      const agent = ['Agent', 'Agent access', 'Read only', 'Request agent review…'];
+      final at = _everything.indexOf('Layout');
+      final more = _everything.indexOf('More…');
+      expect(_entries(tester), [
+        ..._everything.take(at),
+        ...added,
+        ..._everything.skip(at).take(more - at),
+        ...agent,
+        'More…',
+      ]);
       expect(find.text('Share…'), findsNothing);
       expect(find.text('Make into a space…'), findsNothing);
     });
@@ -144,7 +152,7 @@ void main() {
       await _rowMenu(tester, 'Roadmap');
       final entries = _entries(tester);
       expect(entries, containsAll(['Share…', 'Make into a space…']));
-      expect(entries.indexOf('Share…'), lessThan(entries.indexOf('Copy file path')));
+      expect(entries.indexOf('Share…'), lessThan(entries.indexOf('More…')));
     });
 
     testWidgets('a guest\'s Server page has no Make into a space…', (tester) async {
@@ -170,7 +178,7 @@ void main() {
       await pumpShell(tester, backend: backend);
       await _rowMenu(tester, 'Plans');
       final entries = _entries(tester);
-      expect(entries, containsAll(['Open in new tab', 'Copy file path', 'Copy page contents']));
+      expect(entries, containsAll(['Open in new tab', 'More…']));
       for (final write in _writes) {
         expect(entries, isNot(contains(write)), reason: write);
       }
@@ -186,7 +194,7 @@ void main() {
       await pumpShell(tester, backend: backend);
       await _rowMenu(tester, 'Plan');
       var entries = _entries(tester);
-      expect(entries, containsAll(['Add sub-page', 'Version history']));
+      expect(entries, containsAll(['Add sub-page', 'Layout']));
       for (final kept in ['Duplicate', 'Rename', 'Move to…', 'Move to Bin']) {
         expect(entries, isNot(contains(kept)), reason: kept);
       }
@@ -206,7 +214,7 @@ void main() {
       await _rowMenu(tester, 'Journal');
       final entries = _entries(tester);
       expect(entries, isNot(contains('Open in new tab')));
-      expect(entries.first, 'Copy file path');
+      expect(entries.first, 'Pin to sidebar');
       expect(tester.takeException(), isNull);
     });
   });
@@ -315,6 +323,124 @@ void main() {
     });
   });
 
+  group('Request agent review', () {
+    const asked = 'Copied the review prompt for your agent.';
+
+    Future<void> request(WidgetTester tester, String mode) async {
+      await _pageMenu(tester);
+      await _choose(tester, 'Request agent review…');
+      await _choose(tester, mode);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('on a Local page with only Local showing, asks for comments only', (tester) async {
+      String? copied;
+      final backend = await pumpShell(tester);
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments only');
+      expect(
+        copied,
+        'Please review the CortexMD page “Journal” (Journal.md) with the kb_review_note tool, '
+        'mode comment_only.\n'
+        '1. Read it with kb_read for its text and rev_hash.\n'
+        '2. Comment only: point out problems and ask questions, without rewriting anything. '
+        'Leave out `suggestion`.\n'
+        '3. Quote each passage exactly from one line of the text, with a few more words if it '
+        'repeats.\n'
+        '4. Send every annotation in one kb_review_note call with that rev_hash. Change the '
+        'page no other way.',
+      );
+      expect(find.text(asked), findsOneWidget);
+      expect(_savedProperties(backend)['review_mode'], 'comment_only');
+    });
+
+    testWidgets('on a Server page names it as it is, and asks for changes too', (tester) async {
+      String? copied;
+      final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Roadmap');
+      await request(tester, 'Comments and changes');
+      expect(
+        copied,
+        'Please review the CortexMD page “Roadmap” (Roadmap.md) with the kb_review_note tool, '
+        'mode suggest.\n'
+        '1. Read it with kb_read for its text and rev_hash.\n'
+        '2. Comment, and where a passage should change, give its replacement text as '
+        '`suggestion` (one line).\n'
+        '3. Quote each passage exactly from one line of the text, with a few more words if it '
+        'repeats.\n'
+        '4. Send every annotation in one kb_review_note call with that rev_hash. Change the '
+        'page no other way.',
+      );
+      expect(_savedProperties(backend)['review_mode'], 'suggest');
+    });
+
+    testWidgets('on a Local page while the Server side shows, names it under @local/', (
+      tester,
+    ) async {
+      String? copied;
+      await pumpShell(tester, backend: FakeBackend(paired: true));
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments only');
+      expect(copied, contains('page “Journal” (@local/Journal.md) with'));
+    });
+
+    testWidgets('changes review_mode when it differs', (tester) async {
+      final backend = FakeBackend()..properties['Journal.md'] = {'review_mode': 'comment_only'};
+      await pumpShell(tester, backend: backend);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments and changes');
+      expect(_savedProperties(backend)['review_mode'], 'suggest');
+    });
+
+    testWidgets('leaves the file alone when review_mode already matches', (tester) async {
+      String? copied;
+      final backend = FakeBackend()..properties['Journal.md'] = {'review_mode': 'suggest'};
+      await pumpShell(tester, backend: backend);
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      await request(tester, 'Comments and changes');
+      expect(copied, contains('mode suggest.'));
+      expect(backend.savedFrontmatter, isEmpty);
+    });
+
+    testWidgets('copies nothing when app-core refuses the mode', (tester) async {
+      String? copied;
+      final backend = FakeBackend();
+      await pumpShell(tester, backend: backend);
+      _watchClipboard(tester, (text) => copied = text);
+      await _open(tester, 'Journal');
+      backend.propertyRefusal = 'review_mode must be one of the listed values.';
+      await request(tester, 'Comments only');
+      expect(copied, isNull);
+      expect(
+        find.text(
+          'Couldn’t ask for a review of Journal. review_mode must be one of the listed values.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('is not offered on a page that can\'t change', (tester) async {
+      final backend = FakeBackend();
+      await pumpShell(tester, backend: backend);
+      shellWorkspace(tester).vaultReadOnly.value = true;
+      await shellWorkspace(tester).refreshTrees();
+      await _open(tester, 'Journal');
+      await _pageMenu(tester);
+      expect(_entries(tester), isNot(contains('Request agent review…')));
+      expect(_entries(tester), contains('Agent access'));
+    });
+
+    testWidgets('is not offered for a page that isn\'t open', (tester) async {
+      await pumpShell(tester);
+      await _rowMenu(tester, 'Journal');
+      expect(_entries(tester), isNot(contains('Request agent review…')));
+    });
+  });
+
   group('actions', () {
     testWidgets('Open in new tab opens the page in a tab after the current one', (tester) async {
       await pumpShell(tester);
@@ -332,6 +458,7 @@ void main() {
       await pumpShell(tester, backend: FakeBackend(paired: true));
       _watchClipboard(tester, (text) => copied = text);
       await _rowMenu(tester, 'Roadmap');
+      await _choose(tester, 'More…');
       await _choose(tester, 'Copy file path');
       expect(copied, 'Roadmap.md');
       expect(find.text('Copied the file path.'), findsOneWidget);
@@ -345,6 +472,7 @@ void main() {
       _watchClipboard(tester, (text) => copied = text);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
+      await _choose(tester, 'More…');
       await _choose(tester, 'Copy page contents');
       expect(copied, docJson(['Body of Journal.']));
       expect(find.text('Copied the page.'), findsOneWidget);
@@ -438,10 +566,11 @@ void main() {
       expect(backend.pages['local']!['Native app.md'], 'Native app');
     });
 
-    testWidgets('Version history opens the page with its history beside it', (tester) async {
+    testWidgets('History opens the page with its history beside it', (tester) async {
       await pumpShell(tester);
-      await _rowMenu(tester, 'Journal');
-      await _choose(tester, 'Version history');
+      await _open(tester, 'Journal');
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
       expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
       expect(shellWorkspace(tester).history.value, 'Journal.md');
       expect(find.byType(HistorySheet), findsOneWidget);

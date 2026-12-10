@@ -228,6 +228,16 @@ impl CortexApp {
         .await
     }
 
+    // Tries again to open the folder that couldn't open at launch, in place of the open one.
+    pub async fn reopen_vault(&self) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            app.reopen_vault().await?;
+            Ok(())
+        })
+        .await
+    }
+
     // Takes the vault at `root` off the list; its folder and notes stay as they are.
     pub async fn forget_vault(&self, root: String) -> Result<(), BridgeError> {
         let app = Arc::clone(&self.app);
@@ -273,6 +283,44 @@ mod tests {
         assert!(!facts.read_only);
         assert!(facts.fallback.is_none());
         assert!(facts.renamed.is_empty() && facts.too_long.is_empty() && facts.kept.is_empty());
+    }
+
+    #[test]
+    fn a_saved_folder_missing_at_launch_opens_on_a_retry_once_it_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let notes = dir.path().join("Notes");
+        std::fs::create_dir_all(&data).unwrap();
+        let saved = format!("{}\n", notes.display());
+        std::fs::write(data.join("vault-root"), saved).unwrap();
+        let app = started(dir.path());
+        let (fallback, refused) = runtime().block_on(async {
+            let facts = app.vault_facts().await.unwrap();
+            (facts.fallback, app.reopen_vault().await.err().unwrap())
+        });
+        assert_eq!(fallback.unwrap().name, "Notes");
+        assert_eq!(
+            refused.message,
+            "Still couldn’t open “Notes”. The folder is missing. If it's on a drive that \
+             isn't connected, connect it and try again.",
+        );
+
+        std::fs::create_dir_all(notes.join(".cortex")).unwrap();
+        let facts = runtime().block_on(async {
+            app.reopen_vault().await.unwrap();
+            app.vault_facts().await.unwrap()
+        });
+        assert!(facts.fallback.is_none());
+        let root = std::path::PathBuf::from(facts.root.unwrap());
+        assert_eq!(root.file_name().unwrap(), "Notes");
+    }
+
+    #[test]
+    fn a_retry_with_no_failed_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let refused = runtime().block_on(app.reopen_vault()).err().unwrap();
+        assert_eq!(refused.message, "There's no folder to try again.");
     }
 
     #[test]

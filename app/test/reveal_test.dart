@@ -17,10 +17,19 @@ Future<void> _pageMenuOf(WidgetTester tester, String title) async {
   await tester.pumpAndSettle();
 }
 
+// Opens the page menu's More submenu; on a phone the menu scrolls to it.
+Future<void> _moreOf(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('More…'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('More…'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('Show in file manager shows the page’s file, redrawing nothing', (tester) async {
     final backend = await pumpShell(tester);
     await _pageMenuOf(tester, 'Journal');
+    await _moreOf(tester);
     final counts = BuildCounts()..start();
     await tester.tap(find.text('Show in file manager'));
     await tester.pumpAndSettle();
@@ -35,6 +44,7 @@ void main() {
       const BridgeError(code: 'INTERNAL', message: 'Couldn’t open the file manager.'),
     );
     await _pageMenuOf(tester, 'Journal');
+    await _moreOf(tester);
     await tester.tap(find.text('Show in file manager'));
     await tester.pumpAndSettle();
     expect(
@@ -49,6 +59,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
+    await _moreOf(tester);
     expect(find.text('Copy file path'), findsOneWidget);
     expect(find.text('Show in file manager'), findsNothing);
   });

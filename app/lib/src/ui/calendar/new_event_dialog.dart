@@ -7,6 +7,7 @@ import '../../core/backend.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../page/property_fields.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
@@ -22,6 +23,27 @@ Future<(String, String)?> showNewEvent(
   (context) => _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide),
 );
 
+// A field under its label, as SettingsField sets its own.
+class _Labelled extends StatelessWidget {
+  const _Labelled(this.label, this.field);
+
+  final String label;
+  final Widget field;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
+      ),
+      const SizedBox(height: Space.xs),
+      field,
+    ],
+  );
+}
+
 class _NewEvent extends StatefulWidget {
   const _NewEvent({required this.day, required this.calendar, required this.side});
 
@@ -35,29 +57,25 @@ class _NewEvent extends StatefulWidget {
 
 class _NewEventState extends State<_NewEvent> {
   final _title = TextEditingController();
-  late final _date = TextEditingController(text: widget.day);
-  final _time = TextEditingController();
-  final _endTime = TextEditingController();
+  // Picked, so always a real `YYYY-MM-DD`; the times `HH:MM`, or '' for none.
+  late var _date = widget.day;
+  var _time = '';
+  var _endTime = '';
   var _busy = false;
   String? _failure;
 
   @override
   void dispose() {
-    for (final field in [_title, _date, _time, _endTime]) {
-      field.dispose();
-    }
+    _title.dispose();
     super.dispose();
   }
 
   // Why the fields can't make an event, or null when they can.
   String? _invalid() {
-    final (date, time, end) = (_date.text.trim(), _time.text.trim(), _endTime.text.trim());
     if (_title.text.trim().isEmpty) return 'Give the event a title.';
-    if (!isDay(date)) return 'Write the date as YYYY-MM-DD, like ${widget.day}.';
-    if (time.isNotEmpty && !isTime(time)) return 'Write the time as HH:MM, like 09:30.';
-    if (end.isNotEmpty && time.isEmpty) return 'Add a start time before an end time.';
-    if (end.isNotEmpty && (!isTime(end) || end.compareTo(time) <= 0)) {
-      return 'The end time must be an HH:MM after the start.';
+    if (_endTime.isNotEmpty && _time.isEmpty) return 'Add a start time before an end time.';
+    if (_endTime.isNotEmpty && _endTime.compareTo(_time) <= 0) {
+      return 'The end time must be after the start.';
     }
     return null;
   }
@@ -76,9 +94,9 @@ class _NewEventState extends State<_NewEvent> {
     try {
       final path = await widget.calendar.createEvent(
         title: title,
-        date: _date.text.trim(),
-        time: _time.text.trim().isEmpty ? null : _time.text.trim(),
-        endTime: _endTime.text.trim().isEmpty ? null : _endTime.text.trim(),
+        date: _date,
+        time: _time.isEmpty ? null : _time,
+        endTime: _endTime.isEmpty ? null : _endTime,
         side: widget.side,
       );
       if (mounted) Navigator.of(context).pop((path, title));
@@ -117,19 +135,43 @@ class _NewEventState extends State<_NewEvent> {
               onSubmitted: (_) => _create(),
             ),
             const SizedBox(height: Space.md),
-            SettingsField(controller: _date, label: 'Date', hint: 'YYYY-MM-DD'),
+            _Labelled(
+              'Date',
+              PickerField(
+                kind: DateKind.date,
+                label: 'Date',
+                value: _date,
+                onChanged: (day) => setState(() => _date = day),
+              ),
+            ),
             const SizedBox(height: Space.md),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: SettingsField(controller: _time, label: 'Time (optional)', hint: 'HH:MM'),
+                  child: _Labelled(
+                    'Time (optional)',
+                    PickerField(
+                      kind: DateKind.time,
+                      label: 'Time',
+                      value: _time,
+                      empty: 'All day',
+                      onChanged: (time) => setState(() => _time = time),
+                      onCleared: () => setState(() => _time = ''),
+                    ),
+                  ),
                 ),
                 const SizedBox(width: Space.md),
                 Expanded(
-                  child: SettingsField(
-                    controller: _endTime,
-                    label: 'Ends (optional)',
-                    hint: 'HH:MM',
+                  child: _Labelled(
+                    'Ends (optional)',
+                    PickerField(
+                      kind: DateKind.time,
+                      label: 'Ends',
+                      value: _endTime,
+                      onChanged: (time) => setState(() => _endTime = time),
+                      onCleared: () => setState(() => _endTime = ''),
+                    ),
                   ),
                 ),
               ],

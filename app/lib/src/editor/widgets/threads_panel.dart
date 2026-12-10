@@ -85,7 +85,9 @@ class _OpenButton extends StatelessWidget {
     return ValueListenableBuilder<List<ReviewThread>>(
       valueListenable: review.threads,
       builder: (context, threads, _) {
-        if (threads.isEmpty && !review.rights.startsThreads) return const SizedBox.shrink();
+        if (threads.isEmpty && !review.rights.startsThreads) {
+          return const SizedBox.shrink();
+        }
         final label = switch (threads.length) {
           0 => 'Comments',
           1 => '1 comment',
@@ -439,11 +441,11 @@ class _ThreadCardState extends State<ThreadCard> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(Space.radiusSm),
-                  borderSide: BorderSide(color: palette.border),
+                  borderSide: BorderSide(color: palette.fieldLine),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(Space.radiusSm),
-                  borderSide: BorderSide(color: palette.border),
+                  borderSide: BorderSide(color: palette.fieldLine),
                 ),
               ),
               onSubmitted: (_) => _send(),
@@ -451,16 +453,21 @@ class _ThreadCardState extends State<ThreadCard> {
             const SizedBox(height: Space.sm),
             ValueListenableBuilder<bool>(
               valueListenable: _review.busy,
-              builder: (context, busy, _) => Wrap(
-                spacing: Space.sm,
-                runSpacing: Space.sm,
-                alignment: WrapAlignment.end,
-                children: [
-                  if (change != null)
-                    LabelButton('Accept', busy: busy, onPressed: () => _review.accept(thread.id)),
-                  LabelButton('Resolve', busy: busy, onPressed: () => _review.resolve(thread.id)),
-                  LabelButton('Reply', tone: ButtonTone.primary, busy: busy, onPressed: _send),
-                ],
+              builder: (context, busy, _) => ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _reply,
+                builder: (context, reply, _) => Wrap(
+                  spacing: Space.sm,
+                  runSpacing: Space.sm,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (change != null)
+                      LabelButton('Accept', busy: busy, onPressed: () => _review.accept(thread.id)),
+                    LabelButton('Resolve', busy: busy, onPressed: () => _review.resolve(thread.id)),
+                    // Only a reply with text gets the filled button.
+                    if (reply.text.trim().isNotEmpty)
+                      LabelButton('Reply', tone: ButtonTone.primary, busy: busy, onPressed: _send),
+                  ],
+                ),
               ),
             ),
           ],
@@ -529,11 +536,11 @@ class _DraftState extends State<_Draft> {
             contentPadding: const EdgeInsets.all(Space.sm),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(Space.radiusSm),
-              borderSide: BorderSide(color: palette.border),
+              borderSide: BorderSide(color: palette.fieldLine),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(Space.radiusSm),
-              borderSide: BorderSide(color: palette.border),
+              borderSide: BorderSide(color: palette.fieldLine),
             ),
           ),
         ),

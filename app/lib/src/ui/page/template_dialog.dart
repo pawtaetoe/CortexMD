@@ -90,7 +90,7 @@ class _TemplateDialogState extends State<TemplateDialog> {
           PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
           const SizedBox(height: Space.xs),
           Text(
-            'Its {{title}}, {{date}} and {{time}} are filled in for the new page.',
+            'The page’s title, today’s date and the time fill in where the template asks.',
             style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
           ),
           const SizedBox(height: Space.lg),

@@ -1,6 +1,7 @@
-// Settings → Peers (docs/06 §11): the people the user works with, offered first when sharing
+// Settings → Share with (docs/06 §11): the people the user works with, offered first when sharing
 // a page or assigning an issue. Kept on the server once one is set up, else on this device.
-// Adding or removing a peer changes nobody's access.
+// Adding or removing a person changes nobody's access. A GitHub username shows only once a
+// GitHub token is set in Advanced, as issues are the only thing it helps with.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -27,9 +28,14 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
   final _login = TextEditingController();
   String? _problem;
   var _busy = false;
+  // Whether a GitHub token is set, read with the list; the username field shows only then.
+  var _githubOn = false;
 
   @override
-  Future<PeerList> load() => widget.workspace.backend.people.peers();
+  Future<PeerList> load() async {
+    _githubOn = (await widget.workspace.backend.github.settings()).token != 'none';
+    return widget.workspace.backend.people.peers();
+  }
 
   @override
   void dispose() {
@@ -60,7 +66,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
       _name.clear();
       _email.clear();
       _login.clear();
-      widget.workspace.notices.say('Added $name to your Peers.');
+      widget.workspace.notices.say('Added $name to the people you share with.');
       await reload();
     } on Object catch (error) {
       if (mounted) setState(() => _problem = failureWords(error));
@@ -72,7 +78,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
   Future<void> _edit(Peer peer) async {
     final edited = await showPanel<(String, String, String)>(
       context,
-      (context) => _EditPeerPanel(peer: peer),
+      (context) => _EditPeerPanel(peer: peer, githubOn: _githubOn),
     );
     if (edited == null) return;
     try {
@@ -92,14 +98,14 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
   Future<void> _remove(Peer peer) async {
     final sure = await confirm(
       context,
-      title: 'Remove ${peer.name} from your Peers?',
+      title: 'Remove ${peer.name} from the people you share with?',
       body: 'Pages shared with ${peer.name} stay shared; they just stop being offered first.',
       action: 'Remove',
     );
     if (!sure) return;
     try {
       await widget.workspace.backend.people.removePeer(peer.id);
-      widget.workspace.notices.say('Removed ${peer.name} from your Peers.');
+      widget.workspace.notices.say('Removed ${peer.name} from the people you share with.');
       await reload();
     } on Object catch (error) {
       widget.workspace.notices.error('Couldn’t remove ${peer.name}. ${failureWords(error)}');
@@ -111,9 +117,10 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     final palette = Palette.of(context);
     final list = loaded;
     return SettingsSection(
-      title: 'Peers',
+      title: 'Share with',
       note:
-          'People you work with, offered first when you share a page or assign an issue. '
+          'People you work with, offered first when you share a page'
+          '${_githubOn ? ' or assign an issue' : ''}. '
           'Adding someone here changes nobody’s access.',
       children: [
         ...loadState(context),
@@ -138,7 +145,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
               label: peer.name,
               detail: [
                 peer.email,
-                if (peer.githubLogin != null) 'GitHub ${peer.githubLogin}',
+                if (_githubOn && peer.githubLogin != null) 'GitHub ${peer.githubLogin}',
               ].join(', '),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -159,12 +166,20 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
             ),
             const SizedBox(width: Space.sm),
             Expanded(
-              child: SettingsField(controller: _email, label: 'Email', hint: 'grace@example.com'),
+              child: SettingsField(
+                controller: _email,
+                label: 'Email',
+                hint: 'grace@example.com',
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+              ),
             ),
-            const SizedBox(width: Space.sm),
-            Expanded(
-              child: SettingsField(controller: _login, label: 'GitHub username (optional)'),
-            ),
+            if (_githubOn) ...[
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: SettingsField(controller: _login, label: 'GitHub username (optional)'),
+              ),
+            ],
             const SizedBox(width: Space.sm),
             LabelButton('Add peer', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
           ],
@@ -176,10 +191,12 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
 }
 
 // A peer's name, email and GitHub username; pops with them, an empty username clearing it.
+// The username field shows only while a GitHub token is set; otherwise it keeps the saved one.
 class _EditPeerPanel extends StatefulWidget {
-  const _EditPeerPanel({required this.peer});
+  const _EditPeerPanel({required this.peer, required this.githubOn});
 
   final Peer peer;
+  final bool githubOn;
 
   @override
   State<_EditPeerPanel> createState() => _EditPeerPanelState();
@@ -214,9 +231,20 @@ class _EditPeerPanelState extends State<_EditPeerPanel> {
           const SizedBox(height: Space.md),
           SettingsField(controller: _name, label: 'Name', autofocus: true),
           const SizedBox(height: Space.md),
-          SettingsField(controller: _email, label: 'Email'),
-          const SizedBox(height: Space.md),
-          SettingsField(controller: _login, label: 'GitHub username', onSubmitted: (_) => _save()),
+          SettingsField(
+            controller: _email,
+            label: 'Email',
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+          ),
+          if (widget.githubOn) ...[
+            const SizedBox(height: Space.md),
+            SettingsField(
+              controller: _login,
+              label: 'GitHub username',
+              onSubmitted: (_) => _save(),
+            ),
+          ],
           const SizedBox(height: Space.xl),
           Align(
             alignment: Alignment.centerRight,

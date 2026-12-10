@@ -244,57 +244,66 @@ class _ToolbarState extends State<_Toolbar> {
       borderRadius: BorderRadius.circular(Space.radiusSm),
       borderSide: BorderSide(color: colour),
     );
-    return ValueSelector<SavedFolderView, _Shape>(
-      listenable: folder.view,
-      select: (view) => (view.filters.length, view.sorts.length, view.group, modeOf(view.layout)),
-      builder: (context, shape, _) {
-        final (filters, sorts, group, layout) = shape;
-        return Wrap(
-          spacing: Space.sm,
-          runSpacing: Space.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ChoiceStrip<PageMode>(
-              label: 'Show the page as',
-              values: PageMode.values,
-              nameOf: pageViewName,
-              chosen: layout,
-              onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
-            ),
-            SizedBox(
-              width: 200,
-              child: TextField(
-                controller: _search,
-                onChanged: folder.typed,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Search',
-                  hintStyle: TextStyle(color: palette.faint),
-                  prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
-                  prefixIconConstraints: const BoxConstraints(minWidth: 32),
-                  filled: true,
-                  fillColor: palette.raised,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
-                  enabledBorder: border(palette.border),
-                  focusedBorder: border(palette.focus),
+    return ValueSelector<int?, bool>(
+      listenable: folder.open,
+      select: (open) => open != null,
+      builder: (context, saved, _) => ValueSelector<SavedFolderView, _Shape>(
+        listenable: folder.view,
+        select: (view) => (view.filters.length, view.sorts.length, view.group, modeOf(view.layout)),
+        builder: (context, shape, _) {
+          final (filters, sorts, group, layout) = shape;
+          return Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // With saved views, each view's menu in the tabs sets its layout.
+              if (!saved)
+                ChoiceStrip<PageMode>(
+                  label: 'Show the page as',
+                  values: PageMode.values,
+                  nameOf: pageViewName,
+                  chosen: layout,
+                  onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
+                ),
+              SizedBox(
+                width: 200,
+                child: TextField(
+                  controller: _search,
+                  onChanged: folder.typed,
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Search',
+                    hintStyle: TextStyle(color: palette.faint),
+                    prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 32),
+                    filled: true,
+                    fillColor: palette.raised,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
+                    enabledBorder: border(palette.fieldLine),
+                    focusedBorder: border(palette.focus),
+                  ),
                 ),
               ),
-            ),
-            LabelButton(
-              filters == 0 ? 'Filter' : 'Filter ($filters)',
-              onPressed: () => showFilterEditor(context, folder),
-            ),
-            LabelButton(
-              sorts == 0 ? 'Sort' : 'Sort ($sorts)',
-              onPressed: () => showSortEditor(context, folder),
-            ),
-            LabelButton('Show properties', onPressed: () => showPropertiesEditor(context, folder)),
-            if (layout == PageMode.kanban || layout == PageMode.list)
-              _GroupBy(folder: folder, group: group, layout: layout),
-          ],
-        );
-      },
+              LabelButton(
+                filters == 0 ? 'Filter' : 'Filter ($filters)',
+                onPressed: () => showFilterEditor(context, folder),
+              ),
+              LabelButton(
+                sorts == 0 ? 'Sort' : 'Sort ($sorts)',
+                onPressed: () => showSortEditor(context, folder),
+              ),
+              LabelButton(
+                'Show properties',
+                onPressed: () => showPropertiesEditor(context, folder),
+              ),
+              if (layout == PageMode.kanban || layout == PageMode.list)
+                _GroupBy(folder: folder, group: group, layout: layout),
+            ],
+          );
+        },
+      ),
     );
   }
 }

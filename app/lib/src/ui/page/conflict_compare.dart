@@ -20,14 +20,14 @@ const _sheet = Duration(milliseconds: 160);
 const _sheetWidth = 720.0;
 
 // Read out before each line, so a side doesn't hang on its colour.
-const _spoken = {'removed': 'Theirs:', 'added': 'Yours:'};
+const _spoken = {'removed': 'On the page now:', 'added': 'Your copy:'};
 
 const _stale =
     'The page or your copy changed while this was open, so nothing was changed. Here they are '
     'as they are now.';
 
 // Shows the sheet over the window until a keep is done or it is closed.
-// - `compare()`: the hunks, removed lines theirs and added lines yours.
+// - `compare()`: the hunks, removed lines on the page and added lines in the copy.
 // - `keep(side)`: keeps one side and bins the copy; throws a BridgeError when it can't.
 Future<void> showConflictCompare(
   BuildContext context, {
@@ -235,7 +235,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
       return Padding(
         padding: padding,
         child: Text(
-          'Your copy matches the page as it is now. Keep theirs to clear the copy away.',
+          'Your copy matches the page as it is now. Keep the page to clear the copy away.',
           style: words,
         ),
       );
@@ -244,8 +244,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
       padding: padding,
       children: [
         Text(
-          'Lines marked − (red) are theirs, in the page as it is now. Lines marked + (green) are '
-          'yours, in the copy.',
+          'Lines marked − (red) are on the page now. Lines marked + (green) are in your copy.',
           style: words,
         ),
         const SizedBox(height: Space.sm),
@@ -279,13 +278,13 @@ class _ConflictCompareState extends State<ConflictCompare> {
             ),
             const SizedBox(width: Space.md),
             LabelButton(
-              _keeping == KeptSide.theirs ? 'Keeping…' : 'Keep theirs',
+              _keeping == KeptSide.theirs ? 'Keeping…' : 'Keep the page',
               busy: _busy,
               onPressed: ready ? () => _keep(KeptSide.theirs) : null,
             ),
             const SizedBox(width: Space.sm),
             LabelButton(
-              _keeping == KeptSide.mine ? 'Keeping…' : 'Keep mine',
+              _keeping == KeptSide.mine ? 'Keeping…' : 'Use my copy',
               tone: ButtonTone.primary,
               busy: _busy,
               onPressed: ready && !identical ? () => _keep(KeptSide.mine) : null,

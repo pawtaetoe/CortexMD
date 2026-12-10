@@ -55,6 +55,8 @@ void main() {
   testWidgets('a port outside 1024–65535 is refused; a good one applies', (tester) async {
     final backend = await pumpShell(tester);
     await _openAgentAccess(tester);
+    // A phone opens its number keys for it.
+    expect(tester.widget<TextField>(_portField()).keyboardType, TextInputType.number);
     await tester.enterText(_portField(), '80');
     await tester.pumpAndSettle();
     expect(find.text('Choose a port from 1024 to 65535.'), findsOneWidget);

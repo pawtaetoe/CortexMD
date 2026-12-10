@@ -43,7 +43,7 @@ void main() {
   testWidgets('while a server is open, each names its side', (tester) async {
     await pumpShell(tester, backend: _withTemplates(paired: true));
     await _palette(tester, 'meeting');
-    expect(find.text('A new page from this Local template'), findsOneWidget);
+    expect(find.text('A new page from this template, in This device'), findsOneWidget);
   });
 
   testWidgets('a read-only vault offers none', (tester) async {
@@ -61,7 +61,7 @@ void main() {
 
     expect(find.text('New from “Meeting”'), findsOneWidget);
     expect(
-      find.text('Its {{title}}, {{date}} and {{time}} are filled in for the new page.'),
+      find.text('The page’s title, today’s date and the time fill in where the template asks.'),
       findsOneWidget,
     );
     await tester.enterText(find.widgetWithText(TextField, 'Untitled'), 'Standup');

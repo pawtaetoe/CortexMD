@@ -1,8 +1,11 @@
-// Quick capture on the phone's bottom bar: a line saved to today's inbox page, which then
-// opens; Save off until something is typed and saying Saving… meanwhile; a failure kept in
-// the sheet with the text; off in a read-only vault; and typing rebuilding only Save.
+// Quick capture on the phone, a button floating above the bottom bar on Pages, the Calendar
+// and Tasks: a line saved to today's inbox page, which then opens; Save off until something
+// is typed and saying Saving… meanwhile; a failure kept in the sheet with the text; off in a
+// read-only vault; and typing rebuilding only Save.
 import 'dart:async';
 
+import 'package:cortexmd/src/state/phone_nav.dart';
+import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
@@ -16,8 +19,7 @@ import 'support/shell_harness.dart';
 
 const _phone = Size(390, 844);
 
-Finder get _captureItem =>
-    find.descendant(of: find.byType(BottomNav), matching: find.byType(CaptureItem));
+Finder get _captureItem => find.byType(FloatingActionButton);
 
 Finder get _field =>
     find.descendant(of: find.byType(CaptureSheet), matching: find.byType(TextField));
@@ -38,16 +40,45 @@ Future<FakeBackend> _openSheet(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('Capture sits between Search and Calendar, a finger tall', (tester) async {
+  testWidgets('Capture floats above the bar, a finger tall, and is not one of its places', (
+    tester,
+  ) async {
     await pumpShell(tester, size: _phone);
-    final search = tester.getCenter(find.bySemanticsLabel('Search').last);
-    final capture = tester.getCenter(_captureItem);
-    final calendar = tester.getCenter(
-      find.descendant(of: find.byType(BottomNav), matching: find.bySemanticsLabel('Calendar')),
-    );
-    expect(search.dx < capture.dx && capture.dx < calendar.dx, isTrue);
-    expect(tester.getSize(_captureItem).height, greaterThanOrEqualTo(48));
-    expect(tester.getSize(_captureItem).width, greaterThanOrEqualTo(48));
+    expect(find.descendant(of: find.byType(BottomNav), matching: _captureItem), findsNothing);
+    expect(find.byType(NavItem), findsNWidgets(5));
+    final capture = tester.getRect(_captureItem);
+    expect(capture.bottom, lessThanOrEqualTo(tester.getTopLeft(find.byType(BottomNav)).dy));
+    expect(capture.right, lessThanOrEqualTo(_phone.width));
+    expect(capture.height, greaterThanOrEqualTo(48));
+    expect(capture.width, greaterThanOrEqualTo(48));
+  });
+
+  testWidgets('Capture shows on Pages, the Calendar and Tasks, and not on Search or Settings', (
+    tester,
+  ) async {
+    await pumpShell(tester, size: _phone);
+    final nav = shellWorkspace(tester).phoneNav;
+    final shown = <Destination, bool>{};
+    for (final place in Destination.values) {
+      nav.go(place);
+      await tester.pumpAndSettle();
+      shown[place] = _captureItem.evaluate().isNotEmpty;
+    }
+    expect(shown, {
+      Destination.pages: true,
+      Destination.search: false,
+      Destination.calendar: true,
+      Destination.tasks: true,
+      Destination.settings: false,
+    });
+  });
+
+  testWidgets('Capture steps aside while the keyboard is up', (tester) async {
+    await pumpShell(tester, size: _phone);
+    tester.view.viewInsets = FakeViewPadding(bottom: _phone.height / 3);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(_captureItem, findsNothing);
   });
 
   testWidgets('a line goes to today’s inbox page, which opens', (tester) async {
@@ -135,8 +166,8 @@ void main() {
     await pumpShell(tester, size: _phone);
     shellWorkspace(tester).vaultReadOnly.value = true;
     await tester.pump();
-    expect(tester.widget<CaptureItem>(_captureItem).onTap, isNull);
-    expect(find.byType(Tooltip), findsWidgets);
+    expect(tester.widget<FloatingActionButton>(_captureItem).onPressed, isNull);
+    expect(find.byTooltip(readOnlyVaultHint), findsOneWidget);
     await tester.tap(_captureItem, warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(CaptureSheet), findsNothing);

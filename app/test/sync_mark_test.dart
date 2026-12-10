@@ -60,7 +60,7 @@ void main() {
       expect(look(SyncReach.offline, SyncState.idle), SyncLook.offline);
       expect(
         syncView(const SyncStatus(reach: SyncReach.refused, state: SyncState.idle))?.problem,
-        'The server no longer accepts this device. Pair it again in Settings.',
+        'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.',
       );
     });
 
@@ -124,7 +124,7 @@ void main() {
     expect(_icon(tester).icon, Icons.cloud_off_outlined);
     expect(
       find.bySemanticsLabel(
-        'Offline. Server pages stay editable and sync when the server is back. '
+        'Offline. Synced pages stay editable and sync when the server is back. '
         'Last synced $_when.',
       ),
       findsOneWidget,
@@ -152,6 +152,67 @@ void main() {
     await tester.tap(find.byType(SyncFace));
     await tester.pumpAndSettle();
     expect(shellWorkspace(tester).tabs.current.value, const SettingsTarget());
+  });
+
+  group('the notice when sync needs the user', () {
+    const refused =
+        'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.';
+
+    testWidgets('shows above the page with Open Settings, and goes once sync recovers', (
+      tester,
+    ) async {
+      final backend = await _paired(
+        tester,
+        SyncStatus(reach: SyncReach.refused, state: SyncState.idle, lastSynced: _lastSynced),
+      );
+      expect(find.text(refused), findsOneWidget);
+
+      await tester.tap(find.text('Open Settings'));
+      await tester.pumpAndSettle();
+      expect(shellWorkspace(tester).tabs.current.value, const SettingsTarget());
+      // Still there on Settings, since the user hasn't fixed it yet.
+      expect(find.text(refused), findsOneWidget);
+
+      _send(backend, reach: 'online', state: 'idle', lastSynced: _lastSynced + 60);
+      await tester.pumpAndSettle();
+      expect(find.text(refused), findsNothing);
+    });
+
+    testWidgets('says to update when the server needs a newer CortexMD', (tester) async {
+      await _paired(
+        tester,
+        SyncStatus(reach: SyncReach.online, state: SyncState.updateRequired, lastSynced: 1),
+      );
+      expect(find.text('Update CortexMD to keep syncing'), findsOneWidget);
+    });
+
+    testWidgets('stays out while synced, offline or syncing', (tester) async {
+      final backend = await _paired(
+        tester,
+        SyncStatus(reach: SyncReach.online, state: SyncState.idle, lastSynced: _lastSynced),
+      );
+      expect(find.text('Open Settings'), findsNothing);
+      for (final (reach, state) in [('offline', 'idle'), ('online', 'syncing')]) {
+        _send(backend, reach: reach, state: state, lastSynced: _lastSynced);
+        // The turning arrows never settle, so pump past the event and the fade.
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('Open Settings'), findsNothing, reason: '$reach $state');
+      }
+    });
+
+    testWidgets('shows on a phone with the page list drawer closed', (tester) async {
+      await pumpShell(
+        tester,
+        size: const Size(390, 844),
+        backend: FakeBackend(paired: true)
+          ..sync = const SyncStatus(reach: SyncReach.refused, state: SyncState.idle),
+      );
+      expect(find.byType(Drawer), findsNothing);
+      expect(find.text(refused), findsOneWidget);
+      expect(find.text('Open Settings'), findsOneWidget);
+    });
   });
 
   testWidgets('a status change rebuilds the mark only', (tester) async {

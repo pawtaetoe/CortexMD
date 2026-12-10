@@ -13,7 +13,7 @@ import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
-// `picking` opens the folder picker at once, as the palette's Open vault folder… does.
+// `picking` opens the folder picker at once, as the palette's Open notes folder… does.
 Future<void> showVaultPanel(BuildContext context, Workspace workspace, {bool picking = false}) =>
     showPanel<void>(context, (context) => VaultPanel(workspace: workspace, picking: picking));
 
@@ -147,17 +147,20 @@ class _VaultPanelState extends State<VaultPanel> {
     final palette = Palette.of(context);
     final problem = _problem;
     return PanelCard(
-      label: 'Vaults',
+      label: 'Notes folders',
       child: Padding(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Vaults', onClose: _busy ? () {} : () => Navigator.of(context).pop()),
+            PanelHeading(
+              'Notes folders',
+              onClose: _busy ? () {} : () => Navigator.of(context).pop(),
+            ),
             const SizedBox(height: Space.xs),
             Text(
-              'Each vault is a folder of pages. Switching opens another in this window.',
+              'Each notes folder holds a set of pages. Switching opens another in this window.',
               style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
             ),
             const SizedBox(height: Space.md),
@@ -226,7 +229,7 @@ class _VaultPanelState extends State<VaultPanel> {
             if (choice.network) ...[
               const SizedBox(height: Space.sm),
               Text(
-                '“${choice.name}” is on a network drive. CortexMD doesn’t support vaults '
+                '“${choice.name}” is on a network drive. CortexMD doesn’t support notes folders '
                 'there: edits can be lost if the connection drops or another computer changes '
                 'the same files. To keep them safe, move the folder to a drive in this '
                 'computer.',
@@ -254,19 +257,19 @@ class _VaultPanelState extends State<VaultPanel> {
 
 // What a picked folder asks before it opens, by what it holds.
 String confirmQuestion(FolderChoice choice) => switch (choice.folder) {
-  'vault' => 'Open the vault “${choice.name}”?',
+  'vault' => 'Open the notes folder “${choice.name}”?',
   'empty' =>
-    'Make a new vault in “${choice.name}”? CortexMD will keep your pages in it as Markdown '
-        'files, with their history in a hidden .cortex folder.',
+    'Make a new notes folder in “${choice.name}”? CortexMD will keep your pages in it as '
+        'Markdown files, with their history in a hidden .cortex folder.',
   _ =>
-    'Use “${choice.name}” as your vault? CortexMD will show its ${choice.notes}'
+    'Use “${choice.name}” as your notes folder? CortexMD will show its ${choice.notes}'
         '${choice.more ? '+' : ''} Markdown '
         '${choice.notes == 1 && !choice.more ? 'file' : 'files'} as pages and keep their '
         'history in a hidden .cortex folder inside it.',
 };
 
 String confirmAction(FolderChoice choice) => switch (choice.folder) {
-  'empty' => 'Make vault',
+  'empty' => 'Make notes folder',
   'notes' => 'Use this folder',
   _ => 'Open',
 };
@@ -291,7 +294,7 @@ class _VaultList extends StatelessWidget {
     final failure = this.failure;
     if (failure != null) {
       return Text(
-        'Couldn’t list your vaults. $failure',
+        'Couldn’t list your notes folders. $failure',
         style: TextStyle(fontSize: Font.ui, color: palette.error),
       );
     }

@@ -1,25 +1,28 @@
-// One hunk of a line diff: removed lines red with −, added lines green with +, as the React
-// app's DiffHunks. `spoken` names each side for screen readers ("Theirs:", "Yours:"), so a
-// side doesn't hang on its colour.
-import 'package:flutter/widgets.dart';
+// One hunk of a line diff in the body font: removed lines tinted red, added lines green, each
+// with a − or + icon in its margin. `spoken` names each side for screen readers ("On the page
+// now:", "Your copy:"), so a side doesn't hang on its colour or icon.
+import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
 import 'tokens.dart';
 
+const _plainSpoken = {'removed': 'Removed:', 'added': 'Added:'};
+
 class DiffHunk extends StatelessWidget {
-  const DiffHunk({super.key, required this.lines, this.spoken = const {}});
+  const DiffHunk({super.key, required this.lines, this.spoken = _plainSpoken});
 
   final List<DiffLine> lines;
-  // Words read before a line, by its kind.
+  // Words read before a changed line, by its kind.
   final Map<String, String> spoken;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final words = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text);
     return Container(
       margin: const EdgeInsets.only(top: Space.xs),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: palette.codeFill,
         borderRadius: BorderRadius.circular(Space.radiusSm),
         border: Border.all(color: palette.border),
       ),
@@ -33,23 +36,29 @@ class DiffHunk extends StatelessWidget {
                 'removed' => palette.error.withAlpha(30),
                 _ => null,
               },
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 1),
-              child: Text(
-                '${switch (line.kind) {
-                  'added' => '+ ',
-                  'removed' => '- ',
-                  _ => '  ',
-                }}${line.text}',
-                semanticsLabel: spoken.containsKey(line.kind)
-                    ? '${spoken[line.kind]} ${line.text}'
-                    : null,
-                style: TextStyle(
-                  fontSize: Font.small,
-                  height: 1.5,
-                  fontFamily: Font.mono,
-                  fontFamilyFallback: Font.monoFallback,
-                  color: palette.text,
-                ),
+              padding: const EdgeInsets.fromLTRB(Space.xs, 2, Space.sm, 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 20,
+                    height: Font.ui * 1.5,
+                    child: switch (line.kind) {
+                      'added' => Icon(Icons.add, size: 14, color: palette.ok),
+                      'removed' => Icon(Icons.remove, size: 14, color: palette.error),
+                      _ => null,
+                    },
+                  ),
+                  Expanded(
+                    child: Text(
+                      line.text,
+                      semanticsLabel: spoken.containsKey(line.kind)
+                          ? '${spoken[line.kind]} ${line.text}'
+                          : null,
+                      style: words,
+                    ),
+                  ),
+                ],
               ),
             ),
         ],

@@ -117,14 +117,20 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: palette.border)),
       ),
-      child: AnimatedSize(
-        duration: Motion.reduced(context) ? Duration.zero : Motion.switchFor(context),
-        curve: Motion.curve,
-        alignment: Alignment.topCenter,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [heading, if (_open) body],
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          heading,
+          // At full height at once, fading in; nothing animates height.
+          if (_open)
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: Motion.overlay,
+              curve: Motion.curve,
+              builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+              child: body,
+            ),
+        ],
       ),
     );
   }

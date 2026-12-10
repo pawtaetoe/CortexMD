@@ -18,6 +18,16 @@ import 'tokens.dart';
 // Pages offered to add the share to.
 const _shownPages = 6;
 
+final _webLink = RegExp(r'^https?://');
+
+// The share's title without web links; a link-only share is named by its host.
+String _suggestedTitle(IncomingShare share) {
+  final words = share.title.split(RegExp(r'\s+')).where((word) => !_webLink.hasMatch(word));
+  final text = words.join(' ').trim();
+  if (text.isNotEmpty) return text;
+  return Uri.tryParse(share.title.trim())?.host ?? '';
+}
+
 Future<void> showShareSheet(BuildContext context, Workspace workspace, IncomingShare share) =>
     showPanel<void>(context, (context) => ShareSheet(workspace: workspace, share: share));
 
@@ -64,7 +74,8 @@ class ShareSheet extends StatefulWidget {
 }
 
 class _ShareSheetState extends State<ShareSheet> {
-  late final _title = TextEditingController(text: widget.share.title);
+  late final _suggested = _suggestedTitle(widget.share);
+  late final _title = TextEditingController(text: _suggested);
   final _find = TextEditingController();
   // Choosing a page to add to, rather than naming a new one.
   var _adding = false;
@@ -94,7 +105,7 @@ class _ShareSheetState extends State<ShareSheet> {
   }
 
   Future<void> _save({String? page}) async {
-    final title = _title.text.trim().isEmpty ? widget.share.title : _title.text.trim();
+    final title = _title.text.trim().isEmpty ? _suggested : _title.text.trim();
     setState(() => _busy = true);
     final saved = await widget.workspace.takeShare(widget.share, page: page, title: title);
     if (!mounted) return;

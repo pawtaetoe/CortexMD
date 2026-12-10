@@ -10,6 +10,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../page/property_fields.dart' show DateKind, dateWords;
 import '../popup.dart';
 import '../pressable.dart';
 import '../tokens.dart';
@@ -328,6 +329,10 @@ class _FolderCellState extends State<FolderCell> {
           child: TextField(
             controller: editing,
             autofocus: true,
+            // A phone opens its digits for a date or time typed in by hand.
+            keyboardType: _kind == CellKind.date || _kind == CellKind.time
+                ? TextInputType.datetime
+                : null,
             onSubmitted: (_) => _keep(),
             onTapOutside: (_) => _keep(),
             style: TextStyle(fontSize: Font.ui, color: palette.text),
@@ -411,6 +416,8 @@ class _FolderCellState extends State<FolderCell> {
       CellKind.status => _value == null ? '' : statusLabel(cellText(_value)),
       CellKind.access => _value == null ? '' : accessLabel(cellText(_value)),
       CellKind.tags => tagsOf(widget.row.properties).join(', '),
+      CellKind.date => dateWords(context, DateKind.date, cellText(_value)),
+      CellKind.time => dateWords(context, DateKind.time, cellText(_value)),
       _ => cellText(_value),
     };
     final VoidCallback onPressed = switch (kind) {

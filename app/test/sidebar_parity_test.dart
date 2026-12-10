@@ -113,8 +113,11 @@ void main() {
 
   testWidgets('a side’s heading keeps its buttons at its right edge', (tester) async {
     await pumpShell(tester, backend: FakeBackend(paired: true));
-    final heading = find.ancestor(of: find.text('Local'), matching: find.byType(SectionHeading));
-    final bin = find.descendant(of: heading, matching: find.bySemanticsLabel('Local Bin'));
+    final heading = find.ancestor(
+      of: find.text('This device'),
+      matching: find.byType(SectionHeading),
+    );
+    final bin = find.descendant(of: heading, matching: find.bySemanticsLabel('Bin in This device'));
     expect(bin, findsOneWidget);
     final edge = tester.getTopRight(heading).dx;
     expect(edge - tester.getTopRight(bin).dx, lessThan(12));

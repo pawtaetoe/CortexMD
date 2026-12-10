@@ -319,6 +319,29 @@ void main() {
     expect(find.text('Replaced by you on Laptop'), findsNothing);
   });
 
+  testWidgets('Settings takes a server address while the server is off, then turns on', (
+    tester,
+  ) async {
+    final backend = FakeBackend();
+    await pumpShell(tester, backend: backend);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Off'), findsOneWidget);
+
+    await tester.enterText(field('Address'), 'https://notes.example.org');
+    final serverSwitch = find.descendant(
+      of: find.widgetWithText(SettingsRow, 'Use a server'),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(serverSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(serverSwitch);
+    await tester.pumpAndSettle();
+
+    expect(backend.serverUrl, 'https://notes.example.org');
+    expect(find.text('On, not paired yet'), findsOneWidget);
+  });
+
   testWidgets('Settings pairs with a server and shows a new token once', (tester) async {
     final backend = FakeBackend()..serverUrl = 'https://cortex.example.com';
     await pumpShell(tester, backend: backend);

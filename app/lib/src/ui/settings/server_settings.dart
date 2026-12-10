@@ -191,31 +191,41 @@ class _ServerSettingsState extends State<ServerSettings> {
                   activeTrackColor: palette.accentFill,
                 ),
               ),
-              if (state.enabled) ...[
-                const SizedBox(height: Space.sm),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: SettingsField(
-                        controller: _address,
-                        label: 'Address',
-                        hint: 'https://cortex.example.com',
-                        keyboardType: TextInputType.url,
-                        autofillHints: const [AutofillHints.url],
-                        onSubmitted: (_) => _saveAddress(),
-                      ),
+              // Shown while off too: turning on needs the address first.
+              const SizedBox(height: Space.sm),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: SettingsField(
+                      controller: _address,
+                      label: 'Address',
+                      hint: 'https://cortex.example.com',
+                      keyboardType: TextInputType.url,
+                      autofillHints: const [AutofillHints.url],
+                      onSubmitted: (_) => state.enabled ? _saveAddress() : _turn(true),
                     ),
-                    const SizedBox(width: Space.sm),
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _address,
-                      builder: (context, value, _) => _isLink(value.text)
-                          ? LabelButton('Join…', tone: ButtonTone.primary, onPressed: _offerJoin)
-                          : LabelButton('Save', busy: _busy, onPressed: _saveAddress),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _address,
+                    builder: (context, value, _) => _isLink(value.text)
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: Space.sm),
+                            child: LabelButton(
+                              'Join…',
+                              tone: ButtonTone.primary,
+                              onPressed: _offerJoin,
+                            ),
+                          )
+                        : state.enabled
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: Space.sm),
+                            child: LabelButton('Save', busy: _busy, onPressed: _saveAddress),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
               if (state.enabled && !state.tokenSaved && state.url != null)
                 EmailSignIn(workspace: _workspace, server: state.url!),
               if (state.enabled && !state.tokenSaved) ...[

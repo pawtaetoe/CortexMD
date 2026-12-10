@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/backend.dart';
 import '../core/device_store.dart';
 import '../rust/api/vaults.dart';
 
@@ -30,6 +31,26 @@ class VaultRenames {
   bool get isEmpty => renamed.isEmpty && tooLong.isEmpty && kept.isEmpty;
 }
 
+// Try again on the fallback notice: not pressed, opening the saved folder, or why it still
+// couldn't.
+sealed class FallbackRetry {
+  const FallbackRetry();
+}
+
+class RetryReady extends FallbackRetry {
+  const RetryReady();
+}
+
+class RetryOpening extends FallbackRetry {
+  const RetryOpening();
+}
+
+class RetryRefused extends FallbackRetry {
+  const RetryRefused(this.words);
+
+  final String words;
+}
+
 class VaultNotices {
   VaultNotices(this._device);
 
@@ -39,6 +60,7 @@ class VaultNotices {
   var name = '';
 
   final fallback = ValueNotifier<FallbackVault?>(null);
+  final fallbackRetry = ValueNotifier<FallbackRetry>(const RetryReady());
   final network = ValueNotifier<bool>(false);
   final renames = ValueNotifier<VaultRenames?>(null);
   final removedSpaces = ValueNotifier<List<RemovedSpace>>(const []);
@@ -56,6 +78,18 @@ class VaultNotices {
   }
 
   void dismissFallback() => fallback.value = null;
+
+  // Tries the saved folder again with `reopen`, one at a time. On success the window starts
+  // over and its notices are read afresh, so only a failure is kept here.
+  Future<void> retryFallback(Future<void> Function() reopen) async {
+    if (fallbackRetry.value is RetryOpening) return;
+    fallbackRetry.value = const RetryOpening();
+    try {
+      await reopen();
+    } on Object catch (error) {
+      fallbackRetry.value = RetryRefused(failureWords(error));
+    }
+  }
 
   void dismissNetwork() {
     _device.write(_networkKey, true);
@@ -93,6 +127,7 @@ class VaultNotices {
 
   void dispose() {
     fallback.dispose();
+    fallbackRetry.dispose();
     network.dispose();
     renames.dispose();
     removedSpaces.dispose();

@@ -1494,6 +1494,18 @@ class FakeBackend implements Backend {
     vaultsOpened.add(root);
   }
 
+  // Holds Try again open until completed, when set.
+  Completer<void>? reopening;
+
+  // Opens the saved folder as `reopened`, clearing the fallback as app-core does.
+  @override
+  Future<void> reopenVault() async {
+    await reopening?.future;
+    if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
+    vaultsOpened.add('reopened');
+    fallback = null;
+  }
+
   @override
   Future<void> forgetVault(String root) async => vaults = [
     for (final each in vaults)

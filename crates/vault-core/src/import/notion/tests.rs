@@ -307,6 +307,166 @@ fn siblings_with_one_title_get_numbered_slugs() {
 }
 
 #[test]
+fn a_sub_page_folder_named_by_title_alone_nests_under_its_page() {
+    let mut f = fixture();
+    // A teamspace folder is a bare id with no page of its own; files sit in `attachments/`.
+    let team = format!("Team/{TASKS_ID}");
+    let zip = f.zip(
+        "export.zip",
+        &[
+            (
+                &format!("{team}/{}", md("Trip", HOME_ID)),
+                b"# Trip\n\n![Untitled](../../attachments/0a1b-2c3d/Untitled.png)\n",
+            ),
+            (
+                &format!("{team}/Trip/{}", md("Day 1", CHILD_ID)),
+                b"# Day 1\n",
+            ),
+            ("attachments/0a1b-2c3d/Untitled.png", PNG),
+        ],
+    );
+    let imported = f.import(&zip);
+
+    assert_eq!((imported.pages, imported.left_out), (2, 0));
+    assert_eq!(
+        f.paths(),
+        [
+            format!("{IMPORT}.md"),
+            format!("{IMPORT}/trip.md"),
+            format!("{IMPORT}/trip/day-1.md"),
+        ]
+    );
+    let id = &RevHash::of(PNG).as_str()[..12].to_owned();
+    assert_eq!(
+        f.body(&format!("{IMPORT}/trip.md")),
+        format!("![[{id}.png|Untitled.png]]\n")
+    );
+}
+
+#[test]
+fn a_folder_with_a_shortened_id_nests_under_the_sibling_with_that_id() {
+    let mut f = fixture();
+    // Two pages share a title, so each folder names its page by the id's first and last 4.
+    let other = "e0952fb524db494a97dbf932a762b863";
+    let zip = f.zip(
+        "export.zip",
+        &[
+            (&md("Standup", HOME_ID), b"# Standup\n\nFirst.\n"),
+            (&md("Standup", other), b"# Standup\n\nSecond.\n"),
+            (
+                &format!("Standup 1a2b-5c6d/{}", md("Note", CHILD_ID)),
+                b"# Note\n",
+            ),
+            (
+                &format!("Standup E095-B863/{}", md("Other", ROW_ID)),
+                b"# Other\n",
+            ),
+        ],
+    );
+    f.import(&zip);
+
+    assert_eq!(
+        f.paths()[1..],
+        [
+            format!("{IMPORT}/standup-2.md"),
+            format!("{IMPORT}/standup-2/other.md"),
+            format!("{IMPORT}/standup.md"),
+            format!("{IMPORT}/standup/note.md"),
+        ]
+    );
+    assert_eq!(f.body(&format!("{IMPORT}/standup.md")), "First.\n");
+    assert_eq!(f.body(&format!("{IMPORT}/standup-2.md")), "Second.\n");
+}
+
+#[test]
+fn database_rows_in_a_folder_named_by_title_or_untitled_join_their_database() {
+    let mut f = fixture();
+    let untitled_row = "33334444555566667777888899990000";
+    let zip = f.zip(
+        "export.zip",
+        &[
+            (&md("Meeting", HOME_ID), b"# Meeting\n"),
+            (
+                &format!("Meeting/Matters Arising {TASKS_ID}_all.csv"),
+                b"Name\nFix login\n",
+            ),
+            (
+                &format!("Meeting/Matters Arising/{}", md("Fix login", ROW_ID)),
+                b"# Fix login\n\nDetails.\n",
+            ),
+            (
+                &format!("Meeting/Untitled Database {CHILD_ID}_all.csv"),
+                b"Name\nAdd chart\n",
+            ),
+            (
+                &format!("Meeting/Untitled/{}", md("Add chart", untitled_row)),
+                b"# Add chart\n\nChart.\n",
+            ),
+        ],
+    );
+    let imported = f.import(&zip);
+
+    assert_eq!(imported.pages, 5);
+    assert_eq!(
+        f.paths()[1..],
+        [
+            format!("{IMPORT}/meeting.md"),
+            format!("{IMPORT}/meeting/matters-arising.md"),
+            format!("{IMPORT}/meeting/matters-arising/fix-login.md"),
+            format!("{IMPORT}/meeting/untitled-database.md"),
+            format!("{IMPORT}/meeting/untitled-database/add-chart.md"),
+        ]
+    );
+    // Each row's page is matched to its CSV row, not written a second time.
+    assert_eq!(
+        f.body(&format!("{IMPORT}/meeting/matters-arising/fix-login.md")),
+        "Details.\n"
+    );
+    assert_eq!(
+        f.body(&format!("{IMPORT}/meeting/untitled-database/add-chart.md")),
+        "Chart.\n"
+    );
+}
+
+#[test]
+fn a_title_cut_short_in_its_file_name_is_read_from_the_page_heading() {
+    let mut f = fixture();
+    let all = "Name,Owner\nFix the login page so it remembers the last user,Bea\n";
+    let zip = f.zip(
+        "export.zip",
+        &[
+            (
+                &md("Standup 14 00 → 15 00", HOME_ID),
+                b"# Standup 14:00 \xe2\x86\x92 15:00\n\nNotes.\n",
+            ),
+            (&format!("Bugs {TASKS_ID}_all.csv"), all.as_bytes()),
+            (
+                &format!("Bugs/{}", md("Fix the login page so it remembers", ROW_ID)),
+                b"# Fix the login page so it remembers the last user\n\nOwner: Bea\n\nSteps.\n",
+            ),
+        ],
+    );
+    let imported = f.import(&zip);
+
+    // The row's page matches its CSV row, so no second copy is made.
+    assert_eq!(imported.pages, 3);
+    let standup = format!("{IMPORT}/standup-14-00-15-00.md");
+    assert_eq!(
+        f.properties(&standup).get("title"),
+        Some(&value("Standup 14:00 → 15:00"))
+    );
+    assert_eq!(f.body(&standup), "Notes.\n");
+    let row = format!("{IMPORT}/bugs/fix-the-login-page-so-it-remembers-the-last-user.md");
+    let properties = f.properties(&row);
+    assert_eq!(
+        properties.get("title"),
+        Some(&value("Fix the login page so it remembers the last user"))
+    );
+    assert_eq!(properties.get("owner"), Some(&value("Bea")));
+    assert_eq!(f.body(&row), "Steps.\n");
+}
+
+#[test]
 fn pages_nested_past_the_path_limit_are_shortened_then_left_out() {
     let mut f = fixture();
     let title = |level: usize| format!("{level} {}", "word ".repeat(20).trim_end());

@@ -89,18 +89,13 @@ class Sidebar extends StatelessWidget {
                   shows: (target) => target is TasksTarget,
                 ),
               ],
-              // Each side's heading has its own Bin while more than one shows.
-              ValueListenableBuilder<List<Section>>(
-                valueListenable: sidebar.sections,
-                builder: (context, sections, _) => sections.length > 1
-                    ? const SizedBox.shrink()
-                    : FootButton(
-                        icon: Icons.delete_outline,
-                        label: 'Bin',
-                        onPressed: () => workspace.openBin(),
-                        current: current,
-                        shows: (target) => target is BinTarget,
-                      ),
+              // One Bin for every side; its view switches between them.
+              FootButton(
+                icon: Icons.delete_outline,
+                label: 'Bin',
+                onPressed: () => workspace.openBin(),
+                current: current,
+                shows: (target) => target is BinTarget,
               ),
               if (!phone)
                 FootButton(

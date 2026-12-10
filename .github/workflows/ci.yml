@@ -181,10 +181,13 @@ jobs:
           sudo apt-get install -y ninja-build libgtk-3-dev libdbus-1-dev liblzma-dev libstdc++-12-dev
       - uses: dtolnay/rust-toolchain@stable
       # The workspace's target folder, and the one cargokit builds the bridge in.
+      # - Windows' Visual Studio generator has no per-config folder, unlike Linux's Ninja.
+      # - Key bumped, as an exact key hit never saves the cache again.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: flutter-${{ matrix.platform }}
-          cache-directories: app/build/${{ matrix.platform }}/x64/release/plugins/app_bridge/cargokit_build
+          key: flutter-${{ matrix.platform }}-2
+          cache-directories: >-
+            app/build/${{ matrix.platform }}/x64/${{ matrix.platform == 'linux' && 'release/' || '' }}plugins/app_bridge/cargokit_build
       # The Flutter SDK and pub's packages, cached.
       - uses: subosito/flutter-action@v2
         with:

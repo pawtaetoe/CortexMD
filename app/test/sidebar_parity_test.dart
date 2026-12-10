@@ -117,10 +117,21 @@ void main() {
       of: find.text('This device'),
       matching: find.byType(SectionHeading),
     );
-    final bin = find.descendant(of: heading, matching: find.bySemanticsLabel('Bin in This device'));
-    expect(bin, findsOneWidget);
+    final add = find.descendant(
+      of: heading,
+      matching: find.bySemanticsLabel('New page in This device'),
+    );
+    expect(add, findsOneWidget);
     final edge = tester.getTopRight(heading).dx;
-    expect(edge - tester.getTopRight(bin).dx, lessThan(12));
+    expect(edge - tester.getTopRight(add).dx, lessThan(12));
+  });
+
+  testWidgets('one Bin in the foot serves every side, none on their headings', (tester) async {
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+    expect(find.bySemanticsLabel(RegExp('^Bin in ')), findsNothing);
+    await tester.tap(find.text('Bin'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bin in This device'), findsOneWidget);
   });
 }
 

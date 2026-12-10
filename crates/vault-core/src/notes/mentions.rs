@@ -33,12 +33,13 @@ pub fn body_mentions(body: &str, name: &str) -> Vec<BodyMention> {
     if name.len() < MIN_NAME_CHARS {
         return Vec::new();
     }
+    let exact = is_all_caps(&name);
     let mut found = Vec::new();
     let mut counted = (0, 1);
     for (offset, line) in code_free_lines(body) {
         let skipped = skipped_ranges(line);
         let mut from = 0;
-        while let Some(range) = next_match(line, from, &name) {
+        while let Some(range) = next_match(line, from, &name, exact) {
             from = range.end;
             let overlaps = |span: &Range<usize>| span.start < range.end && range.start < span.end;
             if skipped.iter().any(overlaps) {
@@ -60,15 +61,16 @@ pub fn body_mentions(body: &str, name: &str) -> Vec<BodyMention> {
     found
 }
 
-// The first whole-word match of `name` in `line` at or after byte `from`, any case.
-fn next_match(line: &str, from: usize, name: &[char]) -> Option<Range<usize>> {
+// The first whole-word match of `name` in `line` at or after byte `from`, as written when
+// `exact`, otherwise in any case.
+fn next_match(line: &str, from: usize, name: &[char], exact: bool) -> Option<Range<usize>> {
     let first = name[0];
     for (at, c) in line[from..].char_indices() {
         let at = from + at;
-        if !same_letter(c, first) {
+        if !same_letter(c, first, exact) {
             continue;
         }
-        let Some(end) = matched_end(line, at, name) else {
+        let Some(end) = matched_end(line, at, name, exact) else {
             continue;
         };
         let before = line[..at].chars().next_back();
@@ -82,20 +84,25 @@ fn next_match(line: &str, from: usize, name: &[char]) -> Option<Range<usize>> {
     None
 }
 
-// Where `name` ends when `line` holds it from `at`, any case.
-fn matched_end(line: &str, at: usize, name: &[char]) -> Option<usize> {
+// Where `name` ends when `line` holds it from `at`.
+fn matched_end(line: &str, at: usize, name: &[char], exact: bool) -> Option<usize> {
     let mut chars = line[at..].char_indices();
     for want in name {
         let (_, c) = chars.next()?;
-        if !same_letter(c, *want) {
+        if !same_letter(c, *want, exact) {
             return None;
         }
     }
     Some(chars.next().map_or(line.len(), |(index, _)| at + index))
 }
 
-fn same_letter(a: char, b: char) -> bool {
-    a == b || a.to_lowercase().eq(b.to_lowercase())
+fn same_letter(a: char, b: char, exact: bool) -> bool {
+    a == b || (!exact && a.to_lowercase().eq(b.to_lowercase()))
+}
+
+// An acronym like "SIT" names itself only in capitals; in lower case it is an ordinary word.
+fn is_all_caps(name: &[char]) -> bool {
+    name.iter().any(|c| c.is_uppercase()) && !name.iter().any(|c| c.is_lowercase())
 }
 
 fn is_word_char(c: char) -> bool {
@@ -297,8 +304,23 @@ Plain roadmap here.
         assert!(body_mentions("Go is fun. go go.\n", "Go").is_empty());
         assert_eq!(names("The app is fun.\n", "App"), vec!["app"]);
         assert_eq!(
-            names("Ünïcode ünïcode\n", "ÜNÏCODE"),
-            vec!["Ünïcode", "ünïcode"]
+            names("ÜNÏCODE ünïcode\n", "Ünïcode"),
+            vec!["ÜNÏCODE", "ünïcode"]
+        );
+    }
+
+    #[test]
+    fn all_caps_names_match_only_in_capitals() {
+        let body = "SIT term starts. A sit-down lunch, Sit tight, SIT.\n";
+        assert_eq!(names(body, "SIT"), vec!["SIT", "SIT"]);
+        assert_eq!(names("CSC1106 and csc1106\n", "CSC1106"), vec!["CSC1106"]);
+    }
+
+    #[test]
+    fn names_without_letters_match_as_written() {
+        assert_eq!(
+            names("Due 2026-12 and 2026\n", "2026"),
+            vec!["2026", "2026"]
         );
     }
 

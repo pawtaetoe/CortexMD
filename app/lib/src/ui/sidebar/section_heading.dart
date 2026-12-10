@@ -1,6 +1,6 @@
 // A section's heading (docs/03 §4, Local + Server; docs/06): a caret folding the whole
-// section, its name with a role or access badge, and New page and Bin for a section the user
-// may change. A page dropped on it moves to the section's top level.
+// section, its name with a role or access badge, and New page for a section the user may
+// change; the Bin sits in the sidebar's foot, so no icon here reads as deleting the section. A page dropped on it moves to the section's top level.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/spaces.dart';
@@ -77,7 +77,6 @@ class SectionHeading extends StatelessWidget {
     final sidebar = workspace.sidebar;
     final badge = _badge(section);
     final name = section.name;
-    final binnable = section.writable && section.kind != SideKind.shared;
     return TopLevelDrop(
       workspace: workspace,
       section: section,
@@ -144,18 +143,15 @@ class SectionHeading extends StatelessWidget {
             ),
             CollapseAllButton(sidebar: sidebar, section: section),
             if (section.writable && section.kind != SideKind.shared)
-              Pressable(
-                onPressed: () => workspace.newPage(section.id),
-                label: 'New page in $name',
-                padding: const EdgeInsets.all(4),
-                child: Icon(Icons.add, size: 14, color: palette.muted),
-              ),
-            if (binnable)
-              Pressable(
-                onPressed: () => workspace.openBin(section.id),
-                label: 'Bin in $name',
-                padding: const EdgeInsets.all(4),
-                child: Icon(Icons.delete_outline, size: 14, color: palette.muted),
+              Tooltip(
+                message: 'New page',
+                excludeFromSemantics: true,
+                child: Pressable(
+                  onPressed: () => workspace.newPage(section.id),
+                  label: 'New page in $name',
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(Icons.add, size: 14, color: palette.muted),
+                ),
               ),
             if (section.kind == SideKind.space)
               _SpaceMenuButton(workspace: workspace, section: section),

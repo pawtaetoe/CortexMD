@@ -11,7 +11,7 @@ Your notes are plain Markdown files on your own disk. You edit them in a Notion-
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
 
-[Features](#features) · [Install](#install) · [Self-hosting](#self-hosting) · [Agents](#working-with-agents) · [Building](#building-from-source) · [Docs](#documentation)
+[Features](#features) · [Install](#install) · [Self-hosting](#self-hosting) · [Agents](#working-with-agents) · [Building](#building-from-source)
 
 <img src="docs/screenshots/04-page-art.png" alt="A CortexMD page with a cover image, an icon and the page tree in the sidebar" width="860">
 
@@ -84,7 +84,7 @@ docker compose exec server cortex-server init --admin <name> --email <email>
 docker compose exec server cortex-server pair <name>    # prints a code to pair the app
 ```
 
-The image is `ghcr.io/pawtaetoe/cortex-server`. Email invites, public page links, off-site Git backups and running on Proxmox are covered in the [operations guide](docs/agent/05-operations.md#2-server-deployment).
+The image is `ghcr.io/pawtaetoe/cortex-server`. The comments in each Compose file cover email invites, public page links and off-site Git backups.
 
 ## Working with agents
 
@@ -95,7 +95,7 @@ The desktop app serves an MCP endpoint on `127.0.0.1` for agents on the same mac
 
 The endpoint only accepts requests from loopback, and each request needs a bearer token that is kept in the OS credential store. Every agent write goes through the same writer as the editor. A write based on a stale copy of a page is refused, and the agent is told to read the page again, so it never overwrites what you are typing. Each page also has its own **Agent access** setting (in the page's `⋯` menu) that limits what agents may change on it.
 
-The server offers the same tools over HTTPS, so agents on other machines can use your synced pages. See [MCP and server](docs/agent/02-mcp-and-server.md#3-mcp-tool-surface-17-tools--token-optimized) for the full list of tools.
+The server offers the same tools over HTTPS at `/mcp`, so agents on other machines can use your synced pages.
 
 ## Building from source
 
@@ -125,7 +125,7 @@ cargo build --release -p vault-core --bin cortex-extract
 app/tool/package-linux.sh <version> dist
 ```
 
-`flutter build windows` and `flutter build apk` build the other platforms. CI packages each release ([operations guide](docs/agent/05-operations.md#1-ci-builds--signing)).
+`flutter build windows` and `flutter build apk` build the other platforms. CI builds and packages each release from a pushed `v*` tag.
 
 ### Tests and checks
 
@@ -155,22 +155,14 @@ crates/
 app/                   Flutter app for Linux, Windows and Android
 src/webview/           Public-link web view (React + Tiptap), served by cortex-server
 deploy/                Docker image and Compose files
-docs/                  Design specs and screenshots
+docs/screenshots/      Screenshots
 ```
 
 `vault-core` is the only code that parses, indexes, merges or writes vault files. The Flutter UI calls into Rust through `app-bridge`, so the app, the server and agents all use the same write path.
 
-## Documentation
-
-- [Project plan](docs/agent/PLAN.md): goals, stack, scope and roadmap
-- [Vault and schema](docs/agent/01-vault-and-schema.md): folder layout, frontmatter, review and embed formats
-- [MCP and server](docs/agent/02-mcp-and-server.md): agent tools, index and sync protocol
-- [Native client and UI](docs/agent/03-native-client-ui.md): write-path guarantees, editor and views
-- [GitHub](docs/agent/04-github.md), [Operations](docs/agent/05-operations.md), [Collaboration](docs/agent/06-collaboration.md)
-
 ## Status
 
-CortexMD is in early development. The file format and sync protocol may still change between releases, so keep backups of anything important. The [roadmap](docs/agent/PLAN.md#6-phased-execution-roadmap) shows what comes next.
+CortexMD is in early development. The file format and sync protocol may still change between releases, so keep backups of anything important.
 
 ## License
 

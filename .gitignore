@@ -6,17 +6,10 @@ src/webview/codec/
 target/
 .cortex/
 *.log
-# Agent worktrees and personal Claude settings; .claude/settings.json and hooks are shared.
-.claude/worktrees/
-.claude/settings.local.json
+# Personal agent setup and planning notes, kept local.
+.claude/
+docs/agent/
+scripts/reap-agent-leftovers.sh
 # Tunnel tokens, auth keys and deploy keys for the compose files.
 deploy/*/secrets/
 deploy/*/.env
-# Phase 8 spike prototypes: Flutter and Cargo build output, Dart tool state, rendered samples.
-spikes/**/build/
-spikes/**/.dart_tool/
-spikes/**/.flutter-plugins-dependencies
-spikes/**/linux/flutter/ephemeral/
-spikes/**/target/
-spikes/**/out/
-spikes/math/vendor/ratex_flutter/

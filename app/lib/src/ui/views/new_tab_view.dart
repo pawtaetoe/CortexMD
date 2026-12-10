@@ -1,5 +1,5 @@
-// A New tab's page (docs/03 §4 item 10; the React app's NewTabView): New page, how to
-// search, and the pages opened lately with their icons and where each lives. ↑/↓ step
+// A New tab's page (docs/03 §4 item 10): a search box that opens the palette, New page,
+// and the pages opened lately with their icons and where each lives. ↑/↓ step
 // through them, Enter opens one, and Ctrl (⌘) or a middle-click opens it in a new tab.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,19 +25,10 @@ class NewTabView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    // No page title: a search box leads, so the view doesn't read as a note to type in.
     return ViewColumn(
-      title: 'New tab',
       children: [
-        Text.rich(
-          TextSpan(
-            children: [
-              const TextSpan(text: 'Press '),
-              WidgetSpan(alignment: PlaceholderAlignment.middle, child: _Key(keyLabel('K'))),
-              const TextSpan(text: ' to search your pages, or open one from the sidebar.'),
-            ],
-          ),
-          style: viewWords(palette),
-        ),
+        _SearchBox(onPressed: workspace.palette.show),
         const SizedBox(height: Space.lg),
         Align(
           alignment: Alignment.centerLeft,
@@ -212,7 +203,46 @@ class RecentRow extends StatelessWidget {
   }
 }
 
-// A key in the hint, drawn as a key cap.
+// Looks like the sidebar's search field; a click opens the palette's page search.
+class _SearchBox extends StatelessWidget {
+  const _SearchBox({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Pressable(
+      onPressed: onPressed,
+      label: 'Search pages',
+      fill: palette.raised,
+      radius: Space.radius,
+      padding: EdgeInsets.zero,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.md),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Space.radius),
+          border: Border.all(color: palette.fieldLine),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.search, size: 18, color: palette.faint),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Text(
+                'Search pages',
+                style: TextStyle(fontSize: Font.body, color: palette.faint),
+              ),
+            ),
+            ExcludeSemantics(child: _Key(keyLabel('K'))),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// A shortcut drawn as a key cap.
 class _Key extends StatelessWidget {
   const _Key(this.label);
 

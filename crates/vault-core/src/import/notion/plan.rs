@@ -15,6 +15,9 @@ use crate::vault::slugify;
 // Hex digits of a Notion page id, as export file names end with it.
 const ID_LEN: usize = 32;
 const UNTITLED: &str = "Untitled";
+const UNTITLED_DATABASE: &str = "Untitled Database";
+// Hex digits on each side of a shortened id, as in `abcd-wxyz`.
+const SHORT_ID_HALF: usize = 4;
 // Room kept in a path for a `-NNN` slug suffix and `.md`.
 const SUFFIX_ROOM: usize = 4 + 3;
 // The shortest slug a page is given; with less room left it is too deeply nested.
@@ -76,23 +79,33 @@ impl Plan {
             by_id: HashMap::new(),
             by_entry: HashMap::new(),
         };
-        let mut by_stem = HashMap::new();
+        let mut folders = Folders::default();
         for (stem, files) in &stems {
             let (title, id) = split_id(last_segment(stem));
             let index = plan.nodes.len();
+            let is_database = files.csv.is_some() || files.all_csv.is_some();
             plan.nodes.push(Node {
                 title: title_or_untitled(title),
                 md: files.md.clone(),
                 columns: Vec::new(),
-                is_database: files.csv.is_some() || files.all_csv.is_some(),
+                is_database,
                 properties: Mapping::new(),
                 parent: None,
                 children: Vec::new(),
                 path: None,
             });
-            by_stem.insert(stem.clone(), index);
+            folders.by_stem.insert(stem.as_str(), index);
+            folders
+                .by_title
+                .entry((parent_dir(stem), title))
+                .or_default()
+                .push(Named {
+                    index,
+                    id: id.clone(),
+                    is_database,
+                });
             if let Some(id) = id {
-                plan.by_id.entry(id.to_lowercase()).or_insert(index);
+                plan.by_id.entry(id).or_insert(index);
             }
             for entry in [&files.md, &files.csv, &files.all_csv]
                 .into_iter()
@@ -101,12 +114,14 @@ impl Plan {
                 plan.by_entry.insert(entry.clone(), index);
             }
         }
-        for (stem, &index) in &by_stem {
-            let parent = owner(&by_stem, parent_dir(stem));
-            plan.nodes[index].parent = parent;
+        for (&stem, &index) in &folders.by_stem {
+            plan.nodes[index].parent = folders.owner(parent_dir(stem));
         }
         // Children by stem, so siblings keep the export's order.
-        let ordered: Vec<usize> = stems.keys().map(|stem| by_stem[stem]).collect();
+        let ordered: Vec<usize> = stems
+            .keys()
+            .map(|stem| folders.by_stem[stem.as_str()])
+            .collect();
         for &index in &ordered {
             match plan.nodes[index].parent {
                 Some(parent) => plan.nodes[parent].children.push(index),
@@ -116,7 +131,7 @@ impl Plan {
         for (stem, files) in &stems {
             if let Some(csv) = files.all_csv.as_ref().or(files.csv.as_ref()) {
                 let text = String::from_utf8_lossy(&archive.read(csv)?).into_owned();
-                plan.add_rows(by_stem[stem], Table::parse(&text));
+                plan.add_rows(folders.by_stem[stem.as_str()], Table::parse(&text));
             }
         }
         Ok(plan)
@@ -215,15 +230,77 @@ fn stems<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, Stem> {
     stems
 }
 
-// The page or database whose folder holds `dir`, nearest first; None at the top.
-fn owner(by_stem: &HashMap<String, usize>, mut dir: &str) -> Option<usize> {
-    while !dir.is_empty() {
-        if let Some(&index) = by_stem.get(dir) {
+// A stem as its folder and title find it.
+struct Named {
+    index: usize,
+    id: Option<String>,
+    is_database: bool,
+}
+
+// Each stem's node, by its whole stem and by its folder and title, to find the page a
+// sub-page folder belongs to.
+#[derive(Default)]
+struct Folders<'a> {
+    by_stem: HashMap<&'a str, usize>,
+    by_title: HashMap<(&'a str, &'a str), Vec<Named>>,
+}
+
+impl Folders<'_> {
+    // The page or database whose folder holds `dir`, nearest first; None at the top.
+    fn owner(&self, mut dir: &str) -> Option<usize> {
+        while !dir.is_empty() {
+            if let Some(index) = self.named(dir) {
+                return Some(index);
+            }
+            dir = parent_dir(dir);
+        }
+        None
+    }
+
+    // The stem the folder `dir` is named after. Newer exports name it:
+    // - `Title <id>`, the whole stem, as older ones do;
+    // - `Title`, when no sibling shares the title;
+    // - `Title abcd-wxyz`, the id's first and last 4 digits, when one does;
+    // - `Untitled`, for an `Untitled Database`.
+    fn named(&self, dir: &str) -> Option<usize> {
+        if let Some(&index) = self.by_stem.get(dir) {
             return Some(index);
         }
-        dir = parent_dir(dir);
+        let folder = parent_dir(dir);
+        let name = last_segment(dir);
+        let titled = |title| self.by_title.get(&(folder, title)).into_iter().flatten();
+        if let Some(named) = titled(name).next() {
+            return Some(named.index);
+        }
+        if let Some((title, head, tail)) = short_id(name) {
+            let matched = titled(title).find(|named| {
+                named
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| id.starts_with(&head) && id.ends_with(&tail))
+            });
+            if let Some(named) = matched {
+                return Some(named.index);
+            }
+        }
+        if name == UNTITLED {
+            return titled(UNTITLED_DATABASE)
+                .find(|named| named.is_database)
+                .map(|named| named.index);
+        }
+        None
     }
-    None
+}
+
+// `Title abcd-wxyz` as the title and the two halves, lowercased.
+fn short_id(name: &str) -> Option<(&str, String, String)> {
+    let (title, suffix) = name.rsplit_once(' ')?;
+    let (head, tail) = suffix.split_once('-')?;
+    let is_half = |half: &str| {
+        half.len() == SHORT_ID_HALF && half.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    (is_half(head) && is_half(tail))
+        .then(|| (title.trim(), head.to_lowercase(), tail.to_lowercase()))
 }
 
 pub(crate) fn parent_dir(path: &str) -> &str {

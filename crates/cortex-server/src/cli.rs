@@ -174,6 +174,7 @@ impl Cli {
             }
             Command::Users { command } => match command {
                 UsersCommand::List => {
+                    let with_password = directory.users_with_password()?;
                     for user in directory.users()? {
                         let kind = if user.admin {
                             "admin"
@@ -182,9 +183,14 @@ impl Cli {
                         } else {
                             "user"
                         };
+                        let password = if with_password.contains(&user.id) {
+                            "password set"
+                        } else {
+                            "no password"
+                        };
                         writeln!(
                             out,
-                            "{}\t{}\t{}\t{kind}",
+                            "{}\t{}\t{}\t{kind}\t{password}",
                             user.name, user.display_name, user.email,
                         )?;
                     }

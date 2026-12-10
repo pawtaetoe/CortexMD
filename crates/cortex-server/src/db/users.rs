@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::db::{DbResult, now};
@@ -179,6 +181,12 @@ pub fn password_hash(conn: &Connection, id: i64) -> DbResult<Option<String>> {
     )
     .optional()
     .map(Option::flatten)
+}
+
+// The ids of the users who have a password.
+pub fn with_password(conn: &Connection) -> DbResult<HashSet<i64>> {
+    let mut statement = conn.prepare("SELECT id FROM users WHERE password_hash IS NOT NULL")?;
+    statement.query_map([], |row| row.get(0))?.collect()
 }
 
 // Whether a user `id` was there to set the password of.

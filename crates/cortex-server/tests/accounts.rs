@@ -78,6 +78,23 @@ async fn the_first_admin_is_set_up_once_from_the_app() {
 }
 
 #[tokio::test]
+async fn the_users_with_a_password_are_told_apart() {
+    let server = TestServer::start(&["bob"], idle_worker()).await;
+    let db = ServerDb::open(&server.data.server_db()).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE users SET password_hash = CASE name WHEN ?1 THEN 'hash' END",
+            [ADMIN],
+        )
+        .unwrap();
+    let alice = server.directory.user(ADMIN).unwrap();
+    assert_eq!(
+        server.directory.users_with_password().unwrap(),
+        [alice.id].into(),
+    );
+}
+
+#[tokio::test]
 async fn an_initialised_server_never_offers_setup() {
     let server = TestServer::start(&[], idle_worker()).await;
     assert_eq!(needs_admin(&server).await, false);

@@ -2,6 +2,7 @@
 // Authentication; docs/06 §3). Every call is blocking; async callers run it on a blocking
 // thread.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -340,6 +341,11 @@ impl Directory {
 
     pub fn users(&self) -> DirectoryResult<Vec<UserRow>> {
         Ok(users::all(self.db().conn())?)
+    }
+
+    // The ids of the users who can sign in with a password.
+    pub fn users_with_password(&self) -> DirectoryResult<HashSet<i64>> {
+        Ok(users::with_password(self.db().conn())?)
     }
 
     pub fn user(&self, name: &str) -> DirectoryResult<UserRow> {

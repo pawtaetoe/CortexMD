@@ -102,47 +102,41 @@ jobs:
             echo "Android build of ${GITHUB_SHA::7}. The APK installs directly; the AAB is for Google Play. Desktop builds are in the latest release that has them." > notes.md
           else
             cat > notes.md <<'NOTES'
-          CortexMD is now a native app on every computer and phone. It looks and works as before, starts faster and feels smoother, and your notes are still plain Markdown files in the same folder.
+          Signing in to your server is now just its address, your email and a password. Pairing codes are gone.
 
-          ## Updating from the earlier CortexMD
+          ## Updating from 0.2.0
 
-          Your notes, your settings, the vault you chose, your server connection and sign-in, your GitHub tokens, your agent access settings and your Peers carry over by themselves. Nothing needs to be exported first.
+          Update the server and the app together: the 0.2.0 app can't sign in to a 0.3.0 server. Your notes and settings carry over.
 
-          A few things were kept by the old app's window and can't be read by the new one, so they start fresh once:
-
-          - Pinned pages and recent pages
-          - Open tabs and the last page you had open
-          - Folded headings, and folded sections in the sidebar
-          - The note width, and each page's own font and text size (the defaults in Settings → Appearance carry over)
-          - Whether a folder shows as a document, table or kanban (saved views carry over)
-          - A dismissed "network drive" notice, which may show once more
-          - The Issues filters and the repository picked in Manage repository
+          - **Server:** pull `ghcr.io/pawtaetoe/cortex-server:<version>`. Devices that are already signed in stay signed in.
+          - **Passwords:** accounts made before 0.3.0 have no password yet. The admin sets one with `cortex-server password <name>` on the server, or sends a fresh invite link. You need it only to sign in on a new device.
+          - **New server:** after you type its address, the app offers **Create admin account**. You can also run `cortex-server init` on the server, which now asks for a password.
 
           ### Windows
 
-          1. Download `CortexMD_<version>_windows_x64_setup.exe` and run it. Windows SmartScreen may say it "protected your PC", because the installer isn't signed yet: choose **More info**, then **Run anyway**. No administrator rights are needed.
-          2. Then remove the old CortexMD in **Settings → Apps**. If it asks whether to delete the app's data, leave that unticked.
-
-          If you'd rather not install anything, the `.zip` holds the same app: unpack it anywhere and run `cortexmd.exe`.
+          Download `CortexMD_<version>_windows_x64_setup.exe` and run it; it updates the app in place. Windows SmartScreen may say it "protected your PC", because the installer isn't signed yet: choose **More info**, then **Run anyway**. The `.zip` holds the same app if you'd rather not install anything.
 
           ### Linux
 
-          Download the `.AppImage`, make it executable (`chmod +x`) and run it, or unpack the `.tar.gz` anywhere and run `cortexmd` inside it. It needs GTK 3, which desktop Linux systems already have. If you installed the old `.deb` or `.rpm`, remove that package; your data stays.
+          Download the `.AppImage`, make it executable (`chmod +x`) and run it, or unpack the `.tar.gz` anywhere and run `cortexmd` inside it.
 
           ### Android
 
-          Install the `.apk` over the old app; Android may ask you to allow installs from your browser or file manager first. Your pages stay, as the new app takes the old one's place.
-
-          If Android says "App not installed" or that the package conflicts, the old app was installed from a different build. Don't uninstall it before your pages are safe: turn on a server and sync first, or ask for help, because uninstalling removes the pages kept on the phone.
+          Install the `.apk` over the old app; Android may ask you to allow installs from your browser or file manager first.
 
           ## What's new
 
-          - A native window on Linux and Windows, and a native Android app, with smoother scrolling, typing and page switching.
-          - Spell check while you type, with your own dictionary of words.
-          - A Tasks view: every to-do across your pages, by due date, with Board and List.
-          - Saved views for folders: Table, Kanban, Gallery and List, with filters, sorting and grouping.
-          - "Mentioned in" under each page, with one click to link a mention, and page embeds with `![[Page]]`.
-          - Pinned pages, breadcrumbs, background tabs (Ctrl+click), and a sync mark next to Server.
+          - Sign in with email and password, like most apps. Invite links ask the new person to pick a password, and **Forgot password** emails a reset link when the server has email set up. A new password signs your account out on every device.
+          - The sidebar's two sides are now called **Synced** and **This device**.
+          - The page menu has an **Agent** group: choose what agents may do with a page, or ask an agent to review it.
+          - On a phone, a shared page's top bar says who else is editing it.
+          - When your notes folder can't be opened, **Try again** opens it once it's back.
+          - Back and forward through a tab's pages with Alt+Left and Alt+Right or the mouse buttons, and the sidebar unfolds to the open page.
+          - Pick dates, times and filter values instead of typing them.
+          - Plainer words throughout, readable faint text, clearer focus rings and bigger small buttons.
+          - A notice above every page when sync stops and needs you.
+          - A formula or diagram that can't be drawn shows a plain sentence, with the details behind a **Details** button.
+          - The Bin empties pages older than 30 days once a day.
 
           The installers aren't signed yet and there are no automatic updates yet: download each new version from this page.
           NOTES

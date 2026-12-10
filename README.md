@@ -6,7 +6,7 @@
 
 Your notes are plain Markdown files on your own disk. You edit them in a Notion-style block editor, and any agent or text editor can read them too.
 
-![Version](https://img.shields.io/badge/version-0.2.0-5b5bd6)
+![Version](https://img.shields.io/badge/version-0.3.0-5b5bd6)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android-555)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Status](https://img.shields.io/badge/status-early%20development-orange)

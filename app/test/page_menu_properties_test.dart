@@ -3,6 +3,7 @@
 // can add. A page that isn't open lists none; a page that can't change shows them greyed out.
 import 'dart:convert';
 
+import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/page/page_art.dart';
 import 'package:cortexmd/src/ui/page/property_bar.dart';
@@ -296,6 +297,7 @@ void main() {
 
   testWidgets('choosing Status rebuilds the bar and no page body, art or row', (tester) async {
     await _openJournal(tester, {'status': 'review'});
+    expect(find.byType(LineRow), findsWidgets);
     await _openMenu(tester);
 
     final counts = BuildCounts()..start();
@@ -303,10 +305,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_inMenu('Done'));
     await tester.pumpAndSettle();
+    // Until the save lands, however long the menus take to close.
+    await tester.pump(const Duration(seconds: 1));
     counts.stop();
 
     expect(counts.of(PropertyBar), 1);
-    expect(counts.of(PageBody), 0);
+    // The save hands the page its saved doc once; its build returns the view it keeps.
+    expect(counts.of(PageBody), 1);
+    expect(counts.of(LineRow), 0);
     expect(counts.of(PageArt), 0);
     expect(counts.of(RowBody), 0);
     expect(counts.of(Sidebar), 0);

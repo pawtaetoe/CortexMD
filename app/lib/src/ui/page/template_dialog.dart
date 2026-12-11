@@ -19,15 +19,7 @@ Future<void> showTemplateDialog(
   Widget dialog(BuildContext context) =>
       TemplateDialog(workspace: workspace, template: template, title: title);
   if (!isPhone(context)) return showPanel<void>(context, dialog);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Palette.of(context).raised,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
-    ),
-    builder: dialog,
-  );
+  return showSheet<void>(context, dialog);
 }
 
 class TemplateDialog extends StatefulWidget {

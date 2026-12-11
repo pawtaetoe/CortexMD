@@ -25,6 +25,7 @@ import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
+import '../wheel_scroll.dart';
 
 // A tab's width with room to spare, and the narrowest it gets before the strip scrolls.
 const tabWidth = 200.0;
@@ -58,6 +59,8 @@ class _TabStripState extends State<TabStrip> {
   var _order = <int>[];
   var _generation = 0;
   var _slides = <int, int>{};
+  // Tabs opened by the last change, which fade in once.
+  var _fresh = <int>{};
   final _scroll = ScrollController();
   // Whether tabs hide past the start and the end, for the fades.
   final _hidden = ValueNotifier<(bool, bool)>((false, false));
@@ -166,19 +169,14 @@ class _TabStripState extends State<TabStrip> {
         : _scroll.animateTo(clamped, duration: _reveal, curve: Motion.curve);
   });
 
-  // A vertical wheel turn scrolls the tabs sideways; a sideways one (shift-wheel, a
-  // trackpad) the list takes itself.
+  // A vertical wheel turn scrolls the tabs sideways, with the wheel's momentum; a sideways
+  // one (shift-wheel, a trackpad) the list takes itself.
   void _wheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent || event.scrollDelta.dx != 0) return;
     if (!_scroll.hasClients || _scroll.position.maxScrollExtent <= 0) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (event) {
-      final position = _scroll.position;
-      _scroll.jumpTo(
-        (position.pixels + (event as PointerScrollEvent).scrollDelta.dy).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        ),
-      );
+      final turned = event as PointerScrollEvent;
+      WheelMomentum.turn(_scroll.position, turned.scrollDelta.dy, turned.timeStamp);
     });
   }
 
@@ -196,6 +194,10 @@ class _TabStripState extends State<TabStrip> {
     _slides = {
       for (final (at, id) in now.indexed)
         if (_order.contains(id) && _order.indexOf(id) != at) id: _order.indexOf(id) - at,
+    };
+    _fresh = {
+      for (final id in now)
+        if (!_order.contains(id)) id,
     };
     _order = now;
     _generation++;
@@ -304,6 +306,7 @@ class _TabStripState extends State<TabStrip> {
                         child: FlipSlide(
                           generation: _generation,
                           from: Offset((_slides[tab.id] ?? 0) * _width, 0),
+                          fadeIn: _fresh.contains(tab.id),
                           child: _chip(tab),
                         ),
                       ),

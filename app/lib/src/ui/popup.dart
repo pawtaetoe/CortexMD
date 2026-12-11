@@ -1,6 +1,7 @@
 // Popups over the window (docs/03 §4, Look & Motion): a panel in the middle (dialogs) and a
-// menu under the button that opened it. Both grow from 0.98 and fade in over 120 ms, a fade
-// alone under reduced motion; Esc or a click outside closes them.
+// menu under the button that opened it. Both pop open on `Motion.popSpring`, from 0.95 and
+// the edge nearest what opened them, and a quick close reverses from where they show; a
+// short fade alone under reduced motion. Esc or a click outside closes them.
 import 'package:flutter/material.dart';
 
 import 'choice_strip.dart';
@@ -9,52 +10,147 @@ import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';
 
-Widget _grow(BuildContext context, Animation<double> animation, Widget child, Alignment from) {
-  final eased = CurvedAnimation(parent: animation, curve: Motion.curve);
-  return FadeTransition(
-    opacity: eased,
-    child: Motion.reduced(context)
-        ? child
-        : ScaleTransition(
-            alignment: from,
-            scale: Tween(begin: Motion.menuScale, end: 1.0).animate(eased),
-            child: child,
-          ),
-  );
+// A dialog route driven by `Motion.pop`, so it opens and closes on the spring and keeps
+// its speed when a close interrupts the opening; a short fade under reduced motion.
+class _PopRoute<T> extends RawDialogRoute<T> {
+  _PopRoute({
+    required this.reduced,
+    required super.pageBuilder,
+    required super.barrierLabel,
+    required super.barrierColor,
+    required super.transitionBuilder,
+  }) : super(transitionDuration: Motion.overlay);
+
+  final bool reduced;
+
+  @override
+  Simulation? createSimulation({required bool forward}) {
+    if (reduced) return null;
+    final motion = controller!;
+    return Motion.pop(motion.value, forward ? 1 : 0, motion.velocity);
+  }
 }
+
+Future<T?> _pop<T>(
+  BuildContext context, {
+  required String label,
+  required Color backdrop,
+  required RouteTransitionsBuilder transition,
+  required WidgetBuilder builder,
+}) => Navigator.of(context, rootNavigator: true).push<T>(
+  _PopRoute<T>(
+    reduced: Motion.reduced(context),
+    barrierLabel: label,
+    barrierColor: backdrop,
+    transitionBuilder: transition,
+    pageBuilder: (context, _, _) => builder(context),
+  ),
+);
 
 // A phone's sheet rises this share of its height as it fades in.
 const _sheetRise = 0.04;
 
 // A dialog panel in the middle of the window, or a full-screen sheet rising from the
 // bottom on a phone; what it pops with.
-Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) {
-  final palette = Palette.of(context);
-  final phone = isPhone(context);
-  return showGeneralDialog<T>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close',
-    barrierColor: palette.backdrop,
-    transitionDuration: phone ? Motion.view : Motion.overlay,
-    transitionBuilder: (context, animation, _, child) => phone
-        ? _rise(context, animation, child)
-        : _grow(context, animation, child, Alignment.center),
-    pageBuilder: (context, _, _) => builder(context),
+Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) => _pop<T>(
+  context,
+  label: 'Close',
+  backdrop: Palette.of(context).backdrop,
+  transition: (context, animation, _, child) => isPhone(context)
+      ? _rise(context, animation, child)
+      : PopIn(progress: animation, origin: Alignment.center, child: child),
+  builder: builder,
+);
+
+Widget _rise(BuildContext context, Animation<double> animation, Widget child) {
+  final faded = FadeTransition(opacity: animation, child: child);
+  if (Motion.reduced(context)) return faded;
+  return SlideTransition(
+    position: Tween(begin: const Offset(0, _sheetRise), end: Offset.zero).animate(animation),
+    child: faded,
   );
 }
 
-Widget _rise(BuildContext context, Animation<double> animation, Widget child) {
-  final eased = CurvedAnimation(parent: animation, curve: Motion.curve);
-  return FadeTransition(
-    opacity: eased,
-    child: Motion.reduced(context)
-        ? child
-        : SlideTransition(
-            position: Tween(begin: const Offset(0, _sheetRise), end: Offset.zero).animate(eased),
-            child: child,
-          ),
+// A sheet rising from the bottom of a phone, dragged down to close. It follows the finger,
+// and opens, closes and settles back on `Motion.popSpring` with the speed it is let go at;
+// a drag takes it over mid-way. Material's own timing under reduced motion.
+Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) {
+  final navigator = Navigator.of(context);
+  final localizations = MaterialLocalizations.of(context);
+  final reduced = Motion.reduced(context);
+  return navigator.push(
+    _SheetRoute<T>(
+      builder: builder,
+      capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
+      isScrollControlled: true,
+      barrierLabel: localizations.scrimLabel,
+      barrierOnTapHint: localizations.scrimOnTapHint(localizations.bottomSheetLabel),
+      backgroundColor: Palette.of(context).raised,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
+      ),
+      modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
+      transitionAnimationController: reduced ? null : _SheetMotion(vsync: navigator),
+      // Uncurved, so the sheet sits where the spring has it.
+      sheetAnimationStyle: reduced
+          ? null
+          : const AnimationStyle(curve: Curves.linear, reverseCurve: Curves.linear),
+    ),
   );
+}
+
+class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
+  _SheetRoute({
+    required super.builder,
+    super.capturedThemes,
+    required super.isScrollControlled,
+    super.barrierLabel,
+    super.barrierOnTapHint,
+    super.backgroundColor,
+    super.shape,
+    super.modalBarrierColor,
+    super.transitionAnimationController,
+    super.sheetAnimationStyle,
+  });
+
+  @override
+  AnimationController createAnimationController() {
+    final controller = super.createAnimationController();
+    // Made for this route alone, so it goes with it.
+    willDisposeAnimationController = true;
+    return controller;
+  }
+}
+
+// A sheet's progress, from 0 (hidden) to 1 (open), in sheet heights. Every move the sheet
+// asks for, a flick included, runs on `Motion.pop` from the speed it has.
+class _SheetMotion extends AnimationController {
+  _SheetMotion({required super.vsync}) : super(duration: Motion.overlay);
+
+  // Backwards to 0, so the route sees the sheet dismissed when it lands there.
+  TickerFuture _to(double target, [double? speed]) {
+    final spring = Motion.pop(value, target, speed ?? velocity);
+    return target == 0 ? animateBackWith(spring) : animateWith(spring);
+  }
+
+  @override
+  TickerFuture forward({double? from}) {
+    if (from != null) value = from;
+    return _to(1);
+  }
+
+  @override
+  TickerFuture reverse({double? from}) {
+    if (from != null) value = from;
+    return _to(0);
+  }
+
+  @override
+  TickerFuture fling({
+    double velocity = 1.0,
+    SpringDescription? springDescription,
+    AnimationBehavior? animationBehavior,
+  }) => _to(velocity < 0 ? 0 : 1, velocity);
 }
 
 // The raised card a panel sits in, named for screen readers; on a phone it fills the
@@ -275,15 +371,13 @@ Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset
     final box = context.findRenderObject()! as RenderBox;
     anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
   }
-  final chosen = await showGeneralDialog<MenuEntry>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close menu',
-    barrierColor: const Color(0x00000000),
-    transitionDuration: Motion.overlay,
-    transitionBuilder: (context, animation, _, child) =>
-        _grow(context, animation, child, at != null ? Alignment.topLeft : Alignment.topCenter),
-    pageBuilder: (context, _, _) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
+  final chosen = await _pop<MenuEntry>(
+    context,
+    label: 'Close menu',
+    backdrop: const Color(0x00000000),
+    // The menu pops itself, as only it knows which way it opens.
+    transition: (_, _, _, child) => child,
+    builder: (_) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
   );
   chosen?.action();
 }
@@ -322,58 +416,64 @@ class _Menu extends StatelessWidget {
           top: below ? anchor.bottom + 4 : null,
           bottom: below ? null : size.height - anchor.top + 4,
           width: _width,
-          child: FocusScope(
-            autofocus: true,
-            child: Semantics(
-              scopesRoute: true,
-              explicitChildNodes: true,
-              label: 'Menu',
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: palette.raised,
-                  borderRadius: BorderRadius.circular(Space.radius),
-                  border: Border.all(color: palette.border),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
-                  ],
-                ),
-                // A dialog route has no Material of its own: without one, text falls back
-                // to the debug style (yellow underlines).
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: room),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final (at, entry) in entries.indexed)
-                            switch (entry) {
-                              null => Divider(height: 9, thickness: 1, color: palette.border),
-                              MenuEntry() => _MenuRow(
-                                entry: entry,
-                                autofocus: at == entries.indexWhere((each) => each is MenuEntry),
-                              ),
-                              MenuChoices() => entry._row(),
-                              MenuNote() => MenuNoteRows(note: entry),
-                              MenuHeading(:final label) => Padding(
-                                padding: const EdgeInsets.fromLTRB(Space.sm, 6, Space.sm, 2),
-                                child: Semantics(
-                                  header: true,
-                                  child: Text(
-                                    label,
-                                    style: TextStyle(
-                                      fontSize: Font.small,
-                                      fontWeight: FontWeight.w500,
-                                      color: palette.muted,
+          child: PopIn(
+            progress: ModalRoute.of(context)!.animation!,
+            // From the corner at the button's edge or the clicked point.
+            origin: Alignment(fromPoint ? -1 : 1, below ? -1 : 1),
+            towards: below ? 1 : -1,
+            child: FocusScope(
+              autofocus: true,
+              child: Semantics(
+                scopesRoute: true,
+                explicitChildNodes: true,
+                label: 'Menu',
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: palette.raised,
+                    borderRadius: BorderRadius.circular(Space.radius),
+                    border: Border.all(color: palette.border),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
+                    ],
+                  ),
+                  // A dialog route has no Material of its own: without one, text falls back
+                  // to the debug style (yellow underlines).
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: room),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (at, entry) in entries.indexed)
+                              switch (entry) {
+                                null => Divider(height: 9, thickness: 1, color: palette.border),
+                                MenuEntry() => _MenuRow(
+                                  entry: entry,
+                                  autofocus: at == entries.indexWhere((each) => each is MenuEntry),
+                                ),
+                                MenuChoices() => entry._row(),
+                                MenuNote() => MenuNoteRows(note: entry),
+                                MenuHeading(:final label) => Padding(
+                                  padding: const EdgeInsets.fromLTRB(Space.sm, 6, Space.sm, 2),
+                                  child: Semantics(
+                                    header: true,
+                                    child: Text(
+                                      label,
+                                      style: TextStyle(
+                                        fontSize: Font.small,
+                                        fontWeight: FontWeight.w500,
+                                        color: palette.muted,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            },
-                        ],
+                              },
+                          ],
+                        ),
                       ),
                     ),
                   ),

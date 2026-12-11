@@ -20,6 +20,7 @@ import 'editor_backend.dart';
 import 'inline_menu.dart';
 import 'page_blocks.dart';
 import 'review.dart';
+import 'reveal_slide.dart';
 import 'model/blocks.dart';
 import 'model/folds.dart';
 import 'model/table_ops.dart';
@@ -56,6 +57,8 @@ class EditorController {
 
   final EditorBackend backend;
   final InlineLook look;
+  // Rows below lines a toggle or unfold shows slide down with them.
+  final revealSlide = RevealSlide();
   // The page edited, whose side page links and embeds resolve on.
   final String pagePath;
   // Opens a linked page here or in a new tab, as the click asked.
@@ -535,13 +538,41 @@ class EditorController {
   }
 
   // Works the shapes out again and hands each built row its own, for a change that
-  // isn't to the document (a toggle opened or closed).
-  void _reshape() {
+  // isn't to the document (a toggle opened or closed). With `reveal`, built rows that
+  // were hidden fade in as they show; rows built later just show.
+  void _reshape({bool reveal = false}) {
+    final before = _shapes;
     _shapes = shapesOf(_doc, _open, folded: _folded);
+    // The last line shown; the rows after it slide down as the shown lines take room.
+    var last = -1;
+    if (reveal) {
+      for (var at = 0; at < _shapes.length && at < before.length; at++) {
+        if (before[at].hidden && !_shapes[at].hidden) last = at;
+      }
+    }
+    final shown = <int>{};
     for (final handle in _handles.values) {
       final index = _doc.indexOf(handle.lineId);
-      if (index >= 0) handle.shape.value = _shapes[index];
+      if (index < 0) continue;
+      final next = _shapes[index];
+      final was = handle.shape.value;
+      if (was.hidden != next.hidden) handle.revealed = reveal && !next.hidden;
+      if (reveal && was.hidden && !next.hidden) shown.add(handle.lineId);
+      handle.below = last >= 0 && index > last;
+      handle.shape.value = next;
     }
+    if (last >= 0) revealSlide.start(shown: shown);
+  }
+
+  // A row about to grow in place from `from` pixels tall: the rows below slide down as it
+  // takes room.
+  void growRow(int lineId, double from) {
+    final at = _doc.indexOf(lineId);
+    if (at < 0) return;
+    for (final handle in _handles.values) {
+      handle.below = _doc.indexOf(handle.lineId) > at;
+    }
+    revealSlide.start(grown: lineId, from: from);
   }
 
   void undo() {
@@ -698,7 +729,7 @@ class EditorController {
   // Opens or closes a toggle; its body's rows show or hide, nothing else rebuilds.
   void toggleOpen(Frame toggle) {
     if (!_open.remove(toggle)) _open.add(toggle);
-    _reshape();
+    _reshape(reveal: true);
   }
 
   // ---- Heading folds ----
@@ -717,7 +748,7 @@ class EditorController {
         setSelection(DocSelection.collapsed(DocPosition(lineId, _doc[index].length)), focus: false);
       }
     }
-    _reshape();
+    _reshape(reveal: true);
     _tellFolds();
   }
 
@@ -1892,5 +1923,6 @@ class EditorController {
       notifier.dispose();
     }
     blocksFocus.dispose();
+    revealSlide.dispose();
   }
 }

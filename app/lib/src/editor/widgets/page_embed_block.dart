@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/page_links.dart';
 import '../../rust/api/review.dart';
+import '../../ui/flip_column.dart';
 import '../../ui/keys.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
@@ -20,6 +21,7 @@ import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../model/document.dart';
 import '../page_changes.dart';
+import '../reveal_slide.dart';
 import 'inline_look.dart';
 import 'line_row.dart';
 
@@ -295,51 +297,53 @@ class _CappedState extends State<_Capped> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final capped = _overflows && !_open;
-    return Column(
+    // Opening takes the full height at once; Show less and the rows below slide down.
+    return FlipColumn(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AnimatedSize(
-          duration: Motion.reduced(context) ? Duration.zero : Motion.view,
-          curve: Motion.curve,
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: _open ? double.infinity : embedCap),
-            child: Stack(
-              children: [
-                NotificationListener<ScrollMetricsNotification>(
-                  onNotification: _measured,
-                  child: SingleChildScrollView(
-                    physics: const NeverScrollableScrollPhysics(),
-                    child: widget.child,
-                  ),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: _open ? double.infinity : embedCap),
+          child: Stack(
+            children: [
+              NotificationListener<ScrollMetricsNotification>(
+                onNotification: _measured,
+                child: SingleChildScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: widget.child,
                 ),
-                if (capped)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: _fade,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [palette.page.withAlpha(0), palette.page],
-                          ),
+              ),
+              if (capped)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: _fade,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [palette.page.withAlpha(0), palette.page],
                         ),
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
         if (_overflows || _open)
           Align(
             alignment: Alignment.centerLeft,
             child: Pressable(
-              onPressed: () => setState(() => _open = !_open),
+              onPressed: () {
+                if (!_open) {
+                  RevealShift.grow(context);
+                  LayoutMotion.arm();
+                }
+                setState(() => _open = !_open);
+              },
               padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
               child: Text(
                 _open ? 'Show less' : 'Show more',

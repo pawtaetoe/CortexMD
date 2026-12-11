@@ -332,6 +332,23 @@ void main() {
       expect(find.byType(RulesetDetail), findsNothing);
     });
 
+    testWidgets('what follows an unfolded ruleset slides down from where it was', (tester) async {
+      await _openAdmin(tester);
+      await tester.tap(find.text('Rulesets'));
+      await tester.pumpAndSettle();
+      final below = find.text('Protect the default branch');
+      final was = tester.getTopLeft(below).dy;
+
+      await tester.tap(find.text('View rules'));
+      await tester.pump();
+
+      expect(tester.getTopLeft(below).dy, closeTo(was, 0.5));
+
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(below).dy, greaterThan(was + 1));
+    });
+
     testWidgets('a webhook lists its deliveries, each sent again on Redeliver', (tester) async {
       final fake = await _openAdmin(tester);
       await tester.tap(find.text('Webhooks'));

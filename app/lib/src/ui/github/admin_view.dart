@@ -9,6 +9,7 @@ import '../../core/presence.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../flip_column.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
@@ -273,29 +274,33 @@ class AreaColumn extends StatelessWidget {
     return Material(type: MaterialType.transparency, child: _list(palette));
   }
 
+  // One column, not a lazy list, so the rows below a section opening slide down.
   Widget _list(Palette palette) {
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 120),
-      children: [
-        Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: TextStyle(
-              fontSize: Font.body + 2,
-              fontWeight: FontWeight.w600,
-              color: palette.text,
+      child: FlipColumn(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: Font.body + 2,
+                fontWeight: FontWeight.w600,
+                color: palette.text,
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: Space.xs),
-        Text(
-          note,
-          style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
-        ),
-        const SizedBox(height: Space.md),
-        ...children,
-      ],
+          const SizedBox(height: Space.xs),
+          Text(
+            note,
+            style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+          ),
+          const SizedBox(height: Space.md),
+          ...children,
+        ],
+      ),
     );
   }
 }

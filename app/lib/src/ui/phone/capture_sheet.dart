@@ -10,15 +10,7 @@ import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
 Future<void> showCaptureSheet(BuildContext context, Workspace workspace) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Palette.of(context).raised,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
-      ),
-      builder: (context) => CaptureSheet(workspace: workspace),
-    );
+    showSheet<void>(context, (context) => CaptureSheet(workspace: workspace));
 
 class CaptureSheet extends StatefulWidget {
   const CaptureSheet({super.key, required this.workspace});

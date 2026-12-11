@@ -1,6 +1,6 @@
 // A confirmation before what can't be undone (docs/03 §4): it names the thing and the
-// action, Cancel takes the focus, and Esc or a click outside cancels. It grows from 0.98 over
-// 120 ms, a fade alone under reduced motion. The gravest also need the name typed.
+// action, Cancel takes the focus, and Esc or a click outside cancels. It pops open as a panel
+// does (`showPanel`). The gravest also need the name typed.
 import 'package:flutter/material.dart';
 
 import 'buttons.dart';

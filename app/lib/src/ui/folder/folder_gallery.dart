@@ -11,6 +11,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/app.dart';
 import '../../state/folder_state.dart';
+import '../list_motion.dart';
 import '../pressable.dart';
 import '../tokens.dart';
 import 'folder_table.dart';
@@ -20,7 +21,7 @@ import 'relation_picker.dart';
 const _cardWidth = 240.0;
 const _pictureHeight = 132.0;
 
-class FolderGallery extends StatelessWidget {
+class FolderGallery extends StatefulWidget {
   const FolderGallery({
     super.key,
     required this.folder,
@@ -33,10 +34,26 @@ class FolderGallery extends StatelessWidget {
   final EditorBackend backend;
 
   @override
+  State<FolderGallery> createState() => _FolderGalleryState();
+}
+
+class _FolderGalleryState extends State<FolderGallery> {
+  // A re-sorted card slides from its old cell; one new to the gallery fades in. Cells are
+  // positioned by index, so no heights are needed.
+  final _motion = ListMotion(extentOf: (_) => 0);
+
+  FolderState get folder => widget.folder;
+  FolderLinks get links => widget.links;
+  EditorBackend get backend => widget.backend;
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
     builder: (context, _) {
       final rows = folder.rows.value;
+      _motion.update({
+        '': [for (final row in rows) row.path],
+      });
       if (rows.isEmpty) return const NoMatches();
       final shown = shownKeys(folder.view.value, folder.properties.value);
       return LayoutBuilder(
@@ -44,6 +61,14 @@ class FolderGallery extends StatelessWidget {
           final across = (constraints.maxWidth / (_cardWidth + Space.md)).floor().clamp(1, 8);
           // The title's line, a line per property shown, and a margin under them.
           final textHeight = 40.0 + shown.length * 24;
+          final cell = Size(
+            (constraints.maxWidth + Space.md) / across,
+            _pictureHeight + textHeight + Space.md,
+          );
+          Offset from(ItemMove move) => Offset(
+            (move.was % across - move.now % across) * cell.width,
+            (move.was ~/ across - move.now ~/ across) * cell.height,
+          );
           return GridView.builder(
             padding: const EdgeInsets.only(bottom: Space.lg),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -53,12 +78,13 @@ class FolderGallery extends StatelessWidget {
               mainAxisExtent: _pictureHeight + textHeight,
             ),
             itemCount: rows.length,
-            itemBuilder: (context, index) => _Card(
+            itemBuilder: (context, index) => MotionItem(
               key: ValueKey(rows[index].path),
-              row: rows[index],
-              shown: shown,
-              links: links,
-              backend: backend,
+              motion: _motion,
+              list: '',
+              id: rows[index].path,
+              offsetOf: from,
+              child: _Card(row: rows[index], shown: shown, links: links, backend: backend),
             ),
           );
         },
@@ -68,13 +94,7 @@ class FolderGallery extends StatelessWidget {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({
-    super.key,
-    required this.row,
-    required this.shown,
-    required this.links,
-    required this.backend,
-  });
+  const _Card({required this.row, required this.shown, required this.links, required this.backend});
 
   final FolderRow row;
   final List<String> shown;

@@ -10,6 +10,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../list_motion.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
 import '../popup.dart';
 import '../pressable.dart';
@@ -21,11 +22,22 @@ const _titleWidth = 260.0;
 const _cellWidth = 160.0;
 const _rowHeight = 36.0;
 
-class FolderTable extends StatelessWidget {
+class FolderTable extends StatefulWidget {
   const FolderTable({super.key, required this.folder, required this.links});
 
   final FolderState folder;
   final FolderLinks links;
+
+  @override
+  State<FolderTable> createState() => _FolderTableState();
+}
+
+class _FolderTableState extends State<FolderTable> {
+  // A re-sorted row slides from where it showed; one a search brings back fades in.
+  final _motion = ListMotion(extentOf: (_) => _rowHeight);
+
+  FolderState get folder => widget.folder;
+  FolderLinks get links => widget.links;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +46,9 @@ class FolderTable extends StatelessWidget {
       listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
       builder: (context, _) {
         final rows = folder.rows.value;
+        _motion.update({
+          '': [for (final row in rows) row.path],
+        });
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
         final width = _titleWidth + columns.length * _cellWidth;
@@ -58,12 +73,17 @@ class FolderTable extends StatelessWidget {
                         : ListView.builder(
                             itemExtent: _rowHeight,
                             itemCount: rows.length,
-                            itemBuilder: (context, index) => _Row(
+                            itemBuilder: (context, index) => MotionItem(
                               key: ValueKey(rows[index].path),
-                              row: rows[index],
-                              columns: columns,
-                              folder: folder,
-                              links: links,
+                              motion: _motion,
+                              list: '',
+                              id: rows[index].path,
+                              child: _Row(
+                                row: rows[index],
+                                columns: columns,
+                                folder: folder,
+                                links: links,
+                              ),
                             ),
                           ),
                   ),
@@ -155,13 +175,7 @@ class _Header extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({
-    super.key,
-    required this.row,
-    required this.columns,
-    required this.folder,
-    required this.links,
-  });
+  const _Row({required this.row, required this.columns, required this.folder, required this.links});
 
   final FolderRow row;
   final List<String> columns;

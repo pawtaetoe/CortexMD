@@ -13,11 +13,12 @@ import 'src/core/start_paths.dart';
 import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/ui/app.dart';
+import 'src/ui/wheel_scroll.dart';
 
 // A `cortexmd://` invite or sign-in link the OS opened CortexMD with, or hands it later,
 // waits for the Join sheet.
 Future<void> main(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
+  _AppBinding();
   await RustLib.init();
   final links = OsLinks(args);
   if (Platform.isAndroid) unawaited(links.askForLaunchLink());
@@ -35,6 +36,9 @@ Future<void> main(List<String> args) async {
     ),
   );
 }
+
+// Flutter's binding, with mouse-wheel momentum.
+class _AppBinding extends WidgetsFlutterBinding with WheelBinding {}
 
 // app-core started with `paths`; tests and benches pass a throwaway folder, isolated.
 Future<Backend> startRust(StartPaths paths) async {

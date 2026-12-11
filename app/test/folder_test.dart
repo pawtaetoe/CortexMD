@@ -432,6 +432,46 @@ void main() {
     expect(counts.of(FolderCell), greaterThan(0));
   });
 
+  testWidgets('sorting the table slides each row that moved from where it showed', (tester) async {
+    await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'table');
+    double slide(String path) => tester
+        .widget<Transform>(
+          find.descendant(of: find.byKey(ValueKey(path)), matching: find.byType(Transform)).first,
+        )
+        .transform
+        .getTranslation()
+        .y;
+    expect(slide('Projects/Editor spike.md'), 0);
+
+    // By name Editor spike is first; by priority Native app is. Each moved one 36 px row.
+    await tester.tap(find.text('Priority'));
+    await tester.pump();
+    await tester.pump();
+    expect(slide('Projects/Editor spike.md'), closeTo(-36, 0.01));
+    expect(slide('Projects/Native app.md'), closeTo(36, 0.01));
+
+    await tester.pumpAndSettle();
+    expect(slide('Projects/Editor spike.md'), 0);
+    expect(slide('Projects/Native app.md'), 0);
+  });
+
+  testWidgets('changing the layout crossfades instead of cutting', (tester) async {
+    await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'table');
+
+    await tester.tap(find.bySemanticsLabel('Page menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Show as kanban'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(FolderTable), findsOneWidget);
+    expect(find.byType(FolderBoard), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(find.byType(FolderTable), findsNothing);
+  });
+
   testWidgets('sub-pages are listed with their numbers in order, Item 10 after Item 2', (
     tester,
   ) async {

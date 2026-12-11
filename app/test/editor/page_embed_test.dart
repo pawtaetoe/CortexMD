@@ -130,6 +130,35 @@ void main() {
       expect(tester.getSize(block).height, greaterThan(embedCap));
     });
 
+    testWidgets('Show more slides the line below down from where it was', (tester) async {
+      final backend = FakeBackend()
+        ..embeds['Projects'] = shown(
+          'Projects.md',
+          'Projects',
+          // Past the cap, yet short enough that the line below stays on screen.
+          doc([for (var line = 1; line <= 13; line++) p('Line $line')]),
+        );
+      await openPage(tester, doc([embed('Projects'), p('after')]), backend: backend);
+      final was = tester.getTopLeft(find.text('after')).dy;
+      final button = tester.getTopLeft(find.text('Show more')).dy;
+
+      await tester.tap(find.text('Show more'));
+      await tester.pump();
+
+      // Its first frame shows both where they were, though their places are lower now.
+      expect(tester.getTopLeft(find.text('after')).dy, closeTo(was, 0.5));
+      expect(tester.getTopLeft(find.text('Show less')).dy, closeTo(button, 0.5));
+
+      await tester.pump(const Duration(milliseconds: 60));
+      final sliding = tester.getTopLeft(find.text('after')).dy;
+      expect(sliding, greaterThan(was + 1));
+
+      await tester.pumpAndSettle();
+      final grew = tester.getSize(find.byType(EmbeddedRows)).height - embedCap;
+      expect(tester.getTopLeft(find.text('after')).dy, greaterThan(sliding));
+      expect(tester.getTopLeft(find.text('after')).dy - was, closeTo(grew, 1));
+    });
+
     testWidgets('a page embedding itself says so instead of looping', (tester) async {
       await openPage(tester, doc([embed('Journal')]));
 

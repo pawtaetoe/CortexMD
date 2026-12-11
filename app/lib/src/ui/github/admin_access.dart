@@ -310,18 +310,14 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                 ],
               ),
             ),
-            AnimatedSize(
-              duration: Motion.switchFor(context),
-              curve: Motion.curve,
-              alignment: Alignment.topCenter,
-              child: _viewing == ruleset.id
-                  ? RulesetDetail(
-                      key: ValueKey(ruleset.id),
-                      workspace: widget.workspace,
-                      repo: widget.repo,
-                      id: ruleset.id,
-                    )
-                  : const SizedBox(width: double.infinity),
+            Reveal(
+              open: _viewing == ruleset.id,
+              child: RulesetDetail(
+                key: ValueKey(ruleset.id),
+                workspace: widget.workspace,
+                repo: widget.repo,
+                id: ruleset.id,
+              ),
             ),
           ],
         const SizedBox(height: Space.lg),

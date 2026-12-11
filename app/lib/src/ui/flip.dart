@@ -1,13 +1,13 @@
 // FLIP moves (docs/03 §4, Smooth Interaction): a row or tab that moved slides from where it
-// showed to its new place, by transform only, over 180 ms ease-out; one new to the list fades
-// in over 120 ms. A newer move starts from where it shows. Under reduced motion rows jump,
-// and new rows still fade in. Its controllers are made on the first move, so the many rows
-// that never move cost no tickers.
+// showed to its new place, by transform only, on `Motion.spring`; one new to the list fades
+// in over 120 ms. A newer move starts from where it shows and keeps its speed. The slide
+// starts in the frame of the change, so the row never shows a frame at its new place first.
+// Under reduced motion rows jump, and new rows still fade in. Its controllers are made on
+// the first move, so the many rows that never move cost no tickers.
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
 import 'motion.dart';
-
-const _slide = Duration(milliseconds: 180);
 
 class FlipSlide extends StatefulWidget {
   const FlipSlide({
@@ -30,6 +30,7 @@ class FlipSlide extends StatefulWidget {
 }
 
 class _FlipSlideState extends State<FlipSlide> with TickerProviderStateMixin {
+  // How much of `_start` is still left to travel: 1 at a change, 0 once settled.
   AnimationController? _move;
   AnimationController? _fade;
   var _start = Offset.zero;
@@ -37,35 +38,39 @@ class _FlipSlideState extends State<FlipSlide> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    if (_wanted) WidgetsBinding.instance.addPostFrameCallback((_) => _play());
+    // Both start now, so a new child's first frame neither shows it whole nor in place.
+    if (widget.fadeIn) _fadeIn();
+    if (widget.from != Offset.zero) _slide(widget.from);
   }
-
-  bool get _wanted => widget.from != Offset.zero || widget.fadeIn;
 
   @override
   void didUpdateWidget(FlipSlide old) {
     super.didUpdateWidget(old);
-    if (widget.generation != old.generation && _wanted) _play();
+    if (widget.generation == old.generation) return;
+    if (widget.from != Offset.zero) _slide(widget.from);
+    if (widget.fadeIn) _fadeIn();
   }
 
-  double get _moved => Motion.curve.transform(_move?.value ?? 1);
+  void _fadeIn() => (_fade ??= AnimationController(
+    vsync: this,
+    duration: Motion.overlay,
+  )..addListener(_tick)).forward(from: 0);
 
-  void _play() {
-    if (!mounted) return;
-    if (widget.from != Offset.zero && !Motion.reduced(context)) {
-      // From where it shows now, which a running slide may have left part way.
-      _start = widget.from + _start * (1 - _moved);
-      (_move ??= AnimationController(
-        vsync: this,
-        duration: _slide,
-      )..addListener(_tick)).forward(from: 0);
+  Offset get _shown => _move?.isAnimating ?? false ? _start * _move!.value : Offset.zero;
+
+  void _slide(Offset from) {
+    final move = _move ??= AnimationController.unbounded(vsync: this)..addListener(_tick);
+    final next = from + _shown;
+    // The speed it shows now, carried along the new path.
+    final speed = move.isAnimating ? _start * move.velocity : Offset.zero;
+    final length = next.distanceSquared;
+    _start = next;
+    if (length == 0) {
+      move.stop();
+      return;
     }
-    if (widget.fadeIn) {
-      (_fade ??= AnimationController(
-        vsync: this,
-        duration: Motion.overlay,
-      )..addListener(_tick)).forward(from: 0);
-    }
+    final along = (speed.dx * next.dx + speed.dy * next.dy) / length;
+    move.animateWith(SpringSimulation(Motion.spring, 1, 0, along));
   }
 
   void _tick() => setState(() {});
@@ -80,7 +85,7 @@ class _FlipSlideState extends State<FlipSlide> with TickerProviderStateMixin {
   // One shape whatever plays, so the child is never mounted afresh.
   @override
   Widget build(BuildContext context) => Transform.translate(
-    offset: _move == null || _move!.isCompleted ? Offset.zero : _start * (1 - _moved),
+    offset: Motion.reduced(context) ? Offset.zero : _shown,
     child: Opacity(opacity: _fade?.value ?? 1, child: widget.child),
   );
 }

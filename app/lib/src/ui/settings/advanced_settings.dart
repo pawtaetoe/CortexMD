@@ -121,15 +121,7 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           heading,
-          // At full height at once, fading in; nothing animates height.
-          if (_open)
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: Motion.overlay,
-              curve: Motion.curve,
-              builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
-              child: body,
-            ),
+          Reveal(open: _open, child: body),
         ],
       ),
     );

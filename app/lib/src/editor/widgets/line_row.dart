@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/flip.dart';
 import '../../ui/layout.dart';
 import '../../ui/motion.dart';
 import '../../ui/pressable.dart';
@@ -21,6 +22,7 @@ import '../line_shape.dart';
 import '../model/inline.dart';
 import '../model/line.dart';
 import '../model/selection.dart';
+import '../reveal_slide.dart';
 import 'atom_block.dart';
 import 'block_handle.dart';
 import 'thread_margin.dart';
@@ -59,13 +61,18 @@ class _LineRowState extends State<LineRow> implements TextSelectionGestureDetect
 
   @override
   Widget build(BuildContext context) {
-    return BlockDropTarget(
-      editor: widget.editor,
-      lineId: widget.lineId,
-      child: ValueListenableBuilder<LineShape>(
-        valueListenable: handle.shape,
-        builder: (context, shape, _) =>
-            LineBody(shape: shape, handle: handle, editor: widget.editor, gestures: _gestures),
+    return RevealShift(
+      slide: widget.editor.revealSlide,
+      handle: handle,
+      onGrow: widget.editor.growRow,
+      child: BlockDropTarget(
+        editor: widget.editor,
+        lineId: widget.lineId,
+        child: ValueListenableBuilder<LineShape>(
+          valueListenable: handle.shape,
+          builder: (context, shape, _) =>
+              LineBody(shape: shape, handle: handle, editor: widget.editor, gestures: _gestures),
+        ),
       ),
     );
   }
@@ -129,9 +136,18 @@ class LineBody extends StatelessWidget {
     for (final rail in shape.rails.reversed) {
       body = _RailBox(rail: rail, palette: palette, child: body);
     }
+    final top = shape.calloutTitle != null ? Space.sm : inset;
+    final row = _gutters(gap, top, body);
+    // A row a toggle or fold just showed fades in, once, at its full height, as the rows
+    // below slide down. `revealed` changes only while the row is hidden, so the wrapping
+    // never comes or goes under a shown row.
+    if (!handle.revealed) return row;
+    return FlipSlide(generation: 0, fadeIn: true, child: row);
+  }
+
+  Widget _gutters(double gap, double top, Widget body) {
     final review = editor.review;
     final line = handle.controller;
-    final top = shape.calloutTitle != null ? Space.sm : inset;
     // An embedded page's lines take the embed's width, with no gutters of their own.
     if (editor.embedded) {
       return Padding(

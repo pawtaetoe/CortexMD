@@ -208,35 +208,32 @@ class _PagesBar extends StatelessWidget {
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: palette.border)),
           ),
-          // Eases the line's height in and out between a space page and the others.
-          child: AnimatedSize(
-            duration: Motion.switchFor(context),
-            curve: Motion.curve,
-            alignment: Alignment.topCenter,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(height: touchTarget + Space.xs, child: _barRow(palette, target, path)),
-                // A space page keeps a line under its title for who else is editing it.
-                if (path != null && sideOf(path).startsWith('space:'))
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: kMinInteractiveDimension,
-                      right: Space.sm,
-                      bottom: Space.xs,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: EditorsNote(
-                        editing: workspace.presence.editing,
-                        path: path,
-                        asLine: true,
-                      ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(height: touchTarget + Space.xs, child: _barRow(palette, target, path)),
+              // A space page keeps a line under its title for who else is editing it; it
+              // fades in at its full height.
+              Reveal(
+                open: path != null && sideOf(path).startsWith('space:'),
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    left: kMinInteractiveDimension,
+                    right: Space.sm,
+                    bottom: Space.xs,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: EditorsNote(
+                      editing: workspace.presence.editing,
+                      path: path ?? '',
+                      asLine: true,
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
         );
       },

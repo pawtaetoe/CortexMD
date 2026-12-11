@@ -15,6 +15,7 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../layout.dart';
+import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
@@ -157,16 +158,27 @@ class _Body extends StatelessWidget {
         : ValueSelector<SavedFolderView, PageMode>(
             listenable: folder.view,
             select: (view) => modeOf(view.layout),
-            builder: (context, layout, _) => switch (layout) {
-              PageMode.kanban => FolderBoard(folder: folder, links: links),
-              PageMode.gallery => FolderGallery(
-                folder: folder,
-                links: links,
-                backend: workspace.backend,
+            // A layout change crossfades, as the Tasks view's does.
+            builder: (context, layout, _) => AnimatedSwitcher(
+              duration: Motion.switchFor(context),
+              switchInCurve: Motion.curve,
+              switchOutCurve: Motion.curve,
+              layoutBuilder: (current, previous) =>
+                  Stack(fit: StackFit.expand, children: [...previous, ?current]),
+              child: KeyedSubtree(
+                key: ValueKey(layout),
+                child: switch (layout) {
+                  PageMode.kanban => FolderBoard(folder: folder, links: links),
+                  PageMode.gallery => FolderGallery(
+                    folder: folder,
+                    links: links,
+                    backend: workspace.backend,
+                  ),
+                  PageMode.list => FolderList(folder: folder, links: links),
+                  _ => FolderTable(folder: folder, links: links),
+                },
               ),
-              PageMode.list => FolderList(folder: folder, links: links),
-              _ => FolderTable(folder: folder, links: links),
-            },
+            ),
           ),
   );
 }

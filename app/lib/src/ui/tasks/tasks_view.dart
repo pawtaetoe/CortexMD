@@ -14,6 +14,7 @@ import '../buttons.dart';
 import '../choice_strip.dart';
 import '../keys.dart';
 import '../layout.dart';
+import '../list_motion.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -431,19 +432,31 @@ class _GroupHeading extends StatelessWidget {
   }
 }
 
-// The Board: a column per group the filters allow, each read as it scrolls.
-class _Board extends StatelessWidget {
+// The Board: a column per group the filters allow, each read as it scrolls. A card that
+// changes column fades in there; one that shifts in its column slides.
+class _Board extends StatefulWidget {
   const _Board({required this.workspace, required this.loaded});
 
   final Workspace workspace;
   final TasksLoaded loaded;
 
+  @override
+  State<_Board> createState() => _BoardState();
+}
+
+class _BoardState extends State<_Board> {
   static const _width = 280.0;
+
+  final _motion = ListMotion();
+
+  Workspace get workspace => widget.workspace;
+  TasksLoaded get loaded => widget.loaded;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final columns = workspace.tasks.columns();
+    _motion.update({for (final group in columns) group.name: loaded.groups[group]!});
     return ListView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.only(bottom: Space.lg),
@@ -468,11 +481,12 @@ class _Board extends StatelessWidget {
                     itemCount: loaded.groups[group]!.length,
                     itemBuilder: (context, at) {
                       final key = loaded.groups[group]![at];
-                      return TaskRow(
+                      return MotionItem(
                         key: ValueKey(key),
-                        workspace: workspace,
-                        rowKey: key,
-                        card: true,
+                        motion: _motion,
+                        list: group.name,
+                        id: key,
+                        child: TaskRow(workspace: workspace, rowKey: key, card: true),
                       );
                     },
                   ),

@@ -1,7 +1,8 @@
 // The date and time pickers in the app's own colours and corners, and Settings → Advanced
-// showing its body at once with a fade, not by growing.
+// growing its body open with a fade and easing it shut.
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
+import 'package:cortexmd/src/ui/motion.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/tokens.dart';
 import 'package:flutter/material.dart';
@@ -35,7 +36,7 @@ void main() {
     });
   }
 
-  testWidgets('Advanced opens at full height at once, fading in', (tester) async {
+  Future<void> openSettings(WidgetTester tester) async {
     await pumpShell(tester);
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -44,24 +45,58 @@ void main() {
         .first;
     await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
     await tester.pumpAndSettle();
+  }
+
+  final body = find.descendant(of: find.byType(AdvancedSettings), matching: find.byType(Reveal));
+
+  double opacityOf(WidgetTester tester) => tester
+      .widget<FadeTransition>(
+        find.descendant(of: body, matching: find.byType(FadeTransition)).first,
+      )
+      .opacity
+      .value;
+
+  testWidgets('Advanced opens at its full height at once, fading in', (tester) async {
+    await openSettings(tester);
     expect(find.text('Save token'), findsNothing);
 
     await tester.tap(find.text('Advanced'));
-    // One frame in: the body is laid out in full, only its opacity is still rising.
     await tester.pump();
+    // Laid out whole in the first frame; its sections may still load and grow later.
+    expect(tester.getSize(body).height, greaterThan(100));
     await tester.pump(const Duration(milliseconds: 16));
-    // The outermost Opacity is the fade.
-    final body = find
-        .descendant(of: find.byType(AdvancedSettings), matching: find.byType(Opacity))
-        .first;
-    expect(tester.widget<Opacity>(body).opacity, inInclusiveRange(0.01, 0.99));
-    expect(
-      find.descendant(of: find.byType(AdvancedSettings), matching: find.byType(AnimatedSize)),
-      findsNothing,
-    );
+
+    expect(opacityOf(tester), inInclusiveRange(0.01, 0.99));
     expect(find.text('GitHub'), findsOneWidget);
 
     await tester.pumpAndSettle();
-    expect(tester.widget<Opacity>(body).opacity, 1);
+    expect(opacityOf(tester), 1);
+  });
+
+  testWidgets('Advanced shuts at once', (tester) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Advanced'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Advanced'));
+    await tester.pump();
+
+    expect(find.text('GitHub'), findsNothing);
+    expect(tester.getSize(body).height, 0);
+  });
+
+  testWidgets('Advanced opens and closes at once under reduced motion', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await openSettings(tester);
+
+    await tester.tap(find.text('Advanced'));
+    await tester.pump();
+    expect(find.text('GitHub'), findsOneWidget);
+    await tester.tap(find.text('Advanced'));
+    await tester.pump();
+    expect(find.text('GitHub'), findsNothing);
   });
 }

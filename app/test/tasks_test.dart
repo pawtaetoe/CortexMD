@@ -29,6 +29,34 @@ Future<FakeBackend> _openTasks(WidgetTester tester, {FakeBackend? backend}) asyn
   return fake;
 }
 
+// The overdue task, whose key is `_overdue`, made due today and the tasks read again: its
+// card moves from the Overdue column to the head of Today's, above the cards there.
+const _overdue = 'Projects/Native app.md:4';
+
+Future<void> _dueToday(FakeBackend fake, TasksState tasks) async {
+  final at = fake.taskItems.indexWhere((task) => taskRowKey(task) == _overdue);
+  final task = fake.taskItems[at];
+  fake.taskItems[at] = taskItem(
+    task.path,
+    task.title,
+    task.text,
+    line: task.line,
+    due: tasks.today,
+    priority: task.priority,
+  );
+  await tasks.reload();
+}
+
+double _opacity(WidgetTester tester, Finder card) =>
+    tester.widget<Opacity>(find.descendant(of: card, matching: find.byType(Opacity)).first).opacity;
+
+// How far down a card shows from where it is laid out.
+double _slide(WidgetTester tester, Finder card) => tester
+    .widget<Transform>(find.descendant(of: card, matching: find.byType(Transform)).first)
+    .transform
+    .getTranslation()
+    .y;
+
 Finder _row(String text) => find.ancestor(of: find.text(text), matching: find.byType(TaskRow));
 
 Finder _box(String text) => find.descendant(of: _row(text), matching: find.byType(Checkbox));
@@ -144,6 +172,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel(RegExp('^No date, ')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a card that changes column fades in at its new one, once', (tester) async {
+      final fake = await _openTasks(tester);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+      final tasks = shellWorkspace(tester).tasks;
+      final card = find.byKey(const ValueKey(_overdue));
+      expect(_opacity(tester, card), 1);
+
+      await _dueToday(fake, tasks);
+      await tester.pump();
+      expect(_opacity(tester, card), 0);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_opacity(tester, card), inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(_opacity(tester, card), 1);
+
+      // The same tasks read again are no change, so no second fade.
+      await tasks.reload();
+      await tester.pump();
+      expect(_opacity(tester, card), 1);
+    });
+
+    testWidgets('the cards a card joins above slide down from where they showed', (tester) async {
+      final fake = await _openTasks(tester);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+      final tasks = shellWorkspace(tester).tasks;
+      final below = find.byKey(const ValueKey('Journal.md:6'));
+      expect(_slide(tester, below), 0);
+
+      await _dueToday(fake, tasks);
+      await tester.pump();
+      await tester.pump();
+      // It showed where the arriving card now is, one card's height higher.
+      expect(_slide(tester, below), lessThan(0));
+      expect(_opacity(tester, below), 1);
+      await tester.pumpAndSettle();
+      expect(_slide(tester, below), 0);
     });
 
     testWidgets('a tag filter keeps its tasks, and Show all tasks clears it', (tester) async {

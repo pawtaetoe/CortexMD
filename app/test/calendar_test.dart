@@ -238,6 +238,41 @@ void main() {
     expect(find.textContaining('today'), findsWidgets);
   });
 
+  testWidgets('switching the mode crossfades the two views, then leaves the new one', (
+    tester,
+  ) async {
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    final month = find.byKey(const ValueKey(CalendarMode.month));
+    final week = find.byKey(const ValueKey(CalendarMode.week));
+    expect(month, findsOneWidget);
+
+    await tester.tap(find.text('Week'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(month, findsOneWidget);
+    expect(week, findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(month, findsNothing);
+    expect(week, findsOneWidget);
+  });
+
+  testWidgets('switching the mode under reduced motion swaps the view at once', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+
+    await tester.tap(find.text('Week'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.byKey(const ValueKey(CalendarMode.month)), findsNothing);
+    expect(find.byKey(const ValueKey(CalendarMode.week)), findsOneWidget);
+  });
+
   testWidgets('Week shows long titles in narrow overlapping blocks, whole on hover', (
     tester,
   ) async {

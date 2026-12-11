@@ -342,18 +342,14 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
                 ],
               ),
             ),
-            AnimatedSize(
-              duration: Motion.switchFor(context),
-              curve: Motion.curve,
-              alignment: Alignment.topCenter,
-              child: _viewing == hook.id
-                  ? HookDeliveries(
-                      key: ValueKey(hook.id),
-                      workspace: widget.workspace,
-                      repo: widget.repo,
-                      hook: hook,
-                    )
-                  : const SizedBox(width: double.infinity),
+            Reveal(
+              open: _viewing == hook.id,
+              child: HookDeliveries(
+                key: ValueKey(hook.id),
+                workspace: widget.workspace,
+                repo: widget.repo,
+                hook: hook,
+              ),
             ),
           ],
         AddRow(

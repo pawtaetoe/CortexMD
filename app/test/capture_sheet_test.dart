@@ -173,6 +173,59 @@ void main() {
     expect(find.byType(CaptureSheet), findsNothing);
   });
 
+  group('dragging the sheet', () {
+    double top(WidgetTester tester) => tester.getTopLeft(find.byType(CaptureSheet)).dy;
+
+    testWidgets('a short slow drag springs back open once let go', (tester) async {
+      await _openSheet(tester);
+      final open = top(tester);
+
+      await tester.timedDrag(find.text('Quick capture'), const Offset(0, 80), Durations.long4);
+      await tester.pump(const Duration(milliseconds: 16));
+
+      expect(top(tester), greaterThan(open + 1));
+
+      await tester.pumpAndSettle();
+
+      expect(top(tester), closeTo(open, 0.5));
+    });
+
+    testWidgets('a flick down keeps going and closes it', (tester) async {
+      await _openSheet(tester);
+
+      await tester.fling(find.text('Quick capture'), const Offset(0, 120), 1500);
+      await tester.pump();
+      final letGo = top(tester);
+      await tester.pump(const Duration(milliseconds: 16));
+
+      // On at about the flick's speed, 1500 pixels a second, not from a standstill.
+      expect(top(tester), greaterThan(letGo + 15));
+
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CaptureSheet), findsNothing);
+    });
+
+    testWidgets('a finger catches it while it opens, and it stays with the finger', (tester) async {
+      await pumpShell(tester, size: _phone);
+      await tester.tap(_captureItem);
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 40));
+
+      final finger = await tester.startGesture(tester.getCenter(find.text('Quick capture')));
+      await finger.moveBy(const Offset(0, 30));
+      await finger.moveBy(const Offset(0, 10));
+      await tester.pump();
+      final held = top(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(top(tester), held);
+
+      await finger.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('render scope', () {
     testWidgets('typing rebuilds Save alone', (tester) async {
       await _openSheet(tester);

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../list_motion.dart';
 import '../pressable.dart';
 import '../tokens.dart';
 import 'folder_table.dart';
@@ -15,18 +16,37 @@ import 'relation_picker.dart';
 const _lineHeight = 36.0;
 const _headingHeight = 40.0;
 
-class FolderList extends StatelessWidget {
+// Stands for a group's heading among the lines' ids; no page path starts with it.
+const _headingId = '\u0000';
+
+class FolderList extends StatefulWidget {
   const FolderList({super.key, required this.folder, required this.links});
 
   final FolderState folder;
   final FolderLinks links;
 
   @override
+  State<FolderList> createState() => _FolderListState();
+}
+
+class _FolderListState extends State<FolderList> {
+  // A re-sorted line slides from where it showed; one new to the list fades in.
+  final _motion = ListMotion(
+    extentOf: (id) => id.startsWith(_headingId) ? _headingHeight : _lineHeight,
+  );
+
+  FolderState get folder => widget.folder;
+  FolderLinks get links => widget.links;
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
     builder: (context, _) {
       final rows = folder.rows.value;
-      if (rows.isEmpty) return const NoMatches();
+      if (rows.isEmpty) {
+        _motion.update(const {'': <String>[]});
+        return const NoMatches();
+      }
       final view = folder.view.value;
       final group = view.group;
       final shown = [
@@ -41,15 +61,28 @@ class FolderList extends StatelessWidget {
           for (final each in groupRows(rows, group))
             if (each.rows.isNotEmpty) ...[each, ...each.rows],
       ];
+      // Grouped lines slide within one list, so a line moving between groups slides past
+      // the headings.
+      _motion.update({
+        '': [
+          for (final item in items)
+            switch (item) {
+              final RowGroup heading => '$_headingId${heading.value}',
+              final FolderRow row => row.path,
+              _ => '',
+            },
+        ],
+      });
       return ListView.builder(
         itemCount: items.length,
         itemBuilder: (context, index) => switch (items[index]) {
           final RowGroup heading => _Heading(group: heading),
-          final FolderRow row => _Line(
+          final FolderRow row => MotionItem(
             key: ValueKey(row.path),
-            row: row,
-            shown: shown,
-            links: links,
+            motion: _motion,
+            list: '',
+            id: row.path,
+            child: _Line(row: row, shown: shown, links: links),
           ),
           _ => const SizedBox.shrink(),
         },
@@ -90,7 +123,7 @@ class _Heading extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({super.key, required this.row, required this.shown, required this.links});
+  const _Line({required this.row, required this.shown, required this.links});
 
   final FolderRow row;
   final List<String> shown;

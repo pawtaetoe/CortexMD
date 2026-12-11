@@ -12,6 +12,7 @@ import 'pressable.dart';
 import 'shell.dart';
 import 'tokens.dart';
 import 'vaults/vault_panel.dart';
+import 'wheel_scroll.dart';
 
 // The pickers' corners, a little rounder than a menu's.
 const _pickerRadius = 10.0;
@@ -86,6 +87,7 @@ class _CortexMdAppState extends State<CortexMdApp> {
     return MaterialApp(
       title: 'CortexMD',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const WheelScrollBehavior(),
       theme: _theme(Palette.light, Brightness.light),
       darkTheme: _theme(Palette.dark, Brightness.dark),
       // Above the navigator, so dialogs and overlays take the chosen theme too.

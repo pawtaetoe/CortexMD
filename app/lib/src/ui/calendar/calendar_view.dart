@@ -13,6 +13,7 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../layout.dart';
+import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
@@ -126,23 +127,34 @@ class _CalendarViewState extends State<CalendarView> {
                 onKeyEvent: _key,
                 child: ListenableBuilder(
                   listenable: Listenable.merge([_calendar.mode, _calendar.day, _calendar.data]),
-                  builder: (context, _) => switch (_calendar.mode.value) {
-                    CalendarMode.month => _MonthGrid(
-                      calendar: _calendar,
-                      onNewEvent: _newEvent,
-                      onOpen: _open,
+                  // Month, Week and Agenda crossfade as one view, not cell by cell.
+                  builder: (context, _) => AnimatedSwitcher(
+                    duration: Motion.switchFor(context),
+                    switchInCurve: Motion.curve,
+                    switchOutCurve: Motion.curve,
+                    layoutBuilder: (current, previous) =>
+                        Stack(fit: StackFit.expand, children: [...previous, ?current]),
+                    child: KeyedSubtree(
+                      key: ValueKey(_calendar.mode.value),
+                      child: switch (_calendar.mode.value) {
+                        CalendarMode.month => _MonthGrid(
+                          calendar: _calendar,
+                          onNewEvent: _newEvent,
+                          onOpen: _open,
+                        ),
+                        CalendarMode.week => _WeekColumns(
+                          calendar: _calendar,
+                          onNewEvent: _newEvent,
+                          onOpen: _open,
+                        ),
+                        CalendarMode.agenda => _Agenda(
+                          calendar: _calendar,
+                          onNewEvent: _newEvent,
+                          onOpen: _open,
+                        ),
+                      },
                     ),
-                    CalendarMode.week => _WeekColumns(
-                      calendar: _calendar,
-                      onNewEvent: _newEvent,
-                      onOpen: _open,
-                    ),
-                    CalendarMode.agenda => _Agenda(
-                      calendar: _calendar,
-                      onNewEvent: _newEvent,
-                      onOpen: _open,
-                    ),
-                  },
+                  ),
                 ),
               ),
             ),

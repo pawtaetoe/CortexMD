@@ -171,6 +171,7 @@ class _PagePickerState extends State<PagePicker> {
     return PanelCard(
       label: widget.heading,
       width: 480,
+      scrolls: false,
       child: Padding(
         padding: const EdgeInsets.all(Space.lg),
         child: Column(

@@ -367,9 +367,6 @@ class _RowActionsState extends State<_RowActions> {
   }
 }
 
-// How long a drag rests on a folded page before it unfolds (React's UNFOLD_DELAY_MS).
-const unfoldDelay = Duration(milliseconds: 600);
-
 // Drags the row's page, and takes another page dropped on it inside. On a phone the drag
 // starts with a long press; let go without moving, the press opens the page menu instead.
 class _Dragging extends StatefulWidget {
@@ -414,7 +411,8 @@ class _DraggingState extends State<_Dragging> {
   bool _entered(String page) {
     if (!canMoveTo(page, widget.path)) return false;
     _resting?.cancel();
-    _resting = Timer(unfoldDelay, () => widget.onRest?.call());
+    // A drag resting on a folded page unfolds it (React's UNFOLD_DELAY_MS).
+    _resting = Timer(Motion.hoverIntent, () => widget.onRest?.call());
     return true;
   }
 

@@ -67,11 +67,12 @@ class _PressableState extends State<Pressable> {
         : widget.fill ?? palette.hover.withAlpha(0);
     return Semantics(
       button: true,
+      enabled: widget.onPressed != null,
       selected: widget.selected,
       label: widget.label,
+      // Focusable even when off, so the keyboard finds it; it does nothing then.
       child: FocusableActionDetector(
         focusNode: widget.focusNode,
-        enabled: widget.onPressed != null,
         actions: _actions,
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),

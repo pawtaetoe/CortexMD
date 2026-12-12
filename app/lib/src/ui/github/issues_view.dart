@@ -90,7 +90,12 @@ class _IssuesViewState extends State<IssuesView> {
         children: [
           // A phone puts the repository, Refresh and its admin under the title.
           if (phone) ...[
-            Row(children: [title, const Spacer(), newIssue]),
+            Row(
+              children: [
+                Expanded(child: title),
+                newIssue,
+              ],
+            ),
             const SizedBox(height: Space.sm),
             Wrap(
               spacing: Space.sm,

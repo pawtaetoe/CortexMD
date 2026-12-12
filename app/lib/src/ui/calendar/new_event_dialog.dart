@@ -23,27 +23,6 @@ Future<(String, String)?> showNewEvent(
   (context) => _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide),
 );
 
-// A field under its label, as SettingsField sets its own.
-class _Labelled extends StatelessWidget {
-  const _Labelled(this.label, this.field);
-
-  final String label;
-  final Widget field;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
-      ),
-      const SizedBox(height: Space.xs),
-      field,
-    ],
-  );
-}
-
 class _NewEvent extends StatefulWidget {
   const _NewEvent({required this.day, required this.calendar, required this.side});
 
@@ -135,9 +114,9 @@ class _NewEventState extends State<_NewEvent> {
               onSubmitted: (_) => _create(),
             ),
             const SizedBox(height: Space.md),
-            _Labelled(
+            SettingsLabel(
               'Date',
-              PickerField(
+              child: PickerField(
                 kind: DateKind.date,
                 label: 'Date',
                 value: _date,
@@ -149,9 +128,9 @@ class _NewEventState extends State<_NewEvent> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: _Labelled(
+                  child: SettingsLabel(
                     'Time (optional)',
-                    PickerField(
+                    child: PickerField(
                       kind: DateKind.time,
                       label: 'Time',
                       value: _time,
@@ -163,9 +142,9 @@ class _NewEventState extends State<_NewEvent> {
                 ),
                 const SizedBox(width: Space.md),
                 Expanded(
-                  child: _Labelled(
+                  child: SettingsLabel(
                     'Ends (optional)',
-                    PickerField(
+                    child: PickerField(
                       kind: DateKind.time,
                       label: 'Ends',
                       value: _endTime,

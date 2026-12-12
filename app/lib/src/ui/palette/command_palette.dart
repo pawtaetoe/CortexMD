@@ -64,8 +64,14 @@ class _PaletteMotionState extends State<_PaletteMotion> with SingleTickerProvide
   void didUpdateWidget(_PaletteMotion old) {
     super.didUpdateWidget(old);
     if (widget.open == old.open) return;
+    final target = widget.open ? 1.0 : 0.0;
+    // Reduced motion: a short, even fade, from where it shows.
+    if (Motion.reduced(context)) {
+      _motion.animateTo(target, duration: Motion.overlay, curve: Curves.linear);
+      return;
+    }
     // From where it shows, at the speed it has, so a quick close or reopen turns smoothly.
-    _motion.animateWith(Motion.pop(_motion.value, widget.open ? 1 : 0, _motion.velocity));
+    _motion.animateWith(Motion.pop(_motion.value, target, _motion.velocity));
   }
 
   // Taken away once closed.
@@ -243,9 +249,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   color: colours.raised,
                   borderRadius: BorderRadius.circular(Space.radiusLg),
                   border: Border.all(color: colours.border),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x331C1917), blurRadius: 48, offset: Offset(0, 24)),
-                  ],
+                  boxShadow: Elevation.overlay(colours),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Material(

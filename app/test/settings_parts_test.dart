@@ -1,5 +1,6 @@
 // Settings' shared rows: a phone stacks a setting's control under its words and lets the
-// explanation run in full, and a field asks for the keyboard and autofill it is given.
+// explanation run in full, a field asks for the keyboard and autofill it is given, and screen
+// readers hear each field and lone switch once, by its name.
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -74,5 +75,69 @@ void main() {
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.keyboardType, TextInputType.emailAddress);
     expect(field.autofillHints, [AutofillHints.email]);
+  });
+
+  testWidgets('a field is a text field named by its label, read once', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await _pump(
+      tester,
+      SettingsField(controller: controller, label: 'Email'),
+      size: const Size(1440, 900),
+    );
+
+    expect(
+      tester.getSemantics(find.byType(TextField)),
+      isSemantics(label: 'Email', isTextField: true),
+    );
+    // The visible name above it isn't a second node.
+    expect(find.bySemanticsLabel('Email'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('a switch in a row is read out with the row’s name', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(
+      tester,
+      SettingsRow(
+        label: 'Check spelling',
+        detail: 'Underlines misspelled words.',
+        child: Switch(value: true, onChanged: (_) {}),
+      ),
+      size: const Size(1440, 900),
+    );
+
+    expect(
+      tester.getSemantics(find.byType(Switch)),
+      isSemantics(
+        label: 'Check spelling\nUnderlines misspelled words.',
+        hasToggledState: true,
+        isToggled: true,
+      ),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('a row of several controls keeps a node for each', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(
+      tester,
+      SettingsRow(
+        label: 'Person',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(onPressed: () {}, child: const Text('Edit')),
+            TextButton(onPressed: () {}, child: const Text('Remove')),
+          ],
+        ),
+      ),
+      size: const Size(1440, 900),
+    );
+
+    expect(tester.getSemantics(find.text('Edit')), isNot(isSemantics(label: 'Person')));
+    expect(find.bySemanticsLabel('Remove'), findsOneWidget);
+    semantics.dispose();
   });
 }

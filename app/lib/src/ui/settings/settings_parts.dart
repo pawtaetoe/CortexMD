@@ -81,30 +81,57 @@ class SettingsRow extends StatelessWidget {
       ],
     );
     // A phone stacks the control under its words, so the explanation keeps the full width.
-    if (isPhone(context)) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: Space.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            words,
-            const SizedBox(height: Space.sm),
-            Align(alignment: Alignment.centerLeft, child: child),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.sm),
-      child: Row(
-        children: [
-          Expanded(child: words),
-          const SizedBox(width: Space.md),
-          child,
-        ],
-      ),
-    );
+    final row = isPhone(context)
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                words,
+                const SizedBox(height: Space.sm),
+                Align(alignment: Alignment.centerLeft, child: child),
+              ],
+            ),
+          )
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.sm),
+            child: Row(
+              children: [
+                Expanded(child: words),
+                const SizedBox(width: Space.md),
+                child,
+              ],
+            ),
+          );
+    // A lone switch, box or value is read out once, with its name. Rows of several
+    // controls, like a strip of choices, keep a node for each.
+    final single = child is Switch || child is Checkbox || child is SettingsValue;
+    return single ? MergeSemantics(child: row) : row;
   }
+}
+
+// A field's name above it. Screen readers hear the name from the field itself, so they
+// skip this one.
+class SettingsLabel extends StatelessWidget {
+  const SettingsLabel(this.label, {super.key, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ExcludeSemantics(
+        child: Text(
+          label,
+          style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
+        ),
+      ),
+      const SizedBox(height: Space.xs),
+      child,
+    ],
+  );
 }
 
 class SettingsField extends StatelessWidget {
@@ -150,15 +177,12 @@ class SettingsField extends StatelessWidget {
       borderRadius: BorderRadius.circular(Space.radiusSm),
       borderSide: BorderSide(color: colour),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: Font.small, color: palette.muted),
-        ),
-        const SizedBox(height: Space.xs),
-        TextField(
+    return SettingsLabel(
+      label,
+      child: Semantics(
+        label: label,
+        textField: true,
+        child: TextField(
           controller: controller,
           focusNode: focusNode,
           onSubmitted: onSubmitted,
@@ -182,14 +206,14 @@ class SettingsField extends StatelessWidget {
             hintStyle: TextStyle(color: palette.faint),
             filled: true,
             fillColor: palette.raised,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 9),
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
             enabledBorder: border(palette.fieldLine),
             focusedBorder: border(palette.focus),
             suffixIcon: suffix,
             suffixIconConstraints: const BoxConstraints(),
           ),
         ),
-      ],
+      ),
     );
   }
 }

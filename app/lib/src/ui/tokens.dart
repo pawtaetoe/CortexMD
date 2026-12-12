@@ -2,6 +2,8 @@
 // src/tabs): warm stone neutrals, one indigo accent, 6-10 px radii, hairline borders.
 import 'package:flutter/widgets.dart';
 
+import 'layout.dart';
+
 // Tailwind's stone, indigo and status colours the React app uses.
 abstract final class Hue {
   static const stone50 = Color(0xFFFAFAF9);
@@ -141,11 +143,18 @@ class Palette {
     attention: Hue.amber400,
   );
 
+  // A control that is off: faded to this share.
+  static const disabledOpacity = 0.55;
+  static const clear = Color(0x00000000);
+
+  // Tag and status fills with their ink, at 4.5:1 or more.
+  Tones get tones => identical(this, dark) ? Tones.dark : Tones.light;
+
   // A callout's accent by its kind, as src/styles.css tints them.
   Color callout(String kind) => switch (kind.toUpperCase()) {
     'TIP' => Hue.emerald600,
     'WARNING' => Hue.amber600,
-    'ERROR' => Hue.rose600,
+    'ERROR' => error,
     _ => accent,
   };
 
@@ -153,10 +162,75 @@ class Palette {
       MediaQuery.platformBrightnessOf(context) == Brightness.dark ? dark : light;
 }
 
+// A soft fill and the ink read on it.
+typedef Tone = ({Color fill, Color ink});
+
+// Tailwind's 100 fills under 800 ink in light, 950 fills under 200 ink in dark.
+@immutable
+class Tones {
+  const Tones._({
+    required this.neutral,
+    required this.blue,
+    required this.amber,
+    required this.green,
+    required this.red,
+  });
+
+  final Tone neutral;
+  final Tone blue;
+  final Tone amber;
+  final Tone green;
+  final Tone red;
+
+  List<Tone> get all => [neutral, blue, amber, green, red];
+
+  static const light = Tones._(
+    neutral: (fill: Hue.stone100, ink: Hue.stone700),
+    blue: (fill: Color(0xFFE0E7FF), ink: Color(0xFF3730A3)),
+    amber: (fill: Color(0xFFFEF3C7), ink: Color(0xFF92400E)),
+    green: (fill: Color(0xFFD1FAE5), ink: Color(0xFF065F46)),
+    red: (fill: Color(0xFFFEE2E2), ink: Color(0xFF991B1B)),
+  );
+
+  static const dark = Tones._(
+    neutral: (fill: Hue.stone800, ink: Hue.stone200),
+    blue: (fill: Color(0xFF1E1B4B), ink: Hue.indigo200),
+    amber: (fill: Color(0xFF451A03), ink: Color(0xFFFDE68A)),
+    green: (fill: Color(0xFF022C22), ink: Color(0xFFA7F3D0)),
+    red: (fill: Color(0xFF450A0A), ink: Color(0xFFFECACA)),
+  );
+}
+
+// Shadows: `raised` for menus, cards and dragged rows; `overlay` for sheets, the palette and
+// notices. Darker in dark mode, where a stone shadow wouldn't show.
+abstract final class Elevation {
+  static const _raisedLight = [
+    BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
+  ];
+  static const _raisedDark = [
+    BoxShadow(color: Color(0x66000000), blurRadius: 20, offset: Offset(0, 6)),
+  ];
+  static const _overlayLight = [
+    BoxShadow(color: Color(0x331C1917), blurRadius: 32, offset: Offset(0, 12)),
+  ];
+  static const _overlayDark = [
+    BoxShadow(color: Color(0x80000000), blurRadius: 32, offset: Offset(0, 12)),
+  ];
+
+  static List<BoxShadow> raised(Palette palette) =>
+      identical(palette, Palette.dark) ? _raisedDark : _raisedLight;
+
+  static List<BoxShadow> overlay(Palette palette) =>
+      identical(palette, Palette.dark) ? _overlayDark : _overlayLight;
+}
+
 // Spacing on Tailwind's 4 px scale, and the shapes the React app uses.
 abstract final class Space {
+  static const xxs = 2.0;
   static const xs = 4.0;
+  static const tight = 6.0;
   static const sm = 8.0;
+  static const snug = 10.0;
   static const md = 12.0;
   static const lg = 16.0;
   static const xl = 24.0;
@@ -183,5 +257,14 @@ abstract final class Font {
   static const small = 12.0;
   static const body = 16.0;
   static const bodyHeight = 1.65;
+  // A panel's or dialog's heading.
+  static const heading = body + 2;
+  // A note's title.
   static const title = 34.0;
+
+  // Controls' text: a phone's body size, so it reads at arm's length.
+  static double uiFor(BuildContext context) => isPhone(context) ? body : ui;
+
+  // A view's own title, as Calendar's and Tasks'.
+  static double pageTitle(BuildContext context) => isPhone(context) ? 22 : 26;
 }

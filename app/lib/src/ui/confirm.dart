@@ -78,7 +78,7 @@ class _TypedPanelState extends State<_TypedPanel> {
             Text(
               widget.title,
               style: TextStyle(
-                fontSize: Font.body + 2,
+                fontSize: Font.heading,
                 fontWeight: FontWeight.w600,
                 color: palette.text,
               ),
@@ -86,7 +86,7 @@ class _TypedPanelState extends State<_TypedPanel> {
             const SizedBox(height: Space.sm),
             Text(
               widget.body,
-              style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+              style: TextStyle(fontSize: Font.uiFor(context), height: 1.5, color: palette.muted),
             ),
             const SizedBox(height: Space.md),
             Text(
@@ -102,7 +102,7 @@ class _TypedPanelState extends State<_TypedPanel> {
               onSubmitted: (_) {
                 if (_matches) Navigator.of(context).pop(true);
               },
-              style: TextStyle(fontSize: Font.ui, color: palette.text),
+              style: TextStyle(fontSize: Font.uiFor(context), color: palette.text),
               decoration: InputDecoration(
                 isDense: true,
                 hintText: widget.name,
@@ -151,7 +151,7 @@ class _ConfirmPanel extends StatelessWidget {
             Text(
               title,
               style: TextStyle(
-                fontSize: Font.body + 2,
+                fontSize: Font.heading,
                 fontWeight: FontWeight.w600,
                 color: palette.text,
               ),
@@ -159,7 +159,7 @@ class _ConfirmPanel extends StatelessWidget {
             const SizedBox(height: Space.sm),
             Text(
               body,
-              style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+              style: TextStyle(fontSize: Font.uiFor(context), height: 1.5, color: palette.muted),
             ),
             const SizedBox(height: Space.xl),
             Row(

@@ -298,6 +298,7 @@ class _TransferState extends State<_Transfer> {
     final space = widget.space;
     return PanelCard(
       label: 'Transfer ${space.name}',
+      scrolls: false,
       child: Padding(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(

@@ -148,6 +148,7 @@ class _VaultPanelState extends State<VaultPanel> {
     final problem = _problem;
     return PanelCard(
       label: 'Notes folders',
+      scrolls: false,
       child: Padding(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(

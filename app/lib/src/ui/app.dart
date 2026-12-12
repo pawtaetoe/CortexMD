@@ -1,5 +1,7 @@
 // The app's root: the theme, then a quiet opening screen while app-core opens the vault,
 // fading into the shell.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -215,7 +217,29 @@ class Themed extends StatelessWidget {
   );
 }
 
-class _Opening extends StatelessWidget {
+// How long an open runs before a spinner says it is still going; a quick one never shows it.
+const _slowOpen = Duration(milliseconds: 400);
+const _spinner = 16.0;
+
+// A small spinner fading in; a still arc under reduced motion.
+class _Spinner extends StatelessWidget {
+  const _Spinner({required this.colour});
+
+  final Color colour;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = Motion.reduced(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Motion.view,
+      builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+      child: CircularProgressIndicator(value: reduced ? 0.75 : null, strokeWidth: 2, color: colour),
+    );
+  }
+}
+
+class _Opening extends StatefulWidget {
   const _Opening({required this.failure, required this.onRetry, required this.onChoose});
 
   final String? failure;
@@ -224,10 +248,48 @@ class _Opening extends StatelessWidget {
   final VoidCallback? onChoose;
 
   @override
+  State<_Opening> createState() => _OpeningState();
+}
+
+class _OpeningState extends State<_Opening> {
+  Timer? _timer;
+  var _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.failure == null) _wait();
+  }
+
+  @override
+  void didUpdateWidget(_Opening old) {
+    super.didUpdateWidget(old);
+    // Trying again starts a new wait.
+    if (widget.failure == null && old.failure != null) _wait();
+    if (widget.failure != null) {
+      _timer?.cancel();
+      _slow = false;
+    }
+  }
+
+  void _wait() {
+    _timer?.cancel();
+    _slow = false;
+    _timer = Timer(_slowOpen, () => setState(() => _slow = true));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final failure = this.failure;
-    final choose = onChoose;
+    final failure = widget.failure;
+    final choose = widget.onChoose;
+    final onRetry = widget.onRetry;
     final notes = onComputer(context) ? 'your notes folder' : 'your notes';
     Widget link(String label, VoidCallback onPressed) => Pressable(
       onPressed: onPressed,
@@ -248,12 +310,24 @@ class _Opening extends StatelessWidget {
                 failure == null ? 'Opening your notes…' : 'Couldn’t open $notes.',
                 style: TextStyle(fontSize: Font.body, color: palette.muted),
               ),
+              // Its room kept from the start, so the words don't move when it shows.
+              if (failure == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: Space.md),
+                  child: SizedBox.square(
+                    dimension: _spinner,
+                    child: _slow ? _Spinner(colour: palette.faint) : null,
+                  ),
+                ),
               if (failure != null) ...[
                 const SizedBox(height: Space.sm),
-                Text(
-                  failure,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: Font.ui, color: palette.error),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    failure,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: Font.ui, color: palette.error),
+                  ),
                 ),
                 const SizedBox(height: Space.md),
                 Wrap(

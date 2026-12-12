@@ -41,8 +41,9 @@ Future<void> _showAs(WidgetTester tester, String view) async {
   await tester.pumpAndSettle();
   await tester.tap(find.bySemanticsLabel('Show as $view'));
   await tester.pumpAndSettle();
-  // A layout choice leaves the menu open, so close it.
-  await tester.tapAt(const Offset(1400, 880));
+  // A layout choice leaves the menu open, so close it. Escape, as a click outside would
+  // land on the menu, now as wide as its widest label.
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
   await tester.pumpAndSettle();
 }
 

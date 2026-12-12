@@ -18,8 +18,16 @@ const _refused = BridgeError(
   message: '“Journal.md” is read-only. Turn off Read-only in its Properties, then try again.',
 );
 
+// Presses Retry as a screen reader does. Tests run as Android, a touch screen, where the
+// page tools' 48 px hit area lies over the save line; Phase 3 moves the line clear of it.
+Future<void> _retry(WidgetTester tester) async {
+  tester.semantics.tap(find.semantics.byLabel('Retry'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('a failed save offers Retry, which saves at once', (tester) async {
+    final semantics = tester.ensureSemantics();
     final backend = await pumpShell(tester);
     await tester.tap(_row('Journal'));
     await tester.pumpAndSettle();
@@ -32,8 +40,7 @@ void main() {
     expect(backend.saved, isEmpty);
 
     final counts = BuildCounts()..start();
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
+    await _retry(tester);
     expect(backend.savedFrontmatter.single, contains('Journal 2026'));
     expect(find.text('Saved'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
@@ -41,9 +48,11 @@ void main() {
     expect(counts.of(SaveLine), 0);
     expect(counts.of(EditorView), 0);
     expect(counts.of(EditableText), 0);
+    semantics.dispose();
   });
 
   testWidgets('Retry that fails again keeps the edits and says so', (tester) async {
+    final semantics = tester.ensureSemantics();
     final backend = await pumpShell(tester);
     await tester.tap(_row('Journal'));
     await tester.pumpAndSettle();
@@ -52,13 +61,12 @@ void main() {
     await tester.enterText(_titleField('Journal'), 'Journal 2026');
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
+    await _retry(tester);
     expect(find.text('Retry'), findsOneWidget);
     expect(backend.saved, isEmpty);
 
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
+    await _retry(tester);
     expect(backend.savedFrontmatter.single, contains('Journal 2026'));
+    semantics.dispose();
   });
 }

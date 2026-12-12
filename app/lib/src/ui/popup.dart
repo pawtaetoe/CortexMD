@@ -1,8 +1,12 @@
 // Popups over the window (docs/03 §4, Look & Motion): a panel in the middle (dialogs) and a
 // menu under the button that opened it. Both pop open on `Motion.popSpring`, from 0.95 and
 // the edge nearest what opened them, and a quick close reverses from where they show; a
-// short fade alone under reduced motion. Esc or a click outside closes them.
+// short fade alone under reduced motion. Esc or a click outside closes them, and the focus
+// goes back to what opened them. On a phone a menu rises as a sheet.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'choice_strip.dart';
 import 'layout.dart';
@@ -37,15 +41,29 @@ Future<T?> _pop<T>(
   required Color backdrop,
   required RouteTransitionsBuilder transition,
   required WidgetBuilder builder,
-}) => Navigator.of(context, rootNavigator: true).push<T>(
-  _PopRoute<T>(
-    reduced: Motion.reduced(context),
-    barrierLabel: label,
-    barrierColor: backdrop,
-    transitionBuilder: transition,
-    pageBuilder: (context, _, _) => builder(context),
+}) => _returningFocus(
+  () => Navigator.of(context, rootNavigator: true).push<T>(
+    _PopRoute<T>(
+      reduced: Motion.reduced(context),
+      barrierLabel: label,
+      barrierColor: backdrop,
+      transitionBuilder: transition,
+      pageBuilder: (context, _, _) => builder(context),
+    ),
   ),
 );
+
+// Opens a popup with `open`, and once it closes gives the focus back to what had it, as
+// the button that opened it. Before the caller goes on, so a focus it moves wins.
+Future<T?> _returningFocus<T>(Future<T?> Function() open) async {
+  final trigger = FocusManager.instance.primaryFocus;
+  final result = await open();
+  // Gone with its widget, or turned off since: the focus stays where the route left it.
+  if (trigger != null && trigger.context != null && trigger.canRequestFocus) {
+    trigger.requestFocus();
+  }
+  return result;
+}
 
 // A phone's sheet rises this share of its height as it fades in.
 const _sheetRise = 0.04;
@@ -78,23 +96,25 @@ Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) {
   final navigator = Navigator.of(context);
   final localizations = MaterialLocalizations.of(context);
   final reduced = Motion.reduced(context);
-  return navigator.push(
-    _SheetRoute<T>(
-      builder: builder,
-      capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
-      isScrollControlled: true,
-      barrierLabel: localizations.scrimLabel,
-      barrierOnTapHint: localizations.scrimOnTapHint(localizations.bottomSheetLabel),
-      backgroundColor: Palette.of(context).raised,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
+  return _returningFocus(
+    () => navigator.push(
+      _SheetRoute<T>(
+        builder: builder,
+        capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
+        isScrollControlled: true,
+        barrierLabel: localizations.scrimLabel,
+        barrierOnTapHint: localizations.scrimOnTapHint(localizations.bottomSheetLabel),
+        backgroundColor: Palette.of(context).raised,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
+        ),
+        modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
+        transitionAnimationController: reduced ? null : _SheetMotion(vsync: navigator),
+        // Uncurved, so the sheet sits where the spring has it.
+        sheetAnimationStyle: reduced
+            ? null
+            : const AnimationStyle(curve: Curves.linear, reverseCurve: Curves.linear),
       ),
-      modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
-      transitionAnimationController: reduced ? null : _SheetMotion(vsync: navigator),
-      // Uncurved, so the sheet sits where the spring has it.
-      sheetAnimationStyle: reduced
-          ? null
-          : const AnimationStyle(curve: Curves.linear, reverseCurve: Curves.linear),
     ),
   );
 }
@@ -154,13 +174,22 @@ class _SheetMotion extends AnimationController {
 }
 
 // The raised card a panel sits in, named for screen readers; on a phone it fills the
-// screen inside the safe area, above the keyboard.
+// screen inside the safe area, above the keyboard. On a computer, what doesn't fit the
+// window scrolls.
 class PanelCard extends StatelessWidget {
-  const PanelCard({super.key, required this.label, required this.child, this.width = 420});
+  const PanelCard({
+    super.key,
+    required this.label,
+    required this.child,
+    this.width = 420,
+    this.scrolls = true,
+  });
 
   final String label;
   final Widget child;
   final double width;
+  // Off for a child that scrolls its own list in the height it is given.
+  final bool scrolls;
 
   @override
   Widget build(BuildContext context) {
@@ -202,11 +231,12 @@ class PanelCard extends StatelessWidget {
               color: palette.raised,
               borderRadius: BorderRadius.circular(Space.radius + 4),
               border: Border.all(color: palette.border),
-              boxShadow: const [
-                BoxShadow(color: Color(0x331C1917), blurRadius: 32, offset: Offset(0, 12)),
-              ],
+              boxShadow: Elevation.overlay(palette),
             ),
-            child: Material(type: MaterialType.transparency, child: child),
+            child: Material(
+              type: MaterialType.transparency,
+              child: scrolls ? SingleChildScrollView(child: child) : child,
+            ),
           ),
         ),
       ),
@@ -235,7 +265,7 @@ class PanelHeading extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: Font.body + 2,
+                fontSize: Font.heading,
                 fontWeight: FontWeight.w600,
                 color: palette.text,
               ),
@@ -245,7 +275,7 @@ class PanelHeading extends StatelessWidget {
         Pressable(
           onPressed: onClose,
           label: 'Close',
-          padding: EdgeInsets.all(phone ? 10 : 4),
+          padding: EdgeInsets.all(phone ? Space.snug : Space.xs),
           child: Icon(Icons.close, size: phone ? 24 : 16, color: palette.muted),
         ),
       ],
@@ -331,7 +361,7 @@ class MenuNoteRows extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     Widget line(String text) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xxs),
       child: Text(
         text,
         style: TextStyle(fontSize: Font.small, color: palette.muted, height: 1.35),
@@ -361,26 +391,60 @@ class MenuNoteRows extends StatelessWidget {
 
 // A menu under (or over, near the bottom) the widget at `context`, or from the window point
 // `at` (a right-click's); its entry's action runs after it closes. A null entry draws a
-// divider. A menu taller than the room it has scrolls.
+// divider. A menu taller than the room it has scrolls. On a phone it rises as a sheet.
 Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset? at}) async {
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final Rect anchor;
-  if (at != null) {
-    anchor = overlay.globalToLocal(at) & Size.zero;
+  final MenuEntry? chosen;
+  if (isPhone(context)) {
+    chosen = await showSheet<MenuEntry>(context, (_) => _MenuSheet(entries: entries));
   } else {
-    final box = context.findRenderObject()! as RenderBox;
-    anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final Rect anchor;
+    if (at != null) {
+      anchor = overlay.globalToLocal(at) & Size.zero;
+    } else {
+      final box = context.findRenderObject()! as RenderBox;
+      anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+    }
+    chosen = await _pop<MenuEntry>(
+      context,
+      label: 'Close menu',
+      backdrop: Palette.clear,
+      // The menu pops itself, as only it knows which way it opens.
+      transition: (_, _, _, child) => child,
+      builder: (_) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
+    );
   }
-  final chosen = await _pop<MenuEntry>(
-    context,
-    label: 'Close menu',
-    backdrop: const Color(0x00000000),
-    // The menu pops itself, as only it knows which way it opens.
-    transition: (_, _, _, child) => child,
-    builder: (_) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
-  );
   chosen?.action();
 }
+
+// A menu's width: 220, or its widest entry's label at the reader's text size, within the
+// window. Labels only, so a long hint or note wraps rather than widening it.
+double _menuWidth(BuildContext context, List<MenuItem?> entries) {
+  final scaler = MediaQuery.textScalerOf(context);
+  // As the rows' Material sets their text.
+  final style = Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: Font.uiFor(context));
+  var widest = 0.0;
+  for (final entry in entries) {
+    if (entry is! MenuEntry) continue;
+    final painter = TextPainter(
+      text: TextSpan(text: entry.label, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final icon = entry.icon == null ? 0.0 : _menuIcon + Space.sm;
+    final tick = entry.checked ? _menuIcon : 0.0;
+    widest = math.max(widest, painter.width + icon + tick);
+    painter.dispose();
+  }
+  // The row's padding either side, then the card's and its border.
+  final width = (widest + 2 * Space.sm + 2 * Space.xs + 2).ceilToDouble();
+  final room = MediaQuery.sizeOf(context).width - 2 * Space.lg;
+  return math.min(math.max(_menuMinWidth, width), math.max(_menuMinWidth, room));
+}
+
+const _menuMinWidth = 220.0;
+const _menuIcon = 15.0;
 
 class _Menu extends StatelessWidget {
   const _Menu({required this.anchor, required this.fromPoint, required this.entries});
@@ -390,16 +454,15 @@ class _Menu extends StatelessWidget {
   final bool fromPoint;
   final List<MenuItem?> entries;
 
-  static const _width = 220.0;
-
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final size = MediaQuery.sizeOf(context);
     final padding = MediaQuery.paddingOf(context);
-    final left = (fromPoint ? anchor.left : anchor.right - _width).clamp(
+    final width = _menuWidth(context, entries);
+    final left = (fromPoint ? anchor.left : anchor.right - width).clamp(
       Space.sm,
-      size.width - _width - Space.sm,
+      math.max<double>(Space.sm, size.width - width - Space.sm),
     );
     final below = anchor.bottom + 4 < size.height * 0.6;
     // The height its entries have: the gap to the window's edge, less the card's padding
@@ -415,7 +478,7 @@ class _Menu extends StatelessWidget {
           left: left,
           top: below ? anchor.bottom + 4 : null,
           bottom: below ? null : size.height - anchor.top + 4,
-          width: _width,
+          width: width,
           child: PopIn(
             progress: ModalRoute.of(context)!.animation!,
             // From the corner at the button's edge or the clicked point.
@@ -428,14 +491,12 @@ class _Menu extends StatelessWidget {
                 explicitChildNodes: true,
                 label: 'Menu',
                 child: Container(
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(Space.xs),
                   decoration: BoxDecoration(
                     color: palette.raised,
                     borderRadius: BorderRadius.circular(Space.radius),
                     border: Border.all(color: palette.border),
-                    boxShadow: const [
-                      BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
-                    ],
+                    boxShadow: Elevation.raised(palette),
                   ),
                   // A dialog route has no Material of its own: without one, text falls back
                   // to the debug style (yellow underlines).
@@ -443,38 +504,7 @@ class _Menu extends StatelessWidget {
                     type: MaterialType.transparency,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxHeight: room),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final (at, entry) in entries.indexed)
-                              switch (entry) {
-                                null => Divider(height: 9, thickness: 1, color: palette.border),
-                                MenuEntry() => _MenuRow(
-                                  entry: entry,
-                                  autofocus: at == entries.indexWhere((each) => each is MenuEntry),
-                                ),
-                                MenuChoices() => entry._row(),
-                                MenuNote() => MenuNoteRows(note: entry),
-                                MenuHeading(:final label) => Padding(
-                                  padding: const EdgeInsets.fromLTRB(Space.sm, 6, Space.sm, 2),
-                                  child: Semantics(
-                                    header: true,
-                                    child: Text(
-                                      label,
-                                      style: TextStyle(
-                                        fontSize: Font.small,
-                                        fontWeight: FontWeight.w500,
-                                        color: palette.muted,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              },
-                          ],
-                        ),
-                      ),
+                      child: _MenuBody(entries: entries),
                     ),
                   ),
                 ),
@@ -487,90 +517,205 @@ class _Menu extends StatelessWidget {
   }
 }
 
-class _MenuRow extends StatefulWidget {
-  const _MenuRow({required this.entry, required this.autofocus});
+// A phone's menu: the same rows in a sheet from the bottom, the chosen one ticked.
+class _MenuSheet extends StatelessWidget {
+  const _MenuSheet({required this.entries});
 
-  final MenuEntry entry;
-  final bool autofocus;
+  final List<MenuItem?> entries;
 
   @override
-  State<_MenuRow> createState() => _MenuRowState();
+  Widget build(BuildContext context) => Semantics(
+    scopesRoute: true,
+    explicitChildNodes: true,
+    label: 'Menu',
+    child: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.md),
+        child: _MenuBody(entries: entries),
+      ),
+    ),
+  );
 }
 
-class _MenuRowState extends State<_MenuRow> {
-  final _node = FocusNode();
+// A menu's rows, scrolling when taller than their room. Up and Down move through the
+// entries that are on, round from the last to the first; Home and End jump to the ends;
+// Escape closes.
+class _MenuBody extends StatefulWidget {
+  const _MenuBody({required this.entries});
+
+  final List<MenuItem?> entries;
+
+  @override
+  State<_MenuBody> createState() => _MenuBodyState();
+}
+
+class _MenuBodyState extends State<_MenuBody> {
+  // One per entry, null for the rest, so a row keeps its node across builds.
+  late final _nodes = [
+    for (final entry in widget.entries)
+      entry is MenuEntry ? FocusNode(debugLabel: entry.label) : null,
+  ];
+
+  // The entries the keyboard stops on, in order.
+  List<FocusNode> get _stops => [
+    for (final (at, entry) in widget.entries.indexed)
+      if (entry is MenuEntry && entry.enabled) _nodes[at]!,
+  ];
 
   @override
   void initState() {
     super.initState();
-    if (widget.autofocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _node.requestFocus();
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_stops case [final first, ...]) first.requestFocus();
+    });
   }
 
   @override
   void dispose() {
-    _node.dispose();
+    for (final node in _nodes) {
+      node?.dispose();
+    }
     super.dispose();
+  }
+
+  void _focus(FocusNode node, ScrollPositionAlignmentPolicy policy) {
+    node.requestFocus();
+    if (node.context case final row?) Scrollable.ensureVisible(row, alignmentPolicy: policy);
+  }
+
+  void _move(int by) {
+    final stops = _stops;
+    if (stops.isEmpty) return;
+    final at = stops.indexWhere((node) => node.hasFocus);
+    final next = at < 0 ? (by > 0 ? 0 : stops.length - 1) : (at + by) % stops.length;
+    _focus(
+      stops[next],
+      by > 0
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+          : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    );
+  }
+
+  void _end(bool last) {
+    final stops = _stops;
+    if (stops.isEmpty) return;
+    _focus(
+      last ? stops.last : stops.first,
+      last
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+          : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final entry = widget.entry;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
+        const SingleActivator(LogicalKeyboardKey.home): () => _end(false),
+        const SingleActivator(LogicalKeyboardKey.end): () => _end(true),
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+      },
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (at, entry) in widget.entries.indexed)
+              switch (entry) {
+                null => Divider(height: 9, thickness: 1, color: palette.border),
+                MenuEntry() => _MenuRow(entry: entry, focusNode: _nodes[at]!),
+                MenuChoices() => entry._row(),
+                MenuNote() => MenuNoteRows(note: entry),
+                MenuHeading(:final label) => Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.sm, Space.tight, Space.sm, Space.xxs),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: Font.small,
+                        fontWeight: FontWeight.w500,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              },
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({required this.entry, required this.focusNode});
+
+  final MenuEntry entry;
+  final FocusNode focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
     final colour = !entry.enabled
         ? palette.faint
         : entry.destructive
         ? palette.error
         : palette.text;
+    // Pressable says whether it is on; one node, with the tick, for screen readers.
     return Semantics(
       checked: entry.checked ? true : null,
-      child: Pressable(
-        focusNode: _node,
-        onPressed: entry.enabled ? () => Navigator.of(context).pop(entry) : null,
-        // A finger's height on a phone.
-        padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 13 : 7),
-        child: Row(
-          children: [
-            if (entry.icon case final icon?) ...[
-              Icon(icon, size: 15, color: palette.muted),
-              const SizedBox(width: Space.sm),
-            ],
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    entry.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.ui, color: colour),
-                  ),
-                  if (entry.hint case final hint?)
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: minHit(context)),
+        child: Pressable(
+          focusNode: focusNode,
+          onPressed: entry.enabled ? () => Navigator.of(context).pop(entry) : null,
+          // A finger's height on a phone.
+          padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 13 : 7),
+          child: Row(
+            children: [
+              if (entry.icon case final icon?) ...[
+                Icon(icon, size: _menuIcon, color: palette.muted),
+                const SizedBox(width: Space.sm),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      hint,
-                      style: TextStyle(fontSize: Font.small, color: palette.muted, height: 1.3),
+                      entry.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: Font.uiFor(context), color: colour),
                     ),
-                ],
-              ),
-            ),
-            if (entry.value case final value?) ...[
-              const SizedBox(width: Space.sm),
-              // Shrinks before the label does.
-              Flexible(
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.small, color: palette.muted),
+                    if (entry.hint case final hint?)
+                      Text(
+                        hint,
+                        style: TextStyle(fontSize: Font.small, color: palette.muted, height: 1.3),
+                      ),
+                  ],
                 ),
               ),
+              if (entry.value case final value?) ...[
+                const SizedBox(width: Space.sm),
+                // Shrinks before the label does.
+                Flexible(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: Font.small, color: palette.muted),
+                  ),
+                ),
+              ],
+              if (entry.checked) Icon(Icons.check, size: _menuIcon, color: palette.accent),
             ],
-            if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
-          ],
+          ),
         ),
       ),
     );
@@ -600,7 +745,10 @@ class _ChoicesRowState<T> extends State<_ChoicesRow<T>> {
     final palette = Palette.of(context);
     final choices = widget.choices;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 6 : 3),
+      padding: EdgeInsets.symmetric(
+        horizontal: Space.sm,
+        vertical: isPhone(context) ? Space.tight : 3,
+      ),
       // The strip goes under its label when the two don't fit side by side.
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
@@ -609,7 +757,7 @@ class _ChoicesRowState<T> extends State<_ChoicesRow<T>> {
         children: [
           Text(
             choices.label,
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
+            style: TextStyle(fontSize: Font.uiFor(context), color: palette.text),
           ),
           // Shrinks only where even a line of its own is too narrow (very large text).
           FittedBox(

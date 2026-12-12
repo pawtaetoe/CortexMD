@@ -1,5 +1,5 @@
-// The opening screen when the notes can't be opened: plain words, Try again, and on a
-// computer a way to another folder.
+// The opening screen: a spinner once an open is slow, and when the notes can't be opened,
+// plain words read out as they show, Try again, and on a computer a way to another folder.
 import 'dart:async';
 
 import 'package:cortexmd/src/core/backend.dart';
@@ -7,7 +7,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/shell.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -77,5 +77,45 @@ void main() {
     await tester.pumpWidget(CortexMdApp(start: () => Completer<Backend>().future));
     await tester.pump();
     expect(find.text('Opening your notes…'), findsOneWidget);
+  });
+
+  testWidgets('a spinner shows only once an open has taken 400 ms', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1440, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(CortexMdApp(start: () => Completer<Backend>().future));
+    final words = tester.getCenter(find.text('Opening your notes…'));
+
+    await tester.pump(const Duration(milliseconds: 399));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    // Its room was there from the start.
+    expect(tester.getCenter(find.text('Opening your notes…')), words);
+  });
+
+  testWidgets('a quick open never shows the spinner', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1440, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(CortexMdApp(start: () async => FakeBackend()));
+    for (var waited = 0; waited < 400; waited += 50) {
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(Shell), findsOneWidget);
+  });
+
+  testWidgets('what failed is read out when it shows', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(tester, const Size(1440, 900));
+    expect(
+      tester.getSemantics(find.text('The folder isn’t there.')),
+      isSemantics(isLiveRegion: true),
+    );
+    semantics.dispose();
   });
 }

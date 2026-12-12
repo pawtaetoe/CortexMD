@@ -638,7 +638,7 @@ class _CalloutEditorState extends State<_CalloutEditor> {
         children: [
           _PanelField(
             controller: _title,
-            hint: 'Title (Markdown)',
+            hint: 'Title',
             label: 'Callout title',
             onChanged: (title) => _set(title: title),
             onSubmitted: widget.editor.closePanel,

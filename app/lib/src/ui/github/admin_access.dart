@@ -223,10 +223,11 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
   @override
   Future<List<RepoRuleset>> load() => widget.workspace.backend.repoAdmin.rulesets(widget.repo);
 
+  // What a person reads; the values themselves (active, evaluate, disabled) go to GitHub.
   static String _enforcementName(String enforcement) => switch (enforcement) {
-    'active' => 'Active',
-    'evaluate' => 'Evaluate only',
-    _ => 'Disabled',
+    'active' => 'Rule is on',
+    'evaluate' => 'Trial only',
+    _ => 'Rule is off',
   };
 
   Future<void> _enforce(RepoRuleset ruleset, String enforcement) async {
@@ -243,7 +244,7 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
     await adminAct(
       widget.workspace,
       () => widget.workspace.backend.repoAdmin.setEnforcement(widget.repo, ruleset.id, enforcement),
-      '${ruleset.name} is now ${_enforcementName(enforcement).toLowerCase()}.',
+      '${ruleset.name}: ${_enforcementName(enforcement).toLowerCase()}.',
     );
     await reload();
   }
@@ -281,12 +282,14 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                 null => null,
                 final target => 'For ${_targetNames[target] ?? target}',
               },
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              // Wraps, as the plain words are longer than the old ones.
+              child: Wrap(
+                spacing: Space.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Builder(
                     builder: (context) => Pressable(
-                      label: 'Enforcement: ${_enforcementName(ruleset.enforcement)}',
+                      label: _enforcementName(ruleset.enforcement),
                       onPressed: () => showMenuFrom(context, [
                         for (final each in const ['active', 'evaluate', 'disabled'])
                           MenuEntry(
@@ -294,6 +297,8 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                             () => _enforce(ruleset, each),
                             checked: each == ruleset.enforcement,
                             destructive: each == 'disabled',
+                            // GitHub's own word, for those who look it up there.
+                            hint: 'GitHub: $each',
                           ),
                       ]),
                       child: Row(
@@ -308,7 +313,6 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                       ),
                     ),
                   ),
-                  const SizedBox(width: Space.sm),
                   Semantics(
                     expanded: _viewing == ruleset.id,
                     child: LabelButton(
@@ -351,8 +355,12 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
           value: _blockForcePush,
           onChanged: (on) => setState(() => _blockForcePush = on ?? false),
           title: Text(
-            'Block force pushes',
+            'Stop history being rewritten',
             style: TextStyle(fontSize: Font.ui, color: palette.text),
+          ),
+          subtitle: Text(
+            'Block force pushes',
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
           ),
         ),
         Align(

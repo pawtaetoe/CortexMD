@@ -93,17 +93,17 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
   void _saveAdminToken() {
     if (_adminToken.text.trim().isEmpty) return;
     final token = _adminToken.text.trim();
-    _run(() => _backend.repoAdmin.setToken(token), 'Admin token saved.');
+    _run(() => _backend.repoAdmin.setToken(token), 'Admin key saved.');
   }
 
   Future<void> _removeAdminToken() async {
     final sure = await confirm(
       context,
-      title: 'Remove the admin token?',
-      body: 'The repository admin screens close until an admin token is added again.',
+      title: 'Remove the admin key?',
+      body: 'The repository admin screens close until an admin key is added again.',
       action: 'Remove token',
     );
-    if (sure) await _run(_backend.repoAdmin.removeToken, 'Admin token removed.');
+    if (sure) await _run(_backend.repoAdmin.removeToken, 'Admin key removed.');
   }
 
   void _setRepos(List<String> repos, {bool agents = false}) =>
@@ -127,7 +127,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     if (choices.problem != null || unpicked.isEmpty) {
       setState(
         () => _problem = choices.problem != null
-            ? 'Couldn’t list your repositories. Type owner/name instead.'
+            ? 'Couldn’t list your repositories. Type the name as owner/repository.'
             : 'Every repository this token reaches is already chosen.',
       );
       return;
@@ -150,7 +150,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
       title: 'GitHub',
       note:
           'Bring issues from your repositories into CortexMD. Pages link to them, and edits '
-          'reach GitHub on the next refresh.',
+          'reach GitHub the next time it syncs.',
       children: [
         ...loadState(context),
         if (loaded != null) ...[
@@ -172,7 +172,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
               Expanded(
                 child: SettingsField(
                   controller: _token,
-                  label: loaded.$1.token == 'none' ? 'Work token' : 'Replace the work token',
+                  label: loaded.$1.token == 'none' ? 'Everyday key' : 'Replace the everyday key',
                   hint: 'github_pat_…',
                   obscure: true,
                   onSubmitted: (_) => _saveToken(),
@@ -266,10 +266,10 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
           ),
           const SizedBox(height: Space.lg),
           SettingsRow(
-            label: 'Admin token',
+            label: 'Admin key',
             detail: loaded.$2.token == 'none'
                 ? 'For managing repositories: secrets, collaborators, rulesets and settings. '
-                      'Keep it separate from the work token.'
+                      'Keep it separate from the everyday key.'
                 : '${_tokenWords(loaded.$2.token)}${loaded.$2.login == null ? '' : ', as ${loaded.$2.login}'}',
             child: loaded.$2.token == 'none'
                 ? const SizedBox.shrink()
@@ -286,14 +286,14 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
               Expanded(
                 child: SettingsField(
                   controller: _adminToken,
-                  label: loaded.$2.token == 'none' ? 'Admin token' : 'Replace the admin token',
+                  label: loaded.$2.token == 'none' ? 'Admin key' : 'Replace the admin key',
                   hint: 'github_pat_…',
                   obscure: true,
                   onSubmitted: (_) => _saveAdminToken(),
                 ),
               ),
               const SizedBox(width: Space.sm),
-              LabelButton('Save admin token', busy: _busy, onPressed: _saveAdminToken),
+              LabelButton('Save admin key', busy: _busy, onPressed: _saveAdminToken),
             ],
           ),
         ],

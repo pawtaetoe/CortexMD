@@ -176,7 +176,7 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       MenuEntry(
         'More…',
         () => showMenuFrom(context, [
-          MenuEntry('Copy file path', () => workspace.copyPath(path)),
+          MenuEntry('Copy location', () => workspace.copyPath(path)),
           MenuEntry('Copy page contents', () => workspace.copyContents(path)),
           if (computer) MenuEntry('Show in file manager', () => workspace.showInFileManager(path)),
         ]),
@@ -267,6 +267,7 @@ List<MenuItem> _agent(
           ),
       ]),
       value: accessLevels.firstWhere((each) => each.$1 == level).$2,
+      hint: 'Let an AI assistant read or edit this page',
       enabled: writes,
     ),
     if (workspace.canRequestReview(path))

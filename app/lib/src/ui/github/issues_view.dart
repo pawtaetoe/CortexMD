@@ -415,7 +415,7 @@ class _BoardColumns extends StatelessWidget {
     final where = to ?? 'No status';
     try {
       await workspace.issues.moveCard(card, to);
-      workspace.notices.say('Moving $number to $where. It reaches GitHub on the next refresh.');
+      workspace.notices.say('Moving $number to $where. It reaches GitHub the next time it syncs.');
     } on Object catch (error) {
       workspace.notices.error('Couldn’t move $number to $where. ${failureWords(error)}');
     }

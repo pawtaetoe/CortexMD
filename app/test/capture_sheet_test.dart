@@ -110,7 +110,7 @@ void main() {
   testWidgets('a line goes to today’s inbox page, which opens', (tester) async {
     final backend = await _openSheet(tester);
     expect(find.text('Quick capture'), findsOneWidget);
-    expect(find.text('Adds a line to today’s inbox page.'), findsOneWidget);
+    expect(find.text('Adds a line to today’s page.'), findsOneWidget);
     expect(find.text('What to capture'), findsOneWidget);
     // The field takes the keyboard at once.
     final focused = FocusManager.instance.primaryFocus?.context;

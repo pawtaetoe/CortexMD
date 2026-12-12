@@ -74,7 +74,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                 PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
                 const SizedBox(height: Space.xs),
                 Text(
-                  'Adds a line to today’s inbox page.',
+                  'Adds a line to today’s page.',
                   style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
                 ),
                 const SizedBox(height: Space.lg),

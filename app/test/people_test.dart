@@ -262,13 +262,13 @@ void main() {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
-      await _scrollTo(tester, find.text('Add peer'));
+      await _scrollTo(tester, find.text('Add a person'));
       expect(find.text('Kept on this device, as no server is set up.'), findsOneWidget);
       expect(find.text('grace@example.com, GitHub grace-h'), findsOneWidget);
 
       await tester.enterText(_field('Name'), 'Linus');
       await tester.enterText(_field('Email'), 'linus@example.com');
-      await _tapShown(tester, find.text('Add peer'));
+      await _tapShown(tester, find.text('Add a person'));
       expect(fake.people.peerList.last.name, 'Linus');
       expect(find.text('linus@example.com'), findsOneWidget);
 
@@ -289,7 +289,7 @@ void main() {
       fake.github.token = 'none';
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
-      await _scrollTo(tester, find.text('Add peer'));
+      await _scrollTo(tester, find.text('Add a person'));
       expect(find.text('GitHub username (optional)'), findsNothing);
       expect(find.textContaining('GitHub grace-h'), findsNothing);
       expect(find.textContaining('assign an issue'), findsNothing);
@@ -360,7 +360,7 @@ void main() {
       await _openAdvanced(tester);
       await _scrollTo(tester, find.text('Save token'));
 
-      final token = _field('Work token');
+      final token = _field('Everyday key');
       expect(tester.widget<TextField>(token).obscureText, isTrue);
       await tester.enterText(token, 'github_pat_test');
       await tester.tap(find.text('Save token'));

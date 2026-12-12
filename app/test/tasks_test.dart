@@ -347,8 +347,8 @@ void main() {
       await _openTasks(tester, backend: FakeBackend());
       expect(
         find.text(
-          'Tasks are to-do lines in your pages. Type [] and a space at the start of a line to '
-          'make one, and it shows up here.',
+          'Tasks are to-do lines in your pages. Start a line with a checkbox, from the / menu or '
+          'by typing [ ] and a space, and it shows up here.',
         ),
         findsOneWidget,
       );

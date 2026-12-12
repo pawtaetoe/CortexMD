@@ -315,8 +315,8 @@ class TasksListing extends StatelessWidget {
           ),
           TasksLoaded() when shown.isEmpty => _Empty(
             words:
-                'Tasks are to-do lines in your pages. Type [] and a space at the start of a '
-                'line to make one, and it shows up here.',
+                'Tasks are to-do lines in your pages. Start a line with a checkbox, from the / '
+                'menu or by typing [ ] and a space, and it shows up here.',
             action: 'New task',
             onAction: onNewTask,
           ),

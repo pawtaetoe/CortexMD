@@ -143,14 +143,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'You no longer have access to “Team”. Your unsynced edits are in orphaned/team, in your Synced pages.',
+        'You no longer have access to “Team”. Your edits that didn’t sync are kept in a separate copy, in your Synced pages.',
       ),
       findsOneWidget,
     );
     expect(counts.of(Sidebar), 0);
     expect(counts.of(VaultNoticeStack), 0);
 
-    await tester.tap(find.text('Open orphaned/team'));
+    await tester.tap(find.text('Open the kept copy'));
     await tester.pumpAndSettle();
     expect(_workspace(tester).tabs.currentPath.value, 'server:orphaned/team/Plans.md');
   });

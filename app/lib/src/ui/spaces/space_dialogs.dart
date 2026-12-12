@@ -249,9 +249,7 @@ Future<void> showRenameSpace(BuildContext context, Workspace workspace, SpaceInf
       context,
       (context) => _NameSpace(
         title: 'Rename ${space.name}',
-        words:
-            'Every member sees the new name. Links and agents keep reaching it as '
-            '@${space.slug}.',
+        words: 'Every member sees the new name. Links to it keep working.',
         action: 'Rename',
         initial: space.name,
         onName: (name) async => name == space.name || await workspace.renameSpace(space, name),

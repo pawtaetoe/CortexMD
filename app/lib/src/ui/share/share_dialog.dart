@@ -377,7 +377,9 @@ class _InviteState extends State<_Invite> {
                           onPressed: () => _pick(person),
                           child: _PersonLine(
                             name: person.name,
-                            detail: person.peer ? '${person.email}, a peer' : person.email,
+                            detail: person.peer
+                                ? '${person.email}, already shared with'
+                                : person.email,
                           ),
                         ),
                       if (guest)

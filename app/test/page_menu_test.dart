@@ -127,7 +127,13 @@ void main() {
       // The open page also lists the properties it can add (page_menu_properties_test), and
       // the agent entries after the strips, apart from the everyday ones.
       final added = ['Add property…'];
-      const agent = ['Agent', 'Agent access', 'Read only', 'Request agent review…'];
+      const agent = [
+        'Agent',
+        'Agent access',
+        'Let an AI assistant read or edit this page',
+        'Read only',
+        'Request agent review…',
+      ];
       final at = _everything.indexOf('Layout');
       final more = _everything.indexOf('More…');
       expect(_entries(tester), [
@@ -453,13 +459,13 @@ void main() {
       expect((tabs.tabs.value.first.target.value as PageTarget).path, 'Journal.md');
     });
 
-    testWidgets('Copy file path copies the path inside its side\'s vault', (tester) async {
+    testWidgets('Copy location copies the path inside its side\'s vault', (tester) async {
       String? copied;
       await pumpShell(tester, backend: FakeBackend(paired: true));
       _watchClipboard(tester, (text) => copied = text);
       await _rowMenu(tester, 'Roadmap');
       await _choose(tester, 'More…');
-      await _choose(tester, 'Copy file path');
+      await _choose(tester, 'Copy location');
       expect(copied, 'Roadmap.md');
       expect(find.text('Copied the file path.'), findsOneWidget);
     });

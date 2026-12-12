@@ -530,7 +530,7 @@ void main() {
 
     // A new diagram each round, drawn on a bridge worker, until its picture is in the page.
     // The math took the empty line's place, which now follows it.
-    final diagram = await _slash(tester, editor, empty + 1, 'Mermaid diagram');
+    final diagram = await _slash(tester, editor, empty + 1, 'Diagram');
     for (var round = 0; round < _rounds; round++) {
       final source = 'flowchart TD\n  A$round[Start] --> B{Check $round}\n  B --> C[Done]';
       final before = find

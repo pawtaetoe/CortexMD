@@ -112,7 +112,7 @@ class _SourceBlockState extends State<SourceBlock> {
     if (!_editing) {
       return Pressable(
         onPressed: _startEditing,
-        label: math ? 'Equation, edit its TeX' : 'Mermaid diagram, edit its source',
+        label: math ? 'Edit equation' : 'Edit diagram',
         padding: const EdgeInsets.symmetric(vertical: Space.xs),
         radius: Space.radius,
         child: drawn,
@@ -125,7 +125,7 @@ class _SourceBlockState extends State<SourceBlock> {
           onKeyEvent: _key,
           child: CodeBox(
             text: '',
-            label: math ? 'TeX' : 'Mermaid',
+            label: math ? 'Equation' : 'Diagram',
             palette: palette,
             child: TextField(
               controller: _source,

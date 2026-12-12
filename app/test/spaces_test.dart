@@ -196,7 +196,7 @@ void main() {
     await _spaceMenu(tester);
     await tester.tap(find.text('Rename…'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('keep reaching it as @team'), findsOneWidget);
+    expect(find.textContaining('Links to it keep working.'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'Crew');
     final counts = BuildCounts()..start();
     await tester.tap(find.text('Rename'));

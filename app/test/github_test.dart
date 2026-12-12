@@ -129,7 +129,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.github.statusMoves, [('octo/notes#12', 'Done')]);
       expect(
-        find.text('Moving #12 to Done. It reaches GitHub on the next refresh.'),
+        find.text('Moving #12 to Done. It reaches GitHub the next time it syncs.'),
         findsOneWidget,
       );
       expect(
@@ -190,7 +190,7 @@ void main() {
 
       expect(fake.github.edits.single.$1, 'octo/notes#9');
       expect(fake.github.edits.single.$2.state, 'closed');
-      expect(find.text('Closing #9. It reaches GitHub on the next refresh.'), findsOneWidget);
+      expect(find.text('Closing #9. It reaches GitHub the next time it syncs.'), findsOneWidget);
     });
 
     testWidgets('a conflicted edit names both sides and keeps mine', (tester) async {
@@ -359,7 +359,7 @@ void main() {
 
       expect(fake.github.created.single, ('octo/notes', 'Week view hour grid', ''));
       expect(
-        find.text('Queued “Week view hour grid”. It reaches GitHub on the next refresh.'),
+        find.text('Queued “Week view hour grid”. It reaches GitHub the next time it syncs.'),
         findsOneWidget,
       );
       expect(find.byType(PendingMark), findsWidgets);

@@ -71,7 +71,7 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
             title: 'Make ${widget.repo} $to?',
             body:
                 'Only people with access can see it. Stars and watchers from others are lost, '
-                'and forks of a public repository stay public.',
+                'and copies of a public repository stay public.',
             action: 'Make $to',
           );
     if (sure) await _change(RepoSettingsChange(visibility: to), '${widget.repo} is now $to.');
@@ -96,10 +96,16 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
     await reload();
   }
 
-  Widget _toggle(String label, bool value, RepoSettingsChange Function(bool on) change) {
+  Widget _toggle(
+    String label,
+    bool value,
+    RepoSettingsChange Function(bool on) change, {
+    String? detail,
+  }) {
     final palette = Palette.of(context);
     return SettingsRow(
       label: label,
+      detail: detail,
       child: Switch(
         value: value,
         activeTrackColor: palette.accentFill,
@@ -200,9 +206,10 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
             (on) => RepoSettingsChange(hasDiscussions: on),
           ),
           _toggle(
-            'Merge commits',
+            'Keep each step when merging',
             view.allowMergeCommit,
             (on) => RepoSettingsChange(allowMergeCommit: on),
+            detail: 'Merge commits',
           ),
           _toggle(
             'Squash merging',

@@ -78,8 +78,8 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
   void _setState(IssueDetail detail, String state) => _write(
     () => _github.editIssue(widget.issue, IssueEdit(state: state), detail.summary.updatedAt),
     state == 'closed'
-        ? 'Closing ${issueNumber(widget.issue)}. It reaches GitHub on the next refresh.'
-        : 'Reopening ${issueNumber(widget.issue)}. It reaches GitHub on the next refresh.',
+        ? 'Closing ${issueNumber(widget.issue)}. It reaches GitHub the next time it syncs.'
+        : 'Reopening ${issueNumber(widget.issue)}. It reaches GitHub the next time it syncs.',
   );
 
   void _sendComment() {
@@ -89,7 +89,7 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
       await _github.comment(widget.issue, body);
       _comment.clear();
       return null;
-    }, 'Comment queued. It reaches GitHub on the next refresh.');
+    }, 'Comment queued. It reaches GitHub the next time it syncs.');
   }
 
   Future<void> _linkedPage() async {
@@ -277,7 +277,7 @@ class _StatusRow extends StatelessWidget {
     try {
       await workspace.backend.github.setStatus(issue, status.projectId, to);
       workspace.notices.say(
-        'Moving to ${to ?? 'no status'}. It reaches GitHub on the next refresh.',
+        'Moving to ${to ?? 'no status'}. It reaches GitHub the next time it syncs.',
       );
       workspace.issues.mirrorChanged();
     } on Object catch (error) {

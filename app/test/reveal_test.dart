@@ -60,7 +60,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
     await _moreOf(tester);
-    expect(find.text('Copy file path'), findsOneWidget);
+    expect(find.text('Copy location'), findsOneWidget);
     expect(find.text('Show in file manager'), findsNothing);
   });
 }

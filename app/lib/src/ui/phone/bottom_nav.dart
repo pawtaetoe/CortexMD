@@ -159,11 +159,11 @@ class _CaptureFace extends StatelessWidget {
     final palette = Palette.of(context);
     return Semantics(
       // The tooltip already names why it is off.
-      hint: readOnly ? null : 'Add a line to today’s inbox page',
+      hint: readOnly ? null : 'Add a line to today’s page',
       child: FloatingActionButton(
         onPressed: onTap,
         heroTag: null,
-        tooltip: readOnly ? readOnlyVaultHint : 'Capture',
+        tooltip: readOnly ? readOnlyVaultHint : 'Quick capture',
         backgroundColor: readOnly
             ? palette.accentFill.withValues(alpha: Palette.disabledOpacity)
             : palette.accentFill,

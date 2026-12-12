@@ -124,7 +124,7 @@ void main() {
     expect(_icon(tester).icon, Icons.cloud_off_outlined);
     expect(
       find.bySemanticsLabel(
-        'Offline. Synced pages stay editable and sync when the server is back. '
+        'Offline. Synced pages stay editable and sync when you’re back online. '
         'Last synced $_when.',
       ),
       findsOneWidget,

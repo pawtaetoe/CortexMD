@@ -119,7 +119,7 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
             Expanded(
               child: admin.token == 'none'
                   ? _Gate(
-                      words: 'Add an admin token in Settings → Advanced to manage repositories.',
+                      words: 'Add an admin key in Settings → Advanced to manage repositories.',
                       action: 'Open Settings',
                       onAction: widget.workspace.openSettings,
                     )

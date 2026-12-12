@@ -5,12 +5,15 @@
 // bars along the bottom and right add one, or several when dragged. A column's right border drags to set
 // its width, kept as md-codec keeps widths. Each change is an undoable edit.
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui/keys.dart';
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -22,6 +25,8 @@ final _markdown = RegExp(r'[*_`~\[\]$\\<]');
 // The narrowest a column gets, and how wide a border is to grab.
 const _minColumn = 48.0;
 const _edgeGrip = 9.0;
+// A cell's least height: one line of text and its padding.
+const _cellMinHeight = 34.0;
 
 class TableBlock extends StatefulWidget {
   const TableBlock({super.key, required this.editor, required this.lineId, required this.node});
@@ -115,9 +120,12 @@ class _TableBlockState extends State<TableBlock> {
       _editor.replaceAtom(widget.lineId, addRow(widget.node, rowCount(widget.node)), typed: false);
       at = rowCount(_editor.document.byId(widget.lineId)!.node!) * columns - columns;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _edit(at ~/ columns, at % columns);
-    });
+    // A key press builds nothing itself, so a frame is asked for to carry the move.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) _edit(at ~/ columns, at % columns);
+      })
+      ..ensureVisualUpdate();
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
@@ -207,6 +215,7 @@ class _TableBlockState extends State<TableBlock> {
         );
       },
     );
+    final lane = _barLane(context);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -219,7 +228,7 @@ class _TableBlockState extends State<TableBlock> {
             Stack(
               children: [
                 Padding(
-                  padding: EdgeInsets.only(right: editable ? 18 + Space.xs : 0),
+                  padding: EdgeInsets.only(right: editable ? lane + Space.xs : 0),
                   child: table,
                 ),
                 if (editable)
@@ -227,7 +236,7 @@ class _TableBlockState extends State<TableBlock> {
                     top: 0,
                     bottom: 0,
                     right: 0,
-                    width: 18,
+                    width: lane,
                     child: AddLinesBar(
                       label: 'Add a column. Drag to add several.',
                       vertical: true,
@@ -242,7 +251,7 @@ class _TableBlockState extends State<TableBlock> {
             if (editable) ...[
               const SizedBox(height: Space.xs),
               Padding(
-                padding: const EdgeInsets.only(right: 18 + Space.xs),
+                padding: EdgeInsets.only(right: lane + Space.xs),
                 child: AddLinesBar(
                   label: 'Add a row. Drag to add several.',
                   vertical: false,
@@ -361,8 +370,8 @@ class _TableBlockState extends State<TableBlock> {
         onTap: editing || !_editor.editable ? null : () => _edit(row, column),
         child: Container(
           color: editing ? palette.accent.withAlpha(0x14) : (header ? palette.sidebar : null),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
+          constraints: const BoxConstraints(minHeight: _cellMinHeight),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -371,10 +380,14 @@ class _TableBlockState extends State<TableBlock> {
                 Builder(
                   builder: (context) => Tooltip(
                     message: 'Rows and columns',
-                    child: InkWell(
-                      canRequestFocus: false,
-                      onTap: () => _menu(context, row, column),
-                      child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
+                    // The cell's text keeps the focus, so the button never takes it.
+                    child: ExcludeFocus(
+                      child: Pressable(
+                        onPressed: () => _menu(context, row, column),
+                        label: 'Rows and columns',
+                        padding: const EdgeInsets.all(Space.xxs),
+                        child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
+                      ),
                     ),
                   ),
                 ),
@@ -417,9 +430,14 @@ class AddLinesBar extends StatefulWidget {
 
 // The least a drag goes for each line.
 const _leastStep = 24.0;
+// A + bar's slim face, and the room along the table it takes with the hit area around it.
+const _barThickness = 18.0;
+
+double _barLane(BuildContext context) => math.max(_barThickness, minHit(context));
 
 class _AddLinesBarState extends State<AddLinesBar> {
   var _dragging = false;
+  var _focused = false;
   var _travel = 0.0;
   var _step = _leastStep;
   var _added = 0;
@@ -448,19 +466,21 @@ class _AddLinesBarState extends State<AddLinesBar> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final vertical = widget.vertical;
-    return Semantics(
-      button: true,
-      label: widget.label,
-      excludeSemantics: true,
-      onTap: () => widget.onAdd(1),
+    // A touch screen has no pointer to show it by; the keyboard shows it by focus.
+    final shown = widget.shown || _dragging || _focused || isTouch(context);
+    final duration = Motion.colourFor(context);
+    // The drag stays on this detector; the tap, the focus and the name are the button's.
+    return IgnorePointer(
+      ignoring: !shown,
       child: AnimatedOpacity(
-        opacity: widget.shown || _dragging ? 1 : 0,
-        duration: Motion.colour,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
+        opacity: shown ? 1 : 0,
+        duration: duration,
+        alwaysIncludeSemantics: true,
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (focused) => setState(() => _focused = focused),
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => widget.onAdd(1),
             onVerticalDragStart: vertical ? null : _start,
             onVerticalDragUpdate: vertical ? null : _move,
             onVerticalDragEnd: vertical ? null : _end,
@@ -469,16 +489,26 @@ class _AddLinesBarState extends State<AddLinesBar> {
             onHorizontalDragUpdate: vertical ? _move : null,
             onHorizontalDragEnd: vertical ? _end : null,
             onHorizontalDragCancel: vertical ? _end : null,
-            child: AnimatedContainer(
-              duration: Motion.colour,
-              width: vertical ? 18 : null,
-              height: vertical ? null : 18,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _dragging ? palette.selected : palette.codeFill,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
+            child: Pressable(
+              onPressed: () => widget.onAdd(1),
+              label: widget.label,
+              padding: EdgeInsets.zero,
+              // The bar's face stays slim; the button around it is a finger wide on touch.
+              child: Center(
+                child: SizedBox(
+                  width: vertical ? _barThickness : double.infinity,
+                  height: vertical ? double.infinity : _barThickness,
+                  child: AnimatedContainer(
+                    duration: duration,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _dragging ? palette.selected : palette.codeFill,
+                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                    ),
+                    child: Icon(Icons.add, size: 14, color: palette.muted),
+                  ),
+                ),
               ),
-              child: Icon(Icons.add, size: 14, color: palette.muted),
             ),
           ),
         ),
@@ -525,9 +555,9 @@ class _ColumnEdgeState extends State<_ColumnEdge> {
           },
           child: Center(
             child: AnimatedContainer(
-              duration: Motion.colour,
+              duration: Motion.colourFor(context),
               width: 2,
-              color: _lit || _dragging ? palette.accent : const Color(0x00000000),
+              color: _lit || _dragging ? palette.accent : Palette.clear,
             ),
           ),
         ),

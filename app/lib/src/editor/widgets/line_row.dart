@@ -29,6 +29,8 @@ import 'thread_margin.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
+// How strongly the accent tints selected text.
+const _selectionAlpha = 0x40;
 
 class LineRow extends StatefulWidget {
   const LineRow({super.key, required this.editor, required this.lineId});
@@ -103,7 +105,9 @@ class LineBody extends StatelessWidget {
     // A callout's fill reaches a little above its first line and below its last.
     final inset = callout ? Space.sm : 0.0;
     final marked = shape.marker != Marker.none;
-    final leading = marked ? _marker(palette) : (shape.toggle != null ? _caret(palette) : null);
+    final leading = marked
+        ? _marker(palette)
+        : (shape.toggle != null ? _caret(context, palette) : null);
     Widget body = Padding(
       padding: EdgeInsets.only(
         // A list marker stands in its list's indent; a toggle's caret in front of it.
@@ -189,18 +193,18 @@ class LineBody extends StatelessWidget {
   }
 
   // A toggle's caret: turns down when open; Enter or Space opens and closes it too.
-  Widget _caret(Palette palette) => Align(
+  Widget _caret(BuildContext context, Palette palette) => Align(
     alignment: Alignment.topLeft,
     child: Pressable(
       onPressed: () => editor.toggleOpen(shape.toggle!),
       label: shape.open ? 'Close toggle' : 'Open toggle',
-      padding: const EdgeInsets.all(2),
+      padding: const EdgeInsets.all(Space.xxs),
       radius: Space.xs,
       child: Semantics(
         expanded: shape.open,
         child: AnimatedRotation(
           turns: shape.open ? 0.25 : 0,
-          duration: Motion.colour,
+          duration: Motion.colourFor(context),
           curve: Motion.curve,
           child: Icon(Icons.arrow_right, size: 20, color: palette.muted),
         ),
@@ -258,7 +262,7 @@ class LineBody extends StatelessWidget {
           style: _style(context, palette),
           cursorColor: palette.text,
           backgroundCursorColor: palette.faint,
-          selectionColor: palette.accent.withAlpha(0x40),
+          selectionColor: palette.accent.withAlpha(_selectionAlpha),
           maxLines: null,
           keyboardType: TextInputType.multiline,
           textInputAction: TextInputAction.newline,
@@ -416,12 +420,13 @@ class _FoldSlot extends StatelessWidget {
     final palette = Palette.of(context);
     final label = shape.folded ? 'Expand section' : 'Collapse section';
     final size = MediaQuery.textScalerOf(context).scale(Font.body) * 1.3;
+    final duration = Motion.colourFor(context);
     return ValueSelector<int?, bool>(
       listenable: editor.hoveredLine,
       select: (hovered) => hovered == lineId,
       builder: (context, hovered, child) => AnimatedOpacity(
         opacity: hovered || shape.folded ? 1 : 0,
-        duration: Motion.colour,
+        duration: duration,
         child: child,
       ),
       child: SizedBox(
@@ -439,7 +444,7 @@ class _FoldSlot extends StatelessWidget {
               expanded: !shape.folded,
               child: AnimatedRotation(
                 turns: shape.folded ? 0 : 0.25,
-                duration: Motion.colour,
+                duration: duration,
                 curve: Motion.curve,
                 child: Icon(Icons.arrow_right, size: 18, color: palette.muted),
               ),
@@ -461,11 +466,12 @@ class _BlockTint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final duration = Motion.colourFor(context);
     return ValueListenableBuilder<bool>(
       valueListenable: selected,
       child: child,
       builder: (context, selected, child) => AnimatedContainer(
-        duration: Motion.colour,
+        duration: duration,
         curve: Motion.curve,
         decoration: BoxDecoration(
           color: selected ? palette.accent.withAlpha(0x26) : palette.accent.withAlpha(0),

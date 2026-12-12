@@ -61,7 +61,7 @@ class ThreadIcon extends StatelessWidget {
           select: (hovered) => hovered == id,
           builder: (context, lit, _) => AnimatedOpacity(
             opacity: lit ? 1 : 0.7,
-            duration: Motion.colour,
+            duration: Motion.colourFor(context),
             child: Icon(
               suggests ? Icons.edit_note : Icons.mode_comment_outlined,
               size: 16,

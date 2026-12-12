@@ -179,7 +179,12 @@ void main() {
 
         expect(find.byTooltip('Bold (⌘B)'), findsOneWidget);
         expect(find.byTooltip('Strikethrough (⌘⇧S)'), findsOneWidget);
+        expect(find.byTooltip('Link (⌘K)'), findsOneWidget);
+        expect(find.byTooltip('Math (⌘⇧M)'), findsOneWidget);
 
+        // A computer's handle shows, and takes the pointer, while the row is hovered.
+        editor.hoveredLine.value = id;
+        await tester.pumpAndSettle();
         await tester.tap(find.byType(BlockHandle).first);
         await tester.pumpAndSettle();
 

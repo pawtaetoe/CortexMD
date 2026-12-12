@@ -28,6 +28,8 @@ import 'threads_panel.dart';
 
 // How near an edge a drag starts the page scrolling, and its fastest step per frame.
 const _edge = 56.0;
+// The page's top margin where the page tools are small.
+const _pageTop = 36.0;
 const _fastest = 18.0;
 // The space under the last line that a click puts the caret at its end from.
 const _belowLines = 120.0;
@@ -209,15 +211,18 @@ class _EditorViewState extends State<EditorView> {
                     gutter + Space.xs,
                     double.infinity,
                   );
+            // The header's save line takes the top 20 of the page's usual 56. On a tablet the
+            // page tools' row, a finger tall under its inset, reaches further, so the page
+            // starts below it and keeps the save line's Retry in reach.
+            final top = phone ? _pageTop : math.max(_pageTop, Space.sm + minHit(context));
             return ListView.custom(
               controller: _scroll,
-              // The header's save line takes the top 20 of the page's usual 56; each row's
-              // block handle (and fold caret) stands in the left margin, its thread icons in
-              // the right. On a phone the thread gutter is wider than a finger's margin, so
-              // it is the margin.
+              // Each row's block handle (and fold caret) stands in the left margin, its
+              // thread icons in the right. On a phone the thread gutter is wider than a
+              // finger's margin, so it is the margin.
               padding: EdgeInsets.fromLTRB(
                 side - gutter,
-                36,
+                top,
                 phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),

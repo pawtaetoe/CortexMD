@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 
 // `child` placed under `anchor` (in the layer's coordinates), or over it when it doesn't
@@ -218,9 +220,7 @@ class MenuCard extends StatelessWidget {
         color: palette.raised,
         border: Border.all(color: palette.border),
         borderRadius: BorderRadius.circular(Space.radius),
-        boxShadow: const [
-          BoxShadow(color: Color(0x1F000000), blurRadius: 16, offset: Offset(0, 4)),
-        ],
+        boxShadow: Elevation.raised(palette),
       ),
       padding: const EdgeInsets.all(Space.xs),
       child: Material(type: MaterialType.transparency, child: child),
@@ -350,7 +350,7 @@ class _EntryRow extends StatelessWidget {
       return Semantics(
         header: true,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 2),
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, Space.xxs),
           child: Text(
             entry.label,
             style: TextStyle(
@@ -362,58 +362,21 @@ class _EntryRow extends StatelessWidget {
         ),
       );
     }
+    final minHeight = minHit(context);
     if (!entry.enabled) {
       return Semantics(
         button: true,
         enabled: false,
         label: entry.label,
         excludeSemantics: true,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
-          child: Row(
-            children: [
-              if (entry.icon != null) ...[
-                Icon(entry.icon, size: 16, color: palette.faint),
-                const SizedBox(width: Space.sm),
-              ],
-              Expanded(
-                child: Text(
-                  entry.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.ui, color: palette.faint),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final color = entry.danger ? palette.error : palette.text;
-    return Semantics(
-      button: true,
-      selected: highlighted,
-      checked: entry.checked ? true : null,
-      label: entry.label,
-      excludeSemantics: true,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => onHover(),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: Motion.colour,
-            curve: Motion.curve,
-            decoration: BoxDecoration(
-              color: highlighted ? palette.hover : palette.hover.withAlpha(0),
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: minHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
             child: Row(
               children: [
                 if (entry.icon != null) ...[
-                  Icon(entry.icon, size: 16, color: entry.danger ? palette.error : palette.muted),
+                  Icon(entry.icon, size: 16, color: palette.faint),
                   const SizedBox(width: Space.sm),
                 ],
                 Expanded(
@@ -421,16 +384,62 @@ class _EntryRow extends StatelessWidget {
                     entry.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.ui, color: color),
+                    style: TextStyle(fontSize: Font.ui, color: palette.faint),
                   ),
                 ),
-                if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
-                if (entry.hint != null)
-                  Text(
-                    entry.hint!,
-                    style: TextStyle(fontSize: Font.small, color: palette.faint),
-                  ),
               ],
+            ),
+          ),
+        ),
+      );
+    }
+    final color = entry.danger ? palette.error : palette.text;
+    // One row is lit, by the pointer or the keys; a resting pointer doesn't light another.
+    final fill = highlighted ? palette.hover : palette.hover.withAlpha(0);
+    // The menu's own highlight and keys drive the rows, so a row never takes the focus.
+    return ExcludeFocus(
+      child: Semantics(
+        selected: highlighted,
+        checked: entry.checked ? true : null,
+        child: MouseRegion(
+          onEnter: (_) => onHover(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Pressable(
+              onPressed: onTap,
+              label: entry.label,
+              fill: fill,
+              hoverFill: fill,
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
+              growHit: false,
+              child: ExcludeSemantics(
+                child: Row(
+                  children: [
+                    if (entry.icon != null) ...[
+                      Icon(
+                        entry.icon,
+                        size: 16,
+                        color: entry.danger ? palette.error : palette.muted,
+                      ),
+                      const SizedBox(width: Space.sm),
+                    ],
+                    Expanded(
+                      child: Text(
+                        entry.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: Font.ui, color: color),
+                      ),
+                    ),
+                    if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
+                    if (entry.hint != null)
+                      Text(
+                        entry.hint!,
+                        style: TextStyle(fontSize: Font.small, color: palette.faint),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

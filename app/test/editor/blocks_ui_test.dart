@@ -7,6 +7,7 @@ import 'package:cortexmd/src/editor/model/line.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/editor_overlay.dart';
+import 'package:cortexmd/src/editor/widgets/floating_menu.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/math_view.dart';
@@ -162,7 +163,7 @@ void main() {
       editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 5)));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Link'));
+      await tester.tap(find.byTooltip('Link (Ctrl+K)'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'javascript:alert(1)');
       await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -195,6 +196,15 @@ void main() {
 
       await tester.tap(find.byType(BlockHandle).first);
       await tester.pumpAndSettle();
+      // A finger's tall rows leave Delete below the menu's fold.
+      await tester.scrollUntilVisible(
+        find.text('Delete'),
+        60,
+        scrollable: find.descendant(
+          of: find.byType(KeyboardMenu),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 

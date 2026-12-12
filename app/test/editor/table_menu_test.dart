@@ -143,7 +143,12 @@ void main() {
       final (editor, _) = await openPage(tester, doc([_table()]));
       await _editCell(tester, '2');
       await _cellMenu(tester);
-      // The second “Clear contents” is the column’s.
+      // The second “Clear contents” is the column’s, below the fold of a finger’s tall rows.
+      await tester.drag(
+        find.descendant(of: find.byType(KeyboardMenu), matching: find.byType(Scrollable)).first,
+        const Offset(0, -400),
+      );
+      await tester.pumpAndSettle();
       await _pick(tester, 'Clear contents', at: 1);
       expect(_grid(_tableOf(bodyOf(editor))), [
         ['A', ''],

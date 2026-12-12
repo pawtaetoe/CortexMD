@@ -18,10 +18,10 @@ const _refused = BridgeError(
   message: '“Journal.md” is read-only. Turn off Read-only in its Properties, then try again.',
 );
 
-// Presses Retry as a screen reader does. Tests run as Android, a touch screen, where the
-// page tools' 48 px hit area lies over the save line; Phase 3 moves the line clear of it.
+// Taps Retry. Tests run as Android, a touch screen, where the page tools' 48 px row sits
+// above the save line rather than over it.
 Future<void> _retry(WidgetTester tester) async {
-  tester.semantics.tap(find.semantics.byLabel('Retry'));
+  await tester.tap(find.text('Retry'));
   await tester.pumpAndSettle();
 }
 

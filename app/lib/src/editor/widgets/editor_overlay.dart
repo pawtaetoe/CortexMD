@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui/keys.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -644,29 +645,24 @@ class _CalloutEditorState extends State<_CalloutEditor> {
             onClose: widget.editor.closePanel,
           ),
           for (final kind in calloutKinds)
-            Semantics(
-              button: true,
+            Pressable(
+              onPressed: () => _set(kind: kind),
               selected: kind == _kind,
               label: _named(kind),
-              excludeSemantics: true,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(Space.radiusSm),
-                onTap: () => _set(kind: kind),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
-                  child: Row(
-                    children: [
-                      Icon(Icons.circle, size: 10, color: palette.callout(kind)),
-                      const SizedBox(width: Space.sm),
-                      Expanded(
-                        child: Text(
-                          _named(kind),
-                          style: TextStyle(fontSize: Font.ui, color: palette.text),
-                        ),
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
+              child: ExcludeSemantics(
+                child: Row(
+                  children: [
+                    Icon(Icons.circle, size: 10, color: palette.callout(kind)),
+                    const SizedBox(width: Space.sm),
+                    Expanded(
+                      child: Text(
+                        _named(kind),
+                        style: TextStyle(fontSize: Font.ui, color: palette.text),
                       ),
-                      if (kind == _kind) Icon(Icons.check, size: 15, color: palette.accent),
-                    ],
-                  ),
+                    ),
+                    if (kind == _kind) Icon(Icons.check, size: 15, color: palette.accent),
+                  ],
                 ),
               ),
             ),

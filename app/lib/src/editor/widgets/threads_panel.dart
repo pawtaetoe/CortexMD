@@ -252,7 +252,7 @@ class _ThreadsState extends State<_Threads> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = _keys[focus]?.currentContext;
       if (context != null && mounted) {
-        Scrollable.ensureVisible(context, duration: Motion.view, curve: Motion.curve);
+        Scrollable.ensureVisible(context, duration: Motion.switchFor(context), curve: Motion.curve);
       }
     });
   }
@@ -350,7 +350,7 @@ class _ThreadCardState extends State<ThreadCard> {
         if (_review.hovered.value == thread.id) _review.hovered.value = null;
       },
       child: AnimatedContainer(
-        duration: Motion.colour,
+        duration: Motion.colourFor(context),
         padding: const EdgeInsets.all(Space.md),
         decoration: BoxDecoration(
           color: palette.raised,

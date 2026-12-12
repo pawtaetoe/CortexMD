@@ -43,6 +43,9 @@ abstract final class Motion {
 
   // A tab or page switch: instant under reduced motion (docs/03 §4 item 10).
   static Duration switchFor(BuildContext context) => reduced(context) ? Duration.zero : view;
+
+  // A hover, press or highlight's colour change: instant under reduced motion.
+  static Duration colourFor(BuildContext context) => reduced(context) ? Duration.zero : colour;
 }
 
 // Marks the frame being built as one whose layout change should slide, not jump: a

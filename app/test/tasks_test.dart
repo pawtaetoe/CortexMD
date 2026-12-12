@@ -2,10 +2,12 @@
 // row, New task, opening a page at a task's line, its empty states, and its render scope.
 import 'dart:convert';
 
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/model/document.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
@@ -264,6 +266,58 @@ void main() {
       expect(fake.addedTasks, [('Buy milk', null, null)]);
       expect(find.textContaining('Added the task to'), findsOneWidget);
       expect(find.text('Buy milk'), findsOneWidget);
+    });
+
+    testWidgets('New task has no typed date, and a picked due day is saved', (tester) async {
+      final fake = await _openTasks(tester, backend: FakeBackend());
+      await tester.tap(find.text('New task').first);
+      await tester.pumpAndSettle();
+
+      final panel = find.byType(PanelCard);
+      // The task is the only text field; the due day is picked.
+      expect(find.descendant(of: panel, matching: find.byType(TextField)), findsOneWidget);
+      expect(find.text('No due date'), findsOneWidget);
+      expect(find.text('YYYY-MM-DD'), findsNothing);
+
+      await tester.enterText(
+        find.descendant(of: panel, matching: find.byType(TextField)),
+        'Buy milk',
+      );
+      await tester.tap(find.bySemanticsLabel('Due: empty. Change Due'));
+      await tester.pumpAndSettle();
+      // The 15th, or the 16th when today is the 15th, of the month the picker opens on.
+      final today = todayDay();
+      final picked = '${today.substring(0, 8)}${today.endsWith('-15') ? '16' : '15'}';
+      await tester.tap(find.text(picked.substring(8).replaceFirst('0', '')));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('No due date'), findsNothing);
+      expect(find.bySemanticsLabel('Clear Due'), findsOneWidget);
+
+      await tester.tap(find.text('Add task'));
+      await tester.pumpAndSettle();
+      expect(fake.addedTasks, [('Buy milk', picked, null)]);
+    });
+
+    testWidgets('a picked due day can be taken off again', (tester) async {
+      final fake = await _openTasks(tester, backend: FakeBackend());
+      await tester.tap(find.text('New task').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Due: empty. Change Due'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Clear Due'));
+      await tester.pumpAndSettle();
+      expect(find.text('No due date'), findsOneWidget);
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)),
+        'Buy milk',
+      );
+      await tester.tap(find.text('Add task'));
+      await tester.pumpAndSettle();
+      expect(fake.addedTasks, [('Buy milk', null, null)]);
     });
 
     testWidgets('a task opens its page at its line', (tester) async {

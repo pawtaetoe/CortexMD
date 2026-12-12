@@ -1,5 +1,7 @@
 // The Issues view and the repository admin screens over fakes (docs/04 §3–§5), with their
 // render scope (docs/05 §6).
+import 'dart:async';
+
 import 'package:cortexmd/src/core/presence.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/ui/github/admin_details.dart';
@@ -7,15 +9,18 @@ import 'package:cortexmd/src/ui/github/admin_view.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/selector.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/skeleton.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/fake_github.dart';
 import 'support/shell_harness.dart';
 
 // Issues is off the main navigation, so tests open it as the palette and Settings do.
@@ -209,6 +214,126 @@ void main() {
       await tester.tap(find.text('Send my edit'));
       await tester.pumpAndSettle();
       expect(fake.github.resolved, [('op-7', true)]);
+    });
+
+    testWidgets('a conflict names a field in plain words, or as GitHub does when unknown', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.github.changes = const [
+        QueuedChange(
+          opId: 'op-8',
+          kind: 'edit_issue',
+          status: 'conflict',
+          conflicts: [
+            ChangeConflict(field: 'body', mine: 'Mine', theirs: 'Theirs'),
+            ChangeConflict(field: 'state', mine: 'closed', theirs: 'open'),
+            ChangeConflict(field: 'milestone', mine: 'v2', theirs: 'v3'),
+          ],
+        ),
+      ];
+      await _openIssues(tester, backend: fake);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('GitHub changed the description while'), findsOneWidget);
+      expect(find.textContaining('GitHub changed the status while'), findsOneWidget);
+      expect(find.textContaining('GitHub changed the milestone while'), findsOneWidget);
+      expect(find.textContaining('the body'), findsNothing);
+    });
+
+    testWidgets('an issue row is announced as its number, title and state', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _openIssues(tester);
+
+      final row = find.ancestor(
+        of: find.text('Share dialog: copy link twice'),
+        matching: find.byType(Pressable),
+      );
+      final label = tester.getSemantics(row).label;
+      expect(label, startsWith('#11, Share dialog: copy link twice, open'));
+      expect(RegExp('copy link twice').allMatches(label), hasLength(1));
+      semantics.dispose();
+    });
+
+    testWidgets('a Board card is announced the same way', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _openIssues(tester);
+      await tester.tap(find.text('Board'));
+      await tester.pumpAndSettle();
+
+      final card = find.ancestor(
+        of: find.text('Notion import resumes after a crash'),
+        matching: find.byType(Pressable),
+      );
+      expect(
+        tester.getSemantics(card).label,
+        startsWith('#10, Notion import resumes after a crash, open'),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('a row shows three labels and +N for the rest, and cuts a long one', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      final long = 'a-label-as-long-as-a-sentence ' * 4;
+      fake.github.list.insert(
+        0,
+        summaryOf(20, 'Many labels', labels: ['one', 'two', 'three', 'four', 'five', long]),
+      );
+      await _openIssues(tester, backend: fake);
+
+      expect(find.text('three'), findsOneWidget);
+      expect(find.text('four'), findsNothing);
+      expect(find.text('+3'), findsOneWidget);
+      expect(find.text('+1'), findsNothing);
+
+      fake.github.list[0] = summaryOf(20, 'Many labels', labels: [long]);
+      fake.github.list.insert(1, summaryOf(21, 'Another', labels: ['one']));
+      shellWorkspace(tester).issues.mirrorChanged();
+      await tester.pumpAndSettle();
+      final pill = find.ancestor(of: find.text(long), matching: find.byType(LabelPill));
+      expect(tester.widget<Text>(find.text(long)).overflow, TextOverflow.ellipsis);
+      expect(tester.getSize(pill).width, lessThanOrEqualTo(12 * 12));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a status that can’t be changed says why', (tester) async {
+      final fake = FakeBackend();
+      fake.github.projectCanUpdate = false;
+      await _openIssues(tester, backend: fake);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('You can see this project but not change it.'), findsOneWidget);
+      expect(find.byIcon(Icons.expand_more), findsNothing);
+    });
+
+    testWidgets('a status that can be changed shows no such line', (tester) async {
+      await _openIssues(tester);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('You can see this project but not change it.'), findsNothing);
+      expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    });
+
+    testWidgets('the pane holds grey bars while the issue reads', (tester) async {
+      final fake = FakeBackend();
+      final reading = Completer<void>();
+      await _openIssues(tester, backend: fake);
+      fake.github.holdIssue = reading.future;
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pump();
+
+      expect(find.byType(Skeleton), findsOneWidget);
+      expect(find.text('Reading…'), findsNothing);
+
+      reading.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(Skeleton), findsNothing);
+      expect(find.text('Close issue'), findsOneWidget);
     });
 
     testWidgets('Create linked page opens a page titled as the issue', (tester) async {

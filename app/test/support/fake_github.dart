@@ -106,13 +106,16 @@ class FakeGitHub implements GitHubCalls {
     return _status;
   }
 
+  // Whether the project's Status can be changed from here.
+  var projectCanUpdate = true;
+
   @override
-  Future<List<IssueProject>> projects(String repo) async => const [
+  Future<List<IssueProject>> projects(String repo) async => [
     IssueProject(
       id: 'P1',
       title: 'Roadmap',
-      canUpdate: true,
-      statusOptions: ['Todo', 'In progress', 'Done'],
+      canUpdate: projectCanUpdate,
+      statusOptions: const ['Todo', 'In progress', 'Done'],
     ),
   ];
 
@@ -135,8 +138,12 @@ class FakeGitHub implements GitHubCalls {
     );
   }
 
+  // Holds every issue read until it completes, to look at the pane while it reads.
+  Future<void>? holdIssue;
+
   @override
   Future<IssueDetail> issue(String issue) async {
+    await holdIssue;
     final summary = list.firstWhere((each) => each.issue == issue);
     return IssueDetail(
       summary: summary,

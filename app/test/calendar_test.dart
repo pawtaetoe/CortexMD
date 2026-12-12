@@ -1,5 +1,7 @@
 // The Calendar: its day maths, moving and ticking through CalendarState, and the view's
 // Month, Week and Agenda, new events, drags and render scope.
+import 'dart:ui' show Tristate;
+
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/calendar_state.dart';
@@ -386,13 +388,160 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     // One week column over, which is the next day unless today ends the week.
     final columns = tester.getSize(find.byType(CalendarView)).width / 7;
-    final step = weekday(todayDay()) == 0 ? -1 : 1;
+    // The week's last day, as the locale starts it, has no column after it.
+    final lastDay = (shellWorkspace(tester).calendar.weekStart + 6) % 7;
+    final step = weekday(todayDay()) == lastDay ? -1 : 1;
     await gesture.moveBy(Offset(columns * step / 2, 0));
     await gesture.moveBy(Offset(columns * step / 2, 0));
     await gesture.up();
     await tester.pumpAndSettle();
 
     expect(backend.properties['Journal.md']!['date'], addDays(todayDay(), step));
+  });
+
+  testWidgets('an event chip reads as its words and day, with how to move it as a hint', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+
+    final chip = tester.getSemantics(find.bySemanticsLabel(RegExp('^09:30 Journal, ')));
+    expect(chip.label, isNot(contains('Alt')));
+    expect(chip.hint, 'Alt and arrows move it.');
+    semantics.dispose();
+  });
+
+  testWidgets('a day is a button: Tab reaches it, and Enter puts the cursor there', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    final calendar = shellWorkspace(tester).calendar;
+    final tomorrow = addDays(calendar.cursor.value, 1);
+    final words = MaterialLocalizations.of(tester.element(find.byType(CalendarView)))
+        .formatFullDate(dayToUtc(tomorrow));
+    final cell = find.bySemanticsLabel(RegExp('^${RegExp.escape(words)}, '));
+    bool focused() =>
+        tester.getSemantics(cell).getSemanticsData().flagsCollection.isFocused == Tristate.isTrue;
+
+    expect(tester.getSemantics(cell).getSemanticsData().flagsCollection.isButton, isTrue);
+    for (var tabs = 0; tabs < 300 && !focused(); tabs++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(focused(), isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(calendar.cursor.value, tomorrow);
+    semantics.dispose();
+  });
+
+  testWidgets('a day names its events to a screen reader and keeps its chips as their own', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    final words = MaterialLocalizations.of(tester.element(find.byType(CalendarView)))
+        .formatFullDate(dayToUtc(todayDay()));
+
+    final day = tester.getSemantics(find.bySemanticsLabel(RegExp('^$words, today, ')));
+    expect(day.label, '$words, today, 1 event');
+    expect(find.bySemanticsLabel(RegExp('^09:30 Journal, ')), findsOneWidget);
+    semantics.dispose();
+  });
+
+  group('on a phone at twice the text size', () {
+    // Opens the Calendar in `mode` on a 360 px screen at text scale 2.0 and returns the layout
+    // errors reported, as text. The phone bar below is the shell's to fit, so tests read only
+    // those from the Calendar and the strip it holds.
+    Future<List<String>> openAt(WidgetTester tester, CalendarMode mode) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final reports = <String>[];
+      final handler = FlutterError.onError;
+      FlutterError.onError = (details) => reports.add(details.toString());
+      addTearDown(() => FlutterError.onError = handler);
+      await pumpShell(tester, backend: _dated(), size: const Size(360, 800));
+      shellWorkspace(tester)
+        ..openCalendar()
+        ..calendar.setMode(mode);
+      await tester.pumpAndSettle();
+      FlutterError.onError = handler;
+      return [
+        for (final report in reports)
+          if (report.contains('/ui/calendar/') || report.contains('choice_strip.dart')) report,
+      ];
+    }
+
+    for (final mode in CalendarMode.values) {
+      testWidgets('the ${mode.name} view has no overflow', (tester) async {
+        expect(await openAt(tester, mode), isEmpty);
+      });
+    }
+
+    testWidgets('an empty Agenda keeps its words and New event in one row', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final reports = <String>[];
+      final handler = FlutterError.onError;
+      FlutterError.onError = (details) => reports.add(details.toString());
+      addTearDown(() => FlutterError.onError = handler);
+      await pumpShell(tester, size: const Size(360, 800));
+      shellWorkspace(tester)
+        ..openCalendar()
+        ..calendar.setMode(CalendarMode.agenda);
+      await tester.pumpAndSettle();
+      FlutterError.onError = handler;
+
+      expect(find.text('Nothing planned in these 30 days.'), findsOneWidget);
+      expect(reports.where((report) => report.contains('/ui/calendar/')), isEmpty);
+    });
+  });
+
+  testWidgets('an overdue task in the Agenda says its due day in words', (tester) async {
+    final due = addDays(todayDay(), -3);
+    final backend = FakeBackend()
+      ..tasks.add(
+        CalendarTask(
+          path: 'Journal.md',
+          title: 'Journal',
+          rev: 'r1',
+          line: 4,
+          text: 'Call the bank',
+          date: due,
+          done: false,
+        ),
+      );
+    await pumpShell(tester, backend: backend);
+    await _openCalendar(tester);
+    await tester.tap(find.text('Agenda'));
+    await tester.pumpAndSettle();
+
+    final words = MaterialLocalizations.of(tester.element(find.byType(CalendarView)))
+        .formatFullDate(dayToUtc(due));
+    expect(find.textContaining('due $words', findRichText: true), findsOneWidget);
+    expect(find.textContaining('due $due', findRichText: true), findsNothing);
+  });
+
+  testWidgets('a new event’s title answers its complaint, and an end shows No end until set', (
+    tester,
+  ) async {
+    await pumpShell(tester, backend: _dated());
+    await _openCalendar(tester);
+    await tester.tap(find.bySemanticsLabel(RegExp('^New event on ')));
+    await tester.pumpAndSettle();
+    expect(find.text('No end'), findsOneWidget);
+
+    await tester.tap(find.text('Make event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Give the event a title.'), findsOneWidget);
+
+    final title = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+    await tester.enterText(title, 'D');
+    await tester.pump();
+    expect(find.text('Give the event a title.'), findsNothing);
   });
 
   testWidgets('Alt+Right moves the focused event a day on', (tester) async {

@@ -12,6 +12,7 @@ import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 import 'issue_parts.dart';
 
@@ -130,12 +131,9 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
             ),
             if (_failure != null) FailureLine(_failure!),
             if (detail == null && _failure == null)
-              Padding(
-                padding: const EdgeInsets.only(top: Space.md),
-                child: Text(
-                  'Reading…',
-                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                ),
+              const Padding(
+                padding: EdgeInsets.only(top: Space.md),
+                child: Skeleton(label: 'Reading the issue', rows: 4),
               ),
             if (detail != null) ..._shown(context, detail),
           ],
@@ -294,39 +292,71 @@ class _StatusRow extends StatelessWidget {
         .where((each) => each.id == status.projectId)
         .firstOrNull;
     final movable = project != null && project.canUpdate;
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '${status.project}: ',
-          style: TextStyle(fontSize: Font.ui, color: palette.muted),
-        ),
-        Builder(
-          builder: (context) => Pressable(
-            label: 'Status: ${status.status}',
-            onPressed: !movable
-                ? null
-                : () => showMenuFrom(context, [
-                    for (final option in project.statusOptions)
-                      MenuEntry(option, () => _move(option), checked: option == status.status),
-                    null,
-                    MenuEntry('No status', () => _move(null)),
-                  ]),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  status.status,
-                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                '${status.project}: ',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: Font.ui, color: palette.muted),
+              ),
+            ),
+            Flexible(
+              child: Builder(
+                builder: (context) => Pressable(
+                  label: 'Status: ${status.status}',
+                  onPressed: !movable
+                      ? null
+                      : () => showMenuFrom(context, [
+                          for (final option in project.statusOptions)
+                            MenuEntry(
+                              option,
+                              () => _move(option),
+                              checked: option == status.status,
+                            ),
+                          null,
+                          MenuEntry('No status', () => _move(null)),
+                        ]),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          status.status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: Font.ui, color: palette.text),
+                        ),
+                      ),
+                      if (movable) Icon(Icons.expand_more, size: 16, color: palette.muted),
+                    ],
+                  ),
                 ),
-                if (movable) Icon(Icons.expand_more, size: 16, color: palette.muted),
-              ],
+              ),
+            ),
+          ],
+        ),
+        if (project != null && !project.canUpdate)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xxs),
+            child: Text(
+              'You can see this project but not change it.',
+              style: TextStyle(fontSize: Font.small, color: palette.muted),
             ),
           ),
-        ),
       ],
     );
   }
 }
+
+// An issue's fields as people say them, for a conflict's "GitHub changed the …".
+const _fieldWords = {'body': 'description', 'state': 'status', 'issue_type': 'type'};
+
+String _fieldName(String field) => _fieldWords[field] ?? field;
 
 // An issue's edits not yet on GitHub: how many wait, those that failed and why, and
 // conflicts to settle with Send my edit or Keep GitHub’s.
@@ -392,7 +422,7 @@ class QueuedChanges extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: Space.xs),
                   child: Text(
-                    'GitHub changed the ${conflict.field} while your edit waited. Yours: '
+                    'GitHub changed the ${_fieldName(conflict.field)} while your edit waited. Yours: '
                     '${conflict.mine}. GitHub’s: ${conflict.theirs}.',
                     style: words,
                   ),

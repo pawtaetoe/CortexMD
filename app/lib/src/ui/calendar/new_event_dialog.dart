@@ -42,11 +42,25 @@ class _NewEventState extends State<_NewEvent> {
   var _endTime = '';
   var _busy = false;
   String? _failure;
+  var _typed = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _title.addListener(_titleChanged);
+  }
 
   @override
   void dispose() {
     _title.dispose();
     super.dispose();
+  }
+
+  // A new title answers "Give the event a title.", so the line goes.
+  void _titleChanged() {
+    if (_title.text == _typed) return;
+    _typed = _title.text;
+    if (_failure != null) setState(() => _failure = null);
   }
 
   // Why the fields can't make an event, or null when they can.
@@ -148,6 +162,7 @@ class _NewEventState extends State<_NewEvent> {
                       kind: DateKind.time,
                       label: 'Ends',
                       value: _endTime,
+                      empty: 'No end',
                       onChanged: (time) => setState(() => _endTime = time),
                       onCleared: () => setState(() => _endTime = ''),
                     ),

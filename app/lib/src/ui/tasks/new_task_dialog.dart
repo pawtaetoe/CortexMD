@@ -3,10 +3,10 @@
 // if it fails.
 import 'package:flutter/material.dart';
 
-import '../../calendar/calendar_dates.dart';
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../page/property_fields.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -27,16 +27,16 @@ class _NewTask extends StatefulWidget {
 
 class _NewTaskState extends State<_NewTask> {
   final _text = TextEditingController();
-  final _due = TextEditingController();
   // The page the task goes to; null for today's note.
   late String? _page = widget.workspace.tasks.filter.value.page;
+  // Picked, so always a real `YYYY-MM-DD`, or '' for no due date.
+  var _due = '';
   var _busy = false;
   String? _failure;
 
   @override
   void dispose() {
     _text.dispose();
-    _due.dispose();
     super.dispose();
   }
 
@@ -56,14 +56,8 @@ class _NewTaskState extends State<_NewTask> {
 
   Future<void> _add() async {
     final text = _text.text.trim();
-    final due = _due.text.trim();
-    final invalid = text.isEmpty
-        ? 'Type the task first.'
-        : due.isNotEmpty && !isDay(due)
-        ? 'Write the due date as YYYY-MM-DD, like ${todayDay()}.'
-        : null;
-    if (invalid != null) {
-      setState(() => _failure = invalid);
+    if (text.isEmpty) {
+      setState(() => _failure = 'Type the task first.');
       return;
     }
     setState(() {
@@ -74,7 +68,7 @@ class _NewTaskState extends State<_NewTask> {
     try {
       final path = await widget.workspace.tasks.addTask(
         text,
-        due: due.isEmpty ? null : due,
+        due: _due.isEmpty ? null : _due,
         page: _page,
       );
       if (!mounted) return;
@@ -113,11 +107,16 @@ class _NewTaskState extends State<_NewTask> {
               onSubmitted: (_) => _add(),
             ),
             const SizedBox(height: Space.md),
-            SettingsField(
-              controller: _due,
-              label: 'Due (optional)',
-              hint: 'YYYY-MM-DD',
-              onSubmitted: (_) => _add(),
+            SettingsLabel(
+              'Due (optional)',
+              child: PickerField(
+                kind: DateKind.date,
+                label: 'Due',
+                value: _due,
+                empty: 'No due date',
+                onChanged: (day) => setState(() => _due = day),
+                onCleared: () => setState(() => _due = ''),
+              ),
             ),
             const SizedBox(height: Space.md),
             Row(

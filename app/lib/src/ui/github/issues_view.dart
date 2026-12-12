@@ -14,6 +14,7 @@ import '../layout.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 import 'issue_detail.dart';
 import 'issue_parts.dart';
@@ -367,7 +368,7 @@ class IssuesListing extends StatelessWidget {
         child: KeyedSubtree(
           key: ValueKey(shown.runtimeType),
           child: switch (shown) {
-            IssuesReading() => const _Skeleton(),
+            IssuesReading() => const Skeleton(label: 'Reading issues'),
             IssuesSetup(:final words) => _Empty(
               words: words,
               action: 'Open Settings',
@@ -541,32 +542,6 @@ class _DraggableCard extends StatelessWidget {
       ),
       childWhenDragging: Opacity(opacity: 0.4, child: card),
       child: card,
-    );
-  }
-}
-
-// Grey bars where the listing will be, while it is read.
-class _Skeleton extends StatelessWidget {
-  const _Skeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Semantics(
-      label: 'Reading issues',
-      child: Column(
-        children: [
-          for (var at = 0; at < 6; at++)
-            Container(
-              height: 18,
-              margin: const EdgeInsets.symmetric(vertical: 11),
-              decoration: BoxDecoration(
-                color: palette.codeFill,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }

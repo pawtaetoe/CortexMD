@@ -94,8 +94,8 @@ class _TemplateDialogState extends State<TemplateDialog> {
             onSubmitted: (_) => _create(),
           ),
           // A fixed slot, so the buttons never move when a failure shows.
-          SizedBox(
-            height: 48,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
             child: Semantics(
               liveRegion: true,
               child: Padding(
@@ -110,11 +110,14 @@ class _TemplateDialogState extends State<TemplateDialog> {
             ),
           ),
           const SizedBox(height: Space.sm),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          // Wraps under the failure's text when a large text size leaves no room side by side.
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
             children: [
               LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-              const SizedBox(width: Space.sm),
               LabelButton(
                 _busy ? 'Creating…' : 'Create page',
                 tone: ButtonTone.primary,

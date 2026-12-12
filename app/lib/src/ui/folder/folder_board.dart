@@ -201,9 +201,7 @@ class _Card extends StatelessWidget {
         color: palette.raised,
         borderRadius: BorderRadius.circular(Space.radiusSm),
         border: Border.all(color: lifted ? palette.focus : palette.border),
-        boxShadow: lifted
-            ? const [BoxShadow(color: Color(0x261C1917), blurRadius: 16, offset: Offset(0, 6))]
-            : null,
+        boxShadow: lifted ? Elevation.raised(palette) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

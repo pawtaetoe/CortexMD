@@ -18,30 +18,16 @@ const statuses = {
   'archived': 'Archived',
 };
 
-// A status's chip colours, as React's STATUS_TONES; the word always shows, so the tint never
-// carries it alone.
-({Color fill, Color ink}) statusTone(String status, {required bool dark}) => switch (status) {
-  'active' =>
-    dark
-        ? (fill: const Color(0x800C4A6E), ink: const Color(0xFFBAE6FD))
-        : (fill: const Color(0xFFE0F2FE), ink: const Color(0xFF075985)),
-  'review' =>
-    dark
-        ? (fill: const Color(0x6678350F), ink: const Color(0xFFFDE68A))
-        : (fill: const Color(0xFFFEF3C7), ink: const Color(0xFF78350F)),
-  'done' =>
-    dark
-        ? (fill: const Color(0x66064E3B), ink: const Color(0xFFA7F3D0))
-        : (fill: const Color(0xFFD1FAE5), ink: const Color(0xFF065F46)),
-  'archived' =>
-    dark ? (fill: Hue.stone800, ink: Hue.stone400) : (fill: Hue.stone100, ink: Hue.stone500),
-  _ =>
-    dark
-        ? (fill: const Color(0x9944403C), ink: Hue.stone200)
-        : (fill: const Color(0xB3E7E5E4), ink: Hue.stone700),
-};
-
-bool _dark(BuildContext context) => MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+// A status's chip colours; the word always shows, so the tint never carries it alone.
+Tone statusTone(Palette palette, String status) {
+  final tones = palette.tones;
+  return switch (status) {
+    'active' => tones.blue,
+    'review' => tones.amber,
+    'done' => tones.green,
+    _ => tones.neutral,
+  };
+}
 
 // The quiet field a value sits in: a soft fill under the pointer and the focus ring.
 class _Field extends StatelessWidget {
@@ -110,7 +96,7 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = statusTone(status, dark: _dark(context));
+    final tone = statusTone(Palette.of(context), status);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
@@ -276,7 +262,7 @@ class TagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = statusTone('backlog', dark: _dark(context));
+    final tone = Palette.of(context).tones.neutral;
     return Container(
       padding: EdgeInsets.only(left: 6, right: onRemove == null ? 6 : 1, top: 1, bottom: 1),
       decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),

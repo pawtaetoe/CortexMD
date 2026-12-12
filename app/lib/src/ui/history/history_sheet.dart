@@ -1,7 +1,7 @@
 // A page's history (docs/03 §4): a side sheet over the right of the main area listing past
 // versions, newest first, each restorable. Restoring writes that text as a new version, so
-// it can itself be undone from here. The sheet slides 12 px and fades in over 160 ms (a
-// fade alone under reduced motion); Esc or × closes it.
+// it can itself be undone from here. The sheet slides 12 px and fades in over `Motion.view`
+// (at once under reduced motion); Esc or × closes it.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,7 +13,6 @@ import '../motion.dart';
 import '../pressable.dart';
 import '../tokens.dart';
 
-const _sheet = Duration(milliseconds: 160);
 const _sheetWidth = 360.0;
 
 class HistoryLayer extends StatefulWidget {
@@ -26,7 +25,7 @@ class HistoryLayer extends StatefulWidget {
 }
 
 class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderStateMixin {
-  late final _shown = AnimationController(vsync: this, duration: _sheet);
+  late final _shown = AnimationController(vsync: this, duration: Motion.view);
   late final _eased = CurvedAnimation(parent: _shown, curve: Motion.curve);
   // The page shown, kept while the sheet leaves.
   String? _path;
@@ -57,6 +56,7 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
   }
 
   void _follow() {
+    _shown.duration = Motion.switchFor(context);
     final path = _history.value;
     if (path != null) {
       setState(() => _path = path);
@@ -68,7 +68,6 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final reduced = Motion.reduced(context);
     return AnimatedBuilder(
       animation: _eased,
       builder: (context, child) {
@@ -77,10 +76,7 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
           alignment: Alignment.centerRight,
           child: Opacity(
             opacity: _eased.value,
-            child: Transform.translate(
-              offset: Offset(reduced ? 0 : 12 * (1 - _eased.value), 0),
-              child: child,
-            ),
+            child: Transform.translate(offset: Offset(12 * (1 - _eased.value), 0), child: child),
           ),
         );
       },
@@ -155,9 +151,7 @@ class _HistorySheetState extends State<HistorySheet> {
               color: palette.raised,
               borderRadius: BorderRadius.circular(Space.radius + 4),
               border: Border.all(color: palette.border),
-              boxShadow: const [
-                BoxShadow(color: Color(0x261C1917), blurRadius: 24, offset: Offset(0, 8)),
-              ],
+              boxShadow: Elevation.raised(palette),
             ),
             child: Material(
               type: MaterialType.transparency,

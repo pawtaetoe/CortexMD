@@ -9,6 +9,7 @@ import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
 import '../popup.dart';
+import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
 
@@ -249,54 +250,48 @@ class _PageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Semantics(
-      button: true,
-      selected: selected,
+    // The arrow keys move `selected` from the search field; Tab reaches the rows as well.
+    return Pressable(
+      onPressed: onTap,
       label: '$action ${page.title}',
-      excludeSemantics: true,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: selected ? palette.codeFill : null,
-            borderRadius: BorderRadius.circular(Space.radius),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                page.path == null ? Icons.vertical_align_top : Icons.description_outlined,
-                size: 16,
-                color: palette.muted,
-              ),
-              const SizedBox(width: Space.md),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+      selected: selected,
+      radius: Space.radius,
+      padding: const EdgeInsets.symmetric(horizontal: Space.snug),
+      child: ExcludeSemantics(
+        child: Row(
+          children: [
+            Icon(
+              page.path == null ? Icons.vertical_align_top : Icons.description_outlined,
+              size: 16,
+              color: palette.muted,
+            ),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    page.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      fontWeight: FontWeight.w500,
+                      color: palette.text,
+                    ),
+                  ),
+                  if (page.hint.isNotEmpty)
                     Text(
-                      page.title,
+                      page.hint,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Font.ui,
-                        fontWeight: FontWeight.w500,
-                        color: palette.text,
-                      ),
+                      style: TextStyle(fontSize: Font.small, color: palette.muted),
                     ),
-                    if (page.hint.isNotEmpty)
-                      Text(
-                        page.hint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.small, color: palette.muted),
-                      ),
-                  ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

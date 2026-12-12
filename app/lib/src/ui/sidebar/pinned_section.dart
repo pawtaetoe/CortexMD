@@ -54,6 +54,7 @@ class PinnedSection extends StatelessWidget {
         if (shown.isEmpty) {
           return const SliverToBoxAdapter();
         }
+        final extent = rowExtentOf(context, touch: touch);
         return SliverToBoxAdapter(
           child: Semantics(
             container: true,
@@ -71,6 +72,7 @@ class PinnedSection extends StatelessWidget {
                       path: path,
                       title: title,
                       icon: sidebar.iconOf(path),
+                      extent: extent,
                       place: at,
                       count: shown.length,
                       above: at > 0 ? shown[at - 1].$1 : null,
@@ -97,6 +99,7 @@ class PinnedRow extends StatelessWidget {
     required this.path,
     required this.title,
     required this.icon,
+    required this.extent,
     required this.place,
     required this.count,
     required this.above,
@@ -109,6 +112,8 @@ class PinnedRow extends StatelessWidget {
   final String path;
   final String title;
   final String? icon;
+  // The row's height, the same as a tree row's.
+  final double extent;
   // Its place among the pins shown, how many show, and the pins shown next to it.
   final int place;
   final int count;
@@ -141,7 +146,6 @@ class PinnedRow extends StatelessWidget {
         icon: icon,
         path: path,
         open: open,
-        touch: touch,
         onPressed: () => onOpen(path, title, clickIntent()),
         onMiddleClick: () => onOpen(path, title, clickIntent(middle: true)),
       ),
@@ -162,7 +166,7 @@ class PinnedRow extends StatelessWidget {
       ),
     );
     return SizedBox(
-      height: touch ? touchRowExtent : rowExtent,
+      height: extent,
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _moveBy(context, -1),
@@ -182,7 +186,6 @@ class PinnedBody extends StatelessWidget {
     required this.icon,
     required this.path,
     required this.open,
-    required this.touch,
     required this.onPressed,
     required this.onMiddleClick,
   });
@@ -191,7 +194,6 @@ class PinnedBody extends StatelessWidget {
   final String? icon;
   final String path;
   final bool open;
-  final bool touch;
   final VoidCallback onPressed;
   final VoidCallback onMiddleClick;
 
@@ -202,7 +204,8 @@ class PinnedBody extends StatelessWidget {
       onPressed: onPressed,
       onMiddleClick: onMiddleClick,
       selected: open,
-      padding: EdgeInsets.symmetric(horizontal: 6, vertical: touch ? 12 : 4),
+      // The row's own height centres the text; room above and below it never squeezes it.
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: Row(
         children: [
           SizedBox(

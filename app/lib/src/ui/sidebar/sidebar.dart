@@ -193,21 +193,26 @@ class _SearchField extends StatelessWidget {
       borderRadius: BorderRadius.circular(Space.radius),
       borderSide: BorderSide(color: colour),
     );
-    return TextField(
-      onChanged: onChanged,
-      style: TextStyle(fontSize: Font.ui, color: palette.text),
-      decoration: InputDecoration(
-        isDense: true,
-        // Searches what pages say, not only their titles.
-        hintText: 'Search pages',
-        hintStyle: TextStyle(color: palette.faint),
-        prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
-        prefixIconConstraints: const BoxConstraints(minWidth: 32),
-        filled: true,
-        fillColor: palette.raised,
-        contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
-        enabledBorder: border(palette.fieldLine),
-        focusedBorder: border(palette.focus),
+    // The hint is no name for a screen reader once words are typed, so the box has its own.
+    return Semantics(
+      textField: true,
+      label: 'Search pages',
+      child: TextField(
+        onChanged: onChanged,
+        style: TextStyle(fontSize: Font.ui, color: palette.text),
+        decoration: InputDecoration(
+          isDense: true,
+          // Searches what pages say, not only their titles.
+          hintText: 'Search pages',
+          hintStyle: TextStyle(color: palette.faint),
+          prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+          prefixIconConstraints: const BoxConstraints(minWidth: 32),
+          filled: true,
+          fillColor: palette.raised,
+          contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+          enabledBorder: border(palette.fieldLine),
+          focusedBorder: border(palette.focus),
+        ),
       ),
     );
   }
@@ -274,7 +279,7 @@ class _Trees extends StatelessWidget {
                       workspace: workspace,
                       section: sections.single,
                       builder: (context, over) => Container(
-                        constraints: const BoxConstraints(minHeight: rowExtent),
+                        constraints: BoxConstraints(minHeight: rowExtentOf(context, touch: touch)),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(Space.radiusSm),
                           border: Border.all(
@@ -335,6 +340,8 @@ class SideSection extends StatefulWidget {
 
 class _SideSectionState extends State<SideSection> {
   final _list = GlobalKey();
+  // Every row's height as last built, which the scroll to the open row counts in.
+  var _extent = 0.0;
 
   @override
   void initState() {
@@ -370,9 +377,8 @@ class _SideSectionState extends State<SideSection> {
   }
 
   void _scrollTo(ScrollPosition position, double listTop, int index) {
-    final extent = widget.touch ? touchRowExtent : rowExtent;
-    final top = listTop + index * extent;
-    final bottom = top + extent - position.viewportDimension;
+    final top = listTop + index * _extent;
+    final bottom = top + _extent - position.viewportDimension;
     final target = top < position.pixels ? top : (bottom > position.pixels ? bottom : null);
     if (target == null) return;
     final to = target.clamp(position.minScrollExtent, position.maxScrollExtent);
@@ -388,6 +394,8 @@ class _SideSectionState extends State<SideSection> {
     final touch = widget.touch;
     final onOpen = widget.onOpen;
     final sidebar = workspace.sidebar;
+    // Once per build of the list, not per row.
+    final extent = _extent = rowExtentOf(context, touch: touch);
     return ValueListenableBuilder<List<VisibleRow>>(
       valueListenable: sidebar.rowsOf(section.id),
       builder: (context, rows, _) {
@@ -404,7 +412,7 @@ class _SideSectionState extends State<SideSection> {
             DateTime.now().difference(sidebar.changedAt) < const Duration(milliseconds: 300);
         return SliverFixedExtentList(
           key: _list,
-          itemExtent: touch ? touchRowExtent : rowExtent,
+          itemExtent: extent,
           delegate: SliverChildBuilderDelegate(
             (context, index) {
               final shown = rows[index];
@@ -413,6 +421,7 @@ class _SideSectionState extends State<SideSection> {
                 touch: touch,
                 shown: shown,
                 generation: sidebar.generation,
+                extent: extent,
                 animate: recent,
                 currentPath: workspace.tabs.currentPath,
                 sharedMarks: workspace.sharedMarks,

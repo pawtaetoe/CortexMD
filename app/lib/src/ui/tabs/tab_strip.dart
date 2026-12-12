@@ -9,6 +9,7 @@
 // ←/→ (round from the ends), Home and End move focus along them, Enter or Space shows the
 // focused tab and Delete closes it, focus going to the tab shown after.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -34,6 +35,17 @@ const minTabWidth = 132.0;
 // What the drop slot after the tabs and each button at the end take.
 const _endDrop = Space.lg;
 const _endButton = 34.0;
+
+// A tab's room above and below its title, and the title's line as a share of its size.
+const _tabPad = Space.snug;
+const _tabLine = 1.2;
+
+// The strip's height: one line of the reader's text size with room around it, never under
+// 40 px. A tab and its drop marks take their heights from it.
+double tabHeightOf(BuildContext context) {
+  final text = MediaQuery.textScalerOf(context).scale(Font.small);
+  return math.max(Space.tabHeight, text * _tabLine + 2 * _tabPad + Space.xs);
+}
 
 // The fades over hidden tabs at each end.
 const _fadeWidth = 28.0;
@@ -236,7 +248,7 @@ class _TabStripState extends State<TabStrip> {
       container: true,
       explicitChildNodes: true,
       child: Container(
-        height: Space.tabHeight,
+        height: tabHeightOf(context),
         decoration: BoxDecoration(
           color: palette.sidebar,
           border: Border(bottom: BorderSide(color: palette.border)),
@@ -418,7 +430,7 @@ class _EndDrop extends StatelessWidget {
       onAcceptWithDetails: (details) => tabs.move(details.data.id, tabs.tabs.value.length),
       builder: (context, candidates, _) => SizedBox(
         width: Space.lg,
-        height: Space.tabHeight - Space.xs,
+        height: tabHeightOf(context) - Space.xs,
         child: Align(
           alignment: Alignment.centerLeft,
           child: _DropBar(shown: candidates.isNotEmpty, colour: palette.accent),
@@ -437,7 +449,7 @@ class _DropBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: 2,
-    height: Space.tabHeight - Space.md,
+    height: tabHeightOf(context) - Space.md,
     decoration: BoxDecoration(
       color: shown ? colour : colour.withAlpha(0),
       borderRadius: BorderRadius.circular(1),
@@ -636,7 +648,7 @@ class TabFace extends StatelessWidget {
       // As wide as the strip gives it.
       child: SizedBox(
         width: double.infinity,
-        height: Space.tabHeight - Space.xs,
+        height: tabHeightOf(context) - Space.xs,
         child: Stack(
           children: [
             Positioned.fill(
@@ -675,7 +687,7 @@ class TabFace extends StatelessWidget {
                 onPressed: onSelect,
                 onMiddleClick: onClose,
                 focusNode: focusNode,
-                fill: const Color(0x00000000),
+                fill: Palette.clear,
                 selected: false,
                 padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
                 child: Row(
@@ -687,7 +699,7 @@ class TabFace extends StatelessWidget {
                           : Text(
                               emoji!,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 12),
+                              style: const TextStyle(fontSize: Font.small),
                             ),
                     ),
                     const SizedBox(width: 6),
@@ -697,7 +709,7 @@ class TabFace extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: Font.ui - 1,
+                          fontSize: Font.small,
                           color: active ? palette.text : palette.muted,
                           fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                         ),

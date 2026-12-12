@@ -8,6 +8,7 @@ import '../../core/backend.dart';
 import '../../rust/api/vaults.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -301,7 +302,7 @@ class _VaultList extends StatelessWidget {
     }
     final vaults = this.vaults;
     // Room kept for two rows, so the panel doesn't jump when they come.
-    if (vaults == null) return const SizedBox(height: 2 * 44);
+    if (vaults == null) return SizedBox(height: 2 * touchTarget);
     return ListView(
       shrinkWrap: true,
       children: [for (final vault in vaults) _row(context, palette, vault)],

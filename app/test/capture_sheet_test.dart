@@ -9,8 +9,10 @@ import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
+import 'package:cortexmd/src/ui/motion.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/tokens.dart' show Palette;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -79,6 +81,30 @@ void main() {
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
     expect(_captureItem, findsNothing);
+  });
+
+  testWidgets('the bar and Capture sink out as the keyboard comes, and rise as it goes', (
+    tester,
+  ) async {
+    await pumpShell(tester, size: _phone);
+    final rest = tester.getTopLeft(find.byType(BottomNav)).dy;
+    tester.view.viewInsets = FakeViewPadding(bottom: _phone.height / 3);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.pump(Motion.view ~/ 2);
+    // Part way: still there, lower than at rest.
+    expect(find.byType(BottomNav), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(BottomNav)).dy, greaterThan(rest));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomNav), findsNothing);
+
+    tester.view.resetViewInsets();
+    await tester.pump();
+    await tester.pump(Motion.view ~/ 2);
+    expect(find.byType(BottomNav), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(BottomNav)).dy, greaterThan(rest));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(BottomNav)).dy, rest);
   });
 
   testWidgets('a line goes to today’s inbox page, which opens', (tester) async {
@@ -162,15 +188,19 @@ void main() {
     expect(backend.captures, isEmpty);
   });
 
-  testWidgets('in a read-only vault Capture is off and says why', (tester) async {
+  testWidgets('in a read-only vault Capture is faded, and a press says why', (tester) async {
     await pumpShell(tester, size: _phone);
     shellWorkspace(tester).vaultReadOnly.value = true;
     await tester.pump();
-    expect(tester.widget<FloatingActionButton>(_captureItem).onPressed, isNull);
+    final fab = tester.widget<FloatingActionButton>(_captureItem);
+    expect(fab.onPressed, isNotNull);
+    expect(fab.backgroundColor?.a, closeTo(Palette.disabledOpacity, 0.01));
     expect(find.byTooltip(readOnlyVaultHint), findsOneWidget);
-    await tester.tap(_captureItem, warnIfMissed: false);
+    expect(find.text(readOnlyVaultHint), findsNothing);
+    await tester.tap(_captureItem);
     await tester.pumpAndSettle();
     expect(find.byType(CaptureSheet), findsNothing);
+    expect(find.text(readOnlyVaultHint), findsOneWidget);
   });
 
   group('dragging the sheet', () {

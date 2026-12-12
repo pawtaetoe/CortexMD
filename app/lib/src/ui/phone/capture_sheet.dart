@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
@@ -86,7 +87,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                 ),
                 // A fixed slot, so the buttons never move when a failure shows.
                 SizedBox(
-                  height: 48,
+                  height: touchTarget,
                   child: Semantics(
                     liveRegion: true,
                     child: Padding(

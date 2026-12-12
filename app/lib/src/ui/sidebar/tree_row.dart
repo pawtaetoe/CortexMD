@@ -3,6 +3,7 @@
 // drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
 // row opens its page menu from its ⋯, a right-click or, on a phone, a long press.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -26,9 +27,18 @@ import '../tokens.dart';
 const _indent = 14.0;
 // As wide as the smallest hit area, so the caret is easy to hit.
 const _caretWidth = minHitDesktop;
-// Every row's height, so the list lays out lazily; taller on a phone, for fingers.
-const rowExtent = 32.0;
-double get touchRowExtent => touchTarget;
+// A row's room above and below its text, and the text's line as a share of its size.
+const _rowPad = Space.sm;
+const _rowLine = 1.1;
+// The least a row takes on a computer.
+const _rowMin = 32.0;
+
+// Every row's height, so the list lays out lazily: a line of the reader's text size with
+// room around it, never under 32 px, and a finger's on a phone. Asked once per list.
+double rowExtentOf(BuildContext context, {required bool touch}) {
+  final text = MediaQuery.textScalerOf(context).scale(Font.ui);
+  return math.max(touch ? touchTarget : _rowMin, text * _rowLine + 2 * _rowPad);
+}
 
 // A page being dragged in the sidebar.
 @immutable
@@ -46,6 +56,7 @@ class TreeRowTile extends StatelessWidget {
     super.key,
     required this.shown,
     required this.generation,
+    required this.extent,
     required this.animate,
     required this.currentPath,
     required this.sharedMarks,
@@ -63,6 +74,8 @@ class TreeRowTile extends StatelessWidget {
   // Who else is editing which page; only a space's rows have it.
   final Editing? editing;
   final int generation;
+  // The row's height, which a slide from another place is measured in.
+  final double extent;
   // On a phone: taller rows, and a drag starts with a long press so a swipe scrolls.
   final bool touch;
   // Whether the row's slide or fade from the last change still plays.
@@ -126,7 +139,7 @@ class TreeRowTile extends StatelessWidget {
     final align = touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
     return FlipSlide(
       generation: generation,
-      from: animate ? Offset(0, shown.slide * (touch ? touchRowExtent : rowExtent)) : Offset.zero,
+      from: animate ? Offset(0, shown.slide * extent) : Offset.zero,
       fadeIn: animate && shown.fresh,
       child: path == null
           ? Padding(
@@ -485,9 +498,7 @@ class DragFeedback extends StatelessWidget {
           color: palette.raised,
           borderRadius: BorderRadius.circular(Space.radiusSm),
           border: Border.all(color: palette.border),
-          boxShadow: const [
-            BoxShadow(color: Color(0x221C1917), blurRadius: 12, offset: Offset(0, 4)),
-          ],
+          boxShadow: Elevation.raised(palette),
         ),
         child: Text(
           title,

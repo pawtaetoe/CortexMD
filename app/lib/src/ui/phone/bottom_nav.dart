@@ -1,5 +1,5 @@
-// The phone's bottom bar (docs/03 §5): five places, each an icon over its name, 56 px tall
-// above the gesture bar, and the Capture button floating above it. Each item listens to
+// The phone's bottom bar (docs/03 §5): five places, each an icon over its name, at least 56 px
+// tall above the gesture bar, and the Capture button floating above it. Each item listens to
 // whether it is the current one, so a switch rebuilds the two items whose mark moved.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -7,10 +7,30 @@ import 'package:flutter/material.dart';
 import '../../state/phone_nav.dart';
 import '../../state/workspace.dart' show readOnlyVaultHint;
 import '../motion.dart';
+import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
 
+// The bar's parts: the least it takes, a soft pill behind each icon, the icon, and the gap
+// between them and the name. The pill and icon grow with the reader's text size.
 const bottomBarHeight = 56.0;
+const _pillWidth = 52.0;
+const _pillHeight = 28.0;
+const _iconSize = 22.0;
+const _labelGap = Space.xxs;
+// The name's line as a share of its size, with the bar's room above and below the lot.
+const _labelLine = 1.25;
+const _barPad = Space.xs;
+// Capture's icon.
+const _captureIcon = 28.0;
+
+// The bar's height: its least, or what the pill and the name take at the reader's text size.
+double _barHeight(BuildContext context) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final content =
+      scaler.scale(_pillHeight) + _labelGap + scaler.scale(Font.small) * _labelLine + 2 * _barPad;
+  return content > bottomBarHeight ? content : bottomBarHeight;
+}
 
 IconData _icon(Destination place, bool current) => switch (place) {
   Destination.pages => current ? Icons.description : Icons.description_outlined,
@@ -54,7 +74,7 @@ class BottomNav extends StatelessWidget {
         child: SafeArea(
           top: false,
           child: SizedBox(
-            height: bottomBarHeight,
+            height: _barHeight(context),
             child: Row(children: [for (final place in Destination.values) _place(place)]),
           ),
         ),
@@ -73,15 +93,15 @@ class NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    button: true,
     selected: current,
-    label: place.label,
-    excludeSemantics: true,
-    child: InkResponse(
-      onTap: onTap,
-      containedInkWell: true,
-      highlightShape: BoxShape.rectangle,
-      child: _Face(icon: _icon(place, current), label: place.label, current: current),
+    // The pill and colour show the current place, so Pressable's own fill stays off.
+    child: Pressable(
+      onPressed: onTap,
+      label: place.label,
+      padding: EdgeInsets.zero,
+      child: ExcludeSemantics(
+        child: _Face(icon: _icon(place, current), label: place.label, current: current),
+      ),
     ),
   );
 }
@@ -95,12 +115,15 @@ class CaptureButton extends StatelessWidget {
     super.key,
     required this.nav,
     required this.onCapture,
+    required this.onReadOnly,
     required this.readOnly,
   });
 
   final PhoneNav nav;
-  // Opens the quick capture sheet; off while the vault is read-only.
+  // Opens the quick capture sheet.
   final VoidCallback onCapture;
+  // Says why Capture is off, when pressed in a read-only vault.
+  final VoidCallback onReadOnly;
   final ValueListenable<bool> readOnly;
 
   @override
@@ -115,37 +138,42 @@ class CaptureButton extends StatelessWidget {
           ? ValueListenableBuilder<bool>(
               key: const ValueKey('capture'),
               valueListenable: readOnly,
-              builder: (context, readOnly, _) => _CaptureFace(onTap: readOnly ? null : onCapture),
+              builder: (context, readOnly, _) =>
+                  _CaptureFace(readOnly: readOnly, onTap: readOnly ? onReadOnly : onCapture),
             )
           : const SizedBox.shrink(),
     ),
   );
 }
 
-// Off, saying why, while the vault is read-only.
+// Faded, and saying why when pressed, while the vault is read-only. It stays pressable, so
+// a press is answered rather than lost.
 class _CaptureFace extends StatelessWidget {
-  const _CaptureFace({required this.onTap});
+  const _CaptureFace({required this.readOnly, required this.onTap});
 
-  final VoidCallback? onTap;
+  final bool readOnly;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Semantics(
-      hint: onTap == null ? null : 'Add a line to today’s inbox page',
+      // The tooltip already names why it is off.
+      hint: readOnly ? null : 'Add a line to today’s inbox page',
       child: FloatingActionButton(
         onPressed: onTap,
         heroTag: null,
-        tooltip: onTap == null ? readOnlyVaultHint : 'Capture',
-        backgroundColor: onTap == null ? palette.accentFill.withAlpha(115) : palette.accentFill,
+        tooltip: readOnly ? readOnlyVaultHint : 'Capture',
+        backgroundColor: readOnly
+            ? palette.accentFill.withValues(alpha: Palette.disabledOpacity)
+            : palette.accentFill,
         foregroundColor: palette.onAccent,
-        elevation: 2,
+        elevation: readOnly ? 0 : 2,
         focusElevation: 2,
         hoverElevation: 2,
         highlightElevation: 2,
-        disabledElevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Space.radiusLg)),
-        child: const Icon(Icons.edit_note, size: 28),
+        child: const Icon(Icons.edit_note, size: _captureIcon),
       ),
     );
   }
@@ -162,6 +190,8 @@ class _Face extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final colour = current ? palette.accent : palette.muted;
+    final scaler = MediaQuery.textScalerOf(context);
+    final pillHeight = scaler.scale(_pillHeight);
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -169,15 +199,15 @@ class _Face extends StatelessWidget {
         AnimatedContainer(
           duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
           curve: Motion.curve,
-          width: 52,
-          height: 28,
+          width: scaler.scale(_pillWidth),
+          height: pillHeight,
           decoration: BoxDecoration(
             color: current ? palette.selected : palette.selected.withAlpha(0),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(pillHeight / 2),
           ),
-          child: Icon(icon, size: 22, color: colour),
+          child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: _labelGap),
         Text(
           label,
           maxLines: 1,

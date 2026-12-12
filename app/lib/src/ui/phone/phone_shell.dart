@@ -160,6 +160,7 @@ class _PhoneShellState extends State<PhoneShell> {
           child: CaptureButton(
             nav: _nav,
             onCapture: () => showCaptureSheet(context, workspace),
+            onReadOnly: () => workspace.notices.say(readOnlyVaultHint),
             readOnly: workspace.vaultReadOnly,
           ),
         ),
@@ -172,15 +173,31 @@ class _PhoneShellState extends State<PhoneShell> {
 }
 
 // Shows its child unless the keyboard is up, so typing gets the whole screen; the only
-// widget the keyboard's rise rebuilds.
+// widget the keyboard's rise rebuilds. The child sinks and fades out as the keyboard comes
+// and back as it goes, while it keeps its room until it has gone: the page above takes the
+// larger of that and the keyboard's own, so it moves once.
 class _AboveKeyboard extends StatelessWidget {
   const _AboveKeyboard({required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      MediaQuery.viewInsetsOf(context).bottom > 0 ? const SizedBox.shrink() : child;
+  Widget build(BuildContext context) {
+    final up = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return AnimatedSwitcher(
+      duration: Motion.switchFor(context),
+      switchInCurve: Motion.curve,
+      switchOutCurve: Motion.curve,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(animation),
+          child: child,
+        ),
+      ),
+      child: up ? const SizedBox.shrink() : child,
+    );
+  }
 }
 
 // Pages' top bar: the button that opens the page tree, the open page's title, and its
@@ -278,9 +295,9 @@ class _PagesBar extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: Font.ui,
-                  fontWeight: FontWeight.w500,
-                  color: palette.muted,
+                  fontSize: Font.body,
+                  fontWeight: FontWeight.w600,
+                  color: palette.text,
                 ),
               ),
             ),
@@ -310,8 +327,8 @@ class _PagesBar extends StatelessWidget {
       workspace.sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title),
     BinTarget() => 'Bin',
     ChangesTarget(:final name) => 'Changes in $name',
-    AdminTarget(:final repo) => repo,
-    IssuesTarget() => 'Issues',
+    AdminTarget() => 'Settings',
+    IssuesTarget() => 'Tasks',
     _ => '',
   };
 }

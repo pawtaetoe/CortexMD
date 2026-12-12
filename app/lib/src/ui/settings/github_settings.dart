@@ -159,7 +159,12 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
             detail: _tokenWords(loaded.$1.token),
             child: loaded.$1.token == 'none'
                 ? const SizedBox.shrink()
-                : LabelButton('Remove…', busy: _busy, onPressed: _removeToken),
+                : LabelButton(
+                    'Remove…',
+                    tone: ButtonTone.destructive,
+                    busy: _busy,
+                    onPressed: _removeToken,
+                  ),
           ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -268,7 +273,12 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                 : '${_tokenWords(loaded.$2.token)}${loaded.$2.login == null ? '' : ', as ${loaded.$2.login}'}',
             child: loaded.$2.token == 'none'
                 ? const SizedBox.shrink()
-                : LabelButton('Remove…', busy: _busy, onPressed: _removeAdminToken),
+                : LabelButton(
+                    'Remove…',
+                    tone: ButtonTone.destructive,
+                    busy: _busy,
+                    onPressed: _removeAdminToken,
+                  ),
           ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,

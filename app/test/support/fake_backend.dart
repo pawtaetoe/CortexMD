@@ -1313,19 +1313,25 @@ class FakeBackend implements Backend {
   Future<PageLinkList> pageLinks(String path) async =>
       PageLinkList(available: linksAvailable, links: [...?links[path]]);
 
-  PublicLink _link(String id, String level, String scope, {bool password = false, int? expires}) =>
-      PublicLink(
-        id: id,
-        level: level,
-        slug: 'team-notes',
-        scope: scope,
-        showPreview: false,
-        password: password,
-        expiresAt: expires,
-        createdAt: 1765180800,
-        active: true,
-        copyable: true,
-      );
+  PublicLink _link(
+    String id,
+    String level,
+    String scope, {
+    bool password = false,
+    int? expires,
+    bool preview = false,
+  }) => PublicLink(
+    id: id,
+    level: level,
+    slug: 'team-notes',
+    scope: scope,
+    showPreview: preview,
+    password: password,
+    expiresAt: expires,
+    createdAt: 1765180800,
+    active: true,
+    copyable: true,
+  );
 
   @override
   Future<IssuedLink> createLink(String path, NewLink link) async {
@@ -1354,6 +1360,7 @@ class FakeBackend implements Backend {
       change.scope ?? old.scope,
       password: change.setPassword ? change.password != null : old.password,
       expires: change.setExpiry ? change.expiresAt : old.expiresAt,
+      preview: change.showPreview ?? old.showPreview,
     );
     list[at] = now;
     return now;

@@ -9,7 +9,9 @@ import '../../state/share_state.dart';
 import '../../state/notices.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../popup.dart';
+import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'share_dialog.dart';
@@ -33,7 +35,7 @@ class LinkSection extends StatelessWidget {
     return ValueListenableBuilder<PageLinkList?>(
       valueListenable: share.links,
       builder: (context, list, _) {
-        if (list == null) return const SizedBox(height: 48);
+        if (list == null) return const ReadingLine();
         if (!list.available) {
           return Text(
             'Public links need your server reachable from the internet on your own domain, '
@@ -240,36 +242,46 @@ class _LinkSettingsState extends State<_LinkSettings> {
               style: TextStyle(fontSize: Font.ui, color: palette.text),
             ),
             const SizedBox(width: Space.sm),
-            Builder(
-              builder: (button) => LabelButton(
-                _link.expiresAt == null ? 'Never ▾' : 'Change ▾',
-                onPressed: () => showMenuFrom(button, [
-                  for (final (days, words) in _expiries)
-                    MenuEntry(
-                      words,
-                      () => _change(linkChange(setExpiry: true, expiresAt: _expiryIn(days))),
-                    ),
-                ]),
-              ),
+            MenuButton(
+              _link.expiresAt == null ? 'Never' : 'Change',
+              entries: [
+                for (final (days, words) in _expiries)
+                  MenuEntry(
+                    words,
+                    () => _change(linkChange(setExpiry: true, expiresAt: _expiryIn(days))),
+                  ),
+              ],
             ),
           ],
         ),
         // Previews stay off, and hidden, on password and invite-only links.
         if (!_link.password && _link.scope != 'invited')
-          Row(
-            children: [
-              Checkbox(
-                value: _link.showPreview,
-                activeColor: palette.accentFill,
-                onChanged: (on) => _change(linkChange(showPreview: on ?? false)),
+          Semantics(
+            checked: _link.showPreview,
+            child: Pressable(
+              onPressed: () => _change(linkChange(showPreview: !_link.showPreview)),
+              padding: EdgeInsets.zero,
+              child: Row(
+                children: [
+                  // The row is the control, so the box is neither read out nor a tab stop.
+                  ExcludeSemantics(
+                    child: ExcludeFocus(
+                      child: Checkbox(
+                        value: _link.showPreview,
+                        activeColor: palette.accentFill,
+                        onChanged: (on) => _change(linkChange(showPreview: on ?? false)),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Show preview: the title and first lines appear when the link is pasted in a chat.',
+                      style: hint,
+                    ),
+                  ),
+                ],
               ),
-              Expanded(
-                child: Text(
-                  'Show preview: the title and first lines appear when the link is pasted in a chat.',
-                  style: hint,
-                ),
-              ),
-            ],
+            ),
           ),
         const SizedBox(height: Space.sm),
         Row(

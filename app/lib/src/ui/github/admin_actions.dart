@@ -43,6 +43,14 @@ class _ActionsAreaState extends State<ActionsArea>
     _ => 'Waiting',
   };
 
+  // What started a run, in words; GitHub's own name for one not listed.
+  static const _events = {
+    'push': 'After a push',
+    'pull_request': 'For a change request',
+    'schedule': 'On a schedule',
+    'workflow_dispatch': 'Started by hand',
+  };
+
   Future<void> _rerun(WorkflowRun run) async {
     await adminAct(
       widget.workspace,
@@ -103,7 +111,11 @@ class _ActionsAreaState extends State<ActionsArea>
           for (final run in loaded.$1.runs)
             SettingsRow(
               label: '${run.name ?? 'Run'}: ${_state(run)}',
-              detail: '${run.branch ?? ''} ${run.event}, ${isoDate(context, run.createdAt)}'.trim(),
+              detail: [
+                ?run.branch,
+                _events[run.event] ?? run.event,
+                isoDate(context, run.createdAt),
+              ].join(', '),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -317,8 +329,10 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
               detail:
                   '${hook.events.join(', ')}${hook.active ? '' : ', off'}'
                   '${hook.lastStatus == null ? '' : ', last answered ${hook.lastStatus}'}',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              // Wraps to a second line where the three don't fit, as on a phone.
+              child: Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
                 children: [
                   LabelButton(
                     'Ping',
@@ -328,7 +342,6 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
                       'Sent a ping to ${hook.url ?? 'the webhook'}.',
                     ),
                   ),
-                  const SizedBox(width: Space.sm),
                   Semantics(
                     expanded: _viewing == hook.id,
                     child: LabelButton(
@@ -337,7 +350,6 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
                           setState(() => _viewing = _viewing == hook.id ? null : hook.id),
                     ),
                   ),
-                  const SizedBox(width: Space.sm),
                   LabelButton('Delete…', onPressed: () => _delete(hook)),
                 ],
               ),

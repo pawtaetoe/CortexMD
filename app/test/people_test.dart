@@ -12,6 +12,7 @@ import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:cortexmd/src/ui/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +134,9 @@ void main() {
         ),
         findsOneWidget,
       );
+      // The warning takes the palette's attention colour, not a fixed amber.
+      final warning = tester.widget<Icon>(find.byIcon(Icons.warning_amber_rounded));
+      expect(warning.color, Palette.light.attention);
     });
 
     testWidgets('an invite link pasted as the address turns Continue into Join…', (tester) async {
@@ -307,6 +311,30 @@ void main() {
       expect(find.text('GitHub'), findsOneWidget);
       await _tapShown(tester, find.text('Open issues'));
       expect(find.byType(IssuesView), findsOneWidget);
+    });
+
+    testWidgets('the heading is a heading screen readers hear as folded, then open', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await pumpShell(tester);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Advanced'));
+
+      final heading = find.bySemanticsLabel(RegExp('^Advanced'));
+      // The title is not read a second time as its own node.
+      expect(heading, findsOneWidget);
+      expect(
+        tester.getSemantics(heading),
+        isSemantics(isHeader: true, isButton: true, hasExpandedState: true, isExpanded: false),
+      );
+
+      await _openAdvanced(tester);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(RegExp('^Advanced'))),
+        isSemantics(isHeader: true, isButton: true, hasExpandedState: true, isExpanded: true),
+      );
+      semantics.dispose();
     });
 
     testWidgets('without a repository, Issues stays out of Settings and the palette', (

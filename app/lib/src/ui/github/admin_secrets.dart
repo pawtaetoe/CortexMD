@@ -142,19 +142,26 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
       title: 'Secrets',
       note: 'Values workflows read, such as deploy keys. GitHub never shows a value again once saved.',
       children: [
-        Row(
+        // Wraps under the strip where they don't fit side by side, as on a phone.
+        Wrap(
+          spacing: Space.md,
+          runSpacing: Space.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ChoiceStrip<String>(
-              label: 'Secrets for',
-              values: const ['actions', 'dependabot'],
-              nameOf: (kind) => kind == 'actions' ? 'Actions' : 'Dependabot',
-              chosen: _kind,
-              onChosen: (kind) {
-                setState(() => _kind = kind);
-                reload();
-              },
+            // Shrinks only where even a line of its own is too narrow (very large text).
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: ChoiceStrip<String>(
+                label: 'Secrets for',
+                values: const ['actions', 'dependabot'],
+                nameOf: (kind) => kind == 'actions' ? 'Actions' : 'Dependabot',
+                chosen: _kind,
+                onChosen: (kind) {
+                  setState(() => _kind = kind);
+                  reload();
+                },
+              ),
             ),
-            const SizedBox(width: Space.md),
             if (_kind == 'actions' && _environments.isNotEmpty)
               Builder(
                 builder: (context) => _EnvironmentButton(

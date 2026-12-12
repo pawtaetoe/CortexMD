@@ -339,16 +339,22 @@ class FakeRepoAdmin implements RepoAdminCalls {
   @override
   Future<void> cancelInvitation(String repo, int id) async => calls.add('cancel invitation $id');
 
-  @override
-  Future<List<RepoRuleset>> rulesets(String repo) async => const [
-    RepoRuleset(id: 1, name: 'Protect main', target: 'branch', enforcement: 'active'),
-  ];
+  // What the ruleset applies to, and its rules as GitHub sends them.
+  var rulesetTarget = 'branch';
+  var rulesetRules =
+      '[\n  {\n    "type": "deletion"\n  },\n  {\n    "type": "non_fast_forward"\n  },\n  {\n    "parameters": {\n      "dismiss_stale_reviews_on_push": true,\n      "required_approving_review_count": 1\n    },\n    "type": "pull_request"\n  }\n]';
+
+  RepoRuleset get _ruleset =>
+      RepoRuleset(id: 1, name: 'Protect main', target: rulesetTarget, enforcement: 'active');
 
   @override
-  Future<RulesetView> ruleset(String repo, int id) async => const RulesetView(
-    ruleset: RepoRuleset(id: 1, name: 'Protect main', target: 'branch', enforcement: 'active'),
+  Future<List<RepoRuleset>> rulesets(String repo) async => [_ruleset];
+
+  @override
+  Future<RulesetView> ruleset(String repo, int id) async => RulesetView(
+    ruleset: _ruleset,
     conditions: '{\n  "ref_name": {\n    "exclude": [],\n    "include": [\n      "~DEFAULT_BRANCH",\n      "refs/heads/release/*"\n    ]\n  }\n}',
-    rules: '[\n  {\n    "type": "deletion"\n  },\n  {\n    "type": "non_fast_forward"\n  },\n  {\n    "parameters": {\n      "dismiss_stale_reviews_on_push": true,\n      "required_approving_review_count": 1\n    },\n    "type": "pull_request"\n  }\n]',
+    rules: rulesetRules,
   );
 
   @override
@@ -362,20 +368,23 @@ class FakeRepoAdmin implements RepoAdminCalls {
     required bool blockForcePush,
   }) async => calls.add('protect default');
 
+  // What started the newest run.
+  var runEvent = 'push';
+
   @override
-  Future<WorkflowRuns> runs(String repo, int page) async => const WorkflowRuns(
+  Future<WorkflowRuns> runs(String repo, int page) async => WorkflowRuns(
     runs: [
       WorkflowRun(
         id: 31,
         name: 'CI',
         branch: 'main',
-        event: 'push',
+        event: runEvent,
         status: 'completed',
         conclusion: 'failure',
         createdAt: '2026-12-08T09:00:00Z',
         url: 'https://github.com/octo/notes/actions/runs/31',
       ),
-      WorkflowRun(
+      const WorkflowRun(
         id: 30,
         name: 'CI',
         branch: 'dev',

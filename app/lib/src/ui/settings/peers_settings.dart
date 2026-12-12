@@ -152,7 +152,11 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
                 children: [
                   LabelButton('Edit…', onPressed: () => _edit(peer)),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Remove…', onPressed: () => _remove(peer)),
+                  LabelButton(
+                    'Remove…',
+                    tone: ButtonTone.destructive,
+                    onPressed: () => _remove(peer),
+                  ),
                 ],
               ),
             ),

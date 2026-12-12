@@ -45,8 +45,11 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final workspace = widget.workspace;
+    // A heading screen readers can jump to, that says whether it is open.
     final heading = Semantics(
+      header: true,
       expanded: _open,
+      label: 'Advanced',
       child: Pressable(
         onPressed: _toggle,
         padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.sm),
@@ -56,12 +59,14 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Advanced',
-                    style: TextStyle(
-                      fontSize: Font.body + 1,
-                      fontWeight: FontWeight.w600,
-                      color: palette.text,
+                  ExcludeSemantics(
+                    child: Text(
+                      'Advanced',
+                      style: TextStyle(
+                        fontSize: Font.body + 1,
+                        fontWeight: FontWeight.w600,
+                        color: palette.text,
+                      ),
                     ),
                   ),
                   const SizedBox(height: Space.xs),

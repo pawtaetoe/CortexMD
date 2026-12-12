@@ -11,10 +11,13 @@ import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/spell_menu.dart';
 import 'package:cortexmd/src/state/spelling.dart';
+import 'package:cortexmd/src/ui/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -322,6 +325,36 @@ void main() {
 
     expect(find.text('English (UK)'), findsOneWidget);
     expect(find.text('English (US)'), findsOneWidget);
+  });
+
+  testWidgets('Settings picks the language from a menu that ticks the one in use', (tester) async {
+    await pumpShell(tester);
+    final workspace = tester.widget<Shell>(find.byType(Shell)).workspace..openSettings();
+    await tester.pumpAndSettle();
+    final picker = find.widgetWithText(LabelButton, 'System (English (US))');
+    await tester.scrollUntilVisible(
+      picker,
+      300,
+      scrollable: find
+          .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: picker, matching: find.byIcon(Icons.expand_more)), findsOneWidget);
+
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    // The system's own language is the one ticked.
+    final system = find.ancestor(
+      of: find.text('System (English (US))'),
+      matching: find.byType(Pressable),
+    );
+    expect(find.descendant(of: system.last, matching: find.byIcon(Icons.check)), findsOneWidget);
+
+    await tester.tap(find.text('English (UK)'));
+    await tester.pumpAndSettle();
+    expect(workspace.spelling.language.value, 'en_GB');
+    expect(find.widgetWithText(LabelButton, 'English (UK)'), findsOneWidget);
   });
 
   testWidgets('the word being typed is underlined only once the caret leaves it', (tester) async {

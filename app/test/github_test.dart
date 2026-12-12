@@ -4,6 +4,8 @@ import 'dart:async';
 
 import 'package:cortexmd/src/core/presence.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
+import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/choice_strip.dart';
 import 'package:cortexmd/src/ui/github/admin_details.dart';
 import 'package:cortexmd/src/ui/github/admin_view.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
@@ -455,6 +457,103 @@ void main() {
       await tester.tap(find.text('Hide rules'));
       await tester.pumpAndSettle();
       expect(find.byType(RulesetDetail), findsNothing);
+    });
+
+    testWidgets('a tag ruleset reads "For tags", and a branch one "For branches"', (tester) async {
+      final fake = FakeBackend()..repoAdmin.rulesetTarget = 'tag';
+      await _openAdmin(tester, backend: fake);
+      await tester.tap(find.text('Rulesets'));
+      await tester.pumpAndSettle();
+      expect(find.text('For tags'), findsOneWidget);
+    });
+
+    testWidgets('a branch ruleset reads "For branches"', (tester) async {
+      await _openAdmin(tester);
+      await tester.tap(find.text('Rulesets'));
+      await tester.pumpAndSettle();
+      expect(find.text('For branches'), findsOneWidget);
+    });
+
+    testWidgets('a rule setting with parts of its own is counted, not shown as JSON', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.repoAdmin.rulesetRules =
+          '[{"type":"required_status_checks","parameters":{'
+          '"strict_required_status_checks_policy":true,'
+          '"required_status_checks":[{"context":"ci"}]}}]';
+      await _openAdmin(tester, backend: fake);
+      await tester.tap(find.text('Rulesets'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View rules'));
+      await tester.pumpAndSettle();
+
+      Finder shown(String words) =>
+          find.descendant(of: find.byType(RulesetDetail), matching: find.text(words));
+      expect(shown('Require status checks to pass'), findsOneWidget);
+      expect(shown('Strict required status checks policy: Yes'), findsOneWidget);
+      expect(shown('Other settings: 1'), findsOneWidget);
+      expect(find.textContaining('context'), findsNothing);
+    });
+
+    testWidgets('a run says what started it in words, and keeps a name it has none for', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.repoAdmin.runEvent = 'merge_group';
+      await _openAdmin(tester, backend: fake);
+      // The area's own name comes first; Secrets has an Actions choice of its own.
+      await tester.tap(find.text('Actions').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('After a push'), findsOneWidget);
+      expect(find.textContaining('main, merge_group, '), findsOneWidget);
+
+      fake.repoAdmin.runEvent = 'pull_request';
+      await tester.tap(find.text('Secrets').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Actions').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('main, For a change request, '), findsOneWidget);
+    });
+
+    testWidgets('removing someone is a red button', (tester) async {
+      await _openAdmin(tester);
+      await tester.tap(find.text('Collaborators'));
+      await tester.pumpAndSettle();
+      final remove = find.widgetWithText(LabelButton, 'Remove…');
+      expect(remove, findsWidgets);
+      for (final button in tester.widgetList<LabelButton>(remove)) {
+        expect(button.tone, ButtonTone.destructive);
+      }
+    });
+
+    testWidgets('on a phone the areas are a strip above the content, which has room to read', (
+      tester,
+    ) async {
+      await pumpShell(tester, size: const Size(360, 800));
+      shellWorkspace(tester).openAdmin('octo/notes');
+      await tester.pumpAndSettle();
+
+      final strip = find.byType(ChoiceStrip<AdminArea>);
+      expect(strip, findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byType(AreaColumn)).dy,
+        greaterThan(tester.getBottomLeft(strip).dy),
+      );
+      expect(tester.getSize(find.byType(AreaColumn)).width, greaterThan(300));
+      // Every area fits the phone, the strip scrolling to reach the last.
+      for (final area in AdminArea.values) {
+        final name = find.descendant(of: strip, matching: find.text(area.label));
+        await tester.ensureVisible(name);
+        await tester.tap(name);
+        await tester.pumpAndSettle();
+        // Stringified, so a failure shows where it overflowed.
+        expect(
+          '${tester.takeException() ?? ''}',
+          isEmpty,
+          reason: '${area.label} should fit a 360 px phone',
+        );
+      }
     });
 
     testWidgets('what follows an unfolded ruleset slides down from where it was', (tester) async {

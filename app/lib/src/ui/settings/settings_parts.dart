@@ -334,27 +334,39 @@ mixin Loads<W extends StatefulWidget, T> on State<W> {
   }
 
   List<Widget> loadState(BuildContext context) {
-    final palette = Palette.of(context);
-    if (failure != null) {
-      return [
-        FailureLine(failure!),
-        const SizedBox(height: Space.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: LabelButton('Try again', onPressed: reload),
-        ),
-      ];
-    }
-    if (loaded == null) {
-      return [
-        Text(
-          'Reading…',
-          style: TextStyle(fontSize: Font.ui, color: palette.muted),
-        ),
-      ];
-    }
+    if (failure != null) return [FailureRetry(failure!, onRetry: reload)];
+    if (loaded == null) return const [ReadingLine()];
     return const [];
   }
+}
+
+// What went wrong, with Try again under it.
+class FailureRetry extends StatelessWidget {
+  const FailureRetry(this.words, {super.key, required this.onRetry});
+
+  final String words;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FailureLine(words),
+      const SizedBox(height: Space.sm),
+      LabelButton('Try again', onPressed: onRetry),
+    ],
+  );
+}
+
+// What shows while something is read, until it is there.
+class ReadingLine extends StatelessWidget {
+  const ReadingLine({super.key});
+
+  @override
+  Widget build(BuildContext context) => Text(
+    'Reading…',
+    style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
+  );
 }
 
 // A date as the reader's locale writes it, from Unix seconds.

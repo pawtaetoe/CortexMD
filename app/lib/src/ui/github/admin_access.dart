@@ -19,6 +19,9 @@ const _roles = ['read', 'triage', 'write', 'maintain', 'admin'];
 
 String _roleName(String role) => '${role[0].toUpperCase()}${role.substring(1)}';
 
+// What a ruleset applies to, as GitHub names it, in the plural.
+const _targetNames = {'branch': 'branches', 'tag': 'tags', 'push': 'pushes'};
+
 // A role, changed from a menu.
 class _RoleButton extends StatelessWidget {
   const _RoleButton({required this.role, required this.onChosen});
@@ -160,7 +163,11 @@ class _CollaboratorsAreaState extends State<CollaboratorsArea>
                         _RoleButton(role: person.role, onChosen: (role) => _setRole(person, role)),
                   ),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Remove…', onPressed: () => _remove(person)),
+                  LabelButton(
+                    'Remove…',
+                    tone: ButtonTone.destructive,
+                    onPressed: () => _remove(person),
+                  ),
                 ],
               ),
             ),
@@ -270,7 +277,10 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
           for (final ruleset in rulesets) ...[
             SettingsRow(
               label: ruleset.name,
-              detail: ruleset.target == null ? null : 'For ${ruleset.target}es',
+              detail: switch (ruleset.target) {
+                null => null,
+                final target => 'For ${_targetNames[target] ?? target}',
+              },
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

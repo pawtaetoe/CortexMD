@@ -18,6 +18,7 @@ class LabelButton extends StatelessWidget {
     this.tone = ButtonTone.quiet,
     this.busy = false,
     this.focusNode,
+    this.expanded,
   });
 
   final String label;
@@ -25,6 +26,8 @@ class LabelButton extends StatelessWidget {
   final ButtonTone tone;
   final bool busy;
   final FocusNode? focusNode;
+  // Set on a button that opens a menu: it ends in a chevron and says whether the menu is open.
+  final bool? expanded;
 
   @override
   Widget build(BuildContext context) {
@@ -45,12 +48,22 @@ class LabelButton extends StatelessWidget {
       ),
       ButtonTone.quiet => (palette.raised, palette.hover, palette.text, palette.border),
     };
-    final words = Text(
+    final name = Text(
       label,
       textAlign: TextAlign.center,
       style: TextStyle(fontSize: Font.uiFor(context), fontWeight: FontWeight.w500, color: text),
     );
-    return Opacity(
+    final words = expanded == null
+        ? name
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: name),
+              const SizedBox(width: Space.xs),
+              Icon(Icons.expand_more, size: 16, color: text),
+            ],
+          );
+    final button = Opacity(
       opacity: enabled ? 1 : Palette.disabledOpacity,
       child: Pressable(
         onPressed: enabled ? onPressed : null,
@@ -86,6 +99,7 @@ class LabelButton extends StatelessWidget {
         ),
       ),
     );
+    return expanded == null ? button : Semantics(expanded: expanded, child: button);
   }
 }
 

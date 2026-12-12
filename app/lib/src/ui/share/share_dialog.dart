@@ -12,6 +12,8 @@ import '../../state/share_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../layout.dart';
+import '../menu_button.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -125,8 +127,12 @@ class _Body extends StatelessWidget {
       ),
       ValueListenableBuilder<PageAccess?>(
         valueListenable: share.access,
-        builder: (context, access, _) =>
-            access == null ? const SizedBox(height: 48) : _People(share: share, access: access),
+        builder: (context, access, _) => access == null
+            ? const Padding(
+                padding: EdgeInsets.only(top: Space.md),
+                child: ReadingLine(),
+              )
+            : _People(share: share, access: access),
       ),
       const SizedBox(height: Space.xl),
       const SectionTitle('Public link'),
@@ -167,20 +173,21 @@ class CopyBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final tint = palette.tones.blue;
     return Container(
       margin: const EdgeInsets.only(top: Space.sm),
       padding: const EdgeInsets.all(Space.md),
       decoration: BoxDecoration(
-        color: palette.accent.withAlpha(20),
+        color: tint.fill,
         borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.accent.withAlpha(90)),
+        border: Border.all(color: palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             words,
-            style: TextStyle(fontSize: Font.small, color: palette.muted),
+            style: TextStyle(fontSize: Font.small, color: tint.ink),
           ),
           const SizedBox(height: Space.xs),
           Row(
@@ -193,7 +200,7 @@ class CopyBox extends StatelessWidget {
                     fontSize: Font.ui,
                     fontFamily: Font.mono,
                     fontFamilyFallback: Font.monoFallback,
-                    color: palette.text,
+                    color: tint.ink,
                   ),
                 ),
               ),
@@ -227,11 +234,13 @@ class _InviteState extends State<_Invite> {
   final _who = TextEditingController();
   var _level = 'view';
   PickPerson? _picked;
+  // The suggestion the arrow keys are on: the matches in order, then the guest; -1 for none.
+  var _active = -1;
 
   @override
   void initState() {
     super.initState();
-    _who.addListener(() => setState(() {}));
+    _who.addListener(() => setState(() => _active = -1));
   }
 
   @override
@@ -253,6 +262,20 @@ class _InviteState extends State<_Invite> {
   void _pick(PickPerson person) {
     _picked = person;
     _who.text = person.name.isEmpty ? person.email : person.name;
+  }
+
+  void _step(int by, int count) {
+    if (count == 0) return;
+    setState(() => _active = _active < 0 ? (by > 0 ? 0 : count - 1) : (_active + by) % count);
+  }
+
+  // Enter takes the person the arrows are on; otherwise it invites what is typed.
+  void _submit(List<PickPerson> matches) {
+    if (_active >= 0 && _active < matches.length) {
+      _pick(matches[_active]);
+    } else {
+      _invite();
+    }
   }
 
   Future<void> _invite() async {
@@ -285,6 +308,7 @@ class _InviteState extends State<_Invite> {
             _picked == null &&
             isEmail(typed) &&
             !people.any((person) => person.email.toLowerCase() == typed.toLowerCase());
+        final count = matches.length + (guest ? 1 : 0);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -292,26 +316,32 @@ class _InviteState extends State<_Invite> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: SettingsField(
-                    controller: _who,
-                    label: 'Name or email',
-                    hint: 'grace@example.com',
-                    onSubmitted: (_) => _invite(),
+                  child: CallbackShortcuts(
+                    bindings: {
+                      if (count > 0) ...{
+                        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
+                        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
+                      },
+                    },
+                    child: SettingsField(
+                      controller: _who,
+                      label: 'Name or email',
+                      hint: 'grace@example.com',
+                      onSubmitted: (_) => _submit(matches),
+                    ),
                   ),
                 ),
                 const SizedBox(width: Space.sm),
-                Builder(
-                  builder: (button) => LabelButton(
-                    '${levelName(inviteLevels, _level)} ▾',
-                    onPressed: () => showMenuFrom(button, [
-                      for (final (level, name) in inviteLevels)
-                        MenuEntry(
-                          name,
-                          () => setState(() => _level = level),
-                          checked: level == _level,
-                        ),
-                    ]),
-                  ),
+                MenuButton(
+                  levelName(inviteLevels, _level),
+                  entries: [
+                    for (final (level, name) in inviteLevels)
+                      MenuEntry(
+                        name,
+                        () => setState(() => _level = level),
+                        checked: level == _level,
+                      ),
+                  ],
                 ),
                 const SizedBox(width: Space.sm),
                 ValueListenableBuilder<bool>(
@@ -325,35 +355,42 @@ class _InviteState extends State<_Invite> {
                 ),
               ],
             ),
-            if (matches.isNotEmpty || guest)
-              Container(
-                margin: const EdgeInsets.only(top: Space.xs),
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: palette.raised,
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
-                  border: Border.all(color: palette.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final person in matches)
-                      Pressable(
-                        onPressed: () => _pick(person),
-                        child: _PersonLine(
-                          name: person.name,
-                          detail: person.peer ? '${person.email}, a peer' : person.email,
+            if (count > 0)
+              Semantics(
+                container: true,
+                explicitChildNodes: true,
+                label: 'Suggestions',
+                child: Container(
+                  margin: const EdgeInsets.only(top: Space.xs),
+                  padding: const EdgeInsets.all(Space.xs),
+                  decoration: BoxDecoration(
+                    color: palette.raised,
+                    borderRadius: BorderRadius.circular(Space.radiusSm),
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (at, person) in matches.indexed)
+                        Pressable(
+                          selected: at == _active,
+                          onPressed: () => _pick(person),
+                          child: _PersonLine(
+                            name: person.name,
+                            detail: person.peer ? '${person.email}, a peer' : person.email,
+                          ),
                         ),
-                      ),
-                    if (guest)
-                      Pressable(
-                        onPressed: _invite,
-                        child: _PersonLine(
-                          name: 'Invite $typed',
-                          detail: 'They get a guest account that sees only what you share.',
+                      if (guest)
+                        Pressable(
+                          selected: matches.length == _active,
+                          onPressed: _invite,
+                          child: _PersonLine(
+                            name: 'Invite $typed',
+                            detail: 'They get a guest account that sees only what you share.',
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -387,7 +424,7 @@ class _PersonLine extends StatelessWidget {
               ),
             ),
             if (badge != null) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: Space.tight),
               Text(
                 badge!,
                 style: TextStyle(fontSize: Font.small, color: palette.faint),
@@ -405,6 +442,9 @@ class _PersonLine extends StatelessWidget {
     );
   }
 }
+
+// A person's name, or their email while they have none.
+String _nameOf(DirectAccess person) => person.name.isEmpty ? person.email : person.name;
 
 class _People extends StatelessWidget {
   const _People({required this.share, required this.access});
@@ -431,47 +471,45 @@ class _People extends StatelessWidget {
         children: [
           for (final person in access.direct)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              padding: const EdgeInsets.symmetric(vertical: Space.xs),
               child: Row(
                 children: [
                   Expanded(
                     child: _PersonLine(
-                      name: person.name.isEmpty ? person.email : person.name,
+                      name: _nameOf(person),
                       detail: person.email,
                       badge: person.guest ? 'Guest' : null,
                     ),
                   ),
-                  Builder(
-                    builder: (button) => LabelButton(
-                      '${levelName(inviteLevels, person.level)} ▾',
-                      onPressed: () => showMenuFrom(button, [
-                        for (final (level, name) in inviteLevels)
-                          MenuEntry(
-                            name,
-                            () => share.setLevel(person, level),
-                            checked: level == person.level,
-                          ),
-                        null,
-                        MenuEntry('Remove', () async {
-                          final sure = await confirm(
-                            context,
-                            title: 'Remove ${person.name}?',
-                            body:
-                                'They lose this page and the pages under it, unless another '
-                                'share still covers them.',
-                            action: 'Remove',
-                          );
-                          if (sure) await share.unshare(person);
-                        }, destructive: true),
-                      ]),
-                    ),
+                  MenuButton(
+                    levelName(inviteLevels, person.level),
+                    entries: [
+                      for (final (level, name) in inviteLevels)
+                        MenuEntry(
+                          name,
+                          () => share.setLevel(person, level),
+                          checked: level == person.level,
+                        ),
+                      null,
+                      MenuEntry('Remove', () async {
+                        final sure = await confirm(
+                          context,
+                          title: 'Remove ${_nameOf(person)}?',
+                          body:
+                              'They lose this page and the pages under it, unless another '
+                              'share still covers them.',
+                          action: 'Remove',
+                        );
+                        if (sure) await share.unshare(person);
+                      }, destructive: true),
+                    ],
                   ),
                 ],
               ),
             ),
           for (final person in access.inherited)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              padding: const EdgeInsets.symmetric(vertical: Space.xs),
               child: _PersonLine(
                 name: person.name,
                 detail: '${levelName(inviteLevels, person.level)} through “${person.viaTitle}”',
@@ -483,7 +521,11 @@ class _People extends StatelessWidget {
   }
 }
 
-// Picks a link level, scope or the like from a menu, named on its left.
+// The width a name takes on a computer, so the buttons beside them line up.
+const _labelColumn = 150.0;
+
+// Picks a link level, scope or the like from a menu, named on its left; a phone puts the name
+// above it.
 class LinkChoice<T> extends StatelessWidget {
   const LinkChoice({
     super.key,
@@ -502,27 +544,35 @@ class LinkChoice<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final name = values.firstWhere((each) => each.$1 == chosen).$2;
+    // The name above is read out by the button, so it isn't a node of its own.
+    final button = Semantics(
+      label: label,
+      child: MenuButton(
+        name,
+        entries: [
+          for (final (value, words) in values)
+            MenuEntry(words, () => onChosen(value), checked: value == chosen),
+        ],
+      ),
+    );
+    if (isPhone(context)) {
+      return SettingsLabel(
+        label,
+        child: Align(alignment: Alignment.centerLeft, child: button),
+      );
+    }
     return Row(
       children: [
         SizedBox(
-          width: 150,
-          child: Text(
-            label,
-            style: TextStyle(fontSize: Font.ui, color: palette.muted),
-          ),
-        ),
-        Builder(
-          builder: (button) => Semantics(
-            label: label,
-            child: LabelButton(
-              '$name ▾',
-              onPressed: () => showMenuFrom(button, [
-                for (final (value, words) in values)
-                  MenuEntry(words, () => onChosen(value), checked: value == chosen),
-              ]),
+          width: _labelColumn,
+          child: ExcludeSemantics(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: Font.ui, color: palette.muted),
             ),
           ),
         ),
+        button,
       ],
     );
   }

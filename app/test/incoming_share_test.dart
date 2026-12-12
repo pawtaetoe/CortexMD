@@ -121,6 +121,44 @@ void main() {
     );
   });
 
+  testWidgets('a page search that fails says so with Try again, not that no page exists', (
+    tester,
+  ) async {
+    final fake = await pumpShell(tester);
+    await _share(tester, const IncomingShare(text: _link));
+    await tester.tap(find.text('Add to a page…'));
+    await tester.pumpAndSettle();
+
+    fake.searchFails = true;
+    await _find(tester, 'jour');
+    expect(find.text('The server is unreachable.'), findsOneWidget);
+    expect(_inSheet('Try again'), findsOneWidget);
+    expect(find.textContaining('No page is called'), findsNothing);
+
+    fake.searchFails = false;
+    await tester.tap(_inSheet('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('The server is unreachable.'), findsNothing);
+    expect(_inSheet('Journal'), findsOneWidget);
+  });
+
+  testWidgets('no page is named before the search has answered', (tester) async {
+    final fake = await pumpShell(tester);
+    await _share(tester, const IncomingShare(text: _link));
+    await tester.tap(find.text('Add to a page…'));
+    await tester.pumpAndSettle();
+
+    final field = find.descendant(of: find.byType(ShareSheet), matching: find.byType(TextField));
+    await tester.enterText(field, 'nothing like it');
+    await tester.pump();
+    expect(find.textContaining('No page is called'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(fake.searches, ['nothing like it']);
+    expect(find.text('No page is called “nothing like it”.'), findsOneWidget);
+  });
+
   testWidgets('a share that fails keeps the sheet open and says why', (tester) async {
     final fake = await pumpShell(tester);
     await _share(tester, const IncomingShare(text: _link));

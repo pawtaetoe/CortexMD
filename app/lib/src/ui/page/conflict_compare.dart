@@ -193,7 +193,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
         Pressable(
           onPressed: _busy ? null : _close,
           label: 'Close compare',
-          padding: const EdgeInsets.all(6),
+          padding: const EdgeInsets.all(Space.tight),
           child: Icon(Icons.close, size: 18, color: palette.muted),
         ),
       ],

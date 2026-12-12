@@ -256,7 +256,7 @@ class _Trees extends StatelessWidget {
                           builder: (button) => Pressable(
                             onPressed: () => showNewSpace(button, workspace),
                             label: 'New space',
-                            padding: const EdgeInsets.all(4),
+                            padding: const EdgeInsets.all(Space.xs),
                             child: Icon(Icons.add, size: 14, color: Palette.of(context).muted),
                           ),
                         ),

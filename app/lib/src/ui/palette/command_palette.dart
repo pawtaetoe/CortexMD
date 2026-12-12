@@ -310,7 +310,7 @@ class _Results extends StatelessWidget {
         }
         final list = ListView.builder(
           shrinkWrap: !fill,
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: Space.tight),
           itemExtentBuilder: (row, _) =>
               row >= rows.length ? null : (rows[row] is String ? _headingExtent : _resultExtent),
           itemCount: rows.length,
@@ -340,7 +340,7 @@ class _Results extends StatelessWidget {
           children: [
             if (hint != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(Space.lg, 14, Space.lg, 6),
+                padding: const EdgeInsets.fromLTRB(Space.lg, 14, Space.lg, Space.tight),
                 child: Semantics(liveRegion: true, child: hint),
               ),
             if (items.isNotEmpty)
@@ -452,8 +452,8 @@ class ResultRow extends StatelessWidget {
           onTap: onTap,
           onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,
           child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            margin: const EdgeInsets.symmetric(horizontal: Space.tight),
+            padding: const EdgeInsets.symmetric(horizontal: Space.snug),
             decoration: BoxDecoration(
               color: selected ? colours.codeFill : null,
               borderRadius: BorderRadius.circular(Space.radius),

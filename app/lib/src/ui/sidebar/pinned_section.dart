@@ -205,7 +205,7 @@ class PinnedBody extends StatelessWidget {
       onMiddleClick: onMiddleClick,
       selected: open,
       // The row's own height centres the text; room above and below it never squeezes it.
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xs),
       child: Row(
         children: [
           SizedBox(

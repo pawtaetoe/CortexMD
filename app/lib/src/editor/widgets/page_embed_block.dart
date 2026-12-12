@@ -251,7 +251,7 @@ class _TitleLink extends StatelessWidget {
       child: Pressable(
         label: 'Open $title',
         onPressed: onOpen,
-        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -344,7 +344,7 @@ class _CappedState extends State<_Capped> {
                 }
                 setState(() => _open = !_open);
               },
-              padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
               child: Text(
                 _open ? 'Show less' : 'Show more',
                 style: TextStyle(fontSize: Font.small, color: palette.link),

@@ -350,7 +350,7 @@ class _RowActionsState extends State<_RowActions> {
             builder: (anchor) => Pressable(
               onPressed: () => widget.onMenu(anchor),
               label: 'Options for ${widget.title}',
-              padding: EdgeInsets.all(touch ? 12 : 3),
+              padding: EdgeInsets.all(touch ? Space.md : 3),
               child: Icon(Icons.more_horiz, size: touch ? 20 : 15, color: palette.muted),
             ),
           ),
@@ -493,7 +493,7 @@ class DragFeedback extends StatelessWidget {
       offset: const Offset(12, 4),
       child: Container(
         constraints: const BoxConstraints(maxWidth: 240),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
         decoration: BoxDecoration(
           color: palette.raised,
           borderRadius: BorderRadius.circular(Space.radiusSm),
@@ -554,7 +554,7 @@ class RowBody extends StatelessWidget {
       onPressed: onPressed,
       onMiddleClick: onMiddleClick,
       selected: open,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xs),
       child: Row(
         children: [
           if (row.icon != null) ...[
@@ -580,7 +580,7 @@ class _ConflictMark extends StatelessWidget {
   Widget build(BuildContext context) {
     const words = 'Conflict copy';
     return Padding(
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: Space.tight),
       child: Tooltip(
         message: words,
         child: Icon(
@@ -611,7 +611,7 @@ class SharedMarkIcon extends StatelessWidget {
       if (byLink) 'Shared by link',
     ].join(', ');
     return Padding(
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: Space.tight),
       child: Tooltip(
         message: words,
         child: Icon(

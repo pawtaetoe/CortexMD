@@ -119,7 +119,7 @@ class _Column extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(Space.xs, 2, Space.xs, Space.sm),
+                padding: const EdgeInsets.fromLTRB(Space.xs, Space.xxs, Space.xs, Space.sm),
                 child: ExcludeSemantics(
                   child: Row(
                     children: [
@@ -196,7 +196,7 @@ class _Card extends StatelessWidget {
     ];
     Widget card({bool lifted = false}) => Container(
       width: _columnWidth - 2 * Space.sm,
-      padding: const EdgeInsets.all(Space.sm + 2),
+      padding: const EdgeInsets.all(Space.sm + Space.xxs),
       decoration: BoxDecoration(
         color: palette.raised,
         borderRadius: BorderRadius.circular(Space.radiusSm),
@@ -259,7 +259,7 @@ class _Card extends StatelessWidget {
                     builder: (button) => Pressable(
                       onPressed: () => moveMenu(button),
                       label: 'Move ${row.title}',
-                      padding: const EdgeInsets.all(4),
+                      padding: const EdgeInsets.all(Space.xs),
                       child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
                     ),
                   ),

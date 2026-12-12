@@ -228,7 +228,7 @@ class _AreaList extends StatelessWidget {
                   selected: each == chosen,
                   fill: each == chosen ? palette.selected : null,
                   onPressed: () => area.value = each,
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
                   child: Row(
                     children: [
                       Icon(

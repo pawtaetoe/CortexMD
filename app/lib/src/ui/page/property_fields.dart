@@ -98,7 +98,7 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = statusTone(Palette.of(context), status);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -264,7 +264,12 @@ class TagChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = Palette.of(context).tones.neutral;
     return Container(
-      padding: EdgeInsets.only(left: 6, right: onRemove == null ? 6 : 1, top: 1, bottom: 1),
+      padding: EdgeInsets.only(
+        left: Space.tight,
+        right: onRemove == null ? Space.tight : 1,
+        top: 1,
+        bottom: 1,
+      ),
       decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -352,7 +357,7 @@ class DateField extends StatelessWidget {
           Semantics(
             liveRegion: true,
             child: Padding(
-              padding: const EdgeInsets.only(left: Space.sm, bottom: 2),
+              padding: const EdgeInsets.only(left: Space.sm, bottom: Space.xxs),
               child: Text(
                 problem,
                 style: TextStyle(fontSize: Font.small, color: palette.attention),
@@ -411,7 +416,7 @@ class PickerField extends StatelessWidget {
               },
               label: '$label: ${shown.isEmpty ? 'empty' : shown}. Change $label',
               fill: palette.raised,
-              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
               child: ExcludeSemantics(
                 child: Row(
                   children: [

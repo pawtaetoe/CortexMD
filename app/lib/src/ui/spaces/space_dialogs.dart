@@ -574,7 +574,7 @@ class _MembersState extends State<_Members> {
     final backend = widget.workspace.backend;
     final name = member.name.isEmpty ? member.email : member.name;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
       child: Row(
         children: [
           Expanded(

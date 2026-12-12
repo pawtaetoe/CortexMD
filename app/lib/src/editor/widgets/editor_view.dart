@@ -352,7 +352,7 @@ class _ImportLine extends StatelessWidget {
               Pressable(
                 label: 'Dismiss',
                 onPressed: files.dismiss,
-                padding: const EdgeInsets.all(2),
+                padding: const EdgeInsets.all(Space.xxs),
                 child: Icon(Icons.close, size: 16, color: palette.muted),
               ),
             ],

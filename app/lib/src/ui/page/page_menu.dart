@@ -57,7 +57,7 @@ class PageTools extends StatelessWidget {
           builder: (button) => Pressable(
             onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
             label: 'Page menu',
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(Space.tight),
             child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
           ),
         ),

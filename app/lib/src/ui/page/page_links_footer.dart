@@ -156,7 +156,7 @@ class _PageTitle extends StatelessWidget {
     return Pressable(
       label: 'Open $shown',
       onPressed: onOpen == null ? null : () => onOpen(path, shown),
-      padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -193,7 +193,7 @@ class _LinkingRow extends StatelessWidget {
           _PageTitle(path: page.path, title: page.title, onOpen: onOpen),
           if (page.snippet.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(left: Space.xl, top: 2),
+              padding: const EdgeInsets.only(left: Space.xl, top: Space.xxs),
               child: Text(
                 page.snippet,
                 maxLines: 2,
@@ -235,7 +235,7 @@ class _MentionCard extends StatelessWidget {
           _PageTitle(path: page.path, title: page.title, onOpen: onOpen),
           for (final mention in page.mentions)
             Padding(
-              padding: const EdgeInsets.only(left: Space.xl, top: 2),
+              padding: const EdgeInsets.only(left: Space.xl, top: Space.xxs),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -253,7 +253,7 @@ class _MentionCard extends StatelessWidget {
             ),
           if (more > 0)
             Padding(
-              padding: const EdgeInsets.only(left: Space.xl, top: 2),
+              padding: const EdgeInsets.only(left: Space.xl, top: Space.xxs),
               child: Text(
                 more == 1 ? '1 more mention on this page' : '$more more mentions on this page',
                 style: TextStyle(fontSize: Font.small, color: palette.faint),
@@ -276,7 +276,7 @@ class _Sentence extends StatelessWidget {
     final palette = Palette.of(context);
     final style = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted);
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.only(top: Space.tight),
       child: Text.rich(
         TextSpan(
           style: style,

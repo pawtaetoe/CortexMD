@@ -314,7 +314,7 @@ class _PropertyRow extends StatelessWidget {
                 Pressable(
                   onPressed: onRemove,
                   label: 'Remove ${offer.label}',
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.all(Space.sm),
                   child: Icon(Icons.close, size: 14, color: palette.faint),
                 ),
             ],
@@ -357,7 +357,7 @@ class _AddProperty extends StatelessWidget {
       builder: (context, menu, _) => Pressable(
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
         label: 'Add a property',
-        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

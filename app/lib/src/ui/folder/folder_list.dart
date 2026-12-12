@@ -106,7 +106,7 @@ class _Heading extends StatelessWidget {
         child: Align(
           alignment: Alignment.bottomLeft,
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.only(bottom: Space.tight),
             child: Text(
               '${group.label}  ${group.rows.length}',
               style: TextStyle(

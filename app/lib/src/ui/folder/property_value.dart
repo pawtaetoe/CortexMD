@@ -130,7 +130,7 @@ class PageChip extends StatelessWidget {
         label: '$title, no such page',
         excludeSemantics: true,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
           decoration: shape,
           child: chip,
         ),
@@ -140,7 +140,7 @@ class PageChip extends StatelessWidget {
       onPressed: () => onOpen(path, title),
       label: 'Open $title',
       fill: palette.codeFill,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       child: ExcludeSemantics(child: chip),
     );
   }

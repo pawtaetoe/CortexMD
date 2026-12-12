@@ -148,7 +148,7 @@ class _Card extends StatelessWidget {
           ),
           for (final key in shown)
             Padding(
-              padding: const EdgeInsets.fromLTRB(Space.md, 4, Space.md, 0),
+              padding: const EdgeInsets.fromLTRB(Space.md, Space.xs, Space.md, 0),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 20),
                 child: Align(

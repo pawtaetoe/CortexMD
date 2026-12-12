@@ -178,7 +178,7 @@ class _HistorySheetState extends State<HistorySheet> {
                         Pressable(
                           onPressed: widget.onClose,
                           label: 'Close history',
-                          padding: const EdgeInsets.all(4),
+                          padding: const EdgeInsets.all(Space.xs),
                           child: Icon(Icons.close, size: 16, color: palette.muted),
                         ),
                       ],

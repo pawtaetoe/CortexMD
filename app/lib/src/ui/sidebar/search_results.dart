@@ -113,7 +113,10 @@ class SearchResultRow extends StatelessWidget {
         onPressed: () => onOpen(hit.path, hit.title, clickIntent()),
         onMiddleClick: () => onOpen(hit.path, hit.title, clickIntent(middle: true)),
         selected: open,
-        padding: EdgeInsets.symmetric(horizontal: 6, vertical: touch ? 10 : 4),
+        padding: EdgeInsets.symmetric(
+          horizontal: Space.tight,
+          vertical: touch ? Space.snug : Space.xs,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

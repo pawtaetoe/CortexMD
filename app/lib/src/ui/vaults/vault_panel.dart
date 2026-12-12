@@ -370,6 +370,9 @@ class _VaultList extends StatelessWidget {
         child: ExcludeSemantics(child: detail),
       );
     }
-    return Padding(padding: const EdgeInsets.only(bottom: 2), child: row);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.xxs),
+      child: row,
+    );
   }
 }

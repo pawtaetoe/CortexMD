@@ -292,7 +292,10 @@ class _ToolbarState extends State<_Toolbar> {
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
                     filled: true,
                     fillColor: palette.raised,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.md,
+                      vertical: Space.sm,
+                    ),
                     enabledBorder: border(palette.fieldLine),
                     focusedBorder: border(palette.focus),
                   ),

@@ -654,7 +654,7 @@ class TabFace extends StatelessWidget {
             Positioned.fill(
               child: AnimatedContainer(
                 duration: Motion.colour,
-                margin: const EdgeInsets.only(right: 2),
+                margin: const EdgeInsets.only(right: Space.xxs),
                 decoration: BoxDecoration(
                   color: active ? palette.page : palette.sidebar,
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radius)),
@@ -725,7 +725,7 @@ class TabFace extends StatelessWidget {
                           child: Pressable(
                             onPressed: showClose ? onClose : null,
                             label: 'Close $title',
-                            padding: const EdgeInsets.all(2),
+                            padding: const EdgeInsets.all(Space.xxs),
                             child: Icon(Icons.close, size: 13, color: palette.muted),
                           ),
                         ),

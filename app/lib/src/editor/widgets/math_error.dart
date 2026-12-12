@@ -40,7 +40,7 @@ class _MathErrorState extends State<MathError> {
                   if (!_open) RevealShift.grow(context);
                   setState(() => _open = !_open);
                 },
-                padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
                 child: Text(
                   _open ? 'Hide details' : 'Details',
                   style: TextStyle(fontSize: Font.small, color: palette.muted),

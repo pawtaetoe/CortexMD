@@ -22,7 +22,7 @@ class Pressable extends StatefulWidget {
     this.selected = false,
     this.fill,
     this.hoverFill,
-    this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+    this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
     this.radius = Space.radiusSm,
     this.focusNode,
     this.onMiddleClick,

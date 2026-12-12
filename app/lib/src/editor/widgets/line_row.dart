@@ -304,7 +304,7 @@ class LineBody extends StatelessWidget {
         child: Pressable(
           onPressed: editor.editable ? () => editor.toggleTask(shape.item!) : null,
           label: shape.checked ? 'Done' : 'Not done',
-          padding: const EdgeInsets.all(2),
+          padding: const EdgeInsets.all(Space.xxs),
           radius: Space.xs,
           child: Semantics(
             checked: shape.checked,

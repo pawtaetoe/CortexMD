@@ -94,7 +94,7 @@ class SectionHeading extends StatelessWidget {
               builder: (context, folded, _) => Pressable(
                 onPressed: () => sidebar.toggleSection(section.id),
                 label: folded ? 'Unfold $name' : 'Fold $name',
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
                 child: AnimatedRotation(
                   turns: folded ? 0 : 0.25,
                   duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
@@ -149,7 +149,7 @@ class SectionHeading extends StatelessWidget {
                 child: Pressable(
                   onPressed: () => workspace.newPage(section.id),
                   label: 'New page in $name',
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(Space.xs),
                   child: Icon(Icons.add, size: 14, color: palette.muted),
                 ),
               ),
@@ -257,7 +257,7 @@ class CollapseAllButton extends StatelessWidget {
                 label: sidebar.sections.value.length < 2
                     ? 'Collapse all pages'
                     : 'Collapse all pages in ${section.name}',
-                padding: const EdgeInsets.all(4),
+                padding: const EdgeInsets.all(Space.xs),
                 child: Icon(Icons.unfold_less, size: 14, color: palette.muted),
               ),
             )
@@ -284,7 +284,7 @@ class _SpaceMenuButton extends StatelessWidget {
         return Pressable(
           onPressed: () => showMenuFrom(context, spaceMenu(context, workspace, space)),
           label: '${section.name} menu',
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(Space.xs),
           child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
         );
       },
@@ -301,7 +301,7 @@ class _Badge extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       decoration: BoxDecoration(
         color: palette.codeFill,
         borderRadius: BorderRadius.circular(Space.radiusSm),

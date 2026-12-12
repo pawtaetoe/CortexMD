@@ -122,7 +122,7 @@ class CodeBox extends StatelessWidget {
                 child: Builder(
                   builder: (context) => Pressable(
                     label: 'Code language: ${label.isEmpty ? 'none' : label}',
-                    padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
                     onPressed: () {
                       final box = context.findRenderObject()! as RenderBox;
                       onLabel(box.localToGlobal(Offset.zero) & box.size);

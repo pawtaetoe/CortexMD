@@ -7,9 +7,9 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../motion.dart';
 import '../popup.dart';
-import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_details.dart';
@@ -30,26 +30,14 @@ class _RoleButton extends StatelessWidget {
   final ValueChanged<String> onChosen;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Pressable(
-      label: 'Role: $role',
-      onPressed: () => showMenuFrom(context, [
-        for (final each in _roles)
-          MenuEntry(_roleName(each), () => onChosen(each), checked: each == role),
-      ]),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            _roleName(role),
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-          Icon(Icons.expand_more, size: 16, color: palette.muted),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MenuButton(
+    _roleName(role),
+    name: 'Role',
+    entries: [
+      for (final each in _roles)
+        MenuEntry(_roleName(each), () => onChosen(each), checked: each == role),
+    ],
+  );
 }
 
 class CollaboratorsArea extends StatefulWidget {
@@ -287,31 +275,19 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                 spacing: Space.sm,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Builder(
-                    builder: (context) => Pressable(
-                      label: _enforcementName(ruleset.enforcement),
-                      onPressed: () => showMenuFrom(context, [
-                        for (final each in const ['active', 'evaluate', 'disabled'])
-                          MenuEntry(
-                            _enforcementName(each),
-                            () => _enforce(ruleset, each),
-                            checked: each == ruleset.enforcement,
-                            destructive: each == 'disabled',
-                            // GitHub's own word, for those who look it up there.
-                            hint: 'GitHub: $each',
-                          ),
-                      ]),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _enforcementName(ruleset.enforcement),
-                            style: TextStyle(fontSize: Font.ui, color: palette.text),
-                          ),
-                          Icon(Icons.expand_more, size: 16, color: palette.muted),
-                        ],
-                      ),
-                    ),
+                  MenuButton(
+                    _enforcementName(ruleset.enforcement),
+                    entries: [
+                      for (final each in const ['active', 'evaluate', 'disabled'])
+                        MenuEntry(
+                          _enforcementName(each),
+                          () => _enforce(ruleset, each),
+                          checked: each == ruleset.enforcement,
+                          destructive: each == 'disabled',
+                          // GitHub's own word, for those who look it up there.
+                          hint: 'GitHub: $each',
+                        ),
+                    ],
                   ),
                   Semantics(
                     expanded: _viewing == ruleset.id,

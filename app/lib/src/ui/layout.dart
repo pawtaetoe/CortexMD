@@ -36,6 +36,9 @@ bool onComputer(BuildContext context) =>
 // A view's margin at its sides: a phone keeps its narrow width for the content.
 double viewSide(BuildContext context) => isPhone(context) ? Space.lg : Space.xxl;
 
+// Room under a scrolling view's last block, so it clears the window's foot.
+const viewBottomRoom = 120.0;
+
 // The notes' width chosen in Settings or a page's ⋯ menu (docs/03 §4, Note Width), for the
 // page below; Medium where none is given.
 class NoteWidth extends InheritedWidget {

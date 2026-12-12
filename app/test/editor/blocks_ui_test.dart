@@ -14,6 +14,7 @@ import 'package:cortexmd/src/editor/widgets/math_view.dart';
 import 'package:cortexmd/src/editor/widgets/table_block.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -439,7 +440,10 @@ void main() {
 
       expect(find.byType(MathPaint), findsOneWidget);
 
-      await tester.tap(find.byType(MathPaint));
+      // The equation's button; the painted math takes no hits itself.
+      await tester.tap(
+        find.ancestor(of: find.byType(MathPaint), matching: find.byType(Pressable)).first,
+      );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, r'\frac{a}{b}');
       await tester.pump();

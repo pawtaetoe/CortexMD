@@ -11,6 +11,7 @@ import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -522,18 +523,13 @@ class _MembersState extends State<_Members> {
                     ),
                   ),
                   const SizedBox(width: Space.sm),
-                  Builder(
-                    builder: (button) => LabelButton(
-                      '${roleName(_role)} ▾',
-                      onPressed: () => showMenuFrom(button, [
-                        for (final (role, name) in _roles)
-                          MenuEntry(
-                            name,
-                            () => setState(() => _role = role),
-                            checked: role == _role,
-                          ),
-                      ]),
-                    ),
+                  MenuButton(
+                    roleName(_role),
+                    name: 'Role',
+                    entries: [
+                      for (final (role, name) in _roles)
+                        MenuEntry(name, () => setState(() => _role = role), checked: role == _role),
+                    ],
                   ),
                   const SizedBox(width: Space.sm),
                   LabelButton('Add', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
@@ -598,36 +594,32 @@ class _MembersState extends State<_Members> {
               style: TextStyle(fontSize: Font.ui, color: palette.muted),
             )
           else
-            Builder(
-              builder: (button) => LabelButton(
-                '${roleName(member.role)} ▾',
-                onPressed: () => showMenuFrom(button, [
-                  for (final (role, label) in _roles)
-                    MenuEntry(
-                      label,
-                      () => _run(
-                        'change $name’s role',
-                        () => backend.setSpaceRole(slug, member.user, role),
-                      ),
-                      checked: role == member.role,
+            MenuButton(
+              roleName(member.role),
+              name: '$name’s role',
+              entries: [
+                for (final (role, label) in _roles)
+                  MenuEntry(
+                    label,
+                    () => _run(
+                      'change $name’s role',
+                      () => backend.setSpaceRole(slug, member.user, role),
                     ),
-                  null,
-                  MenuEntry('Remove', () async {
-                    final sure = await confirm(
-                      context,
-                      title: 'Remove $name from ${widget.space.name}?',
-                      body: 'They lose access, and the space leaves their devices.',
-                      action: 'Remove',
-                    );
-                    if (sure) {
-                      await _run(
-                        'remove $name',
-                        () => backend.removeSpaceMember(slug, member.user),
-                      );
-                    }
-                  }, destructive: true),
-                ]),
-              ),
+                    checked: role == member.role,
+                  ),
+                null,
+                MenuEntry('Remove', () async {
+                  final sure = await confirm(
+                    context,
+                    title: 'Remove $name from ${widget.space.name}?',
+                    body: 'They lose access, and the space leaves their devices.',
+                    action: 'Remove',
+                  );
+                  if (sure) {
+                    await _run('remove $name', () => backend.removeSpaceMember(slug, member.user));
+                  }
+                }, destructive: true),
+              ],
             ),
         ],
       ),

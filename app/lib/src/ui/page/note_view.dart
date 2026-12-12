@@ -102,10 +102,8 @@ class NoteView extends StatelessWidget {
   }
 }
 
-// The room above and below a page's column: the page tools' bar over the top, and a place to
-// click under the last line.
+// The room above a page's column, for the page tools' bar.
 const pageTopRoom = Space.xxl + Space.xl;
-const pageBottomRoom = 120.0;
 
 class _NoteColumn extends StatelessWidget {
   const _NoteColumn({required this.itemCount, required this.itemBuilder});
@@ -122,7 +120,7 @@ class _NoteColumn extends StatelessWidget {
           double.infinity,
         );
         return ListView.builder(
-          padding: EdgeInsets.fromLTRB(side, pageTopRoom, side, pageBottomRoom),
+          padding: EdgeInsets.fromLTRB(side, pageTopRoom, side, viewBottomRoom),
           itemCount: itemCount,
           itemBuilder: itemBuilder,
         );

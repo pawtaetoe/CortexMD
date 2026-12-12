@@ -4,9 +4,6 @@ import 'package:flutter/material.dart';
 import '../layout.dart';
 import '../tokens.dart';
 
-// Room kept under the last block, so it scrolls clear of the window's foot.
-const _bottomRoom = 120.0;
-
 class ViewColumn extends StatelessWidget {
   const ViewColumn({super.key, this.title, required this.children, this.trailing});
 
@@ -30,7 +27,7 @@ class ViewColumn extends StatelessWidget {
             side,
             isPhone(context) ? Space.xl : Space.xxl,
             side,
-            _bottomRoom,
+            viewBottomRoom,
           ),
           children: [
             if (title case final title?) ...[

@@ -7,6 +7,7 @@ import '../../core/backend.dart';
 import '../buttons.dart';
 import '../layout.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 
 class SettingsSection extends StatelessWidget {
@@ -335,7 +336,7 @@ mixin Loads<W extends StatefulWidget, T> on State<W> {
 
   List<Widget> loadState(BuildContext context) {
     if (failure != null) return [FailureRetry(failure!, onRetry: reload)];
-    if (loaded == null) return const [ReadingLine()];
+    if (loaded == null) return const [Skeleton(label: 'Reading', rows: 3)];
     return const [];
   }
 }
@@ -355,17 +356,6 @@ class FailureRetry extends StatelessWidget {
       const SizedBox(height: Space.sm),
       LabelButton('Try again', onPressed: onRetry),
     ],
-  );
-}
-
-// What shows while something is read, until it is there.
-class ReadingLine extends StatelessWidget {
-  const ReadingLine({super.key});
-
-  @override
-  Widget build(BuildContext context) => Text(
-    'Reading…',
-    style: TextStyle(fontSize: Font.ui, color: Palette.of(context).muted),
   );
 }
 

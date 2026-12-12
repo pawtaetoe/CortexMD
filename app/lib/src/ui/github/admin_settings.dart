@@ -8,8 +8,8 @@ import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../popup.dart';
-import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_view.dart';
@@ -120,27 +120,15 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
     List<String> choices,
     ValueChanged<String> onChosen,
   ) {
-    final palette = Palette.of(context);
     return SettingsRow(
       label: label,
-      child: Builder(
-        builder: (context) => Pressable(
-          label: '$label: $current',
-          onPressed: () => showMenuFrom(context, [
-            for (final each in choices)
-              MenuEntry(each, () => onChosen(each), checked: each == current),
-          ]),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                current,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              ),
-              Icon(Icons.expand_more, size: 16, color: palette.muted),
-            ],
-          ),
-        ),
+      child: MenuButton(
+        current,
+        name: label,
+        entries: [
+          for (final each in choices)
+            MenuEntry(each, () => onChosen(each), checked: each == current),
+        ],
       ),
     );
   }

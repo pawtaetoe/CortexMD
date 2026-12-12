@@ -4,6 +4,7 @@
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/math_view.dart';
 import 'package:cortexmd/src/ui/flip.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -167,7 +168,10 @@ void main() {
         p('after'),
       ]),
     );
-    await tester.tap(find.byType(MathPaint));
+    // The equation's button; the painted math takes no hits itself.
+    await tester.tap(
+      find.ancestor(of: find.byType(MathPaint), matching: find.byType(Pressable)).first,
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, r'\frac{a');
     await tester.pumpAndSettle();

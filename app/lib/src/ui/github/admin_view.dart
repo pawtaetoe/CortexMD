@@ -314,7 +314,7 @@ class AreaColumn extends StatelessWidget {
   // One column, not a lazy list, so the rows below a section opening slide down.
   Widget _list(Palette palette) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 120),
+      padding: const EdgeInsets.only(bottom: viewBottomRoom),
       child: FlipColumn(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -6,11 +6,13 @@ import 'buttons.dart';
 import 'popup.dart';
 
 class MenuButton extends StatefulWidget {
-  const MenuButton(this.label, {super.key, required this.entries, this.enabled = true});
+  const MenuButton(this.label, {super.key, required this.entries, this.enabled = true, this.name});
 
   final String label;
   final List<MenuItem?> entries;
   final bool enabled;
+  // What the menu picks, said before the label, such as "Role" in "Role: Write".
+  final String? name;
 
   @override
   State<MenuButton> createState() => _MenuButtonState();
@@ -26,6 +28,13 @@ class _MenuButtonState extends State<MenuButton> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      LabelButton(widget.label, expanded: _open, onPressed: widget.enabled ? _show : null);
+  Widget build(BuildContext context) => LabelButton(
+    widget.label,
+    expanded: _open,
+    spoken: switch (widget.name) {
+      null => null,
+      final name => '$name: ${widget.label}',
+    },
+    onPressed: widget.enabled ? _show : null,
+  );
 }

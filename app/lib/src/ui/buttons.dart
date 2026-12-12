@@ -19,9 +19,12 @@ class LabelButton extends StatelessWidget {
     this.busy = false,
     this.focusNode,
     this.expanded,
+    this.spoken,
   });
 
   final String label;
+  // What screen readers say in place of the label, such as "Role: Write".
+  final String? spoken;
   final VoidCallback? onPressed;
   final ButtonTone tone;
   final bool busy;
@@ -68,7 +71,7 @@ class LabelButton extends StatelessWidget {
       child: Pressable(
         onPressed: enabled ? onPressed : null,
         focusNode: focusNode,
-        label: busy ? '$label, working' : null,
+        label: busy ? '${spoken ?? label}, working' : spoken,
         fill: fill,
         hoverFill: hover,
         padding: EdgeInsets.zero,
@@ -94,7 +97,9 @@ class LabelButton extends StatelessWidget {
                       ],
                     ),
                   )
-                : words,
+                : spoken == null
+                ? words
+                : ExcludeSemantics(child: words),
           ),
         ),
       ),

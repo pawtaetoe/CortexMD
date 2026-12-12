@@ -17,6 +17,8 @@ import '../tokens.dart';
 const _panelWidth = 576.0;
 const _resultExtent = 52.0;
 const _headingExtent = 28.0;
+// A line's height as a share of its text size.
+const _line = 1.25;
 const _shownResults = 8;
 
 class PaletteLayer extends StatelessWidget {
@@ -244,7 +246,7 @@ class _CommandPaletteState extends State<CommandPalette> {
               label: 'Command palette',
               child: Container(
                 width: _panelWidth,
-                margin: const EdgeInsets.symmetric(horizontal: Space.lg),
+                margin: const EdgeInsets.all(Space.lg),
                 decoration: BoxDecoration(
                   color: colours.raised,
                   borderRadius: BorderRadius.circular(Space.radiusLg),
@@ -260,7 +262,10 @@ class _CommandPaletteState extends State<CommandPalette> {
                     children: [
                       _field(colours),
                       Divider(height: 1, thickness: 1, color: colours.border),
-                      _Results(palette: _palette, onChoose: _choose),
+                      // Shrinks to the window, so large text scrolls the list.
+                      Flexible(
+                        child: _Results(palette: _palette, onChoose: _choose),
+                      ),
                     ],
                   ),
                 ),
@@ -285,6 +290,11 @@ class _Results extends StatelessWidget {
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: colours.muted);
+    // Rows grow by what their lines grow at the reader's text size, so none is cut off.
+    final scaler = MediaQuery.textScalerOf(context);
+    double grown(double extent, double text) => extent + (scaler.scale(text) - text) * _line;
+    final resultExtent = grown(_resultExtent, Font.ui + Font.small);
+    final headingExtent = grown(_headingExtent, Font.small);
     return ValueListenableBuilder<PaletteResults>(
       valueListenable: palette.results,
       builder: (context, results, _) {
@@ -312,7 +322,7 @@ class _Results extends StatelessWidget {
           shrinkWrap: !fill,
           padding: const EdgeInsets.symmetric(vertical: Space.tight),
           itemExtentBuilder: (row, _) =>
-              row >= rows.length ? null : (rows[row] is String ? _headingExtent : _resultExtent),
+              row >= rows.length ? null : (rows[row] is String ? headingExtent : resultExtent),
           itemCount: rows.length,
           // A drag through a phone's results puts its keyboard away.
           keyboardDismissBehavior: fill
@@ -346,11 +356,13 @@ class _Results extends StatelessWidget {
             if (items.isNotEmpty)
               fill
                   ? Expanded(child: list)
-                  : ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxHeight: _resultExtent * _shownResults + _headingExtent * 2 + Space.md,
+                  : Flexible(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: resultExtent * _shownResults + headingExtent * 2 + Space.md,
+                        ),
+                        child: list,
                       ),
-                      child: list,
                     ),
           ],
         );

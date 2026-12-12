@@ -107,7 +107,12 @@ void main() {
 
     expect(find.text('Members of Team'), findsOneWidget);
     expect(find.text('Owner'), findsWidgets);
-    await tester.tap(find.text('Editor ▾').last);
+    // Each role menu says what it picks, then the role.
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Role: Editor'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'’s role: Editor$')), findsOneWidget);
+    semantics.dispose();
+    await tester.tap(find.text('Editor').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Viewer'));
     await tester.pumpAndSettle();

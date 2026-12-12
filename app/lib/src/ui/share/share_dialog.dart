@@ -17,6 +17,7 @@ import '../menu_button.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 import 'link_rows.dart';
 
@@ -130,7 +131,7 @@ class _Body extends StatelessWidget {
         builder: (context, access, _) => access == null
             ? const Padding(
                 padding: EdgeInsets.only(top: Space.md),
-                child: ReadingLine(),
+                child: Skeleton(label: 'Reading who has access', rows: 2),
               )
             : _People(share: share, access: access),
       ),

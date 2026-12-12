@@ -12,6 +12,7 @@ import '../buttons.dart';
 import '../diff_hunk.dart';
 import '../motion.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 
 enum KeptSide { mine, theirs }
@@ -223,7 +224,10 @@ class _ConflictCompareState extends State<ConflictCompare> {
       );
     }
     if (snapshot.connectionState != ConnectionState.done) {
-      return const _Skeleton();
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg),
+        child: Skeleton(label: 'Comparing', rows: 4, lineHeight: 12),
+      );
     }
     final hunks = snapshot.data!;
     if (hunks.isEmpty) {
@@ -289,40 +293,4 @@ class _ConflictCompareState extends State<ConflictCompare> {
       );
     },
   );
-}
-
-// Static bars where the lines will be (no pulse).
-class _Skeleton extends StatelessWidget {
-  const _Skeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    const widths = [0.9, 0.7, 0.95, 0.5];
-    return Semantics(
-      label: 'Comparing',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg),
-        child: Column(
-          children: [
-            for (final width in widths)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: width,
-                  child: Container(
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: palette.codeFill,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }

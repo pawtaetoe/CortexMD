@@ -136,47 +136,58 @@ class _Header extends StatelessWidget {
       ),
     );
     final onVault = this.onVault;
-    return Row(
-      children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: onVault == null
-                ? Padding(
-                    padding: const EdgeInsets.only(left: Space.sm),
-                    child: name,
-                  )
-                : Pressable(
-                    onPressed: onVault,
-                    label: 'Notes folder: $vault. Switch notes folder',
-                    child: ExcludeSemantics(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(child: name),
-                          const SizedBox(width: 2),
-                          Icon(Icons.unfold_more, size: 14, color: palette.muted),
-                        ],
+    final newPage = Pressable(
+      onPressed: onNewPage,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.add, size: 16, color: palette.muted),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              'New page',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: Font.ui, color: palette.text),
+            ),
+          ),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: onVault == null
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: Space.sm),
+                      child: name,
+                    )
+                  : Pressable(
+                      onPressed: onVault,
+                      label: 'Notes folder: $vault. Switch notes folder',
+                      child: ExcludeSemantics(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(child: name),
+                            const SizedBox(width: 2),
+                            Icon(Icons.unfold_more, size: 14, color: palette.muted),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+            ),
           ),
-        ),
-        Pressable(
-          onPressed: onNewPage,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.add, size: 16, color: palette.muted),
-              const SizedBox(width: 4),
-              Text(
-                'New page',
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              ),
-            ],
+          // At most half the row, so large text shortens it rather than overflowing.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+            child: newPage,
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -577,12 +588,16 @@ class FootButton extends StatelessWidget {
           children: [
             Icon(icon, size: 16, color: open ? palette.text : palette.muted),
             const SizedBox(width: Space.sm),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: Font.ui,
-                color: palette.text,
-                fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Font.ui,
+                  color: palette.text,
+                  fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+                ),
               ),
             ),
           ],

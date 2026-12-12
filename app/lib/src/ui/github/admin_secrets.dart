@@ -7,8 +7,8 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../popup.dart';
-import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_view.dart';
@@ -26,27 +26,15 @@ class _EnvironmentButton extends StatelessWidget {
   final ValueChanged<String?> onChosen;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Pressable(
-      label: 'Where: ${chosen ?? 'Repository'}',
-      onPressed: () => showMenuFrom(context, [
-        MenuEntry('Repository', () => onChosen(null), checked: chosen == null),
-        for (final each in environments)
-          MenuEntry('Environment $each', () => onChosen(each), checked: each == chosen),
-      ]),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            chosen == null ? 'Repository' : 'Environment $chosen',
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-          Icon(Icons.expand_more, size: 16, color: palette.muted),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MenuButton(
+    chosen == null ? 'Repository' : 'Environment $chosen',
+    name: 'Where',
+    entries: [
+      MenuEntry('Repository', () => onChosen(null), checked: chosen == null),
+      for (final each in environments)
+        MenuEntry('Environment $each', () => onChosen(each), checked: each == chosen),
+    ],
+  );
 }
 
 class SecretsArea extends StatefulWidget {
@@ -163,15 +151,13 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
               ),
             ),
             if (_kind == 'actions' && _environments.isNotEmpty)
-              Builder(
-                builder: (context) => _EnvironmentButton(
-                  environments: _environments,
-                  chosen: _environment,
-                  onChosen: (environment) {
-                    setState(() => _environment = environment);
-                    reload();
-                  },
-                ),
+              _EnvironmentButton(
+                environments: _environments,
+                chosen: _environment,
+                onChosen: (environment) {
+                  setState(() => _environment = environment);
+                  reload();
+                },
               ),
           ],
         ),
@@ -358,15 +344,13 @@ class _VariablesAreaState extends State<VariablesArea>
         if (_environments.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,
-            child: Builder(
-              builder: (context) => _EnvironmentButton(
-                environments: _environments,
-                chosen: _environment,
-                onChosen: (environment) {
-                  setState(() => _environment = environment);
-                  reload();
-                },
-              ),
+            child: _EnvironmentButton(
+              environments: _environments,
+              chosen: _environment,
+              onChosen: (environment) {
+                setState(() => _environment = environment);
+                reload();
+              },
             ),
           ),
         const SizedBox(height: Space.sm),

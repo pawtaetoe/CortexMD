@@ -13,6 +13,7 @@ import '../menu_button.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 import 'share_dialog.dart';
 
@@ -35,7 +36,7 @@ class LinkSection extends StatelessWidget {
     return ValueListenableBuilder<PageLinkList?>(
       valueListenable: share.links,
       builder: (context, list, _) {
-        if (list == null) return const ReadingLine();
+        if (list == null) return const Skeleton(label: 'Reading links', rows: 2);
         if (!list.available) {
           return Text(
             'Public links need your server reachable from the internet on your own domain, '

@@ -16,6 +16,10 @@ import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+// The app window's X class, which GTK takes from APPLICATION_ID (linux/CMakeLists.txt); an
+// xdotool search pattern.
+const appWindowClass = r'^md\.cortex\.app$';
+
 // A temp home holding an empty `CortexMD` vault folder, removed after the test.
 Directory throwawayHome() {
   final home = Directory.systemTemp.createTempSync('cortexmd-app-');

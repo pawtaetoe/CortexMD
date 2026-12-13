@@ -221,7 +221,7 @@ void main() {
       '--sync',
       '--onlyvisible',
       '--class',
-      'cortexmd',
+      appWindowClass,
       'windowfocus',
       '--sync',
     ]);

@@ -190,8 +190,8 @@ void main() {
       expect(find.text('first'), findsNothing);
       expect(find.text('second'), findsNothing);
       expect(find.text('third'), findsOneWidget);
-      // Only the heading and the rows it hid rebuild.
-      expect(counts.of(LineBody), 4);
+      // Only the heading rebuilds; the rows it hid leave the list unbuilt.
+      expect(counts.of(LineBody), 1);
       expect(counts.of(PageBody), 0);
       expect(bodyOf(editor), page);
       final kept = backend.device.read('folds:/vault') as Map;

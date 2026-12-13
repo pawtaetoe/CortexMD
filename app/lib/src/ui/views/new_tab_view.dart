@@ -40,12 +40,16 @@ class NewTabView extends StatelessWidget {
               children: [
                 Icon(Icons.add, size: 18, color: palette.muted),
                 const SizedBox(width: Space.sm),
-                Text(
-                  'New page',
-                  style: TextStyle(
-                    fontSize: Font.ui,
-                    fontWeight: FontWeight.w500,
-                    color: palette.text,
+                Flexible(
+                  child: Text(
+                    'New page',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      fontWeight: FontWeight.w500,
+                      color: palette.text,
+                    ),
                   ),
                 ),
               ],

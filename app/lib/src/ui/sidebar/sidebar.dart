@@ -73,44 +73,66 @@ class Sidebar extends StatelessWidget {
                 ),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
-              if (!phone) ...[
-                FootButton(
-                  icon: Icons.calendar_month_outlined,
-                  label: 'Calendar',
-                  onPressed: workspace.openCalendar,
-                  current: current,
-                  shows: (target) => target is CalendarTarget,
-                ),
-                FootButton(
-                  icon: Icons.check_circle_outline,
-                  label: 'Tasks',
-                  onPressed: workspace.openTasks,
-                  current: current,
-                  shows: (target) => target is TasksTarget,
-                ),
-              ],
-              // One Bin for every side; its view switches between them.
-              FootButton(
-                icon: Icons.delete_outline,
-                label: 'Bin',
-                onPressed: () => workspace.openBin(),
-                current: current,
-                shows: (target) => target is BinTarget,
+              _Foot(
+                children: [
+                  if (!phone) ...[
+                    FootButton(
+                      icon: Icons.calendar_month_outlined,
+                      label: 'Calendar',
+                      onPressed: workspace.openCalendar,
+                      current: current,
+                      shows: (target) => target is CalendarTarget,
+                    ),
+                    FootButton(
+                      icon: Icons.check_circle_outline,
+                      label: 'Tasks',
+                      onPressed: workspace.openTasks,
+                      current: current,
+                      shows: (target) => target is TasksTarget,
+                    ),
+                  ],
+                  // One Bin for every side; its view switches between them.
+                  FootButton(
+                    icon: Icons.delete_outline,
+                    label: 'Bin',
+                    onPressed: () => workspace.openBin(),
+                    current: current,
+                    shows: (target) => target is BinTarget,
+                  ),
+                  if (!phone)
+                    FootButton(
+                      icon: Icons.settings_outlined,
+                      label: 'Settings',
+                      onPressed: workspace.openSettings,
+                      current: current,
+                      shows: (target) => target is SettingsTarget,
+                    ),
+                ],
               ),
-              if (!phone)
-                FootButton(
-                  icon: Icons.settings_outlined,
-                  label: 'Settings',
-                  onPressed: workspace.openSettings,
-                  current: current,
-                  shows: (target) => target is SettingsTarget,
-                ),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+// Share of the window's height the foot may take before it scrolls.
+const _footShare = 0.4;
+
+// The foot's buttons; in a short window with large text they scroll rather than overflow.
+class _Foot extends StatelessWidget {
+  const _Foot({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _footShare),
+    child: SingleChildScrollView(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    ),
+  );
 }
 
 class _Header extends StatelessWidget {

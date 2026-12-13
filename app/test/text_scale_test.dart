@@ -51,6 +51,13 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    // The smallest desktop window: the header, search and foot outgrow its height.
+    testWidgets('at 300% in a 640 x 480 window nothing overflows', (tester) async {
+      _scaleText(tester, 3);
+      await pumpShell(tester, size: const Size(640, 480));
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.desktop());
+
     testWidgets('the search box is a named text field', (tester) async {
       final semantics = tester.ensureSemantics();
       await pumpShell(tester);

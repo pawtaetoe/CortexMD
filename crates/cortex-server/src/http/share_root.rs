@@ -17,6 +17,7 @@ use crate::db::shares::Upload;
 use crate::db::users::UserRow;
 use crate::domain::events::ServerEvent;
 use crate::domain::git::Git;
+use crate::domain::history::{self, VaultChange};
 use crate::domain::secrets::random_hex;
 use crate::domain::shares::{self, Grant, Level, ShareView, is_share_root};
 use crate::domain::vault_host::HostedVault;
@@ -543,6 +544,46 @@ pub async fn history_target(
         owner,
         view,
     ))
+}
+
+// Recent changes under guest note `under` (the whole root when None), newest first, at guest
+// paths: only commits touching the root's namespace are read, and any path the caller
+// can't see is left out. Changes made before the root last moved stay at its old path.
+pub async fn changes(
+    state: &AppState,
+    user: &UserRow,
+    vault_id: &str,
+    under: Option<VaultPath>,
+    before: Option<String>,
+) -> Result<Vec<VaultChange>, ApiError> {
+    let root = open(state, user, vault_id).await?;
+    let (owner, view) = root
+        .run(state, move |_, view| {
+            let owner = match &under {
+                Some(guest) => owner_note(view, guest)?,
+                None => VaultPath::parse(&view.scope.root())?,
+            };
+            Ok((owner, view.clone()))
+        })
+        .await?;
+    let (git, repo) = (Arc::clone(&state.git), root.hosted.root.clone());
+    let changes = blocking(move || {
+        let under = history::page_and_below(&owner);
+        Ok(history::recent_changes(
+            &git,
+            &repo,
+            before.as_deref(),
+            &under,
+        )?)
+    })
+    .await?;
+    Ok(changes
+        .into_iter()
+        .filter_map(|change| {
+            let path = view.guest_path(&change.path)?;
+            Some(VaultChange { path, ..change })
+        })
+        .collect())
 }
 
 // A heartbeat on a visible page, or on none.

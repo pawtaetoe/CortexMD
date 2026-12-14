@@ -78,11 +78,23 @@ pub struct VaultChange {
     pub actor: String,
 }
 
+// What `recent_changes` keeps to for note `page`: the page and its sub-page folder.
+pub fn page_and_below(page: &VaultPath) -> Vec<String> {
+    let slug = page.as_str().strip_suffix(".md").unwrap_or(page.as_str());
+    vec![page.as_str().to_owned(), slug.to_owned()]
+}
+
 // The newest `RECENT_CHANGES` files changed, one per file per commit, in commits older
-// than `before` if given. A page ends at a commit's end, unless one commit alone is longer.
-pub fn recent_changes(git: &Git, repo: &Path, before: Option<&str>) -> GitResult<Vec<VaultChange>> {
+// than `before` if given; with `under` (`page_and_below`), only files there. A page ends at
+// a commit's end, unless one commit alone is longer.
+pub fn recent_changes(
+    git: &Git,
+    repo: &Path,
+    before: Option<&str>,
+    under: &[String],
+) -> GitResult<Vec<VaultChange>> {
     let mut changes = Vec::new();
-    for commit in git.changes(repo, before, RECENT_CHANGES)? {
+    for commit in git.changes(repo, before, RECENT_CHANGES, under)? {
         let room = RECENT_CHANGES - changes.len();
         if commit.paths.len() > room && !changes.is_empty() {
             break;

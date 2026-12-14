@@ -14,6 +14,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 // - `meta`: `blocked_until` (rate limit, Unix seconds) and the token's `oauth_scopes`.
 // - `outbox.conflict_json`: the remote `updated_at` and each conflicting field.
 // - `outbox.maybe_sent`: a create whose last attempt may have reached GitHub.
+// - `pull_requests.review`, `.checks`: GitHub's review decision and head commit checks, if any.
 pub(crate) const MIGRATIONS: &[&str] = &[
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE repos (name TEXT PRIMARY KEY COLLATE NOCASE, node_id TEXT NOT NULL) WITHOUT ROWID;
@@ -124,6 +125,34 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX outbox_by_status ON outbox (status, seq);
     CREATE INDEX outbox_by_target ON outbox (target);",
+    "CREATE TABLE pull_requests (
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        node_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+        draft INTEGER NOT NULL CHECK (draft IN (0, 1)),
+        author TEXT,
+        head TEXT NOT NULL,
+        base TEXT NOT NULL,
+        review TEXT CHECK (review IN ('approved', 'changes_requested', 'review_required')),
+        checks TEXT CHECK (checks IN ('success', 'failure', 'pending')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (repo, number)
+    ) WITHOUT ROWID;
+    CREATE INDEX pull_requests_by_updated ON pull_requests (repo, updated_at);
+    CREATE TABLE pr_comments (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        author TEXT,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (repo, number) REFERENCES pull_requests (repo, number) ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    CREATE INDEX pr_comments_by_pull ON pr_comments (repo, number, created_at);",
 ];
 
 // Opens `github.db` (WAL), bringing its schema up to date in one transaction.
@@ -174,6 +203,49 @@ mod tests {
             .query_row("SELECT updated_at FROM sync_cursors", [], |row| row.get(0))
             .unwrap();
         assert_eq!(kept, "x");
+    }
+
+    #[test]
+    fn a_mirror_from_before_pull_requests_upgrades_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("github.db");
+        let mut conn = Connection::open(&file).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..1]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO issues (repo, number, title, body, state, labels, assignees, created_at,
+                 updated_at)
+             VALUES ('o/r', '1', 'Kept', '', 'open', '[]', '[]', 'a', 'b');
+             INSERT INTO sync_cursors (scope, updated_at) VALUES ('repo:o/r', 'b');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let conn = open_db(&file).unwrap();
+        assert_eq!(version(&conn), 2);
+        let kept: String = conn
+            .query_row("SELECT title FROM issues", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, "Kept");
+        conn.execute_batch(
+            "INSERT INTO pull_requests (repo, number, node_id, title, body, state, draft, head,
+                 base, created_at, updated_at)
+             VALUES ('o/r', 2, 'PR_2', 'Fix', '', 'merged', 0, 'fix', 'main', 'a', 'b');
+             INSERT INTO pr_comments (id, repo, number, body, created_at)
+             VALUES ('c', 'O/R', 2, 'Nice', 'b');",
+        )
+        .unwrap();
+        // A comment on a pull request the mirror doesn't hold is refused.
+        let orphan = conn.execute(
+            "INSERT INTO pr_comments (id, repo, number, body, created_at)
+             VALUES ('d', 'o/r', 3, 'Lost', 'b')",
+            [],
+        );
+        assert!(orphan.is_err());
+        let bad_state = conn.execute(
+            "UPDATE pull_requests SET state = 'draft' WHERE number = 2",
+            [],
+        );
+        assert!(bad_state.is_err());
     }
 
     #[test]

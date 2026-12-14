@@ -464,7 +464,9 @@ impl GitHubWork {
                 let mut slot = lock(&remote);
                 let mirror = slot.as_mut()?;
                 let replayed = mirror.replay(now());
-                let refreshed = mirror.refresh(&repos);
+                let refreshed = mirror
+                    .refresh(&repos)
+                    .and_then(|report| with_pulls(mirror, &repos, report));
                 let moves = mirror.capabilities().is_ok_and(|can| can.status_moves);
                 Some((replayed, refreshed, moves))
             })
@@ -617,6 +619,24 @@ fn rewrite_links(vault: &mut Vault, pairs: &[(IssueRef, IssueRef)]) -> Vec<Strin
         );
     }
     written
+}
+
+// Refreshes the pull requests of the repositories whose issues just refreshed, into `report`.
+// Only the app mirrors them; agents and the server mirror have no use for them.
+fn with_pulls(
+    mirror: &mut Mirror,
+    repos: &[RepoName],
+    mut report: RefreshReport,
+) -> github_sync::Result<RefreshReport> {
+    let reached: Vec<RepoName> = repos
+        .iter()
+        .filter(|repo| !report.failed.iter().any(|(failed, _)| failed == *repo))
+        .cloned()
+        .collect();
+    let pulls = mirror.refresh_pulls(&reached)?;
+    report.pulls = pulls.pulls;
+    report.failed.extend(pulls.failed);
+    Ok(report)
 }
 
 // The round's first problem: refresh's, else replay's.
@@ -788,6 +808,7 @@ mod tests {
         push(&setup.api, "repo_meta", &[]);
         push(&setup.api, "issues_first", &[]);
         push(&setup.api, "items_first", &[]);
+        push(&setup.api, "pulls_first", &[]);
 
         let status = setup.work.refresh_now().await;
         assert_eq!(setup.api.pending(), 0);
@@ -798,6 +819,8 @@ mod tests {
         let handle = setup.work.handle();
         let brief = handle.run(move |mirror| mirror.brief(&issue)).await;
         assert_eq!(brief.unwrap().unwrap().unwrap().title, "First");
+        let pulls = handle.run(|mirror| mirror.pulls(&[repo()], None)).await;
+        assert_eq!(pulls.unwrap().unwrap().len(), 4);
         let heard = lock(&setup.heard);
         assert!(heard.contains(&GitHubEvent::Changed));
         assert!(heard.contains(&GitHubEvent::Status(status)));
@@ -832,6 +855,31 @@ mod tests {
         assert!(setup.work.set_space_repos(vec![repo()]).is_none());
         assert_eq!(setup.work.info().repos, [repo()]);
         assert_eq!(setup.api.requests().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newly_linked_repository_brings_its_pull_requests_too() {
+        let setup = setup();
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        launched(&setup).await;
+        for name in ["repo_meta", "issues_first", "items_first", "pulls_first"] {
+            push(&setup.api, name, &[]);
+        }
+
+        let round = setup.work.set_space_repos(vec![repo()]);
+        round.expect("o/r is new").await.unwrap();
+        assert_eq!(setup.api.pending(), 0);
+        let handle = setup.work.handle();
+        let open = handle
+            .run(|mirror| mirror.pulls(&[repo()], Some(github_sync::PullState::Open)))
+            .await;
+        let open: Vec<String> = open
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|pull| pull.pull.to_string())
+            .collect();
+        assert_eq!(open, ["o/r#12", "o/r#9"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

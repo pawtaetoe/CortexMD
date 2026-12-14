@@ -10,13 +10,18 @@ use vault_core::{IssueNumber, IssueRef, RepoName};
 
 use crate::api::{ApiRequest, ApiResponse, GitHubApi, Method};
 use crate::error::ApiError;
-use crate::model::IssueState;
+use crate::model::{Checks, IssueState, PullState, Review};
 use crate::ops::{FieldValue, IssueDraft, IssueField};
 
 // How long to hold off when a rate limit names no time (GitHub asks for at least a minute).
 const DEFAULT_RATE_WAIT_SECS: i64 = 60;
 // Newest issues searched for a create's marker before sending it again.
 const MARKER_SEARCH_COUNT: usize = 50;
+const ADD_COMMENT: &str = "mutation AddComment($subject: ID!, $body: String!) {
+  addComment(input: {subjectId: $subject, body: $body}) {
+    commentEdge { node { id body createdAt author { login } } }
+  }
+}";
 
 // The project item field values both refresh and replay read.
 pub(crate) const FIELD_VALUE_NODES: &str = "fieldValues(first: 50) { nodes {
@@ -66,12 +71,61 @@ impl RemoteIssue {
     }
 }
 
+// A pull request as GitHub has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RemotePull {
+    pub repo: RepoName,
+    pub number: u64,
+    pub node_id: String,
+    pub title: String,
+    pub body: String,
+    pub state: PullState,
+    pub draft: bool,
+    pub author: Option<String>,
+    pub head: String,
+    pub base: String,
+    pub review: Option<Review>,
+    pub checks: Option<Checks>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl RemotePull {
+    pub fn pull_ref(&self) -> IssueRef {
+        IssueRef {
+            repo: self.repo.clone(),
+            number: IssueNumber::Real(self.number),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RemoteComment {
     pub id: String,
     pub author: Option<String>,
     pub body: String,
     pub created_at: String,
+}
+
+// A comment as GraphQL lists it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommentNode {
+    id: String,
+    body: String,
+    created_at: String,
+    author: Option<Login>,
+}
+
+impl CommentNode {
+    pub fn into_comment(self) -> RemoteComment {
+        RemoteComment {
+            id: self.id,
+            author: self.author.map(|author| author.login),
+            body: self.body,
+            created_at: self.created_at,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -274,6 +328,13 @@ impl<'a> Remote<'a> {
             body: comment.body,
             created_at: comment.created_at,
         })
+    }
+
+    // A comment on any commentable node, such as a pull request, by its GraphQL id.
+    pub fn add_comment(&self, subject: &str, body: &str) -> Result<RemoteComment, ApiError> {
+        let data = self.graphql(ADD_COMMENT, json!({ "subject": subject, "body": body }))?;
+        let node: CommentNode = decode(data["addComment"]["commentEdge"]["node"].clone())?;
+        Ok(node.into_comment())
     }
 
     // The newest issue whose body holds `marker`, among the last few opened.

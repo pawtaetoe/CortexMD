@@ -7,6 +7,7 @@ import 'package:cortexmd/src/core/repo_admin_calls.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/rust/api/github_admin.dart';
+import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
 
@@ -309,7 +310,89 @@ class FakeGitHub implements GitHubCalls {
     onNote(path, title);
     return LinkedNote(path: path, title: title);
   }
+
+  // octo/notes' pull requests, newest updated first: one of each state, a draft among them.
+  final pullList = [
+    pullOf(
+      21,
+      'Week view for the calendar',
+      draft: true,
+      review: 'review_required',
+      checks: 'pending',
+    ),
+    pullOf(20, 'Copy the share link once', state: 'merged', review: 'approved', checks: 'success'),
+    pullOf(
+      19,
+      'Try a faster sync',
+      state: 'closed',
+      review: 'changes_requested',
+      checks: 'failure',
+    ),
+    pullOf(18, 'Bump the docs'),
+  ];
+  // Every comment queued on a pull request, as (pull, body).
+  final pullComments = <(String, String)>[];
+
+  @override
+  Future<List<PullSummary>> pulls(List<String> repos, String state) async {
+    return [
+      for (final each in pullList)
+        if (repos.contains(issueRepo(each.pull)) && (state == 'all' || each.state == state)) each,
+    ];
+  }
+
+  @override
+  Future<PullDetail> pull(String pull) async => PullDetail(
+    summary: pullList.firstWhere((each) => each.pull == pull),
+    body: 'Adds the week view.\n\nCloses #12.',
+    createdAt: '2026-12-01T09:00:00Z',
+    comments: [
+      const IssueComment(
+        id: 'pc1',
+        author: 'grace',
+        body: 'Looks close.',
+        createdAt: '2026-12-02T09:00:00Z',
+        pending: false,
+      ),
+      for (final (index, (on, body)) in pullComments.indexed)
+        if (on == pull)
+          IssueComment(
+            id: 'local-$index',
+            body: body,
+            createdAt: '2026-12-08T10:00:00Z',
+            pending: true,
+          ),
+    ],
+    changes: const [],
+  );
+
+  @override
+  Future<QueuedWrite> commentOnPull(String pull, String body) async {
+    pullComments.add((pull, body));
+    return QueuedWrite(opId: 'op-pull-comment', status: 'pending', target: pull);
+  }
 }
+
+PullSummary pullOf(
+  int number,
+  String title, {
+  String state = 'open',
+  bool draft = false,
+  String? review,
+  String? checks,
+}) => PullSummary(
+  pull: 'octo/notes#$number',
+  title: title,
+  state: state,
+  draft: draft,
+  author: 'ada',
+  head: 'branch-$number',
+  base: 'main',
+  review: review,
+  checks: checks,
+  updatedAt: '2026-12-0${number % 9 + 1}T10:00:00Z',
+  pending: false,
+);
 
 class FakeRepoAdmin implements RepoAdminCalls {
   var token = 'saved';

@@ -1,0 +1,16 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["mutation AddComment", "\"subject\":\"PR_12\"", "\"body\":\"Ship it\""],
+    "response": {
+      "status": 200,
+      "body": { "data": { "addComment": { "commentEdge": { "node": {
+        "id": "IC_9",
+        "body": "Ship it",
+        "createdAt": "2026-12-07T10:00:00Z",
+        "author": { "login": "o" }
+      } } } } }
+    }
+  }
+]

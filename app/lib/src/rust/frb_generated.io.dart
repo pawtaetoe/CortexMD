@@ -9,6 +9,7 @@ import 'api/diagram.dart';
 import 'api/files.dart';
 import 'api/github.dart';
 import 'api/github_admin.dart';
+import 'api/github_pulls.dart';
 import 'api/import.dart';
 import 'api/math.dart';
 import 'api/page.dart';
@@ -465,6 +466,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PublicLink> dco_decode_list_public_link(dynamic raw);
 
   @protected
+  List<PullSummary> dco_decode_list_pull_summary(dynamic raw);
+
+  @protected
   List<QueuedChange> dco_decode_list_queued_change(dynamic raw);
 
   @protected
@@ -691,6 +695,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PublicLink dco_decode_public_link(dynamic raw);
+
+  @protected
+  PullDetail dco_decode_pull_detail(dynamic raw);
+
+  @protected
+  PullSummary dco_decode_pull_summary(dynamic raw);
 
   @protected
   QueuedChange dco_decode_queued_change(dynamic raw);
@@ -1286,6 +1296,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PublicLink> sse_decode_list_public_link(SseDeserializer deserializer);
 
   @protected
+  List<PullSummary> sse_decode_list_pull_summary(SseDeserializer deserializer);
+
+  @protected
   List<QueuedChange> sse_decode_list_queued_change(SseDeserializer deserializer);
 
   @protected
@@ -1512,6 +1525,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PublicLink sse_decode_public_link(SseDeserializer deserializer);
+
+  @protected
+  PullDetail sse_decode_pull_detail(SseDeserializer deserializer);
+
+  @protected
+  PullSummary sse_decode_pull_summary(SseDeserializer deserializer);
 
   @protected
   QueuedChange sse_decode_queued_change(SseDeserializer deserializer);
@@ -2114,6 +2133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_public_link(List<PublicLink> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_pull_summary(List<PullSummary> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_queued_change(List<QueuedChange> self, SseSerializer serializer);
 
   @protected
@@ -2340,6 +2362,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_public_link(PublicLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pull_detail(PullDetail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pull_summary(PullSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_queued_change(QueuedChange self, SseSerializer serializer);

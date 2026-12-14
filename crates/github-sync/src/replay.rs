@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use vault_core::{IssueNumber, RepoName};
+use vault_core::{IssueNumber, IssueRef, RepoName};
 
 use crate::error::{ApiError, Error, Result};
 use crate::mirror::{Mirror, keep, remote};
@@ -42,6 +42,7 @@ enum Outcome {
     Created(RemoteIssue),
     Edited(RemoteIssue),
     Commented(RemoteComment),
+    CommentedOnPull(RemoteComment),
     Done,
     Conflict(ConflictRecord, Theirs),
     Failed(String),
@@ -133,6 +134,12 @@ fn send(conn: &Connection, remote: &Remote, row: &OpRow) -> Result<Outcome> {
         OpPayload::CreateIssue { .. } => Ok(Outcome::Done),
         OpPayload::EditIssue { fields } => edit(conn, remote, row, number, fields),
         OpPayload::Comment { body } => Ok(Outcome::Commented(remote.comment(repo, number, body)?)),
+        OpPayload::CommentOnPull { body } => match pull_node_id(conn, target)? {
+            Some(id) => Ok(Outcome::CommentedOnPull(remote.add_comment(&id, body)?)),
+            None => Ok(Outcome::Failed(format!(
+                "{target} isn't a mirrored pull request"
+            ))),
+        },
         OpPayload::SubIssueAdd { child } | OpPayload::SubIssueRemove { child } => {
             let IssueNumber::Real(child_number) = child.number else {
                 return Ok(Outcome::Failed(NEVER_CREATED.to_owned()));
@@ -322,6 +329,12 @@ fn record(
             sent(&tx)?;
             report.sent.push(op_id.clone());
         }
+        Outcome::CommentedOnPull(comment) => {
+            tables::drop_local_pr_comment(&tx, op_id)?;
+            tables::insert_pr_comment(&tx, target, &comment)?;
+            sent(&tx)?;
+            report.sent.push(op_id.clone());
+        }
         Outcome::Done => {
             sent(&tx)?;
             report.sent.push(op_id.clone());
@@ -434,6 +447,18 @@ fn node_id(conn: &Connection, remote: &Remote, repo: &RepoName, number: u64) -> 
         Some(id) => Ok(id),
         None => Ok(remote.issue(repo, number)?.node_id),
     }
+}
+
+// The pull request's GraphQL id, as refresh mirrored it.
+fn pull_node_id(conn: &Connection, pull: &IssueRef) -> Result<Option<String>> {
+    let id = conn
+        .query_row(
+            "SELECT node_id FROM pull_requests WHERE repo = ?1 AND number = ?2",
+            params![pull.repo.as_str(), tables::pull_number(pull)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(id)
 }
 
 fn option_id(conn: &Connection, field_id: &str, name: &str) -> Result<Option<String>> {

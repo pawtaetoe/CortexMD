@@ -7,10 +7,14 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github_live.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/branches_state.dart';
+import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
+import '../buttons.dart';
 import '../pressable.dart';
 import '../tokens.dart';
+import 'branch_actions.dart';
 import 'github_words.dart';
+import 'new_pull_dialog.dart';
 import 'section_parts.dart';
 import 'status_chip.dart';
 
@@ -34,33 +38,100 @@ class _BranchesViewState extends State<BranchesView> {
     _branches.open();
   }
 
+  // The branches as last read, if they have been.
+  List<BranchInfo> get _listed => switch (_branches.shown.value) {
+    ShownReady(:final items) => items,
+    _ => const [],
+  };
+
+  String? get _repo => _branches.scope.reads.firstOrNull;
+
+  Future<void> _newBranch() async {
+    final repo = _repo;
+    final listed = _listed;
+    if (repo == null || listed.isEmpty) return;
+    final start = listed.firstWhere((each) => each.isDefault, orElse: () => listed.first);
+    final made = await showNewBranch(
+      context,
+      widget.workspace,
+      repo: repo,
+      branches: [for (final each in listed) each.name],
+      start: start.name,
+    );
+    if (made != null) _branches.reload();
+  }
+
+  void _newPull(BranchInfo branch) {
+    final repo = _repo;
+    if (repo == null) return;
+    showNewPull(
+      context,
+      widget.workspace,
+      section: widget.section,
+      repos: _branches.scope.repos.value,
+      repo: repo,
+      head: branch.name,
+    );
+  }
+
+  Future<void> _delete(BranchInfo branch) async {
+    final repo = _repo;
+    if (repo == null) return;
+    await deleteBranchWithRestore(
+      context,
+      widget.workspace,
+      repo: repo,
+      name: branch.name,
+      onChanged: (_) => _branches.reload(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => SectionFrame(
     title: 'Branches',
     filter: RepoFilter(scope: _branches.scope, onChoose: _branches.chooseRepo, allowAll: false),
-    actions: [RefreshButton(refresh: _branches.refresh)],
+    actions: [
+      LabelButton('New branch', onPressed: _newBranch),
+      RefreshButton(refresh: _branches.refresh),
+    ],
     body: SectionListing<BranchInfo>(
       workspace: widget.workspace,
       list: _branches,
       reading: 'Reading branches',
       empty: () => 'No branches in ${_branches.scope.covered}.',
       emptyIcon: Icons.account_tree_outlined,
-      row: (context, branch) => BranchRow(
-        branch: branch,
-        pull: _branches.openPulls.value[branch.name],
-        onOpenPull: (pull) => widget.workspace.openPull(widget.section, pull.pull),
-      ),
+      row: (context, branch) {
+        final open = _branches.openPulls.value[branch.name];
+        return BranchRow(
+          branch: branch,
+          pull: open,
+          onOpenPull: (pull) => widget.workspace.openPull(widget.section, pull.pull),
+          onNewPull: branch.isDefault || open != null ? null : () => _newPull(branch),
+          onDelete: canDeleteBranch(branch) ? () => _delete(branch) : null,
+        );
+      },
     ),
   );
 }
 
 class BranchRow extends StatelessWidget {
-  const BranchRow({super.key, required this.branch, required this.pull, required this.onOpenPull});
+  const BranchRow({
+    super.key,
+    required this.branch,
+    required this.pull,
+    required this.onOpenPull,
+    this.onNewPull,
+    this.onDelete,
+  });
 
   final BranchInfo branch;
   // The branch's open pull request, if it has one.
   final PullSummary? pull;
   final ValueChanged<PullSummary> onOpenPull;
+  // Opens a pull request from the branch; null for the default branch and one with a pull request.
+  final VoidCallback? onNewPull;
+  // Deletes the branch; null for the default and protected branches.
+  final VoidCallback? onDelete;
 
   String? get _distance {
     final (ahead, behind) = (branch.ahead, branch.behind);
@@ -139,6 +210,27 @@ class BranchRow extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+            ],
+            if (onNewPull != null) ...[
+              const SizedBox(width: Space.sm),
+              Pressable(
+                label: 'New pull request from ${branch.name}',
+                onPressed: onNewPull,
+                child: ExcludeSemantics(
+                  child: Text(
+                    'New pull request',
+                    style: TextStyle(fontSize: Font.ui, color: palette.accentText),
+                  ),
+                ),
+              ),
+            ],
+            if (onDelete != null) ...[
+              const SizedBox(width: Space.xs),
+              Pressable(
+                label: 'Delete branch ${branch.name}',
+                onPressed: onDelete,
+                child: Icon(Icons.delete_outline, size: 18, color: palette.muted),
               ),
             ],
           ],

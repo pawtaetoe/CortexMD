@@ -1,14 +1,19 @@
-// A section's Pull requests (space-repos plan, Phase C): those of its repositories as this
-// device's mirror holds them, filtered by open, closed or merged, with the open one beside the
-// list. Merging and reviewing stay on github.com. Each part listens only to what it shows.
+// A section's Pull requests (space-repos plan, Phase C; Phase D): those of its repositories as
+// this device's mirror holds them, filtered by open, closed or merged, with the open one beside
+// the list, New pull request, and a banner for a branch pushed in the last hour. Each part
+// listens only to what it shows.
 import 'package:flutter/material.dart';
 
+import '../../rust/api/github_live.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/pulls_state.dart';
 import '../../state/workspace.dart';
+import '../buttons.dart';
 import '../choice_strip.dart';
+import 'new_pull_dialog.dart';
 import 'pull_detail.dart';
 import 'pull_parts.dart';
+import 'pushed_banner.dart';
 import 'section_parts.dart';
 
 class PullsView extends StatefulWidget {
@@ -47,7 +52,10 @@ class _PullsViewState extends State<PullsView> {
     return SectionFrame(
       title: 'Pull requests',
       filter: RepoFilter(scope: _pulls.scope, onChoose: _pulls.chooseRepo),
-      actions: [RefreshButton(refresh: _pulls.refresh)],
+      actions: [
+        LabelButton('New pull request', onPressed: () => _newPull()),
+        RefreshButton(refresh: _pulls.refresh),
+      ],
       options: Align(
         alignment: Alignment.centerLeft,
         child: ValueListenableBuilder<String>(
@@ -65,16 +73,44 @@ class _PullsViewState extends State<PullsView> {
           ),
         ),
       ),
-      body: ListWithDetail(
-        selected: _pulls.selected,
-        list: listing,
-        detail: (selected) => PullDetailPane(
-          key: ValueKey(selected),
-          workspace: widget.workspace,
-          pulls: _pulls,
-          pull: selected,
-        ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PushedBanner(
+            branches: _pulls.pushed,
+            onCompare: (branch) => _newPull(branch),
+            onDismiss: _pulls.dismissPushed,
+          ),
+          Expanded(
+            child: ListWithDetail(
+              selected: _pulls.selected,
+              list: listing,
+              detail: (selected) => PullDetailPane(
+                key: ValueKey(selected),
+                workspace: widget.workspace,
+                pulls: _pulls,
+                pull: selected,
+              ),
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  // The New pull request dialog, for `branch` when the banner offered one.
+  Future<void> _newPull([BranchInfo? branch]) async {
+    final repos = _pulls.scope.repos.value;
+    final repo = branch?.repo ?? _pulls.scope.repo.value ?? repos.firstOrNull;
+    if (repo == null) return;
+    final made = await showNewPull(
+      context,
+      widget.workspace,
+      section: widget.section,
+      repos: repos,
+      repo: repo,
+      head: branch?.name,
+    );
+    if (made != null && branch != null) _pulls.dismissPushed(branch);
   }
 }

@@ -91,6 +91,19 @@ class Sidebar extends StatelessWidget {
                       shows: (target) => target is TasksTarget,
                     ),
                   ],
+                  // Shown only once Settings → Advanced connects a repository.
+                  ValueListenableBuilder<bool>(
+                    valueListenable: workspace.issues.connected,
+                    builder: (context, connected, _) => !connected
+                        ? const SizedBox.shrink()
+                        : FootButton(
+                            icon: Icons.adjust,
+                            label: 'Issues',
+                            onPressed: workspace.openIssues,
+                            current: current,
+                            shows: (target) => target is IssuesTarget,
+                          ),
+                  ),
                   // One Bin for every side; its view switches between them.
                   FootButton(
                     icon: Icons.delete_outline,

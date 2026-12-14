@@ -25,7 +25,7 @@ import 'support/fake_backend.dart';
 import 'support/fake_github.dart';
 import 'support/shell_harness.dart';
 
-// Issues is off the main navigation, so tests open it as the palette and Settings do.
+// Opens Issues as the palette and Settings do.
 Future<FakeBackend> _openIssues(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await pumpShell(tester, backend: backend);
   tester.widget<Shell>(find.byType(Shell)).workspace.openIssues();
@@ -73,6 +73,24 @@ void main() {
       expect(
         find.text('Choose the repositories to bring in, in Settings → Advanced.'),
         findsOneWidget,
+      );
+    });
+
+    testWidgets('the sidebar opens Issues once a repository is connected', (tester) async {
+      await pumpShell(tester);
+      final entry = find.descendant(of: find.byType(Sidebar), matching: find.text('Issues'));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(IssuesView), findsOneWidget);
+    });
+
+    testWidgets('the sidebar has no Issues entry with no repository connected', (tester) async {
+      final fake = FakeBackend();
+      fake.github.repos = [];
+      await pumpShell(tester, backend: fake);
+      expect(
+        find.descendant(of: find.byType(Sidebar), matching: find.text('Issues')),
+        findsNothing,
       );
     });
 

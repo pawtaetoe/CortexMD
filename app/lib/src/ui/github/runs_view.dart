@@ -1,6 +1,7 @@
 // A section's CI runs (space-repos plan, Phase C): the latest runs of all its repositories,
-// newest first, read live from GitHub. A row opens the run's logs on github.com. Re-run and
-// cancel are admin actions, so they show only when an admin key is set.
+// newest first, read live from GitHub. A row opens the run's jobs and logs in a tab of its
+// own. The row's Re-run and Cancel are admin actions, so they show only when an admin key is
+// set; the run's own tab re-runs and cancels with the everyday token.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_live.dart';
@@ -12,8 +13,8 @@ import '../tokens.dart';
 import 'github_words.dart';
 import 'issue_parts.dart';
 import 'run_actions.dart';
+import 'run_parts.dart';
 import 'section_parts.dart';
-import 'status_chip.dart';
 
 class RunsView extends StatefulWidget {
   const RunsView({super.key, required this.workspace, required this.section});
@@ -48,6 +49,7 @@ class _RunsViewState extends State<RunsView> {
       emptyIcon: Icons.play_circle_outline,
       row: (context, run) => RunRow(
         workspace: widget.workspace,
+        section: widget.section,
         run: run,
         showRepo: _runs.scope.repos.value.length >= 2,
         onChanged: _runs.reload,
@@ -60,12 +62,15 @@ class RunRow extends StatelessWidget {
   const RunRow({
     super.key,
     required this.workspace,
+    required this.section,
     required this.run,
     required this.showRepo,
     required this.onChanged,
   });
 
   final Workspace workspace;
+  // The section whose tab its jobs and logs open in.
+  final String section;
   final RunInfo run;
   // Whether the section has several repositories, so each row names its own.
   final bool showRepo;
@@ -88,25 +93,6 @@ class RunRow extends StatelessWidget {
     if (stopped) onChanged();
   }
 
-  StatusChip get _state {
-    final words = runStateWords(run.status, run.conclusion);
-    return switch ((run.status, run.conclusion)) {
-      (_, 'success') => StatusChip(
-        icon: Icons.check_circle_outline,
-        text: words,
-        tone: ChipTone.good,
-      ),
-      (_, 'failure') => StatusChip(icon: Icons.cancel_outlined, text: words, tone: ChipTone.bad),
-      (_, String _) => StatusChip(icon: Icons.block, text: words),
-      ('in_progress' || 'queued', _) => StatusChip(
-        icon: Icons.hourglass_empty,
-        text: words,
-        tone: ChipTone.waiting,
-      ),
-      _ => StatusChip(icon: Icons.hourglass_empty, text: words),
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
@@ -120,8 +106,8 @@ class RunRow extends StatelessWidget {
           Pressable(
             label:
                 '${run.workflow ?? 'Run'}: ${runStateWords(run.status, run.conclusion)}'
-                '${run.branch == null ? '' : ', ${run.branch}'}. Opens the logs on GitHub',
-            onPressed: () => workspace.openOnGitHub(run.url),
+                '${run.branch == null ? '' : ', ${run.branch}'}. Opens its jobs and logs',
+            onPressed: () => workspace.openRun(section, run.repo, run.id, run.workflow),
             padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.snug),
             child: ExcludeSemantics(
               child: Column(
@@ -139,7 +125,7 @@ class RunRow extends StatelessWidget {
                     runSpacing: Space.xs,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      _state,
+                      RunStateChip(status: run.status, conclusion: run.conclusion),
                       if (showRepo) LabelPill(run.repo),
                       Text(
                         [

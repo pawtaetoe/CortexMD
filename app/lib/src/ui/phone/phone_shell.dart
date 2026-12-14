@@ -332,6 +332,7 @@ class _PagesBar extends StatelessWidget {
     PullsTarget() => 'Pull requests',
     BranchesTarget() => 'Branches',
     RunsTarget() => 'CI runs',
+    RunDetailTarget(:final run) => 'Run #$run',
     _ => '',
   };
 }

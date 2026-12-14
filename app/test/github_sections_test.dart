@@ -6,6 +6,7 @@ import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/github/branches_view.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
+import 'package:cortexmd/src/ui/github/pull_conversation.dart';
 import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pull_parts.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
@@ -143,10 +144,7 @@ void main() {
       final fake = await _openPulls(tester);
       await tester.tap(_in(PullsView, _week));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.descendant(of: find.byType(PullDetailPane), matching: find.byType(TextField)),
-        'Ship it',
-      );
+      await tester.enterText(find.widgetWithText(TextField, 'Write a comment'), 'Ship it');
       await tester.tap(_inPane('Comment').last);
       await tester.pumpAndSettle();
       expect(fake.github.pullComments, [('octo/notes#21', 'Ship it')]);
@@ -195,10 +193,7 @@ void main() {
 
     testWidgets('queues a comment, which shows as waiting to send', (tester) async {
       final fake = await open(tester);
-      await tester.enterText(
-        find.descendant(of: find.byType(PullDetailPane), matching: find.byType(TextField)),
-        'Ship it',
-      );
+      await tester.enterText(find.widgetWithText(TextField, 'Write a comment'), 'Ship it');
       await tester.tap(_inPane('Comment').last);
       await tester.pumpAndSettle();
 
@@ -218,13 +213,15 @@ void main() {
       expect(fake.github.pullComments, isEmpty);
     });
 
-    testWidgets('says merging and reviewing happen on github.com, and opens it there', (
-      tester,
-    ) async {
+    testWidgets('opens on github.com from the Conversation', (tester) async {
       final fake = await open(tester);
-      expect(
-        _inPane('Merging, approving and requesting changes happen on github.com.'),
-        findsOneWidget,
+      // The list builds lazily, so the button is scrolled to.
+      await tester.scrollUntilVisible(
+        _inPane('Open on GitHub'),
+        300,
+        scrollable: find
+            .descendant(of: find.byType(PullConversation), matching: find.byType(Scrollable))
+            .first,
       );
       await tester.tap(_inPane('Open on GitHub'));
       await tester.pumpAndSettle();
@@ -325,11 +322,15 @@ void main() {
       expect(find.textContaining('1 h 2 min'), findsOneWidget);
     });
 
-    testWidgets('open a run’s logs on github.com', (tester) async {
+    testWidgets('open a run’s jobs and logs in a tab of their own', (tester) async {
       final fake = await _openRuns(tester);
       await tester.tap(find.byType(RunRow).first);
       await tester.pumpAndSettle();
-      expect(fake.openedLinks, ['https://github.com/octo/notes/actions/runs/301']);
+      expect(
+        shellWorkspace(tester).tabs.current.value,
+        const RunDetailTarget(localSection, 'Local', 'octo/notes', 301),
+      );
+      expect(fake.openedLinks, isEmpty);
     });
 
     testWidgets('offer no re-run or cancel without an admin key', (tester) async {

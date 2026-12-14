@@ -1,7 +1,8 @@
-// A pull request beside the list (space-repos plan, Phase C): its description, checks and
-// comments, and a box to comment in that queues until the next sync. Merging, approving and
-// requesting changes stay on github.com, which the page says and offers. Read again whenever
-// the mirror changes.
+// A pull request beside the list (space-repos plan, Phase C; Phase D "GitHub like the web"):
+// tabs for the Conversation, Commits, Checks and Files changed, and a header with Edit and
+// Close or Reopen. The description and comments come from this device's mirror and read again
+// whenever it changes; what merging needs is read live from GitHub, and the writes go straight
+// there, so offline they are off and say why while comments still queue.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -9,16 +10,30 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/pulls_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../choice_strip.dart';
+import '../motion.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../skeleton.dart';
 import '../tokens.dart';
-import 'github_words.dart';
-import 'issue_detail.dart' show QueuedChanges;
-import 'issue_parts.dart';
+import 'live_parts.dart';
+import 'pull_conversation.dart';
+import 'pull_edit_dialog.dart';
+import 'pull_files_tab.dart';
 import 'pull_parts.dart';
+import 'pull_tabs.dart';
 import 'section_parts.dart';
+
+enum _Tab {
+  conversation('Conversation'),
+  commits('Commits'),
+  checks('Checks'),
+  files('Files changed');
+
+  const _Tab(this.words);
+
+  final String words;
+}
 
 class PullDetailPane extends StatefulWidget {
   const PullDetailPane({
@@ -40,20 +55,25 @@ class PullDetailPane extends StatefulWidget {
 class _PullDetailPaneState extends State<PullDetailPane> {
   PullDetail? _detail;
   String? _failure;
-  var _busy = false;
-  final _comment = TextEditingController();
+  PullLive? _live;
+  // Whether GitHub couldn't be reached when last asked, which turns the live buttons off.
+  var _offline = false;
+  var _tab = _Tab.conversation;
+  // The tabs shown so far: each is built when first shown and then kept.
+  final _seen = {_Tab.conversation};
+  var _acting = false;
 
   @override
   void initState() {
     super.initState();
     widget.pulls.revision.addListener(_read);
     _read();
+    _readLive();
   }
 
   @override
   void dispose() {
     widget.pulls.revision.removeListener(_read);
-    _comment.dispose();
     super.dispose();
   }
 
@@ -70,152 +90,233 @@ class _PullDetailPaneState extends State<PullDetailPane> {
     }
   }
 
-  Future<void> _sendComment() async {
-    final body = _comment.text.trim();
-    if (body.isEmpty) return;
-    setState(() => _busy = true);
+  Future<void> _readLive() async {
     try {
-      await widget.workspace.backend.github.commentOnPull(widget.pull, body);
-      _comment.clear();
-      widget.workspace.notices.say('Comment queued. It reaches GitHub the next time it syncs.');
-      widget.pulls.mirrorChanged();
+      final live = await widget.workspace.backend.github.pullLive(widget.pull);
+      if (!mounted) return;
+      setState(() {
+        _live = live;
+        _offline = false;
+      });
     } on Object catch (error) {
-      widget.workspace.notices.error(failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (!mounted) return;
+      setState(() {
+        _live = null;
+        _offline = isOffline(error);
+      });
+      if (!_offline) widget.workspace.notices.error(failureWords(error));
     }
   }
+
+  // A live write's answer: the pull request as mirrored now.
+  void _changed(PullDetail detail) {
+    if (!mounted) return;
+    setState(() => _detail = detail);
+    widget.pulls.mirrorChanged();
+    _readLive();
+  }
+
+  void _refresh() {
+    _read();
+    _readLive();
+  }
+
+  Future<void> _edit(PullDetail detail) async {
+    final saved = await showEditPull(context, widget.workspace, detail);
+    if (saved != null) _changed(saved);
+  }
+
+  Future<void> _setState(PullDetail detail, String next) async {
+    setState(() => _acting = true);
+    try {
+      final saved = await widget.workspace.backend.github.editPull(
+        detail.summary.pull,
+        PullEdit(state: next),
+      );
+      widget.workspace.notices.say(
+        next == 'closed'
+            ? 'Closed ${issueNumber(widget.pull)}.'
+            : 'Reopened ${issueNumber(widget.pull)}.',
+      );
+      _changed(saved);
+    } on Object catch (error) {
+      widget.workspace.notices.error(failureWords(error));
+      if (isOffline(error) && mounted) setState(() => _offline = true);
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  void _choose(_Tab tab) => setState(() {
+    _tab = tab;
+    _seen.add(tab);
+  });
 
   @override
   Widget build(BuildContext context) {
     final detail = _detail;
-    return DetailPanel(
+    return DetailShell(
       label: 'Pull request ${issueNumber(widget.pull)}',
-      children: [
-        PanelHeading(
-          detail?.summary.title ?? issueNumber(widget.pull),
-          onClose: () => widget.pulls.selected.value = null,
-        ),
-        if (_failure != null) FailureLine(_failure!),
-        if (detail == null && _failure == null)
-          const Padding(
-            padding: EdgeInsets.only(top: Space.md),
-            child: Skeleton(label: 'Reading the pull request', rows: 4),
-          ),
-        if (detail != null) ..._shown(context, detail),
-      ],
-    );
-  }
-
-  List<Widget> _shown(BuildContext context, PullDetail detail) {
-    final palette = Palette.of(context);
-    final summary = detail.summary;
-    final meta = TextStyle(fontSize: Font.small, color: palette.muted);
-    final words = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text);
-    return [
-      const SizedBox(height: Space.xs),
-      Row(
+      width: 560,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PullStateIcon(state: summary.state),
-          const SizedBox(width: Space.xs),
-          Expanded(
-            child: Text(
-              '${issueNumber(summary.pull)}, ${summary.state}'
-              '${summary.author == null ? '' : ', opened by ${summary.author}'}',
-              style: meta,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, 0),
+            child: PanelHeading(
+              detail?.summary.title ?? issueNumber(widget.pull),
+              onClose: () => widget.pulls.selected.value = null,
             ),
           ),
-        ],
-      ),
-      const SizedBox(height: Space.xs),
-      Text('${summary.head} into ${summary.base}', style: meta),
-      if (detail.changes.isNotEmpty) ...[
-        const SizedBox(height: Space.md),
-        QueuedChanges(
-          workspace: widget.workspace,
-          onChanged: widget.pulls.mirrorChanged,
-          changes: detail.changes,
-        ),
-      ],
-      const SizedBox(height: Space.md),
-      SelectableText(detail.body.isEmpty ? 'No description.' : detail.body, style: words),
-      const SizedBox(height: Space.lg),
-      _Checks(pull: summary),
-      const SizedBox(height: Space.lg),
-      _GitHubNote(workspace: widget.workspace, pull: summary.pull),
-      const SizedBox(height: Space.lg),
-      for (final comment in detail.comments) CommentTile(comment),
-      CommentComposer(controller: _comment, busy: _busy, onSend: _sendComment),
-    ];
-  }
-}
-
-// Where the checks and the review stand, in a sentence beside the pills.
-class _Checks extends StatelessWidget {
-  const _Checks({required this.pull});
-
-  final PullSummary pull;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final said = switch (pull.checks) {
-      'success' => 'Every check passed.',
-      'failure' => 'A check failed.',
-      'pending' => 'Checks are still running.',
-      _ => 'No checks have run.',
-    };
-    final chips = pullChips(pull);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Checks',
-          style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
-        ),
-        const SizedBox(height: Space.xs),
-        Text(
-          said,
-          style: TextStyle(fontSize: Font.ui, color: palette.text),
-        ),
-        if (chips.isNotEmpty) ...[
-          const SizedBox(height: Space.sm),
-          Wrap(spacing: Space.xs, runSpacing: Space.xs, children: chips),
-        ],
-      ],
-    );
-  }
-}
-
-// Merging and reviewing aren't done here, so say where they are.
-class _GitHubNote extends StatelessWidget {
-  const _GitHubNote({required this.workspace, required this.pull});
-
-  final Workspace workspace;
-  final String pull;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.info_outline, size: 16, color: palette.muted),
-            const SizedBox(width: Space.xs),
+          if (_failure != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+              child: FailureLine(_failure!),
+            ),
+          if (detail == null && _failure == null)
+            const Padding(
+              padding: EdgeInsets.all(Space.lg),
+              child: Skeleton(label: 'Reading the pull request', rows: 4),
+            ),
+          if (detail != null) ...[
+            _Header(
+              detail: detail,
+              offline: _offline,
+              acting: _acting,
+              onEdit: () => _edit(detail),
+              onState: (next) => _setState(detail, next),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.sm),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ChoiceStrip<_Tab>(
+                    label: 'Pull request sections',
+                    values: _Tab.values,
+                    nameOf: (tab) => tab.words,
+                    chosen: _tab,
+                    onChosen: _choose,
+                  ),
+                ),
+              ),
+            ),
             Expanded(
-              child: Text(
-                'Merging, approving and requesting changes happen on github.com.',
-                style: TextStyle(fontSize: Font.ui, height: 1.45, color: palette.muted),
+              child: IndexedStack(
+                index: _tab.index,
+                sizing: StackFit.expand,
+                children: [
+                  for (final tab in _Tab.values)
+                    _seen.contains(tab) ? _body(tab, detail) : const SizedBox.shrink(),
+                ],
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _body(_Tab tab, PullDetail detail) => switch (tab) {
+    _Tab.conversation => PullConversation(
+      workspace: widget.workspace,
+      pulls: widget.pulls,
+      detail: detail,
+      live: _live,
+      offline: _offline,
+      onMerged: _changed,
+      onRefresh: _refresh,
+    ),
+    _Tab.commits => PullCommitsTab(workspace: widget.workspace, pull: widget.pull),
+    _Tab.checks => PullChecksTab(
+      workspace: widget.workspace,
+      section: widget.pulls.section,
+      pull: widget.pull,
+    ),
+    _Tab.files => _filesBody(),
+  };
+
+  // The changed files need the head the live read names.
+  Widget _filesBody() {
+    final live = _live;
+    if (live != null) {
+      return PullFilesTab(workspace: widget.workspace, pull: widget.pull, headSha: live.headSha);
+    }
+    return Padding(
+      padding: const EdgeInsets.all(Space.lg),
+      child: _offline
+          ? const Align(alignment: Alignment.topLeft, child: NeedsConnectionNote())
+          : const Skeleton(label: 'Reading the changed files', rows: 3),
+    );
+  }
+}
+
+// What the pull request is and the actions on it: Edit, and Close or Reopen.
+class _Header extends StatelessWidget {
+  const _Header({
+    required this.detail,
+    required this.offline,
+    required this.acting,
+    required this.onEdit,
+    required this.onState,
+  });
+
+  final PullDetail detail;
+  final bool offline;
+  final bool acting;
+  final VoidCallback onEdit;
+  final ValueChanged<String> onState;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final summary = detail.summary;
+    final meta = TextStyle(fontSize: Font.small, color: palette.muted);
+    return AnimatedSwitcher(
+      duration: Motion.switchFor(context),
+      child: Padding(
+        key: ValueKey(summary.state),
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: Space.xs),
+            Row(
+              children: [
+                PullStateIcon(state: summary.state),
+                const SizedBox(width: Space.xs),
+                Expanded(
+                  child: Text(
+                    '${issueNumber(summary.pull)}, ${summary.state}'
+                    '${summary.author == null ? '' : ', opened by ${summary.author}'}',
+                    style: meta,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Space.xs),
+            Text('${summary.head} into ${summary.base}', style: meta),
+            const SizedBox(height: Space.md),
+            Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                LiveButton('Edit', offline: offline, onPressed: acting ? null : onEdit),
+                if (summary.state != 'merged')
+                  LiveButton(
+                    summary.state == 'open' ? 'Close pull request' : 'Reopen pull request',
+                    offline: offline,
+                    busy: acting,
+                    onPressed: () => onState(summary.state == 'open' ? 'closed' : 'open'),
+                  ),
+                if (offline) const NeedsConnectionNote(),
+              ],
+            ),
+          ],
         ),
-        const SizedBox(height: Space.sm),
-        LabelButton('Open on GitHub', onPressed: () => workspace.openOnGitHub(pullUrl(pull))),
-      ],
+      ),
     );
   }
 }

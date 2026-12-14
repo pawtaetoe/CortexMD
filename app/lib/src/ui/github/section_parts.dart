@@ -307,13 +307,14 @@ class ListWithDetail extends StatelessWidget {
   }
 }
 
-// The raised card an open issue or pull request shows in.
-class DetailPanel extends StatelessWidget {
-  const DetailPanel({super.key, required this.label, required this.children});
+// The raised card an open issue or pull request shows in, around whatever scrolls inside it.
+class DetailShell extends StatelessWidget {
+  const DetailShell({super.key, required this.label, required this.child, this.width = 420});
 
   // What screen readers call it, such as "Issue #12".
   final String label;
-  final List<Widget> children;
+  final Widget child;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
@@ -321,18 +322,28 @@ class DetailPanel extends StatelessWidget {
     final phone = isPhone(context);
     return Container(
       // A phone's pane takes the listing's place, at its full width.
-      width: phone ? null : 420,
+      width: phone ? null : width,
       margin: EdgeInsets.only(left: phone ? 0 : Space.md, bottom: Space.lg),
       decoration: BoxDecoration(
         color: palette.raised,
         borderRadius: BorderRadius.circular(Space.radius + 2),
         border: Border.all(color: palette.border),
       ),
-      child: Semantics(
-        container: true,
-        label: label,
-        child: ListView(padding: const EdgeInsets.all(Space.lg), children: children),
-      ),
+      child: Semantics(container: true, label: label, child: child),
     );
   }
+}
+
+// A card that scrolls its `children`, as an open issue does.
+class DetailPanel extends StatelessWidget {
+  const DetailPanel({super.key, required this.label, required this.children});
+
+  final String label;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => DetailShell(
+    label: label,
+    child: ListView(padding: const EdgeInsets.all(Space.lg), children: children),
+  );
 }

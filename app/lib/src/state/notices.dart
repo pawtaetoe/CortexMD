@@ -28,12 +28,13 @@ class Notices {
   final _timers = <int, Timer>{};
   var _nextId = 0;
 
-  // Shows `words`; an action (Undo, Open) gives the reader longer.
+  // Shows `words`; an action (Undo, Open) gives the reader longer, or `stay` when given.
   void say(
     String words, {
     NoticeTone tone = NoticeTone.info,
     String? actionLabel,
     Future<void> Function()? action,
+    Duration? stay,
   }) {
     final notice = Notice(_nextId++, words, tone: tone, actionLabel: actionLabel, action: action);
     final list = [...shown.value, notice];
@@ -41,13 +42,13 @@ class Notices {
       _forget(list.removeAt(0).id);
     }
     shown.value = list;
-    final stay = switch ((tone, action)) {
+    final timed = switch ((tone, action)) {
       (NoticeTone.error, _) => null,
-      (_, null) => const Duration(seconds: 5),
-      _ => const Duration(seconds: 8),
+      (_, null) => stay ?? const Duration(seconds: 5),
+      _ => stay ?? const Duration(seconds: 8),
     };
-    if (stay == null) return;
-    _stays[notice.id] = stay;
+    if (timed == null) return;
+    _stays[notice.id] = timed;
     resume(notice.id);
   }
 

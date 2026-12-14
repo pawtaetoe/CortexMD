@@ -78,6 +78,56 @@ abstract interface class GitHubCalls {
 
   // The CI runs of `repos`, newest first, with the work token.
   Future<List<RunInfo>> runs(List<String> repos);
+
+  // Phase D: pull requests, runs and branches. Every call here is live: offline it fails with
+  // SERVER_OFFLINE, and a token without the permission with POLICY_DENIED in words.
+
+  // What the Merge box needs: the head, the allowed methods and why a merge is blocked.
+  Future<PullLive> pullLive(String pull);
+
+  // Opens a pull request of `head` into `base`; its name, e.g. `octo/notes#13`.
+  Future<String> createPull(
+    String repo,
+    String base,
+    String head,
+    String title,
+    String body, {
+    required bool draft,
+  });
+
+  // The pull request as mirrored after the edit.
+  Future<PullDetail> editPull(String pull, PullEdit edit);
+
+  // `method` merge, squash or rebase; `sha` the head the user saw. The pull request after.
+  Future<PullDetail> mergePull(
+    String pull,
+    String method,
+    String sha, {
+    String? title,
+    String? message,
+    required bool deleteBranch,
+  });
+
+  Future<List<PullCommit>> pullCommits(String pull);
+
+  // The CI runs of the pull request's head.
+  Future<List<RunInfo>> pullChecks(String pull);
+
+  Future<List<JobInfo>> runJobs(String repo, int run);
+
+  Future<JobLog> jobLog(String repo, int job);
+
+  Future<void> rerunRun(String repo, int run);
+
+  Future<void> rerunFailedJobs(String repo, int run);
+
+  Future<void> cancelRun(String repo, int run);
+
+  // `from` a branch or a sha.
+  Future<BranchInfo> createBranch(String repo, String name, String from);
+
+  // The sha the branch pointed at, for Restore.
+  Future<String> deleteBranch(String repo, String name);
 }
 
 class RustGitHubCalls implements GitHubCalls {
@@ -174,6 +224,79 @@ class RustGitHubCalls implements GitHubCalls {
 
   @override
   Future<List<RunInfo>> runs(List<String> repos) => _app.githubRuns(repos: repos);
+
+  // Phase D: pull requests, runs and branches
+
+  @override
+  Future<PullLive> pullLive(String pull) => _app.githubPullLive(pull: pull);
+
+  @override
+  Future<String> createPull(
+    String repo,
+    String base,
+    String head,
+    String title,
+    String body, {
+    required bool draft,
+  }) => _app.githubCreatePull(
+    repo: repo,
+    base: base,
+    head: head,
+    title: title,
+    body: body,
+    draft: draft,
+  );
+
+  @override
+  Future<PullDetail> editPull(String pull, PullEdit edit) =>
+      _app.githubEditPull(pull: pull, edit: edit);
+
+  @override
+  Future<PullDetail> mergePull(
+    String pull,
+    String method,
+    String sha, {
+    String? title,
+    String? message,
+    required bool deleteBranch,
+  }) => _app.githubMergePull(
+    pull: pull,
+    method: method,
+    sha: sha,
+    title: title,
+    message: message,
+    deleteBranch: deleteBranch,
+  );
+
+  @override
+  Future<List<PullCommit>> pullCommits(String pull) => _app.githubPullCommits(pull: pull);
+
+  @override
+  Future<List<RunInfo>> pullChecks(String pull) => _app.githubPullChecks(pull: pull);
+
+  @override
+  Future<List<JobInfo>> runJobs(String repo, int run) => _app.githubRunJobs(repo: repo, run: run);
+
+  @override
+  Future<JobLog> jobLog(String repo, int job) => _app.githubJobLog(repo: repo, job: job);
+
+  @override
+  Future<void> rerunRun(String repo, int run) => _app.githubRerunRun(repo: repo, run: run);
+
+  @override
+  Future<void> rerunFailedJobs(String repo, int run) =>
+      _app.githubRerunFailedJobs(repo: repo, run: run);
+
+  @override
+  Future<void> cancelRun(String repo, int run) => _app.githubCancelRun(repo: repo, run: run);
+
+  @override
+  Future<BranchInfo> createBranch(String repo, String name, String from) =>
+      _app.githubCreateBranch(repo: repo, name: name, from: from);
+
+  @override
+  Future<String> deleteBranch(String repo, String name) =>
+      _app.githubDeleteBranch(repo: repo, name: name);
 }
 
 // `owner/repo#12` → `#12`, or "new" while GitHub hasn't numbered one made offline.

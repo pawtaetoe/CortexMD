@@ -803,6 +803,10 @@ class Workspace {
 
   void openRuns(String section) => tabs.openView(RunsTarget(section, _sectionName(section)));
 
+  // `run`'s jobs and logs in `section`'s run tab.
+  void openRun(String section, String repo, int run, [String? workflow]) =>
+      tabs.openView(RunDetailTarget(section, _sectionName(section), repo, run, workflow));
+
   // `section`'s Pull requests with `pull` open beside the list.
   void openPull(String section, String pull) {
     pullsOf(section).show(pull);

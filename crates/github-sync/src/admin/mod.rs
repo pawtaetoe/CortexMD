@@ -27,6 +27,7 @@ pub use deploy_keys::DeployKey;
 pub use error::AdminError;
 pub use hooks::{Delivery, Hook, HookContentType, NewHook};
 pub use rulesets::{Enforcement, Ruleset, RulesetDetail};
+pub(crate) use runs::fetch_runs;
 pub use runs::{Run, Runs};
 pub use secret_text::SecretText;
 pub use secrets::{SecretEntry, SecretKind, SecretScope, Variable};

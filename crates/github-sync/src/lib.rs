@@ -8,6 +8,7 @@ mod clock;
 mod error;
 mod fixture;
 mod http;
+mod live;
 mod mirror;
 mod model;
 mod ops;
@@ -31,6 +32,7 @@ pub use api::{ApiRequest, ApiResponse, GitHubApi, Method, NetworkError};
 pub use error::{ApiError, Error, Result};
 pub use fixture::{Exchange, FixtureApi, Reply};
 pub use http::HttpApi;
+pub use live::{Branch, Branches, compare_branches, list_branches, list_runs};
 pub use mirror::Mirror;
 pub use model::{
     Board, BoardColumn, BoardScope, Capabilities, Comment, IssueBrief, IssueDetail, IssueState,

@@ -298,6 +298,13 @@ impl GitHubWork {
         Ok(self.info())
     }
 
+    // The work token and the maker of clients it reaches GitHub with, for live reads that
+    // keep nothing in the mirror; None without a token.
+    pub(crate) fn live_access(&self) -> Option<(String, ApiFactory)> {
+        let token = lock(&self.token).value.clone()?;
+        Some((token, Arc::clone(&self.connect)))
+    }
+
     // The agent allowlist, as typed.
     pub fn set_agent_repos(&self, repos: Vec<RepoName>) -> std::io::Result<GitHubInfo> {
         self.change_settings(|settings| settings.agent_repos = repos)?;

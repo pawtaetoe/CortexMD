@@ -8,6 +8,8 @@ import 'agents.dart';
 import 'files.dart';
 import 'github.dart';
 import 'github_admin.dart';
+import 'github_live.dart';
+import 'github_pulls.dart';
 import 'import.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -270,7 +272,11 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<IssueBoard> githubBoard({required List<String> repos, String? project});
 
+  Future<List<BranchInfo>> githubBranches({required String repo});
+
   Future<QueuedWrite> githubComment({required String issue, required String body});
+
+  Future<QueuedWrite> githubCommentOnPull({required String pull, required String body});
 
   Future<QueuedWrite> githubCreateIssue({
     required String repo,
@@ -300,6 +306,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<IssueProject>> githubProjects({required List<String> repos});
 
+  Future<PullDetail> githubPull({required String pull});
+
+  Future<List<PullSummary>> githubPulls({required List<String> repos, required String state});
+
   Future<GitHubStatus> githubRefresh();
 
   Future<AdminSettings> githubRemoveAdminToken();
@@ -307,6 +317,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<GitHubSettings> githubRemoveToken();
 
   Future<void> githubResolve({required String opId, required bool mine});
+
+  Future<List<RunInfo>> githubRuns({required List<String> repos});
 
   Future<AdminSettings> githubSetAdminToken({required String token});
 

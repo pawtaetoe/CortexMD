@@ -1,13 +1,11 @@
 // Settings → Advanced: what developers use, folded away so the rest of Settings reads plainly.
-// Opening it shows Issues and Manage repository once a repository is connected, the GitHub
-// tokens and repositories, agent access on this computer, and, while signed in to a server,
-// the agent tokens.
+// Opening it shows the GitHub tokens and the repositories linked in sidebar sections, agent
+// access on this computer, and, while signed in to a server, the agent tokens.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
@@ -92,23 +90,6 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ValueListenableBuilder<bool>(
-            valueListenable: workspace.issues.connected,
-            builder: (context, connected, _) => !connected
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: Space.lg),
-                    child: Wrap(
-                      spacing: Space.sm,
-                      runSpacing: Space.sm,
-                      children: [
-                        LabelButton('Open issues', onPressed: workspace.openIssues),
-                        for (final repo in workspace.issues.repos.value)
-                          LabelButton('Manage $repo', onPressed: () => workspace.openAdmin(repo)),
-                      ],
-                    ),
-                  ),
-          ),
           GitHubSettingsSection(workspace: workspace),
           // A phone runs no endpoint for agents.
           if (onComputer(context)) AgentAccessSection(workspace: workspace),

@@ -6,10 +6,16 @@ import 'package:flutter/foundation.dart';
 import '../rust/api/app.dart';
 import 'page_paths.dart';
 
+// The Local section's id, which tabs saved before sections had links default to.
+const localSection = 'local';
+
 // What a tab shows.
 @immutable
 sealed class TabTarget {
   const TabTarget();
+
+  // Whether a tab showing `other` is the one `openView` retargets to this view.
+  bool sharesTab(TabTarget other) => other.runtimeType == runtimeType;
 }
 
 class PageTarget extends TabTarget {
@@ -69,8 +75,22 @@ class ChangesTarget extends TabTarget {
   int get hashCode => slug.hashCode;
 }
 
+// A section's Issues and Board (`local` or `space:<slug>`); its name titles the tab. Each
+// section has its own tab, so two sections' Issues can be open at once.
 class IssuesTarget extends TabTarget {
-  const IssuesTarget();
+  const IssuesTarget([this.section = localSection, this.name = 'Local']);
+
+  final String section;
+  final String name;
+
+  @override
+  bool sharesTab(TabTarget other) => other is IssuesTarget && other.section == section;
+
+  @override
+  bool operator ==(Object other) => other is IssuesTarget && other.section == section;
+
+  @override
+  int get hashCode => section.hashCode;
 }
 
 // A repository's admin screens (docs/04 §5).
@@ -240,7 +260,7 @@ class TabsState {
   // Switches to the tab showing a view like `target`, showing `target` there, else opens one
   // beside the current.
   void openView(TabTarget target) {
-    final open = tabs.value.where((tab) => tab.target.value.runtimeType == target.runtimeType);
+    final open = tabs.value.where((tab) => target.sharesTab(tab.target.value));
     if (open.isEmpty) return this.open(target);
     open.first.target.value = target;
     select(open.first.id);
@@ -363,7 +383,11 @@ class TabsState {
     CalendarTarget() => {'view': 'calendar'},
     TasksTarget() => {'view': 'tasks'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
-    IssuesTarget() => {'view': 'issues'},
+    IssuesTarget(:final section, :final name) => {
+      'view': 'issues',
+      'section': section,
+      'name': name,
+    },
     AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
 
@@ -381,7 +405,11 @@ class TabsState {
         saved['slug'] as String,
         saved['name'] as String? ?? '',
       ),
-      'issues' => const IssuesTarget(),
+      // Saves from before sections had links name none: those were Local's.
+      'issues' => IssuesTarget(
+        saved['section'] as String? ?? localSection,
+        saved['name'] as String? ?? 'Local',
+      ),
       'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,
     };

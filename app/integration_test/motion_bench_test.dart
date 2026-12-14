@@ -370,7 +370,7 @@ void main() {
     final timer = FrameTimer();
     workspace.openIssues();
     await tester.pumpAndSettle();
-    workspace.issues.showMode(IssuesMode.board);
+    workspace.issuesOf('local').showMode(IssuesMode.board);
     await tester.pumpAndSettle();
 
     // The first Todo card to In progress and back, aimed at each column's heading.

@@ -18,6 +18,8 @@ import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import '../vaults/vault_panel.dart';
+import 'foot_row.dart';
+import 'github_group.dart';
 import 'pinned_section.dart';
 import 'search_results.dart';
 import 'section_heading.dart';
@@ -91,19 +93,6 @@ class Sidebar extends StatelessWidget {
                       shows: (target) => target is TasksTarget,
                     ),
                   ],
-                  // Shown only once Settings → Advanced connects a repository.
-                  ValueListenableBuilder<bool>(
-                    valueListenable: workspace.issues.connected,
-                    builder: (context, connected, _) => !connected
-                        ? const SizedBox.shrink()
-                        : FootButton(
-                            icon: Icons.adjust,
-                            label: 'Issues',
-                            onPressed: workspace.openIssues,
-                            current: current,
-                            shows: (target) => target is IssuesTarget,
-                          ),
-                  ),
                   // One Bin for every side; its view switches between them.
                   FootButton(
                     icon: Icons.delete_outline,
@@ -314,6 +303,12 @@ class _Trees extends StatelessWidget {
                     child: sections.length > 1
                         ? SectionHeading(workspace: workspace, section: section)
                         : PagesHeading(workspace: workspace, section: section),
+                  ),
+                  GitHubGroup(
+                    key: ValueKey('github:${section.id}'),
+                    workspace: workspace,
+                    section: section,
+                    touch: touch,
                   ),
                   SideSection(workspace: workspace, section: section, onOpen: onOpen, touch: touch),
                 ],
@@ -610,34 +605,10 @@ class FootButton extends StatelessWidget {
   final bool Function(TabTarget target) shows;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return ValueSelector<TabTarget, bool>(
-      listenable: current,
-      select: shows,
-      // Pressable reads it out as selected, the current place.
-      builder: (context, open, _) => Pressable(
-        onPressed: onPressed,
-        selected: open,
-        child: Row(
-          children: [
-            Icon(icon, size: 16, color: open ? palette.text : palette.muted),
-            const SizedBox(width: Space.sm),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Font.ui,
-                  color: palette.text,
-                  fontWeight: open ? FontWeight.w500 : FontWeight.w400,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ValueSelector<TabTarget, bool>(
+    listenable: current,
+    select: shows,
+    builder: (context, open, _) =>
+        FootRow(icon: icon, label: label, open: open, onPressed: onPressed),
+  );
 }

@@ -18,37 +18,27 @@ import '../skeleton.dart';
 import '../tokens.dart';
 import 'issue_detail.dart';
 import 'issue_parts.dart';
+import 'manage_repo.dart';
 import 'new_issue_dialog.dart';
 
 class IssuesView extends StatefulWidget {
-  const IssuesView({super.key, required this.workspace});
+  const IssuesView({super.key, required this.workspace, required this.section});
 
   final Workspace workspace;
+  // The section whose repositories it shows: `local` or `space:<slug>`.
+  final String section;
 
   @override
   State<IssuesView> createState() => _IssuesViewState();
 }
 
 class _IssuesViewState extends State<IssuesView> {
-  // Whether an admin token is set, for Manage repository.
-  var _canManage = false;
-
-  IssuesState get _issues => widget.workspace.issues;
+  late final IssuesState _issues = widget.workspace.issuesOf(widget.section);
 
   @override
   void initState() {
     super.initState();
     _issues.open();
-    _readAdmin();
-  }
-
-  Future<void> _readAdmin() async {
-    try {
-      final admin = await widget.workspace.backend.repoAdmin.settings();
-      if (mounted && admin.token != 'none') setState(() => _canManage = true);
-    } on Object {
-      // Without the admin settings, Manage repository stays hidden.
-    }
   }
 
   @override
@@ -67,23 +57,36 @@ class _IssuesViewState extends State<IssuesView> {
         ),
       ),
     );
-    final manage = _canManage
-        ? ValueListenableBuilder<String?>(
-            valueListenable: _issues.repo,
-            builder: (context, repo, _) => repo == null
-                ? const SizedBox.shrink()
-                : LabelButton(
-                    'Manage repository',
-                    onPressed: () => widget.workspace.openAdmin(repo),
-                  ),
-          )
-        : null;
+    // Without an admin key Manage stays hidden; with several repositories it asks which.
+    final manage = ValueListenableBuilder<bool>(
+      valueListenable: widget.workspace.links.canManage,
+      builder: (context, canManage, _) => !canManage
+          ? const SizedBox.shrink()
+          : ListenableBuilder(
+              listenable: Listenable.merge([_issues.repo, _issues.repos]),
+              builder: (context, _) {
+                final choices = [?_issues.repo.value];
+                if (choices.isEmpty) choices.addAll(_issues.repos.value);
+                return choices.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(right: Space.sm),
+                        child: Builder(
+                          builder: (button) => LabelButton(
+                            'Manage repository',
+                            onPressed: () => manageRepo(button, widget.workspace, choices),
+                          ),
+                        ),
+                      );
+              },
+            ),
+    );
     final newIssue = LabelButton(
       'New issue',
       tone: ButtonTone.primary,
-      onPressed: () => showNewIssue(context, widget.workspace),
+      onPressed: () => showNewIssue(context, widget.workspace, _issues),
     );
-    final listing = IssuesListing(workspace: widget.workspace);
+    final listing = IssuesListing(workspace: widget.workspace, issues: _issues);
     return Padding(
       padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), 0),
       child: Column(
@@ -105,7 +108,7 @@ class _IssuesViewState extends State<IssuesView> {
               children: [
                 _RepoButton(issues: _issues),
                 _RefreshButton(issues: _issues),
-                ?manage,
+                manage,
               ],
             ),
           ] else
@@ -113,13 +116,10 @@ class _IssuesViewState extends State<IssuesView> {
               children: [
                 title,
                 const SizedBox(width: Space.md),
-                _RepoButton(issues: _issues),
+                // Shortens, never pushes the buttons off the row, when names are long.
+                Flexible(child: _RepoButton(issues: _issues)),
                 const Spacer(),
-                if (manage != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: Space.sm),
-                    child: manage,
-                  ),
+                manage,
                 _RefreshButton(issues: _issues),
                 const SizedBox(width: Space.sm),
                 newIssue,
@@ -139,6 +139,7 @@ class _IssuesViewState extends State<IssuesView> {
                     : IssueDetailPane(
                         key: ValueKey(selected),
                         workspace: widget.workspace,
+                        issues: _issues,
                         issue: selected,
                       );
                 // A phone shows the open issue in the listing's place.
@@ -177,32 +178,42 @@ class _RepoButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return ValueListenableBuilder<String?>(
-      valueListenable: issues.repo,
-      builder: (context, repo, _) => repo == null
-          ? const SizedBox.shrink()
-          : Builder(
-              builder: (context) => Pressable(
-                label: 'Repository: $repo',
-                onPressed: issues.repos.value.length < 2
-                    ? null
-                    : () => showMenuFrom(context, [
-                        for (final each in issues.repos.value)
-                          MenuEntry(each, () => issues.chooseRepo(each), checked: each == repo),
-                      ]),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      repo,
-                      style: TextStyle(fontSize: Font.body, color: palette.muted),
-                    ),
-                    if (issues.repos.value.length > 1)
-                      Icon(Icons.expand_more, size: 18, color: palette.muted),
-                  ],
+    final words = TextStyle(fontSize: Font.body, color: palette.muted);
+    return ListenableBuilder(
+      listenable: Listenable.merge([issues.repo, issues.repos]),
+      builder: (context, _) {
+        final repos = issues.repos.value;
+        final repo = issues.repo.value;
+        if (repos.isEmpty) return const SizedBox.shrink();
+        // One repository needs no choosing; two or more get a filter.
+        if (repos.length == 1) {
+          return Text(repos.single, maxLines: 1, overflow: TextOverflow.ellipsis, style: words);
+        }
+        return Builder(
+          builder: (context) => Pressable(
+            label: 'Repository: ${repo ?? 'all'}',
+            onPressed: () => showMenuFrom(context, [
+              MenuEntry('All repositories', () => issues.chooseRepo(null), checked: repo == null),
+              for (final each in repos)
+                MenuEntry(each, () => issues.chooseRepo(each), checked: each == repo),
+            ]),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    repo ?? 'All repositories',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: words,
+                  ),
                 ),
-              ),
+                Icon(Icons.expand_more, size: 18, color: palette.muted),
+              ],
             ),
+          ),
+        );
+      },
     );
   }
 }
@@ -252,6 +263,7 @@ class _Filters extends StatelessWidget {
             chosen: mode,
             onChosen: issues.showMode,
           ),
+          if (mode == IssuesMode.board) _ProjectPicker(issues: issues),
           if (mode == IssuesMode.list) ...[
             ValueListenableBuilder<String>(
               valueListenable: issues.state,
@@ -294,6 +306,51 @@ class _Filters extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+// Which project the Board shows, when the section's repositories have more than one.
+class _ProjectPicker extends StatelessWidget {
+  const _ProjectPicker({required this.issues});
+
+  final IssuesState issues;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([issues.projects, issues.project]),
+      builder: (context, _) {
+        final projects = issues.projects.value;
+        if (projects.length < 2) return const SizedBox.shrink();
+        final active = issues.activeProject;
+        return Builder(
+          builder: (context) => Pressable(
+            label: 'Project: ${active?.title}',
+            onPressed: () => showMenuFrom(context, [
+              for (final each in projects)
+                MenuEntry(
+                  each.title,
+                  () => issues.chooseProject(each.id),
+                  checked: each.id == active?.id,
+                ),
+            ]),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.view_kanban_outlined, size: 15, color: palette.muted),
+                const SizedBox(width: Space.xs),
+                Text(
+                  active?.title ?? 'Project',
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                ),
+                Icon(Icons.expand_more, size: 18, color: palette.muted),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -352,13 +409,13 @@ class _StatusLine extends StatelessWidget {
 
 // The List or the Board, or why neither shows.
 class IssuesListing extends StatelessWidget {
-  const IssuesListing({super.key, required this.workspace});
+  const IssuesListing({super.key, required this.workspace, required this.issues});
 
   final Workspace workspace;
+  final IssuesState issues;
 
   @override
   Widget build(BuildContext context) {
-    final issues = workspace.issues;
     return ValueListenableBuilder<IssuesShown>(
       valueListenable: issues.shown,
       builder: (context, shown, _) => AnimatedSwitcher(
@@ -369,9 +426,9 @@ class IssuesListing extends StatelessWidget {
           key: ValueKey(shown.runtimeType),
           child: switch (shown) {
             IssuesReading() => const Skeleton(label: 'Reading issues'),
-            IssuesSetup(:final words) => _Empty(
+            IssuesSetup(:final words, :final inSettings) => _Empty(
               words: words,
-              action: 'Open Settings',
+              action: inSettings ? 'Open Settings' : null,
               onAction: workspace.openSettings,
             ),
             IssuesFailed(:final words) => _Empty(
@@ -382,16 +439,21 @@ class IssuesListing extends StatelessWidget {
             IssuesList(issues: final list) when list.isEmpty => _Empty(
               words:
                   'No ${issues.state.value == 'all' ? '' : '${issues.state.value} '}issues '
-                  'in ${issues.repo.value}${issues.label.value == null ? '' : ' labelled ${issues.label.value}'}.',
+                  'in ${issues.repo.value ?? (issues.repos.value.length == 1 ? issues.repos.value.single : 'these repositories')}'
+                  '${issues.label.value == null ? '' : ' labelled ${issues.label.value}'}.',
               action: 'New issue',
-              onAction: () => showNewIssue(context, workspace),
+              onAction: () => showNewIssue(context, workspace, issues),
             ),
             IssuesList(issues: final list) => ListView.builder(
               padding: const EdgeInsets.only(bottom: Space.xxl),
               itemCount: list.length,
               itemBuilder: (context, at) => IssueRow(issues: issues, issue: list[at]),
             ),
-            IssuesBoard(:final board) => _BoardColumns(workspace: workspace, board: board),
+            IssuesBoard(:final board) => _BoardColumns(
+              workspace: workspace,
+              issues: issues,
+              board: board,
+            ),
           },
         ),
       ),
@@ -403,9 +465,10 @@ class IssuesListing extends StatelessWidget {
 // card moves at once and goes back, saying why, if the move can't be queued. The issue's
 // pane keeps its Status menu for the keyboard.
 class _BoardColumns extends StatelessWidget {
-  const _BoardColumns({required this.workspace, required this.board});
+  const _BoardColumns({required this.workspace, required this.issues, required this.board});
 
   final Workspace workspace;
+  final IssuesState issues;
   final IssueBoard board;
 
   static const _width = 280.0;
@@ -414,7 +477,7 @@ class _BoardColumns extends StatelessWidget {
     final number = issueNumber(card.issue);
     final where = to ?? 'No status';
     try {
-      await workspace.issues.moveCard(card, to);
+      await issues.moveCard(card, to);
       workspace.notices.say('Moving $number to $where. It reaches GitHub the next time it syncs.');
     } on Object catch (error) {
       workspace.notices.error('Couldn’t move $number to $where. ${failureWords(error)}');
@@ -423,7 +486,6 @@ class _BoardColumns extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final issues = workspace.issues;
     final movable = issues.movableProject != null;
     return ListView(
       scrollDirection: Axis.horizontal,
@@ -550,7 +612,7 @@ class _Empty extends StatelessWidget {
   const _Empty({required this.words, required this.action, required this.onAction});
 
   final String words;
-  final String action;
+  final String? action;
   final VoidCallback onAction;
 
   @override
@@ -571,8 +633,10 @@ class _Empty extends StatelessWidget {
               style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
             ),
           ),
-          const SizedBox(height: Space.lg),
-          LabelButton(action, onPressed: onAction),
+          if (action != null) ...[
+            const SizedBox(height: Space.lg),
+            LabelButton(action!, onPressed: onAction),
+          ],
         ],
       ),
     );

@@ -7,6 +7,7 @@ import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/notice_layer.dart';
 import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
@@ -298,9 +299,7 @@ void main() {
   });
 
   group('Settings → Advanced', () {
-    testWidgets('starts folded, and opens on GitHub with Issues once a repository is connected', (
-      tester,
-    ) async {
+    testWidgets('starts folded, and opens on GitHub', (tester) async {
       await pumpShell(tester);
       await _openSettings(tester);
       await _scrollTo(tester, find.text('Advanced'));
@@ -308,9 +307,11 @@ void main() {
       expect(find.text('Agent tokens'), findsNothing);
 
       await _openAdvanced(tester);
-      expect(find.text('GitHub'), findsOneWidget);
-      await _tapShown(tester, find.text('Open issues'));
-      expect(find.byType(IssuesView), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AdvancedSettings), matching: find.text('GitHub')),
+        findsOneWidget,
+      );
+      expect(find.byType(IssuesView), findsNothing);
     });
 
     testWidgets('the heading is a heading screen readers hear as folded, then open', (
@@ -337,18 +338,13 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('without a repository, Issues stays out of Settings and the palette', (
-      tester,
-    ) async {
+    testWidgets('without a linked repository, Issues stays out of the palette', (tester) async {
       final fake = FakeBackend();
       fake.github.repos = [];
       await pumpShell(tester, backend: fake);
       final workspace = shellWorkspace(tester);
-      await _openSettings(tester);
-      await _openAdvanced(tester);
-      expect(find.text('Open issues'), findsNothing);
       final ids = [for (final command in workspace.palette.commands()) command.id];
-      expect(ids, isNot(contains('issues')));
+      expect(ids.where((id) => id.startsWith('issues')), isEmpty);
       expect(ids, contains('tasks'));
     });
 
@@ -371,17 +367,12 @@ void main() {
       expect(find.text('github_pat_test'), findsNothing);
     });
 
-    testWidgets('adds a repository and lets agents write to it', (tester) async {
-      final fake = FakeBackend();
+    testWidgets('lets agents write to a linked repository', (tester) async {
+      final fake = FakeBackend()..github.repos = ['octo/notes', 'octo/site'];
       await pumpShell(tester, backend: fake);
       await _openSettings(tester);
       await _openAdvanced(tester);
-      await _scrollTo(tester, find.text('Pick…'));
-
-      await tester.enterText(_field('Add a repository'), 'octo/site');
-      await tester.tap(find.text('Add'));
-      await tester.pumpAndSettle();
-      expect(fake.github.repos, ['octo/notes', 'octo/site']);
+      await _scrollTo(tester, find.text('octo/site'));
 
       await tester.tap(
         find
@@ -390,6 +381,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(fake.github.agentRepos, ['octo/site']);
+      expect(fake.github.repos, ['octo/notes', 'octo/site']);
     });
   });
 

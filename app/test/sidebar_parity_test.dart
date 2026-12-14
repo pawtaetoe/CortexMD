@@ -121,9 +121,13 @@ void main() {
       of: heading,
       matching: find.bySemanticsLabel('New page in This device'),
     );
+    final menu = find.descendant(of: heading, matching: find.bySemanticsLabel('This device menu'));
     expect(add, findsOneWidget);
+    expect(menu, findsOneWidget);
+    // The last button, the section's ⋯ menu, sits at the edge with New page beside it.
     final edge = tester.getTopRight(heading).dx;
-    expect(edge - tester.getTopRight(add).dx, lessThan(12));
+    expect(edge - tester.getTopRight(menu).dx, lessThan(12));
+    expect(tester.getTopRight(add).dx, lessThanOrEqualTo(tester.getTopLeft(menu).dx));
   });
 
   testWidgets('one Bin in the foot serves every side, none on their headings', (tester) async {

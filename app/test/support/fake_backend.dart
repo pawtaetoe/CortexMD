@@ -1385,8 +1385,12 @@ class FakeBackend implements Backend {
   final members = <String, List<SpaceMember>>{};
   final changes = <String, List<SpaceChange>>{};
 
+  // Each space with the links the fake GitHub holds for it, as app-core's cached list has.
   @override
-  List<SpaceInfo> spaces() => [...spaceList];
+  List<SpaceInfo> spaces() => [
+    for (final space in spaceList)
+      _spaceWith(space, repos: github.spaceRepos['space:${space.slug}'] ?? space.repos),
+  ];
 
   SpaceInfo _space(String name) => SpaceInfo(
     slug: name.toLowerCase().replaceAll(' ', '-'),
@@ -1487,14 +1491,20 @@ class FakeBackend implements Backend {
     if (at >= 0) spaceList[at] = after(spaceList[at]);
   }
 
-  SpaceInfo _spaceWith(SpaceInfo space, {String? name, String? agents, String? role}) => SpaceInfo(
+  SpaceInfo _spaceWith(
+    SpaceInfo space, {
+    String? name,
+    String? agents,
+    String? role,
+    List<String>? repos,
+  }) => SpaceInfo(
     slug: space.slug,
     name: name ?? space.name,
     role: role ?? space.role,
     agents: agents ?? space.agents,
     archived: space.archived,
     members: space.members,
-    repos: space.repos,
+    repos: repos ?? space.repos,
   );
 
   @override

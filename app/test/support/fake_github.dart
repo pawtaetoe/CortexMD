@@ -82,8 +82,19 @@ class FakeGitHub implements GitHubCalls {
     return _settings;
   }
 
+  // Refuses the next link with these words, as the server does at its cap or on an archived space.
+  String? linkFailure;
+  // Every link and unlink asked for, as (section, repo, linked).
+  final linkCalls = <(String, String, bool)>[];
+
   @override
   Future<List<String>> linkRepos(String section, List<String> repos) async {
+    final failure = linkFailure;
+    if (failure != null) {
+      linkFailure = null;
+      throw BridgeError(code: 'POLICY_DENIED', message: failure);
+    }
+    linkCalls.addAll([for (final repo in repos) (section, repo, true)]);
     final linked = _linksOf(section);
     return _setLinks(section, [
       ...linked,
@@ -93,10 +104,13 @@ class FakeGitHub implements GitHubCalls {
   }
 
   @override
-  Future<List<String>> unlinkRepo(String section, String repo) async => _setLinks(section, [
-    for (final each in _linksOf(section))
-      if (each != repo) each,
-  ]);
+  Future<List<String>> unlinkRepo(String section, String repo) async {
+    linkCalls.add((section, repo, false));
+    return _setLinks(section, [
+      for (final each in _linksOf(section))
+        if (each != repo) each,
+    ]);
+  }
 
   // `local` or `space:<slug>`, as app-core takes them.
   List<String> _linksOf(String section) {
@@ -150,6 +164,13 @@ class FakeGitHub implements GitHubCalls {
   // Whether the project's Status can be changed from here.
   var projectCanUpdate = true;
 
+  // More projects than Roadmap, for the Board's picker.
+  final extraProjects = <IssueProject>[];
+
+  // The repositories each read was asked for, newest last, and the Board's project asked for.
+  final reads = <List<String>>[];
+  final boardProjects = <String?>[];
+
   @override
   Future<List<IssueProject>> projects(List<String> repos) async => [
     IssueProject(
@@ -158,17 +179,24 @@ class FakeGitHub implements GitHubCalls {
       canUpdate: projectCanUpdate,
       statusOptions: const ['Todo', 'In progress', 'Done'],
     ),
+    ...extraProjects,
   ];
 
   @override
-  Future<List<IssueSummary>> issues(List<String> repos, String state, {String? label}) async => [
-    for (final each in list)
-      if ((state == 'all' || each.state == state) && (label == null || each.labels.contains(label)))
-        each,
-  ];
+  Future<List<IssueSummary>> issues(List<String> repos, String state, {String? label}) async {
+    reads.add(repos);
+    return [
+      for (final each in list)
+        if ((state == 'all' || each.state == state) &&
+            (label == null || each.labels.contains(label)))
+          each,
+    ];
+  }
 
   @override
   Future<IssueBoard> board(List<String> repos, {String? project}) async {
+    reads.add(repos);
+    boardProjects.add(project);
     final open = list.where((each) => each.state == 'open').toList();
     return IssueBoard(
       columns: [

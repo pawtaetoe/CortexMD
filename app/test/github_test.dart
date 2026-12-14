@@ -33,6 +33,10 @@ Future<FakeBackend> _openIssues(WidgetTester tester, {FakeBackend? backend}) asy
   return fake;
 }
 
+// A label inside the Issues view, apart from the sidebar's own rows of the same name.
+Finder _inIssues(String text) =>
+    find.descendant(of: find.byType(IssuesView), matching: find.text(text));
+
 Future<FakeBackend> _openAdmin(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await _openIssues(tester, backend: backend);
   await tester.tap(find.text('Manage repository'));
@@ -58,7 +62,7 @@ void main() {
       fake.github.token = 'none';
       await _openIssues(tester, backend: fake);
       expect(
-        find.text('Add a GitHub token in Settings → Advanced to bring in issues.'),
+        _inIssues('Add a GitHub token in Settings → Advanced to bring in issues.'),
         findsOneWidget,
       );
       await tester.tap(find.text('Open Settings'));
@@ -66,39 +70,22 @@ void main() {
       expect(find.byType(SettingsView), findsOneWidget);
     });
 
-    testWidgets('with no repositories chosen it says so', (tester) async {
+    testWidgets('with no repositories linked it says where to link one', (tester) async {
       final fake = FakeBackend();
       fake.github.repos = [];
       await _openIssues(tester, backend: fake);
       expect(
-        find.text('Choose the repositories to bring in, in Settings → Advanced.'),
+        _inIssues('No repositories are linked here. Link one from this section’s ⋯ menu.'),
         findsOneWidget,
       );
-    });
-
-    testWidgets('the sidebar opens Issues once a repository is connected', (tester) async {
-      await pumpShell(tester);
-      final entry = find.descendant(of: find.byType(Sidebar), matching: find.text('Issues'));
-      await tester.tap(entry);
-      await tester.pumpAndSettle();
-      expect(find.byType(IssuesView), findsOneWidget);
-    });
-
-    testWidgets('the sidebar has no Issues entry with no repository connected', (tester) async {
-      final fake = FakeBackend();
-      fake.github.repos = [];
-      await pumpShell(tester, backend: fake);
-      expect(
-        find.descendant(of: find.byType(Sidebar), matching: find.text('Issues')),
-        findsNothing,
-      );
+      expect(find.text('Open Settings'), findsNothing);
     });
 
     testWidgets('opening the Board rebuilds the listing alone', (tester) async {
       await _openIssues(tester);
 
       final counts = BuildCounts()..start();
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inIssues('Board'));
       await tester.pumpAndSettle();
       counts.stop();
 
@@ -114,7 +101,7 @@ void main() {
 
     testWidgets('a Board card dragged to another column moves there at once', (tester) async {
       final fake = await _openIssues(tester);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inIssues('Board'));
       await tester.pumpAndSettle();
 
       final card = find.text('Calendar week view drops all-day events');
@@ -163,7 +150,7 @@ void main() {
       final fake = FakeBackend();
       fake.github.failStatus = 'The project can’t be changed with this token.';
       await _openIssues(tester, backend: fake);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inIssues('Board'));
       await tester.pumpAndSettle();
 
       await tester.drag(
@@ -279,7 +266,7 @@ void main() {
     testWidgets('a Board card is announced the same way', (tester) async {
       final semantics = tester.ensureSemantics();
       await _openIssues(tester);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inIssues('Board'));
       await tester.pumpAndSettle();
 
       final card = find.ancestor(
@@ -311,7 +298,7 @@ void main() {
 
       fake.github.list[0] = summaryOf(20, 'Many labels', labels: [long]);
       fake.github.list.insert(1, summaryOf(21, 'Another', labels: ['one']));
-      shellWorkspace(tester).issues.mirrorChanged();
+      shellWorkspace(tester).issuesOf('local').mirrorChanged();
       await tester.pumpAndSettle();
       final pill = find.ancestor(of: find.text(long), matching: find.byType(LabelPill));
       expect(tester.widget<Text>(find.text(long)).overflow, TextOverflow.ellipsis);

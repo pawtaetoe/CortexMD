@@ -153,7 +153,7 @@ void main() {
 
       workspace.openIssues();
       await tester.pump(_settle);
-      workspace.issues.showMode(IssuesMode.board);
+      workspace.issuesOf('local').showMode(IssuesMode.board);
       await tester.pump(_settle);
       final card = find.text('Calendar week view drops all-day events');
       if (find.text('Todo  2').evaluate().isNotEmpty) {
@@ -162,7 +162,7 @@ void main() {
         await tester.pump(_settle);
       }
       await _shoot(boundary, '$out/board-moved-$name.png');
-      workspace.issues.showMode(IssuesMode.list);
+      workspace.issuesOf('local').showMode(IssuesMode.list);
       _clearNotices(workspace);
 
       workspace.openSettings();

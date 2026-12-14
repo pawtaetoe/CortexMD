@@ -204,7 +204,8 @@ void main() {
     });
 
     testWidgets('a page outside the spaces has no line', (tester) async {
-      await pumpShell(tester, backend: _withSpace(), size: phone);
+      // No linked repositories, so Local's GitHub rows don't push Journal off the phone's list.
+      await pumpShell(tester, backend: _withSpace()..github.repos = [], size: phone);
       await _open(tester, 'Journal');
       expect(find.byType(EditorsNote), findsNothing);
     });

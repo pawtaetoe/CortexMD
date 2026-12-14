@@ -120,10 +120,12 @@ class Section {
 enum TreesStatus { loading, ready, failed }
 
 const _foldedKey = 'folded-sections';
+const _githubFoldedKey = 'folded-github';
 
 class SidebarState {
   SidebarState(this._store)
-    : _folded = {...?(_store.read(_foldedKey) as List?)?.whereType<String>()};
+    : _folded = {...?(_store.read(_foldedKey) as List?)?.whereType<String>()},
+      _githubFolded = {...?(_store.read(_githubFoldedKey) as List?)?.whereType<String>()};
 
   final DeviceStore _store;
   // The sections shown, in order: Server, Shared with me, Spaces, then Local.
@@ -141,6 +143,9 @@ class SidebarState {
   final _trees = <String, SideTree>{};
   final _expanded = <String>{};
   final Set<String> _folded;
+  // The sections whose GitHub group is folded; it is open by default.
+  final Set<String> _githubFolded;
+  final _githubFoldedOf = <String, ValueNotifier<bool>>{};
   String failure = '';
 
   ValueListenable<List<VisibleRow>> rowsOf(String section) => _rowsNotifier(section);
@@ -150,6 +155,17 @@ class SidebarState {
 
   ValueListenable<bool> foldedOf(String section) =>
       _foldedOf.putIfAbsent(section, () => ValueNotifier(_folded.contains(section)));
+
+  ValueListenable<bool> githubFoldedOf(String section) =>
+      _githubFoldedOf.putIfAbsent(section, () => ValueNotifier(_githubFolded.contains(section)));
+
+  // Folds or unfolds a section's GitHub group, kept on the device.
+  void toggleGitHub(String section) {
+    final folded = _githubFolded.add(section);
+    if (!folded) _githubFolded.remove(section);
+    _store.write(_githubFoldedKey, _githubFolded.toList());
+    (githubFoldedOf(section) as ValueNotifier<bool>).value = folded;
+  }
 
   // Every page's path and title, for keeping only pages still there.
   Map<String, String> get pageTitles => {

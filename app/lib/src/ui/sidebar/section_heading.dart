@@ -7,7 +7,9 @@ import '../../rust/api/spaces.dart';
 import '../../rust/api/tree.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
+import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../github/link_repos.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -155,6 +157,8 @@ class SectionHeading extends StatelessWidget {
               ),
             if (section.kind == SideKind.space)
               _SpaceMenuButton(workspace: workspace, section: section),
+            if (section.kind == SideKind.local)
+              LocalMenuButton(workspace: workspace, section: section),
           ],
         ),
       ),
@@ -227,6 +231,8 @@ class PagesHeading extends StatelessWidget {
               ),
             ),
             CollapseAllButton(sidebar: workspace.sidebar, section: section),
+            if (section.kind == SideKind.local)
+              LocalMenuButton(workspace: workspace, section: section),
           ],
         ),
       ),
@@ -288,6 +294,25 @@ class _SpaceMenuButton extends StatelessWidget {
           child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
         );
       },
+    );
+  }
+}
+
+// Local's ⋯ menu: the repositories its GitHub group brings in, kept on this device.
+class LocalMenuButton extends StatelessWidget {
+  const LocalMenuButton({super.key, required this.workspace, required this.section});
+
+  final Workspace workspace;
+  final Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Pressable(
+      onPressed: () => showMenuFrom(context, linkMenuEntries(context, workspace, localSection)),
+      label: '${section.name} menu',
+      padding: const EdgeInsets.all(Space.xs),
+      child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
     );
   }
 }

@@ -35,7 +35,7 @@ Future<FakeBackend> _openPulls(
 
 Future<FakeBackend> _openBranches(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await pumpShell(tester, backend: backend);
-  shellWorkspace(tester).openBranches(localSection);
+  shellWorkspace(tester).openCode(localSection, CodeItem.branches);
   await tester.pumpAndSettle();
   return fake;
 }

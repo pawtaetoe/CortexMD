@@ -105,8 +105,28 @@ class PullsTarget extends SectionTarget {
   const PullsTarget([super.section = localSection, super.name = 'Local']);
 }
 
-class BranchesTarget extends SectionTarget {
-  const BranchesTarget([super.section = localSection, super.name = 'Local']);
+// What a Code tab's strip can show.
+enum CodeItem {
+  files('Files'),
+  commits('Commits'),
+  branches('Branches'),
+  releases('Releases & tags');
+
+  const CodeItem(this.label);
+
+  final String label;
+}
+
+// A section's Code: Files, Commits, Branches and Releases & tags in one tab. `item` is the
+// strip's choice the tab opens at; the tab itself is the section's one, whatever the item.
+class CodeTarget extends SectionTarget {
+  const CodeTarget([
+    super.section = localSection,
+    super.name = 'Local',
+    this.item = CodeItem.files,
+  ]);
+
+  final CodeItem item;
 }
 
 class RunsTarget extends SectionTarget {
@@ -407,11 +427,12 @@ class TabsState {
       'view': switch (target) {
         IssuesTarget() => 'issues',
         PullsTarget() => 'pulls',
-        BranchesTarget() => 'branches',
+        CodeTarget() => 'code',
         RunsTarget() => 'runs',
       },
       'section': section,
       'name': name,
+      if (target is CodeTarget) 'item': target.item.name,
     },
     AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
@@ -438,7 +459,13 @@ class TabsState {
       // Saves from before sections had links name none: those were Local's.
       'issues' => IssuesTarget(_sectionOf(saved), _nameOf(saved)),
       'pulls' => PullsTarget(_sectionOf(saved), _nameOf(saved)),
-      'branches' => BranchesTarget(_sectionOf(saved), _nameOf(saved)),
+      'code' => CodeTarget(
+        _sectionOf(saved),
+        _nameOf(saved),
+        CodeItem.values.asNameMap()[saved['item']] ?? CodeItem.files,
+      ),
+      // Branches was a tab of its own before Code held it.
+      'branches' => CodeTarget(_sectionOf(saved), _nameOf(saved), CodeItem.branches),
       'runs' => RunsTarget(_sectionOf(saved), _nameOf(saved)),
       'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,

@@ -330,7 +330,7 @@ class _PagesBar extends StatelessWidget {
     AdminTarget() => 'Settings',
     IssuesTarget() => 'Tasks',
     PullsTarget() => 'Pull requests',
-    BranchesTarget() => 'Branches',
+    CodeTarget() => 'Code',
     RunsTarget() => 'CI runs',
     _ => '',
   };

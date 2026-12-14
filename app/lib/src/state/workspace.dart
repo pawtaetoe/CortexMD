@@ -27,6 +27,7 @@ import '../rust/api/tree.dart';
 import 'agent_review.dart';
 import 'appearance.dart';
 import 'branches_state.dart';
+import 'code_state.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
 import 'github_links.dart';
@@ -119,6 +120,8 @@ class Workspace {
   final _issues = <String, IssuesState>{};
   // Each section's Pull requests, Branches and CI runs, by kind and section.
   final _lists = <String, SectionList<Object?>>{};
+  // Each section's Code tab, over its Branches.
+  final _codes = <String, CodeState>{};
   final tabs = TabsState();
   final notices = Notices();
   late final vaultNotices = VaultNotices(backend.device);
@@ -798,8 +801,16 @@ class Workspace {
 
   void openPulls(String section) => tabs.openView(PullsTarget(section, _sectionName(section)));
 
-  void openBranches(String section) =>
-      tabs.openView(BranchesTarget(section, _sectionName(section)));
+  CodeState codeOf(String section) =>
+      _codes.putIfAbsent(section, () => CodeState(branchesOf(section)));
+
+  // Opens `section`'s Code at the strip's `item`, else where it was left.
+  void openCode(String section, [CodeItem? item]) {
+    final code = codeOf(section);
+    if (item != null) code.item.value = item;
+    code.adopted = true;
+    tabs.openView(CodeTarget(section, _sectionName(section), code.item.value));
+  }
 
   void openRuns(String section) => tabs.openView(RunsTarget(section, _sectionName(section)));
 
@@ -907,10 +918,10 @@ class Workspace {
           keywords: const ['github', 'pr', 'review', 'merge'],
         ),
         PaletteCommand(
-          'branches-$section',
-          'Open Branches: ${_sectionName(section)}',
-          () async => openBranches(section),
-          keywords: const ['github', 'git'],
+          'code-$section',
+          'Open Code: ${_sectionName(section)}',
+          () async => openCode(section),
+          keywords: const ['github', 'git', 'files', 'commits', 'branches', 'releases', 'tags'],
         ),
         PaletteCommand(
           'runs-$section',

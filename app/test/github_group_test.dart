@@ -88,21 +88,23 @@ void main() {
       expect(_inGroup('local', 'octo/notes'), findsOneWidget);
       expect(_inGroup('space:team', 'GitHub'), findsOneWidget);
       expect(_inGroup('space:team', 'octo/team'), findsOneWidget);
-      for (final row in ['Issues', 'Board', 'Pull requests', 'Branches', 'CI runs', 'Manage']) {
+      for (final row in ['Issues', 'Board', 'Pull requests', 'Code', 'CI runs', 'Manage']) {
         expect(_inGroup('space:team', row), findsOneWidget, reason: row);
       }
+      // Branches moved into Code's strip.
+      expect(_inGroup('space:team', 'Branches'), findsNothing);
     });
 
     testWidgets('keeps its rows in order, with Manage last', (tester) async {
       await pumpShell(tester);
       final tops = [
-        for (final row in ['Issues', 'Board', 'Pull requests', 'Branches', 'CI runs', 'Manage'])
+        for (final row in ['Issues', 'Board', 'Pull requests', 'Code', 'CI runs', 'Manage'])
           tester.getTopLeft(_inGroup('local', row)).dy,
       ];
       expect(tops, [...tops]..sort());
     });
 
-    testWidgets('Pull requests, Branches and CI runs open tabs scoped to their section', (
+    testWidgets('Pull requests, Code and CI runs open tabs scoped to their section', (
       tester,
     ) async {
       await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
@@ -111,18 +113,18 @@ void main() {
       await _tapRow(tester, _inGroup('space:team', 'Pull requests'));
       expect(workspace.tabs.current.value, const PullsTarget('space:team', 'Team'));
       expect(tabTitle(workspace.tabs.current.value), 'Pull requests: Team');
-      await _tapRow(tester, _inGroup('local', 'Branches'));
-      expect(workspace.tabs.current.value, const BranchesTarget());
-      expect(tabTitle(workspace.tabs.current.value), 'Branches');
+      await _tapRow(tester, _inGroup('local', 'Code'));
+      expect(workspace.tabs.current.value, const CodeTarget());
+      expect(tabTitle(workspace.tabs.current.value), 'Code');
       await _tapRow(tester, _inGroup('space:team', 'CI runs'));
       expect(workspace.tabs.current.value, const RunsTarget('space:team', 'Team'));
 
       // Each press again shows the section’s own tab rather than making another.
       final count = workspace.tabs.tabs.value.length;
       await _tapRow(tester, _inGroup('space:team', 'Pull requests'));
-      await _tapRow(tester, _inGroup('local', 'Branches'));
+      await _tapRow(tester, _inGroup('local', 'Code'));
       expect(workspace.tabs.tabs.value, hasLength(count));
-      expect(_marked(tester, 'Branches'), isTrue);
+      expect(_marked(tester, 'Code'), isTrue);
       expect(_marked(tester, 'CI runs'), isFalse);
     });
 
@@ -453,7 +455,7 @@ void main() {
       expect((workspace.tabs.current.value as IssuesTarget).section, 'space:team');
     });
 
-    testWidgets('and one command each for Pull requests, Branches and CI runs', (tester) async {
+    testWidgets('and one command each for Pull requests, Code and CI runs', (tester) async {
       await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
       final workspace = shellWorkspace(tester);
       final titles = [for (final command in workspace.palette.commands()) command.label];
@@ -462,8 +464,8 @@ void main() {
         containsAll([
           'Open Pull requests: This device',
           'Open Pull requests: Team',
-          'Open Branches: This device',
-          'Open Branches: Team',
+          'Open Code: This device',
+          'Open Code: Team',
           'Open CI runs: This device',
           'Open CI runs: Team',
         ]),
@@ -483,7 +485,7 @@ void main() {
       final titles = [
         for (final command in shellWorkspace(tester).palette.commands()) command.label,
       ];
-      for (final view in ['Issues', 'Pull requests', 'Branches', 'CI runs']) {
+      for (final view in ['Issues', 'Pull requests', 'Code', 'CI runs']) {
         expect(titles.where((title) => title.startsWith('Open $view')), isEmpty, reason: view);
       }
     });
@@ -517,27 +519,41 @@ void main() {
       expect(restored.current.value, const IssuesTarget('space:team'));
     });
 
-    test('Pull requests, Branches and CI runs save with their section and come back', () {
+    test('Pull requests, Code and CI runs save with their section and come back', () {
       final tabs = TabsState()
         ..openView(const PullsTarget('space:team', 'Team'))
-        ..openView(const BranchesTarget())
+        ..openView(const CodeTarget('local', 'Local', CodeItem.commits))
         ..openView(const RunsTarget('space:team', 'Team'));
       final saved = tabs.snapshot();
       expect(
         [for (final tab in (saved['tabs']! as List).skip(1)) (tab as Map)['view']],
-        ['pulls', 'branches', 'runs'],
+        ['pulls', 'code', 'runs'],
       );
 
       final restored = TabsState()..restore(saved, (_) => true);
-      expect(
-        [for (final tab in restored.tabs.value) tab.target.value],
-        [
-          isA<TabTarget>(),
-          const PullsTarget('space:team'),
-          const BranchesTarget(),
-          const RunsTarget('space:team'),
-        ],
-      );
+      final targets = [for (final tab in restored.tabs.value) tab.target.value];
+      expect(targets, [
+        isA<TabTarget>(),
+        const PullsTarget('space:team'),
+        const CodeTarget(),
+        const RunsTarget('space:team'),
+      ]);
+      expect((targets[2] as CodeTarget).item, CodeItem.commits);
+    });
+
+    test('a Branches tab saved before Code held it comes back as Code with Branches chosen', () {
+      final tabs = TabsState()
+        ..restore({
+          'active': 1,
+          'tabs': [
+            {'view': 'new'},
+            {'view': 'branches', 'section': 'space:team', 'name': 'Team'},
+          ],
+        }, (_) => true);
+      final target = tabs.current.value as CodeTarget;
+      expect(target.section, 'space:team');
+      expect(target.name, 'Team');
+      expect(target.item, CodeItem.branches);
     });
 
     test('one section’s Issues and Pull requests are different tabs', () {

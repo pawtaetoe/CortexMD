@@ -1,7 +1,6 @@
 // A section's GitHub group (docs/04; space-repos plan): under Local or a space that links
-// repositories, a fold holding Issues, Board, Pull requests, Branches, CI runs and Manage for
-// those repositories, over the
-// section's notes. Sections that link none show nothing. The rows aren't folders and never
+// repositories, a fold holding Issues, Board, Pull requests, Code, CI runs and Manage for
+// those repositories, over the section's notes. Sections that link none show nothing. The rows aren't folders and never
 // join the note tree. Only the group rebuilds when links, the token or the admin key change,
 // and a space's list firing again with the same links changes nothing.
 import 'package:flutter/foundation.dart';
@@ -162,10 +161,10 @@ class _Group extends StatelessWidget {
                   height: extent,
                   child: _ViewRow(
                     current: current,
-                    icon: Icons.account_tree_outlined,
-                    label: 'Branches',
-                    here: (target) => target is BranchesTarget && target.section == section,
-                    onPressed: () => workspace.openBranches(section),
+                    icon: Icons.code,
+                    label: 'Code',
+                    here: (target) => target is CodeTarget && target.section == section,
+                    onPressed: () => workspace.openCode(section),
                   ),
                 ),
                 SizedBox(

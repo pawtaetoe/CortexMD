@@ -14,7 +14,7 @@ use crate::remote::{Named, Remote, decode};
 // Most branches read: the newest by last commit.
 const BRANCH_LIMIT: usize = 100;
 // Branch names keep their slashes, as `feature/x` is one name in a compare path.
-const BRANCH_PATH: &AsciiSet = &NON_ALPHANUMERIC
+pub(crate) const BRANCH_PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'/')
     .remove(b'-')
     .remove(b'_')
@@ -139,5 +139,5 @@ pub fn compare_branches(
 
 // `repo`'s latest page of Actions runs, newest first.
 pub fn list_runs(api: &dyn GitHubApi, now: i64, repo: &RepoName) -> Result<Vec<Run>, ApiError> {
-    Ok(fetch_runs(&Remote::new(api, now, None), repo, 1)?.runs)
+    Ok(fetch_runs(&Remote::new(api, now, None), repo, None, 1)?.runs)
 }

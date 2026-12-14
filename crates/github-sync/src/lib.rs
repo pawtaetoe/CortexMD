@@ -6,10 +6,16 @@
 mod admin;
 mod api;
 mod clock;
+mod diff;
 mod error;
 mod fixture;
 mod http;
+mod job_log;
 mod live;
+mod live_code;
+mod live_jobs;
+mod live_pulls;
+mod live_writes;
 mod mirror;
 mod model;
 mod ops;
@@ -28,14 +34,26 @@ mod writes;
 pub use admin::{
     Admin, AdminError, AdminResult, Collaborator, Delivery, DeployKey, Enforcement, Hook,
     HookContentType, InputType, Invitation, NewHook, RepoChanges, RepoSettings, Role, Ruleset,
-    RulesetDetail, Run, Runs, SecretEntry, SecretKind, SecretScope, SecretText, Variable,
-    Visibility, Workflow, WorkflowInput,
+    RulesetDetail, Run, RunAction, Runs, SecretEntry, SecretKind, SecretScope, SecretText,
+    Variable, Visibility, Workflow, WorkflowInput,
 };
 pub use api::{ApiRequest, ApiResponse, GitHubApi, Method, NetworkError};
+pub use diff::{DiffFile, DiffHunk, DiffLine, LineKind, parse_patch};
 pub use error::{ApiError, Error, Result};
 pub use fixture::{Exchange, FixtureApi, Reply};
 pub use http::HttpApi;
+pub use job_log::{JobLog, LOG_TAIL_BYTES, LogLine, LogSection, parse_log};
 pub use live::{Branch, Branches, compare_branches, list_branches, list_runs};
+pub use live_code::{
+    COMMITS_PAGE, CodeTree, CommitDetail, CommitInfo, CommitPage, EntryKind, FILE_LIMIT,
+    FileContent, FileKind, ReleaseAsset, ReleaseInfo, TagInfo, TreeEntry,
+};
+pub use live_jobs::{JobInfo, StepInfo};
+pub use live_pulls::{LineComment, PullCommit, PullHead, PullLive};
+pub use live_writes::{
+    BranchDelete, GitHubLive, MergeMethod, MergeRequest, NewLineComment, NewPull, PullChanges,
+    ReviewEvent, branch_name_ok,
+};
 pub use mirror::Mirror;
 pub use model::{
     Board, BoardColumn, BoardScope, Capabilities, Checks, Comment, IssueBrief, IssueDetail,

@@ -4,31 +4,52 @@
 
 use rusqlite::Connection;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use vault_core::RepoName;
 
-use crate::error::{ApiError, Result};
-use crate::mirror::Mirror;
+use crate::clock::now_secs;
+use crate::error::{ApiError, Error, Result};
+use crate::mirror::{Mirror, keep, remote};
 use crate::model::{Checks, PullState, RefreshReport, Review};
 use crate::refresh::{Page, cursor, set_cursor};
 use crate::remote::{CommentNode, Login, Nodes, Remote, RemoteComment, RemotePull, decode};
 use crate::tables;
 
-const REPO_PULLS: &str = "query RepoPulls($owner: String!, $name: String!, $after: String) {
+// A pull request's fields as both queries read them.
+macro_rules! pull_fields {
+    () => {
+        "id number title body state isDraft merged createdAt updatedAt
+        author { login }
+        headRefName baseRefName reviewDecision
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        comments(last: 10) { nodes { id body createdAt author { login } } }"
+    };
+}
+
+const REPO_PULLS: &str = concat!(
+    "query RepoPulls($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     pullRequests(first: 50, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes {
-        id number title body state isDraft merged createdAt updatedAt
-        author { login }
-        headRefName baseRefName reviewDecision
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-        comments(last: 10) { nodes { id body createdAt author { login } } }
-      }
+      nodes { ",
+    pull_fields!(),
+    " }
     }
   }
-}";
+}"
+);
+
+const ONE_PULL: &str = concat!(
+    "query OnePull($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) { ",
+    pull_fields!(),
+    " }
+  }
+}"
+);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +92,42 @@ impl Mirror {
     pub fn refresh_pulls(&mut self, repos: &[RepoName]) -> Result<RefreshReport> {
         self.each_repo(repos, refresh_repo_pulls)
     }
+
+    // Brings one pull request and its last comments up to date, after a live write to it;
+    // the repository's cursor stays where it is.
+    pub fn refresh_one_pull(&mut self, repo: &RepoName, number: u64) -> Result<()> {
+        let remote = remote(&self.conn, self.api.as_deref(), now_secs())?;
+        let result = refresh_pull(&mut self.conn, &remote, repo, number);
+        keep(&self.conn, &remote)?;
+        result
+    }
+}
+
+fn refresh_pull(
+    conn: &mut Connection,
+    remote: &Remote,
+    repo: &RepoName,
+    number: u64,
+) -> Result<()> {
+    let variables = json!({ "owner": repo.owner(), "name": repo.name(), "number": number });
+    let data = remote.graphql(ONE_PULL, variables)?;
+    let canonical = canonical_repo(&data)?;
+    let node = &data["repository"]["pullRequest"];
+    if node.is_null() {
+        return Err(Error::NotFound(format!("{repo}#{number}")));
+    }
+    let tx = conn.transaction()?;
+    store_pull(&tx, &canonical, decode(node.clone())?)?;
+    tx.commit()?;
+    Ok(())
+}
+
+// The repository's name as GitHub writes it, which the mirror keys rows by.
+fn canonical_repo(data: &Value) -> Result<RepoName> {
+    let named = data["repository"]["nameWithOwner"]
+        .as_str()
+        .unwrap_or_default();
+    Ok(RepoName::parse(named).ok_or_else(|| ApiError::Invalid(format!("repository {named}")))?)
 }
 
 // Pages are written as they come; the cursor moves only once the run reaches it, so a run cut
@@ -88,11 +145,7 @@ fn refresh_repo_pulls(
     loop {
         let variables = json!({ "owner": repo.owner(), "name": repo.name(), "after": after });
         let data = remote.graphql(REPO_PULLS, variables)?;
-        let named = data["repository"]["nameWithOwner"]
-            .as_str()
-            .unwrap_or_default();
-        let canonical = RepoName::parse(named)
-            .ok_or_else(|| ApiError::Invalid(format!("repository {named}")))?;
+        let canonical = canonical_repo(&data)?;
         let page: Page<PullNode> = decode(data["repository"]["pullRequests"].clone())?;
         let tx = conn.transaction()?;
         let mut reached = false;

@@ -264,6 +264,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<RepoWorkflow>> githubAdminWorkflows({required String repo});
 
+  Future<List<String>> githubAssignees({required String repo});
+
   Future<RepoChoices> githubAvailableRepos();
 
   Future<IssueBoard> githubBoard({required List<String> repos, String? project});
@@ -291,6 +293,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String state,
     String? label,
   });
+
+  Future<List<IssueLabel>> githubLabels({required String repo});
 
   Future<List<String>> githubLinkRepos({required String section, required List<String> repos});
 

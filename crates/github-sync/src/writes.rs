@@ -47,6 +47,13 @@ impl Mirror {
         base_updated_at: Option<&str>,
         origin: Origin,
     ) -> Result<Queued> {
+        if edit
+            .title
+            .as_deref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
+            return Err(Error::Invalid("an issue needs a title".to_owned()));
+        }
         let tx = self.conn.transaction()?;
         let current = tx
             .query_row(

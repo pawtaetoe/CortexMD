@@ -297,6 +297,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IssueEdit dco_decode_issue_edit(dynamic raw);
 
   @protected
+  IssueLabel dco_decode_issue_label(dynamic raw);
+
+  @protected
   IssueProject dco_decode_issue_project(dynamic raw);
 
   @protected
@@ -385,6 +388,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IssueComment> dco_decode_list_issue_comment(dynamic raw);
+
+  @protected
+  List<IssueLabel> dco_decode_list_issue_label(dynamic raw);
 
   @protected
   List<IssueProject> dco_decode_list_issue_project(dynamic raw);
@@ -1112,6 +1118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IssueEdit sse_decode_issue_edit(SseDeserializer deserializer);
 
   @protected
+  IssueLabel sse_decode_issue_label(SseDeserializer deserializer);
+
+  @protected
   IssueProject sse_decode_issue_project(SseDeserializer deserializer);
 
   @protected
@@ -1200,6 +1209,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IssueComment> sse_decode_list_issue_comment(SseDeserializer deserializer);
+
+  @protected
+  List<IssueLabel> sse_decode_list_issue_label(SseDeserializer deserializer);
 
   @protected
   List<IssueProject> sse_decode_list_issue_project(SseDeserializer deserializer);
@@ -1934,6 +1946,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_issue_edit(IssueEdit self, SseSerializer serializer);
 
   @protected
+  void sse_encode_issue_label(IssueLabel self, SseSerializer serializer);
+
+  @protected
   void sse_encode_issue_project(IssueProject self, SseSerializer serializer);
 
   @protected
@@ -2022,6 +2037,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_issue_comment(List<IssueComment> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_issue_label(List<IssueLabel> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_issue_project(List<IssueProject> self, SseSerializer serializer);

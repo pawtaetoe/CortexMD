@@ -16,6 +16,8 @@ import '../settings/settings_parts.dart';
 import '../skeleton.dart';
 import '../tokens.dart';
 import 'issue_parts.dart';
+import 'issue_pickers.dart';
+import 'issue_title.dart';
 
 class IssueDetailPane extends StatefulWidget {
   const IssueDetailPane({
@@ -90,6 +92,60 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
         : 'Reopening ${issueNumber(widget.issue)}. It reaches GitHub the next time it syncs.',
   );
 
+  static const _syncs = 'It reaches GitHub the next time it syncs.';
+
+  void _rename(IssueDetail detail, String title) => _write(
+    () => _github.editIssue(widget.issue, IssueEdit(title: title), detail.summary.updatedAt),
+    'Renaming ${issueNumber(widget.issue)}. $_syncs',
+  );
+
+  Future<void> _editLabels(IssueDetail detail) async {
+    final current = detail.summary.labels;
+    final picked = await pickLabels(
+      context,
+      labels: () => _github.labels(issueRepo(widget.issue)),
+      current: current,
+    );
+    if (picked == null || !mounted || _sameNames(picked, current)) return;
+    await _write(
+      () => _github.editIssue(
+        widget.issue,
+        IssueEdit(labels: picked),
+        (_detail ?? detail).summary.updatedAt,
+      ),
+      'Changing the labels on ${issueNumber(widget.issue)}. $_syncs',
+    );
+  }
+
+  Future<void> _editAssignees(IssueDetail detail) async {
+    final current = detail.summary.assignees;
+    final repo = issueRepo(widget.issue);
+    final picked = await pickAssignees(
+      context,
+      peers: () => widget.workspace.backend.people.peers().then((list) => list.peers),
+      seen: () => _github.assignees(repo),
+      current: current,
+    );
+    if (picked == null || !mounted || _sameNames(picked, current)) return;
+    await _write(
+      () => _github.editIssue(
+        widget.issue,
+        IssueEdit(assignees: picked),
+        (_detail ?? detail).summary.updatedAt,
+      ),
+      'Changing who ${issueNumber(widget.issue)} is assigned to. $_syncs',
+    );
+  }
+
+  // The same names, in any order, ignoring case as GitHub does.
+  bool _sameNames(List<String> a, List<String> b) {
+    final left = _lowered(a);
+    final right = _lowered(b);
+    return left.length == right.length && left.containsAll(right);
+  }
+
+  Set<String> _lowered(List<String> names) => {for (final name in names) name.toLowerCase()};
+
   void _sendComment() {
     final body = _comment.text.trim();
     if (body.isEmpty) return;
@@ -136,6 +192,15 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
             PanelHeading(
               detail?.summary.title ?? issueNumber(widget.issue),
               onClose: () => widget.issues.selected.value = null,
+              editable: detail == null
+                  ? null
+                  : IssueTitle(
+                      title: detail.summary.title,
+                      onSave: (title) => _rename(detail, title),
+                      onRefused: () => widget.workspace.notices.error(
+                        'A title can’t be empty, so the old one stays.',
+                      ),
+                    ),
             ),
             if (_failure != null) FailureLine(_failure!),
             if (detail == null && _failure == null)
@@ -171,19 +236,33 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
         const SizedBox(height: Space.md),
         QueuedChanges(workspace: widget.workspace, issues: widget.issues, changes: detail.changes),
       ],
-      if (summary.labels.isNotEmpty || summary.assignees.isNotEmpty) ...[
-        const SizedBox(height: Space.md),
-        Wrap(
-          spacing: Space.xs,
-          runSpacing: Space.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            for (final label in summary.labels) LabelPill(label),
-            if (summary.assignees.isNotEmpty)
-              Text('Assigned to ${summary.assignees.join(', ')}', style: meta),
-          ],
+      const SizedBox(height: Space.md),
+      IssueFieldRow(
+        name: 'Labels',
+        spoken: summary.labels.isEmpty ? 'none' : summary.labels.join(', '),
+        onPressed: () => _editLabels(detail),
+        child: summary.labels.isEmpty
+            ? Text(
+                'None',
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+              )
+            : Wrap(
+                spacing: Space.xs,
+                runSpacing: Space.xs,
+                children: [for (final label in summary.labels) LabelPill(label)],
+              ),
+      ),
+      IssueFieldRow(
+        name: 'Assigned to',
+        spoken: summary.assignees.isEmpty ? 'no one' : summary.assignees.join(', '),
+        onPressed: () => _editAssignees(detail),
+        child: Text(
+          summary.assignees.isEmpty
+              ? 'No one'
+              : summary.assignees.map((each) => '@$each').join(', '),
+          style: TextStyle(fontSize: Font.ui, color: palette.text),
         ),
-      ],
+      ),
       for (final status in detail.statuses) ...[
         const SizedBox(height: Space.sm),
         _StatusRow(

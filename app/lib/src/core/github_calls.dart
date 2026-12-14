@@ -40,6 +40,12 @@ abstract interface class GitHubCalls {
   // A project's items by Status, or with none the open issues of `repos` by label.
   Future<IssueBoard> board(List<String> repos, {String? project});
 
+  // One repository's labels as last mirrored, by name.
+  Future<List<IssueLabel>> labels(String repo);
+
+  // The logins assigned on one repository's mirrored issues, each once.
+  Future<List<String>> assignees(String repo);
+
   Future<IssueDetail> issue(String issue);
 
   Future<QueuedWrite> createIssue(String repo, String title, String body);
@@ -102,6 +108,12 @@ class RustGitHubCalls implements GitHubCalls {
   @override
   Future<IssueBoard> board(List<String> repos, {String? project}) =>
       _app.githubBoard(repos: repos, project: project);
+
+  @override
+  Future<List<IssueLabel>> labels(String repo) => _app.githubLabels(repo: repo);
+
+  @override
+  Future<List<String>> assignees(String repo) => _app.githubAssignees(repo: repo);
 
   @override
   Future<IssueDetail> issue(String issue) => _app.githubIssue(issue: issue);

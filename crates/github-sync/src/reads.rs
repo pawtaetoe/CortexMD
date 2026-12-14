@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::mirror::Mirror;
 use crate::model::{
     Board, BoardColumn, BoardScope, Comment, IssueBrief, IssueDetail, IssueState, IssueSummary,
-    Project, ProjectStatus, StateFilter,
+    Label, Project, ProjectStatus, StateFilter,
 };
 use crate::ops::{OutboxFilter, OutboxOp};
 use crate::outbox;
@@ -125,6 +125,30 @@ impl Mirror {
             let name: String = row.get(0)?;
             parsed(0, RepoName::parse(&name), &name)
         })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // One repository's labels by name, ignoring case.
+    pub fn labels(&self, repo: &RepoName) -> Result<Vec<Label>> {
+        let mut statement = self.conn.prepare(
+            "SELECT name, color FROM labels WHERE repo = ?1 ORDER BY name COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([repo.as_str()], |row| {
+            Ok(Label {
+                name: row.get(0)?,
+                color: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // The logins on one repository's mirrored issues as assignees, each once, by name.
+    pub fn assignee_logins(&self, repo: &RepoName) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT a.value FROM issues i, json_each(i.assignees) a
+             WHERE i.repo = ?1 ORDER BY a.value COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([repo.as_str()], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

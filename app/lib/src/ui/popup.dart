@@ -244,12 +244,14 @@ class PanelCard extends StatelessWidget {
   }
 }
 
-// A panel's heading with its close button.
+// A panel's heading with its close button; `editable` takes the title's place when it can be
+// changed there.
 class PanelHeading extends StatelessWidget {
-  const PanelHeading(this.title, {super.key, required this.onClose});
+  const PanelHeading(this.title, {super.key, required this.onClose, this.editable});
 
   final String title;
   final VoidCallback onClose;
+  final Widget? editable;
 
   @override
   Widget build(BuildContext context) {
@@ -258,19 +260,21 @@ class PanelHeading extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Semantics(
-            header: true,
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Font.heading,
-                fontWeight: FontWeight.w600,
-                color: palette.text,
+          child:
+              editable ??
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Font.heading,
+                    fontWeight: FontWeight.w600,
+                    color: palette.text,
+                  ),
+                ),
               ),
-            ),
-          ),
         ),
         Pressable(
           onPressed: onClose,

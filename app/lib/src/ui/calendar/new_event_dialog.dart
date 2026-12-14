@@ -4,31 +4,36 @@ import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../core/backend.dart';
+import '../../state/calendar_list.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../menu_button.dart';
 import '../page/property_fields.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
-// The new event's path and title, or null when cancelled.
+// The new event's path and title, or null when cancelled. `into` is the calendar the picker
+// starts at (a calendar's path, or `CalendarList.myEvents`), else the last one used.
 Future<(String, String)?> showNewEvent(
   BuildContext context, {
   required String day,
   required CalendarState calendar,
   required Workspace workspace,
+  String? into,
 }) => showPanel<(String, String)>(
   context,
-  (context) => _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide),
+  (context) => _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide, into: into),
 );
 
 class _NewEvent extends StatefulWidget {
-  const _NewEvent({required this.day, required this.calendar, required this.side});
+  const _NewEvent({required this.day, required this.calendar, required this.side, this.into});
 
   final String day;
   final CalendarState calendar;
   final String side;
+  final String? into;
 
   @override
   State<_NewEvent> createState() => _NewEventState();
@@ -43,6 +48,16 @@ class _NewEventState extends State<_NewEvent> {
   var _busy = false;
   String? _failure;
   var _typed = '';
+  // The calendar the event goes in: a calendar's path, or My events'.
+  late var _into = _start();
+
+  // `into` when it can be added to, else the last calendar used.
+  String _start() {
+    final list = widget.calendar.list;
+    final into = widget.into;
+    final open = into == CalendarList.myEvents || list.writable.any((each) => each.path == into);
+    return open ? into! : list.lastUsed;
+  }
 
   @override
   void initState() {
@@ -84,14 +99,20 @@ class _NewEventState extends State<_NewEvent> {
       _failure = null;
     });
     final title = _title.text.trim();
+    final list = widget.calendar.list;
+    final target = list.infoOf(_into);
     try {
       final path = await widget.calendar.createEvent(
         title: title,
         date: _date,
         time: _time.isEmpty ? null : _time,
         endTime: _endTime.isEmpty ? null : _endTime,
-        side: widget.side,
+        parent: target?.path,
+        side: target?.side ?? widget.side,
       );
+      list.used(_into);
+      // An event in a hidden calendar would vanish as it is made.
+      if (!list.isShown(_into)) list.toggle(_into);
       if (mounted) Navigator.of(context).pop((path, title));
     } on Object catch (error) {
       if (mounted) {
@@ -103,9 +124,18 @@ class _NewEventState extends State<_NewEvent> {
     }
   }
 
+  // The calendars an event can go in: My events and those the user may add to; a view-only
+  // or comment-only calendar isn't offered.
+  List<(String, String, CalendarTone)> _offered(Palette palette) => [
+    (CalendarList.myEvents, 'My events', palette.calendarTone(CalendarColours.stone)),
+    for (final each in widget.calendar.list.writable)
+      (each.path, each.title, palette.calendarTone(each.color)),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final offered = _offered(palette);
     return PanelCard(
       label: 'New event',
       child: Padding(
@@ -127,6 +157,29 @@ class _NewEventState extends State<_NewEvent> {
               autofocus: true,
               onSubmitted: (_) => _create(),
             ),
+            if (offered.length > 1) ...[
+              const SizedBox(height: Space.md),
+              SettingsLabel(
+                'Calendar',
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: MenuButton(
+                    widget.calendar.list.titleOf(_into),
+                    name: 'Calendar',
+                    entries: [
+                      for (final (key, title, tone) in offered)
+                        MenuEntry(
+                          title,
+                          () => setState(() => _into = key),
+                          checked: key == _into,
+                          icon: Icons.circle,
+                          iconColor: tone.bar,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: Space.md),
             SettingsLabel(
               'Date',

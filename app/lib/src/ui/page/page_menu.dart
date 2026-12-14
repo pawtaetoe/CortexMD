@@ -38,6 +38,26 @@ class PageTools extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        // A calendar page opens as its calendar from here, as from its menu.
+        ValueListenableBuilder(
+          valueListenable: workspace.calendar.list.calendars,
+          builder: (context, _, _) => workspace.calendar.list.infoOf(path) == null
+              ? const SizedBox.shrink()
+              : Pressable(
+                  onPressed: () => workspace.openCalendarOnly(path),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_month_outlined, size: 15, color: palette.muted),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Open as calendar',
+                        style: TextStyle(fontSize: Font.ui - 1, color: palette.muted),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
         Pressable(
           onPressed: workspace.openHistory,
           child: Row(
@@ -96,6 +116,8 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     [
       if (!isPhone(context))
         MenuEntry('Open in new tab', () => workspace.openInNewTab(path, listed ?? 'Untitled')),
+      if (workspace.calendar.list.infoOf(path) != null)
+        MenuEntry('Open as calendar', () => workspace.openCalendarOnly(path)),
     ],
     [if (server) MenuEntry('Share…', () => showShareDialog(context, workspace, path))],
     [

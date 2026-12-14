@@ -78,7 +78,14 @@ class _ShareDialogState extends State<ShareDialog> {
                 ValueListenableBuilder<String?>(
                   valueListenable: _share.readFailure,
                   builder: (context, failure, _) => failure == null
-                      ? _Body(share: _share, notices: widget.workspace.notices)
+                      ? _Body(
+                          share: _share,
+                          notices: widget.workspace.notices,
+                          // Every member of a calendar edits, as in TimeTree.
+                          level: widget.workspace.calendar.list.infoOf(widget.path) == null
+                              ? 'view'
+                              : 'edit',
+                        )
                       : Padding(
                           padding: const EdgeInsets.only(top: Space.lg),
                           child: Column(
@@ -104,10 +111,12 @@ class _ShareDialogState extends State<ShareDialog> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.share, required this.notices});
+  const _Body({required this.share, required this.notices, required this.level});
 
   final ShareState share;
   final Notices notices;
+  // The invite level the picker starts at.
+  final String level;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -115,7 +124,7 @@ class _Body extends StatelessWidget {
     children: [
       const SizedBox(height: Space.lg),
       const SectionTitle('Invite only'),
-      _Invite(share: share),
+      _Invite(share: share, level: level),
       ValueListenableBuilder<SentInvite?>(
         valueListenable: share.invite,
         builder: (context, invite, _) => invite == null
@@ -223,9 +232,10 @@ class CopyBox extends StatelessWidget {
 }
 
 class _Invite extends StatefulWidget {
-  const _Invite({required this.share});
+  const _Invite({required this.share, required this.level});
 
   final ShareState share;
+  final String level;
 
   @override
   State<_Invite> createState() => _InviteState();
@@ -233,7 +243,7 @@ class _Invite extends StatefulWidget {
 
 class _InviteState extends State<_Invite> {
   final _who = TextEditingController();
-  var _level = 'view';
+  late var _level = widget.level;
   PickPerson? _picked;
   // The suggestion the arrow keys are on: the matches in order, then the guest; -1 for none.
   var _active = -1;

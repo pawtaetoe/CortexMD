@@ -18,12 +18,16 @@ import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
+import 'calendar_list_panel.dart';
 import 'new_event_dialog.dart';
 
 class CalendarView extends StatefulWidget {
-  const CalendarView({super.key, required this.workspace});
+  const CalendarView({super.key, required this.workspace, this.only});
 
   final Workspace workspace;
+  // One calendar on its own (a calendar's path, or `CalendarList.myEvents`); null for all of
+  // those not hidden.
+  final String? only;
 
   @override
   State<CalendarView> createState() => _CalendarViewState();
@@ -59,6 +63,7 @@ class _CalendarViewState extends State<CalendarView> {
       day: day,
       calendar: _calendar,
       workspace: widget.workspace,
+      into: widget.only,
     );
     if (made != null && mounted) {
       final (path, title) = made;
@@ -96,70 +101,100 @@ class _CalendarViewState extends State<CalendarView> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final phone = isPhone(context);
+    final alone = widget.only != null;
+    final list = _calendar.list;
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Toolbar(
+          calendar: _calendar,
+          onNewEvent: () => _newEvent(_calendar.cursor.value),
+          // A phone's list of calendars is a sheet; one calendar alone has no list.
+          onCalendars: phone && !alone ? () => showCalendarSheet(context, widget.workspace) : null,
+        ),
+        ValueListenableBuilder<String?>(
+          valueListenable: _calendar.failure,
+          builder: (context, failure, _) => failure == null
+              ? const SizedBox(height: Space.md)
+              : Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      failure,
+                      style: TextStyle(fontSize: Font.ui, color: palette.error),
+                    ),
+                  ),
+                ),
+        ),
+        Expanded(
+          child: Focus(
+            focusNode: _grid,
+            onKeyEvent: _key,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                _calendar.mode,
+                _calendar.day,
+                _calendar.data,
+                list.changes,
+              ]),
+              // Month, Week and Agenda crossfade as one view, not cell by cell; so does
+              // a calendar shown or hidden, its events fading rather than jumping out.
+              builder: (context, _) {
+                final events = list.shown(_calendar.data.value.events, only: widget.only);
+                return AnimatedSwitcher(
+                  duration: Motion.switchFor(context),
+                  switchInCurve: Motion.curve,
+                  switchOutCurve: Motion.curve,
+                  layoutBuilder: (current, previous) =>
+                      Stack(fit: StackFit.expand, children: [...previous, ?current]),
+                  child: KeyedSubtree(
+                    key: ValueKey((_calendar.mode.value, list.shownRev)),
+                    child: switch (_calendar.mode.value) {
+                      CalendarMode.month => _MonthGrid(
+                        calendar: _calendar,
+                        events: events,
+                        onNewEvent: _newEvent,
+                        onOpen: _open,
+                      ),
+                      CalendarMode.week => _WeekColumns(
+                        calendar: _calendar,
+                        events: events,
+                        onNewEvent: _newEvent,
+                        onOpen: _open,
+                      ),
+                      CalendarMode.agenda => _Agenda(
+                        calendar: _calendar,
+                        events: events,
+                        onNewEvent: _newEvent,
+                        onOpen: _open,
+                      ),
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
     return Semantics(
       container: true,
       explicitChildNodes: true,
       label: 'Calendar',
       child: Padding(
         padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), Space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Toolbar(calendar: _calendar, onNewEvent: () => _newEvent(_calendar.cursor.value)),
-            ValueListenableBuilder<String?>(
-              valueListenable: _calendar.failure,
-              builder: (context, failure, _) => failure == null
-                  ? const SizedBox(height: Space.md)
-                  : Padding(
-                      padding: const EdgeInsets.symmetric(vertical: Space.sm),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          failure,
-                          style: TextStyle(fontSize: Font.ui, color: palette.error),
-                        ),
-                      ),
-                    ),
-            ),
-            Expanded(
-              child: Focus(
-                focusNode: _grid,
-                onKeyEvent: _key,
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([_calendar.mode, _calendar.day, _calendar.data]),
-                  // Month, Week and Agenda crossfade as one view, not cell by cell.
-                  builder: (context, _) => AnimatedSwitcher(
-                    duration: Motion.switchFor(context),
-                    switchInCurve: Motion.curve,
-                    switchOutCurve: Motion.curve,
-                    layoutBuilder: (current, previous) =>
-                        Stack(fit: StackFit.expand, children: [...previous, ?current]),
-                    child: KeyedSubtree(
-                      key: ValueKey(_calendar.mode.value),
-                      child: switch (_calendar.mode.value) {
-                        CalendarMode.month => _MonthGrid(
-                          calendar: _calendar,
-                          onNewEvent: _newEvent,
-                          onOpen: _open,
-                        ),
-                        CalendarMode.week => _WeekColumns(
-                          calendar: _calendar,
-                          onNewEvent: _newEvent,
-                          onOpen: _open,
-                        ),
-                        CalendarMode.agenda => _Agenda(
-                          calendar: _calendar,
-                          onNewEvent: _newEvent,
-                          onOpen: _open,
-                        ),
-                      },
-                    ),
-                  ),
-                ),
+        child: phone || alone
+            ? body
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  CalendarListPanel(workspace: widget.workspace),
+                  const SizedBox(width: Space.xl),
+                  Expanded(child: body),
+                ],
               ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -175,10 +210,15 @@ String _weekdayShort(BuildContext context, String day) =>
     MaterialLocalizations.of(context).narrowWeekdays[weekday(day)];
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.calendar, required this.onNewEvent});
+  const _Toolbar({required this.calendar, required this.onNewEvent, this.onCalendars});
 
   final CalendarState calendar;
   final VoidCallback onNewEvent;
+  // Opens the list of calendars as a sheet; null where the list shows beside the grid.
+  final VoidCallback? onCalendars;
+
+  // The width the title, stepper, views and New event fit side by side in.
+  static const _inlineWidth = 780.0;
 
   String _title(BuildContext context) {
     final day = calendar.day.value;
@@ -193,92 +233,100 @@ class _Toolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return ListenableBuilder(
-      listenable: Listenable.merge([calendar.mode, calendar.day]),
-      builder: (context, _) {
-        final mode = calendar.mode.value;
-        final unit = switch (mode) {
-          CalendarMode.month => 'month',
-          CalendarMode.week => 'week',
-          CalendarMode.agenda => '30 days',
-        };
-        final phone = isPhone(context);
-        final title = Expanded(
-          child: Semantics(
-            header: true,
-            liveRegion: true,
-            child: Text(
-              _title(context),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Font.pageTitle(context),
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.5,
-                color: palette.text,
+    return LayoutBuilder(
+      builder: (context, room) => ListenableBuilder(
+        listenable: Listenable.merge([calendar.mode, calendar.day]),
+        builder: (context, _) {
+          final mode = calendar.mode.value;
+          final unit = switch (mode) {
+            CalendarMode.month => 'month',
+            CalendarMode.week => 'week',
+            CalendarMode.agenda => '30 days',
+          };
+          final phone = isPhone(context);
+          final title = Expanded(
+            child: Semantics(
+              header: true,
+              liveRegion: true,
+              child: Text(
+                _title(context),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Font.pageTitle(context),
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.5,
+                  color: palette.text,
+                ),
               ),
             ),
-          ),
-        );
-        final stepper = [
-          Pressable(
-            onPressed: () => calendar.step(-1),
-            label: 'Previous $unit',
-            padding: EdgeInsets.all(phone ? Space.md : Space.tight),
-            child: Icon(Icons.chevron_left, size: phone ? 22 : 18, color: palette.muted),
-          ),
-          LabelButton('Today', onPressed: calendar.showToday),
-          Pressable(
-            onPressed: () => calendar.step(1),
-            label: 'Next $unit',
-            padding: EdgeInsets.all(phone ? Space.md : Space.tight),
-            child: Icon(Icons.chevron_right, size: phone ? 22 : 18, color: palette.muted),
-          ),
-        ];
-        final modes = ChoiceStrip<CalendarMode>(
-          label: 'Calendar view',
-          values: CalendarMode.values,
-          nameOf: (mode) => switch (mode) {
-            CalendarMode.month => 'Month',
-            CalendarMode.week => 'Week',
-            CalendarMode.agenda => 'Agenda',
-          },
-          chosen: mode,
-          onChosen: calendar.setMode,
-        );
-        final newEvent = LabelButton('New event', tone: ButtonTone.primary, onPressed: onNewEvent);
-        // A phone stacks the title and New event over the stepper and the views.
-        if (phone) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          );
+          final stepper = [
+            Pressable(
+              onPressed: () => calendar.step(-1),
+              label: 'Previous $unit',
+              padding: EdgeInsets.all(phone ? Space.md : Space.tight),
+              child: Icon(Icons.chevron_left, size: phone ? 22 : 18, color: palette.muted),
+            ),
+            LabelButton('Today', onPressed: calendar.showToday),
+            Pressable(
+              onPressed: () => calendar.step(1),
+              label: 'Next $unit',
+              padding: EdgeInsets.all(phone ? Space.md : Space.tight),
+              child: Icon(Icons.chevron_right, size: phone ? 22 : 18, color: palette.muted),
+            ),
+          ];
+          final modes = ChoiceStrip<CalendarMode>(
+            label: 'Calendar view',
+            values: CalendarMode.values,
+            nameOf: (mode) => switch (mode) {
+              CalendarMode.month => 'Month',
+              CalendarMode.week => 'Week',
+              CalendarMode.agenda => 'Agenda',
+            },
+            chosen: mode,
+            onChosen: calendar.setMode,
+          );
+          final newEvent = LabelButton(
+            'New event',
+            tone: ButtonTone.primary,
+            onPressed: onNewEvent,
+          );
+          // A phone, or a window the list of calendars narrows, stacks the title and New event
+          // over the stepper and the views.
+          if (phone || room.maxWidth < _inlineWidth) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [title, newEvent]),
+                const SizedBox(height: Space.sm),
+                // The views drop under the stepper where they don't fit beside it.
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: Space.sm,
+                  children: [
+                    Row(mainAxisSize: MainAxisSize.min, children: stepper),
+                    if (onCalendars != null) LabelButton('Calendars', onPressed: onCalendars),
+                    // Larger text makes the strip wider than a phone, so it scrolls.
+                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: modes),
+                  ],
+                ),
+              ],
+            );
+          }
+          return Row(
             children: [
-              Row(children: [title, newEvent]),
-              const SizedBox(height: Space.sm),
-              // The views drop under the stepper where they don't fit beside it.
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                runSpacing: Space.sm,
-                children: [
-                  Row(mainAxisSize: MainAxisSize.min, children: stepper),
-                  // Larger text makes the strip wider than a phone, so it scrolls.
-                  SingleChildScrollView(scrollDirection: Axis.horizontal, child: modes),
-                ],
-              ),
+              title,
+              ...stepper,
+              const SizedBox(width: Space.md),
+              modes,
+              const SizedBox(width: Space.md),
+              newEvent,
             ],
           );
-        }
-        return Row(
-          children: [
-            title,
-            ...stepper,
-            const SizedBox(width: Space.md),
-            modes,
-            const SizedBox(width: Space.md),
-            newEvent,
-          ],
-        );
-      },
+        },
+      ),
     );
   }
 }
@@ -303,6 +351,8 @@ class EventChip extends StatelessWidget {
   final bool fills;
 
   static const _lineHeight = 1.3;
+  // The width of the calendar's bar down a chip's left edge.
+  static const _bar = 3.0;
 
   void _moveBy(int days) => calendar.moveEvent(event, addDays(event.date, days));
 
@@ -361,14 +411,35 @@ class EventChip extends StatelessWidget {
         );
       },
     );
+    // Its calendar's bar and tint; a bar can't take the rounded border, so it is laid over.
+    final tone = palette.calendarTone(calendar.list.colourOf(event.calendar));
     Widget chip({bool lifted = false}) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: allDay || isMultiDay(event) ? palette.accent.withAlpha(36) : palette.codeFill,
+        color: tone.tint,
         borderRadius: BorderRadius.circular(4),
         border: lifted ? Border.all(color: palette.focus) : null,
       ),
-      child: fills && !lifted ? wrapped() : oneLine(),
+      child: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Space.tight + _bar,
+              Space.xxs,
+              Space.tight,
+              Space.xxs,
+            ),
+            child: fills && !lifted ? wrapped() : oneLine(),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: _bar,
+            child: ColoredBox(color: tone.bar),
+          ),
+        ],
+      ),
     );
     return Builder(
       builder: (anchor) {
@@ -402,7 +473,10 @@ class EventChip extends StatelessWidget {
               hint: 'Alt and arrows move it.',
               child: Pressable(
                 onPressed: () => onOpen(event),
-                label: '$words, ${_dayTitle(context, event.date)}',
+                // The calendar is named too, so its colour isn't the only cue.
+                label:
+                    '$words, ${_dayTitle(context, event.date)}'
+                    '${event.calendar == null ? '' : ', ${calendar.list.titleOf(event.calendar!)}'}',
                 padding: EdgeInsets.zero,
                 radius: 4,
                 // Chips pack tight in a day; their height is the grid's to count.
@@ -526,9 +600,16 @@ class _DayNumber extends StatelessWidget {
 }
 
 class _MonthGrid extends StatelessWidget {
-  const _MonthGrid({required this.calendar, required this.onNewEvent, required this.onOpen});
+  const _MonthGrid({
+    required this.calendar,
+    required this.events,
+    required this.onNewEvent,
+    required this.onOpen,
+  });
 
   final CalendarState calendar;
+  // The events of the calendars shown.
+  final List<CalendarEvent> events;
   final ValueChanged<String> onNewEvent;
   final ValueChanged<CalendarEvent> onOpen;
 
@@ -540,7 +621,6 @@ class _MonthGrid extends StatelessWidget {
     final palette = Palette.of(context);
     final anchor = calendar.day.value;
     final days = monthDays(anchor, calendar.weekStart);
-    final events = calendar.data.value.events;
     final today = calendar.today;
     return Column(
       children: [
@@ -705,9 +785,16 @@ class _MonthDay extends StatelessWidget {
 }
 
 class _WeekColumns extends StatelessWidget {
-  const _WeekColumns({required this.calendar, required this.onNewEvent, required this.onOpen});
+  const _WeekColumns({
+    required this.calendar,
+    required this.events,
+    required this.onNewEvent,
+    required this.onOpen,
+  });
 
   final CalendarState calendar;
+  // The events of the calendars shown.
+  final List<CalendarEvent> events;
   final ValueChanged<String> onNewEvent;
   final ValueChanged<CalendarEvent> onOpen;
 
@@ -715,7 +802,6 @@ class _WeekColumns extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final days = weekDays(calendar.day.value, calendar.weekStart);
-    final events = calendar.data.value.events;
     final today = calendar.today;
     final words = MaterialLocalizations.of(context);
     final line = BorderSide(color: palette.border);
@@ -925,7 +1011,7 @@ class _HourGridState extends State<_HourGrid> {
   }
 }
 
-// A timed event's block: its chip on a tinted fill that spans its length.
+// A timed event's block: its chip, in its calendar's bar and tint, spanning its length.
 class _TimedBlock extends StatelessWidget {
   const _TimedBlock({required this.event, required this.calendar, required this.onOpen});
 
@@ -934,29 +1020,22 @@ class _TimedBlock extends StatelessWidget {
   final ValueChanged<CalendarEvent> onOpen;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.codeFill,
-        borderRadius: BorderRadius.circular(4),
-        border: Border(left: BorderSide(color: palette.accent, width: 2)),
-      ),
-      // Clear of the accent edge, which the chip's fill would cover.
-      child: Padding(
-        padding: const EdgeInsets.only(left: Space.xxs),
-        child: SizedBox.expand(
-          child: EventChip(event: event, calendar: calendar, onOpen: onOpen, fills: true),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox.expand(
+    child: EventChip(event: event, calendar: calendar, onOpen: onOpen, fills: true),
+  );
 }
 
 class _Agenda extends StatelessWidget {
-  const _Agenda({required this.calendar, required this.onNewEvent, required this.onOpen});
+  const _Agenda({
+    required this.calendar,
+    required this.events,
+    required this.onNewEvent,
+    required this.onOpen,
+  });
 
   final CalendarState calendar;
+  // The events of the calendars shown.
+  final List<CalendarEvent> events;
   final ValueChanged<String> onNewEvent;
   final ValueChanged<CalendarEvent> onOpen;
 
@@ -967,7 +1046,7 @@ class _Agenda extends StatelessWidget {
     final today = calendar.today;
     final days = [
       for (final day in daysFrom(calendar.day.value, agendaDays))
-        if (eventsOn(data.events, day).isNotEmpty || tasksOn(data.tasks, day).isNotEmpty) day,
+        if (eventsOn(events, day).isNotEmpty || tasksOn(data.tasks, day).isNotEmpty) day,
     ];
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
     return ListView(
@@ -998,7 +1077,7 @@ class _Agenda extends StatelessWidget {
               colour: day == today ? palette.accent : palette.text,
             ),
           ),
-          for (final event in eventsOn(data.events, day))
+          for (final event in eventsOn(events, day))
             Padding(
               padding: const EdgeInsets.only(left: Space.lg, bottom: Space.xs),
               child: Align(

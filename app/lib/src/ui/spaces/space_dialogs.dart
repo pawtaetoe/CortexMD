@@ -11,6 +11,7 @@ import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../github/link_repos.dart';
 import '../menu_button.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -177,7 +178,8 @@ class _NameSpaceState extends State<_NameSpace> {
 }
 
 // A space's ⋯ menu (React's SpaceMenu): Members… and Recent changes for everyone; its owner
-// renames it, sets what agents may do, hands it on, moves it back to personal or deletes it.
+// renames it, links repositories, sets what agents may do, hands it on, moves it back to
+// personal or deletes it.
 // An archived space can only be deleted, by its owner; others are told why they can't change
 // it.
 List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo space) {
@@ -190,6 +192,7 @@ List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo s
     ],
     if (owner && live) ...[
       [MenuEntry('Rename…', () => showRenameSpace(context, workspace, space))],
+      linkMenuEntries(context, workspace, 'space:${space.slug}'),
       [
         for (final (agents, label) in agentAccessChoices)
           MenuEntry(

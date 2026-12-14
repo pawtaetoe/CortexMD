@@ -3,6 +3,7 @@
 // are named `owner/repo#12`, or `owner/repo#local-<uuid>` until GitHub numbers them.
 import '../rust/api/app.dart';
 import '../rust/api/github.dart';
+import '../rust/api/github_code.dart';
 import '../rust/api/github_live.dart';
 import '../rust/api/github_pulls.dart';
 
@@ -78,6 +79,41 @@ abstract interface class GitHubCalls {
 
   // The CI runs of `repos`, newest first, with the work token.
   Future<List<RunInfo>> runs(List<String> repos);
+
+  // Phase D: diffs, reviews and code. All live; offline they fail with SERVER_OFFLINE, and a
+  // write the token can't make with POLICY_DENIED in words.
+
+  // The files a pull request changes, with their hunks.
+  Future<List<DiffFile>> pullFiles(String pull);
+
+  Future<List<LineComment>> lineComments(String pull);
+
+  // One review: `event` APPROVE, REQUEST_CHANGES or COMMENT, with the line comments waiting.
+  Future<List<LineComment>> reviewPull(
+    String pull,
+    String event,
+    String body,
+    List<NewLineComment> comments,
+  );
+
+  // "Add single comment", at `sha`, the head the diff was read at.
+  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment);
+
+  Future<LineComment> replyLineComment(String pull, int id, String body);
+
+  // `branch` a branch name or sha; `page` from 1, 30 a page.
+  Future<CommitPage> commits(String repo, String branch, int page);
+
+  Future<CommitDetail> commit(String repo, String sha);
+
+  // The whole tree; when it is truncated or `path` is given, that folder's children only.
+  Future<CodeTree> tree(String repo, String branch, {String? path});
+
+  Future<FileContent> file(String repo, String branch, String path);
+
+  Future<List<ReleaseInfo>> releases(String repo);
+
+  Future<List<TagInfo>> tags(String repo);
 }
 
 class RustGitHubCalls implements GitHubCalls {
@@ -174,6 +210,50 @@ class RustGitHubCalls implements GitHubCalls {
 
   @override
   Future<List<RunInfo>> runs(List<String> repos) => _app.githubRuns(repos: repos);
+
+  // Phase D: diffs, reviews and code
+  @override
+  Future<List<DiffFile>> pullFiles(String pull) => _app.githubPullFiles(pull: pull);
+
+  @override
+  Future<List<LineComment>> lineComments(String pull) => _app.githubLineComments(pull: pull);
+
+  @override
+  Future<List<LineComment>> reviewPull(
+    String pull,
+    String event,
+    String body,
+    List<NewLineComment> comments,
+  ) => _app.githubReviewPull(pull: pull, event: event, body: body, comments: comments);
+
+  @override
+  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) =>
+      _app.githubLineComment(pull: pull, sha: sha, comment: comment);
+
+  @override
+  Future<LineComment> replyLineComment(String pull, int id, String body) =>
+      _app.githubReplyLineComment(pull: pull, id: id, body: body);
+
+  @override
+  Future<CommitPage> commits(String repo, String branch, int page) =>
+      _app.githubCommits(repo: repo, branch: branch, page: page);
+
+  @override
+  Future<CommitDetail> commit(String repo, String sha) => _app.githubCommit(repo: repo, sha: sha);
+
+  @override
+  Future<CodeTree> tree(String repo, String branch, {String? path}) =>
+      _app.githubTree(repo: repo, branch: branch, path: path);
+
+  @override
+  Future<FileContent> file(String repo, String branch, String path) =>
+      _app.githubFile(repo: repo, branch: branch, path: path);
+
+  @override
+  Future<List<ReleaseInfo>> releases(String repo) => _app.githubReleases(repo: repo);
+
+  @override
+  Future<List<TagInfo>> tags(String repo) => _app.githubTags(repo: repo);
 }
 
 // `owner/repo#12` → `#12`, or "new" while GitHub hasn't numbered one made offline.

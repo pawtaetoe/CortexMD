@@ -14,6 +14,7 @@ import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
+import 'package:cortexmd/src/rust/api/github_code.dart' show TreeEntry;
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
@@ -22,10 +23,12 @@ import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
+import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
 import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -388,5 +391,68 @@ void main() {
     }
 
     _report('Issues board on 300 issues', await timer.collect());
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  // Over the in-memory GitHub: a pull's one file of 5,000 lines, loaded and scrolled.
+  testWidgets('Pull request diff of 5,000 lines', (tester) async {
+    final fake = FakeBackend();
+    fake.github.pullFileList = [bigDiffFile('lib/huge.dart', 5000)];
+    await pumpShell(tester, backend: fake);
+    final workspace = shellWorkspace(tester);
+    final timer = FrameTimer();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PullFilesTab(workspace: workspace, pull: 'octo/notes#12', headSha: 'abc123'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Load diff'));
+    await tester.pumpAndSettle();
+
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    for (var round = 0; round < _rounds; round++) {
+      await timer.worst('5,000-line diff scroll', () async {
+        for (var step = 0; step < 30; step++) {
+          scroll.jumpTo(scroll.pixels + (round.isEven ? 400 : -400));
+          await tester.pump(_frame);
+        }
+      });
+    }
+
+    _report('Pull request diff of 5,000 lines', await timer.collect());
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  // Over the in-memory GitHub: a repository of 3,000 files in 30 folders of 100.
+  testWidgets('Code tree of 3,000 files', (tester) async {
+    final fake = FakeBackend();
+    fake.github.treeList = [
+      const TreeEntry(path: 'README.md', kind: 'file', size: 120),
+      for (var folder = 0; folder < 30; folder++) ...[
+        TreeEntry(path: 'dir$folder', kind: 'dir'),
+        for (var file = 0; file < 100; file++)
+          TreeEntry(path: 'dir$folder/file$file.txt', kind: 'file', size: 100 + file),
+      ],
+    ];
+    await pumpShell(tester, backend: fake);
+    final workspace = shellWorkspace(tester);
+    final timer = FrameTimer();
+    for (var round = 0; round < _rounds; round++) {
+      workspace.openIssues();
+      await tester.pumpAndSettle();
+      await timer.worst('Code tree of 3,000 files open', () async {
+        workspace.openCode(localSection, CodeItem.files);
+        await tester.pump(_frame);
+        await tester.pumpAndSettle();
+        // Opens the first folder in place, with its 100 rows.
+        await tester.tap(find.text('dir0'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('dir0'));
+        await tester.pumpAndSettle();
+      });
+    }
+
+    _report('Code tree of 3,000 files', await timer.collect());
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

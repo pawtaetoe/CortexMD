@@ -48,6 +48,8 @@ void main() {
   }
 
   final body = find.descendant(of: find.byType(AdvancedSettings), matching: find.byType(Reveal));
+  // Settings' own heading, apart from the sidebar's GitHub group.
+  final github = find.descendant(of: find.byType(AdvancedSettings), matching: find.text('GitHub'));
 
   double opacityOf(WidgetTester tester) => tester
       .widget<FadeTransition>(
@@ -67,7 +69,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
 
     expect(opacityOf(tester), inInclusiveRange(0.01, 0.99));
-    expect(find.text('GitHub'), findsOneWidget);
+    expect(github, findsOneWidget);
 
     await tester.pumpAndSettle();
     expect(opacityOf(tester), 1);
@@ -81,7 +83,7 @@ void main() {
     await tester.tap(find.text('Advanced'));
     await tester.pump();
 
-    expect(find.text('GitHub'), findsNothing);
+    expect(github, findsNothing);
     expect(tester.getSize(body).height, 0);
   });
 
@@ -94,9 +96,9 @@ void main() {
 
     await tester.tap(find.text('Advanced'));
     await tester.pump();
-    expect(find.text('GitHub'), findsOneWidget);
+    expect(github, findsOneWidget);
     await tester.tap(find.text('Advanced'));
     await tester.pump();
-    expect(find.text('GitHub'), findsNothing);
+    expect(github, findsNothing);
   });
 }

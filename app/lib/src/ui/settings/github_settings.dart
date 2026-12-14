@@ -1,5 +1,6 @@
-// Settings → GitHub (docs/04 §2, §5): the work token and the repositories it mirrors, which
-// of them agents may write to, and the admin token for the repository admin screens. Tokens
+// Settings → GitHub (docs/04 §2, §5): the work token and the repositories it mirrors, read
+// only here (sections link them from the sidebar), which of them agents may write to, and the
+// admin token for the repository admin screens. Tokens
 // go in masked fields, are cleared once sent, and are never shown, logged or copied.
 import 'package:flutter/material.dart';
 
@@ -9,7 +10,6 @@ import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
-import '../popup.dart';
 import '../tokens.dart';
 import 'settings_parts.dart';
 
@@ -32,7 +32,6 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     with Loads<GitHubSettingsSection, (GitHubSettings, AdminSettings)> {
   final _token = TextEditingController();
   final _adminToken = TextEditingController();
-  final _repo = TextEditingController();
   String? _problem;
   var _busy = false;
 
@@ -48,7 +47,6 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     _adminToken.clear();
     _token.dispose();
     _adminToken.dispose();
-    _repo.dispose();
     super.dispose();
   }
 
@@ -62,7 +60,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
       await change();
       widget.workspace.notices.say(done);
       await reload();
-      widget.workspace.issues.open();
+      await widget.workspace.githubSettingsChanged();
     } on Object catch (error) {
       if (mounted) setState(() => _problem = failureWords(error));
     } finally {
@@ -109,37 +107,14 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
   void _setAgentRepos(List<String> repos) =>
       _run(() => _backend.github.setAgentRepos(repos), 'Repositories saved.');
 
-  void _addRepo(GitHubSettings settings, String repo) {
-    if (repo.isEmpty || settings.repos.contains(repo)) return;
-    _repo.clear();
-    _run(() => _backend.github.linkRepos('local', [repo]), 'Repositories saved.');
-  }
-
-  Future<void> _pick(BuildContext anchor, GitHubSettings settings) async {
-    final RepoChoices choices;
-    try {
-      choices = await _backend.github.availableRepos();
-    } on Object catch (error) {
-      setState(() => _problem = failureWords(error));
-      return;
-    }
-    final unpicked = choices.repos.where((repo) => !settings.repos.contains(repo.name)).toList();
-    if (choices.problem != null || unpicked.isEmpty) {
-      setState(
-        () => _problem = choices.problem != null
-            ? 'Couldn’t list your repositories. Type the name as owner/repository.'
-            : 'Every repository this token reaches is already chosen.',
-      );
-      return;
-    }
-    if (!anchor.mounted) return;
-    await showMenuFrom(anchor, [
-      for (final repo in unpicked.take(12))
-        MenuEntry(
-          '${repo.name}${repo.private ? ' (private)' : ''}',
-          () => _addRepo(settings, repo.name),
-        ),
-    ]);
+  // The sections `repo` is linked in, as the sidebar names them: Local first, then spaces.
+  String _linkedIn(GitHubSettings settings, String repo) {
+    final workspace = widget.workspace;
+    return [
+      if (settings.localRepos.contains(repo)) workspace.sidebar.section('local')?.name ?? 'Local',
+      for (final space in workspace.spaces.value)
+        if (space.repos.contains(repo)) space.name,
+    ].join(', ');
   }
 
   @override
@@ -192,77 +167,41 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
             'Repositories',
             style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
           ),
-          if (loaded.$1.repos.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: Space.xs),
-              child: Text(
-                'None yet. Add one to bring in its issues.',
-                style: TextStyle(fontSize: Font.ui, color: palette.muted),
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xs),
+            child: Text(
+              loaded.$1.repos.isEmpty
+                  ? 'None yet. Link one from a section’s ⋯ menu in the sidebar to bring in its '
+                        'issues.'
+                  : 'Linked from the sidebar: each section’s ⋯ menu adds or removes them.',
+              style: TextStyle(fontSize: Font.ui, color: palette.muted),
             ),
+          ),
           for (final repo in loaded.$1.repos)
             SettingsRow(
               label: repo,
-              detail: loaded.$1.agentRepos.contains(repo)
-                  ? 'Agents may file and edit issues here'
-                  : null,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Tooltip(
-                    message: 'Agents may write here',
-                    child: Switch(
-                      value: loaded.$1.agentRepos.contains(repo),
-                      activeTrackColor: palette.accentFill,
-                      onChanged: _busy
-                          ? null
-                          : (on) => _setAgentRepos(
-                              on
-                                  ? [...loaded.$1.agentRepos, repo]
-                                  : [
-                                      for (final each in loaded.$1.agentRepos)
-                                        if (each != repo) each,
-                                    ],
-                            ),
-                    ),
-                  ),
-                  const SizedBox(width: Space.sm),
-                  LabelButton(
-                    'Remove',
-                    onPressed: () => _run(
-                      () => _backend.github.unlinkRepo('local', repo),
-                      'Repositories saved.',
-                    ),
-                  ),
-                ],
+              detail: [
+                _linkedIn(loaded.$1, repo),
+                if (loaded.$1.agentRepos.contains(repo)) 'Agents may file and edit issues here',
+              ].join('\n'),
+              child: Tooltip(
+                message: 'Agents may write here',
+                child: Switch(
+                  value: loaded.$1.agentRepos.contains(repo),
+                  activeTrackColor: palette.accentFill,
+                  onChanged: _busy
+                      ? null
+                      : (on) => _setAgentRepos(
+                          on
+                              ? [...loaded.$1.agentRepos, repo]
+                              : [
+                                  for (final each in loaded.$1.agentRepos)
+                                    if (each != repo) each,
+                                ],
+                        ),
+                ),
               ),
             ),
-          const SizedBox(height: Space.sm),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: SettingsField(
-                  controller: _repo,
-                  label: 'Add a repository',
-                  hint: 'owner/name',
-                  onSubmitted: (text) => _addRepo(loaded.$1, text.trim()),
-                ),
-              ),
-              const SizedBox(width: Space.sm),
-              LabelButton(
-                'Add',
-                busy: _busy,
-                onPressed: () => _addRepo(loaded.$1, _repo.text.trim()),
-              ),
-              const SizedBox(width: Space.sm),
-              if (loaded.$1.token != 'none')
-                Builder(
-                  builder: (anchor) =>
-                      LabelButton('Pick…', onPressed: () => _pick(anchor, loaded.$1)),
-                ),
-            ],
-          ),
           const SizedBox(height: Space.lg),
           SettingsRow(
             label: 'Admin key',

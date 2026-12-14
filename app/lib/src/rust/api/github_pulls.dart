@@ -8,9 +8,125 @@ import 'github.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `detail`
+// These functions are ignored because they are not marked as `pub`: `detail`, `line_comment`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `RawPull`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`
+
+class LineComment {
+  final PlatformInt64 id;
+  final String path;
+  final PlatformInt64? line;
+  final String side;
+  final PlatformInt64? startLine;
+  final PlatformInt64? inReplyTo;
+  final String? author;
+  final String body;
+  final String createdAt;
+  final bool outdated;
+
+  const LineComment({
+    required this.id,
+    required this.path,
+    this.line,
+    required this.side,
+    this.startLine,
+    this.inReplyTo,
+    this.author,
+    required this.body,
+    required this.createdAt,
+    required this.outdated,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      path.hashCode ^
+      line.hashCode ^
+      side.hashCode ^
+      startLine.hashCode ^
+      inReplyTo.hashCode ^
+      author.hashCode ^
+      body.hashCode ^
+      createdAt.hashCode ^
+      outdated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LineComment &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          path == other.path &&
+          line == other.line &&
+          side == other.side &&
+          startLine == other.startLine &&
+          inReplyTo == other.inReplyTo &&
+          author == other.author &&
+          body == other.body &&
+          createdAt == other.createdAt &&
+          outdated == other.outdated;
+}
+
+class NewLineComment {
+  final String path;
+  final PlatformInt64 line;
+  final String side;
+  final PlatformInt64? startLine;
+  final String? startSide;
+  final String body;
+
+  const NewLineComment({
+    required this.path,
+    required this.line,
+    required this.side,
+    this.startLine,
+    this.startSide,
+    required this.body,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      line.hashCode ^
+      side.hashCode ^
+      startLine.hashCode ^
+      startSide.hashCode ^
+      body.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewLineComment &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          line == other.line &&
+          side == other.side &&
+          startLine == other.startLine &&
+          startSide == other.startSide &&
+          body == other.body;
+}
+
+class PullCommit {
+  final String sha;
+  final String title;
+  final String? author;
+  final String authoredAt;
+
+  const PullCommit({required this.sha, required this.title, this.author, required this.authoredAt});
+
+  @override
+  int get hashCode => sha.hashCode ^ title.hashCode ^ author.hashCode ^ authoredAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PullCommit &&
+          runtimeType == other.runtimeType &&
+          sha == other.sha &&
+          title == other.title &&
+          author == other.author &&
+          authoredAt == other.authoredAt;
+}
 
 class PullDetail {
   final PullSummary summary;
@@ -41,6 +157,87 @@ class PullDetail {
           createdAt == other.createdAt &&
           comments == other.comments &&
           changes == other.changes;
+}
+
+class PullEdit {
+  final String? title;
+  final String? body;
+  final String? state;
+  final String? base;
+
+  const PullEdit({this.title, this.body, this.state, this.base});
+
+  @override
+  int get hashCode => title.hashCode ^ body.hashCode ^ state.hashCode ^ base.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PullEdit &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          body == other.body &&
+          state == other.state &&
+          base == other.base;
+}
+
+class PullLive {
+  final String headSha;
+  final String? headRepo;
+  final bool? mergeable;
+  final String mergeableState;
+  final List<String> mergeMethods;
+  final String? blocked;
+  final bool canDeleteBranch;
+  final String mergeTitle;
+  final String mergeMessage;
+  final String squashTitle;
+  final String squashMessage;
+
+  const PullLive({
+    required this.headSha,
+    this.headRepo,
+    this.mergeable,
+    required this.mergeableState,
+    required this.mergeMethods,
+    this.blocked,
+    required this.canDeleteBranch,
+    required this.mergeTitle,
+    required this.mergeMessage,
+    required this.squashTitle,
+    required this.squashMessage,
+  });
+
+  @override
+  int get hashCode =>
+      headSha.hashCode ^
+      headRepo.hashCode ^
+      mergeable.hashCode ^
+      mergeableState.hashCode ^
+      mergeMethods.hashCode ^
+      blocked.hashCode ^
+      canDeleteBranch.hashCode ^
+      mergeTitle.hashCode ^
+      mergeMessage.hashCode ^
+      squashTitle.hashCode ^
+      squashMessage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PullLive &&
+          runtimeType == other.runtimeType &&
+          headSha == other.headSha &&
+          headRepo == other.headRepo &&
+          mergeable == other.mergeable &&
+          mergeableState == other.mergeableState &&
+          mergeMethods == other.mergeMethods &&
+          blocked == other.blocked &&
+          canDeleteBranch == other.canDeleteBranch &&
+          mergeTitle == other.mergeTitle &&
+          mergeMessage == other.mergeMessage &&
+          squashTitle == other.squashTitle &&
+          squashMessage == other.squashMessage;
 }
 
 class PullSummary {

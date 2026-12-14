@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
 
 class BranchInfo {
   final String repo;
@@ -54,6 +54,115 @@ class BranchInfo {
           isDefault == other.isDefault &&
           ahead == other.ahead &&
           behind == other.behind;
+}
+
+class JobInfo {
+  final PlatformInt64 id;
+  final String name;
+  final String status;
+  final String? conclusion;
+  final String? startedAt;
+  final PlatformInt64? durationSecs;
+  final List<StepInfo> steps;
+  final String url;
+
+  const JobInfo({
+    required this.id,
+    required this.name,
+    required this.status,
+    this.conclusion,
+    this.startedAt,
+    this.durationSecs,
+    required this.steps,
+    required this.url,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      status.hashCode ^
+      conclusion.hashCode ^
+      startedAt.hashCode ^
+      durationSecs.hashCode ^
+      steps.hashCode ^
+      url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JobInfo &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          status == other.status &&
+          conclusion == other.conclusion &&
+          startedAt == other.startedAt &&
+          durationSecs == other.durationSecs &&
+          steps == other.steps &&
+          url == other.url;
+}
+
+class JobLog {
+  final List<LogSection> sections;
+  final PlatformInt64? firstError;
+  final bool cut;
+  final String url;
+
+  const JobLog({required this.sections, this.firstError, required this.cut, required this.url});
+
+  @override
+  int get hashCode => sections.hashCode ^ firstError.hashCode ^ cut.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JobLog &&
+          runtimeType == other.runtimeType &&
+          sections == other.sections &&
+          firstError == other.firstError &&
+          cut == other.cut &&
+          url == other.url;
+}
+
+class LogLine {
+  final String text;
+  final bool error;
+  final PlatformInt64 depth;
+
+  const LogLine({required this.text, required this.error, required this.depth});
+
+  @override
+  int get hashCode => text.hashCode ^ error.hashCode ^ depth.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LogLine &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          error == other.error &&
+          depth == other.depth;
+}
+
+class LogSection {
+  final String title;
+  final List<LogLine> lines;
+  final bool hasError;
+
+  const LogSection({required this.title, required this.lines, required this.hasError});
+
+  @override
+  int get hashCode => title.hashCode ^ lines.hashCode ^ hasError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LogSection &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          lines == other.lines &&
+          hasError == other.hasError;
 }
 
 class RunInfo {
@@ -105,4 +214,26 @@ class RunInfo {
           createdAt == other.createdAt &&
           durationSecs == other.durationSecs &&
           url == other.url;
+}
+
+class StepInfo {
+  final PlatformInt64 number;
+  final String name;
+  final String status;
+  final String? conclusion;
+
+  const StepInfo({required this.number, required this.name, required this.status, this.conclusion});
+
+  @override
+  int get hashCode => number.hashCode ^ name.hashCode ^ status.hashCode ^ conclusion.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StepInfo &&
+          runtimeType == other.runtimeType &&
+          number == other.number &&
+          name == other.name &&
+          status == other.status &&
+          conclusion == other.conclusion;
 }

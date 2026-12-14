@@ -190,6 +190,18 @@ pub(crate) struct ListedEvent {
     pub end: String,
     pub time: Option<String>,
     pub end_time: Option<String>,
+    pub calendar: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedCalendar {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub side: String,
+    pub shared: bool,
+    pub level: String,
 }
 
 #[derive(Deserialize)]

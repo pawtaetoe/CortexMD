@@ -91,12 +91,14 @@ FakeBackend _backend() {
         ThreadComment(writer: 'grace', text: 'Does Thursday clash with the release train?'),
         ThreadComment(writer: 'ada', text: 'Not after the 14th; I checked.'),
       ],
+      onPage: false,
     ),
     ReviewThread(
       id: 'c2',
       title: '“looks much clearer”',
       change: ProposedChange(old: 'looks much clearer', new_: 'reads more clearly'),
       comments: [ThreadComment(writer: 'Agent', text: 'Plainer wording.')],
+      onPage: false,
     ),
   ];
   return backend;

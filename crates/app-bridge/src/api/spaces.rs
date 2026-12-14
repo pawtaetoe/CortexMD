@@ -35,7 +35,7 @@ pub struct AddedMember {
     pub invite: Option<SentInvite>,
 }
 
-// One version in a space's Recent changes: `at` in unix seconds, `name` who made it, `actor`
+// One version in a space's or a calendar's Recent changes: `at` in unix seconds, `name` who made it, `actor`
 // human, agent or sync, `path` as the app names it.
 pub struct SpaceChange {
     pub commit: String,
@@ -71,6 +71,17 @@ pub struct PageEditor {
 pub struct PageEditing {
     pub path: String,
     pub editors: Vec<PageEditor>,
+}
+
+pub(crate) fn space_change(change: ListedChange) -> SpaceChange {
+    SpaceChange {
+        commit: change.commit,
+        at: change.at,
+        path: change.path,
+        user: change.user,
+        name: change.name,
+        actor: change.actor,
+    }
 }
 
 fn space(space: app_core::spaces::Space) -> SpaceInfo {
@@ -231,17 +242,7 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
             let changes: Vec<ListedChange> = typed(app.space_changes(slug, before).await?)?;
-            Ok(changes
-                .into_iter()
-                .map(|change| SpaceChange {
-                    commit: change.commit,
-                    at: change.at,
-                    path: change.path,
-                    user: change.user,
-                    name: change.name,
-                    actor: change.actor,
-                })
-                .collect())
+            Ok(changes.into_iter().map(space_change).collect())
         })
         .await
     }

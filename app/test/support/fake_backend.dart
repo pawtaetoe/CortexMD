@@ -961,9 +961,11 @@ class FakeBackend implements Backend {
   String? failEdit;
   final calendarReads = <(String, String)>[];
 
+  // A calendar page's own date makes no event; every other dated page names its nearest
+  // calendar above it, as app-core does.
   List<CalendarEvent> get _events => [
     for (final MapEntry(key: path, value: props) in properties.entries)
-      if (props['date'] is String)
+      if (props['date'] is String && props['calendar'] != true)
         CalendarEvent(
           path: path,
           title: _titleOf(path) ?? 'Untitled',
@@ -971,8 +973,97 @@ class FakeBackend implements Backend {
           end: props['end'] as String? ?? props['date']! as String,
           time: props['time'] as String?,
           endTime: props['end_time'] as String?,
+          calendar: _calendarOf(path),
         ),
   ]..sort((a, b) => a.date.compareTo(b.date));
+
+  // The nearest page above `path` with `calendar: true`. Side prefixes hold no `/`, so a
+  // qualified path walks up as a plain one does.
+  String? _calendarOf(String path) {
+    var folder = path.substring(0, path.lastIndexOf('/').clamp(0, path.length));
+    while (folder.isNotEmpty) {
+      final page = '$folder.md';
+      if (properties[page]?['calendar'] == true) return page;
+      final up = folder.lastIndexOf('/');
+      folder = up < 0 ? '' : folder.substring(0, up);
+    }
+    return null;
+  }
+
+  static const calendarColors = [
+    'red',
+    'orange',
+    'amber',
+    'green',
+    'teal',
+    'blue',
+    'violet',
+    'pink',
+  ];
+  // Sharing and level by calendar path, where a test sets them; otherwise spaces and share
+  // roots are shared and every calendar is the user's own.
+  final calendarAccess = <String, (bool, CalendarLevel)>{};
+  // Activity by calendar path, newest first; `before` pages past the commit it names.
+  final calendarActivity = <String, List<SpaceChange>>{};
+  final calendarActivityReads = <(String, String?)>[];
+
+  @override
+  Future<List<CalendarInfo>> calendars() async => [
+    for (final MapEntry(key: path, value: props) in properties.entries)
+      if (props['calendar'] == true)
+        CalendarInfo(
+          path: path,
+          title: _titleOf(path) ?? 'Untitled',
+          color: calendarColors.contains(props['color']) ? props['color']! as String : null,
+          side: sideOf(path),
+          shared:
+              calendarAccess[path]?.$1 ??
+              (sideOf(path).startsWith('space:') || sideOf(path).startsWith('shared:')),
+          level: calendarAccess[path]?.$2 ?? CalendarLevel.owner,
+        ),
+  ]..sort((a, b) => a.path.compareTo(b.path));
+
+  @override
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  }) async {
+    if (title.trim().isEmpty) {
+      throw const BridgeError(code: 'PATH_INVALID', message: 'Name the calendar.');
+    }
+    if (!calendarColors.contains(color)) {
+      throw const BridgeError(code: 'PATH_INVALID', message: 'Choose one of the calendar colours.');
+    }
+    final path = _newPagePath(title.trim(), side, parent);
+    properties[path] = {'calendar': true, 'color': color};
+    return path;
+  }
+
+  @override
+  Future<List<SpaceChange>> calendarChanges(String path, {String? before}) async {
+    calendarActivityReads.add((path, before));
+    if (sideOf(path) == 'local') {
+      throw const BridgeError(
+        code: 'NOT_SYNCED',
+        message: 'Activity shows once the calendar is on Server.',
+      );
+    }
+    final all = calendarActivity[path] ?? const <SpaceChange>[];
+    if (before == null) return [...all];
+    final at = all.indexWhere((change) => change.commit == before);
+    return at < 0 ? const [] : all.sublist(at + 1);
+  }
+
+  // A new page titled `title` inside `parent`, or at the top of `side`.
+  String _newPagePath(String title, String side, String? parent) {
+    final path = parent == null
+        ? '${_prefix(side)}$title.md'
+        : '${parent.substring(0, parent.length - '.md'.length)}/$title.md';
+    _side(sideOf(path))[path] = title;
+    return path;
+  }
 
   @override
   Future<CalendarRange> calendar(String from, String to, String today) async {
@@ -1087,8 +1178,7 @@ class FakeBackend implements Backend {
     String? parent,
     required String side,
   }) async {
-    final path = '${_prefix(side)}$title.md';
-    _side(side)[path] = title;
+    final path = _newPagePath(title, side, parent);
     properties[path] = {'date': date, 'time': ?time, 'end_time': ?endTime};
     return path;
   }

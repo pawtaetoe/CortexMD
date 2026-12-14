@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use app_core::sides::Side;
+use app_core::vault_core::PAGE_THREAD_TITLE;
 use flutter_rust_bridge::frb;
 use serde::Deserialize;
 
@@ -46,12 +47,14 @@ pub struct ThreadComment {
 }
 
 // An open thread: `title` quotes its passage, `change` is set for an agent's suggestion.
+// `on_page`: a thread on the whole page, marking no passage (started with a blank anchor).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewThread {
     pub id: String,
     pub title: String,
     pub change: Option<ProposedChange>,
     pub comments: Vec<ThreadComment>,
+    pub on_page: bool,
 }
 
 // What a thread operation left: the page as this device has it now, and whether the
@@ -82,6 +85,7 @@ pub fn review_threads(review: String) -> Vec<ReviewThread> {
     cards
         .into_iter()
         .map(|card| ReviewThread {
+            on_page: card.title == PAGE_THREAD_TITLE,
             id: card.id,
             title: card.title,
             change: card.suggestion,
@@ -144,7 +148,7 @@ impl CortexApp {
     }
 
     // Starts a thread with `text` on `anchor`, a passage found once in one paragraph of the
-    // space or shared page at `path`.
+    // space or shared page at `path`; a blank `anchor` starts one on the whole page.
     pub async fn start_thread(
         &self,
         path: String,
@@ -259,7 +263,17 @@ mod tests {
         );
         assert_eq!(threads[1].change, None);
         assert_eq!(said(1), [("alice".to_owned(), "Why?".to_owned())]);
+        assert!(!threads[0].on_page && !threads[1].on_page);
         assert!(review_threads(String::new()).is_empty());
+    }
+
+    #[test]
+    fn a_thread_marking_no_passage_is_on_the_page() {
+        let review = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] On the page (`mode: comment_only` · `status: open`)\n> **bob:** Friday?\n<!-- cortex-review:end -->\n";
+        let threads = review_threads(review.to_owned());
+        assert_eq!(threads.len(), 1);
+        assert!(threads[0].on_page);
+        assert_eq!(threads[0].comments[0].text, "Friday?");
     }
 
     #[test]

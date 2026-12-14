@@ -40,6 +40,7 @@ CalendarEvent _movedEvent(CalendarEvent event, String date) {
     end: isMultiDay(event) ? addDays(event.end, shift) : date,
     time: event.time,
     endTime: event.endTime,
+    calendar: event.calendar,
   );
 }
 

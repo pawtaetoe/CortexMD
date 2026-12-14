@@ -76,6 +76,7 @@ void main() {
           agents: 'read_write',
           archived: false,
           members: 3,
+          repos: [],
         ),
       )
       ..pages['space:team'] = {

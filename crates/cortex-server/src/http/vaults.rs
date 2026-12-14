@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
 
-use crate::domain::directory::{AgentAccess, DeviceSession, Role, VaultAccess};
+use crate::domain::directory::{AgentAccess, DeviceSession, Role, VaultAccess, VaultKind};
 use crate::domain::shares::{self, Level};
 use crate::domain::vault_host::HostedVault;
 use crate::http::{ApiError, AppState, blocking};
@@ -33,16 +33,29 @@ struct VaultEntry {
     // Who shared a share root, by the name people see.
     #[serde(skip_serializing_if = "Option::is_none")]
     sharer: Option<String>,
+    // A space's linked GitHub repositories, `owner/name`, in the order they were linked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repos: Option<Vec<String>>,
 }
 
 pub async fn list(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
 ) -> Result<Json<VaultsResponse>, ApiError> {
-    let vaults = vaults_of(&state, &session).await?;
+    let directory = Arc::clone(&state.directory);
+    let user = session.user.clone();
+    let (vaults, mut repos) = blocking(move || {
+        Ok((
+            directory.vaults_of(&user)?,
+            directory.space_repos_of(&user)?,
+        ))
+    })
+    .await?;
     let mut vaults: Vec<VaultEntry> = vaults
         .into_iter()
         .map(|access| VaultEntry {
+            repos: (access.kind == VaultKind::Space)
+                .then(|| repos.remove(&access.vault_id).unwrap_or_default()),
             vault_id: access.vault_id,
             kind: access.kind.as_str(),
             name: access.name,
@@ -66,6 +79,7 @@ pub async fn list(
         },
         archived: false,
         sharer: Some(root.grant.owner.display_name),
+        repos: None,
     }));
     Ok(Json(VaultsResponse { vaults }))
 }

@@ -19,6 +19,7 @@ const _team = SpaceInfo(
   agents: 'read_write',
   archived: false,
   members: 2,
+  repos: [],
 );
 
 FakeBackend _withTeam() => FakeBackend(paired: true)
@@ -167,6 +168,7 @@ void main() {
           agents: 'read_write',
           archived: false,
           members: 2,
+          repos: [],
         ),
       );
     await pumpShell(tester, backend: backend);
@@ -187,6 +189,7 @@ void main() {
           agents: 'read_write',
           archived: true,
           members: 1,
+          repos: [],
         ),
       );
     await pumpShell(tester, backend: backend);

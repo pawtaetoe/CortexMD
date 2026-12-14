@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, McpClient, RecordingMailer, TestServer, bytes, idle_worker, json};
 use cortex_server::db::ServerDb;
+use cortex_server::db::spaces;
 use cortex_server::db::users::{self, NewUser};
 use cortex_server::domain::events::{PresenceUser, ServerEvent};
 use serde_json::{Value, json};
@@ -144,6 +145,7 @@ async fn a_space_is_created_renamed_deleted_and_restored() {
             "role": "owner",
             "agent_access": "read_write",
             "archived": false,
+            "repos": [],
         }),
     );
 
@@ -470,6 +472,187 @@ async fn a_viewer_cannot_push_and_an_archived_space_is_read_only() {
         .call(Method::DELETE, &space, Some(&alice), None)
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+// The space's links as `token`'s user lists them.
+async fn listed_repos(server: &TestServer, token: &str, vault_id: &str) -> Value {
+    find(&listed(server, token).await, vault_id).unwrap()["repos"].clone()
+}
+
+#[tokio::test]
+async fn only_the_owner_links_repositories_and_every_member_sees_them() {
+    let server = TestServer::start(&["bob", "carol", "dave"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let bob = server.paired_token("bob", "Phone").await;
+    let carol = server.paired_token("carol", "Phone").await;
+    let dave = server.paired_token("dave", "Phone").await;
+    let vault_id = create_space(&server, &alice, "Team").await;
+    for (user, role) in [("bob", "editor"), ("carol", "viewer")] {
+        add_member(
+            &server,
+            &alice,
+            &vault_id,
+            json!({ "user": user, "role": role }),
+        )
+        .await;
+    }
+    let repos = format!("{VAULTS}/{vault_id}/repos");
+    let link = |names: Value| json!({ "repos": names });
+
+    // Linked in order; a name already linked, in any case, is skipped.
+    let response = server
+        .call(
+            Method::POST,
+            &repos,
+            Some(&alice),
+            Some(link(json!(["Acme/App", "acme/api"]))),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json(response).await,
+        json!({ "repos": ["Acme/App", "acme/api"] })
+    );
+    let response = server
+        .call(
+            Method::POST,
+            &repos,
+            Some(&alice),
+            Some(link(json!(["acme/app", "acme/web"]))),
+        )
+        .await;
+    assert_eq!(
+        json(response).await,
+        json!({ "repos": ["Acme/App", "acme/api", "acme/web"] })
+    );
+    for token in [&alice, &bob, &carol] {
+        assert_eq!(
+            listed_repos(&server, token, &vault_id).await,
+            json!(["Acme/App", "acme/api", "acme/web"]),
+        );
+    }
+    // The personal vault carries no links.
+    assert_eq!(listed(&server, &alice).await[0].get("repos"), None);
+
+    // A bad name links nothing.
+    let (status, body) = refused(
+        &server,
+        Method::POST,
+        &repos,
+        &alice,
+        Some(link(json!(["acme/docs", "not a repo"]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["message"],
+        "That isn't a repository. Write it as owner/name."
+    );
+    assert_eq!(
+        listed_repos(&server, &alice, &vault_id).await,
+        json!(["Acme/App", "acme/api", "acme/web"]),
+    );
+
+    // Editors and viewers are refused; anyone else is told there is no such space.
+    let unlink_api = format!("{repos}/acme/api");
+    for token in [&bob, &carol] {
+        let (status, body) = refused(
+            &server,
+            Method::POST,
+            &repos,
+            token,
+            Some(link(json!(["acme/x"]))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["message"], "Only this space's owner can do that.");
+        let (status, _) = refused(&server, Method::DELETE, &unlink_api, token, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, _) = refused(
+        &server,
+        Method::POST,
+        &repos,
+        &dave,
+        Some(link(json!(["acme/x"]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = refused(&server, Method::DELETE, &unlink_api, &dave, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(find(&listed(&server, &dave).await, &vault_id).is_none());
+
+    // Unlinking matches any case and is idempotent.
+    let response = server
+        .call(
+            Method::DELETE,
+            &format!("{repos}/ACME/API"),
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json(response).await,
+        json!({ "repos": ["Acme/App", "acme/web"] })
+    );
+    let response = server
+        .call(Method::DELETE, &unlink_api, Some(&alice), None)
+        .await;
+    assert_eq!(
+        json(response).await,
+        json!({ "repos": ["Acme/App", "acme/web"] })
+    );
+
+    // Archived: the links stay listed but can't change.
+    let response = server
+        .call(
+            Method::POST,
+            &format!("{VAULTS}/{vault_id}/archive"),
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let (status, body) = refused(
+        &server,
+        Method::POST,
+        &repos,
+        &alice,
+        Some(link(json!(["acme/x"]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["message"],
+        "This space is archived, so it's read-only."
+    );
+    assert_eq!(
+        listed_repos(&server, &bob, &vault_id).await,
+        json!(["Acme/App", "acme/web"]),
+    );
+
+    // Deleted, the space keeps its links for a restore until it is purged with them.
+    let space = format!("{VAULTS}/{vault_id}");
+    let response = server
+        .call(Method::DELETE, &space, Some(&alice), None)
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let db = ServerDb::open(&server.data.server_db()).unwrap();
+    let links = || -> i64 {
+        db.conn()
+            .query_row(
+                "SELECT count(*) FROM space_repos WHERE vault_id = ?1",
+                [&vault_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(links(), 2);
+    spaces::set_deleted(db.conn(), &vault_id, Some(0)).unwrap();
+    let purged = server.directory.purge_deleted_spaces().unwrap();
+    assert_eq!(purged.len(), 1);
+    assert_eq!(links(), 0);
 }
 
 // The next presence event, skipping others.

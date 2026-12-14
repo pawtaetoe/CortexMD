@@ -9481,7 +9481,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SpaceInfo dco_decode_space_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6) throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7) throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return SpaceInfo(
       slug: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -9489,6 +9489,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       agents: dco_decode_String(arr[3]),
       archived: dco_decode_bool(arr[4]),
       members: dco_decode_u_32(arr[5]),
+      repos: dco_decode_list_String(arr[6]),
     );
   }
 
@@ -12464,6 +12465,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_agents = sse_decode_String(deserializer);
     var var_archived = sse_decode_bool(deserializer);
     var var_members = sse_decode_u_32(deserializer);
+    var var_repos = sse_decode_list_String(deserializer);
     return SpaceInfo(
       slug: var_slug,
       name: var_name,
@@ -12471,6 +12473,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       agents: var_agents,
       archived: var_archived,
       members: var_members,
+      repos: var_repos,
     );
   }
 
@@ -14855,6 +14858,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.agents, serializer);
     sse_encode_bool(self.archived, serializer);
     sse_encode_u_32(self.members, serializer);
+    sse_encode_list_String(self.repos, serializer);
   }
 
   @protected

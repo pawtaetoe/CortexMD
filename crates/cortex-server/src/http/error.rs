@@ -177,6 +177,16 @@ impl From<DirectoryError> for ApiError {
             DirectoryError::NotSpaceOwner => Self::denied("Only this space's owner can do that."),
             DirectoryError::GuestCreatingSpace => Self::denied("Guests can't create spaces."),
             DirectoryError::GuestOwner => Self::denied("A guest can't own a space."),
+            DirectoryError::ArchivedSpace => {
+                Self::denied("This space is archived, so it's read-only.")
+            }
+            DirectoryError::InvalidRepo => Self::Code(
+                ErrorCode::PathInvalid,
+                Some("That isn't a repository. Write it as owner/name.".to_owned()),
+            ),
+            DirectoryError::TooManyRepos(max) => {
+                Self::denied(&format!("A space links at most {max} repositories."))
+            }
             DirectoryError::SpaceSlugTaken => exists("Too many spaces are named like this one."),
             DirectoryError::AlreadyMember(_) => exists("They're already a member of this space."),
             DirectoryError::OwnerRole => {

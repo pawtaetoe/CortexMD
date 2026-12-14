@@ -160,7 +160,7 @@ pub fn deleted_before(conn: &Connection, before: i64) -> DbResult<Vec<SpaceRow>>
     statement.query_map([before], space)?.collect()
 }
 
-// Removes the space's row and, by cascade, its members.
+// Removes the space's row and, by cascade, its members and linked repositories.
 pub fn delete(conn: &Connection, vault_id: &str) -> DbResult<()> {
     conn.execute("DELETE FROM spaces WHERE vault_id = ?1", [vault_id])?;
     Ok(())
@@ -214,6 +214,46 @@ pub fn remove_member(conn: &Connection, vault_id: &str, user_id: i64) -> DbResul
         params![vault_id, user_id],
     )?;
     Ok(())
+}
+
+// Links `repo` to the space; a name already linked, in any case, stays as it was.
+pub fn add_repo(conn: &Connection, vault_id: &str, repo: &str) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO space_repos (vault_id, repo, added_at) VALUES (?1, ?2, ?3)
+        ON CONFLICT (vault_id, repo) DO NOTHING",
+        params![vault_id, repo, now()],
+    )?;
+    Ok(())
+}
+
+// Unlinks `repo`, matched ignoring case.
+pub fn remove_repo(conn: &Connection, vault_id: &str, repo: &str) -> DbResult<()> {
+    conn.execute(
+        "DELETE FROM space_repos WHERE vault_id = ?1 AND repo = ?2",
+        params![vault_id, repo],
+    )?;
+    Ok(())
+}
+
+// The space's linked repositories, in the order they were linked.
+pub fn repos(conn: &Connection, vault_id: &str) -> DbResult<Vec<String>> {
+    let mut statement =
+        conn.prepare("SELECT repo FROM space_repos WHERE vault_id = ?1 ORDER BY rowid")?;
+    statement.query_map([vault_id], |row| row.get(0))?.collect()
+}
+
+// `(vault_id, repo)` for every space `user_id` is a member of, each space's in link order.
+pub fn repos_of_user(conn: &Connection, user_id: i64) -> DbResult<Vec<(String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT r.vault_id, r.repo
+        FROM members m
+        JOIN space_repos r ON r.vault_id = m.vault_id
+        WHERE m.user_id = ?1
+        ORDER BY r.vault_id, r.rowid",
+    )?;
+    statement
+        .query_map([user_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
 }
 
 // The spaces `user_id` owns, deleted ones too.

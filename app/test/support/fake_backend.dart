@@ -1395,6 +1395,7 @@ class FakeBackend implements Backend {
     agents: 'read_write',
     archived: false,
     members: 1,
+    repos: const [],
   );
 
   @override
@@ -1493,6 +1494,7 @@ class FakeBackend implements Backend {
     agents: agents ?? space.agents,
     archived: space.archived,
     members: space.members,
+    repos: space.repos,
   );
 
   @override

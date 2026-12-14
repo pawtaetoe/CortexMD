@@ -8,7 +8,8 @@ use crate::api::app::{BridgeError, CortexApp};
 use crate::api::sharing::SentInvite;
 use crate::core_calls::{ListedChange, ListedDiff, ListedInvite, ListedMember, on_runtime, typed};
 
-// A space as listed: `role` owner, editor or viewer; `agents` read_write, read_only or none.
+// A space as listed: `role` owner, editor or viewer; `agents` read_write, read_only or none;
+// `repos` its linked GitHub repositories, `owner/name`, in link order.
 pub struct SpaceInfo {
     pub slug: String,
     pub name: String,
@@ -16,6 +17,7 @@ pub struct SpaceInfo {
     pub agents: String,
     pub archived: bool,
     pub members: u32,
+    pub repos: Vec<String>,
 }
 
 // `role` owner, editor or viewer; `guest` when they have no full account.
@@ -79,6 +81,7 @@ fn space(space: app_core::spaces::Space) -> SpaceInfo {
         agents: space.agents,
         archived: space.archived,
         members: space.members,
+        repos: space.repos,
     }
 }
 

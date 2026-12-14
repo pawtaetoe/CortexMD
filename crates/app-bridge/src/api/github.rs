@@ -185,8 +185,9 @@ struct RawConflict {
     theirs: Value,
 }
 
+// An outbox op as app-core sends it, before `change` words it.
 #[derive(Deserialize)]
-struct RawOp {
+pub(crate) struct RawOp {
     op_id: String,
     payload: Value,
     status: String,
@@ -225,7 +226,7 @@ fn field_text(value: &Value) -> String {
     }
 }
 
-fn change(op: RawOp) -> QueuedChange {
+pub(crate) fn change(op: RawOp) -> QueuedChange {
     QueuedChange {
         kind: op.payload["kind"].as_str().unwrap_or_default().to_owned(),
         op_id: op.op_id,
@@ -437,7 +438,7 @@ impl CortexApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::app::tests::started;
     use crate::runtime::runtime;
@@ -477,7 +478,7 @@ mod tests {
 
     // The mirror lives in the open vault's cache and opens just after launch; waits for it,
     // up to 2 s.
-    fn with_vault(dir: &std::path::Path) -> CortexApp {
+    pub(crate) fn with_vault(dir: &std::path::Path) -> CortexApp {
         std::fs::create_dir(dir.join("CortexMD")).unwrap();
         let app = started(dir);
         for _ in 0..200 {

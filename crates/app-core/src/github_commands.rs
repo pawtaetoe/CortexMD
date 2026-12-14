@@ -1,11 +1,11 @@
-// Settings → GitHub, the Issues view, issue chips and the issue detail (docs/04 §2–§4), over
+// Settings → GitHub, the Issues view, issue chips, the issue detail and pull requests, over
 // the app's mirror. Reads and writes reach only the mirror; queued writes go to GitHub on
 // the next round.
 
 use github_sync::{
     AvailableRepo, Board, BoardScope, Error, FieldValue, IssueBrief, IssueDetail, IssueDraft,
-    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Label, Mirror, Origin, Project, Queued,
-    RepoName, StateFilter,
+    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Label, Mirror, Origin, Project,
+    PullDetail, PullState, PullSummary, Queued, RepoName, StateFilter,
 };
 use serde::{Deserialize, Serialize};
 use vault_core::{ErrorCode, NoteDraft, YamlMapping};
@@ -26,6 +26,15 @@ const ADMIN_AS_WORK: &str = "That’s the admin token. Use a separate token for 
 pub enum StateChoice {
     Open,
     Closed,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullChoice {
+    Open,
+    Closed,
+    Merged,
     All,
 }
 
@@ -144,6 +153,15 @@ fn parse_issue(text: &str) -> CommandResult<IssueRef> {
         CommandError::new(
             ErrorCode::PathInvalid,
             "That isn’t an issue. Write it as owner/name#number.",
+        )
+    })
+}
+
+fn parse_pull(text: &str) -> CommandResult<IssueRef> {
+    IssueRef::parse(text.trim()).ok_or_else(|| {
+        CommandError::new(
+            ErrorCode::PathInvalid,
+            "That isn’t a pull request. Write it as owner/name#number.",
         )
     })
 }
@@ -385,6 +403,40 @@ impl App {
                 ));
             }
             mirror.set_field(&issue, &project, STATUS_FIELD, value, Origin::Human)
+        })
+        .await
+    }
+
+    // The pull requests of `repos`, newest updated first. No repositories, none.
+    pub async fn github_pulls(
+        &self,
+        repos: Vec<String>,
+        state: PullChoice,
+    ) -> CommandResult<Vec<PullSummary>> {
+        let repos = typed_repos(&repos)?;
+        let state = match state {
+            PullChoice::Open => Some(PullState::Open),
+            PullChoice::Closed => Some(PullState::Closed),
+            PullChoice::Merged => Some(PullState::Merged),
+            PullChoice::All => None,
+        };
+        read(self, move |mirror| mirror.pulls(&repos, state)).await
+    }
+
+    pub async fn github_pull(&self, pull: String) -> CommandResult<PullDetail> {
+        let pull = parse_pull(&pull)?;
+        read(self, move |mirror| mirror.pull(&pull)).await
+    }
+
+    // Queued; shown pending on the pull request until the next round sends it.
+    pub async fn github_comment_on_pull(
+        &self,
+        pull: String,
+        body: String,
+    ) -> CommandResult<Queued> {
+        let pull = parse_pull(&pull)?;
+        write(self, move |mirror| {
+            mirror.comment_on_pull(&pull, &body, Origin::Human)
         })
         .await
     }

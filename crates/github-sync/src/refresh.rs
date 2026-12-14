@@ -12,8 +12,8 @@ use crate::mirror::{Mirror, keep, remote};
 use crate::model::{IssueState, RefreshReport};
 use crate::reads::FieldOption;
 use crate::remote::{
-    FIELD_VALUE_NODES, FieldValueNode, Login, Named, Nodes, Remote, RemoteComment, RemoteIssue,
-    Titled, decode,
+    CommentNode, FIELD_VALUE_NODES, FieldValueNode, Login, Named, Nodes, Remote, RemoteComment,
+    RemoteIssue, Titled, decode,
 };
 use crate::tables;
 
@@ -105,17 +105,30 @@ struct FieldNode {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Page<T> {
-    page_info: PageInfo,
+pub(crate) struct Page<T> {
+    pub page_info: PageInfo,
     #[serde(default = "Vec::new")]
-    nodes: Vec<T>,
+    pub nodes: Vec<T>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PageInfo {
+pub(crate) struct PageInfo {
     has_next_page: bool,
     end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    // The cursor to ask for the next page from, if there is one.
+    pub fn next(self) -> Option<String> {
+        match self {
+            PageInfo {
+                has_next_page: true,
+                end_cursor: Some(end),
+            } => Some(end),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -151,15 +164,6 @@ struct RepoLink {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CommentNode {
-    id: String,
-    body: String,
-    created_at: String,
-    author: Option<Login>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ItemNode {
     id: String,
     updated_at: String,
@@ -171,11 +175,20 @@ impl Mirror {
     // Refreshes each repository in turn; one GitHub refuses or can't reach is reported and
     // the rest still run, but a rate limit holds every request after it.
     pub fn refresh(&mut self, repos: &[RepoName]) -> Result<RefreshReport> {
+        self.each_repo(repos, refresh_repo)
+    }
+
+    // Runs `step` on each repository in turn, as `refresh` does.
+    pub(crate) fn each_repo(
+        &mut self,
+        repos: &[RepoName],
+        step: impl Fn(&mut Connection, &Remote, &RepoName, &mut RefreshReport) -> Result<()>,
+    ) -> Result<RefreshReport> {
         let remote = remote(&self.conn, self.api.as_deref(), now_secs())?;
         let mut report = RefreshReport::default();
         let mut result = Ok(());
         for repo in repos {
-            match refresh_repo(&mut self.conn, &remote, repo, &mut report) {
+            match step(&mut self.conn, &remote, repo, &mut report) {
                 Ok(()) => {}
                 Err(Error::Api(error)) => report.failed.push((repo.clone(), error.to_string())),
                 Err(error) => {
@@ -232,12 +245,9 @@ fn refresh_repo(
             set_cursor(&tx, &scope, &newest)?;
         }
         tx.commit()?;
-        match page.page_info {
-            PageInfo {
-                has_next_page: true,
-                end_cursor: Some(end),
-            } => after = Some(end),
-            _ => break,
+        after = page.page_info.next();
+        if after.is_none() {
+            break;
         }
     }
     for project in projects {
@@ -368,12 +378,7 @@ fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()
         .map(|comments| comments.nodes)
         .unwrap_or_default()
         .into_iter()
-        .map(|comment| RemoteComment {
-            id: comment.id,
-            author: comment.author.map(|author| author.login),
-            body: comment.body,
-            created_at: comment.created_at,
-        })
+        .map(CommentNode::into_comment)
         .collect();
     tables::replace_comments(conn, &target, &comments)?;
     let children: Vec<IssueRef> = node
@@ -433,12 +438,9 @@ fn refresh_project(
             report.items += 1;
         }
         tx.commit()?;
-        match page.page_info {
-            PageInfo {
-                has_next_page: true,
-                end_cursor: Some(end),
-            } => after = Some(end),
-            _ => break,
+        after = page.page_info.next();
+        if after.is_none() {
+            break;
         }
     }
     let tx = conn.transaction()?;
@@ -481,7 +483,7 @@ fn store_item(conn: &Connection, project: &str, item: ItemNode) -> Result<()> {
     Ok(())
 }
 
-fn cursor(conn: &Connection, scope: &str) -> Result<Option<String>> {
+pub(crate) fn cursor(conn: &Connection, scope: &str) -> Result<Option<String>> {
     let at = conn
         .query_row(
             "SELECT updated_at FROM sync_cursors WHERE scope = ?1",
@@ -492,7 +494,7 @@ fn cursor(conn: &Connection, scope: &str) -> Result<Option<String>> {
     Ok(at)
 }
 
-fn set_cursor(conn: &Connection, scope: &str, updated_at: &str) -> Result<()> {
+pub(crate) fn set_cursor(conn: &Connection, scope: &str, updated_at: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_cursors (scope, updated_at) VALUES (?1, ?2)
          ON CONFLICT (scope) DO UPDATE SET updated_at = excluded.updated_at",

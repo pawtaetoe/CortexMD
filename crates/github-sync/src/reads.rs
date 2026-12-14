@@ -17,7 +17,7 @@ use crate::outbox;
 // The project field boards group by.
 pub(crate) const STATUS_FIELD: &str = "Status";
 // Comments an issue's detail shows, newest kept.
-const DETAIL_COMMENTS: i64 = 10;
+pub(crate) const DETAIL_COMMENTS: i64 = 10;
 // Most issues one board lists.
 const BOARD_LIMIT: i64 = 1000;
 // An issue's columns as `summary` reads them, from `issues i`.
@@ -374,14 +374,14 @@ pub(crate) fn key(issue: &IssueRef) -> (&str, String) {
 }
 
 // `count` numbered placeholders from `?first`, for an `IN (…)` list.
-fn placeholders(first: usize, count: usize) -> String {
+pub(crate) fn placeholders(first: usize, count: usize) -> String {
     (first..first + count)
         .map(|at| format!("?{at}"))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn repo_values(repos: &[RepoName]) -> impl Iterator<Item = Value> + '_ {
+pub(crate) fn repo_values(repos: &[RepoName]) -> impl Iterator<Item = Value> + '_ {
     repos
         .iter()
         .map(|repo| Value::Text(repo.as_str().to_owned()))
@@ -427,7 +427,7 @@ pub(crate) fn json_value<T: DeserializeOwned>(column: usize, json: &str) -> rusq
     })
 }
 
-fn parsed<T>(column: usize, value: Option<T>, text: &str) -> rusqlite::Result<T> {
+pub(crate) fn parsed<T>(column: usize, value: Option<T>, text: &str) -> rusqlite::Result<T> {
     value.ok_or_else(|| {
         let error = std::io::Error::other(format!("{text} isn't valid here"));
         rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))

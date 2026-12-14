@@ -1,5 +1,6 @@
-// The GitHub Work tier (docs/04 §3): a local mirror of issues and projects, readable and
-// editable offline, with an outbox of queued edits replayed in order when GitHub answers.
+// The GitHub Work tier (docs/04 §3): a local mirror of issues, projects and pull requests,
+// readable and editable offline, with an outbox of queued edits replayed in order when GitHub
+// answers.
 // The Admin tier (docs/04 §5) reaches GitHub directly and keeps nothing.
 
 mod admin;
@@ -12,6 +13,8 @@ mod mirror;
 mod model;
 mod ops;
 mod outbox;
+mod pull_reads;
+mod pull_refresh;
 mod reads;
 mod refresh;
 mod remote;
@@ -33,8 +36,9 @@ pub use fixture::{Exchange, FixtureApi, Reply};
 pub use http::HttpApi;
 pub use mirror::Mirror;
 pub use model::{
-    Board, BoardColumn, BoardScope, Capabilities, Comment, IssueBrief, IssueDetail, IssueState,
-    IssueSummary, Label, Project, ProjectStatus, RefreshReport, StateFilter,
+    Board, BoardColumn, BoardScope, Capabilities, Checks, Comment, IssueBrief, IssueDetail,
+    IssueState, IssueSummary, Label, Project, ProjectStatus, PullDetail, PullState, PullSummary,
+    RefreshReport, Review, StateFilter,
 };
 pub use ops::{
     FieldConflict, FieldEdit, FieldValue, IssueDraft, IssueEdit, IssueField, Keep, OpPayload,

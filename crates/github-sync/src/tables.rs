@@ -3,14 +3,23 @@
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
-use vault_core::IssueRef;
+use vault_core::{IssueNumber, IssueRef};
 
 use crate::clock::iso;
 use crate::error::Result;
-use crate::model::IssueState;
+use crate::model::{Checks, IssueState, Review};
 use crate::ops::{FieldValue, IssueField, OpPayload};
 use crate::outbox;
-use crate::remote::{RemoteComment, RemoteIssue};
+use crate::remote::{RemoteComment, RemoteIssue, RemotePull};
+
+// A pull request's number as its tables key it; none for an offline name, which no pull
+// request has.
+pub(crate) fn pull_number(pull: &IssueRef) -> Option<i64> {
+    match pull.number {
+        IssueNumber::Real(number) => i64::try_from(number).ok(),
+        IssueNumber::Local(_) => None,
+    }
+}
 
 // A queued comment's id until GitHub gives it one.
 pub(crate) fn local_comment_id(op_id: &str) -> String {
@@ -87,6 +96,82 @@ pub(crate) fn insert_comment(
 pub(crate) fn drop_local_comment(conn: &Connection, op_id: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM comments WHERE id = ?1",
+        [local_comment_id(op_id)],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn upsert_pull(conn: &Connection, pull: &RemotePull) -> Result<()> {
+    conn.execute(
+        "INSERT INTO pull_requests (repo, number, node_id, title, body, state, draft, author,
+             head, base, review, checks, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+         ON CONFLICT (repo, number) DO UPDATE SET repo = excluded.repo,
+             node_id = excluded.node_id, title = excluded.title, body = excluded.body,
+             state = excluded.state, draft = excluded.draft, author = excluded.author,
+             head = excluded.head, base = excluded.base, review = excluded.review,
+             checks = excluded.checks, created_at = excluded.created_at,
+             updated_at = excluded.updated_at",
+        params![
+            pull.repo.as_str(),
+            pull.number as i64,
+            pull.node_id,
+            pull.title,
+            pull.body,
+            pull.state.as_str(),
+            pull.draft,
+            pull.author,
+            pull.head,
+            pull.base,
+            pull.review.map(Review::as_str),
+            pull.checks.map(Checks::as_str),
+            pull.created_at,
+            pull.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+// GitHub's latest comments on a pull request in place of those mirrored, keeping queued ones.
+pub(crate) fn replace_pr_comments(
+    conn: &Connection,
+    pull: &IssueRef,
+    comments: &[RemoteComment],
+) -> Result<()> {
+    conn.execute(
+        "DELETE FROM pr_comments WHERE repo = ?1 AND number = ?2 AND id NOT LIKE 'local-%'",
+        params![pull.repo.as_str(), pull_number(pull)],
+    )?;
+    for comment in comments {
+        insert_pr_comment(conn, pull, comment)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn insert_pr_comment(
+    conn: &Connection,
+    pull: &IssueRef,
+    comment: &RemoteComment,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO pr_comments (id, repo, number, author, body, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            comment.id,
+            pull.repo.as_str(),
+            pull_number(pull),
+            comment.author,
+            comment.body,
+            comment.created_at,
+        ],
+    )?;
+    Ok(())
+}
+
+// A queued pull request comment, once GitHub has it or refused it.
+pub(crate) fn drop_local_pr_comment(conn: &Connection, op_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM pr_comments WHERE id = ?1",
         [local_comment_id(op_id)],
     )?;
     Ok(())
@@ -183,6 +268,15 @@ pub(crate) fn apply(
             value,
             ..
         } => set_field_value(conn, item_id, field_id, value)?,
+        OpPayload::CommentOnPull { body } => {
+            let comment = RemoteComment {
+                id: local_comment_id(op_id),
+                author: None,
+                body: body.clone(),
+                created_at: iso(created_at),
+            };
+            insert_pr_comment(conn, target, &comment)?;
+        }
     }
     Ok(())
 }
@@ -211,6 +305,7 @@ pub(crate) fn revert(
             base,
             ..
         } => set_field_value(conn, item_id, field_id, base)?,
+        OpPayload::CommentOnPull { .. } => drop_local_pr_comment(conn, op_id)?,
     }
     reapply_pending(conn, Some(target))
 }

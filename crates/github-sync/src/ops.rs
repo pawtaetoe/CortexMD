@@ -169,6 +169,10 @@ pub enum OpPayload {
         base: FieldValue,
         value: FieldValue,
     },
+    // On a pull request, whose op targets `owner/repo#number`; append-only like `Comment`.
+    CommentOnPull {
+        body: String,
+    },
 }
 
 impl OpPayload {
@@ -180,6 +184,7 @@ impl OpPayload {
             Self::SubIssueAdd { .. } => "sub_issue_add",
             Self::SubIssueRemove { .. } => "sub_issue_remove",
             Self::SetField { .. } => "set_field",
+            Self::CommentOnPull { .. } => "comment_on_pull",
         }
     }
 }

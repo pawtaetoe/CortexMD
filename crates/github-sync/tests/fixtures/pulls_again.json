@@ -1,0 +1,68 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "body_contains": ["query RepoPulls", "\"after\":null"],
+    "response": {
+      "status": 200,
+      "body": { "data": { "repository": { "nameWithOwner": "o/r", "pullRequests": {
+        "pageInfo": { "hasNextPage": true, "endCursor": "q1" },
+        "nodes": [
+          {
+            "id": "PR_10",
+            "number": 10,
+            "title": "Try a new sync, again",
+            "body": "",
+            "state": "OPEN",
+            "isDraft": false,
+            "merged": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "updatedAt": "2026-12-06T09:00:00Z",
+            "author": null,
+            "headRefName": "sync-experiment",
+            "baseRefName": "main",
+            "reviewDecision": "REVIEW_REQUIRED",
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "EXPECTED" } } }] },
+            "comments": { "nodes": [] }
+          },
+          {
+            "id": "PR_12",
+            "number": 12,
+            "title": "Add the week view",
+            "body": "Closes #1",
+            "state": "OPEN",
+            "isDraft": false,
+            "merged": false,
+            "createdAt": "2026-12-04T09:00:00Z",
+            "updatedAt": "2026-12-05T10:00:00Z",
+            "author": { "login": "ada" },
+            "headRefName": "week-view",
+            "baseRefName": "main",
+            "reviewDecision": "REVIEW_REQUIRED",
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE" } } }] },
+            "comments": { "nodes": [
+              { "id": "IC_1", "body": "Looks close", "createdAt": "2026-12-05T09:00:00Z", "author": { "login": "grace" } }
+            ] }
+          },
+          {
+            "id": "PR_11",
+            "number": 11,
+            "title": "Not written again",
+            "body": "",
+            "state": "MERGED",
+            "isDraft": false,
+            "merged": true,
+            "createdAt": "2026-12-03T09:00:00Z",
+            "updatedAt": "2026-12-04T10:00:00Z",
+            "author": { "login": "o" },
+            "headRefName": "share-link",
+            "baseRefName": "main",
+            "reviewDecision": "APPROVED",
+            "commits": { "nodes": [] },
+            "comments": { "nodes": [] }
+          }
+        ]
+      } } } }
+    }
+  }
+]

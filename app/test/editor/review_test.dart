@@ -60,6 +60,7 @@ const _thread = ReviewThread(
     ThreadComment(writer: 'Agent', text: 'Shorter, perhaps?'),
     ThreadComment(writer: 'Ada', text: 'Agreed.'),
   ],
+  onPage: false,
 );
 
 FakeBackend _reviewed({PageRights? rights}) {
@@ -164,7 +165,7 @@ void main() {
     final backend = _reviewed();
     backend.threads['review'] = [
       _thread,
-      const ReviewThread(id: 'c2', title: '“line”', comments: []),
+      const ReviewThread(id: 'c2', title: '“line”', comments: [], onPage: false),
     ];
     final body = {
       'type': 'doc',
@@ -216,6 +217,7 @@ void main() {
           ThreadComment(writer: 'grace', text: 'Shorter, perhaps?'),
           ThreadComment(writer: 'ada', text: 'Agreed.'),
         ],
+        onPage: false,
       ),
     ];
     final (editor, _) = await openPage(tester, _body, backend: backend);

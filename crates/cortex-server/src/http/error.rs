@@ -68,6 +68,7 @@ pub fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::Busy
         | ErrorCode::NotReadable
         | ErrorCode::ServerOffline
+        | ErrorCode::NotSynced
         | ErrorCode::RepoNotAllowed => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

@@ -148,6 +148,15 @@ pub struct CalendarEvent {
     pub dates: EventDates,
 }
 
+// A calendar page (`calendar: true`) with its frontmatter `color`, as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarPage {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+}
+
 // A dated task with its page, and the page's hash for ticking it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarTask {
@@ -680,12 +689,14 @@ impl IndexDb {
     }
 
     // Events on any day from `from` to `to` (`YYYY-MM-DD`, inclusive), by start day, all-day
-    // first, then by time and title. Templates hold no events or tasks.
+    // first, then by time and title. Templates hold no events or tasks, and a calendar
+    // page's own date makes no event.
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
         let mut statement = self.conn.prepare(
             "SELECT n.path, n.title, n.icon, e.date, e.end_date, e.time, e.end_time
              FROM events e JOIN notes n ON n.id = e.note_id
              WHERE e.date <= ?2 AND e.end_date >= ?1 AND NOT n.template
+               AND json_type(n.properties, '$.calendar') IS NOT 'true'
              ORDER BY e.date, e.time, n.title LIMIT ?3",
         )?;
         let rows = statement.query_map(params![from, to, CALENDAR_LIMIT], |row| {
@@ -699,6 +710,28 @@ impl IndexDb {
                     time: row.get(5)?,
                     end_time: row.get(6)?,
                 },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Pages with `calendar: true`, by path; `color` only when it is text. Templates aren't
+    // calendars.
+    pub fn calendars(&self) -> Result<Vec<CalendarPage>> {
+        let mut statement = self.conn.prepare(
+            "SELECT path, title, icon,
+                    CASE WHEN json_type(properties, '$.color') = 'text'
+                         THEN json_extract(properties, '$.color') END
+             FROM notes
+             WHERE json_type(properties, '$.calendar') = 'true' AND NOT template
+             ORDER BY path LIMIT ?1",
+        )?;
+        let rows = statement.query_map([CALENDAR_LIMIT], |row| {
+            Ok(CalendarPage {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                icon: row.get(2)?,
+                color: row.get(3)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1177,6 +1210,41 @@ mod tests {
             properties,
             serde_json::json!({ "title": "Alpha", "status": "done" })
         );
+    }
+
+    #[test]
+    fn calendars_are_pages_with_calendar_true_and_their_own_date_is_no_event() {
+        let (_dir, mut db) = open();
+        let notes = [
+            (
+                "family.md",
+                "---\ntitle: Family\ncalendar: true\ncolor: teal\ndate: 2026-12-07\n---\n",
+            ),
+            ("family/dinner.md", "---\ndate: 2026-12-07\n---\n"),
+            ("work.md", "---\ncalendar: true\ncolor: 3\n---\n"),
+            ("quoted.md", "---\ncalendar: \"true\"\n---\n"),
+            ("off.md", "---\ncalendar: false\ndate: 2026-12-07\n---\n"),
+            ("Templates/cal.md", "---\ncalendar: true\n---\n"),
+        ];
+        for (path, text) in notes {
+            index_note(&mut db, path, text);
+        }
+        let calendars = db.calendars().unwrap();
+        let listed: Vec<(&str, &str, Option<&str>)> = calendars
+            .iter()
+            .map(|c| (c.path.as_str(), c.title.as_str(), c.color.as_deref()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("family.md", "Family", Some("teal")),
+                ("work.md", "work", None)
+            ]
+        );
+        let events = db.events_between("2026-12-07", "2026-12-07").unwrap();
+        let mut paths: Vec<&str> = events.iter().map(|e| e.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, ["family/dinner.md", "off.md"]);
     }
 
     #[test]

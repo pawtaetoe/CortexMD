@@ -213,6 +213,20 @@ abstract interface class Backend implements EditorBackend {
     required String side,
   });
 
+  // Every calendar page on every open side, with its colour, side, sharing and level.
+  Future<List<CalendarInfo>> calendars();
+
+  // A new calendar page in swatch `color`, inside `parent` or at the top of `side`; its path.
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  });
+
+  // The newest changes to a page and the pages below it; NOT_SYNCED for a Local page.
+  Future<List<SpaceChange>> calendarChanges(String path, {String? before});
+
   // Sets or removes frontmatter keys of the page as it is now; its new rev.
   Future<String> editProperties(String path, List<PropertyEdit> edits);
 
@@ -636,6 +650,21 @@ class RustBackend implements Backend {
     parent: parent,
     side: side,
   );
+
+  @override
+  Future<List<CalendarInfo>> calendars() => _app.calendars();
+
+  @override
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  }) => _app.createCalendar(title: title, color: color, side: side, parent: parent);
+
+  @override
+  Future<List<SpaceChange>> calendarChanges(String path, {String? before}) =>
+      _app.calendarChanges(path: path, before: before);
 
   @override
   Future<String> editProperties(String path, List<PropertyEdit> edits) =>

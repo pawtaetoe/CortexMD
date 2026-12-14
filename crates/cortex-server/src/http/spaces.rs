@@ -1,6 +1,7 @@
 // Shared spaces (docs/06 §2, §6, §8): `POST /api/v1/spaces`, and on `/vaults/{vault_id}`
 // the owner's rename, agent access, archive, delete, transfer and repository links, plus
-// presence and Recent Changes for any member. New routes speak camelCase.
+// presence and Recent Changes for any member. Recent Changes also serve the user's own vault
+// and, filtered to the caller's visible set, a share root. New routes speak camelCase.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use vault_core::VaultPath;
+use vault_core::{ErrorCode, VaultPath};
 
 use crate::domain::directory::DeviceSession;
 use crate::domain::git::is_commit_id;
@@ -56,9 +57,11 @@ pub struct Heartbeat {
     path: Option<String>,
 }
 
+// `under`: a note path; only changes to it and its sub-pages.
 #[derive(Deserialize)]
 pub struct ChangesQuery {
     before: Option<String>,
+    under: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -203,23 +206,43 @@ pub async fn changes(
     Path(vault_id): Path<String>,
     Query(query): Query<ChangesQuery>,
 ) -> Result<Json<Vec<Change>>, ApiError> {
-    let (vault, _) = accessible(&state, &session, &vault_id).await?;
     if let Some(before) = &query.before
         && !is_commit_id(before)
     {
         return Err(ApiError::not_found("commit"));
     }
-    let git = Arc::clone(&state.git);
+    let under = query.under.as_deref().map(VaultPath::parse).transpose()?;
+    if under.as_ref().is_some_and(|path| !path.is_note()) {
+        return Err(ApiError::Code(
+            ErrorCode::PathInvalid,
+            Some("under is a note path".to_owned()),
+        ));
+    }
+    let changes = match is_share_root(&vault_id) {
+        true => share_root::changes(&state, &session.user, &vault_id, under, query.before).await?,
+        false => {
+            let (vault, _) = accessible(&state, &session, &vault_id).await?;
+            let (git, root) = (Arc::clone(&state.git), vault.root.clone());
+            blocking(move || {
+                let under = under.as_ref().map(history::page_and_below);
+                let under = under.unwrap_or_default();
+                Ok(history::recent_changes(
+                    &git,
+                    &root,
+                    query.before.as_deref(),
+                    &under,
+                )?)
+            })
+            .await?
+        }
+    };
     let directory = Arc::clone(&state.directory);
-    let root = vault.root.clone();
-    let (changes, names) = blocking(move || {
-        let changes = history::recent_changes(&git, &root, query.before.as_deref())?;
-        let names: HashMap<String, String> = directory
+    let names: HashMap<String, String> = blocking(move || {
+        Ok(directory
             .users()?
             .into_iter()
             .map(|user| (user.name, user.display_name))
-            .collect();
-        Ok((changes, names))
+            .collect())
     })
     .await?;
     Ok(Json(

@@ -49,13 +49,11 @@ fn check(state: &App, side: &Side, op: &CommentOp) -> CommandResult<()> {
     match may_comment {
         None => Err(CommandError::new(ErrorCode::NotFound, NOT_OPEN)),
         Some(false) => Err(CommandError::new(ErrorCode::PolicyDenied, CANT_COMMENT)),
+        // A blank anchor starts a thread on the whole page.
         Some(true) => match op {
-            CommentOp::Start { anchor, text }
-                if anchor.trim().is_empty() || text.trim().is_empty() =>
+            CommentOp::Start { text, .. } | CommentOp::Reply { text, .. }
+                if text.trim().is_empty() =>
             {
-                Err(CommandError::new(ErrorCode::PathInvalid, EMPTY))
-            }
-            CommentOp::Reply { text, .. } if text.trim().is_empty() => {
                 Err(CommandError::new(ErrorCode::PathInvalid, EMPTY))
             }
             _ => Ok(()),

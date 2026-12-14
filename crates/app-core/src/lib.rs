@@ -18,6 +18,7 @@ mod agent_host;
 #[cfg(any(feature = "desktop", test))]
 mod agent_token;
 mod app;
+pub mod calendar_commands;
 pub mod capture;
 pub mod commands;
 mod comment_queue;

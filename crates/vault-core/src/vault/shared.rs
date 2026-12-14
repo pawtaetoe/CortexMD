@@ -399,6 +399,58 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_with_no_quote_is_on_the_whole_page_even_one_with_no_body() {
+        let (_dir, mut vault) = setup();
+        let event = "---\ndate: 2026-12-19\n---\n";
+        put(&mut vault, "rehearsal.md", event);
+        let path = VaultPath::parse("rehearsal.md").unwrap();
+        let start = |text: &str| CommentOp::Start {
+            quote: " ".to_owned(),
+            text: text.to_owned(),
+        };
+        let Commented::Thread(Some(thread)) = vault
+            .comment(&path, &start("Bring the music."), "bob", None, &human())
+            .unwrap()
+        else {
+            panic!("no thread");
+        };
+        assert_eq!(thread.title, crate::notes::review::PAGE_THREAD_TITLE);
+        assert_eq!(thread.comments[0].text, "Bring the music.");
+        let stored = text(&vault, "rehearsal.md");
+        assert!(!stored.contains("<mark"), "{stored}");
+        assert!(stored.starts_with(event), "{stored}");
+        let reply = CommentOp::Reply {
+            thread: thread.id.clone(),
+            text: "Will do.".to_owned(),
+        };
+        let Commented::Thread(Some(replied)) = vault
+            .comment(&path, &reply, "alice", None, &human())
+            .unwrap()
+        else {
+            panic!("thread gone");
+        };
+        assert_eq!(replied.comments.len(), 2);
+        // A second one gets its own id; an empty comment is refused.
+        let Commented::Thread(Some(second)) = vault
+            .comment(&path, &start("And chairs."), "bob", None, &human())
+            .unwrap()
+        else {
+            panic!("no thread");
+        };
+        assert_ne!(second.id, thread.id);
+        let empty = vault.comment(&path, &start(" "), "bob", None, &human());
+        assert!(matches!(empty, Err(VaultError::PathInvalid { .. })));
+        // Resolving takes the threads away and leaves the page as it was.
+        for id in [thread.id, second.id] {
+            let resolve = CommentOp::Resolve { thread: id };
+            vault
+                .comment(&path, &resolve, "alice", None, &human())
+                .unwrap();
+        }
+        assert_eq!(text(&vault, "rehearsal.md"), event);
+    }
+
+    #[test]
     fn a_guest_quote_never_matches_hidden_link_text() {
         let (_dir, mut vault) = setup();
         put(

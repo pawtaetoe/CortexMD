@@ -1,14 +1,20 @@
-// The Calendar and the property writes of a page's folder views (docs/03 §4 items 3 and 9),
-// through app-core; every change is one of app-core's property writes or page creates.
+// The Calendar with its calendars and their activity, and the property writes of a page's
+// folder views (docs/03 §4 items 3 and 9), through app-core; every change is one of
+// app-core's property writes or page creates.
 
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
 use crate::api::app::{BridgeError, CortexApp};
-use crate::core_calls::{Created, ListedEvent, ListedTask, invalid, on_runtime, side_named, typed};
+use crate::api::spaces::{SpaceChange, space_change};
+use crate::core_calls::{
+    Created, ListedCalendar, ListedChange, ListedEvent, ListedTask, invalid, on_runtime,
+    side_named, typed,
+};
 
 // An event page; `end` is `date` for a one-day event, `time` None for an all-day one.
+// `calendar` is the path of the calendar page it belongs to, None for My events.
 pub struct CalendarEvent {
     pub path: String,
     pub title: String,
@@ -17,6 +23,48 @@ pub struct CalendarEvent {
     pub end: String,
     pub time: Option<String>,
     pub end_time: Option<String>,
+    pub calendar: Option<String>,
+}
+
+// What the user may do with a calendar's events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarLevel {
+    Owner,
+    Edit,
+    Comment,
+    View,
+}
+
+// A calendar page (`calendar: true`).
+// - `color`: one of red orange amber green teal blue violet pink, None when it names none.
+// - `side`: `local`, `server`, `space:<slug>` or `shared:<root-slug>`.
+// - `shared`: anyone else sees it (a share or link on it or above, a space, a share root).
+pub struct CalendarInfo {
+    pub path: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub side: String,
+    pub shared: bool,
+    pub level: CalendarLevel,
+}
+
+fn calendar_info(calendar: ListedCalendar) -> CalendarInfo {
+    let level = match calendar.level.as_str() {
+        "owner" => CalendarLevel::Owner,
+        "edit" => CalendarLevel::Edit,
+        "comment" => CalendarLevel::Comment,
+        _ => CalendarLevel::View,
+    };
+    CalendarInfo {
+        path: calendar.path,
+        title: calendar.title,
+        icon: calendar.icon,
+        color: calendar.color,
+        side: calendar.side,
+        shared: calendar.shared,
+        level,
+    }
 }
 
 // A dated task line: `title` its page's, `rev` the page's hash to tick it with, `line` 1-based.
@@ -111,6 +159,7 @@ impl CortexApp {
                         end: event.end,
                         time: event.time,
                         end_time: event.end_time,
+                        calendar: event.calendar,
                     })
                     .collect(),
                 tasks: range.tasks.into_iter().map(task).collect(),
@@ -156,6 +205,45 @@ impl CortexApp {
                 )?,
             };
             Ok(created.path)
+        })
+        .await
+    }
+
+    // Every calendar on every open side: Local, Server, then each space and share root.
+    pub async fn calendars(&self) -> Result<Vec<CalendarInfo>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let calendars: Vec<ListedCalendar> = typed(app.calendars().await?)?;
+            Ok(calendars.into_iter().map(calendar_info).collect())
+        })
+        .await
+    }
+
+    // A new calendar page titled `title` in swatch `color`, inside `parent` or at the top of
+    // `side`; its path. A colour change is an `edit_properties` of `color`.
+    pub async fn create_calendar(
+        &self,
+        title: String,
+        color: String,
+        side: String,
+        parent: Option<String>,
+    ) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let side = side_named(&side)?;
+        on_runtime(async move { Ok(app.create_calendar(title, color, side, parent).await?) }).await
+    }
+
+    // The 50 newest changes to the page at `path` and the pages below it (a calendar, or one
+    // event), before the commit `before` when given; NOT_SYNCED for a Local page.
+    pub async fn calendar_changes(
+        &self,
+        path: String,
+        before: Option<String>,
+    ) -> Result<Vec<SpaceChange>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let changes: Vec<ListedChange> = typed(app.calendar_changes(path, before).await?)?;
+            Ok(changes.into_iter().map(space_change).collect())
         })
         .await
     }
@@ -245,6 +333,94 @@ mod tests {
         assert_eq!(event.time.as_deref(), Some("09:30"));
         assert_eq!(event.end_time.as_deref(), Some("10:00"));
         assert_eq!(after.events[0].date, "2026-12-11");
+    }
+
+    #[test]
+    fn an_event_inside_a_calendar_names_it_and_the_calendar_lists_with_its_colour() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let day = || "2026-12-19".to_owned();
+        let (family, inside, outside, range, calendars, recoloured) = runtime().block_on(async {
+            let local = || "local".to_owned();
+            let family = app
+                .create_calendar("Family".to_owned(), "teal".to_owned(), local(), None)
+                .await
+                .unwrap();
+            let inside = app
+                .create_event(
+                    "Rehearsal".to_owned(),
+                    day(),
+                    None,
+                    None,
+                    Some(family.clone()),
+                    local(),
+                )
+                .await
+                .unwrap();
+            let outside = app
+                .create_event("Dentist".to_owned(), day(), None, None, None, local())
+                .await
+                .unwrap();
+            let range = app.calendar(day(), day(), day()).await.unwrap();
+            let calendars = app.calendars().await.unwrap();
+            let violet = PropertyEdit {
+                key: "color".to_owned(),
+                value_json: Some("\"violet\"".to_owned()),
+            };
+            app.edit_properties(family.clone(), vec![violet])
+                .await
+                .unwrap();
+            let recoloured = app.calendars().await.unwrap()[0].color.clone();
+            (family, inside, outside, range, calendars, recoloured)
+        });
+        let of = |path: &str| {
+            let event = range
+                .events
+                .iter()
+                .find(|event| event.path == path)
+                .unwrap();
+            event.calendar.clone()
+        };
+        assert_eq!(of(&inside), Some(family.clone()));
+        assert_eq!(of(&outside), None);
+        assert_eq!(range.events.len(), 2);
+        assert_eq!(calendars.len(), 1);
+        let calendar = &calendars[0];
+        assert_eq!(
+            (
+                calendar.path.as_str(),
+                calendar.title.as_str(),
+                calendar.side.as_str()
+            ),
+            (family.as_str(), "Family", "local")
+        );
+        assert_eq!(calendar.color.as_deref(), Some("teal"));
+        assert!(!calendar.shared);
+        assert_eq!(calendar.level, CalendarLevel::Owner);
+        assert_eq!(recoloured.as_deref(), Some("violet"));
+    }
+
+    #[test]
+    fn a_calendar_needs_a_swatch_and_a_name_and_local_has_no_activity() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let (bad_colour, no_name, activity) = runtime().block_on(async {
+            let make = |title: &str, color: &str| {
+                app.create_calendar(title.to_owned(), color.to_owned(), "local".to_owned(), None)
+            };
+            let bad_colour = make("Family", "#00ff00").await.unwrap_err();
+            let no_name = make("  ", "teal").await.unwrap_err();
+            let family = make("Family", "teal").await.unwrap();
+            let activity = app.calendar_changes(family, None).await.err().unwrap();
+            (bad_colour, no_name, activity)
+        });
+        assert_eq!(bad_colour.code, "PATH_INVALID");
+        assert_eq!(no_name.code, "PATH_INVALID");
+        assert_eq!(activity.code, "NOT_SYNCED");
+        assert_eq!(
+            activity.message,
+            "Activity shows once the calendar is on Server."
+        );
     }
 
     #[test]

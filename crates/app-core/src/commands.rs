@@ -8,8 +8,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
     ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
-    YamlMapping, YamlValue, check_frontmatter, edit_frontmatter, is_conflict_copy, is_date,
-    media_size, review_entries, review_threads,
+    YamlMapping, YamlValue, calendar_of, check_frontmatter, edit_frontmatter, is_conflict_copy,
+    is_date, media_size, review_entries, review_threads,
 };
 
 use crate::comment_queue::{CommentOp, Sent};
@@ -125,7 +125,7 @@ impl CommandError {
 
 #[derive(Debug, Serialize)]
 pub struct NoteEntry {
-    path: String,
+    pub(crate) path: String,
     title: String,
     icon: Option<String>,
     // Set for a conflict copy: `original` is the note it was kept from, `None` once gone.
@@ -479,7 +479,8 @@ pub struct LinkedFromEntry {
 }
 
 // An event page in the calendar (docs/01 §7); `end` is `date` for a one-day event, and `time`
-// is null for an all-day one.
+// is null for an all-day one. `calendar` is the calendar page it belongs to, null for My
+// events.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventEntry {
@@ -490,6 +491,7 @@ pub struct EventEntry {
     end: String,
     time: Option<String>,
     end_time: Option<String>,
+    calendar: Option<String>,
 }
 
 // A dated task: `title` is its page's, `rev` the page's hash to tick it with, `line` 1-based.
@@ -902,7 +904,8 @@ impl App {
     }
 
     // Events and dated tasks on the days from `from` to `to` (`YYYY-MM-DD`, inclusive), and the
-    // tasks overdue on the device's `today`, from the index; no file is read.
+    // tasks overdue on the device's `today`, from the index; no file is read. Each event names
+    // its nearest calendar page above it on its own side.
     pub async fn calendar(
         &self,
         from: String,
@@ -916,7 +919,16 @@ impl App {
             ));
         }
         let found = each_side(&self.sides, move |vault| {
-            Ok::<_, VaultError>((vault.calendar(&from, &to)?, vault.overdue_tasks(&today)?))
+            let calendars: Vec<String> = vault
+                .calendars()?
+                .into_iter()
+                .map(|calendar| calendar.path)
+                .collect();
+            Ok::<_, VaultError>((
+                vault.calendar(&from, &to)?,
+                vault.overdue_tasks(&today)?,
+                calendars,
+            ))
         })
         .await?;
         let mut range = CalendarRange {
@@ -925,10 +937,11 @@ impl App {
             overdue: Vec::new(),
         };
         for (side, found) in found {
-            let ((events, tasks), overdue) = found?;
+            let ((events, tasks), overdue, calendars) = found?;
             range
                 .events
                 .extend(events.into_iter().map(|event| EventEntry {
+                    calendar: calendar_of(&event.path, &calendars).map(|page| side.qualify(page)),
                     path: side.qualify(&event.path),
                     title: event.title,
                     icon: event.icon,

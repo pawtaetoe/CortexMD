@@ -197,13 +197,15 @@ impl Git {
         Ok((entries, more))
     }
 
-    // Up to `count` commits of the whole vault, newest first, older than `before` if given,
-    // each with the paths it touched and its `Cortex-User`/`Cortex-Actor` trailers.
+    // Up to `count` commits newest first, older than `before` if given, each with the paths it
+    // touched and its `Cortex-User`/`Cortex-Actor` trailers. With `under` (literal paths, each a
+    // file or a folder), only commits touching them, listing only their paths.
     pub fn changes(
         &self,
         repo: &Path,
         before: Option<&str>,
         count: usize,
+        under: &[String],
     ) -> GitResult<Vec<CommitChanges>> {
         if !self.has_commits(repo)? {
             return Ok(Vec::new());
@@ -217,7 +219,8 @@ impl Git {
                 .arg(format)
                 .arg(format!("--max-count={}", count + 1))
                 .arg(before.unwrap_or("HEAD"))
-                .arg("--"),
+                .arg("--")
+                .args(under),
             "log",
         )?;
         let mut commits = parse_changes(&output.stdout)?;

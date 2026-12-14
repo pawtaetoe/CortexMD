@@ -66,6 +66,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<CalendarRange> calendar({required String from, required String to, required String today});
 
+  Future<List<SpaceChange>> calendarChanges({required String path, String? before});
+
+  Future<List<CalendarInfo>> calendars();
+
   Future<String> capture({required String text});
 
   Future<FolderChoice> checkVaultFolder({required String folder});
@@ -75,6 +79,13 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<String> copyLink({required String id});
 
   Future<NewAgentToken> createAgentToken({required String name});
+
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  });
 
   Future<String> createEvent({
     required String title,

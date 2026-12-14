@@ -215,6 +215,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CalendarEvent dco_decode_calendar_event(dynamic raw);
 
   @protected
+  CalendarInfo dco_decode_calendar_info(dynamic raw);
+
+  @protected
+  CalendarLevel dco_decode_calendar_level(dynamic raw);
+
+  @protected
   CalendarRange dco_decode_calendar_range(dynamic raw);
 
   @protected
@@ -402,6 +408,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CalendarEvent> dco_decode_list_calendar_event(dynamic raw);
+
+  @protected
+  List<CalendarInfo> dco_decode_list_calendar_info(dynamic raw);
 
   @protected
   List<CalendarTask> dco_decode_list_calendar_task(dynamic raw);
@@ -1174,6 +1183,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CalendarEvent sse_decode_calendar_event(SseDeserializer deserializer);
 
   @protected
+  CalendarInfo sse_decode_calendar_info(SseDeserializer deserializer);
+
+  @protected
+  CalendarLevel sse_decode_calendar_level(SseDeserializer deserializer);
+
+  @protected
   CalendarRange sse_decode_calendar_range(SseDeserializer deserializer);
 
   @protected
@@ -1361,6 +1376,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CalendarEvent> sse_decode_list_calendar_event(SseDeserializer deserializer);
+
+  @protected
+  List<CalendarInfo> sse_decode_list_calendar_info(SseDeserializer deserializer);
 
   @protected
   List<CalendarTask> sse_decode_list_calendar_task(SseDeserializer deserializer);
@@ -2140,6 +2158,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_calendar_event(CalendarEvent self, SseSerializer serializer);
 
   @protected
+  void sse_encode_calendar_info(CalendarInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_calendar_level(CalendarLevel self, SseSerializer serializer);
+
+  @protected
   void sse_encode_calendar_range(CalendarRange self, SseSerializer serializer);
 
   @protected
@@ -2327,6 +2351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_calendar_event(List<CalendarEvent> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_calendar_info(List<CalendarInfo> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_calendar_task(List<CalendarTask> self, SseSerializer serializer);

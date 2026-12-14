@@ -11,7 +11,8 @@ use crate::attachments::text_extractor::TextExtractor;
 use crate::error::{Result, VaultError};
 use crate::index::attachment_index::AttachmentIndexer;
 use crate::index::index_db::{
-    CalendarEvent, CalendarTask, ListedTask, NoteListing, SearchFilter, SearchHit, TaskQuery,
+    CalendarEvent, CalendarPage, CalendarTask, ListedTask, NoteListing, SearchFilter, SearchHit,
+    TaskQuery,
 };
 use crate::index::indexer::{Indexer, note_files};
 use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
@@ -411,6 +412,11 @@ impl Vault {
             self.indexer.events_between(from, to)?,
             self.indexer.tasks_between(from, to)?,
         ))
+    }
+
+    // The calendar pages (`calendar: true`), by path, from the index alone.
+    pub fn calendars(&self) -> Result<Vec<CalendarPage>> {
+        self.indexer.calendars()
     }
 
     // Tasks not done and due before `today` (`YYYY-MM-DD`, the device's own), oldest first,

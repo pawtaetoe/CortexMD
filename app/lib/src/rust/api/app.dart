@@ -8,6 +8,7 @@ import 'agents.dart';
 import 'files.dart';
 import 'github.dart';
 import 'github_admin.dart';
+import 'github_pulls.dart';
 import 'import.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -272,6 +273,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<QueuedWrite> githubComment({required String issue, required String body});
 
+  Future<QueuedWrite> githubCommentOnPull({required String pull, required String body});
+
   Future<QueuedWrite> githubCreateIssue({
     required String repo,
     required String title,
@@ -299,6 +302,10 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<List<String>> githubLinkRepos({required String section, required List<String> repos});
 
   Future<List<IssueProject>> githubProjects({required List<String> repos});
+
+  Future<PullDetail> githubPull({required String pull});
+
+  Future<List<PullSummary>> githubPulls({required List<String> repos, required String state});
 
   Future<GitHubStatus> githubRefresh();
 

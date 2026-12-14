@@ -465,7 +465,7 @@ String tabTitle(TabTarget target) => switch (target) {
   CalendarTarget() => 'Calendar',
   TasksTarget() => 'Tasks',
   ChangesTarget(:final name) => 'Changes in $name',
-  IssuesTarget() => 'Issues',
+  IssuesTarget(:final section, :final name) => section == localSection ? 'Issues' : 'Issues: $name',
   AdminTarget(:final repo) => 'Manage $repo',
 };
 

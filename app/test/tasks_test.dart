@@ -21,6 +21,10 @@ import 'support/tiptap.dart';
 // A Wednesday; its week runs Monday the 7th to Sunday the 13th.
 const _today = '2026-12-09';
 
+// A label inside the Tasks view, apart from the sidebar's GitHub rows of the same name.
+Finder _inTasks(String text) =>
+    find.descendant(of: find.byType(TasksView), matching: find.text(text));
+
 TasksState _state(FakeBackend fake) => TasksState(fake, today: () => _today)..weekStart = 1;
 
 Future<FakeBackend> _openTasks(WidgetTester tester, {FakeBackend? backend}) async {
@@ -157,7 +161,7 @@ void main() {
 
     testWidgets('the Board shows a column per due bucket', (tester) async {
       await _openTasks(tester);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inTasks('Board'));
       await tester.pumpAndSettle();
       expect(shellWorkspace(tester).tasks.columns(), [
         TaskGroup.overdue,
@@ -178,7 +182,7 @@ void main() {
 
     testWidgets('a card that changes column fades in at its new one, once', (tester) async {
       final fake = await _openTasks(tester);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inTasks('Board'));
       await tester.pumpAndSettle();
       final tasks = shellWorkspace(tester).tasks;
       final card = find.byKey(const ValueKey(_overdue));
@@ -201,7 +205,7 @@ void main() {
 
     testWidgets('the cards a card joins above slide down from where they showed', (tester) async {
       final fake = await _openTasks(tester);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inTasks('Board'));
       await tester.pumpAndSettle();
       final tasks = shellWorkspace(tester).tasks;
       final below = find.byKey(const ValueKey('Journal.md:6'));

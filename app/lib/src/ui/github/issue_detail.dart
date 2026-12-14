@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
+import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../layout.dart';
@@ -17,9 +18,16 @@ import '../tokens.dart';
 import 'issue_parts.dart';
 
 class IssueDetailPane extends StatefulWidget {
-  const IssueDetailPane({super.key, required this.workspace, required this.issue});
+  const IssueDetailPane({
+    super.key,
+    required this.workspace,
+    required this.issues,
+    required this.issue,
+  });
 
   final Workspace workspace;
+  // The section's Issues the issue is open in.
+  final IssuesState issues;
   final String issue;
 
   @override
@@ -37,13 +45,13 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
   @override
   void initState() {
     super.initState();
-    widget.workspace.issues.revision.addListener(_read);
+    widget.issues.revision.addListener(_read);
     _read();
   }
 
   @override
   void dispose() {
-    widget.workspace.issues.revision.removeListener(_read);
+    widget.issues.revision.removeListener(_read);
     _comment.dispose();
     super.dispose();
   }
@@ -67,7 +75,7 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
     try {
       await write();
       widget.workspace.notices.say(done);
-      widget.workspace.issues.mirrorChanged();
+      widget.issues.mirrorChanged();
     } on Object catch (error) {
       widget.workspace.notices.error(failureWords(error));
     } finally {
@@ -127,7 +135,7 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
           children: [
             PanelHeading(
               detail?.summary.title ?? issueNumber(widget.issue),
-              onClose: () => widget.workspace.issues.selected.value = null,
+              onClose: () => widget.issues.selected.value = null,
             ),
             if (_failure != null) FailureLine(_failure!),
             if (detail == null && _failure == null)
@@ -161,7 +169,7 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
       ),
       if (detail.changes.isNotEmpty) ...[
         const SizedBox(height: Space.md),
-        QueuedChanges(workspace: widget.workspace, changes: detail.changes),
+        QueuedChanges(workspace: widget.workspace, issues: widget.issues, changes: detail.changes),
       ],
       if (summary.labels.isNotEmpty || summary.assignees.isNotEmpty) ...[
         const SizedBox(height: Space.md),
@@ -178,7 +186,12 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
       ],
       for (final status in detail.statuses) ...[
         const SizedBox(height: Space.sm),
-        _StatusRow(workspace: widget.workspace, issue: widget.issue, status: status),
+        _StatusRow(
+          workspace: widget.workspace,
+          issues: widget.issues,
+          issue: widget.issue,
+          status: status,
+        ),
       ],
       const SizedBox(height: Space.md),
       SelectableText(
@@ -267,9 +280,15 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
 
 // The issue's place on a project board, moved from a menu of its Status options.
 class _StatusRow extends StatelessWidget {
-  const _StatusRow({required this.workspace, required this.issue, required this.status});
+  const _StatusRow({
+    required this.workspace,
+    required this.issues,
+    required this.issue,
+    required this.status,
+  });
 
   final Workspace workspace;
+  final IssuesState issues;
   final String issue;
   final IssueStatusIn status;
 
@@ -279,7 +298,7 @@ class _StatusRow extends StatelessWidget {
       workspace.notices.say(
         'Moving to ${to ?? 'no status'}. It reaches GitHub the next time it syncs.',
       );
-      workspace.issues.mirrorChanged();
+      issues.mirrorChanged();
     } on Object catch (error) {
       workspace.notices.error(failureWords(error));
     }
@@ -288,9 +307,7 @@ class _StatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final project = workspace.issues.projects.value
-        .where((each) => each.id == status.projectId)
-        .firstOrNull;
+    final project = issues.projects.value.where((each) => each.id == status.projectId).firstOrNull;
     final movable = project != null && project.canUpdate;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -361,16 +378,22 @@ String _fieldName(String field) => _fieldWords[field] ?? field;
 // An issue's edits not yet on GitHub: how many wait, those that failed and why, and
 // conflicts to settle with Send my edit or Keep GitHub’s.
 class QueuedChanges extends StatelessWidget {
-  const QueuedChanges({super.key, required this.workspace, required this.changes});
+  const QueuedChanges({
+    super.key,
+    required this.workspace,
+    required this.issues,
+    required this.changes,
+  });
 
   final Workspace workspace;
+  final IssuesState issues;
   final List<QueuedChange> changes;
 
   Future<void> _settle(QueuedChange change, {required bool mine}) async {
     try {
       await workspace.backend.github.resolve(change.opId, mine: mine);
       workspace.notices.say(mine ? 'Your edit will be sent again.' : 'Kept GitHub’s version.');
-      workspace.issues.mirrorChanged();
+      issues.mirrorChanged();
     } on Object catch (error) {
       workspace.notices.error(failureWords(error));
     }

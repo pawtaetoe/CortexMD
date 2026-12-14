@@ -27,6 +27,7 @@ import 'agent_review.dart';
 import 'appearance.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
+import 'github_links.dart';
 import 'issues_state.dart';
 import 'notices.dart';
 import 'page_actions.dart';
@@ -63,7 +64,6 @@ class Workspace {
       views = PageViews(backend.device),
       calendar = CalendarState(backend),
       tasks = TasksState(backend),
-      issues = IssuesState(backend.github),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
     tabs.listedTitle = sidebar.titleOf;
@@ -107,8 +107,11 @@ class Workspace {
   );
   final CalendarState calendar;
   final TasksState tasks;
-  final IssuesState issues;
   final PageStore pages;
+  // The repositories each section links, which the sidebar's GitHub group and Issues read.
+  late final links = GitHubLinks(backend.github, backend.repoAdmin, spaces, _relistSpaces);
+  // Each section's Issues, made when first asked for.
+  final _issues = <String, IssuesState>{};
   final tabs = TabsState();
   final notices = Notices();
   late final vaultNotices = VaultNotices(backend.device);
@@ -212,11 +215,13 @@ class Workspace {
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
     tabs.changes.addListener(_keepTabs);
     _takeJoinLink();
-    unawaited(issues.readConnected());
+    links.changes.addListener(_linksChanged);
+    unawaited(links.read());
   }
 
   void dispose() {
     _events?.cancel();
+    links.changes.removeListener(_linksChanged);
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
@@ -253,7 +258,7 @@ class Workspace {
     } on Object catch (error) {
       sidebar.showFailure(failureWords(error));
     }
-    spaces.value = backend.spaces();
+    _relistSpaces();
     presence.spacesListed(spaces.value);
     final marks = {for (final mark in backend.sharedMarks()) mark.path: mark};
     if (!mapEquals(marks, sharedMarks.value)) sharedMarks.value = marks;
@@ -345,9 +350,13 @@ class Workspace {
       case 'notion-import-progress':
         notionProgress.value = _progress(event.payload) ?? notionProgress.value;
       case 'github-changed':
-        issues.mirrorChanged();
+        for (final issues in _issues.values) {
+          issues.mirrorChanged();
+        }
       case 'github-status':
-        issues.statusHeard(event.payload);
+        for (final issues in _issues.values) {
+          issues.statusHeard(event.payload);
+        }
       case 'join-link':
         _takeJoinLink();
       case 'sync-status':
@@ -743,9 +752,54 @@ class Workspace {
 
   void openSettings() => tabs.openView(const SettingsTarget());
 
-  void openIssues() => tabs.openView(const IssuesTarget());
+  // The Issues of `section`, made on first asking.
+  IssuesState issuesOf(String section) => _issues.putIfAbsent(
+    section,
+    () => IssuesState(backend.github, section, () => links.of(section), backend.device),
+  );
+
+  // What the sidebar calls `section`.
+  String _sectionName(String section) =>
+      sidebar.section(section)?.name ?? spaceOf(section)?.name ?? 'Local';
+
+  // Opens `section`'s Issues in its own tab, as a Board or a List when `board` says.
+  void openIssues([String section = localSection, bool? board]) {
+    if (board != null) issuesOf(section).showMode(board ? IssuesMode.board : IssuesMode.list);
+    tabs.openView(IssuesTarget(section, _sectionName(section)));
+  }
 
   void openAdmin(String repo) => tabs.openView(AdminTarget(repo));
+
+  void _relistSpaces() => spaces.value = backend.spaces();
+
+  void _linksChanged() {
+    for (final issues in _issues.values) {
+      issues.linksChanged();
+    }
+  }
+
+  // The token or the link set Settings changed: the sidebar and any open Issues read again.
+  Future<void> githubSettingsChanged() async {
+    await links.read();
+    for (final issues in _issues.values) {
+      issues.tokenChanged();
+    }
+  }
+
+  // Links `repos` to `section`; throws the words of what refuses it, for the picker to show.
+  Future<void> linkRepos(String section, List<String> repos) async {
+    await links.link(section, repos);
+    notices.say('Linked ${repos.join(', ')} to ${_sectionName(section)}.');
+  }
+
+  Future<void> unlinkRepo(String section, String repo) async {
+    try {
+      await links.unlink(section, repo);
+      notices.say('Unlinked $repo from ${_sectionName(section)}.');
+    } on Object catch (error) {
+      notices.error('Couldn’t unlink $repo. ${failureWords(error)}');
+    }
+  }
 
   void openBin([String side = 'local']) => tabs.openView(BinTarget(side));
 
@@ -778,22 +832,21 @@ class Workspace {
         keywords: const ['todo', 'to-do', 'checklist', 'due'],
       ),
       PaletteCommand('settings', 'Open Settings', () async => openSettings()),
-      // GitHub's views show once Settings → Advanced connects a repository.
-      if (issues.connected.value) ...[
+      // GitHub's views show for the sections that link a repository.
+      for (final (section, _) in links.linked)
         PaletteCommand(
-          'issues',
-          'Open Issues',
-          () async => openIssues(),
+          'issues-$section',
+          'Open Issues: ${_sectionName(section)}',
+          () async => openIssues(section),
           keywords: const ['github', 'board'],
         ),
-        for (final repo in issues.repos.value)
-          PaletteCommand(
-            'manage-$repo',
-            'Manage repository $repo',
-            () async => openAdmin(repo),
-            keywords: const ['github', 'admin'],
-          ),
-      ],
+      for (final repo in {for (final (_, repos) in links.linked) ...repos})
+        PaletteCommand(
+          'manage-$repo',
+          'Manage repository $repo',
+          () async => openAdmin(repo),
+          keywords: const ['github', 'admin'],
+        ),
       if (notionImportOffered)
         PaletteCommand(
           'notion-import',

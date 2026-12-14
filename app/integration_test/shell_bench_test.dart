@@ -381,7 +381,7 @@ void main() {
     // Issues board open: from the List, each round.
     workspace.openIssues();
     await tester.pumpAndSettle();
-    final issues = workspace.issues;
+    final issues = workspace.issuesOf('local');
     for (var round = 0; round < _rounds; round++) {
       await timer.time(
         'Issues board open',

@@ -251,7 +251,7 @@ class MainArea extends StatelessWidget {
       slug: slug,
       name: name,
     ),
-    IssuesTarget() => IssuesView(workspace: workspace),
+    IssuesTarget(:final section) => IssuesView(workspace: workspace, section: section),
     AdminTarget(:final repo) => AdminView(workspace: workspace, repo: repo),
   };
 

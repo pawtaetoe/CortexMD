@@ -66,9 +66,12 @@ class SectionFrame extends StatelessWidget {
               children: [
                 heading,
                 const SizedBox(width: Space.md),
-                // Shortens, never pushes the actions off the row, when names are long.
-                Flexible(child: filter),
-                const Spacer(),
+                // Takes the free space so the actions sit at the right edge; shortens,
+                // never pushes them off the row, when names are long.
+                Expanded(
+                  child: Align(alignment: AlignmentDirectional.centerStart, child: filter),
+                ),
+                const SizedBox(width: Space.md),
                 for (final action in actions) ...[action, const SizedBox(width: Space.sm)],
               ],
             ),

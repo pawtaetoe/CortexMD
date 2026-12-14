@@ -76,6 +76,14 @@ void main() {
       expect(tabTitle(shellWorkspace(tester).tabs.current.value), 'Code');
     });
 
+    testWidgets('fills a wide window', (tester) async {
+      await _openCode(tester, size: const Size(2560, 1440));
+      final view = tester.getRect(find.byType(CodeView));
+      final refresh = tester.getRect(_inCode('Refresh'));
+      // The actions sit at the right edge, past only the view's side padding.
+      expect(view.right - refresh.right, lessThan(80));
+    });
+
     testWidgets('opens at the item asked, and the sidebar’s Code keeps the strip where it was', (
       tester,
     ) async {

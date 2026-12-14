@@ -117,11 +117,15 @@ class _IssuesViewState extends State<IssuesView> {
               children: [
                 title,
                 const SizedBox(width: Space.md),
-                // Shortens, never pushes the buttons off the row, when names are long.
-                Flexible(
-                  child: RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
+                // Takes the free space so the buttons sit at the right edge; shortens,
+                // never pushes them off the row, when names are long.
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
+                  ),
                 ),
-                const Spacer(),
+                const SizedBox(width: Space.md),
                 manage,
                 RefreshButton(refresh: _issues.refresh),
                 const SizedBox(width: Space.sm),

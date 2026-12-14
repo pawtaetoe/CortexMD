@@ -139,12 +139,6 @@ fn parse_section(section: &str) -> CommandResult<Section<'_>> {
     }
 }
 
-// Until space links reach the server.
-fn space_links_pending(slug: &str) -> CommandError {
-    let message = format!("Linking repositories to the space “{slug}” isn’t available yet.");
-    CommandError::new(ErrorCode::PolicyDenied, message)
-}
-
 fn parse_issue(text: &str) -> CommandResult<IssueRef> {
     IssueRef::parse(text.trim()).ok_or_else(|| {
         CommandError::new(
@@ -198,8 +192,9 @@ impl App {
                 .github
                 .link_local(repos)
                 .map_err(CommandError::internal)?,
-            // wired at merge to space_link_repos
-            Section::Space(slug) => return Err(space_links_pending(slug)),
+            Section::Space(slug) => {
+                return self.space_link_repos(slug.to_owned(), names(&repos)).await;
+            }
         };
         Ok(names(&linked))
     }
@@ -216,8 +211,11 @@ impl App {
                 .github
                 .unlink_local(&repo)
                 .map_err(CommandError::internal)?,
-            // wired at merge to space_unlink_repo
-            Section::Space(slug) => return Err(space_links_pending(slug)),
+            Section::Space(slug) => {
+                return self
+                    .space_unlink_repo(slug.to_owned(), repo.to_string())
+                    .await;
+            }
         };
         Ok(names(&linked))
     }

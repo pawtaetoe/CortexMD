@@ -32,8 +32,10 @@ class FakeGitHub implements GitHubCalls {
   // Makes the page Issue to Note made, as app-core would.
   final void Function(String path, String title) onNote;
   var token = 'saved';
-  // Local's links; with no spaces linking any, also the mirror set.
+  // Local's links.
   var repos = ['octo/notes'];
+  // Each space's links, by section (`space:<slug>`).
+  final spaceRepos = <String, List<String>>{};
   var agentRepos = <String>[];
   final list = [
     summaryOf(12, 'Calendar week view drops all-day events', labels: ['bug']),
@@ -52,8 +54,12 @@ class FakeGitHub implements GitHubCalls {
   GitHubProblem? problem;
   var refreshes = 0;
 
+  // The mirror set: Local's links, then the spaces', each once.
+  List<String> get _mirrored =>
+      {...repos, for (final linked in spaceRepos.values) ...linked}.toList();
+
   GitHubSettings get _settings =>
-      GitHubSettings(token: token, repos: repos, localRepos: repos, agentRepos: agentRepos);
+      GitHubSettings(token: token, repos: _mirrored, localRepos: repos, agentRepos: agentRepos);
 
   @override
   Future<GitHubSettings> settings() async => _settings;
@@ -78,30 +84,36 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<List<String>> linkRepos(String section, List<String> repos) async {
-    _onlyLocal(section);
-    this.repos = [
-      ...this.repos,
+    final linked = _linksOf(section);
+    return _setLinks(section, [
+      ...linked,
       for (final repo in repos)
-        if (!this.repos.contains(repo)) repo,
-    ];
-    return this.repos;
+        if (!linked.contains(repo)) repo,
+    ]);
   }
 
   @override
-  Future<List<String>> unlinkRepo(String section, String repo) async {
-    _onlyLocal(section);
-    repos = [
-      for (final each in repos)
-        if (each != repo) each,
-    ];
-    return repos;
+  Future<List<String>> unlinkRepo(String section, String repo) async => _setLinks(section, [
+    for (final each in _linksOf(section))
+      if (each != repo) each,
+  ]);
+
+  // `local` or `space:<slug>`, as app-core takes them.
+  List<String> _linksOf(String section) {
+    if (section == 'local') return repos;
+    if (section.startsWith('space:') && section.length > 'space:'.length) {
+      return spaceRepos[section] ?? const [];
+    }
+    throw const BridgeError(code: 'PATH_INVALID', message: 'That isn’t a sidebar section.');
   }
 
-  // Space links wait for the server, as in app-core.
-  void _onlyLocal(String section) {
-    if (section != 'local') {
-      throw const BridgeError(code: 'POLICY_DENIED', message: 'Only Local links here.');
+  List<String> _setLinks(String section, List<String> linked) {
+    if (section == 'local') {
+      repos = linked;
+    } else {
+      spaceRepos[section] = linked;
     }
+    return linked;
   }
 
   @override

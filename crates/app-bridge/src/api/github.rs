@@ -514,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn local_links_set_the_mirror_and_other_sections_are_refused() {
+    fn local_links_set_the_mirror_and_space_links_go_to_the_space() {
         let dir = tempfile::tempdir().unwrap();
         let app = with_vault(dir.path());
         let local = || "local".to_owned();
@@ -539,9 +539,17 @@ mod tests {
             assert_eq!(elsewhere.await.err().unwrap().code, "PATH_INVALID");
             let space = app.github_unlink_repo("space:".to_owned(), notes());
             assert_eq!(space.await.err().unwrap().code, "PATH_INVALID");
-            // Until the merge wires space links to the server.
+            // A space's links are the server's; with no server, no space is here to link to.
             let space = app.github_link_repos("space:team".to_owned(), vec![notes()]);
-            assert_eq!(space.await.err().unwrap().code, "POLICY_DENIED");
+            let refused = space.await.err().unwrap();
+            assert_eq!(refused.code, "NOT_FOUND");
+            assert_eq!(refused.message, "That space isn’t on this device anymore.");
+            let space = app.github_unlink_repo("space:team".to_owned(), notes());
+            assert_eq!(space.await.err().unwrap().code, "NOT_FOUND");
+            assert_eq!(
+                app.github_settings().await.unwrap().local_repos,
+                ["octo/api"]
+            );
 
             let agents = app.github_set_agent_repos(vec![notes()]).await.unwrap();
             assert_eq!(agents.agent_repos, ["octo/notes"]);

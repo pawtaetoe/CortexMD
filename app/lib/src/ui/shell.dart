@@ -248,7 +248,7 @@ class MainArea extends StatelessWidget {
           ),
     SettingsTarget() => SettingsView(workspace: workspace),
     BinTarget(:final side) => BinView(workspace: workspace, side: side),
-    CalendarTarget() => CalendarView(workspace: workspace),
+    CalendarTarget(:final only) => CalendarView(workspace: workspace, only: only),
     TasksTarget() => TasksView(workspace: workspace),
     ChangesTarget(:final slug, :final name) => ChangesView(
       workspace: workspace,

@@ -24,6 +24,7 @@ import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
+import '../rust/api/views.dart';
 import 'agent_review.dart';
 import 'appearance.dart';
 import 'branches_state.dart';
@@ -68,7 +69,7 @@ class Workspace {
       spelling = Spelling(backend.spell, backend.device),
       recents = Recents(backend.device),
       views = PageViews(backend.device),
-      calendar = CalendarState(backend),
+      calendar = CalendarState(backend, device: backend.device),
       tasks = TasksState(backend),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
@@ -220,6 +221,8 @@ class Workspace {
     pageFonts.load(_root);
     headingFolds.load(_root);
     pins.load(_root);
+    calendar.list.load(_root);
+    unawaited(calendar.list.refresh());
     spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
@@ -639,6 +642,7 @@ class Workspace {
     pageFonts.followMoves(moves);
     headingFolds.followMoves(moves);
     pins.followMoves(moves);
+    calendar.list.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its
@@ -758,6 +762,18 @@ class Workspace {
       spaces.value.where((space) => 'space:${space.slug}' == sectionId).firstOrNull;
 
   void openCalendar() => tabs.openView(const CalendarTarget());
+
+  // One calendar on its own (`CalendarList.myEvents` for My events), in a tab named for it.
+  void openCalendarOnly(String key) =>
+      tabs.openView(CalendarTarget(only: key, name: calendar.list.titleOf(key)));
+
+  Future<void> setCalendarColour(CalendarInfo info, String color) async {
+    try {
+      await calendar.list.setColour(info, color);
+    } on Object catch (error) {
+      notices.error('Couldn’t change the colour of ${info.title}. ${failureWords(error)}');
+    }
+  }
 
   void openTasks() => tabs.openView(const TasksTarget());
 

@@ -127,6 +127,8 @@ error_codes! {
     Busy => "BUSY",
     NotReadable => "NOT_READABLE",
     ServerOffline => "SERVER_OFFLINE",
+    // Asked of a Local page what only the server keeps, such as its activity.
+    NotSynced => "NOT_SYNCED",
 }
 
 impl serde::Serialize for ErrorCode {

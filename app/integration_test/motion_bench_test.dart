@@ -5,6 +5,7 @@
 // - A 10,000-line page: an H2 over 200 paragraphs unfolding, scroll, wheel and hover.
 // - A table-heavy page: open and scroll.
 // - The Issues board drag over 300 issues.
+// - A run's log of 2 MB: opening it and wheel scrolling it.
 // No budgets: it prints p50, p95 and max, to compare commits. Run in profile mode (README).
 import 'dart:async';
 import 'dart:io';
@@ -14,6 +15,7 @@ import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
+import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
@@ -22,6 +24,7 @@ import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
+import 'package:cortexmd/src/ui/github/log_view.dart';
 import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -389,4 +392,63 @@ void main() {
 
     _report('Issues board on 300 issues', await timer.collect());
   }, timeout: const Timeout(Duration(minutes: 5)));
+
+  // Over the in-memory GitHub: the drawing of a 2 MB log (40,000 lines of about 50 characters
+  // in 21 sections, the first error three quarters of the way down), not GitHub or the parser.
+  testWidgets('Run log open and scroll on 2 MB', (tester) async {
+    final fake = FakeBackend();
+    fake.github.jobsOf[301] = [
+      JobInfo(
+        id: 7001,
+        name: 'build',
+        status: 'completed',
+        conclusion: 'failure',
+        durationSecs: 40,
+        steps: const [],
+        url: 'https://github.com/octo/notes/actions/runs/301/job/7001',
+      ),
+    ];
+    fake.github.logOf[7001] = JobLog(
+      sections: [
+        for (var section = 0; section < 21; section++)
+          LogSection(
+            title: 'Step $section',
+            lines: [
+              for (var line = 0; line < 1900; line++)
+                LogLine(
+                  text: 'Section $section, line $line: compiling crate and checking its 2 MB log',
+                  error: section == 15 && line == 900,
+                  depth: 0,
+                ),
+            ],
+            hasError: section == 15,
+          ),
+      ],
+      firstError: 15,
+      cut: false,
+      url: 'https://github.com/octo/notes/actions/runs/301/job/7001',
+    );
+    await pumpShell(tester, backend: fake);
+    final workspace = shellWorkspace(tester);
+    final timer = FrameTimer();
+    workspace.openRuns(localSection);
+    await tester.pumpAndSettle();
+    for (var round = 0; round < _rounds; round++) {
+      // Each open is cold: the run's tab is left first, so its view is built afresh.
+      await timer.worst(
+        'Run log open',
+        () async => workspace.openRun(localSection, 'octo/notes', 301, 'CI'),
+      );
+      await tester.pumpAndSettle();
+      final at = tester.getCenter(find.byType(LogView));
+      await timer.worst('Run log scroll', () async {
+        await _wheel(tester, at, 1);
+        await _wheel(tester, at, -1);
+      });
+      workspace.openRuns(localSection);
+      await tester.pumpAndSettle();
+    }
+
+    _report('Run log on 2 MB', await timer.collect());
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }

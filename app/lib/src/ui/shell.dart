@@ -21,6 +21,7 @@ import 'github/admin_view.dart';
 import 'github/branches_view.dart';
 import 'github/issues_view.dart';
 import 'github/pulls_view.dart';
+import 'github/run_detail.dart';
 import 'github/runs_view.dart';
 import 'history/history_sheet.dart';
 import 'join_sheet.dart';
@@ -258,6 +259,12 @@ class MainArea extends StatelessWidget {
     PullsTarget(:final section) => PullsView(workspace: workspace, section: section),
     BranchesTarget(:final section) => BranchesView(workspace: workspace, section: section),
     RunsTarget(:final section) => RunsView(workspace: workspace, section: section),
+    RunDetailTarget(:final repo, :final run, :final workflow) => RunDetailView(
+      workspace: workspace,
+      repo: repo,
+      run: run,
+      workflow: workflow,
+    ),
     AdminTarget(:final repo) => AdminView(workspace: workspace, repo: repo),
   };
 

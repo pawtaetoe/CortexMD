@@ -113,6 +113,26 @@ class RunsTarget extends SectionTarget {
   const RunsTarget([super.section = localSection, super.name = 'Local']);
 }
 
+// One CI run's jobs and logs. A section has one open at a time: another run retargets its tab.
+class RunDetailTarget extends SectionTarget {
+  const RunDetailTarget(super.section, super.name, this.repo, this.run, [this.workflow]);
+
+  final String repo;
+  final int run;
+  // The workflow's name, for the tab's title; null when the list gave none.
+  final String? workflow;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RunDetailTarget &&
+      other.section == section &&
+      other.repo == repo &&
+      other.run == run;
+
+  @override
+  int get hashCode => Object.hash(runtimeType, section, repo, run);
+}
+
 // A repository's admin screens (docs/04 §5).
 class AdminTarget extends TabTarget {
   const AdminTarget(this.repo);
@@ -409,9 +429,15 @@ class TabsState {
         PullsTarget() => 'pulls',
         BranchesTarget() => 'branches',
         RunsTarget() => 'runs',
+        RunDetailTarget() => 'run',
       },
       'section': section,
       'name': name,
+      if (target is RunDetailTarget) ...{
+        'repo': target.repo,
+        'run': target.run,
+        'workflow': target.workflow,
+      },
     },
     AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
@@ -440,6 +466,13 @@ class TabsState {
       'pulls' => PullsTarget(_sectionOf(saved), _nameOf(saved)),
       'branches' => BranchesTarget(_sectionOf(saved), _nameOf(saved)),
       'runs' => RunsTarget(_sectionOf(saved), _nameOf(saved)),
+      'run' when saved['repo'] is String && saved['run'] is int => RunDetailTarget(
+        _sectionOf(saved),
+        _nameOf(saved),
+        saved['repo'] as String,
+        saved['run'] as int,
+        saved['workflow'] as String?,
+      ),
       'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,
     };

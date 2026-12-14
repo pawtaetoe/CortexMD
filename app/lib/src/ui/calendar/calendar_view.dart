@@ -1,6 +1,6 @@
 // The Calendar (docs/03 §4 item 9): pages with a date property shown by Month, Week or as an
 // Agenda of 30 days with dated tasks. A day makes a new event page; an event drags to another
-// day (or Alt+arrows from the keyboard) and opens its page. Arrows move the day cursor and
+// day (or Alt+arrows from the keyboard) and shows its popover. Arrows move the day cursor and
 // Enter makes an event there. A cursor move redraws the two days it touches; the grid redraws
 // only when the days shown or their events change (docs/05 §6).
 import 'package:flutter/material.dart';
@@ -18,6 +18,7 @@ import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
+import 'event_popover.dart';
 import 'new_event_dialog.dart';
 
 class CalendarView extends StatefulWidget {
@@ -70,7 +71,8 @@ class _CalendarViewState extends State<CalendarView> {
     }
   }
 
-  void _open(CalendarEvent event) => widget.workspace.openPage(event.path, event.title);
+  void _open(CalendarEvent event, BuildContext anchor) =>
+      showEventPopover(anchor, widget.workspace, event);
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
@@ -283,8 +285,11 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-// An event as a chip: opens its page, drags to another day, Alt+arrows move it, and the Menu
-// key or Shift+F10 opens a menu of those.
+// Shows an event's popover beside `anchor`, the chip pressed.
+typedef EventTap = void Function(CalendarEvent event, BuildContext anchor);
+
+// An event as a chip: shows its popover, drags to another day, Alt+arrows move it, and the
+// Menu key or Shift+F10 opens a menu of those.
 class EventChip extends StatelessWidget {
   const EventChip({
     super.key,
@@ -297,7 +302,7 @@ class EventChip extends StatelessWidget {
 
   final CalendarEvent event;
   final CalendarState calendar;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
   final bool showTime;
   // Fills a Week block: the time on its own line, the title wrapped below as far as fits.
   final bool fills;
@@ -373,7 +378,7 @@ class EventChip extends StatelessWidget {
     return Builder(
       builder: (anchor) {
         void menu() => showMenuFrom(anchor, [
-          MenuEntry('Open', () => onOpen(event)),
+          MenuEntry('Show details', () => onOpen(event, anchor)),
           MenuEntry('Move a day earlier', () => _moveBy(-1)),
           MenuEntry('Move a day later', () => _moveBy(1)),
           MenuEntry('Move a week earlier', () => _moveBy(-7)),
@@ -401,7 +406,7 @@ class EventChip extends StatelessWidget {
             child: Semantics(
               hint: 'Alt and arrows move it.',
               child: Pressable(
-                onPressed: () => onOpen(event),
+                onPressed: () => onOpen(event, anchor),
                 label: '$words, ${_dayTitle(context, event.date)}',
                 padding: EdgeInsets.zero,
                 radius: 4,
@@ -530,7 +535,7 @@ class _MonthGrid extends StatelessWidget {
 
   final CalendarState calendar;
   final ValueChanged<String> onNewEvent;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
 
   // Chips a day shows before "+N more".
   static const _shown = 3;
@@ -618,7 +623,7 @@ class _MonthDay extends StatelessWidget {
   final bool inMonth;
   final CalendarState calendar;
   final ValueChanged<String> onNewEvent;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
   final bool lastColumn;
   final bool lastRow;
 
@@ -709,7 +714,7 @@ class _WeekColumns extends StatelessWidget {
 
   final CalendarState calendar;
   final ValueChanged<String> onNewEvent;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -835,7 +840,7 @@ class _HourGrid extends StatefulWidget {
   final List<CalendarEvent> events;
   final CalendarState calendar;
   final ValueChanged<String> onNewEvent;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
 
   @override
   State<_HourGrid> createState() => _HourGridState();
@@ -931,7 +936,7 @@ class _TimedBlock extends StatelessWidget {
 
   final CalendarEvent event;
   final CalendarState calendar;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -958,7 +963,7 @@ class _Agenda extends StatelessWidget {
 
   final CalendarState calendar;
   final ValueChanged<String> onNewEvent;
-  final ValueChanged<CalendarEvent> onOpen;
+  final EventTap onOpen;
 
   @override
   Widget build(BuildContext context) {

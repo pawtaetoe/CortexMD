@@ -178,7 +178,7 @@ void main() {
     });
   });
 
-  testWidgets('the month shows dated pages, and an event opens its page', (tester) async {
+  testWidgets('the month shows dated pages, and an event’s popover opens its page', (tester) async {
     await pumpShell(tester, backend: _dated());
     await _openCalendar(tester);
 
@@ -188,6 +188,8 @@ void main() {
     expect(find.text('Reading list'), findsAtLeastNWidgets(1));
 
     await tester.tap(find.text('09:30 Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open page'));
     await tester.pumpAndSettle();
     expect(find.text('Body of Journal.'), findsOneWidget);
   });
@@ -558,7 +560,7 @@ void main() {
     expect(backend.properties['Journal.md']!['date'], addDays(todayDay(), 1));
   });
 
-  testWidgets('the Menu key on a focused event opens a menu that opens or moves it', (
+  testWidgets('the Menu key on a focused event opens a menu that details or moves it', (
     tester,
   ) async {
     final backend = await pumpShell(tester, backend: _dated());
@@ -568,7 +570,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pumpAndSettle();
-    expect(find.text('Open'), findsOneWidget);
+    expect(find.text('Show details'), findsOneWidget);
     await tester.tap(find.text('Move a week later'));
     await tester.pumpAndSettle();
 

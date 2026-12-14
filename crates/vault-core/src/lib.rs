@@ -17,13 +17,13 @@ pub use error::{ErrorCode, Result, VaultError};
 pub use import::{ImportTarget, NotionImported, import_notion};
 pub use index::extract::{Embed, NoteFacts, Observation};
 pub use index::index_db::{
-    CalendarEvent, CalendarTask, DueFilter, FolderNote, ListedTask, NoteListing, SearchFilter,
-    SearchHit, TaskQuery, TaskStatus,
+    CalendarEvent, CalendarPage, CalendarTask, DueFilter, FolderNote, ListedTask, NoteListing,
+    SearchFilter, SearchHit, TaskQuery, TaskStatus,
 };
 pub use index::indexer::{Indexer, ScanReport};
 pub use index::links::embedded_page;
 pub use notes::actor::{Actor, ActorKind};
-pub use notes::calendar::{DatedTask, EventDates, is_date};
+pub use notes::calendar::{DatedTask, EventDates, calendar_of, is_date};
 pub use notes::diff::{DiffKind, DiffLine, line_diff};
 pub use notes::envelope::{Envelope, edit_frontmatter, page_id};
 pub use notes::folder::{
@@ -38,8 +38,8 @@ pub use notes::policy::{AgentOp, WritePolicy, authorize};
 pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
 pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
 pub use notes::review::{
-    Annotation, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment, review_entries,
-    review_threads,
+    Annotation, PAGE_THREAD_TITLE, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment,
+    review_entries, review_threads,
 };
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};

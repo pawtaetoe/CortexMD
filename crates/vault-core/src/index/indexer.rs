@@ -8,8 +8,8 @@ use std::time::UNIX_EPOCH;
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
 use crate::index::index_db::{
-    CalendarEvent, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote, ListedTask,
-    NoteListing, NotePreview, SearchFilter, SearchHit, TaskQuery,
+    CalendarEvent, CalendarPage, CalendarTask, FileStamp, FolderNote, IndexDb, LinkingNote,
+    ListedTask, NoteListing, NotePreview, SearchFilter, SearchHit, TaskQuery,
 };
 use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::{VaultPath, fold};
@@ -232,6 +232,10 @@ impl Indexer {
 
     pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<CalendarEvent>> {
         self.db.events_between(from, to)
+    }
+
+    pub fn calendars(&self) -> Result<Vec<CalendarPage>> {
+        self.db.calendars()
     }
 
     pub fn tasks_between(&self, from: &str, to: &str) -> Result<Vec<CalendarTask>> {

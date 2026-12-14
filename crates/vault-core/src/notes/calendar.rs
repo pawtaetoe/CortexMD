@@ -142,6 +142,21 @@ pub struct DatedTask {
     pub done: bool,
 }
 
+// The calendar page among `calendars` (vault paths) that note `path` is an event of: its
+// nearest ancestor page that is one, as a sub-page `a/b.md` sits below `a.md`. A calendar
+// inside a calendar takes its own events; a page is never its own calendar.
+pub fn calendar_of<'a>(path: &str, calendars: &'a [String]) -> Option<&'a str> {
+    let mut folder = path.rsplit_once('/').map(|(folder, _)| folder);
+    while let Some(slug) = folder {
+        let page = format!("{slug}.md");
+        if let Some(found) = calendars.iter().find(|calendar| **calendar == page) {
+            return Some(found);
+        }
+        folder = slug.rsplit_once('/').map(|(above, _)| above);
+    }
+    None
+}
+
 // `YYYY-MM-DD` naming a real day.
 pub fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -352,5 +367,23 @@ mod tests {
                 Some("17:00")
             ))
         );
+    }
+
+    #[test]
+    fn an_event_belongs_to_its_nearest_calendar_above_it() {
+        let calendars = ["family.md", "family/kids.md", "work/team.md"].map(str::to_owned);
+        let of = |path| calendar_of(path, &calendars);
+        assert_eq!(of("family/dinner.md"), Some("family.md"));
+        // A calendar inside a calendar takes its own events, however deep.
+        assert_eq!(of("family/kids/school.md"), Some("family/kids.md"));
+        assert_eq!(of("family/kids/school/trip.md"), Some("family/kids.md"));
+        // The calendar page itself, and a calendar inside another, belong to the one above.
+        assert_eq!(of("family.md"), None);
+        assert_eq!(of("family/kids.md"), Some("family.md"));
+        // A folder beside the calendar, or one only named like it, isn't under it.
+        assert_eq!(of("work/standup.md"), None);
+        assert_eq!(of("family2/dinner.md"), None);
+        assert_eq!(of("dinner.md"), None);
+        assert_eq!(calendar_of("family/dinner.md", &[]), None);
     }
 }

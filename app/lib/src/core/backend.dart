@@ -325,6 +325,9 @@ abstract interface class Backend implements EditorBackend {
   // Shows the page's file in the system's file manager; desktop only.
   Future<void> revealPage(String path);
 
+  // Opens a github.com page in the browser; a phone throws code UNSUPPORTED.
+  Future<void> openGitHubLink(String url);
+
   // Agent access (docs/02 §6): the local MCP endpoint agents on this device use.
   Future<AgentAccess> agentAccess();
 
@@ -773,6 +776,9 @@ class RustBackend implements Backend {
 
   @override
   Future<void> revealPage(String path) => _app.revealPage(path: path);
+
+  @override
+  Future<void> openGitHubLink(String url) => _app.openGithubLink(url: url);
 
   @override
   Future<AgentAccess> agentAccess() => _app.agentAccess();

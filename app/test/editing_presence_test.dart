@@ -244,7 +244,8 @@ void main() {
     tester,
   ) async {
     final backend = _withSpace();
-    await pumpShell(tester, backend: backend);
+    // Tall enough that Local's GitHub group leaves every page in the tree built.
+    await pumpShell(tester, backend: backend, size: const Size(1440, 1200));
     await _open(tester, 'Plans');
     expect(backend.editingSaid, isEmpty);
     await _focusPage(tester, 'Plans');

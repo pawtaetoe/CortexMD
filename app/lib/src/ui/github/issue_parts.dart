@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
+import '../buttons.dart';
 import '../pressable.dart';
 import '../selector.dart';
+import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
 // What a row or card says to a screen reader in place of the number, title and state it shows.
@@ -213,6 +215,76 @@ class LabelPill extends StatelessWidget {
       ),
     );
   }
+}
+
+// One comment on an issue or pull request, marked while it waits to send.
+class CommentTile extends StatelessWidget {
+  const CommentTile(this.comment, {super.key});
+
+  final IssueComment comment;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: Space.sm),
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(
+        color: palette.codeFill,
+        borderRadius: BorderRadius.circular(Space.radius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${comment.author ?? 'Someone'}${comment.pending ? ', waiting to send' : ''}',
+            style: TextStyle(
+              fontSize: Font.small,
+              fontWeight: FontWeight.w600,
+              color: palette.muted,
+            ),
+          ),
+          const SizedBox(height: Space.xs),
+          SelectableText(
+            comment.body,
+            style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// The box to write a comment in, and the button that queues it.
+class CommentComposer extends StatelessWidget {
+  const CommentComposer({
+    super.key,
+    required this.controller,
+    required this.busy,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final bool busy;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingsField(
+        controller: controller,
+        label: 'Comment',
+        hint: 'Write a comment',
+        onSubmitted: (_) => onSend(),
+      ),
+      const SizedBox(height: Space.sm),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: LabelButton('Comment', tone: ButtonTone.primary, busy: busy, onPressed: onSend),
+      ),
+    ],
+  );
 }
 
 // Edits to this issue wait to send to GitHub.

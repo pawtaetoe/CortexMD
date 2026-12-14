@@ -20,6 +20,7 @@ import 'issue_detail.dart';
 import 'issue_parts.dart';
 import 'manage_repo.dart';
 import 'new_issue_dialog.dart';
+import 'section_parts.dart';
 
 class IssuesView extends StatefulWidget {
   const IssuesView({super.key, required this.workspace, required this.section});
@@ -106,8 +107,8 @@ class _IssuesViewState extends State<IssuesView> {
               runSpacing: Space.sm,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _RepoButton(issues: _issues),
-                _RefreshButton(issues: _issues),
+                RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
+                RefreshButton(refresh: _issues.refresh),
                 manage,
               ],
             ),
@@ -117,10 +118,12 @@ class _IssuesViewState extends State<IssuesView> {
                 title,
                 const SizedBox(width: Space.md),
                 // Shortens, never pushes the buttons off the row, when names are long.
-                Flexible(child: _RepoButton(issues: _issues)),
+                Flexible(
+                  child: RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
+                ),
                 const Spacer(),
                 manage,
-                _RefreshButton(issues: _issues),
+                RefreshButton(refresh: _issues.refresh),
                 const SizedBox(width: Space.sm),
                 newIssue,
               ],
@@ -130,114 +133,21 @@ class _IssuesViewState extends State<IssuesView> {
           _StatusLine(issues: _issues),
           const SizedBox(height: Space.sm),
           Expanded(
-            child: ValueListenableBuilder<String?>(
-              valueListenable: _issues.selected,
-              child: listing,
-              builder: (context, selected, listing) {
-                final detail = selected == null
-                    ? null
-                    : IssueDetailPane(
-                        key: ValueKey(selected),
-                        workspace: widget.workspace,
-                        issues: _issues,
-                        issue: selected,
-                      );
-                // A phone shows the open issue in the listing's place.
-                if (phone) {
-                  return AnimatedSwitcher(
-                    duration: Motion.switchFor(context),
-                    child: detail ?? listing!,
-                  );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: listing!),
-                    AnimatedSwitcher(
-                      duration: Motion.switchFor(context),
-                      switchInCurve: Motion.curve,
-                      switchOutCurve: Motion.curve,
-                      child: detail ?? const SizedBox.shrink(),
-                    ),
-                  ],
-                );
-              },
+            child: ListWithDetail(
+              selected: _issues.selected,
+              list: listing,
+              detail: (selected) => IssueDetailPane(
+                key: ValueKey(selected),
+                workspace: widget.workspace,
+                issues: _issues,
+                issue: selected,
+              ),
             ),
           ),
         ],
       ),
     );
   }
-}
-
-class _RepoButton extends StatelessWidget {
-  const _RepoButton({required this.issues});
-
-  final IssuesState issues;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final words = TextStyle(fontSize: Font.body, color: palette.muted);
-    return ListenableBuilder(
-      listenable: Listenable.merge([issues.repo, issues.repos]),
-      builder: (context, _) {
-        final repos = issues.repos.value;
-        final repo = issues.repo.value;
-        if (repos.isEmpty) return const SizedBox.shrink();
-        // One repository needs no choosing; two or more get a filter.
-        if (repos.length == 1) {
-          return Text(repos.single, maxLines: 1, overflow: TextOverflow.ellipsis, style: words);
-        }
-        return Builder(
-          builder: (context) => Pressable(
-            label: 'Repository: ${repo ?? 'all'}',
-            onPressed: () => showMenuFrom(context, [
-              MenuEntry('All repositories', () => issues.chooseRepo(null), checked: repo == null),
-              for (final each in repos)
-                MenuEntry(each, () => issues.chooseRepo(each), checked: each == repo),
-            ]),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    repo ?? 'All repositories',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: words,
-                  ),
-                ),
-                Icon(Icons.expand_more, size: 18, color: palette.muted),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _RefreshButton extends StatefulWidget {
-  const _RefreshButton({required this.issues});
-
-  final IssuesState issues;
-
-  @override
-  State<_RefreshButton> createState() => _RefreshButtonState();
-}
-
-class _RefreshButtonState extends State<_RefreshButton> {
-  var _busy = false;
-
-  Future<void> _refresh() async {
-    setState(() => _busy = true);
-    await widget.issues.refresh();
-    if (mounted) setState(() => _busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) => LabelButton('Refresh', busy: _busy, onPressed: _refresh);
 }
 
 class _Filters extends StatelessWidget {
@@ -426,17 +336,17 @@ class IssuesListing extends StatelessWidget {
           key: ValueKey(shown.runtimeType),
           child: switch (shown) {
             IssuesReading() => const Skeleton(label: 'Reading issues'),
-            IssuesSetup(:final words, :final inSettings) => _Empty(
+            IssuesSetup(:final words, :final inSettings) => EmptyNotice(
               words: words,
               action: inSettings ? 'Open Settings' : null,
               onAction: workspace.openSettings,
             ),
-            IssuesFailed(:final words) => _Empty(
+            IssuesFailed(:final words) => EmptyNotice(
               words: words,
               action: 'Try again',
               onAction: issues.reload,
             ),
-            IssuesList(issues: final list) when list.isEmpty => _Empty(
+            IssuesList(issues: final list) when list.isEmpty => EmptyNotice(
               words:
                   'No ${issues.state.value == 'all' ? '' : '${issues.state.value} '}issues '
                   'in ${issues.repo.value ?? (issues.repos.value.length == 1 ? issues.repos.value.single : 'these repositories')}'
@@ -604,41 +514,6 @@ class _DraggableCard extends StatelessWidget {
       ),
       childWhenDragging: Opacity(opacity: 0.4, child: card),
       child: card,
-    );
-  }
-}
-
-class _Empty extends StatelessWidget {
-  const _Empty({required this.words, required this.action, required this.onAction});
-
-  final String words;
-  final String? action;
-  final VoidCallback onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Align(
-      alignment: const Alignment(0, -0.5),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.adjust, size: 28, color: palette.faint),
-          const SizedBox(height: Space.md),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Text(
-              words,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
-            ),
-          ),
-          if (action != null) ...[
-            const SizedBox(height: Space.lg),
-            LabelButton(action!, onPressed: onAction),
-          ],
-        ],
-      ),
     );
   }
 }

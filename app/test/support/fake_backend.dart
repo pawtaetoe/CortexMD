@@ -1593,6 +1593,12 @@ class FakeBackend implements Backend {
     revealed.add(path);
   }
 
+  // GitHub pages opened in the browser; nothing opens on the desktop.
+  final openedLinks = <String>[];
+
+  @override
+  Future<void> openGitHubLink(String url) async => openedLinks.add(url);
+
   var agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: true);
   var endpointTokens = 0;
 

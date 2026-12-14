@@ -75,22 +75,42 @@ class ChangesTarget extends TabTarget {
   int get hashCode => slug.hashCode;
 }
 
-// A section's Issues and Board (`local` or `space:<slug>`); its name titles the tab. Each
-// section has its own tab, so two sections' Issues can be open at once.
-class IssuesTarget extends TabTarget {
-  const IssuesTarget([this.section = localSection, this.name = 'Local']);
+// A view of one sidebar section's GitHub repositories (`local` or `space:<slug>`); its name
+// titles the tab. Each section has its own tab of each kind, so two sections' Issues can be
+// open at once.
+sealed class SectionTarget extends TabTarget {
+  const SectionTarget(this.section, this.name);
 
   final String section;
   final String name;
 
   @override
-  bool sharesTab(TabTarget other) => other is IssuesTarget && other.section == section;
+  bool sharesTab(TabTarget other) =>
+      other is SectionTarget && other.runtimeType == runtimeType && other.section == section;
 
   @override
-  bool operator ==(Object other) => other is IssuesTarget && other.section == section;
+  bool operator ==(Object other) =>
+      other is SectionTarget && other.runtimeType == runtimeType && other.section == section;
 
   @override
-  int get hashCode => section.hashCode;
+  int get hashCode => Object.hash(runtimeType, section);
+}
+
+// A section's Issues and Board.
+class IssuesTarget extends SectionTarget {
+  const IssuesTarget([super.section = localSection, super.name = 'Local']);
+}
+
+class PullsTarget extends SectionTarget {
+  const PullsTarget([super.section = localSection, super.name = 'Local']);
+}
+
+class BranchesTarget extends SectionTarget {
+  const BranchesTarget([super.section = localSection, super.name = 'Local']);
+}
+
+class RunsTarget extends SectionTarget {
+  const RunsTarget([super.section = localSection, super.name = 'Local']);
 }
 
 // A repository's admin screens (docs/04 §5).
@@ -383,13 +403,23 @@ class TabsState {
     CalendarTarget() => {'view': 'calendar'},
     TasksTarget() => {'view': 'tasks'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
-    IssuesTarget(:final section, :final name) => {
-      'view': 'issues',
+    SectionTarget(:final section, :final name) => {
+      'view': switch (target) {
+        IssuesTarget() => 'issues',
+        PullsTarget() => 'pulls',
+        BranchesTarget() => 'branches',
+        RunsTarget() => 'runs',
+      },
       'section': section,
       'name': name,
     },
     AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
+
+  static String _sectionOf(Map<Object?, Object?> saved) =>
+      saved['section'] as String? ?? localSection;
+
+  static String _nameOf(Map<Object?, Object?> saved) => saved['name'] as String? ?? 'Local';
 
   static TabTarget? _target(Object? saved) {
     if (saved is! Map) return null;
@@ -406,10 +436,10 @@ class TabsState {
         saved['name'] as String? ?? '',
       ),
       // Saves from before sections had links name none: those were Local's.
-      'issues' => IssuesTarget(
-        saved['section'] as String? ?? localSection,
-        saved['name'] as String? ?? 'Local',
-      ),
+      'issues' => IssuesTarget(_sectionOf(saved), _nameOf(saved)),
+      'pulls' => PullsTarget(_sectionOf(saved), _nameOf(saved)),
+      'branches' => BranchesTarget(_sectionOf(saved), _nameOf(saved)),
+      'runs' => RunsTarget(_sectionOf(saved), _nameOf(saved)),
       'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,
     };

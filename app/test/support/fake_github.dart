@@ -7,6 +7,8 @@ import 'package:cortexmd/src/core/repo_admin_calls.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/rust/api/github_admin.dart';
+import 'package:cortexmd/src/rust/api/github_live.dart';
+import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
 
@@ -309,7 +311,197 @@ class FakeGitHub implements GitHubCalls {
     onNote(path, title);
     return LinkedNote(path: path, title: title);
   }
+
+  // Pull requests of octo/notes: open (approved, checks passing), a draft, a merged one and a
+  // closed one.
+  var pullList = [
+    pullOf(21, 'Week view keeps all-day events', head: 'feature/week', review: 'approved'),
+    pullOf(
+      20,
+      'Share dialog copies once',
+      head: 'fix/share',
+      checks: 'failure',
+      review: 'review_required',
+    ),
+    pullOf(19, 'Draft: import resume', head: 'feature/import', draft: true, checks: 'pending'),
+    pullOf(18, 'Peers show GitHub logins', state: 'merged', head: 'feature/peers'),
+    pullOf(17, 'Try a new board layout', state: 'closed', head: 'try/board'),
+  ];
+  // The repositories and state each pull request read was asked for, newest last.
+  final pullReads = <(List<String>, String)>[];
+  final pullComments = <(String, String)>[];
+  // Holds every pull request read until it completes, to look at the pane while it reads.
+  Future<void>? holdPull;
+
+  @override
+  Future<List<PullSummary>> pulls(List<String> repos, String state) async {
+    pullReads.add((repos, state));
+    return [
+      for (final each in pullList)
+        if (each.state == state && repos.contains(issueRepo(each.pull))) each,
+    ];
+  }
+
+  @override
+  Future<PullDetail> pull(String pull) async {
+    await holdPull;
+    final summary = pullList.firstWhere((each) => each.pull == pull);
+    return PullDetail(
+      summary: summary,
+      body: 'Keeps all-day events in the week view.\n\nTested on Linux.',
+      createdAt: '2026-12-01T09:00:00Z',
+      comments: [
+        const IssueComment(
+          id: 'pc1',
+          author: 'ada',
+          body: 'Looks good to me.',
+          createdAt: '2026-12-02T09:00:00Z',
+          pending: false,
+        ),
+        for (final (target, body) in pullComments)
+          if (target == pull)
+            IssueComment(id: 'queued', author: 'me', body: body, createdAt: '', pending: true),
+      ],
+      changes: const [],
+    );
+  }
+
+  @override
+  Future<QueuedWrite> commentOnPull(String pull, String body) async {
+    pullComments.add((pull, body));
+    pullList = [
+      for (final each in pullList)
+        each.pull != pull
+            ? each
+            : PullSummary(
+                pull: each.pull,
+                title: each.title,
+                state: each.state,
+                draft: each.draft,
+                author: each.author,
+                head: each.head,
+                base: each.base,
+                review: each.review,
+                checks: each.checks,
+                updatedAt: each.updatedAt,
+                pending: true,
+              ),
+    ];
+    return QueuedWrite(opId: 'op-pull-comment', status: 'pending', target: pull);
+  }
+
+  // Branches of whichever repository is asked for: the default, two with a pull request
+  // behind them, and one with no counts.
+  var branchList = const [
+    BranchInfo(
+      repo: 'octo/notes',
+      name: 'main',
+      sha: 'aaaaaaa1111',
+      committedAt: '2026-12-13T09:00:00Z',
+      protected: true,
+      isDefault: true,
+    ),
+    BranchInfo(
+      repo: 'octo/notes',
+      name: 'feature/week',
+      sha: 'bbbbbbb2222',
+      committedAt: '2026-12-12T09:00:00Z',
+      protected: false,
+      isDefault: false,
+      ahead: 3,
+      behind: 1,
+    ),
+    BranchInfo(
+      repo: 'octo/notes',
+      name: 'stale/old',
+      sha: 'ccccccc3333',
+      committedAt: '2026-10-01T09:00:00Z',
+      protected: false,
+      isDefault: false,
+    ),
+  ];
+  // The repositories each branch read was asked for.
+  final branchReads = <String>[];
+  // Words that fail the next branch read, as when GitHub can't be reached.
+  BridgeError? branchFailure;
+
+  @override
+  Future<List<BranchInfo>> branches(String repo) async {
+    branchReads.add(repo);
+    final failure = branchFailure;
+    if (failure != null) throw failure;
+    return branchList;
+  }
+
+  // Runs across the section's repositories, newest first.
+  var runList = const [
+    RunInfo(
+      repo: 'octo/notes',
+      id: 301,
+      workflow: 'CI',
+      branch: 'main',
+      status: 'completed',
+      conclusion: 'failure',
+      createdAt: '2026-12-13T10:00:00Z',
+      durationSecs: 125,
+      url: 'https://github.com/octo/notes/actions/runs/301',
+    ),
+    RunInfo(
+      repo: 'octo/notes',
+      id: 300,
+      workflow: 'Release',
+      branch: 'feature/week',
+      status: 'in_progress',
+      createdAt: '2026-12-13T09:00:00Z',
+      url: 'https://github.com/octo/notes/actions/runs/300',
+    ),
+    RunInfo(
+      repo: 'octo/notes',
+      id: 299,
+      workflow: 'CI',
+      branch: 'main',
+      status: 'completed',
+      conclusion: 'success',
+      createdAt: '2026-12-12T09:00:00Z',
+      durationSecs: 3725,
+      url: 'https://github.com/octo/notes/actions/runs/299',
+    ),
+  ];
+  final runReads = <List<String>>[];
+
+  @override
+  Future<List<RunInfo>> runs(List<String> repos) async {
+    runReads.add(repos);
+    return [
+      for (final each in runList)
+        if (repos.contains(each.repo)) each,
+    ];
+  }
 }
+
+PullSummary pullOf(
+  int number,
+  String title, {
+  String repo = 'octo/notes',
+  String state = 'open',
+  String head = 'feature/x',
+  bool draft = false,
+  String? review,
+  String? checks = 'success',
+  bool pending = false,
+}) => PullSummary(
+  pull: '$repo#$number',
+  title: title,
+  state: state,
+  draft: draft,
+  author: 'grace',
+  head: head,
+  base: 'main',
+  review: review,
+  checks: checks,
+  updatedAt: '2026-12-1${number % 5}T10:00:00Z',
+  pending: pending,
+);
 
 class FakeRepoAdmin implements RepoAdminCalls {
   var token = 'saved';

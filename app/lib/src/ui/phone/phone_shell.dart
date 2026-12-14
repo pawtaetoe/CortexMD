@@ -329,6 +329,9 @@ class _PagesBar extends StatelessWidget {
     ChangesTarget(:final name) => 'Changes in $name',
     AdminTarget() => 'Settings',
     IssuesTarget() => 'Tasks',
+    PullsTarget() => 'Pull requests',
+    BranchesTarget() => 'Branches',
+    RunsTarget() => 'CI runs',
     _ => '',
   };
 }

@@ -2,10 +2,12 @@
 // row, New task, opening a page at a task's line, its empty states, and its render scope.
 import 'dart:convert';
 
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/model/document.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
@@ -19,6 +21,10 @@ import 'support/tiptap.dart';
 // A Wednesday; its week runs Monday the 7th to Sunday the 13th.
 const _today = '2026-12-09';
 
+// A label inside the Tasks view, apart from the sidebar's GitHub rows of the same name.
+Finder _inTasks(String text) =>
+    find.descendant(of: find.byType(TasksView), matching: find.text(text));
+
 TasksState _state(FakeBackend fake) => TasksState(fake, today: () => _today)..weekStart = 1;
 
 Future<FakeBackend> _openTasks(WidgetTester tester, {FakeBackend? backend}) async {
@@ -28,6 +34,34 @@ Future<FakeBackend> _openTasks(WidgetTester tester, {FakeBackend? backend}) asyn
   await tester.pumpAndSettle();
   return fake;
 }
+
+// The overdue task, whose key is `_overdue`, made due today and the tasks read again: its
+// card moves from the Overdue column to the head of Today's, above the cards there.
+const _overdue = 'Projects/Native app.md:4';
+
+Future<void> _dueToday(FakeBackend fake, TasksState tasks) async {
+  final at = fake.taskItems.indexWhere((task) => taskRowKey(task) == _overdue);
+  final task = fake.taskItems[at];
+  fake.taskItems[at] = taskItem(
+    task.path,
+    task.title,
+    task.text,
+    line: task.line,
+    due: tasks.today,
+    priority: task.priority,
+  );
+  await tasks.reload();
+}
+
+double _opacity(WidgetTester tester, Finder card) =>
+    tester.widget<Opacity>(find.descendant(of: card, matching: find.byType(Opacity)).first).opacity;
+
+// How far down a card shows from where it is laid out.
+double _slide(WidgetTester tester, Finder card) => tester
+    .widget<Transform>(find.descendant(of: card, matching: find.byType(Transform)).first)
+    .transform
+    .getTranslation()
+    .y;
 
 Finder _row(String text) => find.ancestor(of: find.text(text), matching: find.byType(TaskRow));
 
@@ -127,7 +161,7 @@ void main() {
 
     testWidgets('the Board shows a column per due bucket', (tester) async {
       await _openTasks(tester);
-      await tester.tap(find.text('Board'));
+      await tester.tap(_inTasks('Board'));
       await tester.pumpAndSettle();
       expect(shellWorkspace(tester).tasks.columns(), [
         TaskGroup.overdue,
@@ -144,6 +178,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel(RegExp('^No date, ')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a card that changes column fades in at its new one, once', (tester) async {
+      final fake = await _openTasks(tester);
+      await tester.tap(_inTasks('Board'));
+      await tester.pumpAndSettle();
+      final tasks = shellWorkspace(tester).tasks;
+      final card = find.byKey(const ValueKey(_overdue));
+      expect(_opacity(tester, card), 1);
+
+      await _dueToday(fake, tasks);
+      await tester.pump();
+      expect(_opacity(tester, card), 0);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_opacity(tester, card), inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(_opacity(tester, card), 1);
+
+      // The same tasks read again are no change, so no second fade.
+      await tasks.reload();
+      await tester.pump();
+      expect(_opacity(tester, card), 1);
+    });
+
+    testWidgets('the cards a card joins above slide down from where they showed', (tester) async {
+      final fake = await _openTasks(tester);
+      await tester.tap(_inTasks('Board'));
+      await tester.pumpAndSettle();
+      final tasks = shellWorkspace(tester).tasks;
+      final below = find.byKey(const ValueKey('Journal.md:6'));
+      expect(_slide(tester, below), 0);
+
+      await _dueToday(fake, tasks);
+      await tester.pump();
+      await tester.pump();
+      // It showed where the arriving card now is, one card's height higher.
+      expect(_slide(tester, below), lessThan(0));
+      expect(_opacity(tester, below), 1);
+      await tester.pumpAndSettle();
+      expect(_slide(tester, below), 0);
     });
 
     testWidgets('a tag filter keeps its tasks, and Show all tasks clears it', (tester) async {
@@ -197,6 +272,58 @@ void main() {
       expect(find.text('Buy milk'), findsOneWidget);
     });
 
+    testWidgets('New task has no typed date, and a picked due day is saved', (tester) async {
+      final fake = await _openTasks(tester, backend: FakeBackend());
+      await tester.tap(find.text('New task').first);
+      await tester.pumpAndSettle();
+
+      final panel = find.byType(PanelCard);
+      // The task is the only text field; the due day is picked.
+      expect(find.descendant(of: panel, matching: find.byType(TextField)), findsOneWidget);
+      expect(find.text('No due date'), findsOneWidget);
+      expect(find.text('YYYY-MM-DD'), findsNothing);
+
+      await tester.enterText(
+        find.descendant(of: panel, matching: find.byType(TextField)),
+        'Buy milk',
+      );
+      await tester.tap(find.bySemanticsLabel('Due: empty. Change Due'));
+      await tester.pumpAndSettle();
+      // The 15th, or the 16th when today is the 15th, of the month the picker opens on.
+      final today = todayDay();
+      final picked = '${today.substring(0, 8)}${today.endsWith('-15') ? '16' : '15'}';
+      await tester.tap(find.text(picked.substring(8).replaceFirst('0', '')));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('No due date'), findsNothing);
+      expect(find.bySemanticsLabel('Clear Due'), findsOneWidget);
+
+      await tester.tap(find.text('Add task'));
+      await tester.pumpAndSettle();
+      expect(fake.addedTasks, [('Buy milk', picked, null)]);
+    });
+
+    testWidgets('a picked due day can be taken off again', (tester) async {
+      final fake = await _openTasks(tester, backend: FakeBackend());
+      await tester.tap(find.text('New task').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Due: empty. Change Due'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Clear Due'));
+      await tester.pumpAndSettle();
+      expect(find.text('No due date'), findsOneWidget);
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)),
+        'Buy milk',
+      );
+      await tester.tap(find.text('Add task'));
+      await tester.pumpAndSettle();
+      expect(fake.addedTasks, [('Buy milk', null, null)]);
+    });
+
     testWidgets('a task opens its page at its line', (tester) async {
       final fake = FakeBackend(
         bodies: {
@@ -224,8 +351,8 @@ void main() {
       await _openTasks(tester, backend: FakeBackend());
       expect(
         find.text(
-          'Tasks are to-do lines in your pages. Type [] and a space at the start of a line to '
-          'make one, and it shows up here.',
+          'Tasks are to-do lines in your pages. Start a line with a checkbox, from the / menu or '
+          'by typing [ ] and a space, and it shows up here.',
         ),
         findsOneWidget,
       );

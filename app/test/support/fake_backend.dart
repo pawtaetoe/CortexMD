@@ -1313,19 +1313,25 @@ class FakeBackend implements Backend {
   Future<PageLinkList> pageLinks(String path) async =>
       PageLinkList(available: linksAvailable, links: [...?links[path]]);
 
-  PublicLink _link(String id, String level, String scope, {bool password = false, int? expires}) =>
-      PublicLink(
-        id: id,
-        level: level,
-        slug: 'team-notes',
-        scope: scope,
-        showPreview: false,
-        password: password,
-        expiresAt: expires,
-        createdAt: 1765180800,
-        active: true,
-        copyable: true,
-      );
+  PublicLink _link(
+    String id,
+    String level,
+    String scope, {
+    bool password = false,
+    int? expires,
+    bool preview = false,
+  }) => PublicLink(
+    id: id,
+    level: level,
+    slug: 'team-notes',
+    scope: scope,
+    showPreview: preview,
+    password: password,
+    expiresAt: expires,
+    createdAt: 1765180800,
+    active: true,
+    copyable: true,
+  );
 
   @override
   Future<IssuedLink> createLink(String path, NewLink link) async {
@@ -1354,6 +1360,7 @@ class FakeBackend implements Backend {
       change.scope ?? old.scope,
       password: change.setPassword ? change.password != null : old.password,
       expires: change.setExpiry ? change.expiresAt : old.expiresAt,
+      preview: change.showPreview ?? old.showPreview,
     );
     list[at] = now;
     return now;
@@ -1378,8 +1385,12 @@ class FakeBackend implements Backend {
   final members = <String, List<SpaceMember>>{};
   final changes = <String, List<SpaceChange>>{};
 
+  // Each space with the links the fake GitHub holds for it, as app-core's cached list has.
   @override
-  List<SpaceInfo> spaces() => [...spaceList];
+  List<SpaceInfo> spaces() => [
+    for (final space in spaceList)
+      _spaceWith(space, repos: github.spaceRepos['space:${space.slug}'] ?? space.repos),
+  ];
 
   SpaceInfo _space(String name) => SpaceInfo(
     slug: name.toLowerCase().replaceAll(' ', '-'),
@@ -1388,6 +1399,7 @@ class FakeBackend implements Backend {
     agents: 'read_write',
     archived: false,
     members: 1,
+    repos: const [],
   );
 
   @override
@@ -1479,13 +1491,20 @@ class FakeBackend implements Backend {
     if (at >= 0) spaceList[at] = after(spaceList[at]);
   }
 
-  SpaceInfo _spaceWith(SpaceInfo space, {String? name, String? agents, String? role}) => SpaceInfo(
+  SpaceInfo _spaceWith(
+    SpaceInfo space, {
+    String? name,
+    String? agents,
+    String? role,
+    List<String>? repos,
+  }) => SpaceInfo(
     slug: space.slug,
     name: name ?? space.name,
     role: role ?? space.role,
     agents: agents ?? space.agents,
     archived: space.archived,
     members: space.members,
+    repos: repos ?? space.repos,
   );
 
   @override
@@ -1573,6 +1592,12 @@ class FakeBackend implements Backend {
     if (revealFailures.isNotEmpty) throw revealFailures.removeAt(0);
     revealed.add(path);
   }
+
+  // GitHub pages opened in the browser; nothing opens on the desktop.
+  final openedLinks = <String>[];
+
+  @override
+  Future<void> openGitHubLink(String url) async => openedLinks.add(url);
 
   var agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: true);
   var endpointTokens = 0;

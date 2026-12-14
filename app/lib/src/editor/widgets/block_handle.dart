@@ -3,6 +3,7 @@
 // block would land. Hover and drop marks rebuild only the two rows they move between.
 import 'package:flutter/material.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
 import '../../ui/selector.dart';
 import '../../ui/tokens.dart';
@@ -33,8 +34,19 @@ class BlockHandle extends StatelessWidget {
     return ValueSelector<int?, bool>(
       listenable: editor.hoveredLine,
       select: (hovered) => hovered == lineId,
-      builder: (context, shown, child) =>
-          AnimatedOpacity(opacity: shown ? 1 : 0, duration: Motion.colour, child: child),
+      builder: (context, hovered, child) {
+        // No pointer to hover with on a touch screen, so it always shows there.
+        final shown = hovered || isTouch(context);
+        // Out of sight, it takes no drag from the gutter.
+        return IgnorePointer(
+          ignoring: !shown,
+          child: AnimatedOpacity(
+            opacity: shown ? 1 : 0,
+            duration: Motion.colourFor(context),
+            child: child,
+          ),
+        );
+      },
       child: Draggable<int>(
         data: lineId,
         // Vertical drags only, so a click still opens the menu.
@@ -59,7 +71,9 @@ class BlockHandle extends StatelessWidget {
         child: Builder(
           builder: (context) => Tooltip(
             message: 'Drag to move, click for the block menu',
+            // Its own node, so on touch, where it always shows, it doesn't fold into its line's.
             child: Semantics(
+              container: true,
               button: true,
               label: 'Block menu',
               child: MouseRegion(

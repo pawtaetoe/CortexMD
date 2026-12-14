@@ -152,7 +152,7 @@ class BreadcrumbTrail extends StatelessWidget {
               if (at > 0)
                 ExcludeSemantics(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.xxs),
                     child: Text(
                       '/',
                       style: TextStyle(fontSize: Font.ui - 1, color: palette.faint),
@@ -226,7 +226,7 @@ class _CrumbButton extends StatelessWidget {
               ? null
               : () => onOpen((path: path, title: crumb.title), clickIntent(middle: true)),
           label: path != null ? null : 'Show pages in ${crumb.title}',
-          padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 13 : 2),
+          padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 13 : Space.xxs),
           child: path != null ? text : ExcludeSemantics(child: text),
         ),
       ),
@@ -255,7 +255,7 @@ class _Folded extends StatelessWidget {
             }, enabled: crumb.path != null),
         ]),
         label: 'Show ${crumbs.map((crumb) => crumb.title).join(' / ')}',
-        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
         child: ExcludeSemantics(child: Text('…', style: _crumbStyle(palette))),
       ),
     );

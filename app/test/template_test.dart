@@ -3,6 +3,7 @@
 import 'package:cortexmd/src/ui/page/template_dialog.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -88,6 +89,25 @@ void main() {
     expect(find.text('fail'), findsOneWidget);
     // The buttons stay where they were.
     expect(tester.getTopLeft(find.text('Create page')), create);
+  });
+
+  testWidgets('at double text size a failure of two lines is shown whole', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpShell(tester, backend: _withTemplates());
+    shellWorkspace(tester).nameFromTemplate!('templates/Daily.md', 'Daily');
+    await tester.pumpAndSettle();
+    final create = tester.getTopLeft(find.text('Create page'));
+
+    await tester.enterText(find.byType(TextField).last, 'fail');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    // The slot grew with the text instead of cutting it, and the buttons wrapped, not overflowed.
+    expect(tester.takeException(), isNull);
+    final failure = tester.renderObject<RenderParagraph>(find.text('The server is unreachable.'));
+    expect(failure.didExceedMaxLines, isFalse);
+    expect(tester.getTopLeft(find.text('Create page')).dy, greaterThanOrEqualTo(create.dy));
   });
 
   testWidgets('on a phone it rises as a sheet from the bottom', (tester) async {

@@ -1,6 +1,6 @@
 // Settings → GitHub kept on the device, in the app's data folder (docs/04 §2–§4): the
-// repositories to mirror and the ones agents may write to. Never the token, which only the
-// credential store holds.
+// repositories linked to Local and the ones agents may write to. Never the token, which only
+// the credential store holds.
 
 use std::io;
 use std::path::Path;
@@ -12,18 +12,28 @@ use crate::vault_place::write_data;
 
 const SETTINGS_FILE: &str = "github.json";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubSettings {
-    #[serde(default)]
-    pub repos: Vec<RepoName>,
+    // Local's links; spaces' links live on the server.
+    pub local_repos: Vec<RepoName>,
     // The agent allowlist (docs/04 §4, Guardrails).
-    #[serde(default)]
     pub agent_repos: Vec<RepoName>,
 }
 
+// The settings as saved before Local held links: `repos` was the whole mirror set.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    repos: Option<Vec<RepoName>>,
+    local_repos: Option<Vec<RepoName>>,
+    #[serde(default)]
+    agent_repos: Vec<RepoName>,
+}
+
 impl GitHubSettings {
-    // The saved settings; none if none were saved or the file is unreadable.
+    // The saved settings; none if none were saved or the file is unreadable. Older settings'
+    // `repos` become Local's links, once.
     pub fn load(data_dir: &Path) -> Self {
         let text = match std::fs::read_to_string(data_dir.join(SETTINGS_FILE)) {
             Ok(text) => text,
@@ -33,10 +43,19 @@ impl GitHubSettings {
                 return Self::default();
             }
         };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
+        let Ok(saved) = serde_json::from_str::<Saved>(&text) else {
             eprintln!("The GitHub settings are damaged, so none apply.");
-            Self::default()
-        })
+            return Self::default();
+        };
+        let upgrading = saved.local_repos.is_none() && saved.repos.is_some();
+        let settings = Self {
+            local_repos: saved.local_repos.or(saved.repos).unwrap_or_default(),
+            agent_repos: saved.agent_repos,
+        };
+        if upgrading && let Err(error) = settings.save(data_dir) {
+            eprintln!("Couldn't save the GitHub settings' Local repositories: {error}");
+        }
+        settings
     }
 
     pub fn save(&self, data_dir: &Path) -> io::Result<()> {
@@ -68,13 +87,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(GitHubSettings::load(dir.path()), GitHubSettings::default());
         let settings = GitHubSettings {
-            repos: parse_repos(&["o/r".to_owned()]).unwrap(),
+            local_repos: parse_repos(&["o/r".to_owned()]).unwrap(),
             agent_repos: Vec::new(),
         };
         settings.save(dir.path()).unwrap();
         assert_eq!(GitHubSettings::load(dir.path()), settings);
         std::fs::write(dir.path().join(SETTINGS_FILE), "{\"repos\":").unwrap();
         assert_eq!(GitHubSettings::load(dir.path()), GitHubSettings::default());
+    }
+
+    #[test]
+    fn older_repos_become_local_links_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(SETTINGS_FILE);
+        std::fs::write(&file, r#"{"repos":["o/r"],"agentRepos":["o/r"]}"#).unwrap();
+        let upgraded = GitHubSettings::load(dir.path());
+        let names: Vec<&str> = upgraded.local_repos.iter().map(RepoName::as_str).collect();
+        assert_eq!(names, ["o/r"]);
+        assert_eq!(upgraded.agent_repos, upgraded.local_repos);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(saved, r#"{"localRepos":["o/r"],"agentRepos":["o/r"]}"#);
+
+        // Unlinking everything afterwards stays unlinked.
+        let emptied = GitHubSettings {
+            local_repos: Vec::new(),
+            ..upgraded
+        };
+        emptied.save(dir.path()).unwrap();
+        assert_eq!(GitHubSettings::load(dir.path()), emptied);
+    }
+
+    #[test]
+    fn an_empty_local_list_stays_empty_beside_older_repos() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(SETTINGS_FILE);
+        let text = r#"{"repos":["o/r"],"localRepos":[],"agentRepos":[]}"#;
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(GitHubSettings::load(dir.path()), GitHubSettings::default());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
 
     #[test]

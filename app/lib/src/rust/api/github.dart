@@ -54,12 +54,18 @@ class GitHubProblem {
 class GitHubSettings {
   final String token;
   final List<String> repos;
+  final List<String> localRepos;
   final List<String> agentRepos;
 
-  const GitHubSettings({required this.token, required this.repos, required this.agentRepos});
+  const GitHubSettings({
+    required this.token,
+    required this.repos,
+    required this.localRepos,
+    required this.agentRepos,
+  });
 
   @override
-  int get hashCode => token.hashCode ^ repos.hashCode ^ agentRepos.hashCode;
+  int get hashCode => token.hashCode ^ repos.hashCode ^ localRepos.hashCode ^ agentRepos.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -68,6 +74,7 @@ class GitHubSettings {
           runtimeType == other.runtimeType &&
           token == other.token &&
           repos == other.repos &&
+          localRepos == other.localRepos &&
           agentRepos == other.agentRepos;
 }
 
@@ -241,6 +248,24 @@ class IssueEdit {
           state == other.state &&
           labels == other.labels &&
           assignees == other.assignees;
+}
+
+class IssueLabel {
+  final String name;
+  final String color;
+
+  const IssueLabel({required this.name, required this.color});
+
+  @override
+  int get hashCode => name.hashCode ^ color.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IssueLabel &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          color == other.color;
 }
 
 class IssueProject {

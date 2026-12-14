@@ -11,6 +11,8 @@ import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../github/link_repos.dart';
+import '../menu_button.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -176,7 +178,8 @@ class _NameSpaceState extends State<_NameSpace> {
 }
 
 // A space's ⋯ menu (React's SpaceMenu): Members… and Recent changes for everyone; its owner
-// renames it, sets what agents may do, hands it on, moves it back to personal or deletes it.
+// renames it, links repositories, sets what agents may do, hands it on, moves it back to
+// personal or deletes it.
 // An archived space can only be deleted, by its owner; others are told why they can't change
 // it.
 List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo space) {
@@ -189,6 +192,7 @@ List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo s
     ],
     if (owner && live) ...[
       [MenuEntry('Rename…', () => showRenameSpace(context, workspace, space))],
+      linkMenuEntries(context, workspace, 'space:${space.slug}'),
       [
         for (final (agents, label) in agentAccessChoices)
           MenuEntry(
@@ -249,9 +253,7 @@ Future<void> showRenameSpace(BuildContext context, Workspace workspace, SpaceInf
       context,
       (context) => _NameSpace(
         title: 'Rename ${space.name}',
-        words:
-            'Every member sees the new name. Links and agents keep reaching it as '
-            '@${space.slug}.',
+        words: 'Every member sees the new name. Links to it keep working.',
         action: 'Rename',
         initial: space.name,
         onName: (name) async => name == space.name || await workspace.renameSpace(space, name),
@@ -298,6 +300,7 @@ class _TransferState extends State<_Transfer> {
     final space = widget.space;
     return PanelCard(
       label: 'Transfer ${space.name}',
+      scrolls: false,
       child: Padding(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(
@@ -523,18 +526,13 @@ class _MembersState extends State<_Members> {
                     ),
                   ),
                   const SizedBox(width: Space.sm),
-                  Builder(
-                    builder: (button) => LabelButton(
-                      '${roleName(_role)} ▾',
-                      onPressed: () => showMenuFrom(button, [
-                        for (final (role, name) in _roles)
-                          MenuEntry(
-                            name,
-                            () => setState(() => _role = role),
-                            checked: role == _role,
-                          ),
-                      ]),
-                    ),
+                  MenuButton(
+                    roleName(_role),
+                    name: 'Role',
+                    entries: [
+                      for (final (role, name) in _roles)
+                        MenuEntry(name, () => setState(() => _role = role), checked: role == _role),
+                    ],
                   ),
                   const SizedBox(width: Space.sm),
                   LabelButton('Add', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
@@ -575,7 +573,7 @@ class _MembersState extends State<_Members> {
     final backend = widget.workspace.backend;
     final name = member.name.isEmpty ? member.email : member.name;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
       child: Row(
         children: [
           Expanded(
@@ -599,36 +597,32 @@ class _MembersState extends State<_Members> {
               style: TextStyle(fontSize: Font.ui, color: palette.muted),
             )
           else
-            Builder(
-              builder: (button) => LabelButton(
-                '${roleName(member.role)} ▾',
-                onPressed: () => showMenuFrom(button, [
-                  for (final (role, label) in _roles)
-                    MenuEntry(
-                      label,
-                      () => _run(
-                        'change $name’s role',
-                        () => backend.setSpaceRole(slug, member.user, role),
-                      ),
-                      checked: role == member.role,
+            MenuButton(
+              roleName(member.role),
+              name: '$name’s role',
+              entries: [
+                for (final (role, label) in _roles)
+                  MenuEntry(
+                    label,
+                    () => _run(
+                      'change $name’s role',
+                      () => backend.setSpaceRole(slug, member.user, role),
                     ),
-                  null,
-                  MenuEntry('Remove', () async {
-                    final sure = await confirm(
-                      context,
-                      title: 'Remove $name from ${widget.space.name}?',
-                      body: 'They lose access, and the space leaves their devices.',
-                      action: 'Remove',
-                    );
-                    if (sure) {
-                      await _run(
-                        'remove $name',
-                        () => backend.removeSpaceMember(slug, member.user),
-                      );
-                    }
-                  }, destructive: true),
-                ]),
-              ),
+                    checked: role == member.role,
+                  ),
+                null,
+                MenuEntry('Remove', () async {
+                  final sure = await confirm(
+                    context,
+                    title: 'Remove $name from ${widget.space.name}?',
+                    body: 'They lose access, and the space leaves their devices.',
+                    action: 'Remove',
+                  );
+                  if (sure) {
+                    await _run('remove $name', () => backend.removeSpaceMember(slug, member.user));
+                  }
+                }, destructive: true),
+              ],
             ),
         ],
       ),

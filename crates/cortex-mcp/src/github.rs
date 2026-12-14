@@ -56,7 +56,8 @@ impl CortexMcp {
                     StateFilterParam::Closed => StateFilter::Closed,
                     StateFilterParam::All => StateFilter::All,
                 };
-                let issues = mirror.list_issues(&repo, state, params.label.as_deref(), limit)?;
+                let repos = std::slice::from_ref(&repo);
+                let issues = mirror.list_issues(repos, state, params.label.as_deref(), limit)?;
                 let conflicted = conflicted(mirror)?;
                 let lines: Vec<String> = issues
                     .iter()
@@ -201,7 +202,7 @@ impl CortexMcp {
                     if !mirror.capabilities()?.status_moves {
                         return Err(ToolError::StatusMovesOff);
                     }
-                    let projects = mirror.projects(&issue.repo)?;
+                    let projects = mirror.projects(std::slice::from_ref(&issue.repo))?;
                     let project = projects
                         .iter()
                         .find(|project| {

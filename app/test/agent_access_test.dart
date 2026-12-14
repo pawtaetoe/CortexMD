@@ -1,5 +1,5 @@
 // Settings → Advanced → Agent access (docs/02 §6): the local endpoint's switch, port and
-// status, Copy MCP config and New token.
+// status, Copy the setup text and New token.
 import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/ui/settings/agent_access_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
@@ -32,7 +32,7 @@ Future<void> _openAgentAccess(WidgetTester tester) async {
       .first;
   await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
   await _tapShown(tester, find.text('Advanced'));
-  await tester.scrollUntilVisible(find.text('Copy MCP config'), 300, scrollable: settings);
+  await tester.scrollUntilVisible(find.text('Copy the setup text'), 300, scrollable: settings);
   await tester.pumpAndSettle();
 }
 
@@ -68,7 +68,7 @@ void main() {
     expect(find.text('Running on port 8123'), findsOneWidget);
   });
 
-  testWidgets('Copy MCP config copies it; New token says to copy it again', (tester) async {
+  testWidgets('Copy the setup text copies it; New token says to copy it again', (tester) async {
     final backend = FakeBackend()
       ..agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: false);
     await pumpShell(tester, backend: backend);
@@ -88,14 +88,14 @@ void main() {
       ),
     );
     await _openAgentAccess(tester);
-    expect(find.textContaining('no credential store'), findsOneWidget);
+    expect(find.textContaining('can’t use this computer’s password store'), findsOneWidget);
 
-    await _tapShown(tester, find.text('Copy MCP config'));
+    await _tapShown(tester, find.text('Copy the setup text'));
     expect(copied, contains('cortexmd'));
-    expect(find.text('Copied the MCP config.'), findsOneWidget);
+    expect(find.text('Copied the setup text.'), findsOneWidget);
 
     await _tapShown(tester, find.text('New token'));
     expect(backend.endpointTokens, 1);
-    expect(find.text('New token made. Copy the MCP config again for your agents.'), findsOne);
+    expect(find.text('New token made. Copy the setup text again for your agents.'), findsOne);
   });
 }

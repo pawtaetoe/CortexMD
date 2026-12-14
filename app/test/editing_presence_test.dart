@@ -30,6 +30,7 @@ FakeBackend _withSpace({String role = 'editor'}) => FakeBackend(paired: true)
       agents: 'read_write',
       archived: false,
       members: 3,
+      repos: const [],
     ),
   )
   ..pages['space:team'] = {'space:team:Plans.md': 'Plans', 'space:team:Notes.md': 'Notes'}
@@ -107,6 +108,7 @@ void main() {
         agents: 'none',
         archived: false,
         members: 2,
+        repos: const [],
       );
       state.spacesListed([team]);
       state.spacesListed([team]);
@@ -202,7 +204,8 @@ void main() {
     });
 
     testWidgets('a page outside the spaces has no line', (tester) async {
-      await pumpShell(tester, backend: _withSpace(), size: phone);
+      // No linked repositories, so Local's GitHub rows don't push Journal off the phone's list.
+      await pumpShell(tester, backend: _withSpace()..github.repos = [], size: phone);
       await _open(tester, 'Journal');
       expect(find.byType(EditorsNote), findsNothing);
     });
@@ -241,7 +244,8 @@ void main() {
     tester,
   ) async {
     final backend = _withSpace();
-    await pumpShell(tester, backend: backend);
+    // Tall enough that Local's GitHub group leaves every page in the tree built.
+    await pumpShell(tester, backend: backend, size: const Size(1440, 1200));
     await _open(tester, 'Plans');
     expect(backend.editingSaid, isEmpty);
     await _focusPage(tester, 'Plans');

@@ -139,27 +139,33 @@ class _BarButton extends StatelessWidget {
         : on
         ? palette.accent
         : palette.text;
-    return Semantics(
-      button: true,
-      enabled: onPressed != null,
-      toggled: on ? true : null,
-      label: label,
-      excludeSemantics: true,
-      child: InkResponse(
-        canRequestFocus: false,
-        onTap: onPressed,
-        radius: touchTarget / 2,
-        child: Container(
-          width: touchTarget,
-          height: touchTarget,
-          alignment: Alignment.center,
+    // Held down, a button names itself: a finger covers the icon, and a tap does the action.
+    return Tooltip(
+      message: label,
+      triggerMode: TooltipTriggerMode.longPress,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        enabled: onPressed != null,
+        toggled: on ? true : null,
+        label: label,
+        excludeSemantics: true,
+        child: InkResponse(
+          canRequestFocus: false,
+          onTap: onPressed,
+          radius: touchTarget / 2,
           child: Container(
-            padding: const EdgeInsets.all(Space.xs),
-            decoration: BoxDecoration(
-              color: on ? palette.selected : null,
-              borderRadius: BorderRadius.circular(Space.radiusSm),
+            width: touchTarget,
+            height: touchTarget,
+            alignment: Alignment.center,
+            child: Container(
+              padding: const EdgeInsets.all(Space.xs),
+              decoration: BoxDecoration(
+                color: on ? palette.selected : null,
+                borderRadius: BorderRadius.circular(Space.radiusSm),
+              ),
+              child: Icon(icon, size: 22, color: colour),
             ),
-            child: Icon(icon, size: 22, color: colour),
           ),
         ),
       ),

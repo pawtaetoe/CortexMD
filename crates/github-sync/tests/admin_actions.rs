@@ -37,6 +37,7 @@ fn run(id: u64) -> Value {
     json!({
         "id": id, "name": "CI", "head_branch": "main", "event": "push", "status": "completed",
         "conclusion": "failure", "created_at": "2026-04-01T00:00:00Z",
+        "run_started_at": "2026-04-01T00:00:10Z", "updated_at": "2026-04-01T00:02:15Z",
         "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
     })
 }
@@ -86,6 +87,7 @@ fn a_page_of_runs_says_whether_a_later_one_holds_more() {
             status: Some("completed".to_owned()),
             conclusion: Some("failure".to_owned()),
             created_at: "2026-04-01T00:00:00Z".to_owned(),
+            duration_secs: Some(125),
             url: "https://github.com/o/r/actions/runs/5".to_owned(),
         }
     );

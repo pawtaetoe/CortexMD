@@ -150,8 +150,8 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
             runSpacing: Space.sm,
             children: [
               LabelButton(
-                'Copy MCP config',
-                onPressed: _busy ? null : () => _run(_copyConfig, 'Copied the MCP config.'),
+                'Copy the setup text',
+                onPressed: _busy ? null : () => _run(_copyConfig, 'Copied the setup text.'),
               ),
               LabelButton(
                 'New token',
@@ -159,7 +159,7 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
                     ? null
                     : () => _run(
                         _backend.newAgentToken,
-                        'New token made. Copy the MCP config again for your agents.',
+                        'New token made. Copy the setup text again for your agents.',
                       ),
               ),
             ],
@@ -167,8 +167,8 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
           if (!access.tokenSaved) ...[
             const SizedBox(height: Space.sm),
             Text(
-              'This system has no credential store, so the token changes each time CortexMD '
-              'starts. Copy the MCP config again after a restart.',
+              'CortexMD can’t use this computer’s password store, so the token changes each '
+              'time it starts. Copy the setup text again after a restart.',
               style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.attention),
             ),
           ],

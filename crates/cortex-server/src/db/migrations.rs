@@ -237,6 +237,14 @@ const MIGRATIONS: &[&str] = &[
     // gone, so their table is dropped.
     "ALTER TABLE users ADD COLUMN password_hash TEXT;
     DROP TABLE pairing_codes;",
+    // GitHub repositories linked to a space, `owner/name` as first typed. Unique ignoring
+    // ASCII case, as GitHub matches names; the rowid keeps the order they were linked in.
+    "CREATE TABLE space_repos (
+        vault_id TEXT NOT NULL REFERENCES spaces (vault_id) ON DELETE CASCADE,
+        repo TEXT NOT NULL COLLATE NOCASE,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (vault_id, repo)
+    );",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its
@@ -365,6 +373,42 @@ mod tests {
         conn.execute("DELETE FROM users WHERE id = 7", []).unwrap();
         assert_eq!(count("devices"), 0);
         assert_eq!(count("agent_tokens"), 0);
+    }
+
+    #[test]
+    fn a_database_from_before_links_keeps_its_spaces_and_links_them_once_per_name() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = MIGRATIONS.len() - 1;
+        let tx = conn.transaction().unwrap();
+        for sql in &MIGRATIONS[..before] {
+            tx.execute_batch(sql).unwrap();
+        }
+        tx.pragma_update(None, "user_version", before as i64)
+            .unwrap();
+        tx.execute(
+            "INSERT INTO spaces (vault_id, slug, name, created_at) VALUES ('s-team', 'team', 'Team', 0)",
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let link = |repo: &str| {
+            conn.execute(
+                "INSERT INTO space_repos (vault_id, repo, added_at) VALUES ('s-team', ?1, 0)",
+                [repo],
+            )
+        };
+        assert!(link("Owner/App").is_ok());
+        assert!(link("owner/app").is_err());
+        assert!(link("owner/api").is_ok());
+        conn.execute("DELETE FROM spaces WHERE vault_id = 's-team'", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM space_repos", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../list_motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../tokens.dart';
@@ -19,11 +20,22 @@ const _columnWidth = 264.0;
 // The key a view groups by: its own, or status.
 String groupOf(FolderState folder) => folder.view.value.group ?? 'status';
 
-class FolderBoard extends StatelessWidget {
+class FolderBoard extends StatefulWidget {
   const FolderBoard({super.key, required this.folder, required this.links});
 
   final FolderState folder;
   final FolderLinks links;
+
+  @override
+  State<FolderBoard> createState() => _FolderBoardState();
+}
+
+class _FolderBoardState extends State<FolderBoard> {
+  // A card that changes column fades in there; one that shifts in its column slides.
+  final _motion = ListMotion();
+
+  FolderState get folder => widget.folder;
+  FolderLinks get links => widget.links;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -31,6 +43,9 @@ class FolderBoard extends StatelessWidget {
     builder: (context, _) {
       final key = groupOf(folder);
       final groups = groupRows(folder.rows.value, key);
+      _motion.update({
+        for (final group in groups) group.value: [for (final row in group.rows) row.path],
+      });
       final shown = [
         for (final each in shownKeys(folder.view.value, folder.properties.value))
           if (each != key) each,
@@ -48,6 +63,7 @@ class FolderBoard extends StatelessWidget {
                 shown: shown,
                 folder: folder,
                 links: links,
+                motion: _motion,
               ),
           ],
         ),
@@ -65,8 +81,10 @@ class _Column extends StatelessWidget {
     required this.shown,
     required this.folder,
     required this.links,
+    required this.motion,
   });
 
+  final ListMotion motion;
   final RowGroup group;
   final List<RowGroup> groups;
   final String groupKey;
@@ -101,7 +119,7 @@ class _Column extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(Space.xs, 2, Space.xs, Space.sm),
+                padding: const EdgeInsets.fromLTRB(Space.xs, Space.xxs, Space.xs, Space.sm),
                 child: ExcludeSemantics(
                   child: Row(
                     children: [
@@ -127,14 +145,19 @@ class _Column extends StatelessWidget {
                 child: ListView(
                   children: [
                     for (final row in group.rows)
-                      _Card(
+                      MotionItem(
                         key: ValueKey(row.path),
-                        row: row,
-                        shown: shown,
-                        groups: groups,
-                        current: group.value,
-                        links: links,
-                        onMove: (value) => _moveTo(row, value),
+                        motion: motion,
+                        list: group.value,
+                        id: row.path,
+                        child: _Card(
+                          row: row,
+                          shown: shown,
+                          groups: groups,
+                          current: group.value,
+                          links: links,
+                          onMove: (value) => _moveTo(row, value),
+                        ),
                       ),
                   ],
                 ),
@@ -149,7 +172,6 @@ class _Column extends StatelessWidget {
 
 class _Card extends StatelessWidget {
   const _Card({
-    super.key,
     required this.row,
     required this.shown,
     required this.groups,
@@ -174,14 +196,12 @@ class _Card extends StatelessWidget {
     ];
     Widget card({bool lifted = false}) => Container(
       width: _columnWidth - 2 * Space.sm,
-      padding: const EdgeInsets.all(Space.sm + 2),
+      padding: const EdgeInsets.all(Space.sm + Space.xxs),
       decoration: BoxDecoration(
         color: palette.raised,
         borderRadius: BorderRadius.circular(Space.radiusSm),
         border: Border.all(color: lifted ? palette.focus : palette.border),
-        boxShadow: lifted
-            ? const [BoxShadow(color: Color(0x261C1917), blurRadius: 16, offset: Offset(0, 6))]
-            : null,
+        boxShadow: lifted ? Elevation.raised(palette) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,7 +259,7 @@ class _Card extends StatelessWidget {
                     builder: (button) => Pressable(
                       onPressed: () => moveMenu(button),
                       label: 'Move ${row.title}',
-                      padding: const EdgeInsets.all(4),
+                      padding: const EdgeInsets.all(Space.xs),
                       child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
                     ),
                   ),

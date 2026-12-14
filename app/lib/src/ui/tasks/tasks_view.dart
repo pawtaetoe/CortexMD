@@ -14,9 +14,11 @@ import '../buttons.dart';
 import '../choice_strip.dart';
 import '../keys.dart';
 import '../layout.dart';
+import '../list_motion.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 import 'new_task_dialog.dart';
 
@@ -64,14 +66,13 @@ class _TasksViewState extends State<TasksView> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final phone = isPhone(context);
     final title = Expanded(
       child: Semantics(
         header: true,
         child: Text(
           'Tasks',
           style: TextStyle(
-            fontSize: phone ? 22 : 26,
+            fontSize: Font.pageTitle(context),
             fontWeight: FontWeight.w600,
             letterSpacing: -0.5,
             color: palette.text,
@@ -296,7 +297,7 @@ class TasksListing extends StatelessWidget {
         final layout = tasks.layout.value;
         final filter = tasks.filter.value;
         final Widget child = switch (shown) {
-          TasksReading() => const _Skeleton(),
+          TasksReading() => const Skeleton(label: 'Reading tasks'),
           TasksFailed(:final words) => _Empty(
             words: 'Couldn’t read the tasks. $words',
             action: 'Try again',
@@ -314,8 +315,8 @@ class TasksListing extends StatelessWidget {
           ),
           TasksLoaded() when shown.isEmpty => _Empty(
             words:
-                'Tasks are to-do lines in your pages. Type [] and a space at the start of a '
-                'line to make one, and it shows up here.',
+                'Tasks are to-do lines in your pages. Start a line with a checkbox, from the / '
+                'menu or by typing [ ] and a space, and it shows up here.',
             action: 'New task',
             onAction: onNewTask,
           ),
@@ -431,19 +432,31 @@ class _GroupHeading extends StatelessWidget {
   }
 }
 
-// The Board: a column per group the filters allow, each read as it scrolls.
-class _Board extends StatelessWidget {
+// The Board: a column per group the filters allow, each read as it scrolls. A card that
+// changes column fades in there; one that shifts in its column slides.
+class _Board extends StatefulWidget {
   const _Board({required this.workspace, required this.loaded});
 
   final Workspace workspace;
   final TasksLoaded loaded;
 
+  @override
+  State<_Board> createState() => _BoardState();
+}
+
+class _BoardState extends State<_Board> {
   static const _width = 280.0;
+
+  final _motion = ListMotion();
+
+  Workspace get workspace => widget.workspace;
+  TasksLoaded get loaded => widget.loaded;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final columns = workspace.tasks.columns();
+    _motion.update({for (final group in columns) group.name: loaded.groups[group]!});
     return ListView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.only(bottom: Space.lg),
@@ -468,11 +481,12 @@ class _Board extends StatelessWidget {
                     itemCount: loaded.groups[group]!.length,
                     itemBuilder: (context, at) {
                       final key = loaded.groups[group]![at];
-                      return TaskRow(
+                      return MotionItem(
                         key: ValueKey(key),
-                        workspace: workspace,
-                        rowKey: key,
-                        card: true,
+                        motion: _motion,
+                        list: group.name,
+                        id: key,
+                        child: TaskRow(workspace: workspace, rowKey: key, card: true),
                       );
                     },
                   ),
@@ -593,10 +607,10 @@ class _TaskBody extends StatelessWidget {
             decorationColor: palette.faint,
           ),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: Space.xxs),
         Wrap(
           spacing: Space.md,
-          runSpacing: 2,
+          runSpacing: Space.xxs,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: details,
         ),
@@ -619,7 +633,7 @@ class _TaskBody extends StatelessWidget {
             onPressed: () => onOpen(clickIntent()),
             onMiddleClick: () => onOpen(clickIntent(middle: true)),
             label: 'Open ${task.title} at this task',
-            padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.tight),
             child: words,
           ),
         ),
@@ -629,7 +643,7 @@ class _TaskBody extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(2, Space.xs, Space.xs, Space.xs),
+        padding: const EdgeInsets.fromLTRB(Space.xxs, Space.xs, Space.xs, Space.xs),
         decoration: BoxDecoration(
           color: palette.raised,
           borderRadius: BorderRadius.circular(Space.radius),
@@ -670,32 +684,6 @@ class _PriorityMark extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-// Grey bars where the tasks will be, while they are read.
-class _Skeleton extends StatelessWidget {
-  const _Skeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Semantics(
-      label: 'Reading tasks',
-      child: Column(
-        children: [
-          for (var at = 0; at < 6; at++)
-            Container(
-              height: 18,
-              margin: const EdgeInsets.symmetric(vertical: 11),
-              decoration: BoxDecoration(
-                color: palette.codeFill,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
-              ),
-            ),
-        ],
       ),
     );
   }

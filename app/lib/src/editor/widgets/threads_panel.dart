@@ -252,7 +252,7 @@ class _ThreadsState extends State<_Threads> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = _keys[focus]?.currentContext;
       if (context != null && mounted) {
-        Scrollable.ensureVisible(context, duration: Motion.view, curve: Motion.curve);
+        Scrollable.ensureVisible(context, duration: Motion.switchFor(context), curve: Motion.curve);
       }
     });
   }
@@ -350,7 +350,7 @@ class _ThreadCardState extends State<ThreadCard> {
         if (_review.hovered.value == thread.id) _review.hovered.value = null;
       },
       child: AnimatedContainer(
-        duration: Motion.colour,
+        duration: Motion.colourFor(context),
         padding: const EdgeInsets.all(Space.md),
         decoration: BoxDecoration(
           color: palette.raised,
@@ -416,7 +416,7 @@ class _ThreadCardState extends State<ThreadCard> {
                         ? Pressable(
                             label: 'Delete your comment',
                             onPressed: () => _delete(index),
-                            padding: const EdgeInsets.all(2),
+                            padding: const EdgeInsets.all(Space.xxs),
                             radius: Space.xs,
                             child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
                           )
@@ -438,7 +438,10 @@ class _ThreadCardState extends State<ThreadCard> {
                 isDense: true,
                 hintText: 'Reply',
                 hintStyle: body.copyWith(color: palette.faint),
-                contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Space.sm,
+                  vertical: Space.sm,
+                ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(Space.radiusSm),
                   borderSide: BorderSide(color: palette.fieldLine),

@@ -96,6 +96,13 @@ pub struct Comment {
     pub pending: bool,
 }
 
+// A repository's label; `color` is GitHub's hex without the `#`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Label {
+    pub name: String,
+    pub color: String,
+}
+
 // A ProjectV2 linked to a mirrored repository.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Project {
@@ -111,8 +118,8 @@ pub struct Project {
 
 #[derive(Clone, Copy, Debug)]
 pub enum BoardScope<'a> {
-    // Open issues grouped by label.
-    Repo(&'a RepoName),
+    // The repositories' open issues grouped by label.
+    Repos(&'a [RepoName]),
     // A project's items grouped by its Status field; the id from `projects`.
     Project(&'a str),
 }
@@ -129,6 +136,122 @@ pub struct BoardColumn {
     pub issues: Vec<IssueSummary>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl PullState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+            Self::Merged => "merged",
+        }
+    }
+
+    // `open` as stored, or `OPEN` as GraphQL has it.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "open" => Some(Self::Open),
+            "closed" => Some(Self::Closed),
+            "merged" => Some(Self::Merged),
+            _ => None,
+        }
+    }
+}
+
+// GitHub's review decision on a pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Review {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+}
+
+impl Review {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+            Self::ReviewRequired => "review_required",
+        }
+    }
+
+    // `approved` as stored, or `APPROVED` as GraphQL has it.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "approved" => Some(Self::Approved),
+            "changes_requested" => Some(Self::ChangesRequested),
+            "review_required" => Some(Self::ReviewRequired),
+            _ => None,
+        }
+    }
+}
+
+// The head commit's checks, all rolled into one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checks {
+    Success,
+    Failure,
+    Pending,
+}
+
+impl Checks {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::Pending => "pending",
+        }
+    }
+
+    // As stored, or GitHub's rollup state: ERROR counts as failure, EXPECTED as pending.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "success" => Some(Self::Success),
+            "failure" | "error" => Some(Self::Failure),
+            "pending" | "expected" => Some(Self::Pending),
+            _ => None,
+        }
+    }
+}
+
+// A pull request as lists show it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PullSummary {
+    pub pull: IssueRef,
+    pub title: String,
+    pub state: PullState,
+    pub draft: bool,
+    pub author: Option<String>,
+    // Branch names.
+    pub head: String,
+    pub base: String,
+    pub review: Option<Review>,
+    pub checks: Option<Checks>,
+    pub updated_at: String,
+    // A queued comment waits to be sent.
+    pub pending: bool,
+}
+
+// One pull request in full.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PullDetail {
+    pub summary: PullSummary,
+    pub body: String,
+    pub created_at: String,
+    // The last 10, oldest first.
+    pub comments: Vec<Comment>,
+    // Its pending and conflicted ops, oldest first.
+    pub ops: Vec<OutboxOp>,
+}
+
 // What the token may do, as last seen by refresh (docs/04 §2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Capabilities {
@@ -138,9 +261,10 @@ pub struct Capabilities {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RefreshReport {
-    // Issues and project items written to the mirror.
+    // Issues, project items and pull requests written to the mirror.
     pub issues: usize,
     pub items: usize,
+    pub pulls: usize,
     // Repositories not brought fully up to date, and why; their cursors keep what was done.
     pub failed: Vec<(RepoName, String)>,
 }

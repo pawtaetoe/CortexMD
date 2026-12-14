@@ -117,7 +117,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     final palette = Palette.of(context);
     final list = loaded;
     return SettingsSection(
-      title: 'Share with',
+      title: 'People',
       note:
           'People you work with, offered first when you share a page'
           '${_githubOn ? ' or assign an issue' : ''}. '
@@ -137,7 +137,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
             ),
           if (list.peers.isEmpty)
             Text(
-              'No peers yet.',
+              'No one yet.',
               style: TextStyle(fontSize: Font.ui, color: palette.muted),
             ),
           for (final peer in list.peers)
@@ -152,7 +152,11 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
                 children: [
                   LabelButton('Edit…', onPressed: () => _edit(peer)),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Remove…', onPressed: () => _remove(peer)),
+                  LabelButton(
+                    'Remove…',
+                    tone: ButtonTone.destructive,
+                    onPressed: () => _remove(peer),
+                  ),
                 ],
               ),
             ),
@@ -181,7 +185,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
               ),
             ],
             const SizedBox(width: Space.sm),
-            LabelButton('Add peer', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
+            LabelButton('Add a person', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
           ],
         ),
         if (_problem != null) FailureLine(_problem!),

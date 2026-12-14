@@ -23,7 +23,12 @@ class ViewColumn extends StatelessWidget {
           double.infinity,
         );
         return ListView(
-          padding: EdgeInsets.fromLTRB(side, isPhone(context) ? Space.xl : 56, side, 120),
+          padding: EdgeInsets.fromLTRB(
+            side,
+            isPhone(context) ? Space.xl : Space.xxl,
+            side,
+            viewBottomRoom,
+          ),
           children: [
             if (title case final title?) ...[
               Row(

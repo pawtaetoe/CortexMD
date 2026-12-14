@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../ui/keys.dart';
 import '../../ui/layout.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -57,30 +58,24 @@ class ToolbarCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final review = editor.review;
-    final hit = minHit(context);
     Widget button(String label, IconData icon, String? mark, VoidCallback onPressed) {
       final on = mark != null && editor.selectionHasMark(mark);
       return Tooltip(
         message: label,
-        child: Semantics(
-          button: true,
-          toggled: mark == null ? null : on,
-          label: label,
-          excludeSemantics: true,
-          child: InkWell(
-            canRequestFocus: false,
-            borderRadius: BorderRadius.circular(Space.radiusSm),
-            onTap: onPressed,
-            child: Container(
+        // The selection keeps the focus, so a button never takes it.
+        child: ExcludeFocus(
+          child: Semantics(
+            toggled: mark == null ? null : on,
+            child: Pressable(
+              onPressed: onPressed,
+              label: label,
+              fill: on ? palette.selected : null,
+              hoverFill: on ? palette.selected : null,
               // A finger's size on a phone, where the toolbar shows for commenting.
-              constraints: BoxConstraints(minWidth: hit, minHeight: hit),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: on ? palette.selected : null,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
+              padding: const EdgeInsets.all(Space.tight),
+              child: ExcludeSemantics(
+                child: Icon(icon, size: 17, color: on ? palette.accent : palette.text),
               ),
-              child: Icon(icon, size: 17, color: on ? palette.accent : palette.text),
             ),
           ),
         ),
@@ -101,7 +96,7 @@ class ToolbarCard extends StatelessWidget {
               Container(
                 width: 1,
                 height: 20,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
+                margin: const EdgeInsets.symmetric(horizontal: Space.xxs),
                 color: palette.border,
               ),
             ],
@@ -136,8 +131,18 @@ class ToolbarCard extends StatelessWidget {
                 'code',
                 () => editor.toggleMark(Mark.code),
               ),
-              button('Link', Icons.link, 'link', () => editor.openPanel(LinkPanel(anchor))),
-              button('Math', Icons.functions, null, editor.selectionToMath),
+              button(
+                'Link (${keyLabel('K')})',
+                Icons.link,
+                'link',
+                () => editor.openPanel(LinkPanel(anchor)),
+              ),
+              button(
+                'Math (${keyLabel('M', shift: true)})',
+                Icons.functions,
+                null,
+                editor.selectionToMath,
+              ),
             ],
             if (review != null && review.rights.startsThreads)
               button(
@@ -163,19 +168,15 @@ class _TurnIntoButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Semantics(
-      button: true,
-      label: 'Turn into',
-      excludeSemantics: true,
-      child: InkWell(
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
-        onTap: () {
+    return ExcludeFocus(
+      child: Pressable(
+        label: 'Turn into',
+        onPressed: () {
           final box = context.findRenderObject()! as RenderBox;
           editor.openPanel(TurnIntoPanel(box.localToGlobal(Offset.zero) & box.size, lineId));
         },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(Space.sm, 5, Space.xs, 5),
+        padding: const EdgeInsets.fromLTRB(Space.sm, 5, Space.xs, 5),
+        child: ExcludeSemantics(
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

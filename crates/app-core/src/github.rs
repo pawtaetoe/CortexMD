@@ -19,6 +19,7 @@ use github_sync::{
 use serde::Serialize;
 use subtle::ConstantTimeEq;
 use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
 use vault_core::{Vault, VaultQueue};
 
 use crate::commands::human;
@@ -95,11 +96,13 @@ pub struct GitHubStatus {
 }
 
 // What Settings shows; never the token itself.
+// - `repos`: the mirror set, Local's links then every openable space's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubInfo {
     pub token: TokenState,
     pub repos: Vec<RepoName>,
+    pub local_repos: Vec<RepoName>,
     pub agent_repos: Vec<RepoName>,
 }
 
@@ -123,6 +126,8 @@ pub struct GitHubWork {
     server: VaultQueue,
     runtime: Handle,
     settings: Mutex<GitHubSettings>,
+    // The openable spaces' links, as the space list last gave them; not saved.
+    space_repos: Mutex<Vec<RepoName>>,
     token: Mutex<Token>,
     // The open vault's mirror file; None while no vault is open.
     db: Mutex<Option<PathBuf>>,
@@ -154,6 +159,7 @@ impl GitHubWork {
             server,
             runtime,
             settings: Mutex::new(settings),
+            space_repos: Mutex::new(Vec::new()),
             token: Mutex::new(Token::default()),
             db: Mutex::new(None),
             reader: Arc::new(Mutex::new(None)),
@@ -213,17 +219,24 @@ impl GitHubWork {
     }
 
     pub fn info(&self) -> GitHubInfo {
-        let token = lock(&self.token);
-        let settings = lock(&self.settings);
+        let token = match &*lock(&self.token) {
+            Token { value: None, .. } => TokenState::None,
+            Token { saved: true, .. } => TokenState::Saved,
+            Token { saved: false, .. } => TokenState::Session,
+        };
+        let settings = lock(&self.settings).clone();
         GitHubInfo {
-            token: match (&token.value, token.saved) {
-                (None, _) => TokenState::None,
-                (Some(_), true) => TokenState::Saved,
-                (Some(_), false) => TokenState::Session,
-            },
-            repos: settings.repos.clone(),
-            agent_repos: settings.agent_repos.clone(),
+            token,
+            repos: union(&settings.local_repos, &lock(&self.space_repos)),
+            local_repos: settings.local_repos,
+            agent_repos: settings.agent_repos,
         }
+    }
+
+    // The repositories to mirror: Local's links, then the spaces' not already among them.
+    fn mirrored(&self) -> Vec<RepoName> {
+        let local = lock(&self.settings).local_repos.clone();
+        union(&local, &lock(&self.space_repos))
     }
 
     // Whether `token` is the work token, so it is never also kept as the admin token.
@@ -285,20 +298,82 @@ impl GitHubWork {
         Ok(self.info())
     }
 
-    // The repositories to mirror, or the agent allowlist (`agents`), as typed.
-    pub fn set_repos(&self, repos: Vec<RepoName>, agents: bool) -> std::io::Result<GitHubInfo> {
-        {
-            let mut settings = lock(&self.settings);
-            let mut next = settings.clone();
-            if agents {
-                next.agent_repos = repos;
-            } else {
-                next.repos = repos;
-            }
+    // The work token and the maker of clients it reaches GitHub with, for live reads that
+    // keep nothing in the mirror; None without a token.
+    pub(crate) fn live_access(&self) -> Option<(String, ApiFactory)> {
+        let token = lock(&self.token).value.clone()?;
+        Some((token, Arc::clone(&self.connect)))
+    }
+
+    // The open vault's mirror file, which a live pull request write refreshes; None while no
+    // vault is open.
+    pub(crate) fn mirror_path(&self) -> Option<PathBuf> {
+        lock(&self.db).clone()
+    }
+
+    // The agent allowlist, as typed.
+    pub fn set_agent_repos(&self, repos: Vec<RepoName>) -> std::io::Result<GitHubInfo> {
+        self.change_settings(|settings| settings.agent_repos = repos)?;
+        Ok(self.info())
+    }
+
+    // Links `repos` to Local, after those already linked, and refreshes the ones new to the
+    // mirror; Local's links after.
+    pub fn link_local(self: &Arc<Self>, repos: Vec<RepoName>) -> std::io::Result<Vec<RepoName>> {
+        let before = self.mirrored();
+        let linked = self.change_settings(|settings| {
+            settings.local_repos = union(&settings.local_repos, &repos);
+        })?;
+        self.refresh_added(&before);
+        Ok(linked.local_repos)
+    }
+
+    // Unlinks `repo` from Local; its issues stay in the mirror, a cache. Local's links after.
+    pub fn unlink_local(&self, repo: &RepoName) -> std::io::Result<Vec<RepoName>> {
+        let unlinked = self.change_settings(|settings| {
+            settings.local_repos.retain(|linked| linked != repo);
+        })?;
+        Ok(unlinked.local_repos)
+    }
+
+    // The openable spaces' links, from each space list load. Refreshes only the
+    // repositories new to the mirror, in a round the handle ends with; None when none are.
+    pub fn set_space_repos(self: &Arc<Self>, repos: Vec<RepoName>) -> Option<JoinHandle<()>> {
+        let before = self.mirrored();
+        *lock(&self.space_repos) = repos;
+        self.refresh_added(&before)
+    }
+
+    // Saves the settings `change` makes, then keeps them; the settings after.
+    fn change_settings(
+        &self,
+        change: impl FnOnce(&mut GitHubSettings),
+    ) -> std::io::Result<GitHubSettings> {
+        let mut settings = lock(&self.settings);
+        let mut next = settings.clone();
+        change(&mut next);
+        if next != *settings {
             next.save(&self.data_dir)?;
             *settings = next;
         }
-        Ok(self.info())
+        Ok(settings.clone())
+    }
+
+    // A round over the mirrored repositories `before` lacked, if any.
+    fn refresh_added(self: &Arc<Self>, before: &[RepoName]) -> Option<JoinHandle<()>> {
+        let added: Vec<RepoName> = self
+            .mirrored()
+            .into_iter()
+            .filter(|repo| !before.contains(repo))
+            .collect();
+        if added.is_empty() {
+            return None;
+        }
+        let work = Arc::clone(self);
+        Some(
+            self.runtime
+                .spawn(async move { work.round_on(Some(added)).await }),
+        )
     }
 
     // The repositories the token reaches, read from GitHub now, for Settings' picker; needs
@@ -383,12 +458,17 @@ impl GitHubWork {
         }
     }
 
-    // Replays queued edits, then refreshes the mirrored repositories; links to issues that
-    // got their numbers are rewritten in the notes. One at a time.
     async fn run_round(&self) {
+        self.round_on(None).await;
+    }
+
+    // Replays queued edits, then refreshes `only` those repositories or else every mirrored
+    // one; links to issues that got their numbers are rewritten in the notes. One at a time.
+    async fn round_on(&self, only: Option<Vec<RepoName>>) {
         let _round = self.round.lock().await;
         self.update(|status| status.refreshing = true);
-        let repos = lock(&self.settings).repos.clone();
+        let whole = only.is_none();
+        let repos = only.unwrap_or_else(|| self.mirrored());
         let has_token = lock(&self.token).value.is_some();
         let remote = Arc::clone(&self.remote);
         let ran = self
@@ -397,7 +477,9 @@ impl GitHubWork {
                 let mut slot = lock(&remote);
                 let mirror = slot.as_mut()?;
                 let replayed = mirror.replay(now());
-                let refreshed = mirror.refresh(&repos);
+                let refreshed = mirror
+                    .refresh(&repos)
+                    .and_then(|report| with_pulls(mirror, &repos, report));
                 let moves = mirror.capabilities().is_ok_and(|can| can.status_moves);
                 Some((replayed, refreshed, moves))
             })
@@ -412,9 +494,10 @@ impl GitHubWork {
             return;
         };
         let problem = problem_of(&replayed, &refreshed);
-        let refreshed_all = refreshed
-            .as_ref()
-            .is_ok_and(|report| report.failed.is_empty());
+        let refreshed_all = whole
+            && refreshed
+                .as_ref()
+                .is_ok_and(|report| report.failed.is_empty());
         if let Ok(report) = replayed
             && !report.renumbered.is_empty()
         {
@@ -497,6 +580,17 @@ impl GitHubHandle {
     }
 }
 
+// `first`, then those of `then` not already in it, in order.
+fn union(first: &[RepoName], then: &[RepoName]) -> Vec<RepoName> {
+    let mut repos = first.to_vec();
+    for repo in then {
+        if !repos.contains(repo) {
+            repos.push(repo.clone());
+        }
+    }
+    repos
+}
+
 // Printable ASCII with no spaces, as every GitHub token is, and not too long.
 pub(crate) fn looks_like_token(token: &str) -> bool {
     !token.is_empty()
@@ -538,6 +632,24 @@ fn rewrite_links(vault: &mut Vault, pairs: &[(IssueRef, IssueRef)]) -> Vec<Strin
         );
     }
     written
+}
+
+// Refreshes the pull requests of the repositories whose issues just refreshed, into `report`.
+// Only the app mirrors them; agents and the server mirror have no use for them.
+fn with_pulls(
+    mirror: &mut Mirror,
+    repos: &[RepoName],
+    mut report: RefreshReport,
+) -> github_sync::Result<RefreshReport> {
+    let reached: Vec<RepoName> = repos
+        .iter()
+        .filter(|repo| !report.failed.iter().any(|(failed, _)| failed == *repo))
+        .cloned()
+        .collect();
+    let pulls = mirror.refresh_pulls(&reached)?;
+    report.pulls = pulls.pulls;
+    report.failed.extend(pulls.failed);
+    Ok(report)
 }
 
 // The round's first problem: refresh's, else replay's.
@@ -704,11 +816,12 @@ mod tests {
     async fn refresh_now_brings_the_mirror_up_to_date_and_says_when() {
         let setup = setup();
         *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
-        setup.work.set_repos(vec![repo()], false).unwrap();
+        lock(&setup.work.settings).local_repos = vec![repo()];
         launched(&setup).await;
         push(&setup.api, "repo_meta", &[]);
         push(&setup.api, "issues_first", &[]);
         push(&setup.api, "items_first", &[]);
+        push(&setup.api, "pulls_first", &[]);
 
         let status = setup.work.refresh_now().await;
         assert_eq!(setup.api.pending(), 0);
@@ -719,15 +832,89 @@ mod tests {
         let handle = setup.work.handle();
         let brief = handle.run(move |mirror| mirror.brief(&issue)).await;
         assert_eq!(brief.unwrap().unwrap().unwrap().title, "First");
+        let pulls = handle.run(|mirror| mirror.pulls(&[repo()], None)).await;
+        assert_eq!(pulls.unwrap().unwrap().len(), 4);
         let heard = lock(&setup.heard);
         assert!(heard.contains(&GitHubEvent::Changed));
         assert!(heard.contains(&GitHubEvent::Status(status)));
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_mirror_set_is_local_then_spaces_and_only_new_repos_are_refreshed() {
+        let setup = setup();
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        lock(&setup.work.settings).local_repos = vec![repo()];
+        launched(&setup).await;
+        let two = RepoName::parse("o/two").unwrap();
+        let exchange = serde_json::json!([{
+            "method": "POST",
+            "path": "/graphql",
+            "body_contains": ["query RepoMeta", "\"name\":\"two\",\"owner\":\"o\""],
+            "response": { "status": 404, "body": { "message": "Not Found" } },
+        }]);
+        setup.api.push_json(&exchange.to_string()).unwrap();
+
+        let round = setup.work.set_space_repos(vec![two.clone(), repo()]);
+        round.expect("o/two is new").await.unwrap();
+        assert_eq!(setup.api.pending(), 0);
+        assert_eq!(setup.api.requests().len(), 1);
+        let info = setup.work.info();
+        assert_eq!(info.repos, [repo(), two]);
+        assert_eq!(info.local_repos, [repo()]);
+        // A round over some repositories isn't a full refresh.
+        assert_eq!(setup.work.status().last_refreshed, None);
+
+        // o/two drops out; nothing is new, so nothing is refreshed.
+        assert!(setup.work.set_space_repos(vec![repo()]).is_none());
+        assert_eq!(setup.work.info().repos, [repo()]);
+        assert_eq!(setup.api.requests().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newly_linked_repository_brings_its_pull_requests_too() {
+        let setup = setup();
+        *setup.store.kept.lock().unwrap() = Some(TOKEN.to_owned());
+        launched(&setup).await;
+        for name in ["repo_meta", "issues_first", "items_first", "pulls_first"] {
+            push(&setup.api, name, &[]);
+        }
+
+        let round = setup.work.set_space_repos(vec![repo()]);
+        round.expect("o/r is new").await.unwrap();
+        assert_eq!(setup.api.pending(), 0);
+        let handle = setup.work.handle();
+        let open = handle
+            .run(|mirror| mirror.pulls(&[repo()], Some(github_sync::PullState::Open)))
+            .await;
+        let open: Vec<String> = open
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|pull| pull.pull.to_string())
+            .collect();
+        assert_eq!(open, ["o/r#12", "o/r#9"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn local_links_are_saved_each_once_and_unlinked() {
+        let setup = setup();
+        let two = RepoName::parse("o/two").unwrap();
+        let linked = setup.work.link_local(vec![repo(), repo()]).unwrap();
+        assert_eq!(linked, [repo()]);
+        let linked = setup.work.link_local(vec![two.clone(), repo()]).unwrap();
+        assert_eq!(linked, [repo(), two.clone()]);
+        assert_eq!(GitHubSettings::load(&setup.data_dir).local_repos, linked);
+
+        let left = [two];
+        assert_eq!(setup.work.unlink_local(&repo()).unwrap(), left);
+        assert_eq!(setup.work.unlink_local(&repo()).unwrap(), left);
+        assert_eq!(GitHubSettings::load(&setup.data_dir).local_repos, left);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn without_a_token_a_round_says_so_and_reads_still_work() {
         let setup = setup();
-        setup.work.set_repos(vec![repo()], false).unwrap();
+        lock(&setup.work.settings).local_repos = vec![repo()];
         launched(&setup).await;
         let status = setup.work.refresh_now().await;
         assert_eq!(status.problem, Some(Problem::NoToken));
@@ -810,7 +997,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_token_is_kept_only_in_the_credential_store() {
         let setup = setup();
-        setup.work.set_repos(vec![repo()], true).unwrap();
+        setup.work.set_agent_repos(vec![repo()]).unwrap();
         launched(&setup).await;
         let info = setup.work.set_token(&format!(" {TOKEN}\n")).await.unwrap();
         assert_eq!(info.token, TokenState::Saved);

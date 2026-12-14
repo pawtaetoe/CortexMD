@@ -3,6 +3,8 @@
 // confirm, the move preview, and what opening the dialog redraws.
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -59,9 +61,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(backend.shares['server:Team notes.md']!.single.user, 'grace');
-    expect(find.text('Can view ▾'), findsNWidgets(2));
+    expect(find.text('Can view'), findsNWidgets(2));
 
-    await tester.tap(find.text('Can view ▾').last);
+    await tester.tap(find.text('Can view').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Can edit'));
     await tester.pumpAndSettle();
@@ -99,7 +101,7 @@ void main() {
     await pumpShell(tester, backend: backend);
     await _openShare(tester);
 
-    await tester.tap(find.text('Can view ▾').last);
+    await tester.tap(find.text('Can view').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
@@ -108,6 +110,216 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(backend.shares['server:Team notes.md'], isEmpty);
+  });
+
+  testWidgets('removing a person who has no name names them by email', (tester) async {
+    final backend = FakeBackend(paired: true);
+    backend.shares['server:Team notes.md'] = [
+      const DirectAccess(user: 'bo', name: '', email: 'bo@example.org', level: 'view', guest: true),
+    ];
+    await pumpShell(tester, backend: backend);
+    await _openShare(tester);
+
+    await tester.tap(find.text('Can view').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Remove bo@example.org?'), findsOneWidget);
+    expect(find.text('Remove ?'), findsNothing);
+  });
+
+  group('the people suggestions', () {
+    testWidgets('Down and Up move through them, and Enter takes the one chosen', (tester) async {
+      final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+      await _openShare(tester);
+      final field = _inDialog(find.byType(TextField));
+
+      // Both names have an a: Grace Hopper first, then Alan Turing.
+      await tester.enterText(field, 'a');
+      await tester.pumpAndSettle();
+      Finder row(String name) =>
+          find.ancestor(of: find.text(name), matching: find.byType(Pressable));
+      bool selected(String name) => tester.widget<Pressable>(row(name).first).selected;
+      expect([selected('Grace Hopper'), selected('Alan Turing')], [false, false]);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect([selected('Grace Hopper'), selected('Alan Turing')], [true, false]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect([selected('Grace Hopper'), selected('Alan Turing')], [false, true]);
+      // Past the last it comes round to the first, and Up goes back the other way.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(selected('Grace Hopper'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(selected('Alan Turing'), isTrue);
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, 'Alan Turing');
+      expect(backend.shares, isEmpty);
+
+      await tester.tap(find.text('Invite'));
+      await tester.pumpAndSettle();
+      expect(backend.shares['server:Team notes.md']!.single.user, 'alan');
+    });
+
+    testWidgets('Enter with none chosen invites what was typed', (tester) async {
+      final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+      await _openShare(tester);
+      await tester.enterText(_inDialog(find.byType(TextField)), 'bo@example.org');
+      await tester.pumpAndSettle();
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(backend.shares['server:Team notes.md']!.single.guest, isTrue);
+    });
+
+    testWidgets('they are one named list, each row saying whether it is chosen', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpShell(tester, backend: FakeBackend(paired: true));
+      await _openShare(tester);
+      await tester.enterText(_inDialog(find.byType(TextField)), 'grace');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+
+      expect(find.bySemanticsLabel('Suggestions'), findsOneWidget);
+      expect(
+        tester.getSemantics(
+          find.ancestor(of: find.text('Grace Hopper'), matching: find.byType(Pressable)),
+        ),
+        isSemantics(isSelected: true, isButton: true),
+      );
+      semantics.dispose();
+    });
+  });
+
+  testWidgets('a level button says whether its menu is open, and shows no triangle', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+    await _openShare(tester);
+    final level = find.widgetWithText(LabelButton, 'Can view');
+
+    expect(find.textContaining('▾'), findsNothing);
+    expect(find.descendant(of: level, matching: find.byIcon(Icons.expand_more)), findsOneWidget);
+    expect(
+      tester.getSemantics(level),
+      isSemantics(isButton: true, hasExpandedState: true, isExpanded: false),
+    );
+
+    await tester.tap(level);
+    await tester.pump();
+    expect(tester.widget<LabelButton>(level).expanded, isTrue);
+    await tester.tap(find.text('Can edit'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<LabelButton>(find.widgetWithText(LabelButton, 'Can edit')).expanded,
+      isFalse,
+    );
+    semantics.dispose();
+  });
+
+  group('a link’s preview', () {
+    Future<void> openLinkSettings(WidgetTester tester) async {
+      await tester.tap(find.text('New link'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Make link'));
+      await tester.tap(find.text('Make link'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_inDialog(find.text('Settings')));
+      await tester.tap(_inDialog(find.text('Settings')));
+      await tester.pumpAndSettle();
+    }
+
+    final label = find.textContaining('Show preview');
+
+    testWidgets('is switched by tapping its words as well as the box', (tester) async {
+      final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+      await _openShare(tester);
+      await openLinkSettings(tester);
+      await tester.ensureVisible(label);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(backend.links['server:Team notes.md']!.single.showPreview, isTrue);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(backend.links['server:Team notes.md']!.single.showPreview, isFalse);
+    });
+
+    testWidgets('is one control for screen readers, saying whether it is on', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpShell(tester, backend: FakeBackend(paired: true));
+      await _openShare(tester);
+      await openLinkSettings(tester);
+      await tester.ensureVisible(label);
+
+      final row = find.bySemanticsLabel(RegExp('^Show preview'));
+      expect(row, findsOneWidget);
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasCheckedState: true, isChecked: false),
+      );
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(RegExp('^Show preview'))),
+        isSemantics(isButton: true, hasCheckedState: true, isChecked: true),
+      );
+      semantics.dispose();
+    });
+  });
+
+  group('a link choice', () {
+    Future<void> pumpChoice(WidgetTester tester, Size size) async {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LinkChoice<String>(
+              label: 'Link level',
+              values: const [('read', 'Read only'), ('write', 'Can edit')],
+              chosen: 'read',
+              onChosen: (_) {},
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('puts its name above the button on a phone', (tester) async {
+      await pumpChoice(tester, const Size(390, 844));
+      expect(
+        tester.getTopLeft(find.text('Read only')).dy,
+        greaterThan(tester.getBottomLeft(find.text('Link level')).dy),
+      );
+    });
+
+    testWidgets('keeps its name in a fixed column beside the button on a computer', (tester) async {
+      await pumpChoice(tester, const Size(1440, 900));
+      expect(
+        tester.getCenter(find.text('Link level')).dy,
+        closeTo(tester.getCenter(find.text('Read only')).dy, 1),
+      );
+      expect(
+        tester.getTopLeft(find.byType(LabelButton)).dx -
+            tester.getTopLeft(find.text('Link level')).dx,
+        150,
+      );
+    });
   });
 
   testWidgets('a new link shows its address once; Copy then uses the kept one', (tester) async {
@@ -131,11 +343,11 @@ void main() {
 
     await tester.tap(find.text('New link'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Read only ▾'));
+    await tester.tap(find.text('Read only'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Read and comment'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Never ▾'));
+    await tester.tap(find.text('Never'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('7 days'));
     await tester.pumpAndSettle();

@@ -122,7 +122,7 @@ class _PageArtState extends State<PageArt> {
                         onPressed: () => _pickIcon(icon),
                         label: 'Change icon',
                         radius: Space.radius,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: Space.xs),
                         child: ExcludeSemantics(child: _IconGlyph(icon)),
                       )
                     : Semantics(label: 'Icon', child: _IconGlyph(icon)),
@@ -153,7 +153,7 @@ class _PageArtState extends State<PageArt> {
               Semantics(
                 liveRegion: true,
                 child: Padding(
-                  padding: const EdgeInsets.only(left: Space.sm, top: 2),
+                  padding: const EdgeInsets.only(left: Space.sm, top: Space.xxs),
                   child: Text(
                     _problem!,
                     style: TextStyle(fontSize: Font.small, color: palette.error),
@@ -356,7 +356,7 @@ class _CoverButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Pressable(
     onPressed: onPressed,
-    padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 4),
+    padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
     child: Text(
       label,
       style: TextStyle(fontSize: Font.small, color: Palette.of(context).text),
@@ -412,7 +412,7 @@ class _IconPickerState extends State<IconPicker> {
                     onPressed: () => Navigator.pop(context, each),
                     label: each,
                     selected: each == widget.icon,
-                    padding: const EdgeInsets.all(6),
+                    padding: const EdgeInsets.all(Space.tight),
                     child: Text(each, style: const TextStyle(fontSize: 22)),
                   ),
               ],
@@ -440,7 +440,7 @@ class _IconPickerState extends State<IconPicker> {
                 Pressable(
                   onPressed: _use,
                   fill: palette.hover,
-                  padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
                   child: Text(
                     'Use',
                     style: TextStyle(fontSize: Font.ui, color: palette.text),

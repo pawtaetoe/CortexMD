@@ -1,0 +1,841 @@
+// Branch and pull request writes that go straight to GitHub (Phase D): New branch, Delete with
+// Restore, New pull request and its banner, the pull request's tabs, Edit, Close or Reopen and
+// the Merge box. Offline their buttons are off with the reason, while comments still queue; a
+// 403 names the permission to add.
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/github_live.dart';
+import 'package:cortexmd/src/rust/api/github_pulls.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/github/branches_view.dart';
+import 'package:cortexmd/src/ui/github/merge_box.dart';
+import 'package:cortexmd/src/ui/github/new_pull_dialog.dart';
+import 'package:cortexmd/src/ui/github/pull_parts.dart';
+import 'package:cortexmd/src/ui/github/pull_conversation.dart';
+import 'package:cortexmd/src/ui/github/pull_detail.dart';
+import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
+import 'package:cortexmd/src/ui/github/pulls_view.dart';
+import 'package:cortexmd/src/ui/popup.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+const _week = 'Week view keeps all-day events';
+const _pull = 'octo/notes#21';
+const _tall = Size(1440, 1800);
+
+BridgeError _denied(String permission) => BridgeError(
+  code: 'POLICY_DENIED',
+  message:
+      'This token can’t do that. In GitHub → Settings → Developer settings → Fine-grained '
+      'tokens, give it $permission: Read and write.',
+);
+
+PullLive _live({
+  String? blocked,
+  List<String> methods = const ['merge', 'squash', 'rebase'],
+  bool canDelete = true,
+  String sha = 'f00dfeed1234',
+}) => PullLive(
+  headSha: sha,
+  headRepo: 'octo/notes',
+  mergeable: blocked == null,
+  mergeableState: blocked == null ? 'clean' : 'blocked',
+  mergeMethods: methods,
+  blocked: blocked,
+  canDeleteBranch: canDelete,
+  mergeTitle: 'Merge pull request #21 from octo/feature/week',
+  mergeMessage: 'Week view keeps all-day events',
+  squashTitle: 'Week view keeps all-day events (#21)',
+  squashMessage: '* Keep all-day events\n* Fix the week header',
+);
+
+Future<FakeBackend> _openBranches(WidgetTester tester, {FakeBackend? backend}) async {
+  final fake = await pumpShell(tester, backend: backend);
+  shellWorkspace(tester).openCode(localSection, CodeItem.branches);
+  await tester.pumpAndSettle();
+  return fake;
+}
+
+Future<FakeBackend> _openPulls(
+  WidgetTester tester, {
+  FakeBackend? backend,
+  Size size = const Size(1440, 900),
+}) async {
+  final fake = await pumpShell(tester, backend: backend, size: size);
+  shellWorkspace(tester).openPulls(localSection);
+  await tester.pumpAndSettle();
+  return fake;
+}
+
+Future<FakeBackend> _openPull(
+  WidgetTester tester, {
+  FakeBackend? backend,
+  Size size = _tall,
+}) async {
+  final fake = await _openPulls(tester, backend: backend, size: size);
+  await tester.tap(_in(PullsView, _week));
+  await tester.pumpAndSettle();
+  return fake;
+}
+
+Finder _in(Type view, String text) =>
+    find.descendant(of: find.byType(view), matching: find.text(text));
+
+Finder _inPane(String text) =>
+    find.descendant(of: find.byType(PullDetailPane), matching: find.text(text));
+
+Finder _inPanel(String text) =>
+    find.descendant(of: find.byType(PanelCard), matching: find.text(text));
+
+LabelButton _button(WidgetTester tester, String label) =>
+    tester.widget<LabelButton>(find.widgetWithText(LabelButton, label));
+
+// The text boxes of the open dialog.
+Finder get _fields => find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+
+// Presses a button or tab of the pull request, scrolling it into view first: the tab strip
+// scrolls sideways, and the tests' font is wide.
+Future<void> _tapPane(WidgetTester tester, String text) async {
+  await tester.ensureVisible(_inPane(text).first);
+  await tester.tap(_inPane(text).first);
+  await tester.pumpAndSettle();
+}
+
+// A branch pushed `minutes` ago.
+BranchInfo _pushed(String name, int minutes) => BranchInfo(
+  repo: 'octo/notes',
+  name: name,
+  sha: 'ddddddd4444',
+  committedAt: DateTime.now().toUtc().subtract(Duration(minutes: minutes)).toIso8601String(),
+  protected: false,
+  isDefault: false,
+);
+
+void main() {
+  group('Branch actions', () {
+    testWidgets('Delete asks first, and Restore brings the branch back at the same sha', (
+      tester,
+    ) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(find.bySemanticsLabel('Delete branch stale/old'));
+      await tester.pumpAndSettle();
+      // Nothing is deleted until it is confirmed.
+      expect(fake.github.deletedBranches, isEmpty);
+      expect(_inPanel('Delete stale/old?'), findsOneWidget);
+      await tester.tap(_inPanel('Delete branch'));
+      await tester.pumpAndSettle();
+      expect(fake.github.deletedBranches, ['stale/old']);
+      expect(_in(BranchesView, 'stale/old'), findsNothing);
+      expect(find.text('Deleted stale/old.'), findsOneWidget);
+
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      // The sha it had, not the default's.
+      expect(fake.github.createdBranches, [('stale/old', 'ccccccc3333')]);
+      expect(_in(BranchesView, 'stale/old'), findsOneWidget);
+      expect(find.text('Restored stale/old.'), findsOneWidget);
+    });
+
+    testWidgets('cancelling the question deletes nothing', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(find.bySemanticsLabel('Delete branch stale/old'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(fake.github.deletedBranches, isEmpty);
+      expect(_in(BranchesView, 'stale/old'), findsOneWidget);
+    });
+
+    testWidgets('Restore is on offer for ten seconds', (tester) async {
+      await _openBranches(tester);
+      await tester.tap(find.bySemanticsLabel('Delete branch stale/old'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Delete branch'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text('Restore'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore'), findsNothing);
+    });
+
+    testWidgets('the default and a protected branch have no Delete', (tester) async {
+      final fake = FakeBackend();
+      fake.github.branchList = [
+        ...fake.github.branchList,
+        const BranchInfo(
+          repo: 'octo/notes',
+          name: 'release/1.0',
+          sha: 'eeeeeee5555',
+          committedAt: '2026-12-01T09:00:00Z',
+          protected: true,
+          isDefault: false,
+        ),
+      ];
+      await _openBranches(tester, backend: fake);
+      // main is the default and protected; release/1.0 is only protected.
+      expect(find.bySemanticsLabel('Delete branch main'), findsNothing);
+      expect(find.bySemanticsLabel('Delete branch release/1.0'), findsNothing);
+      expect(find.bySemanticsLabel('Delete branch feature/week'), findsOneWidget);
+      expect(find.bySemanticsLabel('Delete branch stale/old'), findsOneWidget);
+    });
+
+    testWidgets('a token without Contents access is told which permission to add', (tester) async {
+      final fake = await _openBranches(tester);
+      fake.github.writeFailures['deleteBranch'] = _denied('Contents');
+      await tester.tap(find.bySemanticsLabel('Delete branch stale/old'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Delete branch'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('give it Contents: Read and write.'), findsOneWidget);
+      expect(_in(BranchesView, 'stale/old'), findsOneWidget);
+    });
+
+    testWidgets('New branch starts from the default branch, or the one chosen', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(_in(BranchesView, 'New branch'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_fields, 'feature/agenda');
+      await tester.tap(_inPanel('Create branch'));
+      await tester.pumpAndSettle();
+      expect(fake.github.createdBranches, [('feature/agenda', 'main')]);
+      expect(_in(BranchesView, 'feature/agenda'), findsOneWidget);
+    });
+
+    testWidgets('New branch asks for a name', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(_in(BranchesView, 'New branch'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Create branch'));
+      await tester.pumpAndSettle();
+      expect(_inPanel('Give the branch a name.'), findsOneWidget);
+      expect(fake.github.createdBranches, isEmpty);
+    });
+
+    testWidgets('a refusal while creating shows in the dialog, which stays open', (tester) async {
+      final fake = await _openBranches(tester);
+      fake.github.writeFailures['createBranch'] = const BridgeError(
+        code: 'CONFLICT',
+        message: 'Reference already exists.',
+      );
+      await tester.tap(_in(BranchesView, 'New branch'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_fields, 'stale/old');
+      await tester.tap(_inPanel('Create branch'));
+      await tester.pumpAndSettle();
+      expect(_inPanel('Reference already exists.'), findsOneWidget);
+    });
+  });
+
+  group('New pull request', () {
+    testWidgets('opens from a branch’s row, with the branch and a title from its name', (
+      tester,
+    ) async {
+      await _openBranches(tester);
+      // feature/week already has a pull request, so only the other branch offers one.
+      expect(find.text('New pull request'), findsOneWidget);
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(LabelButton, 'main'), findsOneWidget);
+      expect(find.widgetWithText(LabelButton, 'stale/old'), findsOneWidget);
+      expect(tester.widget<TextField>(_fields.first).controller!.text, 'Stale/old');
+    });
+
+    testWidgets('makes the pull request and opens it beside the list', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Create pull request'));
+      await tester.pumpAndSettle();
+      expect(fake.github.createdPulls, hasLength(1));
+      final made = fake.github.createdPulls.single;
+      expect(
+        (made.repo, made.base, made.head, made.draft),
+        ('octo/notes', 'main', 'stale/old', false),
+      );
+      expect(made.title, 'Stale/old');
+      expect(find.byType(PullsView), findsOneWidget);
+      expect(find.byType(PullDetailPane), findsOneWidget);
+    });
+
+    testWidgets('can be a draft with its own title and description', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_fields.at(0), 'Clear out old branches');
+      await tester.enterText(_fields.at(1), 'Nothing uses it.');
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Create pull request'));
+      await tester.pumpAndSettle();
+      final made = fake.github.createdPulls.single;
+      expect(
+        (made.title, made.body, made.draft),
+        ('Clear out old branches', 'Nothing uses it.', true),
+      );
+    });
+
+    testWidgets('a title that follows the branch stops once the user writes one', (tester) async {
+      await _openBranches(tester);
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_fields.first, 'My own');
+      await tester.tap(find.widgetWithText(LabelButton, 'stale/old'));
+      await tester.pumpAndSettle();
+      // The menu is above the dialog.
+      await tester.tap(find.text('feature/week').last);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(LabelButton, 'feature/week'), findsOneWidget);
+      expect(tester.widget<TextField>(_fields.first).controller!.text, 'My own');
+    });
+
+    testWidgets('the same branch twice can’t be compared', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(LabelButton, 'stale/old'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('main').last);
+      await tester.pumpAndSettle();
+      expect(_inPanel('Choose two different branches.'), findsOneWidget);
+      expect(_button(tester, 'Create pull request').onPressed, isNull);
+      expect(fake.github.createdPulls, isEmpty);
+    });
+
+    testWidgets('asks for a title', (tester) async {
+      final fake = await _openBranches(tester);
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_fields.first, '  ');
+      await tester.tap(_inPanel('Create pull request'));
+      await tester.pumpAndSettle();
+      expect(_inPanel('Give the pull request a title.'), findsOneWidget);
+      expect(fake.github.createdPulls, isEmpty);
+    });
+
+    testWidgets('a token without Pull requests access is told which permission to add', (
+      tester,
+    ) async {
+      final fake = await _openBranches(tester);
+      fake.github.writeFailures['createPull'] = _denied('Pull requests');
+      await tester.tap(find.text('New pull request'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPanel('Create pull request'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('give it Pull requests: Read and write.'), findsOneWidget);
+      expect(find.byType(PullDetailPane), findsNothing);
+    });
+
+    testWidgets('offline says so in the dialog and offers Try again', (tester) async {
+      final fake = await _openPulls(tester);
+      fake.github.liveOffline = true;
+      await tester.tap(_in(PullsView, 'New pull request'));
+      await tester.pumpAndSettle();
+      expect(_inPanel('GitHub can’t be reached.'), findsOneWidget);
+      fake.github.liveOffline = false;
+      await tester.tap(_inPanel('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(LabelButton, 'main'), findsOneWidget);
+    });
+
+    test('titles come from the branch name', () {
+      expect(titleFromBranch('fix-share_dialog'), 'Fix share dialog');
+      expect(titleFromBranch('feature/week'), 'Feature/week');
+      expect(titleFromBranch('--'), '');
+    });
+  });
+
+  group('The banner for a branch just pushed', () {
+    FakeBackend pushedRecently() {
+      final fake = FakeBackend();
+      fake.github.branchList = [
+        ...fake.github.branchList,
+        _pushed('fix/typo', 12),
+        // Pushed long ago, and one that already has a pull request.
+        _pushed('old/work', 61 * 24),
+        _pushed('feature/import', 5),
+      ];
+      return fake;
+    }
+
+    testWidgets('shows for a branch pushed in the last hour with no pull request', (tester) async {
+      await _openPulls(tester, backend: pushedRecently());
+      expect(_in(PullsView, 'fix/typo had recent pushes, 12 minutes ago'), findsOneWidget);
+      expect(find.textContaining('old/work had'), findsNothing);
+      // feature/import has an open pull request (#19, a draft).
+      expect(find.textContaining('feature/import had'), findsNothing);
+    });
+
+    testWidgets('is absent when nothing was pushed lately', (tester) async {
+      await _openPulls(tester);
+      expect(find.textContaining('had recent pushes'), findsNothing);
+    });
+
+    testWidgets('Compare & pull request opens the dialog with that branch', (tester) async {
+      final fake = await _openPulls(tester, backend: pushedRecently());
+      await tester.tap(_in(PullsView, 'Compare & pull request'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(LabelButton, 'fix/typo'), findsOneWidget);
+      await tester.tap(_inPanel('Create pull request'));
+      await tester.pumpAndSettle();
+      expect(fake.github.createdPulls.single.head, 'fix/typo');
+      // The new pull request is open, and its banner is gone.
+      expect(find.byType(PullDetailPane), findsOneWidget);
+      expect(find.textContaining('fix/typo had'), findsNothing);
+    });
+
+    testWidgets('can be dismissed', (tester) async {
+      await _openPulls(tester, backend: pushedRecently());
+      await tester.tap(find.bySemanticsLabel('Dismiss'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('had recent pushes'), findsNothing);
+    });
+
+    testWidgets('offline shows no banner and no error', (tester) async {
+      final fake = pushedRecently()
+        ..github.branchFailure = const BridgeError(
+          code: 'SERVER_OFFLINE',
+          message: 'GitHub can’t be reached.',
+        );
+      await _openPulls(tester, backend: fake);
+      expect(find.textContaining('had recent pushes'), findsNothing);
+      expect(_in(PullsView, _week), findsOneWidget);
+    });
+  });
+
+  group('A pull request’s tabs', () {
+    testWidgets('are the Conversation, Commits, Checks and Files changed', (tester) async {
+      await _openPull(tester);
+      for (final tab in ['Conversation', 'Commits', 'Checks', 'Files changed']) {
+        expect(_inPane(tab), findsWidgets, reason: tab);
+      }
+      expect(find.byType(PullConversation), findsOneWidget);
+    });
+
+    testWidgets('Commits lists the commits, read when first shown', (tester) async {
+      await _openPull(tester);
+      await _tapPane(tester, 'Commits');
+      expect(_inPane('Keep all-day events'), findsOneWidget);
+      expect(_inPane('Fix the week header'), findsOneWidget);
+      expect(_inPane('grace · 2026-12-01T09:00:00Z · abcdef1'), findsNothing);
+    });
+
+    testWidgets('Checks lists the runs and opens one in a run tab', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Checks');
+      expect(_inPane('Release'), findsOneWidget);
+      await tester.tap(_inPane('Release'));
+      await tester.pumpAndSettle();
+      expect(
+        shellWorkspace(tester).tabs.current.value,
+        const RunDetailTarget(localSection, 'Local', 'octo/notes', 300),
+      );
+      expect(fake.github.jobReads, [300]);
+    });
+
+    testWidgets('Files changed is given the head the live read named', (tester) async {
+      await _openPull(tester);
+      await _tapPane(tester, 'Files changed');
+      final tab = tester.widget<PullFilesTab>(find.byType(PullFilesTab));
+      expect((tab.pull, tab.headSha), (_pull, 'f00dfeed1234'));
+    });
+
+    testWidgets('keeps what was typed when another tab is looked at', (tester) async {
+      await _openPull(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Write a comment'), 'Half a thought');
+      await _tapPane(tester, 'Commits');
+      await _tapPane(tester, 'Conversation');
+      expect(find.text('Half a thought'), findsOneWidget);
+    });
+
+    testWidgets('a tab that can’t be read says so, with Try again', (tester) async {
+      final fake = await _openPull(tester);
+      fake.github.liveOffline = true;
+      await _tapPane(tester, 'Commits');
+      expect(_inPane('GitHub can’t be reached.'), findsOneWidget);
+      fake.github.liveOffline = false;
+      await _tapPane(tester, 'Try again');
+      expect(_inPane('Keep all-day events'), findsOneWidget);
+    });
+
+    testWidgets('fit a phone, the strip scrolling sideways', (tester) async {
+      await _openPull(tester, size: const Size(390, 844));
+      expect(find.byType(PullDetailPane), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Edit, Close and Reopen', () {
+    testWidgets('Edit changes the title and description, sending only what changed', (
+      tester,
+    ) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Edit');
+      await tester.enterText(_fields.at(0), 'All-day events in the week view');
+      await tester.tap(_inPanel('Save'));
+      await tester.pumpAndSettle();
+      final (pull, edit) = fake.github.pullEdits.single;
+      expect(pull, _pull);
+      expect((edit.title, edit.body, edit.state), ('All-day events in the week view', null, null));
+      expect(_inPane('All-day events in the week view'), findsWidgets);
+    });
+
+    testWidgets('Edit with nothing changed sends nothing', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Edit');
+      await tester.tap(_inPanel('Save'));
+      await tester.pumpAndSettle();
+      expect(fake.github.pullEdits, isEmpty);
+      expect(find.byType(PanelCard), findsNothing);
+    });
+
+    testWidgets('Edit won’t save an empty title', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Edit');
+      await tester.enterText(_fields.first, '');
+      await tester.tap(_inPanel('Save'));
+      await tester.pumpAndSettle();
+      expect(_inPanel('Give the pull request a title.'), findsOneWidget);
+      expect(fake.github.pullEdits, isEmpty);
+    });
+
+    testWidgets('Close and Reopen change its state on GitHub and in the list', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Close pull request');
+      expect(fake.github.pullEdits.single.$2.state, 'closed');
+      expect(_inPane('Reopen pull request'), findsOneWidget);
+      expect(_inPane('This pull request is closed.'), findsOneWidget);
+      // It left the open list.
+      expect(find.descendant(of: find.byType(PullRow), matching: find.text(_week)), findsNothing);
+
+      await _tapPane(tester, 'Reopen pull request');
+      expect(fake.github.pullEdits.last.$2.state, 'open');
+      expect(_inPane('Close pull request'), findsOneWidget);
+    });
+
+    testWidgets('a merged pull request can’t be closed', (tester) async {
+      final fake = await _openPulls(tester, size: _tall);
+      await tester.tap(_in(PullsView, 'Merged'));
+      await tester.pumpAndSettle();
+      await tester.tap(_in(PullsView, 'Peers show GitHub logins'));
+      await tester.pumpAndSettle();
+      expect(_inPane('Edit'), findsOneWidget);
+      expect(_inPane('Close pull request'), findsNothing);
+      expect(fake.github.pullEdits, isEmpty);
+    });
+
+    testWidgets('a token without Pull requests access is told which permission to add', (
+      tester,
+    ) async {
+      final fake = await _openPull(tester);
+      fake.github.writeFailures['editPull'] = _denied('Pull requests');
+      await _tapPane(tester, 'Close pull request');
+      expect(find.textContaining('give it Pull requests: Read and write.'), findsOneWidget);
+      expect(_inPane('Close pull request'), findsOneWidget);
+    });
+  });
+
+  group('The Merge box', () {
+    Finder merge(String words) => find.widgetWithText(LabelButton, words);
+
+    testWidgets('offers the repository’s methods, and merges with the head it read', (
+      tester,
+    ) async {
+      final fake = await _openPull(tester);
+      expect(find.text('Merge commit'), findsOneWidget);
+      expect(find.text('Squash'), findsOneWidget);
+      expect(find.text('Rebase'), findsOneWidget);
+      await tester.ensureVisible(merge('Merge pull request'));
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      final merged = fake.github.merges.single;
+      expect((merged.pull, merged.method, merged.sha), (_pull, 'merge', 'f00dfeed1234'));
+      expect(merged.deleteBranch, isFalse);
+      expect(_inPane('Pull request merged.'), findsOneWidget);
+      expect(find.text('Merged #21.'), findsOneWidget);
+    });
+
+    testWidgets('lists only the methods the repository allows', (tester) async {
+      final fake = FakeBackend()..github.liveOf[_pull] = _live(methods: ['squash']);
+      await _openPull(tester, backend: fake);
+      // One method needs no choosing.
+      expect(find.text('Merge commit'), findsNothing);
+      expect(find.text('Rebase'), findsNothing);
+      expect(merge('Squash and merge'), findsOneWidget);
+    });
+
+    testWidgets('lists two when the repository allows two', (tester) async {
+      final fake = FakeBackend()..github.liveOf[_pull] = _live(methods: ['merge', 'rebase']);
+      await _openPull(tester, backend: fake);
+      expect(find.text('Merge commit'), findsOneWidget);
+      expect(find.text('Rebase'), findsOneWidget);
+      expect(find.text('Squash'), findsNothing);
+    });
+
+    testWidgets('starts with the method last used on this device', (tester) async {
+      final fake = FakeBackend();
+      fake.device.write('github.mergeMethod', 'squash');
+      await _openPull(tester, backend: fake);
+      expect(merge('Squash and merge'), findsOneWidget);
+      expect(merge('Merge pull request'), findsNothing);
+    });
+
+    testWidgets('ignores a last method the repository no longer allows', (tester) async {
+      final fake = FakeBackend()..github.liveOf[_pull] = _live(methods: ['merge', 'rebase']);
+      fake.device.write('github.mergeMethod', 'squash');
+      await _openPull(tester, backend: fake);
+      expect(merge('Merge pull request'), findsOneWidget);
+    });
+
+    testWidgets('remembers the method chosen', (tester) async {
+      final fake = await _openPull(tester);
+      await tester.ensureVisible(find.text('Rebase'));
+      await tester.tap(find.text('Rebase'));
+      await tester.pumpAndSettle();
+      expect(fake.device.read('github.mergeMethod'), 'rebase');
+      expect(merge('Rebase and merge'), findsOneWidget);
+    });
+
+    testWidgets('prefills the title and message for each method, none for a rebase', (
+      tester,
+    ) async {
+      final fake = await _openPull(tester);
+      Finder box(String text) => find.byWidgetPredicate(
+        (widget) => widget is EditableText && widget.controller.text.contains(text),
+      );
+      expect(box('Merge pull request #21 from octo/feature/week'), findsOneWidget);
+      expect(box('Week view keeps all-day events'), findsWidgets);
+
+      await tester.ensureVisible(find.text('Squash'));
+      await tester.tap(find.text('Squash'));
+      await tester.pumpAndSettle();
+      expect(box('Week view keeps all-day events (#21)'), findsOneWidget);
+      expect(box('* Keep all-day events'), findsOneWidget);
+
+      await tester.tap(find.text('Rebase'));
+      await tester.pumpAndSettle();
+      expect(find.text('Commit title'), findsNothing);
+      await tester.tap(merge('Rebase and merge'));
+      await tester.pumpAndSettle();
+      final merged = fake.github.merges.single;
+      expect((merged.method, merged.title, merged.message), ('rebase', null, null));
+    });
+
+    testWidgets('sends the title and message as edited', (tester) async {
+      final fake = await _openPull(tester);
+      await tester.ensureVisible(find.text('Squash'));
+      await tester.tap(find.text('Squash'));
+      await tester.pumpAndSettle();
+      final title = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            (widget.controller?.text.startsWith('Week view keeps all-day events (#21)') ?? false),
+      );
+      await tester.enterText(title, 'Week view (#21)');
+      await tester.tap(merge('Squash and merge'));
+      await tester.pumpAndSettle();
+      final merged = fake.github.merges.single;
+      expect((merged.method, merged.title), ('squash', 'Week view (#21)'));
+      expect(merged.message, contains('* Fix the week header'));
+    });
+
+    for (final reason in [
+      'This branch has conflicts.',
+      'Checks failed on a protected branch.',
+      'A review is required.',
+      'GitHub is still checking whether this can merge.',
+      'Changes were requested in a review.',
+    ]) {
+      testWidgets('is off with “$reason” as its reason', (tester) async {
+        final fake = FakeBackend()..github.liveOf[_pull] = _live(blocked: reason);
+        await _openPull(tester, backend: fake);
+        expect(_inPane(reason), findsOneWidget);
+        expect(_button(tester, 'Merge pull request').onPressed, isNull);
+        await tester.tap(merge('Merge pull request'), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(fake.github.merges, isEmpty);
+      });
+    }
+
+    testWidgets('is on when nothing blocks it', (tester) async {
+      await _openPull(tester);
+      expect(_button(tester, 'Merge pull request').onPressed, isNotNull);
+    });
+
+    testWidgets('Check again reads what GitHub says once more', (tester) async {
+      final fake = FakeBackend()
+        ..github.liveOf[_pull] = _live(blocked: 'GitHub is still checking whether this can merge.');
+      await _openPull(tester, backend: fake);
+      expect(fake.github.liveReads, hasLength(1));
+      fake.github.liveOf[_pull] = _live();
+      await tester.tap(find.text('Check again'));
+      await tester.pumpAndSettle();
+      expect(fake.github.liveReads, hasLength(2));
+      expect(_button(tester, 'Merge pull request').onPressed, isNotNull);
+    });
+
+    testWidgets('merge then delete the branch, with Restore at the head it had', (tester) async {
+      final fake = await _openPull(tester);
+      await tester.ensureVisible(find.byType(Switch));
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(fake.github.merges.single.deleteBranch, isTrue);
+      expect(find.text('Deleted feature/week.'), findsOneWidget);
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(fake.github.createdBranches, [('feature/week', 'f00dfeed1234')]);
+    });
+
+    testWidgets('offers no branch switch when the head can’t be deleted', (tester) async {
+      final fake = FakeBackend()..github.liveOf[_pull] = _live(canDelete: false);
+      await _openPull(tester, backend: fake);
+      expect(find.text('Delete branch after merging'), findsNothing);
+    });
+
+    testWidgets('after a merge, Delete branch asks and then offers Restore', (tester) async {
+      final fake = await _openPull(tester);
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_inPane('Delete branch'));
+      await tester.tap(_inPane('Delete branch'));
+      await tester.pumpAndSettle();
+      expect(fake.github.deletedBranches, isEmpty);
+      await tester.tap(_inPanel('Delete branch'));
+      await tester.pumpAndSettle();
+      expect(fake.github.deletedBranches, ['feature/week']);
+      expect(_inPane('Delete branch'), findsNothing);
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(fake.github.createdBranches, [('feature/week', 'bbbbbbb2222')]);
+      expect(_inPane('Delete branch'), findsOneWidget);
+    });
+
+    testWidgets('a merged pull request whose branch can’t be deleted offers no button', (
+      tester,
+    ) async {
+      final fake = FakeBackend()..github.liveOf[_pull] = _live(canDelete: false);
+      await _openPull(tester, backend: fake);
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(_inPane('Pull request merged.'), findsOneWidget);
+      expect(_inPane('Delete branch'), findsNothing);
+    });
+
+    testWidgets('a head that moved is said in GitHub’s words, and read again', (tester) async {
+      final fake = await _openPull(tester);
+      fake.github.writeFailures['mergePull'] = const BridgeError(
+        code: 'CONFLICT',
+        message: 'Head branch was modified. Review and try merging again.',
+      );
+      fake.github.liveOf[_pull] = _live(sha: 'new0sha5678');
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(_inPane('Head branch was modified. Review and try merging again.'), findsOneWidget);
+      expect(fake.github.liveReads, hasLength(2));
+      // The next try carries the head it has now read.
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(fake.github.merges.single.sha, 'new0sha5678');
+    });
+
+    testWidgets('a token without merge access is told which permissions to add', (tester) async {
+      final fake = await _openPull(tester);
+      fake.github.writeFailures['mergePull'] = const BridgeError(
+        code: 'POLICY_DENIED',
+        message:
+            'This token can’t merge pull requests. In GitHub → Settings → Developer settings → '
+            'Fine-grained tokens, give it Contents and Pull requests: Read and write.',
+      );
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Contents and Pull requests: Read and write.'), findsOneWidget);
+      expect(fake.github.merges, isEmpty);
+    });
+
+    testWidgets('a merge whose branch stayed says so, and the pull request shows merged', (
+      tester,
+    ) async {
+      final fake = await _openPull(tester);
+      fake.github.writeFailures['mergePull'] = const BridgeError(
+        code: 'CONFLICT',
+        message: 'Merged, but the branch wasn’t deleted.',
+      );
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(find.text('Merged, but the branch wasn’t deleted.'), findsOneWidget);
+    });
+
+    testWidgets('a closed pull request has no way to merge', (tester) async {
+      await _openPulls(tester, size: _tall);
+      await tester.tap(_in(PullsView, 'Closed'));
+      await tester.pumpAndSettle();
+      await tester.tap(_in(PullsView, 'Try a new board layout'));
+      await tester.pumpAndSettle();
+      expect(_inPane('This pull request is closed.'), findsOneWidget);
+      expect(find.byType(MergeBox), findsOneWidget);
+      expect(merge('Merge pull request'), findsNothing);
+    });
+  });
+
+  group('Offline', () {
+    testWidgets('turns every live button off with the reason, and comments still queue', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.github.liveOffline = true;
+      await _openPull(tester, backend: fake);
+      expect(_button(tester, 'Edit').onPressed, isNull);
+      expect(_button(tester, 'Close pull request').onPressed, isNull);
+      expect(_inPane('Needs a connection.'), findsWidgets);
+      // The Merge box can’t say whether it may merge, and offers no merge.
+      expect(find.widgetWithText(LabelButton, 'Merge pull request'), findsNothing);
+
+      await tester.enterText(find.widgetWithText(TextField, 'Write a comment'), 'Back soon');
+      await tester.tap(_inPane('Comment').last);
+      await tester.pumpAndSettle();
+      expect(fake.github.pullComments, [(_pull, 'Back soon')]);
+      expect(fake.github.pullEdits, isEmpty);
+    });
+
+    testWidgets('a merge that finds GitHub gone turns the box off', (tester) async {
+      final fake = await _openPull(tester);
+      fake.github.liveOffline = true;
+      await tester.tap(find.widgetWithText(LabelButton, 'Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(_inPane('Needs a connection.'), findsWidgets);
+      expect(_button(tester, 'Edit').onPressed, isNull);
+      expect(fake.github.merges, isEmpty);
+    });
+
+    testWidgets('a pull request still opens, and its Files tab says why it can’t show', (
+      tester,
+    ) async {
+      final fake = FakeBackend()..github.liveOffline = true;
+      await _openPull(tester, backend: fake);
+      expect(find.textContaining('Keeps all-day events in the week view.'), findsOneWidget);
+      await _tapPane(tester, 'Files changed');
+      expect(find.byType(PullFilesTab), findsNothing);
+      expect(_inPane('Needs a connection.'), findsWidgets);
+    });
+
+    testWidgets('the buttons come back once GitHub can be reached', (tester) async {
+      final fake = FakeBackend()..github.liveOffline = true;
+      await _openPull(tester, backend: fake);
+      expect(_button(tester, 'Edit').onPressed, isNull);
+      // Closing and reopening the pull request reads it again.
+      fake.github.liveOffline = false;
+      await tester.tap(
+        find.descendant(of: find.byType(PullDetailPane), matching: find.byIcon(Icons.close)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_in(PullsView, _week));
+      await tester.pumpAndSettle();
+      expect(_button(tester, 'Edit').onPressed, isNotNull);
+    });
+  });
+}

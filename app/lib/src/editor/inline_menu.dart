@@ -199,7 +199,7 @@ const slashItems = [
     keywords: ['math', 'latex', 'tex', 'formula', 'equation'],
   ),
   SlashItem(
-    'Mermaid diagram',
+    'Diagram',
     Icons.account_tree_outlined,
     SlashAction.mermaid,
     keywords: ['mermaid', 'diagram', 'flowchart', 'chart'],

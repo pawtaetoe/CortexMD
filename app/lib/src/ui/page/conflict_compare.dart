@@ -1,6 +1,6 @@
 // Compare versions (docs/03 §2, Overlap; React's ConflictCompare): the note beside the copy
 // of your edits kept when they overlapped, to keep one. A sheet slides 12 px in from the
-// right over 160 ms (a fade alone under reduced motion). Esc, × or a click outside closes it
+// right over `Motion.view` (at once under reduced motion). Esc, × or a click outside closes it
 // keeping both, except while a keep runs. Either keep moves the copy to the Bin.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,11 +12,11 @@ import '../buttons.dart';
 import '../diff_hunk.dart';
 import '../motion.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 
 enum KeptSide { mine, theirs }
 
-const _sheet = Duration(milliseconds: 160);
 const _sheetWidth = 720.0;
 
 // Read out before each line, so a side doesn't hang on its colour.
@@ -41,19 +41,17 @@ Future<void> showConflictCompare(
     barrierDismissible: false,
     barrierLabel: 'Close compare',
     barrierColor: palette.backdrop,
-    transitionDuration: _sheet,
+    transitionDuration: Motion.switchFor(context),
     transitionBuilder: (context, animation, _, child) {
       final eased = CurvedAnimation(parent: animation, curve: Motion.curve);
       return FadeTransition(
         opacity: eased,
-        child: Motion.reduced(context)
-            ? child
-            : AnimatedBuilder(
-                animation: eased,
-                builder: (context, child) =>
-                    Transform.translate(offset: Offset(12 * (1 - eased.value), 0), child: child),
-                child: child,
-              ),
+        child: AnimatedBuilder(
+          animation: eased,
+          builder: (context, child) =>
+              Transform.translate(offset: Offset(12 * (1 - eased.value), 0), child: child),
+          child: child,
+        ),
       );
     },
     pageBuilder: (context, _, _) => ConflictCompare(title: title, compare: compare, keep: keep),
@@ -133,9 +131,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
                   decoration: BoxDecoration(
                     color: palette.raised,
                     border: Border(left: BorderSide(color: palette.border)),
-                    boxShadow: const [
-                      BoxShadow(color: Color(0x331C1917), blurRadius: 32, offset: Offset(0, 12)),
-                    ],
+                    boxShadow: Elevation.overlay(palette),
                   ),
                   child: Material(
                     type: MaterialType.transparency,
@@ -198,7 +194,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
         Pressable(
           onPressed: _busy ? null : _close,
           label: 'Close compare',
-          padding: const EdgeInsets.all(6),
+          padding: const EdgeInsets.all(Space.tight),
           child: Icon(Icons.close, size: 18, color: palette.muted),
         ),
       ],
@@ -228,7 +224,10 @@ class _ConflictCompareState extends State<ConflictCompare> {
       );
     }
     if (snapshot.connectionState != ConnectionState.done) {
-      return const _Skeleton();
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg),
+        child: Skeleton(label: 'Comparing', rows: 4, lineHeight: 12),
+      );
     }
     final hunks = snapshot.data!;
     if (hunks.isEmpty) {
@@ -294,40 +293,4 @@ class _ConflictCompareState extends State<ConflictCompare> {
       );
     },
   );
-}
-
-// Static bars where the lines will be (no pulse).
-class _Skeleton extends StatelessWidget {
-  const _Skeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    const widths = [0.9, 0.7, 0.95, 0.5];
-    return Semantics(
-      label: 'Comparing',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg),
-        child: Column(
-          children: [
-            for (final width in widths)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: width,
-                  child: Container(
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: palette.codeFill,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }

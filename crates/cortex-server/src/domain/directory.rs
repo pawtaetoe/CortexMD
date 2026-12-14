@@ -76,6 +76,12 @@ pub enum DirectoryError {
     GuestCreatingSpace,
     #[error("a guest can't own a space")]
     GuestOwner,
+    #[error("the space is archived")]
+    ArchivedSpace,
+    #[error("a repository is written owner/name")]
+    InvalidRepo,
+    #[error("a space links at most {0} repositories")]
+    TooManyRepos(usize),
     #[error("too many spaces named like this one")]
     SpaceSlugTaken,
     #[error("{0} is already a member")]

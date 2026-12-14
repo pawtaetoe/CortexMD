@@ -28,6 +28,8 @@ import 'threads_panel.dart';
 
 // How near an edge a drag starts the page scrolling, and its fastest step per frame.
 const _edge = 56.0;
+// The page's top margin where the page tools are small.
+const _pageTop = 36.0;
 const _fastest = 18.0;
 // The space under the last line that a click puts the caret at its end from.
 const _belowLines = 120.0;
@@ -81,11 +83,12 @@ class _EditorViewState extends State<EditorView> {
 
   // Scrolls near line `index`, whose row isn't built, then to it once it is.
   void _reveal(int index) {
-    if (!_scroll.hasClients || index < 0) return;
+    final shown = _editor.shownPosition(index);
+    if (!_scroll.hasClients || shown < 0) return;
     final position = _scroll.position;
     final perLine =
-        (position.maxScrollExtent + position.viewportDimension) / (_editor.lineCount + 1);
-    _scroll.jumpTo((index * perLine).clamp(0.0, position.maxScrollExtent));
+        (position.maxScrollExtent + position.viewportDimension) / (_editor.shownCount + 1);
+    _scroll.jumpTo((shown * perLine).clamp(0.0, position.maxScrollExtent));
     final id = _editor.idAt(index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _editor.handleOf(id) != null) _editor.reveal(id);
@@ -136,16 +139,16 @@ class _EditorViewState extends State<EditorView> {
     child: LineRow(editor: _editor, lineId: id),
   );
 
-  // The page's content height: items are the header, the lines, the space below them
-  // and the footer.
+  // The page's content height: items are the header, the lines that show, the space below
+  // them and the footer.
   double _estimate(int lastIndex, double trailing) {
-    final lines = _editor.lineCount;
+    final lines = _editor.shownCount;
     final finalItem = _footer == null ? lines + 1 : lines + 2;
     if (lastIndex >= finalItem) return _heights.end(trailing);
     final unbuilt = math.max(0, lines - lastIndex);
     return _heights.estimate(
       trailing: trailing,
-      after: Iterable.generate(unbuilt, (n) => _editor.document[lastIndex + n]),
+      after: Iterable.generate(unbuilt, (n) => _editor.document[_editor.shownLine(lastIndex + n)]),
       fixed: (lastIndex <= lines ? _belowLines : 0) + _heights.footer,
     );
   }
@@ -209,38 +212,43 @@ class _EditorViewState extends State<EditorView> {
                     gutter + Space.xs,
                     double.infinity,
                   );
+            // The header's save line takes the top 20 of the page's usual 56. On a tablet the
+            // page tools' row, a finger tall under its inset, reaches further, so the page
+            // starts below it and keeps the save line's Retry in reach.
+            final top = phone ? _pageTop : math.max(_pageTop, Space.sm + minHit(context));
             return ListView.custom(
               controller: _scroll,
-              // The header's save line takes the top 20 of the page's usual 56; each row's
-              // block handle (and fold caret) stands in the left margin, its thread icons in
-              // the right. On a phone the thread gutter is wider than a finger's margin, so
-              // it is the margin.
+              // Each row's block handle (and fold caret) stands in the left margin, its
+              // thread icons in the right. On a phone the thread gutter is wider than a
+              // finger's margin, so it is the margin.
               padding: EdgeInsets.fromLTRB(
                 side - gutter,
-                36,
+                top,
                 phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),
               childrenDelegate: EstimatedRows(
                 (context, index) {
+                  // Lines folded away or in a closed toggle have no rows.
                   if (index == 0) return _header;
-                  if (index > _editor.lineCount + 1) return _footer!;
-                  if (index > _editor.lineCount) {
+                  if (index > _editor.shownCount + 1) return _footer!;
+                  if (index > _editor.shownCount) {
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: _clickBelow,
                       child: const SizedBox(height: _belowLines),
                     );
                   }
-                  return _row(_editor.idAt(index - 1));
+                  return _row(_editor.idAt(_editor.shownLine(index - 1)));
                 },
-                childCount: _editor.lineCount + (_footer == null ? 2 : 3),
+                childCount: _editor.shownCount + (_footer == null ? 2 : 3),
                 findChildIndexCallback: (key) {
                   if (key is! ValueKey<(int, int)>) return null;
                   final (generation, id) = key.value;
                   if (generation != _editor.generation) return null;
                   final index = doc.indexOf(id);
-                  return index < 0 ? null : index + 1;
+                  final shown = index < 0 ? -1 : _editor.shownPosition(index);
+                  return shown < 0 ? null : shown + 1;
                 },
                 estimate: _estimate,
               ),
@@ -347,7 +355,7 @@ class _ImportLine extends StatelessWidget {
               Pressable(
                 label: 'Dismiss',
                 onPressed: files.dismiss,
-                padding: const EdgeInsets.all(2),
+                padding: const EdgeInsets.all(Space.xxs),
                 child: Icon(Icons.close, size: 16, color: palette.muted),
               ),
             ],

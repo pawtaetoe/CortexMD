@@ -4,6 +4,7 @@
 // is laid out by RaTeX and opens its TeX for editing when clicked.
 import 'package:flutter/material.dart';
 
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
@@ -126,23 +127,22 @@ class _PageLinkChip extends StatelessWidget {
     final editor = EditorScope.maybeOf(context);
     return Semantics(
       link: true,
-      label: 'Page $label',
-      onTap: editor == null ? null : () => editor.openLink(attrs),
-      child: ExcludeSemantics(
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: editor == null ? null : () => editor.openLink(attrs),
-            // A middle-click opens it in a new tab behind this one.
-            onTertiaryTapUp: editor == null ? null : (_) => editor.openLink(attrs, middle: true),
-            child: MediaQuery.withNoTextScaling(
-              child: Text(
-                label,
-                style: style.copyWith(
-                  color: palette.link,
-                  decoration: TextDecoration.underline,
-                  decorationColor: palette.linkLine,
-                ),
+      child: Pressable(
+        onPressed: editor == null ? null : () => editor.openLink(attrs),
+        // A middle-click opens it in a new tab behind this one.
+        onMiddleClick: editor == null ? null : () => editor.openLink(attrs, middle: true),
+        label: 'Page $label',
+        // Inside the text: no padding, and no larger hit area than the words.
+        padding: EdgeInsets.zero,
+        growHit: false,
+        child: ExcludeSemantics(
+          child: MediaQuery.withNoTextScaling(
+            child: Text(
+              label,
+              style: style.copyWith(
+                color: palette.link,
+                decoration: TextDecoration.underline,
+                decorationColor: palette.linkLine,
               ),
             ),
           ),
@@ -196,17 +196,19 @@ class _MathChip extends StatelessWidget {
       editor!.openPanel(MathPanel(box.localToGlobal(Offset.zero) & box.size, lineId!, offset));
     }
 
-    final editable = editor != null && lineId != null;
-    return Semantics(
-      label: 'Math $latex',
-      button: editable,
-      onTap: editable ? edit : null,
-      child: ExcludeSemantics(
-        child: MouseRegion(
-          cursor: editable ? SystemMouseCursors.click : MouseCursor.defer,
-          child: GestureDetector(onTap: editable ? edit : null, child: shown),
-        ),
-      ),
+    final label = 'Math $latex';
+    if (editor == null || lineId == null) {
+      return Semantics(
+        label: label,
+        child: ExcludeSemantics(child: shown),
+      );
+    }
+    return Pressable(
+      onPressed: edit,
+      label: label,
+      padding: EdgeInsets.zero,
+      growHit: false,
+      child: ExcludeSemantics(child: shown),
     );
   }
 }

@@ -123,7 +123,7 @@ class NoticeBox extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(top: 2),
+                    padding: const EdgeInsets.only(top: Space.xxs),
                     child: ExcludeSemantics(
                       child: Icon(
                         quiet ? Icons.info_outline : Icons.warning_amber_rounded,

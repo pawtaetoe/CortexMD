@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/backend.dart' show failureWords;
 import '../core/incoming_shares.dart';
 import '../rust/api/app.dart';
 import '../state/workspace.dart';
@@ -81,6 +82,9 @@ class _ShareSheetState extends State<ShareSheet> {
   var _adding = false;
   var _busy = false;
   List<SearchHit> _pages = const [];
+  // The words last searched that the search answered, and why the latest one didn't.
+  String? _answered;
+  String? _failure;
   Timer? _searchSoon;
 
   @override
@@ -98,10 +102,21 @@ class _ShareSheetState extends State<ShareSheet> {
 
   Future<void> _search(String query) async {
     final trimmed = query.trim();
-    final hits = trimmed.isEmpty
-        ? const <SearchHit>[]
-        : await widget.workspace.backend.search(trimmed).catchError((_) => const <SearchHit>[]);
-    if (mounted && _find.text.trim() == trimmed) setState(() => _pages = hits);
+    var hits = const <SearchHit>[];
+    String? failure;
+    if (trimmed.isNotEmpty) {
+      try {
+        hits = await widget.workspace.backend.search(trimmed);
+      } on Object catch (error) {
+        failure = failureWords(error);
+      }
+    }
+    if (!mounted || _find.text.trim() != trimmed) return;
+    setState(() {
+      _pages = hits;
+      _failure = failure;
+      _answered = failure == null ? trimmed : null;
+    });
   }
 
   Future<void> _save({String? page}) async {
@@ -177,7 +192,9 @@ class _ShareSheetState extends State<ShareSheet> {
         ),
       ),
       const SizedBox(height: Space.sm),
-      if (query.isNotEmpty && _pages.isEmpty)
+      if (_failure case final failure?)
+        FailureRetry(failure, onRetry: () => _search(_find.text))
+      else if (query.isNotEmpty && query == _answered && _pages.isEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: Space.md),
           child: Text(
@@ -189,7 +206,10 @@ class _ShareSheetState extends State<ShareSheet> {
         Pressable(
           label: 'Add to ${hit.title}',
           onPressed: _busy ? null : () => _save(page: hit.path),
-          padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 13 : 7),
+          padding: EdgeInsets.symmetric(
+            horizontal: Space.sm,
+            vertical: isPhone(context) ? Space.snug : Space.tight,
+          ),
           child: Row(
             children: [
               Icon(Icons.description_outlined, size: 18, color: palette.muted),

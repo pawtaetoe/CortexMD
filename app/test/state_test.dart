@@ -87,6 +87,45 @@ void main() {
       expect(serverChanges, 0);
     });
 
+    test('unfolding a page fades its sub-pages in, and rows below slide down', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      final before = state.generation;
+
+      state.toggle('Projects');
+
+      final shown = state.rowsOf('local').value;
+      expect(
+        [
+          for (final row in shown)
+            if (row.fresh) row.row.title,
+        ],
+        ['Editor spike', 'Native app'],
+      );
+      expect(shown.firstWhere((row) => row.row.title == 'Reading list').slide, -2);
+      expect(shown.firstWhere((row) => row.row.title == 'Journal').slide, 0);
+      expect(state.generation, before + 1);
+    });
+
+    test('folding a page slides the rows below it back up', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      state.toggle('Projects');
+
+      state.toggle('Projects');
+
+      final shown = state.rowsOf('local').value;
+      expect(shown.any((row) => row.fresh), isFalse);
+      expect(shown.firstWhere((row) => row.row.title == 'Reading list').slide, 2);
+    });
+
+    test('unfolding a folded section fades all its rows in', () {
+      final state = SidebarState(MemoryDeviceStore())..showTrees([local]);
+      state.toggleSection('local');
+
+      state.toggleSection('local');
+
+      expect(state.rowsOf('local').value.every((row) => row.fresh), isTrue);
+    });
+
     test('a folded section shows no rows, and stays folded on the device', () {
       final store = MemoryDeviceStore();
       final state = SidebarState(store)..showTrees([server, local]);

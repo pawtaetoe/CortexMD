@@ -1,11 +1,11 @@
-// Settings → GitHub, the Issues view, issue chips and the issue detail (docs/04 §2–§4), over
+// Settings → GitHub, the Issues view, issue chips, the issue detail and pull requests, over
 // the app's mirror. Reads and writes reach only the mirror; queued writes go to GitHub on
 // the next round.
 
 use github_sync::{
     AvailableRepo, Board, BoardScope, Error, FieldValue, IssueBrief, IssueDetail, IssueDraft,
-    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Mirror, Origin, Project, Queued, RepoName,
-    StateFilter,
+    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Label, Mirror, Origin, Project,
+    PullDetail, PullState, PullSummary, Queued, RepoName, StateFilter,
 };
 use serde::{Deserialize, Serialize};
 use vault_core::{ErrorCode, NoteDraft, YamlMapping};
@@ -26,6 +26,15 @@ const ADMIN_AS_WORK: &str = "That’s the admin token. Use a separate token for 
 pub enum StateChoice {
     Open,
     Closed,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullChoice {
+    Open,
+    Closed,
+    Merged,
     All,
 }
 
@@ -109,11 +118,50 @@ pub(crate) fn parse_repo(text: &str) -> CommandResult<RepoName> {
     })
 }
 
+// `typed` as repository names, each once; the first bad one is refused, named.
+fn typed_repos(typed: &[String]) -> CommandResult<Vec<RepoName>> {
+    parse_repos(typed).map_err(|bad| {
+        let message = format!("“{bad}” isn’t a repository. Write it as owner/name.");
+        CommandError::new(ErrorCode::PathInvalid, message)
+    })
+}
+
+fn names(repos: &[RepoName]) -> Vec<String> {
+    repos.iter().map(ToString::to_string).collect()
+}
+
+// Where a sidebar section's links live: on this device for Local, else on the server.
+enum Section<'a> {
+    Local,
+    Space(&'a str),
+}
+
+// `local` or `space:<slug>`, as the sidebar names its sections.
+fn parse_section(section: &str) -> CommandResult<Section<'_>> {
+    match section.split_once(':') {
+        None if section == "local" => Ok(Section::Local),
+        Some(("space", slug)) if !slug.is_empty() => Ok(Section::Space(slug)),
+        _ => Err(CommandError::new(
+            ErrorCode::PathInvalid,
+            "That isn’t a sidebar section.",
+        )),
+    }
+}
+
 fn parse_issue(text: &str) -> CommandResult<IssueRef> {
     IssueRef::parse(text.trim()).ok_or_else(|| {
         CommandError::new(
             ErrorCode::PathInvalid,
             "That isn’t an issue. Write it as owner/name#number.",
+        )
+    })
+}
+
+pub(crate) fn parse_pull(text: &str) -> CommandResult<IssueRef> {
+    IssueRef::parse(text.trim()).ok_or_else(|| {
+        CommandError::new(
+            ErrorCode::PathInvalid,
+            "That isn’t a pull request. Write it as owner/name#number.",
         )
     })
 }
@@ -142,19 +190,52 @@ impl App {
             .map_err(CommandError::internal)
     }
 
-    // The repositories to mirror, or with `agents` the ones agents may write to.
-    pub async fn github_set_repos(
-        &self,
-        repos: Vec<String>,
-        agents: bool,
-    ) -> CommandResult<GitHubInfo> {
-        let repos = parse_repos(&repos).map_err(|bad| {
-            let message = format!("“{bad}” isn’t a repository. Write it as owner/name.");
-            CommandError::new(ErrorCode::PathInvalid, message)
-        })?;
+    // The repositories agents may write to.
+    pub async fn github_set_agent_repos(&self, repos: Vec<String>) -> CommandResult<GitHubInfo> {
+        let repos = typed_repos(&repos)?;
         self.github
-            .set_repos(repos, agents)
+            .set_agent_repos(repos)
             .map_err(CommandError::internal)
+    }
+
+    // Links `repos` to a sidebar section (`local` or `space:<slug>`); its links after.
+    pub async fn github_link_repos(
+        &self,
+        section: String,
+        repos: Vec<String>,
+    ) -> CommandResult<Vec<String>> {
+        let repos = typed_repos(&repos)?;
+        let linked = match parse_section(&section)? {
+            Section::Local => self
+                .github
+                .link_local(repos)
+                .map_err(CommandError::internal)?,
+            Section::Space(slug) => {
+                return self.space_link_repos(slug.to_owned(), names(&repos)).await;
+            }
+        };
+        Ok(names(&linked))
+    }
+
+    // Unlinks `repo` from a sidebar section; its links after.
+    pub async fn github_unlink_repo(
+        &self,
+        section: String,
+        repo: String,
+    ) -> CommandResult<Vec<String>> {
+        let repo = parse_repo(&repo)?;
+        let linked = match parse_section(&section)? {
+            Section::Local => self
+                .github
+                .unlink_local(&repo)
+                .map_err(CommandError::internal)?,
+            Section::Space(slug) => {
+                return self
+                    .space_unlink_repo(slug.to_owned(), repo.to_string())
+                    .await;
+            }
+        };
+        Ok(names(&linked))
     }
 
     pub async fn github_available_repos(&self) -> CommandResult<RepoChoices> {
@@ -181,18 +262,19 @@ impl App {
         Ok(self.github.refresh_now().await)
     }
 
-    pub async fn github_projects(&self, repo: String) -> CommandResult<Vec<Project>> {
-        let repo = parse_repo(&repo)?;
-        read(self, move |mirror| mirror.projects(&repo)).await
+    // The projects linked to any of `repos`, each once.
+    pub async fn github_projects(&self, repos: Vec<String>) -> CommandResult<Vec<Project>> {
+        let repos = typed_repos(&repos)?;
+        read(self, move |mirror| mirror.projects(&repos)).await
     }
 
     pub async fn github_issues(
         &self,
-        repo: String,
+        repos: Vec<String>,
         status: StateChoice,
         label: Option<String>,
     ) -> CommandResult<Vec<IssueSummary>> {
-        let repo = parse_repo(&repo)?;
+        let repos = typed_repos(&repos)?;
         let filter = match status {
             StateChoice::Open => StateFilter::Open,
             StateChoice::Closed => StateFilter::Closed,
@@ -200,21 +282,34 @@ impl App {
         };
         let label = label.filter(|label| !label.trim().is_empty());
         read(self, move |mirror| {
-            mirror.list_issues(&repo, filter, label.as_deref(), LIST_LIMIT)
+            mirror.list_issues(&repos, filter, label.as_deref(), LIST_LIMIT)
         })
         .await
     }
 
-    // A project's items by Status, or with no project the repository's open issues by label.
+    // One repository's labels, for the issue screen's label picker.
+    pub async fn github_labels(&self, repo: String) -> CommandResult<Vec<Label>> {
+        let repo = parse_repo(&repo)?;
+        read(self, move |mirror| mirror.labels(&repo)).await
+    }
+
+    // The logins already assigned on one repository's issues, for the assignee picker.
+    pub async fn github_assignees(&self, repo: String) -> CommandResult<Vec<String>> {
+        let repo = parse_repo(&repo)?;
+        read(self, move |mirror| mirror.assignee_logins(&repo)).await
+    }
+
+    // A project's items by Status, or with no project the repositories' open issues by label.
+    // No repositories, no columns.
     pub async fn github_board(
         &self,
-        repo: String,
+        repos: Vec<String>,
         project: Option<String>,
     ) -> CommandResult<Board> {
-        let repo = parse_repo(&repo)?;
+        let repos = typed_repos(&repos)?;
         read(self, move |mirror| match &project {
-            Some(project) => mirror.board(BoardScope::Project(project)),
-            None => mirror.board(BoardScope::Repo(&repo)),
+            Some(project) if !repos.is_empty() => mirror.board(BoardScope::Project(project)),
+            _ => mirror.board(BoardScope::Repos(&repos)),
         })
         .await
     }
@@ -308,6 +403,40 @@ impl App {
                 ));
             }
             mirror.set_field(&issue, &project, STATUS_FIELD, value, Origin::Human)
+        })
+        .await
+    }
+
+    // The pull requests of `repos`, newest updated first. No repositories, none.
+    pub async fn github_pulls(
+        &self,
+        repos: Vec<String>,
+        state: PullChoice,
+    ) -> CommandResult<Vec<PullSummary>> {
+        let repos = typed_repos(&repos)?;
+        let state = match state {
+            PullChoice::Open => Some(PullState::Open),
+            PullChoice::Closed => Some(PullState::Closed),
+            PullChoice::Merged => Some(PullState::Merged),
+            PullChoice::All => None,
+        };
+        read(self, move |mirror| mirror.pulls(&repos, state)).await
+    }
+
+    pub async fn github_pull(&self, pull: String) -> CommandResult<PullDetail> {
+        let pull = parse_pull(&pull)?;
+        read(self, move |mirror| mirror.pull(&pull)).await
+    }
+
+    // Queued; shown pending on the pull request until the next round sends it.
+    pub async fn github_comment_on_pull(
+        &self,
+        pull: String,
+        body: String,
+    ) -> CommandResult<Queued> {
+        let pull = parse_pull(&pull)?;
+        write(self, move |mirror| {
+            mirror.comment_on_pull(&pull, &body, Origin::Human)
         })
         .await
     }

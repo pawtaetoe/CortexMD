@@ -47,6 +47,13 @@ impl Mirror {
         base_updated_at: Option<&str>,
         origin: Origin,
     ) -> Result<Queued> {
+        if edit
+            .title
+            .as_deref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
+            return Err(Error::Invalid("an issue needs a title".to_owned()));
+        }
         let tx = self.conn.transaction()?;
         let current = tx
             .query_row(
@@ -115,6 +122,31 @@ impl Mirror {
             body: body.to_owned(),
         };
         queue(tx, issue, payload, None, origin)
+    }
+
+    // An append-only comment on a mirrored pull request, shown pending until sent.
+    pub fn comment_on_pull(
+        &mut self,
+        pull: &IssueRef,
+        body: &str,
+        origin: Origin,
+    ) -> Result<Queued> {
+        if body.trim().is_empty() {
+            return Err(Error::Invalid("a comment needs text".to_owned()));
+        }
+        let tx = self.conn.transaction()?;
+        let found: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pull_requests WHERE repo = ?1 AND number = ?2)",
+            params![pull.repo.as_str(), tables::pull_number(pull)],
+            |row| row.get(0),
+        )?;
+        if !found {
+            return Err(Error::NotFound(pull.to_string()));
+        }
+        let payload = OpPayload::CommentOnPull {
+            body: body.to_owned(),
+        };
+        queue(tx, pull, payload, None, origin)
     }
 
     pub fn sub_issue_add(

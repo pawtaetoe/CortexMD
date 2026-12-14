@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/github.dart';
+import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
@@ -13,16 +14,22 @@ import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
 // The queued issue's local name, or null when cancelled.
-Future<QueuedWrite?> showNewIssue(BuildContext context, Workspace workspace, {String title = ''}) =>
-    showPanel<QueuedWrite>(
-      context,
-      (context) => _NewIssuePanel(workspace: workspace, title: title),
-    );
+Future<QueuedWrite?> showNewIssue(
+  BuildContext context,
+  Workspace workspace,
+  IssuesState issues, {
+  String title = '',
+}) => showPanel<QueuedWrite>(
+  context,
+  (context) => _NewIssuePanel(workspace: workspace, issues: issues, title: title),
+);
 
 class _NewIssuePanel extends StatefulWidget {
-  const _NewIssuePanel({required this.workspace, required this.title});
+  const _NewIssuePanel({required this.workspace, required this.issues, required this.title});
 
   final Workspace workspace;
+  // The section the issue is made in, whose repositories it chooses from.
+  final IssuesState issues;
   final String title;
 
   @override
@@ -32,32 +39,11 @@ class _NewIssuePanel extends StatefulWidget {
 class _NewIssuePanelState extends State<_NewIssuePanel> {
   late final _title = TextEditingController(text: widget.title);
   final _body = TextEditingController();
-  late String? _repo = widget.workspace.issues.repo.value;
-  var _repos = <String>[];
+  late final _repos = widget.issues.repos.value;
+  // The listing's repository filter to begin with, else the section's first repository.
+  late String? _repo = widget.issues.repo.value ?? _repos.firstOrNull;
   String? _failure;
   var _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _readRepos();
-  }
-
-  Future<void> _readRepos() async {
-    try {
-      final settings = await widget.workspace.backend.github.settings();
-      if (!mounted) return;
-      setState(() {
-        _repos = settings.repos;
-        _repo ??= settings.repos.firstOrNull;
-        if (settings.repos.isEmpty) {
-          _failure = 'Choose a repository in Settings → Advanced first.';
-        }
-      });
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    }
-  }
 
   @override
   void dispose() {
@@ -80,12 +66,12 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
     });
     try {
       final queued = await widget.workspace.backend.github.createIssue(repo, title, _body.text);
-      final issues = widget.workspace.issues;
-      if (issues.repo.value == repo) {
+      final issues = widget.issues;
+      if (issues.repo.value == null || issues.repo.value == repo) {
         issues.selected.value = queued.target;
         issues.mirrorChanged();
       }
-      widget.workspace.notices.say('Queued “$title”. It reaches GitHub on the next refresh.');
+      widget.workspace.notices.say('Queued “$title”. It reaches GitHub the next time it syncs.');
       if (mounted) Navigator.of(context).pop(queued);
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));

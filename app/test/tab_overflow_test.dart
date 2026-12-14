@@ -112,7 +112,7 @@ void main() {
     await tester.sendEventToBinding(pointer.hover(_strip(tester).center));
     await tester.sendEventToBinding(pointer.scroll(const Offset(0, 300)));
     await tester.pumpAndSettle();
-    expect(_scroll(tester).pixels, 300);
+    expect(_scroll(tester).pixels, closeTo(300, 0.01));
     expect(_fades(tester), [1, 1]);
 
     // Sideways (shift-wheel, a trackpad's swipe) goes the same way.
@@ -186,9 +186,12 @@ void main() {
       await tester.pumpAndSettle();
       counts.stop();
 
-      // Only the tab the still pointer leaves and the one it is now over, for their ×.
-      expect(counts.of(TabFace), 2);
-      expect(counts.of(TabChip), 2);
+      // Only tabs the still pointer's hover leaves or reaches as the strip glides under it,
+      // once each for their ×: the one it started on, those it passed, and the last.
+      final faces = counts.of(TabFace);
+      expect(faces, greaterThanOrEqualTo(2));
+      expect(faces.isEven, isTrue);
+      expect(counts.of(TabChip), faces);
       expect(counts.of(TabStrip), 0);
       expect(counts.of(PageBody), 0);
       expect(counts.of(MainArea), 0);

@@ -20,6 +20,7 @@ import 'editor_backend.dart';
 import 'inline_menu.dart';
 import 'page_blocks.dart';
 import 'review.dart';
+import 'reveal_slide.dart';
 import 'model/blocks.dart';
 import 'model/folds.dart';
 import 'model/table_ops.dart';
@@ -56,6 +57,8 @@ class EditorController {
 
   final EditorBackend backend;
   final InlineLook look;
+  // Rows below lines a toggle or unfold shows slide down with them.
+  final revealSlide = RevealSlide();
   // The page edited, whose side page links and embeds resolve on.
   final String pagePath;
   // Opens a linked page here or in a new tab, as the click asked.
@@ -108,10 +111,16 @@ class EditorController {
 
   EditorDocument _doc;
   List<LineShape> _shapes;
+  // The indices of the lines that show, which alone the page's list builds rows for.
+  late List<int> _shown = _shownOf(_shapes);
+  // While a reveal or a row's growing slides the rows below: the lines it showed, which
+  // fade in as their rows build, and the line whose rows below slide.
+  Set<int> _sliding = const {};
+  var _slideAfter = -1;
   final _history = History();
   final _handles = <int, LineHandle>{};
-  // Bumped when lines come, go or move, so the list rebuilds; and when the whole document
-  // is replaced, so every row starts again.
+  // Bumped when lines come, go, move, show or hide, so the list rebuilds; and when the
+  // whole document is replaced, so every row starts again.
   final layout = ValueNotifier(0);
   int generation = 0;
   DocSelection? _current;
@@ -174,6 +183,32 @@ class EditorController {
 
   Line lineAt(int index) => _doc[index];
 
+  // The lines that show: not folded away or in a closed toggle.
+  int get shownCount => _shown.length;
+
+  // The index of the line at `position` among those that show.
+  int shownLine(int position) => _shown[position];
+
+  // Line `index`'s position among those that show; -1 while it's hidden.
+  int shownPosition(int index) {
+    var low = 0;
+    var high = _shown.length;
+    while (low < high) {
+      final middle = (low + high) >> 1;
+      if (_shown[middle] < index) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low < _shown.length && _shown[low] == index ? low : -1;
+  }
+
+  static List<int> _shownOf(List<LineShape> shapes) => [
+    for (final (at, shape) in shapes.indexed)
+      if (!shape.hidden) at,
+  ];
+
   LineHandle? handleOf(int id) => _handles[id];
 
   // The lines whose rows are built.
@@ -203,6 +238,12 @@ class EditorController {
     handle.selected.value = !line.isText && (_range()?.contains(index) ?? false);
     final blocks = _blockRange();
     handle.blockSelected.value = blocks != null && index >= blocks.$1 && index < blocks.$2;
+    // A row built while a slide plays joins it: a line it showed fades in.
+    if (revealSlide.active) {
+      handle
+        ..revealed = _sliding.contains(id)
+        ..below = _slideAfter >= 0 && index > _slideAfter;
+    }
     _handles[id] = handle;
     if (line.isText) _spell?.mounted(id);
     if (_focusOnMount == id) {
@@ -519,7 +560,7 @@ class EditorController {
       });
       reshaped = reshaped || _folded.length != before || _unfoldsAt(selection.extent.line);
     }
-    if (reshaped) _reshape();
+    if (reshaped && _reshape()) relisted = true;
     for (final id in touched) {
       final controller = _handles[id]?.controller;
       final index = _doc.indexOf(id);
@@ -535,13 +576,54 @@ class EditorController {
   }
 
   // Works the shapes out again and hands each built row its own, for a change that
-  // isn't to the document (a toggle opened or closed).
-  void _reshape() {
+  // isn't to the document (a toggle opened or closed). With `reveal`, the lines shown fade
+  // in as their rows build, and the rows below slide down. True when the lines that show
+  // changed, so the list must rebuild.
+  bool _reshape({bool reveal = false}) {
+    final before = _shapes;
     _shapes = shapesOf(_doc, _open, folded: _folded);
+    final shown = _shownOf(_shapes);
+    final relisted = !listEquals(shown, _shown);
+    _shown = shown;
+    // The last line shown; the rows after it slide down as the shown lines take room.
+    var last = -1;
+    final revealed = <int>{};
+    if (reveal) {
+      for (var at = 0; at < _shapes.length && at < before.length; at++) {
+        if (before[at].hidden && !_shapes[at].hidden) {
+          last = at;
+          revealed.add(_doc[at].id);
+        }
+      }
+    }
     for (final handle in _handles.values) {
       final index = _doc.indexOf(handle.lineId);
-      if (index >= 0) handle.shape.value = _shapes[index];
+      if (index < 0) continue;
+      final next = _shapes[index];
+      final was = handle.shape.value;
+      if (was.hidden != next.hidden) handle.revealed = reveal && !next.hidden;
+      handle.below = last >= 0 && index > last;
+      handle.shape.value = next;
     }
+    if (last >= 0) {
+      _sliding = revealed;
+      _slideAfter = last;
+      revealSlide.start(shown: revealed);
+    }
+    return relisted;
+  }
+
+  // A row about to grow in place from `from` pixels tall: the rows below slide down as it
+  // takes room.
+  void growRow(int lineId, double from) {
+    final at = _doc.indexOf(lineId);
+    if (at < 0) return;
+    for (final handle in _handles.values) {
+      handle.below = _doc.indexOf(handle.lineId) > at;
+    }
+    _sliding = const {};
+    _slideAfter = at;
+    revealSlide.start(grown: lineId, from: from);
   }
 
   void undo() {
@@ -695,18 +777,18 @@ class EditorController {
 
   bool isOpen(Frame toggle) => _open.contains(toggle);
 
-  // Opens or closes a toggle; its body's rows show or hide, nothing else rebuilds.
+  // Opens or closes a toggle; its body's rows show or hide, and the list relists.
   void toggleOpen(Frame toggle) {
     if (!_open.remove(toggle)) _open.add(toggle);
-    _reshape();
+    if (_reshape(reveal: true)) layout.value++;
   }
 
   // ---- Heading folds ----
 
   bool isFolded(int lineId) => _folded.contains(lineId);
 
-  // Folds or unfolds heading `lineId`; its section's rows hide or show, nothing else
-  // rebuilds. Folding moves a caret in the section to the heading's end.
+  // Folds or unfolds heading `lineId`; its section's rows hide or show, and the list
+  // relists. Folding moves a caret in the section to the heading's end.
   void toggleFold(int lineId) {
     final index = _doc.indexOf(lineId);
     if (index < 0 || !canFold(_doc, index)) return;
@@ -717,7 +799,7 @@ class EditorController {
         setSelection(DocSelection.collapsed(DocPosition(lineId, _doc[index].length)), focus: false);
       }
     }
-    _reshape();
+    if (_reshape(reveal: true)) layout.value++;
     _tellFolds();
   }
 
@@ -748,7 +830,7 @@ class EditorController {
   void _unfoldAtCaret() {
     final at = _selection?.extent.line;
     if (at == null || !_unfoldsAt(at)) return;
-    _reshape();
+    if (_reshape()) layout.value++;
     _tellFolds();
   }
 
@@ -1490,6 +1572,7 @@ class EditorController {
     closeMenu();
     panel.value = null;
     _shapes = shapesOf(next, _open, folded: _folded);
+    _shown = _shownOf(_shapes);
     _history.clear();
     _version++;
     generation++;
@@ -1892,5 +1975,6 @@ class EditorController {
       notifier.dispose();
     }
     blocksFocus.dispose();
+    revealSlide.dispose();
   }
 }

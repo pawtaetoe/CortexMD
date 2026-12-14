@@ -176,12 +176,12 @@ class _JoinSheetState extends State<JoinSheet> {
                 decoration: BoxDecoration(
                   color: palette.codeFill,
                   borderRadius: BorderRadius.circular(Space.radius),
-                  border: Border.all(color: Hue.amber600),
+                  border: Border.all(color: palette.attention),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.warning_amber_rounded, size: 16, color: Hue.amber600),
+                    Icon(Icons.warning_amber_rounded, size: 16, color: palette.attention),
                     const SizedBox(width: Space.sm),
                     Expanded(
                       child: Text(

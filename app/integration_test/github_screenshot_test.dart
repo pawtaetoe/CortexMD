@@ -73,13 +73,13 @@ void main() {
 
       workspace.openIssues();
       await tester.pump(_settle);
-      workspace.issues.showMode(IssuesMode.board);
+      workspace.issuesOf('local').showMode(IssuesMode.board);
       await tester.pump(_settle);
-      workspace.issues.selected.value = 'octo/notes#9';
+      workspace.issuesOf('local').selected.value = 'octo/notes#9';
       await tester.pump(_settle);
       await _shoot(boundary, '$out/issues-board-$name.png');
-      workspace.issues.selected.value = null;
-      workspace.issues.showMode(IssuesMode.list);
+      workspace.issuesOf('local').selected.value = null;
+      workspace.issuesOf('local').showMode(IssuesMode.list);
 
       workspace.openAdmin('octo/notes');
       await tester.pump(_settle);

@@ -3,6 +3,7 @@
 // drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
 // row opens its page menu from its ⋯, a right-click or, on a phone, a long press.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -26,9 +27,18 @@ import '../tokens.dart';
 const _indent = 14.0;
 // As wide as the smallest hit area, so the caret is easy to hit.
 const _caretWidth = minHitDesktop;
-// Every row's height, so the list lays out lazily; taller on a phone, for fingers.
-const rowExtent = 32.0;
-double get touchRowExtent => touchTarget;
+// A row's room above and below its text, and the text's line as a share of its size.
+const _rowPad = Space.sm;
+const _rowLine = 1.1;
+// The least a row takes on a computer.
+const _rowMin = 32.0;
+
+// Every row's height, so the list lays out lazily: a line of the reader's text size with
+// room around it, never under 32 px, and a finger's on a phone. Asked once per list.
+double rowExtentOf(BuildContext context, {required bool touch}) {
+  final text = MediaQuery.textScalerOf(context).scale(Font.ui);
+  return math.max(touch ? touchTarget : _rowMin, text * _rowLine + 2 * _rowPad);
+}
 
 // A page being dragged in the sidebar.
 @immutable
@@ -46,6 +56,7 @@ class TreeRowTile extends StatelessWidget {
     super.key,
     required this.shown,
     required this.generation,
+    required this.extent,
     required this.animate,
     required this.currentPath,
     required this.sharedMarks,
@@ -63,6 +74,8 @@ class TreeRowTile extends StatelessWidget {
   // Who else is editing which page; only a space's rows have it.
   final Editing? editing;
   final int generation;
+  // The row's height, which a slide from another place is measured in.
+  final double extent;
   // On a phone: taller rows, and a drag starts with a long press so a swipe scrolls.
   final bool touch;
   // Whether the row's slide or fade from the last change still plays.
@@ -126,7 +139,7 @@ class TreeRowTile extends StatelessWidget {
     final align = touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
     return FlipSlide(
       generation: generation,
-      from: animate ? Offset(0, shown.slide * (touch ? touchRowExtent : rowExtent)) : Offset.zero,
+      from: animate ? Offset(0, shown.slide * extent) : Offset.zero,
       fadeIn: animate && shown.fresh,
       child: path == null
           ? Padding(
@@ -337,7 +350,7 @@ class _RowActionsState extends State<_RowActions> {
             builder: (anchor) => Pressable(
               onPressed: () => widget.onMenu(anchor),
               label: 'Options for ${widget.title}',
-              padding: EdgeInsets.all(touch ? 12 : 3),
+              padding: EdgeInsets.all(touch ? Space.md : 3),
               child: Icon(Icons.more_horiz, size: touch ? 20 : 15, color: palette.muted),
             ),
           ),
@@ -366,9 +379,6 @@ class _RowActionsState extends State<_RowActions> {
     );
   }
 }
-
-// How long a drag rests on a folded page before it unfolds (React's UNFOLD_DELAY_MS).
-const unfoldDelay = Duration(milliseconds: 600);
 
 // Drags the row's page, and takes another page dropped on it inside. On a phone the drag
 // starts with a long press; let go without moving, the press opens the page menu instead.
@@ -414,7 +424,8 @@ class _DraggingState extends State<_Dragging> {
   bool _entered(String page) {
     if (!canMoveTo(page, widget.path)) return false;
     _resting?.cancel();
-    _resting = Timer(unfoldDelay, () => widget.onRest?.call());
+    // A drag resting on a folded page unfolds it (React's UNFOLD_DELAY_MS).
+    _resting = Timer(Motion.hoverIntent, () => widget.onRest?.call());
     return true;
   }
 
@@ -482,14 +493,12 @@ class DragFeedback extends StatelessWidget {
       offset: const Offset(12, 4),
       child: Container(
         constraints: const BoxConstraints(maxWidth: 240),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
         decoration: BoxDecoration(
           color: palette.raised,
           borderRadius: BorderRadius.circular(Space.radiusSm),
           border: Border.all(color: palette.border),
-          boxShadow: const [
-            BoxShadow(color: Color(0x221C1917), blurRadius: 12, offset: Offset(0, 4)),
-          ],
+          boxShadow: Elevation.raised(palette),
         ),
         child: Text(
           title,
@@ -545,7 +554,7 @@ class RowBody extends StatelessWidget {
       onPressed: onPressed,
       onMiddleClick: onMiddleClick,
       selected: open,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xs),
       child: Row(
         children: [
           if (row.icon != null) ...[
@@ -571,7 +580,7 @@ class _ConflictMark extends StatelessWidget {
   Widget build(BuildContext context) {
     const words = 'Conflict copy';
     return Padding(
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: Space.tight),
       child: Tooltip(
         message: words,
         child: Icon(
@@ -602,7 +611,7 @@ class SharedMarkIcon extends StatelessWidget {
       if (byLink) 'Shared by link',
     ].join(', ');
     return Padding(
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: Space.tight),
       child: Tooltip(
         message: words,
         child: Icon(

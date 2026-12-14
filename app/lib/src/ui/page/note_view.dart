@@ -102,6 +102,9 @@ class NoteView extends StatelessWidget {
   }
 }
 
+// The room above a page's column, for the page tools' bar.
+const pageTopRoom = Space.xxl + Space.xl;
+
 class _NoteColumn extends StatelessWidget {
   const _NoteColumn({required this.itemCount, required this.itemBuilder});
 
@@ -117,7 +120,7 @@ class _NoteColumn extends StatelessWidget {
           double.infinity,
         );
         return ListView.builder(
-          padding: EdgeInsets.fromLTRB(side, 56, side, 120),
+          padding: EdgeInsets.fromLTRB(side, pageTopRoom, side, viewBottomRoom),
           itemCount: itemCount,
           itemBuilder: itemBuilder,
         );
@@ -578,8 +581,10 @@ class SaveLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return SizedBox(
-      height: 20,
+    // At least a line tall; a failed save's Retry is a finger's size on touch, and the line
+    // grows to it.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 20),
       child: ValueListenableBuilder<SaveState>(
         valueListenable: saving,
         builder: (context, state, _) {
@@ -672,15 +677,16 @@ class _PageSkeleton extends StatelessWidget {
         itemBuilder: (context, index) => index == 0
             ? _Title(title)
             : Padding(
-                padding: const EdgeInsets.symmetric(vertical: 7),
+                padding: const EdgeInsets.symmetric(vertical: Space.tight),
                 child: FractionallySizedBox(
                   alignment: Alignment.centerLeft,
                   widthFactor: widths[index - 1],
                   child: Container(
-                    height: 14,
+                    // A line of text's height.
+                    height: Font.ui,
                     decoration: BoxDecoration(
                       color: palette.codeFill,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(Space.radiusSm),
                     ),
                   ),
                 ),

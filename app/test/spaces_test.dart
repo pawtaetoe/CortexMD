@@ -19,6 +19,7 @@ const _team = SpaceInfo(
   agents: 'read_write',
   archived: false,
   members: 2,
+  repos: [],
 );
 
 FakeBackend _withTeam() => FakeBackend(paired: true)
@@ -107,7 +108,12 @@ void main() {
 
     expect(find.text('Members of Team'), findsOneWidget);
     expect(find.text('Owner'), findsWidgets);
-    await tester.tap(find.text('Editor ▾').last);
+    // Each role menu says what it picks, then the role.
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Role: Editor'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'’s role: Editor$')), findsOneWidget);
+    semantics.dispose();
+    await tester.tap(find.text('Editor').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Viewer'));
     await tester.pumpAndSettle();
@@ -162,6 +168,7 @@ void main() {
           agents: 'read_write',
           archived: false,
           members: 2,
+          repos: [],
         ),
       );
     await pumpShell(tester, backend: backend);
@@ -182,6 +189,7 @@ void main() {
           agents: 'read_write',
           archived: true,
           members: 1,
+          repos: [],
         ),
       );
     await pumpShell(tester, backend: backend);
@@ -196,7 +204,7 @@ void main() {
     await _spaceMenu(tester);
     await tester.tap(find.text('Rename…'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('keep reaching it as @team'), findsOneWidget);
+    expect(find.textContaining('Links to it keep working.'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'Crew');
     final counts = BuildCounts()..start();
     await tester.tap(find.text('Rename'));

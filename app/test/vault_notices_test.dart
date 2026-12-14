@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/vault_notice_stack.dart';
@@ -74,7 +75,8 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pump();
     expect(find.text('Opening “Work”…'), findsOneWidget);
-    await tester.tap(find.text('Try again'));
+    // The button, as its spinner covers the hidden words while busy.
+    await tester.tap(find.widgetWithText(Pressable, 'Try again'));
     await tester.pump();
     gate.complete();
     await tester.pumpAndSettle();
@@ -143,14 +145,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'You no longer have access to “Team”. Your unsynced edits are in orphaned/team, in your Synced pages.',
+        'You no longer have access to “Team”. Your edits that didn’t sync are kept in a separate copy, in your Synced pages.',
       ),
       findsOneWidget,
     );
     expect(counts.of(Sidebar), 0);
     expect(counts.of(VaultNoticeStack), 0);
 
-    await tester.tap(find.text('Open orphaned/team'));
+    await tester.tap(find.text('Open the kept copy'));
     await tester.pumpAndSettle();
     expect(_workspace(tester).tabs.currentPath.value, 'server:orphaned/team/Plans.md');
   });

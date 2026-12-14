@@ -8,8 +8,8 @@ import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../popup.dart';
-import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_view.dart';
@@ -71,7 +71,7 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
             title: 'Make ${widget.repo} $to?',
             body:
                 'Only people with access can see it. Stars and watchers from others are lost, '
-                'and forks of a public repository stay public.',
+                'and copies of a public repository stay public.',
             action: 'Make $to',
           );
     if (sure) await _change(RepoSettingsChange(visibility: to), '${widget.repo} is now $to.');
@@ -96,10 +96,16 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
     await reload();
   }
 
-  Widget _toggle(String label, bool value, RepoSettingsChange Function(bool on) change) {
+  Widget _toggle(
+    String label,
+    bool value,
+    RepoSettingsChange Function(bool on) change, {
+    String? detail,
+  }) {
     final palette = Palette.of(context);
     return SettingsRow(
       label: label,
+      detail: detail,
       child: Switch(
         value: value,
         activeTrackColor: palette.accentFill,
@@ -114,27 +120,15 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
     List<String> choices,
     ValueChanged<String> onChosen,
   ) {
-    final palette = Palette.of(context);
     return SettingsRow(
       label: label,
-      child: Builder(
-        builder: (context) => Pressable(
-          label: '$label: $current',
-          onPressed: () => showMenuFrom(context, [
-            for (final each in choices)
-              MenuEntry(each, () => onChosen(each), checked: each == current),
-          ]),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                current,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              ),
-              Icon(Icons.expand_more, size: 16, color: palette.muted),
-            ],
-          ),
-        ),
+      child: MenuButton(
+        current,
+        name: label,
+        entries: [
+          for (final each in choices)
+            MenuEntry(each, () => onChosen(each), checked: each == current),
+        ],
       ),
     );
   }
@@ -200,9 +194,10 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
             (on) => RepoSettingsChange(hasDiscussions: on),
           ),
           _toggle(
-            'Merge commits',
+            'Keep each step when merging',
             view.allowMergeCommit,
             (on) => RepoSettingsChange(allowMergeCommit: on),
+            detail: 'Merge commits',
           ),
           _toggle(
             'Squash merging',

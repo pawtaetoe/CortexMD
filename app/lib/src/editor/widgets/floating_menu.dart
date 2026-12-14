@@ -1,15 +1,18 @@
 // The pieces the editor's floating menus share: a raised card placed by a point on the page
-// (below it, or above when there is no room), fading and growing in over 120 ms, and a
-// list of entries driven by the keyboard or the pointer.
+// (below it, or above when there is no room), popping open on `Motion.popSpring` from the
+// edge nearest that point, and a list of entries driven by the keyboard or the pointer.
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/layout.dart';
 import '../../ui/motion.dart';
+import '../../ui/pressable.dart';
 import '../../ui/tokens.dart';
 
 // `child` placed under `anchor` (in the layer's coordinates), or over it when it doesn't
-// fit below, kept inside the layer.
-class Anchored extends StatelessWidget {
+// fit below, kept inside the layer. It pops open as it first shows.
+class Anchored extends StatefulWidget {
   const Anchored({super.key, required this.anchor, required this.child, this.above = false});
 
   final Rect anchor;
@@ -18,63 +21,184 @@ class Anchored extends StatelessWidget {
   final bool above;
 
   @override
-  Widget build(BuildContext context) => CustomSingleChildLayout(
-    delegate: _AnchorLayout(anchor, above),
-    child: Appear(child: child),
-  );
+  State<Anchored> createState() => _AnchoredState();
 }
 
-class _AnchorLayout extends SingleChildLayoutDelegate {
-  _AnchorLayout(this.anchor, this.above);
-
-  final Rect anchor;
-  final bool above;
-  static const _gap = 6.0;
+class _AnchoredState extends State<Anchored> with SingleTickerProviderStateMixin {
+  late final _pop = AnimationController(vsync: this)..animateWith(Motion.pop(0, 1, 0));
 
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
-
-  @override
-  Offset getPositionForChild(Size size, Size child) {
-    final x = anchor.left.clamp(
-      Space.sm,
-      (size.width - child.width - Space.sm).clamp(Space.sm, double.infinity),
-    );
-    final below = anchor.bottom + _gap;
-    final over = anchor.top - _gap - child.height;
-    final fitsBelow = below + child.height <= size.height - Space.sm;
-    final fitsAbove = over >= Space.sm;
-    final y = (above ? (fitsAbove || !fitsBelow) : !fitsBelow && fitsAbove) ? over : below;
-    return Offset(x, y.clamp(0, (size.height - child.height).clamp(0, double.infinity)));
+  void dispose() {
+    _pop.dispose();
+    super.dispose();
   }
 
   @override
-  bool shouldRelayout(_AnchorLayout old) => old.anchor != anchor || old.above != above;
+  Widget build(BuildContext context) => _AnchoredBox(
+    anchor: widget.anchor,
+    above: widget.above,
+    progress: _pop,
+    reduced: Motion.reduced(context),
+    child: widget.child,
+  );
 }
 
-// Fades and grows in a little as it first shows; at once under reduced motion.
-class Appear extends StatelessWidget {
-  const Appear({super.key, required this.child});
+class _AnchoredBox extends SingleChildRenderObjectWidget {
+  const _AnchoredBox({
+    required this.anchor,
+    required this.above,
+    required this.progress,
+    required this.reduced,
+    super.child,
+  });
 
-  final Widget child;
+  final Rect anchor;
+  final bool above;
+  final Animation<double> progress;
+  final bool reduced;
 
   @override
-  Widget build(BuildContext context) {
-    if (Motion.reduced(context)) return child;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Motion.overlay,
-      curve: Motion.curve,
-      child: child,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.scale(
-          scale: Motion.menuScale + (1 - Motion.menuScale) * t,
-          alignment: Alignment.topLeft,
-          child: child,
-        ),
-      ),
+  _RenderAnchored createRenderObject(BuildContext context) =>
+      _RenderAnchored(anchor, above, progress, reduced);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderAnchored box) => box
+    ..anchor = anchor
+    ..above = above
+    ..progress = progress
+    ..reduced = reduced;
+}
+
+// Places its child by the anchor, and paints the pop from the edge it placed it at: only
+// its paint changes as the pop plays, so nothing lays out again.
+class _RenderAnchored extends RenderShiftedBox {
+  _RenderAnchored(this._anchor, this._above, this._progress, this._reduced) : super(null);
+
+  static const _gap = 6.0;
+
+  Rect _anchor;
+  set anchor(Rect value) {
+    if (value == _anchor) return;
+    _anchor = value;
+    markNeedsLayout();
+  }
+
+  bool _above;
+  set above(bool value) {
+    if (value == _above) return;
+    _above = value;
+    markNeedsLayout();
+  }
+
+  Animation<double> _progress;
+  set progress(Animation<double> value) {
+    if (value == _progress) return;
+    if (attached) _progress.removeListener(markNeedsPaint);
+    _progress = value;
+    if (attached) _progress.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  bool _reduced;
+  set reduced(bool value) {
+    if (value == _reduced) return;
+    _reduced = value;
+    markNeedsPaint();
+  }
+
+  // Whether the last layout put the child over the anchor.
+  var _placedOver = false;
+  final _fade = LayerHandle<OpacityLayer>();
+  final _grow = LayerHandle<TransformLayer>();
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _progress.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _progress.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _fade.layer = null;
+    _grow.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final child = this.child;
+    if (child == null) return;
+    child.layout(constraints.loosen(), parentUsesSize: true);
+    final card = child.size;
+    final x = _anchor.left.clamp(
+      Space.sm,
+      (size.width - card.width - Space.sm).clamp(Space.sm, double.infinity),
     );
+    final below = _anchor.bottom + _gap;
+    final over = _anchor.top - _gap - card.height;
+    final fitsBelow = below + card.height <= size.height - Space.sm;
+    final fitsAbove = over >= Space.sm;
+    _placedOver = _above ? (fitsAbove || !fitsBelow) : !fitsBelow && fitsAbove;
+    final y = _placedOver ? over : below;
+    (child.parentData! as BoxParentData).offset = Offset(
+      x,
+      y.clamp(0, (size.height - card.height).clamp(0, double.infinity)),
+    );
+  }
+
+  // The pop's transform as it shows now, about the point on the card's edge nearest the
+  // anchor; null once settled or under reduced motion.
+  Matrix4? _grown() {
+    final child = this.child;
+    final t = _progress.value;
+    if (child == null || t >= 1 || _reduced) return null;
+    final at = (child.parentData! as BoxParentData).offset;
+    final pivot =
+        at +
+        Offset(
+          (_anchor.left - at.dx).clamp(0, child.size.width),
+          _placedOver ? child.size.height : 0,
+        );
+    return Matrix4.translationValues(pivot.dx, pivot.dy, 0)
+      ..multiply(Motion.popTransform(t, _placedOver ? -1 : 1))
+      ..translateByDouble(-pivot.dx, -pivot.dy, 0, 1);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    final t = _progress.value;
+    if (t >= 1) {
+      _fade.layer = null;
+      _grow.layer = null;
+      return super.paint(context, offset);
+    }
+    final alpha = (Motion.popOpacity(t) * 255).round();
+    _fade.layer = context.pushOpacity(offset, alpha, (context, offset) {
+      final grown = _grown();
+      if (grown == null) return super.paint(context, offset);
+      _grow.layer = context.pushTransform(
+        needsCompositing,
+        offset,
+        grown,
+        super.paint,
+        oldLayer: _grow.layer,
+      );
+    }, oldLayer: _fade.layer);
+  }
+
+  // Where the child shows, the pop included, so positions on screen match what's painted.
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    if (_grown() case final grown?) transform.multiply(grown);
+    super.applyPaintTransform(child, transform);
   }
 }
 
@@ -96,9 +220,7 @@ class MenuCard extends StatelessWidget {
         color: palette.raised,
         border: Border.all(color: palette.border),
         borderRadius: BorderRadius.circular(Space.radius),
-        boxShadow: const [
-          BoxShadow(color: Color(0x1F000000), blurRadius: 16, offset: Offset(0, 4)),
-        ],
+        boxShadow: Elevation.raised(palette),
       ),
       padding: const EdgeInsets.all(Space.xs),
       child: Material(type: MaterialType.transparency, child: child),
@@ -228,7 +350,7 @@ class _EntryRow extends StatelessWidget {
       return Semantics(
         header: true,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 2),
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, Space.xxs),
           child: Text(
             entry.label,
             style: TextStyle(
@@ -240,58 +362,21 @@ class _EntryRow extends StatelessWidget {
         ),
       );
     }
+    final minHeight = minHit(context);
     if (!entry.enabled) {
       return Semantics(
         button: true,
         enabled: false,
         label: entry.label,
         excludeSemantics: true,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
-          child: Row(
-            children: [
-              if (entry.icon != null) ...[
-                Icon(entry.icon, size: 16, color: palette.faint),
-                const SizedBox(width: Space.sm),
-              ],
-              Expanded(
-                child: Text(
-                  entry.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.ui, color: palette.faint),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final color = entry.danger ? palette.error : palette.text;
-    return Semantics(
-      button: true,
-      selected: highlighted,
-      checked: entry.checked ? true : null,
-      label: entry.label,
-      excludeSemantics: true,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => onHover(),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: Motion.colour,
-            curve: Motion.curve,
-            decoration: BoxDecoration(
-              color: highlighted ? palette.hover : palette.hover.withAlpha(0),
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: minHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
             child: Row(
               children: [
                 if (entry.icon != null) ...[
-                  Icon(entry.icon, size: 16, color: entry.danger ? palette.error : palette.muted),
+                  Icon(entry.icon, size: 16, color: palette.faint),
                   const SizedBox(width: Space.sm),
                 ],
                 Expanded(
@@ -299,16 +384,62 @@ class _EntryRow extends StatelessWidget {
                     entry.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.ui, color: color),
+                    style: TextStyle(fontSize: Font.ui, color: palette.faint),
                   ),
                 ),
-                if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
-                if (entry.hint != null)
-                  Text(
-                    entry.hint!,
-                    style: TextStyle(fontSize: Font.small, color: palette.faint),
-                  ),
               ],
+            ),
+          ),
+        ),
+      );
+    }
+    final color = entry.danger ? palette.error : palette.text;
+    // One row is lit, by the pointer or the keys; a resting pointer doesn't light another.
+    final fill = highlighted ? palette.hover : palette.hover.withAlpha(0);
+    // The menu's own highlight and keys drive the rows, so a row never takes the focus.
+    return ExcludeFocus(
+      child: Semantics(
+        selected: highlighted,
+        checked: entry.checked ? true : null,
+        child: MouseRegion(
+          onEnter: (_) => onHover(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Pressable(
+              onPressed: onTap,
+              label: entry.label,
+              fill: fill,
+              hoverFill: fill,
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
+              growHit: false,
+              child: ExcludeSemantics(
+                child: Row(
+                  children: [
+                    if (entry.icon != null) ...[
+                      Icon(
+                        entry.icon,
+                        size: 16,
+                        color: entry.danger ? palette.error : palette.muted,
+                      ),
+                      const SizedBox(width: Space.sm),
+                    ],
+                    Expanded(
+                      child: Text(
+                        entry.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: Font.ui, color: color),
+                      ),
+                    ),
+                    if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
+                    if (entry.hint != null)
+                      Text(
+                        entry.hint!,
+                        style: TextStyle(fontSize: Font.small, color: palette.faint),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

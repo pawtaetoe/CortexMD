@@ -214,7 +214,7 @@ class _Card extends StatelessWidget {
         border: Border.all(color: palette.border),
         borderRadius: BorderRadius.circular(Space.radius),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
       child: Row(
         children: [
           Icon(missing ? Icons.link_off : Icons.attach_file, size: 16, color: palette.muted),

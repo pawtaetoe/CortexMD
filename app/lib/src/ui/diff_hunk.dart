@@ -36,7 +36,7 @@ class DiffHunk extends StatelessWidget {
                 'removed' => palette.error.withAlpha(30),
                 _ => null,
               },
-              padding: const EdgeInsets.fromLTRB(Space.xs, 2, Space.sm, 2),
+              padding: const EdgeInsets.fromLTRB(Space.xs, Space.xxs, Space.sm, Space.xxs),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

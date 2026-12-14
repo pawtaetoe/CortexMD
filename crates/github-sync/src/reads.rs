@@ -1,7 +1,7 @@
 // What hosts read from the mirror; nothing here reaches GitHub (docs/04 §3, §4).
 
-use rusqlite::types::Type;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::types::{Type, Value};
+use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 use serde::de::DeserializeOwned;
 use vault_core::{IssueRef, RepoName};
 
@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::mirror::Mirror;
 use crate::model::{
     Board, BoardColumn, BoardScope, Comment, IssueBrief, IssueDetail, IssueState, IssueSummary,
-    Project, ProjectStatus, StateFilter,
+    Label, Project, ProjectStatus, StateFilter,
 };
 use crate::ops::{OutboxFilter, OutboxOp};
 use crate::outbox;
@@ -17,7 +17,7 @@ use crate::outbox;
 // The project field boards group by.
 pub(crate) const STATUS_FIELD: &str = "Status";
 // Comments an issue's detail shows, newest kept.
-const DETAIL_COMMENTS: i64 = 10;
+pub(crate) const DETAIL_COMMENTS: i64 = 10;
 // Most issues one board lists.
 const BOARD_LIMIT: i64 = 1000;
 // An issue's columns as `summary` reads them, from `issues i`.
@@ -29,14 +29,18 @@ const SUMMARY_COLUMNS: &str = "i.repo, i.number, i.title, i.state, i.labels, i.a
 type Grouping = (Vec<String>, Vec<(IssueSummary, Vec<String>)>);
 
 impl Mirror {
-    // Issues by most recently updated, at most `limit`; `label` matches ignoring case.
+    // The repositories' issues by most recently updated, at most `limit`; `label` matches
+    // ignoring case. No repositories, no issues.
     pub fn list_issues(
         &self,
-        repo: &RepoName,
+        repos: &[RepoName],
         state: StateFilter,
         label: Option<&str>,
         limit: usize,
     ) -> Result<Vec<IssueSummary>> {
+        if repos.is_empty() {
+            return Ok(Vec::new());
+        }
         let state = match state {
             StateFilter::Open => Some(IssueState::Open.as_str()),
             StateFilter::Closed => Some(IssueState::Closed.as_str()),
@@ -44,13 +48,19 @@ impl Mirror {
         };
         let mut statement = self.conn.prepare(&format!(
             "SELECT {SUMMARY_COLUMNS} FROM issues i
-             WHERE i.repo = ?1 AND (?2 IS NULL OR i.state = ?2)
-               AND (?3 IS NULL OR EXISTS (
-                   SELECT 1 FROM json_each(i.labels) WHERE value = ?3 COLLATE NOCASE))
-             ORDER BY i.updated_at DESC, i.number LIMIT ?4"
+             WHERE i.repo IN ({}) AND (?1 IS NULL OR i.state = ?1)
+               AND (?2 IS NULL OR EXISTS (
+                   SELECT 1 FROM json_each(i.labels) WHERE value = ?2 COLLATE NOCASE))
+             ORDER BY i.updated_at DESC, i.repo, i.number LIMIT ?3",
+            placeholders(4, repos.len()),
         ))?;
-        let params = params![repo.as_str(), state, label, limit as i64];
-        let rows = statement.query_map(params, summary)?;
+        let mut values: Vec<Value> = vec![
+            state.map(str::to_owned).into(),
+            label.map(str::to_owned).into(),
+            (limit as i64).into(),
+        ];
+        values.extend(repo_values(repos));
+        let rows = statement.query_map(params_from_iter(values), summary)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -118,15 +128,46 @@ impl Mirror {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // Open projects linked to `repo`, by title.
-    pub fn projects(&self, repo: &RepoName) -> Result<Vec<Project>> {
+    // One repository's labels by name, ignoring case.
+    pub fn labels(&self, repo: &RepoName) -> Result<Vec<Label>> {
         let mut statement = self.conn.prepare(
-            "SELECT p.id, p.owner, p.number, p.title, p.can_update, f.options
-             FROM projects p JOIN project_repos r ON r.project_id = p.id
-             LEFT JOIN project_fields f ON f.project_id = p.id AND f.name = ?2
-             WHERE r.repo = ?1 ORDER BY p.title, p.id",
+            "SELECT name, color FROM labels WHERE repo = ?1 ORDER BY name COLLATE NOCASE",
         )?;
-        let rows = statement.query_map(params![repo.as_str(), STATUS_FIELD], |row| {
+        let rows = statement.query_map([repo.as_str()], |row| {
+            Ok(Label {
+                name: row.get(0)?,
+                color: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // The logins on one repository's mirrored issues as assignees, each once, by name.
+    pub fn assignee_logins(&self, repo: &RepoName) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT a.value FROM issues i, json_each(i.assignees) a
+             WHERE i.repo = ?1 ORDER BY a.value COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([repo.as_str()], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Open projects linked to any of `repos`, each once, by title.
+    pub fn projects(&self, repos: &[RepoName]) -> Result<Vec<Project>> {
+        if repos.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT p.id, p.owner, p.number, p.title, p.can_update, f.options
+             FROM projects p
+             LEFT JOIN project_fields f ON f.project_id = p.id AND f.name = ?1
+             WHERE p.id IN (SELECT project_id FROM project_repos WHERE repo IN ({}))
+             ORDER BY p.title, p.id",
+            placeholders(2, repos.len()),
+        ))?;
+        let mut values: Vec<Value> = vec![STATUS_FIELD.to_owned().into()];
+        values.extend(repo_values(repos));
+        let rows = statement.query_map(params_from_iter(values), |row| {
             let options: Option<Vec<FieldOption>> = row
                 .get::<_, Option<String>>(5)?
                 .map(|json| json_value(5, &json))
@@ -147,11 +188,17 @@ impl Mirror {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // A Kanban board: a project's items by Status option, or a repository's open issues by
-    // label, each column by most recently updated; the `None` column last.
+    // A Kanban board: a project's items by Status option, or the repositories' open issues by
+    // label, each column by most recently updated; the `None` column last. No repositories,
+    // no columns.
     pub fn board(&self, scope: BoardScope) -> Result<Board> {
         let (names, grouped) = match scope {
-            BoardScope::Repo(repo) => self.by_label(repo)?,
+            BoardScope::Repos([]) => {
+                return Ok(Board {
+                    columns: Vec::new(),
+                });
+            }
+            BoardScope::Repos(repos) => self.by_label(repos)?,
             BoardScope::Project(project) => self.by_status(project)?,
         };
         let mut columns: Vec<BoardColumn> = names
@@ -192,14 +239,17 @@ impl Mirror {
         outbox::list(&self.conn, &filter)
     }
 
-    // The repository's labels as columns, and its open issues with their labels.
-    fn by_label(&self, repo: &RepoName) -> Result<Grouping> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT name FROM labels WHERE repo = ?1 ORDER BY name COLLATE NOCASE")?;
-        let labels = statement.query_map([repo.as_str()], |row| row.get(0))?;
+    // The repositories' labels as columns, a name shared ignoring case once, and their open
+    // issues with their labels.
+    fn by_label(&self, repos: &[RepoName]) -> Result<Grouping> {
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT min(name) FROM labels WHERE repo IN ({})
+             GROUP BY name COLLATE NOCASE ORDER BY name COLLATE NOCASE",
+            placeholders(1, repos.len()),
+        ))?;
+        let labels = statement.query_map(params_from_iter(repo_values(repos)), |row| row.get(0))?;
         let labels = labels.collect::<rusqlite::Result<_>>()?;
-        let issues = self.list_issues(repo, StateFilter::Open, None, BOARD_LIMIT as usize)?;
+        let issues = self.list_issues(repos, StateFilter::Open, None, BOARD_LIMIT as usize)?;
         let grouped = issues
             .into_iter()
             .map(|issue| {
@@ -323,6 +373,20 @@ pub(crate) fn key(issue: &IssueRef) -> (&str, String) {
     (issue.repo.as_str(), issue.number.to_string())
 }
 
+// `count` numbered placeholders from `?first`, for an `IN (…)` list.
+pub(crate) fn placeholders(first: usize, count: usize) -> String {
+    (first..first + count)
+        .map(|at| format!("?{at}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(crate) fn repo_values(repos: &[RepoName]) -> impl Iterator<Item = Value> + '_ {
+    repos
+        .iter()
+        .map(|repo| Value::Text(repo.as_str().to_owned()))
+}
+
 // A row of SUMMARY_COLUMNS.
 fn summary(row: &Row) -> rusqlite::Result<IssueSummary> {
     let state: String = row.get(3)?;
@@ -363,7 +427,7 @@ pub(crate) fn json_value<T: DeserializeOwned>(column: usize, json: &str) -> rusq
     })
 }
 
-fn parsed<T>(column: usize, value: Option<T>, text: &str) -> rusqlite::Result<T> {
+pub(crate) fn parsed<T>(column: usize, value: Option<T>, text: &str) -> rusqlite::Result<T> {
     value.ok_or_else(|| {
         let error = std::io::Error::other(format!("{text} isn't valid here"));
         rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))

@@ -6,9 +6,18 @@ import 'package:flutter/material.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
+import '../buttons.dart';
 import '../pressable.dart';
 import '../selector.dart';
+import '../settings/settings_parts.dart';
 import '../tokens.dart';
+
+// What a row or card says to a screen reader in place of the number, title and state it shows.
+String _announced(IssueSummary issue) =>
+    '${issueNumber(issue.issue)}, ${issue.title}, ${issue.state}';
+
+// Labels a row shows before "+N".
+const _rowLabels = 3;
 
 class IssueRow extends StatelessWidget {
   const IssueRow({super.key, required this.issues, required this.issue});
@@ -16,39 +25,57 @@ class IssueRow extends StatelessWidget {
   final IssuesState issues;
   final IssueSummary issue;
 
+  // The number column's width in ems of the row's text, so it grows with the text size.
+  static const _numberEms = 3.7;
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final numberWidth = MediaQuery.textScalerOf(context).scale(Font.ui) * _numberEms;
+    final more = issue.labels.length - _rowLabels;
     return ValueSelector<String?, bool>(
       listenable: issues.selected,
       select: (selected) => selected == issue.issue,
       builder: (context, selected, _) => Pressable(
+        label: _announced(issue),
         selected: selected,
         fill: selected ? palette.selected : null,
         onPressed: () => issues.selected.value = selected ? null : issue.issue,
-        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.snug),
         child: Row(
           children: [
-            IssueStateIcon(state: issue.state),
+            ExcludeSemantics(child: IssueStateIcon(state: issue.state)),
             const SizedBox(width: Space.sm),
-            SizedBox(
-              width: 52,
-              child: Text(
-                issueNumber(issue.issue),
-                style: TextStyle(fontSize: Font.ui, color: palette.muted),
+            ExcludeSemantics(
+              child: SizedBox(
+                width: numberWidth,
+                child: Text(
+                  issueNumber(issue.issue),
+                  maxLines: 1,
+                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                ),
               ),
             ),
             Expanded(
-              child: Text(
-                issue.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.ui + 1, color: palette.text),
+              child: ExcludeSemantics(
+                child: Text(
+                  issue.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: Font.ui + 1, color: palette.text),
+                ),
               ),
             ),
-            for (final label in issue.labels.take(3)) ...[
+            for (final label in issue.labels.take(_rowLabels)) ...[
               const SizedBox(width: Space.xs),
               LabelPill(label),
+            ],
+            if (more > 0) ...[
+              const SizedBox(width: Space.xs),
+              Text(
+                '+$more',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
             ],
             if (issue.assignees.isNotEmpty) ...[
               const SizedBox(width: Space.sm),
@@ -80,6 +107,7 @@ class IssueCard extends StatelessWidget {
       builder: (context, selected, _) => Padding(
         padding: const EdgeInsets.only(bottom: Space.sm),
         child: Pressable(
+          label: _announced(issue),
           selected: selected,
           fill: palette.raised,
           hoverFill: palette.raised,
@@ -97,22 +125,26 @@ class IssueCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    IssueStateIcon(state: issue.state),
+                    ExcludeSemantics(child: IssueStateIcon(state: issue.state)),
                     const SizedBox(width: Space.xs),
-                    Text(
-                      issueNumber(issue.issue),
-                      style: TextStyle(fontSize: Font.small, color: palette.muted),
+                    ExcludeSemantics(
+                      child: Text(
+                        issueNumber(issue.issue),
+                        style: TextStyle(fontSize: Font.small, color: palette.muted),
+                      ),
                     ),
                     const Spacer(),
                     if (issue.pending) const PendingMark(),
                   ],
                 ),
                 const SizedBox(height: Space.xs),
-                Text(
-                  issue.title,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.ui, height: 1.4, color: palette.text),
+                ExcludeSemantics(
+                  child: Text(
+                    issue.title,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: Font.ui, height: 1.4, color: palette.text),
+                  ),
                 ),
                 if (issue.labels.isNotEmpty) ...[
                   const SizedBox(height: Space.sm),
@@ -158,22 +190,101 @@ class LabelPill extends StatelessWidget {
 
   final String label;
 
+  // The widest a pill grows, in ems of its text, so a long label is cut in a row.
+  static const _maxEms = 12;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final maxWidth = MediaQuery.textScalerOf(context).scale(Font.small) * _maxEms;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
+        decoration: BoxDecoration(
+          color: palette.codeFill,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: palette.border),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: Font.small, color: palette.text),
+        ),
+      ),
+    );
+  }
+}
+
+// One comment on an issue or pull request, marked while it waits to send.
+class CommentTile extends StatelessWidget {
+  const CommentTile(this.comment, {super.key});
+
+  final IssueComment comment;
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      margin: const EdgeInsets.only(bottom: Space.sm),
+      padding: const EdgeInsets.all(Space.md),
       decoration: BoxDecoration(
         color: palette.codeFill,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: palette.border),
+        borderRadius: BorderRadius.circular(Space.radius),
       ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: Font.small, color: palette.text),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${comment.author ?? 'Someone'}${comment.pending ? ', waiting to send' : ''}',
+            style: TextStyle(
+              fontSize: Font.small,
+              fontWeight: FontWeight.w600,
+              color: palette.muted,
+            ),
+          ),
+          const SizedBox(height: Space.xs),
+          SelectableText(
+            comment.body,
+            style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text),
+          ),
+        ],
       ),
     );
   }
+}
+
+// The box to write a comment in, and the button that queues it.
+class CommentComposer extends StatelessWidget {
+  const CommentComposer({
+    super.key,
+    required this.controller,
+    required this.busy,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final bool busy;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingsField(
+        controller: controller,
+        label: 'Comment',
+        hint: 'Write a comment',
+        onSubmitted: (_) => onSend(),
+      ),
+      const SizedBox(height: Space.sm),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: LabelButton('Comment', tone: ButtonTone.primary, busy: busy, onPressed: onSend),
+      ),
+    ],
+  );
 }
 
 // Edits to this issue wait to send to GitHub.

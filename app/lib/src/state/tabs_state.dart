@@ -6,10 +6,16 @@ import 'package:flutter/foundation.dart';
 import '../rust/api/app.dart';
 import 'page_paths.dart';
 
+// The Local section's id, which tabs saved before sections had links default to.
+const localSection = 'local';
+
 // What a tab shows.
 @immutable
 sealed class TabTarget {
   const TabTarget();
+
+  // Whether a tab showing `other` is the one `openView` retargets to this view.
+  bool sharesTab(TabTarget other) => other.runtimeType == runtimeType;
 }
 
 class PageTarget extends TabTarget {
@@ -69,8 +75,82 @@ class ChangesTarget extends TabTarget {
   int get hashCode => slug.hashCode;
 }
 
-class IssuesTarget extends TabTarget {
-  const IssuesTarget();
+// A view of one sidebar section's GitHub repositories (`local` or `space:<slug>`); its name
+// titles the tab. Each section has its own tab of each kind, so two sections' Issues can be
+// open at once.
+sealed class SectionTarget extends TabTarget {
+  const SectionTarget(this.section, this.name);
+
+  final String section;
+  final String name;
+
+  @override
+  bool sharesTab(TabTarget other) =>
+      other is SectionTarget && other.runtimeType == runtimeType && other.section == section;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SectionTarget && other.runtimeType == runtimeType && other.section == section;
+
+  @override
+  int get hashCode => Object.hash(runtimeType, section);
+}
+
+// A section's Issues and Board.
+class IssuesTarget extends SectionTarget {
+  const IssuesTarget([super.section = localSection, super.name = 'Local']);
+}
+
+class PullsTarget extends SectionTarget {
+  const PullsTarget([super.section = localSection, super.name = 'Local']);
+}
+
+// What a Code tab's strip can show.
+enum CodeItem {
+  files('Files'),
+  commits('Commits'),
+  branches('Branches'),
+  releases('Releases & tags');
+
+  const CodeItem(this.label);
+
+  final String label;
+}
+
+// A section's Code: Files, Commits, Branches and Releases & tags in one tab. `item` is the
+// strip's choice the tab opens at; the tab itself is the section's one, whatever the item.
+class CodeTarget extends SectionTarget {
+  const CodeTarget([
+    super.section = localSection,
+    super.name = 'Local',
+    this.item = CodeItem.files,
+  ]);
+
+  final CodeItem item;
+}
+
+class RunsTarget extends SectionTarget {
+  const RunsTarget([super.section = localSection, super.name = 'Local']);
+}
+
+// One CI run's jobs and logs. A section has one open at a time: another run retargets its tab.
+class RunDetailTarget extends SectionTarget {
+  const RunDetailTarget(super.section, super.name, this.repo, this.run, [this.workflow]);
+
+  final String repo;
+  final int run;
+  // The workflow's name, for the tab's title; null when the list gave none.
+  final String? workflow;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RunDetailTarget &&
+      other.section == section &&
+      other.repo == repo &&
+      other.run == run;
+
+  @override
+  int get hashCode => Object.hash(runtimeType, section, repo, run);
 }
 
 // A repository's admin screens (docs/04 §5).
@@ -240,7 +320,7 @@ class TabsState {
   // Switches to the tab showing a view like `target`, showing `target` there, else opens one
   // beside the current.
   void openView(TabTarget target) {
-    final open = tabs.value.where((tab) => tab.target.value.runtimeType == target.runtimeType);
+    final open = tabs.value.where((tab) => target.sharesTab(tab.target.value));
     if (open.isEmpty) return this.open(target);
     open.first.target.value = target;
     select(open.first.id);
@@ -363,9 +443,30 @@ class TabsState {
     CalendarTarget() => {'view': 'calendar'},
     TasksTarget() => {'view': 'tasks'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
-    IssuesTarget() => {'view': 'issues'},
+    SectionTarget(:final section, :final name) => {
+      'view': switch (target) {
+        IssuesTarget() => 'issues',
+        PullsTarget() => 'pulls',
+        CodeTarget() => 'code',
+        RunsTarget() => 'runs',
+        RunDetailTarget() => 'run',
+      },
+      'section': section,
+      'name': name,
+      if (target is RunDetailTarget) ...{
+        'repo': target.repo,
+        'run': target.run,
+        'workflow': target.workflow,
+      },
+      if (target is CodeTarget) 'item': target.item.name,
+    },
     AdminTarget(:final repo) => {'view': 'admin', 'repo': repo},
   };
+
+  static String _sectionOf(Map<Object?, Object?> saved) =>
+      saved['section'] as String? ?? localSection;
+
+  static String _nameOf(Map<Object?, Object?> saved) => saved['name'] as String? ?? 'Local';
 
   static TabTarget? _target(Object? saved) {
     if (saved is! Map) return null;
@@ -381,7 +482,24 @@ class TabsState {
         saved['slug'] as String,
         saved['name'] as String? ?? '',
       ),
-      'issues' => const IssuesTarget(),
+      // Saves from before sections had links name none: those were Local's.
+      'issues' => IssuesTarget(_sectionOf(saved), _nameOf(saved)),
+      'pulls' => PullsTarget(_sectionOf(saved), _nameOf(saved)),
+      'code' => CodeTarget(
+        _sectionOf(saved),
+        _nameOf(saved),
+        CodeItem.values.asNameMap()[saved['item']] ?? CodeItem.files,
+      ),
+      // Branches was a tab of its own before Code held it.
+      'branches' => CodeTarget(_sectionOf(saved), _nameOf(saved), CodeItem.branches),
+      'runs' => RunsTarget(_sectionOf(saved), _nameOf(saved)),
+      'run' when saved['repo'] is String && saved['run'] is int => RunDetailTarget(
+        _sectionOf(saved),
+        _nameOf(saved),
+        saved['repo'] as String,
+        saved['run'] as int,
+        saved['workflow'] as String?,
+      ),
       'admin' when saved['repo'] is String => AdminTarget(saved['repo'] as String),
       _ => null,
     };

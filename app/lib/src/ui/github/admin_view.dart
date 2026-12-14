@@ -9,6 +9,8 @@ import '../../core/presence.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../choice_strip.dart';
+import '../flip_column.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
@@ -117,7 +119,7 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
             Expanded(
               child: admin.token == 'none'
                   ? _Gate(
-                      words: 'Add an admin token in Settings → Advanced to manage repositories.',
+                      words: 'Add an admin key in Settings → Advanced to manage repositories.',
                       action: 'Open Settings',
                       onAction: widget.workspace.openSettings,
                     )
@@ -128,27 +130,41 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
                       busy: _unlocking,
                       onAction: _unlock,
                     )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _AreaList(area: _area),
-                        const SizedBox(width: Space.xl),
-                        Expanded(
-                          child: ValueListenableBuilder<AdminArea>(
-                            valueListenable: _area,
-                            builder: (context, area, _) => AnimatedSwitcher(
-                              duration: Motion.switchFor(context),
-                              switchInCurve: Motion.curve,
-                              switchOutCurve: Motion.curve,
-                              child: KeyedSubtree(key: ValueKey(area), child: _areaView(area)),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  : _areas(context),
             ),
         ],
       ),
+    );
+  }
+
+  // The areas to pick from and the one chosen: a column beside it, or on a phone a strip above.
+  Widget _areas(BuildContext context) {
+    final chosen = ValueListenableBuilder<AdminArea>(
+      valueListenable: _area,
+      builder: (context, area, _) => AnimatedSwitcher(
+        duration: Motion.switchFor(context),
+        switchInCurve: Motion.curve,
+        switchOutCurve: Motion.curve,
+        child: KeyedSubtree(key: ValueKey(area), child: _areaView(area)),
+      ),
+    );
+    if (isPhone(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _AreaStrip(area: _area),
+          const SizedBox(height: Space.md),
+          Expanded(child: chosen),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _AreaList(area: _area),
+        const SizedBox(width: Space.xl),
+        Expanded(child: chosen),
+      ],
     );
   }
 
@@ -166,6 +182,28 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
       AdminArea.settings => RepoSettingsArea(workspace: workspace, repo: repo),
     };
   }
+}
+
+// A phone's areas: a strip that scrolls sideways.
+class _AreaStrip extends StatelessWidget {
+  const _AreaStrip({required this.area});
+
+  final ValueNotifier<AdminArea> area;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: ValueListenableBuilder<AdminArea>(
+      valueListenable: area,
+      builder: (context, chosen, _) => ChoiceStrip<AdminArea>(
+        label: 'Area',
+        values: AdminArea.values,
+        nameOf: (each) => each.label,
+        chosen: chosen,
+        onChosen: (each) => area.value = each,
+      ),
+    ),
+  );
 }
 
 class _AreaList extends StatelessWidget {
@@ -190,7 +228,7 @@ class _AreaList extends StatelessWidget {
                   selected: each == chosen,
                   fill: each == chosen ? palette.selected : null,
                   onPressed: () => area.value = each,
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
                   child: Row(
                     children: [
                       Icon(
@@ -273,52 +311,62 @@ class AreaColumn extends StatelessWidget {
     return Material(type: MaterialType.transparency, child: _list(palette));
   }
 
+  // One column, not a lazy list, so the rows below a section opening slide down.
   Widget _list(Palette palette) {
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 120),
-      children: [
-        Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: TextStyle(
-              fontSize: Font.body + 2,
-              fontWeight: FontWeight.w600,
-              color: palette.text,
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: viewBottomRoom),
+      child: FlipColumn(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: Font.body + 2,
+                fontWeight: FontWeight.w600,
+                color: palette.text,
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: Space.xs),
-        Text(
-          note,
-          style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
-        ),
-        const SizedBox(height: Space.md),
-        ...children,
-      ],
+          const SizedBox(height: Space.xs),
+          Text(
+            note,
+            style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+          ),
+          const SizedBox(height: Space.md),
+          ...children,
+        ],
+      ),
     );
   }
 }
 
-// Fields side by side with their button at the end, for adding a row.
+// Fields side by side with their button at the end, for adding a row; on a phone, one under
+// the other, each across the width.
 class AddRow extends StatelessWidget {
   const AddRow({super.key, required this.children});
 
+  // The fields may be wrapped in Expanded to share a row's width; a phone's column drops that.
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: Space.lg),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        for (final (at, child) in children.indexed) ...[
-          if (at > 0) const SizedBox(width: Space.sm),
-          child,
+  Widget build(BuildContext context) {
+    final phone = isPhone(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.lg),
+      child: Flex(
+        direction: phone ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment: phone ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
+        children: [
+          for (final (at, child) in children.indexed) ...[
+            if (at > 0) SizedBox(width: phone ? 0 : Space.sm, height: phone ? Space.sm : 0),
+            phone && child is Expanded ? child.child : child,
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 // An area's empty list, in words.

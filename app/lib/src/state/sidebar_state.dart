@@ -120,10 +120,12 @@ class Section {
 enum TreesStatus { loading, ready, failed }
 
 const _foldedKey = 'folded-sections';
+const _githubFoldedKey = 'folded-github';
 
 class SidebarState {
   SidebarState(this._store)
-    : _folded = {...?(_store.read(_foldedKey) as List?)?.whereType<String>()};
+    : _folded = {...?(_store.read(_foldedKey) as List?)?.whereType<String>()},
+      _githubFolded = {...?(_store.read(_githubFoldedKey) as List?)?.whereType<String>()};
 
   final DeviceStore _store;
   // The sections shown, in order: Server, Shared with me, Spaces, then Local.
@@ -141,6 +143,9 @@ class SidebarState {
   final _trees = <String, SideTree>{};
   final _expanded = <String>{};
   final Set<String> _folded;
+  // The sections whose GitHub group is folded; it is open by default.
+  final Set<String> _githubFolded;
+  final _githubFoldedOf = <String, ValueNotifier<bool>>{};
   String failure = '';
 
   ValueListenable<List<VisibleRow>> rowsOf(String section) => _rowsNotifier(section);
@@ -150,6 +155,17 @@ class SidebarState {
 
   ValueListenable<bool> foldedOf(String section) =>
       _foldedOf.putIfAbsent(section, () => ValueNotifier(_folded.contains(section)));
+
+  ValueListenable<bool> githubFoldedOf(String section) =>
+      _githubFoldedOf.putIfAbsent(section, () => ValueNotifier(_githubFolded.contains(section)));
+
+  // Folds or unfolds a section's GitHub group, kept on the device.
+  void toggleGitHub(String section) {
+    final folded = _githubFolded.add(section);
+    if (!folded) _githubFolded.remove(section);
+    _store.write(_githubFoldedKey, _githubFolded.toList());
+    (githubFoldedOf(section) as ValueNotifier<bool>).value = folded;
+  }
 
   // Every page's path and title, for keeping only pages still there.
   Map<String, String> get pageTitles => {
@@ -214,17 +230,18 @@ class SidebarState {
 
   bool isExpanded(String key) => _expanded.contains(key);
 
-  // Folds or unfolds the page at `key`; only its section changes, and nothing slides.
+  // Folds or unfolds the page at `key`; only its section changes. Rows below slide to their
+  // new place and sub-pages shown fade in.
   void toggle(String key) {
     if (!_expanded.remove(key)) _expanded.add(key);
-    _refresh(sideOf(key));
+    _refreshMoving(sideOf(key));
   }
 
-  // Folds every page of the section `id` (Collapse all); nothing slides.
+  // Folds every page of the section `id` (Collapse all), the rows left sliding up.
   void collapseAll(String id) {
     final before = _expanded.length;
     _expanded.removeWhere((key) => sideOf(key) == id);
-    if (_expanded.length != before) _refresh(id);
+    if (_expanded.length != before) _refreshMoving(id);
   }
 
   // Unfolds the page at `path`, so a sub-page just made shows under it; `show: false` leaves
@@ -233,7 +250,7 @@ class SidebarState {
     if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), '')) && show) _refresh(sideOf(path));
   }
 
-  // Folds or unfolds a whole section, kept on the device; folding is instant.
+  // Folds or unfolds a whole section, kept on the device; unfolded rows fade in.
   void toggleSection(String id) => _setFolded(id, !_folded.contains(id));
 
   // Unfolds the section holding `path`, as the open page's side unfolds (docs/03 §4).
@@ -243,7 +260,7 @@ class SidebarState {
   }
 
   // Unfolds its section and the pages holding `path`, so its row shows in the tree; instant,
-  // as folding is.
+  // so the scroll to it lands at once.
   void revealPage(String path) {
     reveal(path);
     var changed = false;
@@ -265,11 +282,18 @@ class SidebarState {
     folded ? _folded.add(id) : _folded.remove(id);
     _store.write(_foldedKey, _folded.toList());
     (foldedOf(id) as ValueNotifier<bool>).value = folded;
-    _refresh(id);
+    _refreshMoving(id);
   }
 
   // What the search box holds; its results show in place of the trees.
   void search(String query) => filter.value = query;
+
+  // A section's rows after a fold here, sliding from where they showed.
+  void _refreshMoving(String id) {
+    generation++;
+    changedAt = DateTime.now();
+    _refresh(id, moves: const []);
+  }
 
   // A section's rows as they show now; with `moves`, with motion from how they showed.
   void _refresh(String id, {List<MovedPage>? moves}) {

@@ -153,20 +153,19 @@ class _RulesetDetailState extends State<RulesetDetail> with Loads<RulesetDetail,
           for (final rule in rules.whereType<Map<String, Object?>>())
             Padding(
               padding: const EdgeInsets.only(bottom: Space.sm),
-              child: _RuleLine(rule: rule, body: body, mono: mono),
+              child: _RuleLine(rule: rule, body: body),
             ),
       ],
     );
   }
 }
 
-// A rule's name, then its settings: plain ones as "Setting: value", nested ones as JSON.
+// A rule's name, then its settings: plain ones as "Setting: value", nested ones counted.
 class _RuleLine extends StatelessWidget {
-  const _RuleLine({required this.rule, required this.body, required this.mono});
+  const _RuleLine({required this.rule, required this.body});
 
   final Map<String, Object?> rule;
   final TextStyle body;
-  final TextStyle mono;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +180,8 @@ class _RuleLine extends StatelessWidget {
       _ => '$each',
     };
     bool plain(Object? each) => each is! Map && (each is! List || each.every((one) => one is! Map));
+    final nested = settings.values.where((each) => !plain(each)).length;
+    final quiet = body.copyWith(color: palette.muted, fontSize: Font.small);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -189,17 +190,16 @@ class _RuleLine extends StatelessWidget {
           style: body.copyWith(fontWeight: FontWeight.w500),
         ),
         for (final MapEntry(:key, value: setting) in settings.entries)
+          if (plain(setting))
+            Padding(
+              padding: const EdgeInsets.only(left: Space.md),
+              child: Text('${_sentence('$key')}: ${value(setting)}', style: quiet),
+            ),
+        // Settings with parts of their own aren't spelled out here; they are only counted.
+        if (nested > 0)
           Padding(
             padding: const EdgeInsets.only(left: Space.md),
-            child: plain(setting)
-                ? Text(
-                    '${_sentence('$key')}: ${value(setting)}',
-                    style: body.copyWith(color: palette.muted, fontSize: Font.small),
-                  )
-                : SelectableText(
-                    '${_sentence('$key')}:\n${const JsonEncoder.withIndent('  ').convert(setting)}',
-                    style: mono,
-                  ),
+            child: Text('Other settings: $nested', style: quiet),
           ),
       ],
     );

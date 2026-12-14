@@ -7,12 +7,14 @@ import 'package:cortexmd/src/editor/model/line.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/editor_overlay.dart';
+import 'package:cortexmd/src/editor/widgets/floating_menu.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/math_view.dart';
 import 'package:cortexmd/src/editor/widgets/table_block.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -162,7 +164,7 @@ void main() {
       editor.setSelection(DocSelection(DocPosition(id, 0), DocPosition(id, 5)));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Link'));
+      await tester.tap(find.byTooltip('Link (Ctrl+K)'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'javascript:alert(1)');
       await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -195,6 +197,15 @@ void main() {
 
       await tester.tap(find.byType(BlockHandle).first);
       await tester.pumpAndSettle();
+      // A finger's tall rows leave Delete below the menu's fold.
+      await tester.scrollUntilVisible(
+        find.text('Delete'),
+        60,
+        scrollable: find.descendant(
+          of: find.byType(KeyboardMenu),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 
@@ -429,7 +440,10 @@ void main() {
 
       expect(find.byType(MathPaint), findsOneWidget);
 
-      await tester.tap(find.byType(MathPaint));
+      // The equation's button; the painted math takes no hits itself.
+      await tester.tap(
+        find.ancestor(of: find.byType(MathPaint), matching: find.byType(Pressable)).first,
+      );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, r'\frac{a}{b}');
       await tester.pump();

@@ -5,20 +5,13 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../layout.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 
 Future<void> showCaptureSheet(BuildContext context, Workspace workspace) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Palette.of(context).raised,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
-      ),
-      builder: (context) => CaptureSheet(workspace: workspace),
-    );
+    showSheet<void>(context, (context) => CaptureSheet(workspace: workspace));
 
 class CaptureSheet extends StatefulWidget {
   const CaptureSheet({super.key, required this.workspace});
@@ -81,7 +74,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                 PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
                 const SizedBox(height: Space.xs),
                 Text(
-                  'Adds a line to today’s inbox page.',
+                  'Adds a line to today’s page.',
                   style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
                 ),
                 const SizedBox(height: Space.lg),
@@ -94,7 +87,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                 ),
                 // A fixed slot, so the buttons never move when a failure shows.
                 SizedBox(
-                  height: 48,
+                  height: touchTarget,
                   child: Semantics(
                     liveRegion: true,
                     child: Padding(

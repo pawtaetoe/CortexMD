@@ -9,6 +9,7 @@ import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
+import '../motion.dart';
 import '../tokens.dart';
 import 'account_sections.dart';
 import 'settings_parts.dart';
@@ -196,12 +197,14 @@ class _ServerSignInState extends State<ServerSignIn> {
               ],
             ],
           ),
-          if (_forgot && !admin)
-            ForgotPassword(
+          Reveal(
+            open: _forgot && !admin,
+            child: ForgotPassword(
               workspace: widget.workspace,
               server: widget.url,
               email: _email.text.trim(),
             ),
+          ),
         ],
       ),
     );

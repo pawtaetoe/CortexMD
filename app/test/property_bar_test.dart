@@ -8,7 +8,9 @@ import 'package:cortexmd/src/ui/page/page_art.dart';
 import 'package:cortexmd/src/ui/page/property_bar.dart';
 import 'package:cortexmd/src/ui/page/property_fields.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:cortexmd/src/ui/tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -60,6 +62,69 @@ void main() {
       await _openJournal(tester, {'status': 'draft'});
       expect(find.widgetWithText(StatusChip, 'draft'), findsOneWidget);
     });
+
+    // Each status's tone, in light and dark: active blue, review amber, done green, the rest
+    // (archived, backlog and a status of its own) neutral.
+    for (final dark in [false, true]) {
+      testWidgets('statuses take their tones from the palette in ${dark ? 'dark' : 'light'}', (
+        tester,
+      ) async {
+        tester.platformDispatcher.platformBrightnessTestValue = dark
+            ? Brightness.dark
+            : Brightness.light;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        final tones = (dark ? Palette.dark : Palette.light).tones;
+        for (final (status, tone) in [
+          ('active', tones.blue),
+          ('review', tones.amber),
+          ('done', tones.green),
+          ('archived', tones.neutral),
+          ('backlog', tones.neutral),
+          ('draft', tones.neutral),
+        ]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: StatusChip(status: status, label: status),
+              ),
+            ),
+          );
+          final fill =
+              tester
+                      .widget<Container>(
+                        find
+                            .descendant(
+                              of: find.byType(StatusChip),
+                              matching: find.byType(Container),
+                            )
+                            .first,
+                      )
+                      .decoration!
+                  as BoxDecoration;
+          expect(fill.color, tone.fill, reason: status);
+          expect(tester.widget<Text>(find.text(status)).style!.color, tone.ink, reason: status);
+        }
+      });
+    }
+  });
+
+  testWidgets('at double text size a property name wraps to a second line, whole', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _openJournal(tester, {
+      'date': '2026-12-09',
+      'end': '2026-12-10',
+      'time': '09:30',
+      'end_time': '10:30',
+    });
+
+    expect(tester.takeException(), isNull);
+    final label = find.text('End time');
+    expect(label, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(label);
+    expect(paragraph.didExceedMaxLines, isFalse);
+    // Wrapped, the label is taller than one line, and its row is at least the field's height.
+    expect(paragraph.size.height, greaterThan(32));
   });
 
   group('tags', () {

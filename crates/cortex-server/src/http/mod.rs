@@ -172,6 +172,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/vaults/{vault_id}/archive", post(spaces::archive))
         .route("/vaults/{vault_id}/transfer", post(spaces::transfer))
+        .route("/vaults/{vault_id}/repos", post(spaces::link_repos))
+        .route(
+            "/vaults/{vault_id}/repos/{owner}/{name}",
+            delete(spaces::unlink_repo),
+        )
         .route(
             "/vaults/{vault_id}/members",
             get(members::list).post(members::add),

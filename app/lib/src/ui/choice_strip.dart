@@ -36,7 +36,7 @@ class ChoiceStrip<T> extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       child: Container(
-        padding: const EdgeInsets.all(2),
+        padding: const EdgeInsets.all(Space.xxs),
         decoration: BoxDecoration(
           color: palette.codeFill,
           borderRadius: BorderRadius.circular(Space.radius),
@@ -63,7 +63,7 @@ class ChoiceStrip<T> extends StatelessWidget {
                     child: Text(
                       nameOf(value),
                       style: TextStyle(
-                        fontSize: Font.ui - 1,
+                        fontSize: Font.uiFor(context),
                         fontWeight: value == chosen ? FontWeight.w600 : FontWeight.w400,
                         color: value == chosen ? palette.text : palette.muted,
                       ),

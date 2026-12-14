@@ -10,6 +10,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../list_motion.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
 import '../popup.dart';
 import '../pressable.dart';
@@ -20,12 +21,24 @@ import 'relation_picker.dart';
 const _titleWidth = 260.0;
 const _cellWidth = 160.0;
 const _rowHeight = 36.0;
+const _errorWidth = 240.0;
 
-class FolderTable extends StatelessWidget {
+class FolderTable extends StatefulWidget {
   const FolderTable({super.key, required this.folder, required this.links});
 
   final FolderState folder;
   final FolderLinks links;
+
+  @override
+  State<FolderTable> createState() => _FolderTableState();
+}
+
+class _FolderTableState extends State<FolderTable> {
+  // A re-sorted row slides from where it showed; one a search brings back fades in.
+  final _motion = ListMotion(extentOf: (_) => _rowHeight);
+
+  FolderState get folder => widget.folder;
+  FolderLinks get links => widget.links;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +47,9 @@ class FolderTable extends StatelessWidget {
       listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
       builder: (context, _) {
         final rows = folder.rows.value;
+        _motion.update({
+          '': [for (final row in rows) row.path],
+        });
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
         final width = _titleWidth + columns.length * _cellWidth;
@@ -58,12 +74,17 @@ class FolderTable extends StatelessWidget {
                         : ListView.builder(
                             itemExtent: _rowHeight,
                             itemCount: rows.length,
-                            itemBuilder: (context, index) => _Row(
+                            itemBuilder: (context, index) => MotionItem(
                               key: ValueKey(rows[index].path),
-                              row: rows[index],
-                              columns: columns,
-                              folder: folder,
-                              links: links,
+                              motion: _motion,
+                              list: '',
+                              id: rows[index].path,
+                              child: _Row(
+                                row: rows[index],
+                                columns: columns,
+                                folder: folder,
+                                links: links,
+                              ),
                             ),
                           ),
                   ),
@@ -155,13 +176,7 @@ class _Header extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({
-    super.key,
-    required this.row,
-    required this.columns,
-    required this.folder,
-    required this.links,
-  });
+  const _Row({required this.row, required this.columns, required this.folder, required this.links});
 
   final FolderRow row;
   final List<String> columns;
@@ -185,7 +200,7 @@ class _Row extends StatelessWidget {
               child: Row(
                 children: [
                   Text(row.icon ?? '', style: const TextStyle(fontSize: Font.ui)),
-                  if (row.icon != null) const SizedBox(width: 6),
+                  if (row.icon != null) const SizedBox(width: Space.tight),
                   Expanded(
                     child: Text(
                       row.title.isEmpty ? 'Untitled' : row.title,
@@ -235,6 +250,10 @@ class FolderCell extends StatefulWidget {
 class _FolderCellState extends State<FolderCell> {
   TextEditingController? _editing;
   String? _invalid;
+  // The error shows in an overlay under the editor, so the row keeps its height and the table
+  // its FLIP extents.
+  final _anchor = LayerLink();
+  final _errorPortal = OverlayPortalController();
 
   Object? get _value => widget.row.properties[widget.column];
 
@@ -262,6 +281,11 @@ class _FolderCellState extends State<FolderCell> {
     setState(() => _editing = null);
   }
 
+  void _refuse(String problem) {
+    setState(() => _invalid = problem);
+    if (!_errorPortal.isShowing) _errorPortal.show();
+  }
+
   // Keeps the text typed as the column's kind of value, or says why it can't.
   void _keep() {
     final text = _editing!.text.trim();
@@ -274,10 +298,10 @@ class _FolderCellState extends State<FolderCell> {
         ];
         value = tags.isEmpty ? null : tags;
       case CellKind.date when text.isNotEmpty && !isDay(text):
-        setState(() => _invalid = 'Write a date as YYYY-MM-DD.');
+        _refuse('Write a date as YYYY-MM-DD.');
         return;
       case CellKind.time when text.isNotEmpty && !isTime(text):
-        setState(() => _invalid = 'Write a time as HH:MM.');
+        _refuse('Write a time as HH:MM.');
         return;
       default:
         value = typedValue(text, _value);
@@ -322,47 +346,52 @@ class _FolderCellState extends State<FolderCell> {
     final label = columnLabel(widget.column);
     final editing = _editing;
     if (editing != null) {
+      final line = BorderSide(color: _invalid == null ? palette.focus : palette.error);
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stop},
-        child: Tooltip(
-          message: _invalid ?? '',
-          child: TextField(
-            controller: editing,
-            autofocus: true,
-            // A phone opens its digits for a date or time typed in by hand.
-            keyboardType: _kind == CellKind.date || _kind == CellKind.time
-                ? TextInputType.datetime
-                : null,
-            onSubmitted: (_) => _keep(),
-            onTapOutside: (_) => _keep(),
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: label,
-              errorText: _invalid,
-              errorStyle: const TextStyle(fontSize: 0, height: 0),
-              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 9),
-              suffixIcon: _kind == CellKind.text
-                  ? Tooltip(
-                      message: 'Link a page',
-                      child: TapRegion(
-                        // Pressing it leaves the edit to the picker, not to a tap outside.
-                        groupId: EditableText,
-                        child: Pressable(
-                          onPressed: _link,
-                          label: 'Link a page',
-                          padding: const EdgeInsets.all(4),
-                          child: Icon(Icons.link, size: 15, color: palette.muted),
-                        ),
-                      ),
-                    )
-                  : null,
-              suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              border: OutlineInputBorder(
-                borderSide: BorderSide(color: _invalid == null ? palette.focus : palette.error),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: _invalid == null ? palette.focus : palette.error),
+        child: CompositedTransformTarget(
+          link: _anchor,
+          child: OverlayPortal(
+            controller: _errorPortal,
+            overlayChildBuilder: (_) => _CellError(link: _anchor, message: _invalid ?? ''),
+            child: Tooltip(
+              message: _invalid ?? '',
+              child: TextField(
+                controller: editing,
+                autofocus: true,
+                // A phone opens its digits for a date or time typed in by hand.
+                keyboardType: _kind == CellKind.date || _kind == CellKind.time
+                    ? TextInputType.datetime
+                    : null,
+                onSubmitted: (_) => _keep(),
+                onTapOutside: (_) => _keep(),
+                style: TextStyle(fontSize: Font.ui, color: palette.text),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: label,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: Space.sm,
+                    vertical: Space.sm,
+                  ),
+                  suffixIcon: _kind == CellKind.text
+                      ? Tooltip(
+                          message: 'Link a page',
+                          child: TapRegion(
+                            // Pressing it leaves the edit to the picker, not to a tap outside.
+                            groupId: EditableText,
+                            child: Pressable(
+                              onPressed: _link,
+                              label: 'Link a page',
+                              padding: const EdgeInsets.all(Space.xs),
+                              child: Icon(Icons.link, size: 15, color: palette.muted),
+                            ),
+                          ),
+                        )
+                      : null,
+                  suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                  border: OutlineInputBorder(borderSide: line),
+                  focusedBorder: OutlineInputBorder(borderSide: line),
+                ),
               ),
             ),
           ),
@@ -395,7 +424,7 @@ class _FolderCellState extends State<FolderCell> {
                   children: [
                     for (final page in pages)
                       Padding(
-                        padding: const EdgeInsets.only(right: 4),
+                        padding: const EdgeInsets.only(right: Space.xs),
                         child: PageChip(page: page, onOpen: widget.links.openPage),
                       ),
                   ],
@@ -406,7 +435,7 @@ class _FolderCellState extends State<FolderCell> {
           Pressable(
             onPressed: _relationMenu,
             label: 'Change $label of ${widget.row.title}',
-            padding: const EdgeInsets.all(4),
+            padding: const EdgeInsets.all(Space.xs),
             child: Icon(Icons.expand_more, size: 15, color: palette.faint),
           ),
         ],
@@ -440,6 +469,53 @@ class _FolderCellState extends State<FolderCell> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: Font.ui, color: palette.text),
               ),
+      ),
+    );
+  }
+}
+
+// Why a cell's text was refused, under its editor. It floats over the rows below, so the
+// edited row never grows.
+class _CellError extends StatelessWidget {
+  const _CellError({required this.link, required this.message});
+
+  final LayerLink link;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Align(
+      alignment: Alignment.topLeft,
+      child: CompositedTransformFollower(
+        link: link,
+        targetAnchor: Alignment.bottomLeft,
+        followerAnchor: Alignment.topLeft,
+        offset: const Offset(0, Space.xxs),
+        child: IgnorePointer(
+          child: Semantics(
+            liveRegion: true,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: _errorWidth),
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+              decoration: BoxDecoration(
+                color: palette.raised,
+                borderRadius: BorderRadius.circular(Space.radiusSm),
+                border: Border.all(color: palette.border),
+                boxShadow: Elevation.raised(palette),
+              ),
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: Font.small,
+                  color: palette.error,
+                  decoration: TextDecoration.none,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

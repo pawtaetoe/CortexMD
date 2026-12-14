@@ -7,6 +7,7 @@ import '../../core/backend.dart';
 import '../buttons.dart';
 import '../layout.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 
 class SettingsSection extends StatelessWidget {
@@ -81,30 +82,57 @@ class SettingsRow extends StatelessWidget {
       ],
     );
     // A phone stacks the control under its words, so the explanation keeps the full width.
-    if (isPhone(context)) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: Space.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            words,
-            const SizedBox(height: Space.sm),
-            Align(alignment: Alignment.centerLeft, child: child),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.sm),
-      child: Row(
-        children: [
-          Expanded(child: words),
-          const SizedBox(width: Space.md),
-          child,
-        ],
-      ),
-    );
+    final row = isPhone(context)
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                words,
+                const SizedBox(height: Space.sm),
+                Align(alignment: Alignment.centerLeft, child: child),
+              ],
+            ),
+          )
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.sm),
+            child: Row(
+              children: [
+                Expanded(child: words),
+                const SizedBox(width: Space.md),
+                child,
+              ],
+            ),
+          );
+    // A lone switch, box or value is read out once, with its name. Rows of several
+    // controls, like a strip of choices, keep a node for each.
+    final single = child is Switch || child is Checkbox || child is SettingsValue;
+    return single ? MergeSemantics(child: row) : row;
   }
+}
+
+// A field's name above it. Screen readers hear the name from the field itself, so they
+// skip this one.
+class SettingsLabel extends StatelessWidget {
+  const SettingsLabel(this.label, {super.key, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ExcludeSemantics(
+        child: Text(
+          label,
+          style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
+        ),
+      ),
+      const SizedBox(height: Space.xs),
+      child,
+    ],
+  );
 }
 
 class SettingsField extends StatelessWidget {
@@ -122,10 +150,18 @@ class SettingsField extends StatelessWidget {
     this.keyboardType,
     this.autofillHints,
     this.suffix,
+    this.minLines,
+    this.maxLines = 1,
+    this.onChanged,
   });
 
   final TextEditingController controller;
+  // Heard on what the user types, not on text set from code.
+  final ValueChanged<String>? onChanged;
   final FocusNode? focusNode;
+  // A longer text's box: it opens `minLines` tall and grows to `maxLines` (null: no limit).
+  final int? minLines;
+  final int? maxLines;
   // Stops typing past this many characters.
   final int? maxLength;
   final bool autofocus;
@@ -150,22 +186,22 @@ class SettingsField extends StatelessWidget {
       borderRadius: BorderRadius.circular(Space.radiusSm),
       borderSide: BorderSide(color: colour),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: Font.small, color: palette.muted),
-        ),
-        const SizedBox(height: Space.xs),
-        TextField(
+    return SettingsLabel(
+      label,
+      child: Semantics(
+        label: label,
+        textField: true,
+        child: TextField(
           controller: controller,
           focusNode: focusNode,
           onSubmitted: onSubmitted,
+          onChanged: onChanged,
           autofocus: autofocus,
           obscureText: obscure,
           maxLength: maxLength,
-          keyboardType: keyboardType,
+          minLines: minLines,
+          maxLines: obscure ? 1 : maxLines,
+          keyboardType: maxLines == 1 ? keyboardType : TextInputType.multiline,
           autofillHints: autofillHints,
           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,
@@ -182,14 +218,14 @@ class SettingsField extends StatelessWidget {
             hintStyle: TextStyle(color: palette.faint),
             filled: true,
             fillColor: palette.raised,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 9),
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
             enabledBorder: border(palette.fieldLine),
             focusedBorder: border(palette.focus),
             suffixIcon: suffix,
             suffixIconConstraints: const BoxConstraints(),
           ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -310,27 +346,28 @@ mixin Loads<W extends StatefulWidget, T> on State<W> {
   }
 
   List<Widget> loadState(BuildContext context) {
-    final palette = Palette.of(context);
-    if (failure != null) {
-      return [
-        FailureLine(failure!),
-        const SizedBox(height: Space.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: LabelButton('Try again', onPressed: reload),
-        ),
-      ];
-    }
-    if (loaded == null) {
-      return [
-        Text(
-          'Reading…',
-          style: TextStyle(fontSize: Font.ui, color: palette.muted),
-        ),
-      ];
-    }
+    if (failure != null) return [FailureRetry(failure!, onRetry: reload)];
+    if (loaded == null) return const [Skeleton(label: 'Reading', rows: 3)];
     return const [];
   }
+}
+
+// What went wrong, with Try again under it.
+class FailureRetry extends StatelessWidget {
+  const FailureRetry(this.words, {super.key, required this.onRetry});
+
+  final String words;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FailureLine(words),
+      const SizedBox(height: Space.sm),
+      LabelButton('Try again', onPressed: onRetry),
+    ],
+  );
 }
 
 // A date as the reader's locale writes it, from Unix seconds.

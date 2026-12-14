@@ -52,7 +52,7 @@ void main() {
       '--sync',
       '--onlyvisible',
       '--class',
-      'cortexmd',
+      appWindowClass,
     ])).split('\n').first;
     await xdotool(tester, ['windowsize', '--sync', window, '1440', '900']);
     await xdotool(tester, ['windowfocus', '--sync', window]);

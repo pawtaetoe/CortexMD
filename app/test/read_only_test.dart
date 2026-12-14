@@ -43,6 +43,7 @@ FakeBackend _withSpace({required String role, bool archived = false}) => FakeBac
       agents: 'read_write',
       archived: archived,
       members: 2,
+      repos: const [],
     ),
   )
   ..pages['space:team'] = {'space:team:Plans.md': 'Plans'};
@@ -94,6 +95,7 @@ void main() {
       agents: 'read_write',
       archived: false,
       members: 2,
+      repos: [],
     );
     backend.rights['space:team:Plans.md'] = const PageRights(
       access: EditAccess.read,

@@ -103,6 +103,15 @@ impl CommandError {
         Self::coded(ErrorCode::Internal)
     }
 
+    // The same code with `lead`, such as what did go through, before its words.
+    pub(crate) fn led_by(self, lead: &str) -> Self {
+        let message = match self.message {
+            Some(words) => format!("{lead} {words}"),
+            None => lead.to_owned(),
+        };
+        Self::new(self.code, message)
+    }
+
     #[cfg(test)]
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()

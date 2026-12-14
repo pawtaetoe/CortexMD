@@ -294,17 +294,17 @@ class SpaceRemovedNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final kept = space.kept > 0;
     final page = keptPage;
-    final where = page == null ? 'in CortexMD’s data folder' : 'in your Synced pages';
+    final where = page == null ? 'on this computer' : 'in your Synced pages';
     return NoticeBox(
       margin: _gap,
       label: 'No access to ${space.name}',
       words: [
         'You no longer have access to “${space.name}”.',
-        if (kept) 'Your unsynced edits are in orphaned/${space.slug}, $where.',
+        if (kept) 'Your edits that didn’t sync are kept in a separate copy, $where.',
       ].join(' '),
       actions: [
         if (kept && page != null)
-          LabelButton('Open orphaned/${space.slug}', onPressed: () => onOpen(page.$1, page.$2)),
+          LabelButton('Open the kept copy', onPressed: () => onOpen(page.$1, page.$2)),
         LabelButton('Dismiss', onPressed: onDismiss),
       ],
     );

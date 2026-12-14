@@ -18,6 +18,8 @@ import '../selector.dart';
 import '../spaces/space_dialogs.dart';
 import '../tokens.dart';
 import '../vaults/vault_panel.dart';
+import 'foot_row.dart';
+import 'github_group.dart';
 import 'pinned_section.dart';
 import 'search_results.dart';
 import 'section_heading.dart';
@@ -73,44 +75,66 @@ class Sidebar extends StatelessWidget {
                 ),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),
-              if (!phone) ...[
-                FootButton(
-                  icon: Icons.calendar_month_outlined,
-                  label: 'Calendar',
-                  onPressed: workspace.openCalendar,
-                  current: current,
-                  shows: (target) => target is CalendarTarget,
-                ),
-                FootButton(
-                  icon: Icons.check_circle_outline,
-                  label: 'Tasks',
-                  onPressed: workspace.openTasks,
-                  current: current,
-                  shows: (target) => target is TasksTarget,
-                ),
-              ],
-              // One Bin for every side; its view switches between them.
-              FootButton(
-                icon: Icons.delete_outline,
-                label: 'Bin',
-                onPressed: () => workspace.openBin(),
-                current: current,
-                shows: (target) => target is BinTarget,
+              _Foot(
+                children: [
+                  if (!phone) ...[
+                    FootButton(
+                      icon: Icons.calendar_month_outlined,
+                      label: 'Calendar',
+                      onPressed: workspace.openCalendar,
+                      current: current,
+                      shows: (target) => target is CalendarTarget,
+                    ),
+                    FootButton(
+                      icon: Icons.check_circle_outline,
+                      label: 'Tasks',
+                      onPressed: workspace.openTasks,
+                      current: current,
+                      shows: (target) => target is TasksTarget,
+                    ),
+                  ],
+                  // One Bin for every side; its view switches between them.
+                  FootButton(
+                    icon: Icons.delete_outline,
+                    label: 'Bin',
+                    onPressed: () => workspace.openBin(),
+                    current: current,
+                    shows: (target) => target is BinTarget,
+                  ),
+                  if (!phone)
+                    FootButton(
+                      icon: Icons.settings_outlined,
+                      label: 'Settings',
+                      onPressed: workspace.openSettings,
+                      current: current,
+                      shows: (target) => target is SettingsTarget,
+                    ),
+                ],
               ),
-              if (!phone)
-                FootButton(
-                  icon: Icons.settings_outlined,
-                  label: 'Settings',
-                  onPressed: workspace.openSettings,
-                  current: current,
-                  shows: (target) => target is SettingsTarget,
-                ),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+// Share of the window's height the foot may take before it scrolls.
+const _footShare = 0.4;
+
+// The foot's buttons; in a short window with large text they scroll rather than overflow.
+class _Foot extends StatelessWidget {
+  const _Foot({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _footShare),
+    child: SingleChildScrollView(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    ),
+  );
 }
 
 class _Header extends StatelessWidget {
@@ -136,47 +160,58 @@ class _Header extends StatelessWidget {
       ),
     );
     final onVault = this.onVault;
-    return Row(
-      children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: onVault == null
-                ? Padding(
-                    padding: const EdgeInsets.only(left: Space.sm),
-                    child: name,
-                  )
-                : Pressable(
-                    onPressed: onVault,
-                    label: 'Notes folder: $vault. Switch notes folder',
-                    child: ExcludeSemantics(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(child: name),
-                          const SizedBox(width: 2),
-                          Icon(Icons.unfold_more, size: 14, color: palette.muted),
-                        ],
+    final newPage = Pressable(
+      onPressed: onNewPage,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.add, size: 16, color: palette.muted),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              'New page',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: Font.ui, color: palette.text),
+            ),
+          ),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: onVault == null
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: Space.sm),
+                      child: name,
+                    )
+                  : Pressable(
+                      onPressed: onVault,
+                      label: 'Notes folder: $vault. Switch notes folder',
+                      child: ExcludeSemantics(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(child: name),
+                            const SizedBox(width: 2),
+                            Icon(Icons.unfold_more, size: 14, color: palette.muted),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+            ),
           ),
-        ),
-        Pressable(
-          onPressed: onNewPage,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.add, size: 16, color: palette.muted),
-              const SizedBox(width: 4),
-              Text(
-                'New page',
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              ),
-            ],
+          // At most half the row, so large text shortens it rather than overflowing.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+            child: newPage,
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -193,21 +228,26 @@ class _SearchField extends StatelessWidget {
       borderRadius: BorderRadius.circular(Space.radius),
       borderSide: BorderSide(color: colour),
     );
-    return TextField(
-      onChanged: onChanged,
-      style: TextStyle(fontSize: Font.ui, color: palette.text),
-      decoration: InputDecoration(
-        isDense: true,
-        // Searches what pages say, not only their titles.
-        hintText: 'Search pages',
-        hintStyle: TextStyle(color: palette.faint),
-        prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
-        prefixIconConstraints: const BoxConstraints(minWidth: 32),
-        filled: true,
-        fillColor: palette.raised,
-        contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 8),
-        enabledBorder: border(palette.fieldLine),
-        focusedBorder: border(palette.focus),
+    // The hint is no name for a screen reader once words are typed, so the box has its own.
+    return Semantics(
+      textField: true,
+      label: 'Search pages',
+      child: TextField(
+        onChanged: onChanged,
+        style: TextStyle(fontSize: Font.ui, color: palette.text),
+        decoration: InputDecoration(
+          isDense: true,
+          // Searches what pages say, not only their titles.
+          hintText: 'Search pages',
+          hintStyle: TextStyle(color: palette.faint),
+          prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+          prefixIconConstraints: const BoxConstraints(minWidth: 32),
+          filled: true,
+          fillColor: palette.raised,
+          contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+          enabledBorder: border(palette.fieldLine),
+          focusedBorder: border(palette.focus),
+        ),
       ),
     );
   }
@@ -251,7 +291,7 @@ class _Trees extends StatelessWidget {
                           builder: (button) => Pressable(
                             onPressed: () => showNewSpace(button, workspace),
                             label: 'New space',
-                            padding: const EdgeInsets.all(4),
+                            padding: const EdgeInsets.all(Space.xs),
                             child: Icon(Icons.add, size: 14, color: Palette.of(context).muted),
                           ),
                         ),
@@ -264,6 +304,12 @@ class _Trees extends StatelessWidget {
                         ? SectionHeading(workspace: workspace, section: section)
                         : PagesHeading(workspace: workspace, section: section),
                   ),
+                  GitHubGroup(
+                    key: ValueKey('github:${section.id}'),
+                    workspace: workspace,
+                    section: section,
+                    touch: touch,
+                  ),
                   SideSection(workspace: workspace, section: section, onOpen: onOpen, touch: touch),
                 ],
                 // With one side, the room below its pages takes a page back to the top level.
@@ -274,7 +320,7 @@ class _Trees extends StatelessWidget {
                       workspace: workspace,
                       section: sections.single,
                       builder: (context, over) => Container(
-                        constraints: const BoxConstraints(minHeight: rowExtent),
+                        constraints: BoxConstraints(minHeight: rowExtentOf(context, touch: touch)),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(Space.radiusSm),
                           border: Border.all(
@@ -335,6 +381,8 @@ class SideSection extends StatefulWidget {
 
 class _SideSectionState extends State<SideSection> {
   final _list = GlobalKey();
+  // Every row's height as last built, which the scroll to the open row counts in.
+  var _extent = 0.0;
 
   @override
   void initState() {
@@ -370,9 +418,8 @@ class _SideSectionState extends State<SideSection> {
   }
 
   void _scrollTo(ScrollPosition position, double listTop, int index) {
-    final extent = widget.touch ? touchRowExtent : rowExtent;
-    final top = listTop + index * extent;
-    final bottom = top + extent - position.viewportDimension;
+    final top = listTop + index * _extent;
+    final bottom = top + _extent - position.viewportDimension;
     final target = top < position.pixels ? top : (bottom > position.pixels ? bottom : null);
     if (target == null) return;
     final to = target.clamp(position.minScrollExtent, position.maxScrollExtent);
@@ -388,6 +435,8 @@ class _SideSectionState extends State<SideSection> {
     final touch = widget.touch;
     final onOpen = widget.onOpen;
     final sidebar = workspace.sidebar;
+    // Once per build of the list, not per row.
+    final extent = _extent = rowExtentOf(context, touch: touch);
     return ValueListenableBuilder<List<VisibleRow>>(
       valueListenable: sidebar.rowsOf(section.id),
       builder: (context, rows, _) {
@@ -404,7 +453,7 @@ class _SideSectionState extends State<SideSection> {
             DateTime.now().difference(sidebar.changedAt) < const Duration(milliseconds: 300);
         return SliverFixedExtentList(
           key: _list,
-          itemExtent: touch ? touchRowExtent : rowExtent,
+          itemExtent: extent,
           delegate: SliverChildBuilderDelegate(
             (context, index) {
               final shown = rows[index];
@@ -413,6 +462,7 @@ class _SideSectionState extends State<SideSection> {
                 touch: touch,
                 shown: shown,
                 generation: sidebar.generation,
+                extent: extent,
                 animate: recent,
                 currentPath: workspace.tabs.currentPath,
                 sharedMarks: workspace.sharedMarks,
@@ -555,30 +605,10 @@ class FootButton extends StatelessWidget {
   final bool Function(TabTarget target) shows;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return ValueSelector<TabTarget, bool>(
-      listenable: current,
-      select: shows,
-      // Pressable reads it out as selected, the current place.
-      builder: (context, open, _) => Pressable(
-        onPressed: onPressed,
-        selected: open,
-        child: Row(
-          children: [
-            Icon(icon, size: 16, color: open ? palette.text : palette.muted),
-            const SizedBox(width: Space.sm),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: Font.ui,
-                color: palette.text,
-                fontWeight: open ? FontWeight.w500 : FontWeight.w400,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ValueSelector<TabTarget, bool>(
+    listenable: current,
+    select: shows,
+    builder: (context, open, _) =>
+        FootRow(icon: icon, label: label, open: open, onPressed: onPressed),
+  );
 }

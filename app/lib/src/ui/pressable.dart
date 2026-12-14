@@ -22,7 +22,7 @@ class Pressable extends StatefulWidget {
     this.selected = false,
     this.fill,
     this.hoverFill,
-    this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+    this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
     this.radius = Space.radiusSm,
     this.focusNode,
     this.onMiddleClick,
@@ -67,11 +67,12 @@ class _PressableState extends State<Pressable> {
         : widget.fill ?? palette.hover.withAlpha(0);
     return Semantics(
       button: true,
+      enabled: widget.onPressed != null,
       selected: widget.selected,
       label: widget.label,
+      // Focusable even when off, so the keyboard finds it; it does nothing then.
       child: FocusableActionDetector(
         focusNode: widget.focusNode,
-        enabled: widget.onPressed != null,
         actions: _actions,
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),

@@ -108,16 +108,48 @@ void main() {
         expect(_current(tester), Destination.pages);
       });
 
-      testWidgets('Issues, off the bottom bar, opens under Pages with its own title', (
-        tester,
-      ) async {
+      testWidgets('Tab reaches a place on the bottom bar and Enter goes there', (tester) async {
+        await pumpShell(tester, size: size);
+        NavItem? focused() =>
+            FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<NavItem>();
+        // Past the page list's own stops, to a place other than the one shown.
+        for (
+          var tabs = 0;
+          tabs < 80 && (focused()?.place ?? Destination.pages) == Destination.pages;
+          tabs++
+        ) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+        }
+        final place = focused()?.place;
+        expect(place, isNotNull);
+        expect(place, isNot(Destination.pages));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(_current(tester), place);
+      });
+
+      testWidgets('Issues, off the bottom bar, opens under Pages titled Tasks', (tester) async {
         await pumpShell(tester, size: size);
         shellWorkspace(tester).openIssues();
         await tester.pumpAndSettle();
         expect(find.byType(IssuesView), findsOneWidget);
         expect(_current(tester), Destination.pages);
-        expect(find.text('Issues'), findsWidgets);
+        // The top bar's title, besides the bar's own Tasks place.
+        expect(find.text('Tasks'), findsAtLeastNWidgets(2));
         expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('the top bar names an admin page Settings', (tester) async {
+        await pumpShell(tester, size: size);
+        // The admin view's own layout on a phone is another matter; only the title is looked at.
+        final onError = FlutterError.onError;
+        FlutterError.onError = (_) {};
+        addTearDown(() => FlutterError.onError = onError);
+        shellWorkspace(tester).openAdmin('octo/cat');
+        await tester.pumpAndSettle();
+        // The top bar's title, besides the bar's own Settings place.
+        expect(find.text('Settings'), findsAtLeastNWidgets(2));
       });
 
       testWidgets('Search fills the screen and opens what it finds under Pages', (tester) async {

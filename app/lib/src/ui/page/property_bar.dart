@@ -274,6 +274,7 @@ class _PropertyRow extends StatelessWidget {
   final Widget child;
 
   static const _labelWidth = 136.0;
+  static const _labelHeight = 32.0;
 
   @override
   Widget build(BuildContext context) {
@@ -289,20 +290,23 @@ class _PropertyRow extends StatelessWidget {
             children: [
               SizedBox(
                 width: _labelWidth,
-                height: 32,
-                child: Row(
-                  children: [
-                    Icon(offer.icon, size: 15, color: palette.muted),
-                    const SizedBox(width: Space.sm),
-                    Flexible(
-                      child: Text(
-                        offer.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                // At least a field's height; a larger text size wraps the name to a second line.
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: _labelHeight),
+                  child: Row(
+                    children: [
+                      Icon(offer.icon, size: 15, color: palette.muted),
+                      const SizedBox(width: Space.sm),
+                      Flexible(
+                        child: Text(
+                          offer.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               Expanded(child: child),
@@ -310,7 +314,7 @@ class _PropertyRow extends StatelessWidget {
                 Pressable(
                   onPressed: onRemove,
                   label: 'Remove ${offer.label}',
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.all(Space.sm),
                   child: Icon(Icons.close, size: 14, color: palette.faint),
                 ),
             ],
@@ -353,7 +357,7 @@ class _AddProperty extends StatelessWidget {
       builder: (context, menu, _) => Pressable(
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
         label: 'Add a property',
-        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

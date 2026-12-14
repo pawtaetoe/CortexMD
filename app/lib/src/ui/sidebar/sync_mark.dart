@@ -48,7 +48,7 @@ String syncWords(BuildContext context, SyncView view) {
     SyncLook.syncing => 'Syncing…',
     SyncLook.attention => view.problem ?? 'Sync needs you',
     SyncLook.offline =>
-      'Offline. Synced pages stay editable and sync when the server is back. $lastSynced.',
+      'Offline. Synced pages stay editable and sync when you’re back online. $lastSynced.',
     SyncLook.synced => lastSynced,
   };
 }
@@ -77,7 +77,7 @@ class SyncFace extends StatelessWidget {
       child: Pressable(
         onPressed: onPressed,
         label: words,
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.all(Space.xs),
         child: icon,
       ),
     );

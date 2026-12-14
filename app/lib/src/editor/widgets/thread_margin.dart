@@ -54,14 +54,14 @@ class ThreadIcon extends StatelessWidget {
       child: Pressable(
         label: title == null ? 'Open $kind' : 'Open ${kind.toLowerCase()} on $title',
         onPressed: () => review.show(focus: id),
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.all(Space.xs),
         radius: Space.xs,
         child: ValueSelector<String?, bool>(
           listenable: review.hovered,
           select: (hovered) => hovered == id,
           builder: (context, lit, _) => AnimatedOpacity(
             opacity: lit ? 1 : 0.7,
-            duration: Motion.colour,
+            duration: Motion.colourFor(context),
             child: Icon(
               suggests ? Icons.edit_note : Icons.mode_comment_outlined,
               size: 16,

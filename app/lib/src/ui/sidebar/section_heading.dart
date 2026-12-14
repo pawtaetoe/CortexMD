@@ -7,7 +7,9 @@ import '../../rust/api/spaces.dart';
 import '../../rust/api/tree.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
+import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../github/link_repos.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../pressable.dart';
@@ -94,7 +96,7 @@ class SectionHeading extends StatelessWidget {
               builder: (context, folded, _) => Pressable(
                 onPressed: () => sidebar.toggleSection(section.id),
                 label: folded ? 'Unfold $name' : 'Fold $name',
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
                 child: AnimatedRotation(
                   turns: folded ? 0 : 0.25,
                   duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
@@ -149,12 +151,14 @@ class SectionHeading extends StatelessWidget {
                 child: Pressable(
                   onPressed: () => workspace.newPage(section.id),
                   label: 'New page in $name',
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(Space.xs),
                   child: Icon(Icons.add, size: 14, color: palette.muted),
                 ),
               ),
             if (section.kind == SideKind.space)
               _SpaceMenuButton(workspace: workspace, section: section),
+            if (section.kind == SideKind.local)
+              LocalMenuButton(workspace: workspace, section: section),
           ],
         ),
       ),
@@ -202,7 +206,9 @@ class PagesHeading extends StatelessWidget {
       workspace: workspace,
       section: section,
       builder: (context, over) => Container(
-        height: 26,
+        // Grows with larger text rather than cutting it.
+        constraints: const BoxConstraints(minHeight: 26),
+        alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: Space.sm),
         decoration: BoxDecoration(
           color: over ? palette.hover : null,
@@ -225,6 +231,8 @@ class PagesHeading extends StatelessWidget {
               ),
             ),
             CollapseAllButton(sidebar: workspace.sidebar, section: section),
+            if (section.kind == SideKind.local)
+              LocalMenuButton(workspace: workspace, section: section),
           ],
         ),
       ),
@@ -255,7 +263,7 @@ class CollapseAllButton extends StatelessWidget {
                 label: sidebar.sections.value.length < 2
                     ? 'Collapse all pages'
                     : 'Collapse all pages in ${section.name}',
-                padding: const EdgeInsets.all(4),
+                padding: const EdgeInsets.all(Space.xs),
                 child: Icon(Icons.unfold_less, size: 14, color: palette.muted),
               ),
             )
@@ -282,10 +290,29 @@ class _SpaceMenuButton extends StatelessWidget {
         return Pressable(
           onPressed: () => showMenuFrom(context, spaceMenu(context, workspace, space)),
           label: '${section.name} menu',
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(Space.xs),
           child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
         );
       },
+    );
+  }
+}
+
+// Local's ⋯ menu: the repositories its GitHub group brings in, kept on this device.
+class LocalMenuButton extends StatelessWidget {
+  const LocalMenuButton({super.key, required this.workspace, required this.section});
+
+  final Workspace workspace;
+  final Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Pressable(
+      onPressed: () => showMenuFrom(context, linkMenuEntries(context, workspace, localSection)),
+      label: '${section.name} menu',
+      padding: const EdgeInsets.all(Space.xs),
+      child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
     );
   }
 }
@@ -299,13 +326,16 @@ class _Badge extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       decoration: BoxDecoration(
         color: palette.codeFill,
         borderRadius: BorderRadius.circular(Space.radiusSm),
         border: Border.all(color: palette.border),
       ),
-      child: Text(words, style: TextStyle(fontSize: 11, color: palette.muted)),
+      child: Text(
+        words,
+        style: TextStyle(fontSize: Font.small, color: palette.muted),
+      ),
     );
   }
 }

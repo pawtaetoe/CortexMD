@@ -21,8 +21,12 @@ bool get touchPlatform =>
 bool isPhone(BuildContext context) =>
     touchPlatform && MediaQuery.sizeOf(context).width < phoneBreakpoint;
 
-// The smallest hit area of a control here: a finger's on a phone, 24 px on a computer.
-double minHit(BuildContext context) => isPhone(context) ? touchTarget : minHitDesktop;
+// Fingers, not a pointer: a phone or tablet at any width. `isPhone` picks the layout.
+// Reads no MediaQuery, so a control asking rebuilds with nothing.
+bool isTouch(BuildContext context) => touchPlatform;
+
+// The smallest hit area of a control here: a finger's on a touch screen, 24 px otherwise.
+double minHit(BuildContext context) => isTouch(context) ? touchTarget : minHitDesktop;
 
 // A computer's window, whose files and local agents the app reaches; a phone's or tablet's
 // vault is private to the app.
@@ -31,6 +35,9 @@ bool onComputer(BuildContext context) =>
 
 // A view's margin at its sides: a phone keeps its narrow width for the content.
 double viewSide(BuildContext context) => isPhone(context) ? Space.lg : Space.xxl;
+
+// Room under a scrolling view's last block, so it clears the window's foot.
+const viewBottomRoom = 120.0;
 
 // The notes' width chosen in Settings or a page's ⋯ menu (docs/03 §4, Note Width), for the
 // page below; Medium where none is given.

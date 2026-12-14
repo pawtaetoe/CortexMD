@@ -23,11 +23,14 @@ pub struct GitHubProblem {
 
 // Settings → GitHub: `token` none, saved or session (no credential store, so it lasts until
 // CortexMD quits). Never the token itself.
+// - `repos`: the mirrored repositories, Local's links then every openable space's.
+// - `local_repos`: Local's links, kept on this device.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubSettings {
     pub token: String,
     pub repos: Vec<String>,
+    pub local_repos: Vec<String>,
     pub agent_repos: Vec<String>,
 }
 
@@ -77,6 +80,13 @@ pub struct IssueSummary {
     pub assignees: Vec<String>,
     pub updated_at: String,
     pub pending: bool,
+}
+
+// A repository's label; `color` is hex without the `#`.
+#[derive(Deserialize)]
+pub struct IssueLabel {
+    pub name: String,
+    pub color: String,
 }
 
 // `name` None gathers items with no Status, or issues with no label.
@@ -175,8 +185,9 @@ struct RawConflict {
     theirs: Value,
 }
 
+// An outbox op as app-core sends it, before `change` words it.
 #[derive(Deserialize)]
-struct RawOp {
+pub(crate) struct RawOp {
     op_id: String,
     payload: Value,
     status: String,
@@ -215,7 +226,7 @@ fn field_text(value: &Value) -> String {
     }
 }
 
-fn change(op: RawOp) -> QueuedChange {
+pub(crate) fn change(op: RawOp) -> QueuedChange {
     QueuedChange {
         kind: op.payload["kind"].as_str().unwrap_or_default().to_owned(),
         op_id: op.op_id,
@@ -267,14 +278,34 @@ impl CortexApp {
         on_runtime(async move { typed(app.github_remove_token().await?) }).await
     }
 
-    // The repositories to mirror, or with `agents` the ones agents may write to.
-    pub async fn github_set_repos(
+    // The repositories agents may write to.
+    pub async fn github_set_agent_repos(
         &self,
         repos: Vec<String>,
-        agents: bool,
     ) -> Result<GitHubSettings, BridgeError> {
         let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.github_set_repos(repos, agents).await?) }).await
+        on_runtime(async move { typed(app.github_set_agent_repos(repos).await?) }).await
+    }
+
+    // Links `repos` to `section` (`local` or `space:<slug>`); its links after. A bad name is
+    // refused in words.
+    pub async fn github_link_repos(
+        &self,
+        section: String,
+        repos: Vec<String>,
+    ) -> Result<Vec<String>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.github_link_repos(section, repos).await?) }).await
+    }
+
+    // Unlinks `repo` from `section`; its links after.
+    pub async fn github_unlink_repo(
+        &self,
+        section: String,
+        repo: String,
+    ) -> Result<Vec<String>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.github_unlink_repo(section, repo).await?) }).await
     }
 
     pub async fn github_available_repos(&self) -> Result<RepoChoices, BridgeError> {
@@ -293,31 +324,47 @@ impl CortexApp {
         on_runtime(async move { typed(app.github_refresh().await?) }).await
     }
 
-    pub async fn github_projects(&self, repo: String) -> Result<Vec<IssueProject>, BridgeError> {
+    // The projects linked to any of `repos`, each once; none for no repositories.
+    pub async fn github_projects(
+        &self,
+        repos: Vec<String>,
+    ) -> Result<Vec<IssueProject>, BridgeError> {
         let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.github_projects(repo).await?) }).await
+        on_runtime(async move { typed(app.github_projects(repos).await?) }).await
     }
 
-    // `state` open, closed or all; `label` None for any.
+    // The issues of `repos`; `state` open, closed or all; `label` None for any.
     pub async fn github_issues(
         &self,
-        repo: String,
+        repos: Vec<String>,
         state: String,
         label: Option<String>,
     ) -> Result<Vec<IssueSummary>, BridgeError> {
         let app = Arc::clone(&self.app);
         let state = typed(json!(state)).map_err(|_| invalid("Show open, closed or all issues."))?;
-        on_runtime(async move { typed(app.github_issues(repo, state, label).await?) }).await
+        on_runtime(async move { typed(app.github_issues(repos, state, label).await?) }).await
     }
 
-    // A project's items by Status, or with no project the repository's open issues by label.
+    // One repository's labels, by name.
+    pub async fn github_labels(&self, repo: String) -> Result<Vec<IssueLabel>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_labels(repo).await?) }).await
+    }
+
+    // The logins assigned on one repository's issues, by name.
+    pub async fn github_assignees(&self, repo: String) -> Result<Vec<String>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.github_assignees(repo).await?) }).await
+    }
+
+    // A project's items by Status, or with no project the open issues of `repos` by label.
     pub async fn github_board(
         &self,
-        repo: String,
+        repos: Vec<String>,
         project: Option<String>,
     ) -> Result<IssueBoard, BridgeError> {
         let app = Arc::clone(&self.app);
-        on_runtime(async move { typed(app.github_board(repo, project).await?) }).await
+        on_runtime(async move { typed(app.github_board(repos, project).await?) }).await
     }
 
     pub async fn github_issue(&self, issue: String) -> Result<IssueDetail, BridgeError> {
@@ -391,7 +438,7 @@ impl CortexApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::app::tests::started;
     use crate::runtime::runtime;
@@ -429,14 +476,22 @@ mod tests {
         assert_eq!(shown.conflicts[0].theirs, "none");
     }
 
+    // The code a call failed with; panics when it went through.
+    pub(crate) fn code<T>(result: Result<T, BridgeError>) -> String {
+        match result {
+            Ok(_) => panic!("the call went through"),
+            Err(error) => error.code,
+        }
+    }
+
     // The mirror lives in the open vault's cache and opens just after launch; waits for it,
     // up to 2 s.
-    fn with_vault(dir: &std::path::Path) -> CortexApp {
+    pub(crate) fn with_vault(dir: &std::path::Path) -> CortexApp {
         std::fs::create_dir(dir.join("CortexMD")).unwrap();
         let app = started(dir);
         for _ in 0..200 {
             let read = runtime().block_on(app.github_issues(
-                "octo/notes".to_owned(),
+                vec!["octo/notes".to_owned()],
                 "all".to_owned(),
                 None,
             ));
@@ -460,15 +515,15 @@ mod tests {
                 .err()
                 .unwrap();
             let repos = app
-                .github_set_repos(vec!["octo/notes".to_owned()], false)
+                .github_link_repos("local".to_owned(), vec!["octo/notes".to_owned()])
                 .await
                 .unwrap();
             let issues = app
-                .github_issues("octo/notes".to_owned(), "open".to_owned(), None)
+                .github_issues(vec!["octo/notes".to_owned()], "open".to_owned(), None)
                 .await
                 .unwrap();
             let bad_state = app
-                .github_issues("octo/notes".to_owned(), "maybe".to_owned(), None)
+                .github_issues(vec!["octo/notes".to_owned()], "maybe".to_owned(), None)
                 .await
                 .err()
                 .unwrap();
@@ -481,9 +536,92 @@ mod tests {
                 .message
                 .starts_with("That doesn’t look like a GitHub token.")
         );
-        assert_eq!(repos.repos, ["octo/notes"]);
+        assert_eq!(repos, ["octo/notes"]);
         assert!(issues.is_empty());
         assert_eq!(bad_state.code, "PATH_INVALID");
+    }
+
+    #[test]
+    fn local_links_set_the_mirror_and_space_links_go_to_the_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        let local = || "local".to_owned();
+        let notes = || "octo/notes".to_owned();
+        runtime().block_on(async {
+            let linked = app
+                .github_link_repos(local(), vec![notes(), "octo/api".to_owned()])
+                .await
+                .unwrap();
+            assert_eq!(linked, ["octo/notes", "octo/api"]);
+            let settings = app.github_settings().await.unwrap();
+            assert_eq!(settings.local_repos, linked);
+            assert_eq!(settings.repos, linked);
+
+            let left = app.github_unlink_repo(local(), notes()).await.unwrap();
+            assert_eq!(left, ["octo/api"]);
+            assert_eq!(app.github_settings().await.unwrap().repos, left);
+
+            let bad = app.github_link_repos(local(), vec!["octo notes".to_owned()]);
+            assert_eq!(bad.await.err().unwrap().code, "PATH_INVALID");
+            let elsewhere = app.github_link_repos("notes".to_owned(), vec![notes()]);
+            assert_eq!(elsewhere.await.err().unwrap().code, "PATH_INVALID");
+            let space = app.github_unlink_repo("space:".to_owned(), notes());
+            assert_eq!(space.await.err().unwrap().code, "PATH_INVALID");
+            // A space's links are the server's; with no server, no space is here to link to.
+            let space = app.github_link_repos("space:team".to_owned(), vec![notes()]);
+            let refused = space.await.err().unwrap();
+            assert_eq!(refused.code, "NOT_FOUND");
+            assert_eq!(refused.message, "That space isn’t on this device anymore.");
+            let space = app.github_unlink_repo("space:team".to_owned(), notes());
+            assert_eq!(space.await.err().unwrap().code, "NOT_FOUND");
+            assert_eq!(
+                app.github_settings().await.unwrap().local_repos,
+                ["octo/api"]
+            );
+
+            let agents = app.github_set_agent_repos(vec![notes()]).await.unwrap();
+            assert_eq!(agents.agent_repos, ["octo/notes"]);
+            assert_eq!(agents.local_repos, ["octo/api"]);
+
+            assert!(
+                app.github_issues(Vec::new(), "all".to_owned(), None)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(app.github_projects(Vec::new()).await.unwrap().is_empty());
+            assert!(
+                app.github_board(Vec::new(), None)
+                    .await
+                    .unwrap()
+                    .columns
+                    .is_empty()
+            );
+        });
+    }
+
+    #[test]
+    fn labels_and_assignees_are_read_per_repository_and_a_bad_name_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        runtime().block_on(async {
+            assert!(
+                app.github_labels("octo/notes".to_owned())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                app.github_assignees("octo/notes".to_owned())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let bad = app.github_labels("octo notes".to_owned()).await;
+            assert_eq!(bad.err().unwrap().code, "PATH_INVALID");
+            let bad = app.github_assignees(String::new()).await;
+            assert_eq!(bad.err().unwrap().code, "PATH_INVALID");
+        });
     }
 
     #[test]
@@ -491,7 +629,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = with_vault(dir.path());
         let (queued, listed, shown) = runtime().block_on(async {
-            app.github_set_repos(vec!["octo/notes".to_owned()], false)
+            app.github_link_repos("local".to_owned(), vec!["octo/notes".to_owned()])
                 .await
                 .unwrap();
             let queued = app
@@ -499,7 +637,7 @@ mod tests {
                 .await
                 .unwrap();
             let listed = app
-                .github_issues("octo/notes".to_owned(), "all".to_owned(), None)
+                .github_issues(vec!["octo/notes".to_owned()], "all".to_owned(), None)
                 .await
                 .unwrap();
             let shown = app.github_issue(queued.target.clone()).await.unwrap();

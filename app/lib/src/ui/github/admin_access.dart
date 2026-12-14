@@ -7,9 +7,9 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../confirm.dart';
+import '../menu_button.dart';
 import '../motion.dart';
 import '../popup.dart';
-import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_details.dart';
@@ -19,6 +19,9 @@ const _roles = ['read', 'triage', 'write', 'maintain', 'admin'];
 
 String _roleName(String role) => '${role[0].toUpperCase()}${role.substring(1)}';
 
+// What a ruleset applies to, as GitHub names it, in the plural.
+const _targetNames = {'branch': 'branches', 'tag': 'tags', 'push': 'pushes'};
+
 // A role, changed from a menu.
 class _RoleButton extends StatelessWidget {
   const _RoleButton({required this.role, required this.onChosen});
@@ -27,26 +30,14 @@ class _RoleButton extends StatelessWidget {
   final ValueChanged<String> onChosen;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Pressable(
-      label: 'Role: $role',
-      onPressed: () => showMenuFrom(context, [
-        for (final each in _roles)
-          MenuEntry(_roleName(each), () => onChosen(each), checked: each == role),
-      ]),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            _roleName(role),
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-          Icon(Icons.expand_more, size: 16, color: palette.muted),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MenuButton(
+    _roleName(role),
+    name: 'Role',
+    entries: [
+      for (final each in _roles)
+        MenuEntry(_roleName(each), () => onChosen(each), checked: each == role),
+    ],
+  );
 }
 
 class CollaboratorsArea extends StatefulWidget {
@@ -160,7 +151,11 @@ class _CollaboratorsAreaState extends State<CollaboratorsArea>
                         _RoleButton(role: person.role, onChosen: (role) => _setRole(person, role)),
                   ),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Remove…', onPressed: () => _remove(person)),
+                  LabelButton(
+                    'Remove…',
+                    tone: ButtonTone.destructive,
+                    onPressed: () => _remove(person),
+                  ),
                 ],
               ),
             ),
@@ -216,10 +211,11 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
   @override
   Future<List<RepoRuleset>> load() => widget.workspace.backend.repoAdmin.rulesets(widget.repo);
 
+  // What a person reads; the values themselves (active, evaluate, disabled) go to GitHub.
   static String _enforcementName(String enforcement) => switch (enforcement) {
-    'active' => 'Active',
-    'evaluate' => 'Evaluate only',
-    _ => 'Disabled',
+    'active' => 'Rule is on',
+    'evaluate' => 'Trial only',
+    _ => 'Rule is off',
   };
 
   Future<void> _enforce(RepoRuleset ruleset, String enforcement) async {
@@ -236,7 +232,7 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
     await adminAct(
       widget.workspace,
       () => widget.workspace.backend.repoAdmin.setEnforcement(widget.repo, ruleset.id, enforcement),
-      '${ruleset.name} is now ${_enforcementName(enforcement).toLowerCase()}.',
+      '${ruleset.name}: ${_enforcementName(enforcement).toLowerCase()}.',
     );
     await reload();
   }
@@ -270,35 +266,29 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
           for (final ruleset in rulesets) ...[
             SettingsRow(
               label: ruleset.name,
-              detail: ruleset.target == null ? null : 'For ${ruleset.target}es',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              detail: switch (ruleset.target) {
+                null => null,
+                final target => 'For ${_targetNames[target] ?? target}',
+              },
+              // Wraps, as the plain words are longer than the old ones.
+              child: Wrap(
+                spacing: Space.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Builder(
-                    builder: (context) => Pressable(
-                      label: 'Enforcement: ${_enforcementName(ruleset.enforcement)}',
-                      onPressed: () => showMenuFrom(context, [
-                        for (final each in const ['active', 'evaluate', 'disabled'])
-                          MenuEntry(
-                            _enforcementName(each),
-                            () => _enforce(ruleset, each),
-                            checked: each == ruleset.enforcement,
-                            destructive: each == 'disabled',
-                          ),
-                      ]),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _enforcementName(ruleset.enforcement),
-                            style: TextStyle(fontSize: Font.ui, color: palette.text),
-                          ),
-                          Icon(Icons.expand_more, size: 16, color: palette.muted),
-                        ],
-                      ),
-                    ),
+                  MenuButton(
+                    _enforcementName(ruleset.enforcement),
+                    entries: [
+                      for (final each in const ['active', 'evaluate', 'disabled'])
+                        MenuEntry(
+                          _enforcementName(each),
+                          () => _enforce(ruleset, each),
+                          checked: each == ruleset.enforcement,
+                          destructive: each == 'disabled',
+                          // GitHub's own word, for those who look it up there.
+                          hint: 'GitHub: $each',
+                        ),
+                    ],
                   ),
-                  const SizedBox(width: Space.sm),
                   Semantics(
                     expanded: _viewing == ruleset.id,
                     child: LabelButton(
@@ -310,18 +300,14 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                 ],
               ),
             ),
-            AnimatedSize(
-              duration: Motion.switchFor(context),
-              curve: Motion.curve,
-              alignment: Alignment.topCenter,
-              child: _viewing == ruleset.id
-                  ? RulesetDetail(
-                      key: ValueKey(ruleset.id),
-                      workspace: widget.workspace,
-                      repo: widget.repo,
-                      id: ruleset.id,
-                    )
-                  : const SizedBox(width: double.infinity),
+            Reveal(
+              open: _viewing == ruleset.id,
+              child: RulesetDetail(
+                key: ValueKey(ruleset.id),
+                workspace: widget.workspace,
+                repo: widget.repo,
+                id: ruleset.id,
+              ),
             ),
           ],
         const SizedBox(height: Space.lg),
@@ -345,8 +331,12 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
           value: _blockForcePush,
           onChanged: (on) => setState(() => _blockForcePush = on ?? false),
           title: Text(
-            'Block force pushes',
+            'Stop history being rewritten',
             style: TextStyle(fontSize: Font.ui, color: palette.text),
+          ),
+          subtitle: Text(
+            'Block force pushes',
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
           ),
         ),
         Align(

@@ -133,7 +133,7 @@ class _ViewTabsState extends State<ViewTabs> {
                         child: Row(
                           children: [
                             Icon(Icons.add, size: 15, color: palette.muted),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: Space.xs),
                             Text(
                               'Add a view',
                               style: TextStyle(fontSize: Font.ui, color: palette.muted),
@@ -180,7 +180,7 @@ class _Tab extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             border: Border(
-              bottom: BorderSide(color: open ? palette.text : const Color(0x00000000), width: 2),
+              bottom: BorderSide(color: open ? palette.text : Palette.clear, width: 2),
             ),
           ),
           child: Row(
@@ -190,7 +190,7 @@ class _Tab extends StatelessWidget {
               Pressable(
                 onPressed: onOpen,
                 label: open ? '$name, open view' : 'Open the view $name',
-                padding: const EdgeInsets.fromLTRB(Space.sm, 7, 4, 7),
+                padding: const EdgeInsets.fromLTRB(Space.sm, 7, Space.xs, 7),
                 child: ExcludeSemantics(
                   child: Row(
                     children: [
@@ -203,7 +203,7 @@ class _Tab extends StatelessWidget {
                           color: open ? palette.text : palette.muted,
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: Space.tight),
                       Text(
                         name,
                         style: TextStyle(
@@ -219,7 +219,7 @@ class _Tab extends StatelessWidget {
               Pressable(
                 onPressed: () => onMenu(anchor, null),
                 label: 'More for the view $name',
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: Space.xxs, vertical: 7),
                 child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
               ),
               const SizedBox(width: Space.xs),
@@ -263,7 +263,7 @@ class _RenameField extends StatelessWidget {
               isDense: true,
               labelText: 'View name',
               errorText: problem,
-              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
             ),
           ),
         ),

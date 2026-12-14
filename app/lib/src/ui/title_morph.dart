@@ -1,11 +1,11 @@
 // The shared-element title (docs/03 §4, Shared Elements): a page's title flies from the
 // sidebar row or palette result clicked to its place atop the opened page, by transform
-// only, so the eye follows what was clicked. None under reduced motion.
+// only, on `Motion.spring`, so the eye follows what was clicked. None under reduced motion.
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
 import 'motion.dart';
 
-const _flight = Duration(milliseconds: 220);
 // A click this long before the page shows no longer morphs (the read took a while).
 const _stale = Duration(seconds: 2);
 
@@ -108,8 +108,7 @@ class MorphTarget extends StatefulWidget {
 }
 
 class _MorphTargetState extends State<MorphTarget> with SingleTickerProviderStateMixin {
-  late final _flightTime = AnimationController(vsync: this, duration: _flight);
-  late final _eased = CurvedAnimation(parent: _flightTime, curve: Curves.easeOutCubic);
+  late final _flight = AnimationController(vsync: this);
   OverlayEntry? _entry;
   var _flying = false;
 
@@ -131,9 +130,9 @@ class _MorphTargetState extends State<MorphTarget> with SingleTickerProviderStat
     final style = widget.style;
     _entry = OverlayEntry(
       builder: (context) => AnimatedBuilder(
-        animation: _eased,
+        animation: _flight,
         builder: (context, child) {
-          final t = _eased.value;
+          final t = _flight.value;
           final at = Offset.lerp(launch.rect.topLeft, target, t)!;
           return Positioned(
             left: at.dx,
@@ -156,7 +155,9 @@ class _MorphTargetState extends State<MorphTarget> with SingleTickerProviderStat
       ),
     );
     overlay.insert(_entry!);
-    _flightTime.forward().whenComplete(_land);
+    _flight
+        .animateWith(SpringSimulation(Motion.spring, 0, 1, 0, snapToEnd: true))
+        .whenComplete(_land);
   }
 
   void _land() {
@@ -168,8 +169,7 @@ class _MorphTargetState extends State<MorphTarget> with SingleTickerProviderStat
   @override
   void dispose() {
     _entry?.remove();
-    _eased.dispose();
-    _flightTime.dispose();
+    _flight.dispose();
     super.dispose();
   }
 

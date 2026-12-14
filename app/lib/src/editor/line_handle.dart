@@ -21,6 +21,10 @@ class LineHandle {
   final selected = ValueNotifier(false);
   // In the whole blocks selected with Esc.
   final blockSelected = ValueNotifier(false);
+  // Shown by a toggle opening or a section unfolding, so the row fades in as it shows.
+  var revealed = false;
+  // Below the lines the last toggle or unfold showed, so the row slides down with them.
+  var below = false;
 
   RenderEditable? get render {
     final state = editableKey.currentState;

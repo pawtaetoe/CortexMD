@@ -9,6 +9,7 @@
 // ←/→ (round from the ends), Home and End move focus along them, Enter or Space shows the
 // focused tab and Delete closes it, focus going to the tab shown after.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -25,6 +26,7 @@ import '../popup.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../tokens.dart';
+import '../wheel_scroll.dart';
 
 // A tab's width with room to spare, and the narrowest it gets before the strip scrolls.
 const tabWidth = 200.0;
@@ -33,6 +35,17 @@ const minTabWidth = 132.0;
 // What the drop slot after the tabs and each button at the end take.
 const _endDrop = Space.lg;
 const _endButton = 34.0;
+
+// A tab's room above and below its title, and the title's line as a share of its size.
+const _tabPad = Space.snug;
+const _tabLine = 1.2;
+
+// The strip's height: one line of the reader's text size with room around it, never under
+// 40 px. A tab and its drop marks take their heights from it.
+double tabHeightOf(BuildContext context) {
+  final text = MediaQuery.textScalerOf(context).scale(Font.small);
+  return math.max(Space.tabHeight, text * _tabLine + 2 * _tabPad + Space.xs);
+}
 
 // The fades over hidden tabs at each end.
 const _fadeWidth = 28.0;
@@ -58,6 +71,8 @@ class _TabStripState extends State<TabStrip> {
   var _order = <int>[];
   var _generation = 0;
   var _slides = <int, int>{};
+  // Tabs opened by the last change, which fade in once.
+  var _fresh = <int>{};
   final _scroll = ScrollController();
   // Whether tabs hide past the start and the end, for the fades.
   final _hidden = ValueNotifier<(bool, bool)>((false, false));
@@ -166,19 +181,14 @@ class _TabStripState extends State<TabStrip> {
         : _scroll.animateTo(clamped, duration: _reveal, curve: Motion.curve);
   });
 
-  // A vertical wheel turn scrolls the tabs sideways; a sideways one (shift-wheel, a
-  // trackpad) the list takes itself.
+  // A vertical wheel turn scrolls the tabs sideways, with the wheel's momentum; a sideways
+  // one (shift-wheel, a trackpad) the list takes itself.
   void _wheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent || event.scrollDelta.dx != 0) return;
     if (!_scroll.hasClients || _scroll.position.maxScrollExtent <= 0) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (event) {
-      final position = _scroll.position;
-      _scroll.jumpTo(
-        (position.pixels + (event as PointerScrollEvent).scrollDelta.dy).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        ),
-      );
+      final turned = event as PointerScrollEvent;
+      WheelMomentum.turn(_scroll.position, turned.scrollDelta.dy, turned.timeStamp);
     });
   }
 
@@ -196,6 +206,10 @@ class _TabStripState extends State<TabStrip> {
     _slides = {
       for (final (at, id) in now.indexed)
         if (_order.contains(id) && _order.indexOf(id) != at) id: _order.indexOf(id) - at,
+    };
+    _fresh = {
+      for (final id in now)
+        if (!_order.contains(id)) id,
     };
     _order = now;
     _generation++;
@@ -234,7 +248,7 @@ class _TabStripState extends State<TabStrip> {
       container: true,
       explicitChildNodes: true,
       child: Container(
-        height: Space.tabHeight,
+        height: tabHeightOf(context),
         decoration: BoxDecoration(
           color: palette.sidebar,
           border: Border(bottom: BorderSide(color: palette.border)),
@@ -304,6 +318,7 @@ class _TabStripState extends State<TabStrip> {
                         child: FlipSlide(
                           generation: _generation,
                           from: Offset((_slides[tab.id] ?? 0) * _width, 0),
+                          fadeIn: _fresh.contains(tab.id),
                           child: _chip(tab),
                         ),
                       ),
@@ -415,7 +430,7 @@ class _EndDrop extends StatelessWidget {
       onAcceptWithDetails: (details) => tabs.move(details.data.id, tabs.tabs.value.length),
       builder: (context, candidates, _) => SizedBox(
         width: Space.lg,
-        height: Space.tabHeight - Space.xs,
+        height: tabHeightOf(context) - Space.xs,
         child: Align(
           alignment: Alignment.centerLeft,
           child: _DropBar(shown: candidates.isNotEmpty, colour: palette.accent),
@@ -434,7 +449,7 @@ class _DropBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: 2,
-    height: Space.tabHeight - Space.md,
+    height: tabHeightOf(context) - Space.md,
     decoration: BoxDecoration(
       color: shown ? colour : colour.withAlpha(0),
       borderRadius: BorderRadius.circular(1),
@@ -450,9 +465,21 @@ String tabTitle(TabTarget target) => switch (target) {
   CalendarTarget() => 'Calendar',
   TasksTarget() => 'Tasks',
   ChangesTarget(:final name) => 'Changes in $name',
-  IssuesTarget() => 'Issues',
+  IssuesTarget(:final section, :final name) => _scoped('Issues', section, name),
+  PullsTarget(:final section, :final name) => _scoped('Pull requests', section, name),
+  CodeTarget(:final section, :final name) => _scoped('Code', section, name),
+  RunsTarget(:final section, :final name) => _scoped('CI runs', section, name),
+  RunDetailTarget(:final section, :final name, :final workflow, :final run) => _scoped(
+    '${workflow ?? 'Run'} #$run',
+    section,
+    name,
+  ),
   AdminTarget(:final repo) => 'Manage $repo',
 };
+
+// A section's view named after its section, but for Local's.
+String _scoped(String view, String section, String name) =>
+    section == localSection ? view : '$view: $name';
 
 IconData tabIcon(TabTarget target) => switch (target) {
   PageTarget() => Icons.description_outlined,
@@ -463,6 +490,9 @@ IconData tabIcon(TabTarget target) => switch (target) {
   TasksTarget() => Icons.check_circle_outline,
   ChangesTarget() => Icons.update,
   IssuesTarget() => Icons.adjust,
+  PullsTarget() => Icons.call_split,
+  CodeTarget() => Icons.code,
+  RunsTarget() || RunDetailTarget() => Icons.play_circle_outline,
   AdminTarget() => Icons.admin_panel_settings_outlined,
 };
 
@@ -633,13 +663,13 @@ class TabFace extends StatelessWidget {
       // As wide as the strip gives it.
       child: SizedBox(
         width: double.infinity,
-        height: Space.tabHeight - Space.xs,
+        height: tabHeightOf(context) - Space.xs,
         child: Stack(
           children: [
             Positioned.fill(
               child: AnimatedContainer(
                 duration: Motion.colour,
-                margin: const EdgeInsets.only(right: 2),
+                margin: const EdgeInsets.only(right: Space.xxs),
                 decoration: BoxDecoration(
                   color: active ? palette.page : palette.sidebar,
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radius)),
@@ -672,7 +702,7 @@ class TabFace extends StatelessWidget {
                 onPressed: onSelect,
                 onMiddleClick: onClose,
                 focusNode: focusNode,
-                fill: const Color(0x00000000),
+                fill: Palette.clear,
                 selected: false,
                 padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
                 child: Row(
@@ -684,7 +714,7 @@ class TabFace extends StatelessWidget {
                           : Text(
                               emoji!,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 12),
+                              style: const TextStyle(fontSize: Font.small),
                             ),
                     ),
                     const SizedBox(width: 6),
@@ -694,7 +724,7 @@ class TabFace extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: Font.ui - 1,
+                          fontSize: Font.small,
                           color: active ? palette.text : palette.muted,
                           fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                         ),
@@ -710,7 +740,7 @@ class TabFace extends StatelessWidget {
                           child: Pressable(
                             onPressed: showClose ? onClose : null,
                             label: 'Close $title',
-                            padding: const EdgeInsets.all(2),
+                            padding: const EdgeInsets.all(Space.xxs),
                             child: Icon(Icons.close, size: 13, color: palette.muted),
                           ),
                         ),

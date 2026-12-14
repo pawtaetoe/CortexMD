@@ -114,9 +114,9 @@ class SettingsView extends StatelessWidget {
                 builder: (context, progress, _) => SettingsRow(
                   label: 'Import from Notion',
                   detail:
-                      'Choose the zip Notion exports as Markdown & CSV. Its pages land where '
-                      'New page puts them; importing the same zip again picks up where it '
-                      'stopped.',
+                      'Export from Notion as “Markdown & CSV”, then choose that one file. Its '
+                      'pages land where New page puts them; importing the same file again picks '
+                      'up where it stopped.',
                   child: LabelButton(
                     'Import from Notion…',
                     busy: progress != null,
@@ -136,7 +136,7 @@ class SettingsView extends StatelessWidget {
             ),
             const SizedBox(height: Space.xs),
             Text(
-              'Your pages are Markdown files${isPhone(context) ? '' : ' in your notes folder'}, '
+              'Your pages are plain text files${isPhone(context) ? '' : ' in your notes folder'}, '
               'readable by any editor and by AI agents.',
               style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
             ),

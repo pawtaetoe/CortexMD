@@ -94,6 +94,9 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
       case LogicalKeyboardKey.keyB:
         editor.toggleBlockType(handle.lineId, BlockType.quote);
         return KeyEventResult.handled;
+      // The selected text made inline math, as the toolbar's button does.
+      case LogicalKeyboardKey.keyM:
+        if (editor.selectionToMath()) return KeyEventResult.handled;
     }
     // Ctrl+Shift+7, 8 and 9: numbered, bulleted and to-do lists.
     final list = switch (_digit(event)) {
@@ -163,6 +166,12 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyS when shift:
         editor.toggleMark(Mark.strike);
+        return KeyEventResult.handled;
+      // A link on the selection. With none selected the key goes on to the command palette.
+      case LogicalKeyboardKey.keyK when !shift && editor.selection?.isCollapsed == false:
+        final rect = editor.selectionRect();
+        if (rect == null) break;
+        editor.openPanel(LinkPanel(rect));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.backspace || LogicalKeyboardKey.delete when acrossLines:
         return done(editor.deleteSelection());

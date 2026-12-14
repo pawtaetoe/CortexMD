@@ -1,6 +1,6 @@
 // The command palette (Ctrl+K, ⌘K on macOS, docs/03 §4 item 6): recent pages and commands, and a search
-// box over app-core's search. Its backdrop fades in and its panel grows from 0.98 over
-// 120 ms (a fade alone under reduced motion); ↑/↓ or the pointer select, Enter opens or runs
+// box over app-core's search. It pops open and closed on `Motion.popSpring` (a fade alone
+// under reduced motion, or on a phone); ↑/↓ or the pointer select, Enter opens or runs
 // (before a search answers, the top result once it does), Esc closes. Results sit under
 // Recent, Pages and Commands headings.
 import 'package:flutter/material.dart';
@@ -17,6 +17,8 @@ import '../tokens.dart';
 const _panelWidth = 576.0;
 const _resultExtent = 52.0;
 const _headingExtent = 28.0;
+// A line's height as a share of its text size.
+const _line = 1.25;
 const _shownResults = 8;
 
 class PaletteLayer extends StatelessWidget {
@@ -38,68 +40,59 @@ class PaletteLayer extends StatelessWidget {
       valueListenable: palette.open,
       builder: (context, open, _) => _PaletteMotion(
         open: open,
-        grow: !fullScreen,
-        child: CommandPalette(palette: palette, onOpen: onOpen, fullScreen: fullScreen),
+        builder: (shown) =>
+            CommandPalette(palette: palette, onOpen: onOpen, shown: shown, fullScreen: fullScreen),
       ),
     );
   }
 }
 
-// Keeps the palette up while it fades out, then takes it away.
+// Runs the palette's pop and keeps it up while it closes, then takes it away.
 class _PaletteMotion extends StatefulWidget {
-  const _PaletteMotion({required this.open, required this.grow, required this.child});
+  const _PaletteMotion({required this.open, required this.builder});
 
   final bool open;
-  // Whether it grows from 0.98 as it fades in.
-  final bool grow;
-  final Widget child;
+  final Widget Function(Animation<double> shown) builder;
 
   @override
   State<_PaletteMotion> createState() => _PaletteMotionState();
 }
 
 class _PaletteMotionState extends State<_PaletteMotion> with SingleTickerProviderStateMixin {
-  late final _motion = AnimationController(vsync: this, duration: Motion.overlay);
-  late final _eased = CurvedAnimation(parent: _motion, curve: Motion.curve);
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.open) _motion.value = 1;
-  }
+  late final _motion = AnimationController(vsync: this, value: widget.open ? 1 : 0)
+    ..addStatusListener(_settled);
 
   @override
   void didUpdateWidget(_PaletteMotion old) {
     super.didUpdateWidget(old);
     if (widget.open == old.open) return;
-    widget.open ? _motion.forward() : _motion.reverse();
+    final target = widget.open ? 1.0 : 0.0;
+    // Reduced motion: a short, even fade, from where it shows.
+    if (Motion.reduced(context)) {
+      _motion.animateTo(target, duration: Motion.overlay, curve: Curves.linear);
+      return;
+    }
+    // From where it shows, at the speed it has, so a quick close or reopen turns smoothly.
+    _motion.animateWith(Motion.pop(_motion.value, target, _motion.velocity));
+  }
+
+  // Taken away once closed.
+  void _settled(AnimationStatus status) {
+    if (_motion.value == 0) setState(() {});
   }
 
   @override
   void dispose() {
-    _eased.dispose();
     _motion.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final reduced = Motion.reduced(context) || !widget.grow;
-    return AnimatedBuilder(
-      animation: _motion,
-      child: widget.child,
-      builder: (context, child) {
-        if (_motion.isDismissed) return const SizedBox.shrink();
-        final scale = reduced ? 1.0 : Motion.menuScale + (1 - Motion.menuScale) * _eased.value;
-        return IgnorePointer(
-          ignoring: !widget.open,
-          child: FadeTransition(
-            opacity: _eased,
-            child: Transform.scale(scale: scale, alignment: Alignment.topCenter, child: child),
-          ),
-        );
-      },
-    );
+    if (!widget.open && !_motion.isAnimating && _motion.value == 0) {
+      return const SizedBox.shrink();
+    }
+    return IgnorePointer(ignoring: !widget.open, child: widget.builder(_motion));
   }
 }
 
@@ -108,11 +101,14 @@ class CommandPalette extends StatefulWidget {
     super.key,
     required this.palette,
     required this.onOpen,
+    required this.shown,
     this.fullScreen = false,
   });
 
   final PaletteState palette;
   final PageOpener onOpen;
+  // How far it has popped open: its panel grows with it and the rest fades with it.
+  final Animation<double> shown;
   final bool fullScreen;
 
   @override
@@ -225,44 +221,53 @@ class _CommandPaletteState extends State<CommandPalette> {
   @override
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
-    if (widget.fullScreen) return _screen(colours);
+    if (widget.fullScreen) return FadeTransition(opacity: widget.shown, child: _screen(colours));
     return Stack(
       children: [
         Positioned.fill(
           child: GestureDetector(
             onTap: _palette.hide,
-            child: ColoredBox(color: colours.backdrop),
+            child: FadeTransition(
+              opacity: widget.shown,
+              child: ColoredBox(color: colours.backdrop),
+            ),
           ),
         ),
         Align(
           alignment: const Alignment(0, -0.76),
-          child: Semantics(
-            scopesRoute: true,
-            namesRoute: true,
-            explicitChildNodes: true,
-            label: 'Command palette',
-            child: Container(
-              width: _panelWidth,
-              margin: const EdgeInsets.symmetric(horizontal: Space.lg),
-              decoration: BoxDecoration(
-                color: colours.raised,
-                borderRadius: BorderRadius.circular(Space.radiusLg),
-                border: Border.all(color: colours.border),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x331C1917), blurRadius: 48, offset: Offset(0, 24)),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Material(
-                type: MaterialType.transparency,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _field(colours),
-                    Divider(height: 1, thickness: 1, color: colours.border),
-                    _Results(palette: _palette, onChoose: _choose),
-                  ],
+          child: PopIn(
+            progress: widget.shown,
+            origin: Alignment.topCenter,
+            towards: 1,
+            child: Semantics(
+              scopesRoute: true,
+              namesRoute: true,
+              explicitChildNodes: true,
+              label: 'Command palette',
+              child: Container(
+                width: _panelWidth,
+                margin: const EdgeInsets.all(Space.lg),
+                decoration: BoxDecoration(
+                  color: colours.raised,
+                  borderRadius: BorderRadius.circular(Space.radiusLg),
+                  border: Border.all(color: colours.border),
+                  boxShadow: Elevation.overlay(colours),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _field(colours),
+                      Divider(height: 1, thickness: 1, color: colours.border),
+                      // Shrinks to the window, so large text scrolls the list.
+                      Flexible(
+                        child: _Results(palette: _palette, onChoose: _choose),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -285,6 +290,11 @@ class _Results extends StatelessWidget {
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: colours.muted);
+    // Rows grow by what their lines grow at the reader's text size, so none is cut off.
+    final scaler = MediaQuery.textScalerOf(context);
+    double grown(double extent, double text) => extent + (scaler.scale(text) - text) * _line;
+    final resultExtent = grown(_resultExtent, Font.ui + Font.small);
+    final headingExtent = grown(_headingExtent, Font.small);
     return ValueListenableBuilder<PaletteResults>(
       valueListenable: palette.results,
       builder: (context, results, _) {
@@ -310,9 +320,9 @@ class _Results extends StatelessWidget {
         }
         final list = ListView.builder(
           shrinkWrap: !fill,
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: Space.tight),
           itemExtentBuilder: (row, _) =>
-              row >= rows.length ? null : (rows[row] is String ? _headingExtent : _resultExtent),
+              row >= rows.length ? null : (rows[row] is String ? headingExtent : resultExtent),
           itemCount: rows.length,
           // A drag through a phone's results puts its keyboard away.
           keyboardDismissBehavior: fill
@@ -340,17 +350,19 @@ class _Results extends StatelessWidget {
           children: [
             if (hint != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(Space.lg, 14, Space.lg, 6),
+                padding: const EdgeInsets.fromLTRB(Space.lg, 14, Space.lg, Space.tight),
                 child: Semantics(liveRegion: true, child: hint),
               ),
             if (items.isNotEmpty)
               fill
                   ? Expanded(child: list)
-                  : ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxHeight: _resultExtent * _shownResults + _headingExtent * 2 + Space.md,
+                  : Flexible(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: resultExtent * _shownResults + headingExtent * 2 + Space.md,
+                        ),
+                        child: list,
                       ),
-                      child: list,
                     ),
           ],
         );
@@ -452,8 +464,8 @@ class ResultRow extends StatelessWidget {
           onTap: onTap,
           onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,
           child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            margin: const EdgeInsets.symmetric(horizontal: Space.tight),
+            padding: const EdgeInsets.symmetric(horizontal: Space.snug),
             decoration: BoxDecoration(
               color: selected ? colours.codeFill : null,
               borderRadius: BorderRadius.circular(Space.radius),

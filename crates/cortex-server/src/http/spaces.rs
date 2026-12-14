@@ -1,6 +1,6 @@
 // Shared spaces (docs/06 §2, §6, §8): `POST /api/v1/spaces`, and on `/vaults/{vault_id}`
-// the owner's rename, agent access, archive, delete and transfer, plus presence and Recent
-// Changes for any member. New routes speak camelCase.
+// the owner's rename, agent access, archive, delete, transfer and repository links, plus
+// presence and Recent Changes for any member. New routes speak camelCase.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,6 +42,12 @@ pub struct SpaceEdit {
 #[derive(Deserialize)]
 pub struct Transfer {
     user: String,
+}
+
+// The space's linked GitHub repositories, `owner/name`; a link's body and its answer.
+#[derive(Deserialize, Serialize)]
+pub struct Repos {
+    repos: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +147,31 @@ pub async fn transfer(
     blocking(move || Ok(directory.transfer_space(&session.user, &vault_id, &transfer.user)?))
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn link_repos(
+    State(state): State<AppState>,
+    Extension(session): Extension<DeviceSession>,
+    Path(vault_id): Path<String>,
+    Json(link): Json<Repos>,
+) -> Result<Json<Repos>, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let repos =
+        blocking(move || Ok(directory.link_space_repos(&session.user, &vault_id, &link.repos)?))
+            .await?;
+    Ok(Json(Repos { repos }))
+}
+
+pub async fn unlink_repo(
+    State(state): State<AppState>,
+    Extension(session): Extension<DeviceSession>,
+    Path((vault_id, owner, name)): Path<(String, String, String)>,
+) -> Result<Json<Repos>, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let repo = format!("{owner}/{name}");
+    let repos =
+        blocking(move || Ok(directory.unlink_space_repo(&session.user, &vault_id, &repo)?)).await?;
+    Ok(Json(Repos { repos }))
 }
 
 pub async fn presence(

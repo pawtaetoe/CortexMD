@@ -89,13 +89,13 @@ class _DiagramViewState extends State<DiagramView> {
             ),
           ),
           if (error.isNotEmpty) _Details(text: error, palette: palette),
-          CodeBox(text: widget.source, label: 'Mermaid', palette: palette),
+          CodeBox(text: widget.source, label: 'Diagram', palette: palette),
         ],
       );
     }
     final svg = _svg;
     return Semantics(
-      label: 'Mermaid diagram',
+      label: 'Diagram',
       image: true,
       child: svg == null
           ? SizedBox(

@@ -115,7 +115,7 @@ class _Choice<T> extends StatelessWidget {
 Widget _remove(BuildContext context, String spoken, VoidCallback onPressed) => Pressable(
   onPressed: onPressed,
   label: spoken,
-  padding: const EdgeInsets.all(6),
+  padding: const EdgeInsets.all(Space.tight),
   child: Icon(Icons.close, size: 15, color: Palette.of(context).muted),
 );
 
@@ -303,7 +303,7 @@ class _FilterTextState extends State<_FilterText> {
         isDense: true,
         hintText: 'Value',
         hintStyle: TextStyle(color: palette.faint),
-        contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
       ),
     );
   }

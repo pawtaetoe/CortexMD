@@ -325,6 +325,9 @@ abstract interface class Backend implements EditorBackend {
   // Shows the page's file in the system's file manager; desktop only.
   Future<void> revealPage(String path);
 
+  // Opens a github.com page in the browser; a phone throws code UNSUPPORTED.
+  Future<void> openGitHubLink(String url);
+
   // Agent access (docs/02 §6): the local MCP endpoint agents on this device use.
   Future<AgentAccess> agentAccess();
 
@@ -775,6 +778,9 @@ class RustBackend implements Backend {
   Future<void> revealPage(String path) => _app.revealPage(path: path);
 
   @override
+  Future<void> openGitHubLink(String url) => _app.openGithubLink(url: url);
+
+  @override
   Future<AgentAccess> agentAccess() => _app.agentAccess();
 
   @override
@@ -850,3 +856,6 @@ class RustBackend implements Backend {
 // Words for a failed call: app-core's own, else a plain fallback.
 String failureWords(Object error) =>
     error is BridgeError ? error.message : 'Something went wrong. Try again.';
+
+// Whether `error` is GitHub being out of reach.
+bool isOffline(Object error) => error is BridgeError && error.code == 'SERVER_OFFLINE';

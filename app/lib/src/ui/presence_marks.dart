@@ -47,7 +47,7 @@ class EditorsDot extends StatelessWidget {
         message: words,
         excludeFromSemantics: true,
         child: Padding(
-          padding: const EdgeInsets.only(left: 6),
+          padding: const EdgeInsets.only(left: Space.tight),
           child: _FadeIn(child: _Dot(ring: true)),
         ),
       ),

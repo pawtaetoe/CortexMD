@@ -86,9 +86,7 @@ class ImportProgressCard extends StatelessWidget {
           color: palette.raised,
           borderRadius: BorderRadius.circular(Space.radius + 2),
           border: Border.all(color: palette.border),
-          boxShadow: const [
-            BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
-          ],
+          boxShadow: Elevation.overlay(palette),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -201,9 +199,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                 color: palette.raised,
                 borderRadius: BorderRadius.circular(Space.radius + 2),
                 border: Border.all(color: error ? palette.error : palette.border),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
-                ],
+                boxShadow: Elevation.overlay(palette),
               ),
               child: Material(
                 type: MaterialType.transparency,

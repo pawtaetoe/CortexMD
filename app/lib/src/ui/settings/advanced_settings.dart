@@ -1,13 +1,11 @@
 // Settings → Advanced: what developers use, folded away so the rest of Settings reads plainly.
-// Opening it shows Issues and Manage repository once a repository is connected, the GitHub
-// tokens and repositories, agent access on this computer, and, while signed in to a server,
-// the agent tokens.
+// Opening it shows the GitHub tokens and the repositories linked in sidebar sections, agent
+// access on this computer, and, while signed in to a server, the agent tokens.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
 import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
@@ -45,8 +43,11 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final workspace = widget.workspace;
+    // A heading screen readers can jump to, that says whether it is open.
     final heading = Semantics(
+      header: true,
       expanded: _open,
+      label: 'Advanced',
       child: Pressable(
         onPressed: _toggle,
         padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.sm),
@@ -56,12 +57,14 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Advanced',
-                    style: TextStyle(
-                      fontSize: Font.body + 1,
-                      fontWeight: FontWeight.w600,
-                      color: palette.text,
+                  ExcludeSemantics(
+                    child: Text(
+                      'Advanced',
+                      style: TextStyle(
+                        fontSize: Font.body + 1,
+                        fontWeight: FontWeight.w600,
+                        color: palette.text,
+                      ),
                     ),
                   ),
                   const SizedBox(height: Space.xs),
@@ -87,23 +90,6 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ValueListenableBuilder<bool>(
-            valueListenable: workspace.issues.connected,
-            builder: (context, connected, _) => !connected
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: Space.lg),
-                    child: Wrap(
-                      spacing: Space.sm,
-                      runSpacing: Space.sm,
-                      children: [
-                        LabelButton('Open issues', onPressed: workspace.openIssues),
-                        for (final repo in workspace.issues.repos.value)
-                          LabelButton('Manage $repo', onPressed: () => workspace.openAdmin(repo)),
-                      ],
-                    ),
-                  ),
-          ),
           GitHubSettingsSection(workspace: workspace),
           // A phone runs no endpoint for agents.
           if (onComputer(context)) AgentAccessSection(workspace: workspace),
@@ -121,15 +107,7 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           heading,
-          // At full height at once, fading in; nothing animates height.
-          if (_open)
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: Motion.overlay,
-              curve: Motion.curve,
-              builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
-              child: body,
-            ),
+          Reveal(open: _open, child: body),
         ],
       ),
     );

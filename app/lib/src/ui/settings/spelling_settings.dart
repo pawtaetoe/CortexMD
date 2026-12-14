@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/spell.dart';
 import '../../state/spelling.dart';
-import '../pressable.dart';
+import '../menu_button.dart';
+import '../popup.dart';
 import '../tokens.dart';
 import 'language_names.dart';
 import 'settings_parts.dart';
@@ -76,34 +77,19 @@ class _LanguagePicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     final system = 'System (${languageName(languages.system)})';
     final current = chosen == null ? system : languageName(chosen!);
-    Widget item(String? language, String name) => MenuItemButton(
-      onPressed: () => onChosen(language),
-      trailingIcon: language == chosen ? Icon(Icons.check, size: 16, color: palette.muted) : null,
-      child: Text(name, style: const TextStyle(fontSize: Font.ui)),
-    );
-    return MenuAnchor(
-      menuChildren: [
-        item(null, system),
-        for (final language in languages.available) item(language, languageName(language)),
-      ],
-      builder: (context, menu, _) => Pressable(
-        onPressed: enabled ? () => menu.isOpen ? menu.close() : menu.open() : null,
-        label: 'Language: $current',
-        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              current,
-              style: TextStyle(fontSize: Font.ui, color: enabled ? palette.text : palette.faint),
-            ),
-            const SizedBox(width: Space.xs),
-            Icon(Icons.expand_more, size: 16, color: palette.muted),
-          ],
-        ),
+    MenuEntry item(String? language, String name) =>
+        MenuEntry(name, () => onChosen(language), checked: language == chosen);
+    return Semantics(
+      label: 'Language',
+      child: MenuButton(
+        current,
+        enabled: enabled,
+        entries: [
+          item(null, system),
+          for (final language in languages.available) item(language, languageName(language)),
+        ],
       ),
     );
   }

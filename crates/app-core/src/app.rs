@@ -36,7 +36,7 @@ use crate::secret_store::SecretStore;
 use crate::server_events::ServerEvents;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::{Side, Sides};
-use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup};
+use crate::spaces::{Space, SpaceEvent, SpaceManager, SpaceSetup};
 use crate::sync_runner::{SyncEvent, Syncer};
 #[cfg(feature = "desktop")]
 use crate::watcher::VaultWatcher;
@@ -414,21 +414,34 @@ fn syncer(
     )
 }
 
+// The spaces' linked repositories; a name the server kept that won't parse is skipped.
+fn space_repos(spaces: &[Space]) -> Vec<github_sync::RepoName> {
+    spaces
+        .iter()
+        .flat_map(|space| &space.repos)
+        .filter_map(|repo| github_sync::RepoName::parse(repo))
+        .collect()
+}
+
 // The spaces and pages shared with the user on this device; the window hears them listed,
-// removed and synced. Unsynced edits of a removed root go to the Server side, the user's
-// personal vault.
+// removed and synced, and the GitHub mirror follows their links. Unsynced edits of a removed
+// root go to the Server side, the user's personal vault.
 fn space_manager(
     sink: &Arc<dyn EventSink>,
-    (link, sides): (&Arc<ServerLink>, &Sides),
+    (link, sides, github): (&Arc<ServerLink>, &Sides, &Arc<GitHubWork>),
     (data_dir, index_cache): (&Path, &Path),
     device_id: &str,
     runtime: &Handle,
 ) -> Arc<SpaceManager> {
     let sink = Arc::clone(sink);
+    let github = Arc::clone(github);
     let notify = Arc::new(move |event: SpaceEvent| {
         let sink = sink.as_ref();
         match event {
-            SpaceEvent::Listed(spaces) => emit(sink, SPACES_CHANGED, spaces),
+            SpaceEvent::Listed(spaces) => {
+                github.set_space_repos(space_repos(&spaces));
+                emit(sink, SPACES_CHANGED, spaces);
+            }
             SpaceEvent::SharedListed(roots) => emit(sink, SHARED_CHANGED, roots),
             SpaceEvent::SharedPages(pages) => emit(sink, SHARED_PAGES_CHANGED, pages),
             SpaceEvent::Removed {
@@ -519,7 +532,7 @@ impl App {
         let peers = PeerBook::load(&data_dir);
         let spaces = space_manager(
             &sink,
-            (&server, &sides),
+            (&server, &sides, &github),
             (&data_dir, &server_index_cache),
             &device_id,
             &runtime,
@@ -586,6 +599,9 @@ impl App {
     // Starts what runs in the background once the vaults are open.
     fn launch(&self, root: Option<PathBuf>, server_root: Option<PathBuf>, options: StartOptions) {
         self.github.launch();
+        // The kept spaces' links, before the server lists them again.
+        self.github
+            .set_space_repos(space_repos(&self.spaces.list()));
         self.github_admin.launch();
         if let Some(root) = root {
             self.attach(&root);

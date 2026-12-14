@@ -17,7 +17,7 @@ class ReadOnlyBanner extends StatelessWidget {
       liveRegion: true,
       container: true,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.snug),
         decoration: BoxDecoration(
           color: palette.accent.withAlpha(22),
           border: Border(bottom: BorderSide(color: palette.accent.withAlpha(60))),

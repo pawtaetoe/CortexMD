@@ -348,7 +348,7 @@ class FakeGitHub implements GitHubCalls {
     final summary = pullList.firstWhere((each) => each.pull == pull);
     return PullDetail(
       summary: summary,
-      body: 'Keeps all-day events in the week view.\n\nTested on Linux.',
+      body: editedBody ?? 'Keeps all-day events in the week view.\n\nTested on Linux.',
       createdAt: '2026-12-01T09:00:00Z',
       comments: [
         const IssueComment(
@@ -428,6 +428,7 @@ class FakeGitHub implements GitHubCalls {
   @override
   Future<List<BranchInfo>> branches(String repo) async {
     branchReads.add(repo);
+    _live();
     final failure = branchFailure;
     if (failure != null) throw failure;
     return branchList;
@@ -476,6 +477,273 @@ class FakeGitHub implements GitHubCalls {
       for (final each in runList)
         if (repos.contains(each.repo)) each,
     ];
+  }
+
+  // Phase D: pull requests, runs and branches
+
+  // Set to make every live read and write below fail as when GitHub can't be reached.
+  var liveOffline = false;
+  // Refuses the next write of that name (createPull, editPull, mergePull, createBranch,
+  // deleteBranch, rerunRun, rerunFailedJobs or cancelRun), as a 403 or a 409 does.
+  final writeFailures = <String, BridgeError>{};
+
+  void _live() {
+    if (liveOffline) {
+      throw const BridgeError(code: 'SERVER_OFFLINE', message: 'GitHub can’t be reached.');
+    }
+  }
+
+  void _write(String name) {
+    _live();
+    final failure = writeFailures.remove(name);
+    if (failure != null) throw failure;
+  }
+
+  // What the Merge box reads, by pull request; this one when a pull request has none set.
+  final liveOf = <String, PullLive>{};
+  var defaultLive = const PullLive(
+    headSha: 'f00dfeed1234',
+    headRepo: 'octo/notes',
+    mergeable: true,
+    mergeableState: 'clean',
+    mergeMethods: ['merge', 'squash', 'rebase'],
+    canDeleteBranch: true,
+    mergeTitle: 'Merge pull request #21 from octo/feature/week',
+    mergeMessage: 'Week view keeps all-day events',
+    squashTitle: 'Week view keeps all-day events (#21)',
+    squashMessage: '* Keep all-day events\n* Fix the week header',
+  );
+  final liveReads = <String>[];
+
+  @override
+  Future<PullLive> pullLive(String pull) async {
+    _live();
+    liveReads.add(pull);
+    return liveOf[pull] ?? defaultLive;
+  }
+
+  final createdPulls =
+      <({String repo, String base, String head, String title, String body, bool draft})>[];
+
+  @override
+  Future<String> createPull(
+    String repo,
+    String base,
+    String head,
+    String title,
+    String body, {
+    required bool draft,
+  }) async {
+    _write('createPull');
+    createdPulls.add((repo: repo, base: base, head: head, title: title, body: body, draft: draft));
+    final number = 30 + createdPulls.length;
+    pullList = [
+      pullOf(number, title, repo: repo, head: head, draft: draft, checks: null),
+      ...pullList,
+    ];
+    return '$repo#$number';
+  }
+
+  final pullEdits = <(String, PullEdit)>[];
+
+  @override
+  Future<PullDetail> editPull(String pull, PullEdit edit) async {
+    _write('editPull');
+    pullEdits.add((pull, edit));
+    final was = pullList.firstWhere((each) => each.pull == pull);
+    final next = PullSummary(
+      pull: was.pull,
+      title: edit.title ?? was.title,
+      state: edit.state ?? was.state,
+      draft: was.draft,
+      author: was.author,
+      head: was.head,
+      base: edit.base ?? was.base,
+      review: was.review,
+      checks: was.checks,
+      updatedAt: was.updatedAt,
+      pending: false,
+    );
+    _replace(next);
+    editedBody = edit.body ?? editedBody;
+    return _detailOf(next);
+  }
+
+  // The description once edited; null while the original stands.
+  String? editedBody;
+
+  final merges =
+      <
+        ({
+          String pull,
+          String method,
+          String sha,
+          String? title,
+          String? message,
+          bool deleteBranch,
+        })
+      >[];
+
+  @override
+  Future<PullDetail> mergePull(
+    String pull,
+    String method,
+    String sha, {
+    String? title,
+    String? message,
+    required bool deleteBranch,
+  }) async {
+    _write('mergePull');
+    merges.add((
+      pull: pull,
+      method: method,
+      sha: sha,
+      title: title,
+      message: message,
+      deleteBranch: deleteBranch,
+    ));
+    final was = pullList.firstWhere((each) => each.pull == pull);
+    final next = PullSummary(
+      pull: was.pull,
+      title: was.title,
+      state: 'merged',
+      draft: was.draft,
+      author: was.author,
+      head: was.head,
+      base: was.base,
+      review: was.review,
+      checks: was.checks,
+      updatedAt: was.updatedAt,
+      pending: false,
+    );
+    _replace(next);
+    if (deleteBranch) {
+      branchList = [
+        for (final each in branchList)
+          if (each.name != was.head) each,
+      ];
+    }
+    return _detailOf(next);
+  }
+
+  void _replace(PullSummary next) =>
+      pullList = [for (final each in pullList) each.pull == next.pull ? next : each];
+
+  PullDetail _detailOf(PullSummary summary) => PullDetail(
+    summary: summary,
+    body: editedBody ?? 'Keeps all-day events in the week view.\n\nTested on Linux.',
+    createdAt: '2026-12-01T09:00:00Z',
+    comments: const [],
+    changes: const [],
+  );
+
+  var commitList = const [
+    PullCommit(
+      sha: 'abcdef1234567',
+      title: 'Keep all-day events',
+      author: 'grace',
+      authoredAt: '2026-12-01T09:00:00Z',
+    ),
+    PullCommit(
+      sha: '1234567abcdef',
+      title: 'Fix the week header',
+      author: 'ada',
+      authoredAt: '2026-12-01T11:00:00Z',
+    ),
+  ];
+
+  @override
+  Future<List<PullCommit>> pullCommits(String pull) async {
+    _live();
+    return commitList;
+  }
+
+  @override
+  Future<List<RunInfo>> pullChecks(String pull) async {
+    _live();
+    return runList.where((each) => each.branch == 'main' || each.branch == 'feature/week').toList();
+  }
+
+  // The jobs of each run by id, and each job's log by id.
+  final jobsOf = <int, List<JobInfo>>{};
+  final logOf = <int, JobLog>{};
+  final jobReads = <int>[];
+  final logReads = <int>[];
+
+  @override
+  Future<List<JobInfo>> runJobs(String repo, int run) async {
+    _live();
+    jobReads.add(run);
+    return jobsOf[run] ?? const [];
+  }
+
+  @override
+  Future<JobLog> jobLog(String repo, int job) async {
+    _live();
+    logReads.add(job);
+    final log = logOf[job];
+    if (log == null) throw const BridgeError(code: 'NOT_FOUND', message: 'No log yet.');
+    return log;
+  }
+
+  // Run actions asked for, in words: `rerun 301`, `rerun failed 301`, `cancel 301`.
+  final runActions = <String>[];
+
+  @override
+  Future<void> rerunRun(String repo, int run) async {
+    _write('rerunRun');
+    runActions.add('rerun $run');
+  }
+
+  @override
+  Future<void> rerunFailedJobs(String repo, int run) async {
+    _write('rerunFailedJobs');
+    runActions.add('rerun failed $run');
+  }
+
+  @override
+  Future<void> cancelRun(String repo, int run) async {
+    _write('cancelRun');
+    runActions.add('cancel $run');
+  }
+
+  final createdBranches = <(String, String)>[];
+  final deletedBranches = <String>[];
+
+  @override
+  Future<BranchInfo> createBranch(String repo, String name, String from) async {
+    _write('createBranch');
+    createdBranches.add((name, from));
+    // A branch made from a branch points at its sha; from a sha, at that sha.
+    final source = branchList.where((each) => each.name == from).firstOrNull;
+    final made = BranchInfo(
+      repo: repo,
+      name: name,
+      sha: source?.sha ?? from,
+      committedAt: '2026-12-14T09:00:00Z',
+      protected: false,
+      isDefault: false,
+    );
+    branchList = [...branchList, made];
+    return made;
+  }
+
+  @override
+  Future<String> deleteBranch(String repo, String name) async {
+    _write('deleteBranch');
+    final gone = branchList.firstWhere((each) => each.name == name);
+    if (gone.isDefault || gone.protected) {
+      throw const BridgeError(
+        code: 'POLICY_DENIED',
+        message: 'The default and protected branches can’t be deleted.',
+      );
+    }
+    deletedBranches.add(name);
+    branchList = [
+      for (final each in branchList)
+        if (each.name != name) each,
+    ];
+    return gone.sha;
   }
 }
 

@@ -150,10 +150,18 @@ class SettingsField extends StatelessWidget {
     this.keyboardType,
     this.autofillHints,
     this.suffix,
+    this.minLines,
+    this.maxLines = 1,
+    this.onChanged,
   });
 
   final TextEditingController controller;
+  // Heard on what the user types, not on text set from code.
+  final ValueChanged<String>? onChanged;
   final FocusNode? focusNode;
+  // A longer text's box: it opens `minLines` tall and grows to `maxLines` (null: no limit).
+  final int? minLines;
+  final int? maxLines;
   // Stops typing past this many characters.
   final int? maxLength;
   final bool autofocus;
@@ -187,10 +195,13 @@ class SettingsField extends StatelessWidget {
           controller: controller,
           focusNode: focusNode,
           onSubmitted: onSubmitted,
+          onChanged: onChanged,
           autofocus: autofocus,
           obscureText: obscure,
           maxLength: maxLength,
-          keyboardType: keyboardType,
+          minLines: minLines,
+          maxLines: obscure ? 1 : maxLines,
+          keyboardType: maxLines == 1 ? keyboardType : TextInputType.multiline,
           autofillHints: autofillHints,
           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,

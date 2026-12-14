@@ -856,3 +856,6 @@ class RustBackend implements Backend {
 // Words for a failed call: app-core's own, else a plain fallback.
 String failureWords(Object error) =>
     error is BridgeError ? error.message : 'Something went wrong. Try again.';
+
+// Whether `error` is GitHub being out of reach.
+bool isOffline(Object error) => error is BridgeError && error.code == 'SERVER_OFFLINE';

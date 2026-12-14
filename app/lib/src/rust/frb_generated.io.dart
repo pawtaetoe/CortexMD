@@ -9,6 +9,7 @@ import 'api/diagram.dart';
 import 'api/files.dart';
 import 'api/github.dart';
 import 'api/github_admin.dart';
+import 'api/github_live.dart';
 import 'api/github_pulls.dart';
 import 'api/import.dart';
 import 'api/math.dart';
@@ -196,6 +197,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  BranchInfo dco_decode_branch_info(dynamic raw);
+
+  @protected
   BridgeError dco_decode_bridge_error(dynamic raw);
 
   @protected
@@ -352,6 +356,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BinEntry> dco_decode_list_bin_entry(dynamic raw);
 
   @protected
+  List<BranchInfo> dco_decode_list_branch_info(dynamic raw);
+
+  @protected
   List<CalendarEvent> dco_decode_list_calendar_event(dynamic raw);
 
   @protected
@@ -503,6 +510,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReviewThread> dco_decode_list_review_thread(dynamic raw);
+
+  @protected
+  List<RunInfo> dco_decode_list_run_info(dynamic raw);
 
   @protected
   List<SavedFolderView> dco_decode_list_saved_folder_view(dynamic raw);
@@ -752,6 +762,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RulesetView dco_decode_ruleset_view(dynamic raw);
+
+  @protected
+  RunInfo dco_decode_run_info(dynamic raw);
 
   @protected
   SaveOutcome dco_decode_save_outcome(dynamic raw);
@@ -1026,6 +1039,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  BranchInfo sse_decode_branch_info(SseDeserializer deserializer);
+
+  @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
 
   @protected
@@ -1182,6 +1198,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BinEntry> sse_decode_list_bin_entry(SseDeserializer deserializer);
 
   @protected
+  List<BranchInfo> sse_decode_list_branch_info(SseDeserializer deserializer);
+
+  @protected
   List<CalendarEvent> sse_decode_list_calendar_event(SseDeserializer deserializer);
 
   @protected
@@ -1333,6 +1352,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReviewThread> sse_decode_list_review_thread(SseDeserializer deserializer);
+
+  @protected
+  List<RunInfo> sse_decode_list_run_info(SseDeserializer deserializer);
 
   @protected
   List<SavedFolderView> sse_decode_list_saved_folder_view(SseDeserializer deserializer);
@@ -1582,6 +1604,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RulesetView sse_decode_ruleset_view(SseDeserializer deserializer);
+
+  @protected
+  RunInfo sse_decode_run_info(SseDeserializer deserializer);
 
   @protected
   SaveOutcome sse_decode_save_outcome(SseDeserializer deserializer);
@@ -1863,6 +1888,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_branch_info(BranchInfo self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
 
   @protected
@@ -2019,6 +2047,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_bin_entry(List<BinEntry> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_branch_info(List<BranchInfo> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_calendar_event(List<CalendarEvent> self, SseSerializer serializer);
 
   @protected
@@ -2170,6 +2201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_review_thread(List<ReviewThread> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_run_info(List<RunInfo> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_saved_folder_view(List<SavedFolderView> self, SseSerializer serializer);
@@ -2419,6 +2453,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ruleset_view(RulesetView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_run_info(RunInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_save_outcome(SaveOutcome self, SseSerializer serializer);

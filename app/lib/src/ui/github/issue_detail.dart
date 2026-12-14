@@ -9,7 +9,6 @@ import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
-import '../layout.dart';
 import '../popup.dart';
 import '../pressable.dart';
 import '../settings/settings_parts.dart';
@@ -18,6 +17,7 @@ import '../tokens.dart';
 import 'issue_parts.dart';
 import 'issue_pickers.dart';
 import 'issue_title.dart';
+import 'section_parts.dart';
 
 class IssueDetailPane extends StatefulWidget {
   const IssueDetailPane({
@@ -171,47 +171,31 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     final detail = _detail;
-    final phone = isPhone(context);
-    return Container(
-      // A phone's pane takes the listing's place, at its full width.
-      width: phone ? null : 420,
-      margin: EdgeInsets.only(left: phone ? 0 : Space.md, bottom: Space.lg),
-      decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius + 2),
-        border: Border.all(color: palette.border),
-      ),
-      child: Semantics(
-        container: true,
-        label: 'Issue ${issueNumber(widget.issue)}',
-        child: ListView(
-          padding: const EdgeInsets.all(Space.lg),
-          children: [
-            PanelHeading(
-              detail?.summary.title ?? issueNumber(widget.issue),
-              onClose: () => widget.issues.selected.value = null,
-              editable: detail == null
-                  ? null
-                  : IssueTitle(
-                      title: detail.summary.title,
-                      onSave: (title) => _rename(detail, title),
-                      onRefused: () => widget.workspace.notices.error(
-                        'A title can’t be empty, so the old one stays.',
-                      ),
-                    ),
-            ),
-            if (_failure != null) FailureLine(_failure!),
-            if (detail == null && _failure == null)
-              const Padding(
-                padding: EdgeInsets.only(top: Space.md),
-                child: Skeleton(label: 'Reading the issue', rows: 4),
-              ),
-            if (detail != null) ..._shown(context, detail),
-          ],
+    return DetailPanel(
+      label: 'Issue ${issueNumber(widget.issue)}',
+      children: [
+        PanelHeading(
+          detail?.summary.title ?? issueNumber(widget.issue),
+          onClose: () => widget.issues.selected.value = null,
+          editable: detail == null
+              ? null
+              : IssueTitle(
+                  title: detail.summary.title,
+                  onSave: (title) => _rename(detail, title),
+                  onRefused: () => widget.workspace.notices.error(
+                    'A title can’t be empty, so the old one stays.',
+                  ),
+                ),
         ),
-      ),
+        if (_failure != null) FailureLine(_failure!),
+        if (detail == null && _failure == null)
+          const Padding(
+            padding: EdgeInsets.only(top: Space.md),
+            child: Skeleton(label: 'Reading the issue', rows: 4),
+          ),
+        if (detail != null) ..._shown(context, detail),
+      ],
     );
   }
 
@@ -234,7 +218,11 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
       ),
       if (detail.changes.isNotEmpty) ...[
         const SizedBox(height: Space.md),
-        QueuedChanges(workspace: widget.workspace, issues: widget.issues, changes: detail.changes),
+        QueuedChanges(
+          workspace: widget.workspace,
+          onChanged: widget.issues.mirrorChanged,
+          changes: detail.changes,
+        ),
       ],
       const SizedBox(height: Space.md),
       IssueFieldRow(
@@ -314,45 +302,8 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
         ],
       ),
       const SizedBox(height: Space.lg),
-      for (final comment in detail.comments)
-        Container(
-          margin: const EdgeInsets.only(bottom: Space.sm),
-          padding: const EdgeInsets.all(Space.md),
-          decoration: BoxDecoration(
-            color: palette.codeFill,
-            borderRadius: BorderRadius.circular(Space.radius),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${comment.author ?? 'Someone'}${comment.pending ? ', waiting to send' : ''}',
-                style: meta.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: Space.xs),
-              SelectableText(
-                comment.body,
-                style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text),
-              ),
-            ],
-          ),
-        ),
-      SettingsField(
-        controller: _comment,
-        label: 'Comment',
-        hint: 'Write a comment',
-        onSubmitted: (_) => _sendComment(),
-      ),
-      const SizedBox(height: Space.sm),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: LabelButton(
-          'Comment',
-          tone: ButtonTone.primary,
-          busy: _busy,
-          onPressed: _sendComment,
-        ),
-      ),
+      for (final comment in detail.comments) CommentTile(comment),
+      CommentComposer(controller: _comment, busy: _busy, onSend: _sendComment),
     ];
   }
 }
@@ -460,19 +411,20 @@ class QueuedChanges extends StatelessWidget {
   const QueuedChanges({
     super.key,
     required this.workspace,
-    required this.issues,
+    required this.onChanged,
     required this.changes,
   });
 
   final Workspace workspace;
-  final IssuesState issues;
+  // Reads what changed again, once a conflict is settled.
+  final VoidCallback onChanged;
   final List<QueuedChange> changes;
 
   Future<void> _settle(QueuedChange change, {required bool mine}) async {
     try {
       await workspace.backend.github.resolve(change.opId, mine: mine);
       workspace.notices.say(mine ? 'Your edit will be sent again.' : 'Kept GitHub’s version.');
-      issues.mirrorChanged();
+      onChanged();
     } on Object catch (error) {
       workspace.notices.error(failureWords(error));
     }

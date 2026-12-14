@@ -3,6 +3,7 @@
 // are named `owner/repo#12`, or `owner/repo#local-<uuid>` until GitHub numbers them.
 import '../rust/api/app.dart';
 import '../rust/api/github.dart';
+import '../rust/api/github_live.dart';
 import '../rust/api/github_pulls.dart';
 
 abstract interface class GitHubCalls {
@@ -63,14 +64,20 @@ abstract interface class GitHubCalls {
   // A page titled as the issue, linking back to it.
   Future<LinkedNote> issueNote(String issue);
 
-  // The pull requests of `repos`, newest updated first; `state` open, closed or merged. No
-  // repositories, none.
+  // The pull requests of `repos`, newest updated first; `state` open, closed, merged or all.
+  // No repositories, none.
   Future<List<PullSummary>> pulls(List<String> repos, String state);
 
   Future<PullDetail> pull(String pull);
 
   // Queued; shown pending on the pull request until a refresh sends it.
   Future<QueuedWrite> commentOnPull(String pull, String body);
+
+  // Live from GitHub, so offline it fails with code SERVER_OFFLINE.
+  Future<List<BranchInfo>> branches(String repo);
+
+  // The CI runs of `repos`, newest first, with the work token.
+  Future<List<RunInfo>> runs(List<String> repos);
 }
 
 class RustGitHubCalls implements GitHubCalls {
@@ -161,6 +168,12 @@ class RustGitHubCalls implements GitHubCalls {
   @override
   Future<QueuedWrite> commentOnPull(String pull, String body) =>
       _app.githubCommentOnPull(pull: pull, body: body);
+
+  @override
+  Future<List<BranchInfo>> branches(String repo) => _app.githubBranches(repo: repo);
+
+  @override
+  Future<List<RunInfo>> runs(List<String> repos) => _app.githubRuns(repos: repos);
 }
 
 // `owner/repo#12` → `#12`, or "new" while GitHub hasn't numbered one made offline.

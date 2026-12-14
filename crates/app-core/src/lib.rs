@@ -27,6 +27,7 @@ pub mod github_admin;
 pub mod github_admin_commands;
 mod github_admin_gate;
 pub mod github_commands;
+pub mod github_live;
 mod github_settings;
 mod invitee;
 pub mod join_link;

@@ -9,6 +9,7 @@ import '../core/backend.dart';
 import '../core/device_store.dart';
 import '../core/github_calls.dart';
 import '../rust/api/github.dart';
+import 'section_scope.dart';
 
 enum IssuesMode { list, board }
 
@@ -51,17 +52,16 @@ class IssuesBoard extends IssuesShown {
 
 // One section's Issues and Board (`local` or `space:<slug>`), over the repositories it links.
 class IssuesState {
-  IssuesState(this._github, this.section, this._linked, [this._store]);
+  IssuesState(this._github, this.section, List<String> Function() linked, [this._store])
+    : scope = SectionScope(_github, linked);
 
   final GitHubCalls _github;
   final String section;
-  // The section's links as the workspace knows them now.
-  final List<String> Function() _linked;
   final DeviceStore? _store;
-  // The section's repositories as the view last opened.
-  final repos = ValueNotifier<List<String>>(const []);
-  // The repository filter; null reads every repository of the section.
-  final repo = ValueNotifier<String?>(null);
+  // The section's repositories and the repository filter.
+  final SectionScope scope;
+  late final repos = scope.repos;
+  late final repo = scope.repo;
   final mode = ValueNotifier<IssuesMode>(IssuesMode.list);
   // open, closed or all.
   final state = ValueNotifier<String>('open');
@@ -76,40 +76,20 @@ class IssuesState {
   // Counts the mirror's changes, for the open issue to read again.
   final revision = ValueNotifier<int>(0);
   var _reading = 0;
-  var _opened = false;
 
   String get _projectKey => 'issues-project:$section';
 
-  // The repositories a read covers: the filter's one, else all of the section's.
-  List<String> get _scope => switch (repo.value) {
-    final chosen? => [chosen],
-    null => repos.value,
-  };
-
   // Reads the section's repositories, then their issues.
   Future<void> open() async {
-    final GitHubSettings settings;
+    final ScopeSetup? setup;
     try {
-      settings = await _github.settings();
+      setup = await scope.open();
     } on Object catch (error) {
       shown.value = IssuesFailed('Couldn’t read the GitHub settings. ${failureWords(error)}');
       return;
     }
-    _opened = true;
-    final linked = _linked();
-    if (!listEquals(linked, repos.value)) repos.value = linked;
-    if (!linked.contains(repo.value)) repo.value = null;
-    if (settings.token == 'none') {
-      shown.value = const IssuesSetup(
-        'Add a GitHub token in Settings → Advanced to bring in issues.',
-        inSettings: true,
-      );
-      return;
-    }
-    if (linked.isEmpty) {
-      shown.value = const IssuesSetup(
-        'No repositories are linked here. Link one from this section’s ⋯ menu.',
-      );
+    if (setup != null) {
+      shown.value = IssuesSetup(setup.words, inSettings: setup.inSettings);
       return;
     }
     _readStatus();
@@ -119,12 +99,12 @@ class IssuesState {
 
   // The section's links changed: a view that has been open reads its repositories again.
   void linksChanged() {
-    if (_opened && !listEquals(_linked(), repos.value)) open();
+    if (scope.linksStale) open();
   }
 
   // The token changed: a view that has been open reads again.
   void tokenChanged() {
-    if (_opened) open();
+    if (scope.opened) open();
   }
 
   Future<void> _readStatus() async {
@@ -147,13 +127,13 @@ class IssuesState {
 
   // Reads the listing for the filters now; a newer read wins.
   Future<void> reload() async {
-    final scope = _scope;
-    if (!_opened || scope.isEmpty) return;
+    final reads = scope.reads;
+    if (!scope.opened || reads.isEmpty) return;
     final reading = ++_reading;
     try {
       final IssuesShown next = mode.value == IssuesMode.list
-          ? IssuesList(await _github.issues(scope, state.value, label: label.value))
-          : IssuesBoard(await _github.board(scope, project: activeProject?.id));
+          ? IssuesList(await _github.issues(reads, state.value, label: label.value))
+          : IssuesBoard(await _github.board(reads, project: activeProject?.id));
       if (reading == _reading) shown.value = next;
     } on Object catch (error) {
       if (reading == _reading) shown.value = IssuesFailed(failureWords(error));
@@ -162,8 +142,7 @@ class IssuesState {
 
   // Filters to one repository, or null for all of them.
   void chooseRepo(String? chosen) {
-    if (chosen == repo.value) return;
-    repo.value = chosen;
+    if (!scope.choose(chosen)) return;
     label.value = null;
     selected.value = null;
     shown.value = const IssuesReading();

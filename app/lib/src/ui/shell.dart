@@ -18,7 +18,10 @@ import 'calendar/calendar_view.dart';
 import 'confirm.dart';
 import 'folder/folder_view.dart';
 import 'github/admin_view.dart';
+import 'github/branches_view.dart';
 import 'github/issues_view.dart';
+import 'github/pulls_view.dart';
+import 'github/runs_view.dart';
 import 'history/history_sheet.dart';
 import 'join_sheet.dart';
 import 'keys.dart';
@@ -252,6 +255,9 @@ class MainArea extends StatelessWidget {
       name: name,
     ),
     IssuesTarget(:final section) => IssuesView(workspace: workspace, section: section),
+    PullsTarget(:final section) => PullsView(workspace: workspace, section: section),
+    BranchesTarget(:final section) => BranchesView(workspace: workspace, section: section),
+    RunsTarget(:final section) => RunsView(workspace: workspace, section: section),
     AdminTarget(:final repo) => AdminView(workspace: workspace, repo: repo),
   };
 

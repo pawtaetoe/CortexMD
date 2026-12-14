@@ -8,6 +8,7 @@ import 'agents.dart';
 import 'files.dart';
 import 'github.dart';
 import 'github_admin.dart';
+import 'github_live.dart';
 import 'github_pulls.dart';
 import 'import.dart';
 
@@ -271,6 +272,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<IssueBoard> githubBoard({required List<String> repos, String? project});
 
+  Future<List<BranchInfo>> githubBranches({required String repo});
+
   Future<QueuedWrite> githubComment({required String issue, required String body});
 
   Future<QueuedWrite> githubCommentOnPull({required String pull, required String body});
@@ -314,6 +317,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<GitHubSettings> githubRemoveToken();
 
   Future<void> githubResolve({required String opId, required bool mine});
+
+  Future<List<RunInfo>> githubRuns({required List<String> repos});
 
   Future<AdminSettings> githubSetAdminToken({required String token});
 
@@ -407,6 +412,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<IssuedLink> newLinkCode({required String path, required String id});
 
   Future<void> openChosenVault();
+
+  Future<void> openGithubLink({required String url});
 
   Future<void> openKnownVault({required String root});
 

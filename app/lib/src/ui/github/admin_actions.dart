@@ -12,6 +12,8 @@ import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_details.dart';
 import 'admin_view.dart';
+import 'github_words.dart';
+import 'run_actions.dart';
 
 class ActionsArea extends StatefulWidget {
   const ActionsArea({super.key, required this.workspace, required this.repo});
@@ -33,16 +35,6 @@ class _ActionsAreaState extends State<ActionsArea>
     return (await admin.runs(widget.repo, _page), await admin.workflows(widget.repo));
   }
 
-  static String _state(WorkflowRun run) => switch ((run.status, run.conclusion)) {
-    (_, 'success') => 'Succeeded',
-    (_, 'failure') => 'Failed',
-    (_, 'cancelled') => 'Cancelled',
-    (_, final String other) => other.replaceAll('_', ' '),
-    ('in_progress', _) => 'Running',
-    ('queued', _) => 'Queued',
-    _ => 'Waiting',
-  };
-
   // What started a run, in words; GitHub's own name for one not listed.
   static const _events = {
     'push': 'After a push',
@@ -52,26 +44,18 @@ class _ActionsAreaState extends State<ActionsArea>
   };
 
   Future<void> _rerun(WorkflowRun run) async {
-    await adminAct(
-      widget.workspace,
-      () => widget.workspace.backend.repoAdmin.rerunFailed(widget.repo, run.id),
-      'Re-running the failed jobs of ${run.name ?? 'the run'}.',
-    );
+    await rerunRun(widget.workspace, widget.repo, run.id, run.name);
     await reload();
   }
 
   Future<void> _cancel(WorkflowRun run) async {
-    final sure = await confirm(
+    await cancelRun(
       context,
-      title: 'Cancel ${run.name ?? 'this run'}?',
-      body: 'The run on ${run.branch ?? 'its branch'} stops where it is.',
-      action: 'Cancel run',
-    );
-    if (!sure) return;
-    await adminAct(
       widget.workspace,
-      () => widget.workspace.backend.repoAdmin.cancelRun(widget.repo, run.id),
-      'Cancelling ${run.name ?? 'the run'}.',
+      widget.repo,
+      run.id,
+      workflow: run.name,
+      branch: run.branch,
     );
     await reload();
   }
@@ -110,7 +94,7 @@ class _ActionsAreaState extends State<ActionsArea>
           if (loaded.$1.runs.isEmpty) const NoneYet('No runs yet.'),
           for (final run in loaded.$1.runs)
             SettingsRow(
-              label: '${run.name ?? 'Run'}: ${_state(run)}',
+              label: '${run.name ?? 'Run'}: ${runStateWords(run.status, run.conclusion)}',
               detail: [
                 ?run.branch,
                 _events[run.event] ?? run.event,
@@ -119,10 +103,9 @@ class _ActionsAreaState extends State<ActionsArea>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (run.conclusion == 'failure')
+                  if (canRerun(run.conclusion))
                     LabelButton('Re-run failed jobs', onPressed: () => _rerun(run)),
-                  if (run.status == 'in_progress' || run.status == 'queued')
-                    LabelButton('Cancel…', onPressed: () => _cancel(run)),
+                  if (canCancel(run.status)) LabelButton('Cancel…', onPressed: () => _cancel(run)),
                 ],
               ),
             ),

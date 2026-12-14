@@ -1,5 +1,6 @@
 // A section's GitHub group (docs/04; space-repos plan): under Local or a space that links
-// repositories, a fold holding Issues, Board and Manage for those repositories, over the
+// repositories, a fold holding Issues, Board, Pull requests, Branches, CI runs and Manage for
+// those repositories, over the
 // section's notes. Sections that link none show nothing. The rows aren't folders and never
 // join the note tree. Only the group rebuilds when links, the token or the admin key change,
 // and a space's list firing again with the same links changes nothing.
@@ -147,6 +148,36 @@ class _Group extends StatelessWidget {
                     mode: IssuesMode.board,
                   ),
                 ),
+                SizedBox(
+                  height: extent,
+                  child: _ViewRow(
+                    current: current,
+                    icon: Icons.call_split,
+                    label: 'Pull requests',
+                    here: (target) => target is PullsTarget && target.section == section,
+                    onPressed: () => workspace.openPulls(section),
+                  ),
+                ),
+                SizedBox(
+                  height: extent,
+                  child: _ViewRow(
+                    current: current,
+                    icon: Icons.account_tree_outlined,
+                    label: 'Branches',
+                    here: (target) => target is BranchesTarget && target.section == section,
+                    onPressed: () => workspace.openBranches(section),
+                  ),
+                ),
+                SizedBox(
+                  height: extent,
+                  child: _ViewRow(
+                    current: current,
+                    icon: Icons.play_circle_outline,
+                    label: 'CI runs',
+                    here: (target) => target is RunsTarget && target.section == section,
+                    onPressed: () => workspace.openRuns(section),
+                  ),
+                ),
                 if (canManage)
                   SizedBox(
                     height: extent,
@@ -218,6 +249,32 @@ class _Group extends StatelessWidget {
       ),
     );
   }
+}
+
+// A view of the section: marked while the tab shows it.
+class _ViewRow extends StatelessWidget {
+  const _ViewRow({
+    required this.current,
+    required this.icon,
+    required this.label,
+    required this.here,
+    required this.onPressed,
+  });
+
+  final ValueListenable<TabTarget> current;
+  final IconData icon;
+  final String label;
+  // Whether a tab showing `target` is this row's view of this section.
+  final bool Function(TabTarget target) here;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => ValueSelector<TabTarget, bool>(
+    listenable: current,
+    select: here,
+    builder: (context, open, _) =>
+        FootRow(icon: icon, label: label, open: open, onPressed: onPressed),
+  );
 }
 
 // Issues or the Board of the section: marked while its tab shows that mode.

@@ -82,16 +82,48 @@ void main() {
       tester,
     ) async {
       final fake = _withTeam(repos: ['octo/team']);
-      await pumpShell(tester, backend: fake);
+      // Tall enough to build both groups, now that each holds six rows.
+      await pumpShell(tester, backend: fake, size: const Size(1440, 1400));
       expect(_inGroup('local', 'GitHub'), findsOneWidget);
       expect(_inGroup('local', 'octo/notes'), findsOneWidget);
       expect(_inGroup('space:team', 'GitHub'), findsOneWidget);
       expect(_inGroup('space:team', 'octo/team'), findsOneWidget);
-      for (final row in ['Issues', 'Board', 'Manage']) {
+      for (final row in ['Issues', 'Board', 'Pull requests', 'Branches', 'CI runs', 'Manage']) {
         expect(_inGroup('space:team', row), findsOneWidget, reason: row);
       }
-      // Pull requests, Branches and CI runs come in a later phase.
-      expect(find.text('Pull requests'), findsNothing);
+    });
+
+    testWidgets('keeps its rows in order, with Manage last', (tester) async {
+      await pumpShell(tester);
+      final tops = [
+        for (final row in ['Issues', 'Board', 'Pull requests', 'Branches', 'CI runs', 'Manage'])
+          tester.getTopLeft(_inGroup('local', row)).dy,
+      ];
+      expect(tops, [...tops]..sort());
+    });
+
+    testWidgets('Pull requests, Branches and CI runs open tabs scoped to their section', (
+      tester,
+    ) async {
+      await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
+      final workspace = shellWorkspace(tester);
+
+      await _tapRow(tester, _inGroup('space:team', 'Pull requests'));
+      expect(workspace.tabs.current.value, const PullsTarget('space:team', 'Team'));
+      expect(tabTitle(workspace.tabs.current.value), 'Pull requests: Team');
+      await _tapRow(tester, _inGroup('local', 'Branches'));
+      expect(workspace.tabs.current.value, const BranchesTarget());
+      expect(tabTitle(workspace.tabs.current.value), 'Branches');
+      await _tapRow(tester, _inGroup('space:team', 'CI runs'));
+      expect(workspace.tabs.current.value, const RunsTarget('space:team', 'Team'));
+
+      // Each press again shows the section’s own tab rather than making another.
+      final count = workspace.tabs.tabs.value.length;
+      await _tapRow(tester, _inGroup('space:team', 'Pull requests'));
+      await _tapRow(tester, _inGroup('local', 'Branches'));
+      expect(workspace.tabs.tabs.value, hasLength(count));
+      expect(_marked(tester, 'Branches'), isTrue);
+      expect(_marked(tester, 'CI runs'), isFalse);
     });
 
     testWidgets('is absent where nothing is linked, so the sidebar looks as before', (
@@ -421,6 +453,29 @@ void main() {
       expect((workspace.tabs.current.value as IssuesTarget).section, 'space:team');
     });
 
+    testWidgets('and one command each for Pull requests, Branches and CI runs', (tester) async {
+      await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
+      final workspace = shellWorkspace(tester);
+      final titles = [for (final command in workspace.palette.commands()) command.label];
+      expect(
+        titles,
+        containsAll([
+          'Open Pull requests: This device',
+          'Open Pull requests: Team',
+          'Open Branches: This device',
+          'Open Branches: Team',
+          'Open CI runs: This device',
+          'Open CI runs: Team',
+        ]),
+      );
+      final runs = workspace.palette.commands().firstWhere(
+        (command) => command.label == 'Open CI runs: Team',
+      );
+      await runs.run();
+      await _settle(tester);
+      expect(workspace.tabs.current.value, const RunsTarget('space:team', 'Team'));
+    });
+
     testWidgets('a section with no links has no Open Issues command', (tester) async {
       final fake = _withTeam();
       fake.github.repos = [];
@@ -428,7 +483,9 @@ void main() {
       final titles = [
         for (final command in shellWorkspace(tester).palette.commands()) command.label,
       ];
-      expect(titles.where((title) => title.startsWith('Open Issues')), isEmpty);
+      for (final view in ['Issues', 'Pull requests', 'Branches', 'CI runs']) {
+        expect(titles.where((title) => title.startsWith('Open $view')), isEmpty, reason: view);
+      }
     });
   });
 
@@ -458,6 +515,37 @@ void main() {
 
       final restored = TabsState()..restore(saved, (_) => true);
       expect(restored.current.value, const IssuesTarget('space:team'));
+    });
+
+    test('Pull requests, Branches and CI runs save with their section and come back', () {
+      final tabs = TabsState()
+        ..openView(const PullsTarget('space:team', 'Team'))
+        ..openView(const BranchesTarget())
+        ..openView(const RunsTarget('space:team', 'Team'));
+      final saved = tabs.snapshot();
+      expect(
+        [for (final tab in (saved['tabs']! as List).skip(1)) (tab as Map)['view']],
+        ['pulls', 'branches', 'runs'],
+      );
+
+      final restored = TabsState()..restore(saved, (_) => true);
+      expect(
+        [for (final tab in restored.tabs.value) tab.target.value],
+        [
+          isA<TabTarget>(),
+          const PullsTarget('space:team'),
+          const BranchesTarget(),
+          const RunsTarget('space:team'),
+        ],
+      );
+    });
+
+    test('one section’s Issues and Pull requests are different tabs', () {
+      final tabs = TabsState()
+        ..openView(const IssuesTarget('local'))
+        ..openView(const PullsTarget('local'))
+        ..openView(const IssuesTarget('local'));
+      expect(tabs.tabs.value.where((tab) => tab.target.value is SectionTarget), hasLength(2));
     });
 
     test('openView keeps one tab per section', () {

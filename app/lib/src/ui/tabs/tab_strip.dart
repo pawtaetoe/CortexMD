@@ -465,9 +465,16 @@ String tabTitle(TabTarget target) => switch (target) {
   CalendarTarget() => 'Calendar',
   TasksTarget() => 'Tasks',
   ChangesTarget(:final name) => 'Changes in $name',
-  IssuesTarget(:final section, :final name) => section == localSection ? 'Issues' : 'Issues: $name',
+  IssuesTarget(:final section, :final name) => _scoped('Issues', section, name),
+  PullsTarget(:final section, :final name) => _scoped('Pull requests', section, name),
+  BranchesTarget(:final section, :final name) => _scoped('Branches', section, name),
+  RunsTarget(:final section, :final name) => _scoped('CI runs', section, name),
   AdminTarget(:final repo) => 'Manage $repo',
 };
+
+// A section's view named after its section, but for Local's.
+String _scoped(String view, String section, String name) =>
+    section == localSection ? view : '$view: $name';
 
 IconData tabIcon(TabTarget target) => switch (target) {
   PageTarget() => Icons.description_outlined,
@@ -478,6 +485,9 @@ IconData tabIcon(TabTarget target) => switch (target) {
   TasksTarget() => Icons.check_circle_outline,
   ChangesTarget() => Icons.update,
   IssuesTarget() => Icons.adjust,
+  PullsTarget() => Icons.call_split,
+  BranchesTarget() => Icons.account_tree_outlined,
+  RunsTarget() => Icons.play_circle_outline,
   AdminTarget() => Icons.admin_panel_settings_outlined,
 };
 

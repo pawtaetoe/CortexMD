@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../core/backend.dart';
 import '../core/incoming_shares.dart';
@@ -25,6 +26,7 @@ import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
 import 'agent_review.dart';
 import 'appearance.dart';
+import 'branches_state.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
 import 'github_links.dart';
@@ -40,7 +42,10 @@ import 'palette_state.dart';
 import 'phone_nav.dart';
 import 'pins.dart';
 import 'presence_state.dart';
+import 'pulls_state.dart';
 import 'recents.dart';
+import 'runs_state.dart';
+import 'section_scope.dart';
 import 'sync_watch.dart';
 import 'sidebar_search.dart';
 import 'sidebar_state.dart';
@@ -112,6 +117,8 @@ class Workspace {
   late final links = GitHubLinks(backend.github, backend.repoAdmin, spaces, _relistSpaces);
   // Each section's Issues, made when first asked for.
   final _issues = <String, IssuesState>{};
+  // Each section's Pull requests, Branches and CI runs, by kind and section.
+  final _lists = <String, SectionList<Object?>>{};
   final tabs = TabsState();
   final notices = Notices();
   late final vaultNotices = VaultNotices(backend.device);
@@ -352,6 +359,9 @@ class Workspace {
       case 'github-changed':
         for (final issues in _issues.values) {
           issues.mirrorChanged();
+        }
+        for (final pulls in _lists.values.whereType<PullsState>()) {
+          pulls.mirrorChanged();
         }
       case 'github-status':
         for (final issues in _issues.values) {
@@ -770,19 +780,68 @@ class Workspace {
 
   void openAdmin(String repo) => tabs.openView(AdminTarget(repo));
 
+  T _listOf<T extends SectionList<Object?>>(String kind, String section, T Function() make) =>
+      _lists.putIfAbsent('$kind:$section', make) as T;
+
+  // `section`'s Pull requests, Branches and CI runs, made on first asking.
+  PullsState pullsOf(String section) =>
+      _listOf('pulls', section, () => PullsState(backend.github, section, () => links.of(section)));
+
+  BranchesState branchesOf(String section) => _listOf(
+    'branches',
+    section,
+    () => BranchesState(backend.github, section, () => links.of(section)),
+  );
+
+  RunsState runsOf(String section) =>
+      _listOf('runs', section, () => RunsState(backend.github, section, () => links.of(section)));
+
+  void openPulls(String section) => tabs.openView(PullsTarget(section, _sectionName(section)));
+
+  void openBranches(String section) =>
+      tabs.openView(BranchesTarget(section, _sectionName(section)));
+
+  void openRuns(String section) => tabs.openView(RunsTarget(section, _sectionName(section)));
+
+  // `section`'s Pull requests with `pull` open beside the list.
+  void openPull(String section, String pull) {
+    pullsOf(section).show(pull);
+    openPulls(section);
+  }
+
+  // Opens a github.com page in the browser; where that can't be, copies its link instead.
+  Future<void> openOnGitHub(String url) async {
+    try {
+      await backend.openGitHubLink(url);
+    } on BridgeError catch (error) {
+      if (error.code != 'UNSUPPORTED') {
+        notices.error(error.message);
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: url));
+      notices.say('Link copied. Paste it into your browser to open it.');
+    }
+  }
+
   void _relistSpaces() => spaces.value = backend.spaces();
 
   void _linksChanged() {
     for (final issues in _issues.values) {
       issues.linksChanged();
     }
+    for (final list in _lists.values) {
+      list.linksChanged();
+    }
   }
 
-  // The token or the link set Settings changed: the sidebar and any open Issues read again.
+  // The token or the link set Settings changed: the sidebar and any open views read again.
   Future<void> githubSettingsChanged() async {
     await links.read();
     for (final issues in _issues.values) {
       issues.tokenChanged();
+    }
+    for (final list in _lists.values) {
+      list.tokenChanged();
     }
   }
 
@@ -840,6 +899,26 @@ class Workspace {
           () async => openIssues(section),
           keywords: const ['github', 'board'],
         ),
+      for (final (section, _) in links.linked) ...[
+        PaletteCommand(
+          'pulls-$section',
+          'Open Pull requests: ${_sectionName(section)}',
+          () async => openPulls(section),
+          keywords: const ['github', 'pr', 'review', 'merge'],
+        ),
+        PaletteCommand(
+          'branches-$section',
+          'Open Branches: ${_sectionName(section)}',
+          () async => openBranches(section),
+          keywords: const ['github', 'git'],
+        ),
+        PaletteCommand(
+          'runs-$section',
+          'Open CI runs: ${_sectionName(section)}',
+          () async => openRuns(section),
+          keywords: const ['github', 'actions', 'builds', 'workflows'],
+        ),
+      ],
       for (final repo in {for (final (_, repos) in links.linked) ...repos})
         PaletteCommand(
           'manage-$repo',

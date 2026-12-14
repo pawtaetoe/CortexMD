@@ -158,8 +158,52 @@ class Palette {
     _ => accent,
   };
 
+  // The bar and tint a calendar's swatch gives its events; stone for none or an unknown name.
+  CalendarTone calendarTone(String? name) => CalendarColours.of(this, name);
+
   static Palette of(BuildContext context) =>
       MediaQuery.platformBrightnessOf(context) == Brightness.dark ? dark : light;
+}
+
+// A calendar's bar (also its swatch) and the tint under its events.
+typedef CalendarTone = ({Color bar, Color tint});
+
+// The calendars' eight named swatches, stored by name in a calendar page's `color`. Bars
+// are Tailwind's 600s in light and 400s in dark, 3:1 or more against the page; the tint is
+// the bar at a low alpha, under the page's own text. Stone is My events'.
+abstract final class CalendarColours {
+  static const names = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet', 'pink'];
+  // The name of My events' swatch, which no calendar can take.
+  static const stone = 'stone';
+
+  static const _light = {
+    'red': Color(0xFFDC2626),
+    'orange': Color(0xFFEA580C),
+    'amber': Color(0xFFD97706),
+    'green': Color(0xFF16A34A),
+    'teal': Color(0xFF0D9488),
+    'blue': Color(0xFF2563EB),
+    'violet': Color(0xFF7C3AED),
+    'pink': Color(0xFFDB2777),
+    stone: Hue.stone500,
+  };
+  static const _dark = {
+    'red': Color(0xFFF87171),
+    'orange': Color(0xFFFB923C),
+    'amber': Color(0xFFFBBF24),
+    'green': Color(0xFF4ADE80),
+    'teal': Color(0xFF2DD4BF),
+    'blue': Color(0xFF60A5FA),
+    'violet': Color(0xFFA78BFA),
+    'pink': Color(0xFFF472B6),
+    stone: Hue.stone400,
+  };
+
+  static CalendarTone of(Palette palette, String? name) {
+    final dark = identical(palette, Palette.dark);
+    final bar = (dark ? _dark : _light)[name] ?? (dark ? Hue.stone400 : Hue.stone500);
+    return (bar: bar, tint: bar.withAlpha(dark ? 0x40 : 0x24));
+  }
 }
 
 // A soft fill and the ink read on it.

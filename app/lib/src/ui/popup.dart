@@ -302,6 +302,7 @@ class MenuEntry extends MenuItem {
     this.checked = false,
     this.destructive = false,
     this.icon,
+    this.iconColor,
     this.enabled = true,
     this.value,
     this.hint,
@@ -312,6 +313,8 @@ class MenuEntry extends MenuItem {
   final bool checked;
   final bool destructive;
   final IconData? icon;
+  // The icon's colour where it isn't the muted one, as a calendar's swatch.
+  final Color? iconColor;
   final bool enabled;
   final String? value;
   final String? hint;
@@ -683,7 +686,7 @@ class _MenuRow extends StatelessWidget {
           child: Row(
             children: [
               if (entry.icon case final icon?) ...[
-                Icon(icon, size: _menuIcon, color: palette.muted),
+                Icon(icon, size: _menuIcon, color: entry.iconColor ?? palette.muted),
                 const SizedBox(width: Space.sm),
               ],
               Expanded(

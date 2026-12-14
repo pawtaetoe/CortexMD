@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart';
 
 import '../calendar/calendar_dates.dart';
 import '../core/backend.dart';
+import '../core/device_store.dart';
 import '../rust/api/views.dart';
+import 'calendar_list.dart';
 
 // What the calendar shows for the days in view: the index's events and tasks, with moves
 // and ticks made here laid over them until the next read.
@@ -55,11 +57,15 @@ CalendarTask _ticked(CalendarTask task, bool done, String rev) => CalendarTask(
 );
 
 class CalendarState {
-  CalendarState(this._backend, {String Function()? today}) : _today = today ?? todayDay {
+  CalendarState(this._backend, {String Function()? today, DeviceStore? device})
+    : _today = today ?? todayDay,
+      list = CalendarList(_backend, device ?? MemoryDeviceStore()) {
     day.value = _today();
   }
 
   final Backend _backend;
+  // The calendars, which of them show, and the one an event is made in by default.
+  final CalendarList list;
   final String Function() _today;
   final mode = ValueNotifier<CalendarMode>(CalendarMode.month);
   // The day the view is anchored on: any day of the month or week shown, the agenda's first.
@@ -84,6 +90,7 @@ class CalendarState {
     cursor.dispose();
     data.dispose();
     failure.dispose();
+    list.dispose();
   }
 
   // The view starts reading when it shows, and stops following changes when it goes.
@@ -91,12 +98,15 @@ class CalendarState {
     _shown = true;
     if (cursor.value.isEmpty) cursor.value = day.value;
     unawaited(reload());
+    unawaited(list.refresh());
   }
 
   void detach() => _shown = false;
 
-  // Another app or a sync changed pages: read again while shown.
+  // Another app or a sync changed pages: read again while shown. The calendars are kept
+  // current even when it isn't, for the page menu's Open as calendar.
   void changed() {
+    list.refreshSoon();
     if (_shown) unawaited(reload());
   }
 

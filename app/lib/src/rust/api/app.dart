@@ -413,6 +413,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> openChosenVault();
 
+  Future<void> openGithubLink({required String url});
+
   Future<void> openKnownVault({required String root});
 
   Future<String> openToday();

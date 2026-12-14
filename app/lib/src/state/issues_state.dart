@@ -119,7 +119,7 @@ class IssuesState {
     final chosen = repo.value;
     if (chosen == null) return;
     try {
-      projects.value = await _github.projects(chosen);
+      projects.value = await _github.projects([chosen]);
     } on Object catch (error) {
       projects.value = const [];
       debugPrint('Couldn’t read the projects: ${failureWords(error)}');
@@ -133,8 +133,8 @@ class IssuesState {
     final reading = ++_reading;
     try {
       final IssuesShown next = mode.value == IssuesMode.list
-          ? IssuesList(await _github.issues(chosen, state.value, label: label.value))
-          : IssuesBoard(await _github.board(chosen, project: projects.value.firstOrNull?.id));
+          ? IssuesList(await _github.issues([chosen], state.value, label: label.value))
+          : IssuesBoard(await _github.board([chosen], project: projects.value.firstOrNull?.id));
       if (reading == _reading) shown.value = next;
     } on Object catch (error) {
       if (reading == _reading) shown.value = IssuesFailed(failureWords(error));

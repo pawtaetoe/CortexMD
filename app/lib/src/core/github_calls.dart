@@ -5,7 +5,8 @@ import '../rust/api/app.dart';
 import '../rust/api/github.dart';
 
 abstract interface class GitHubCalls {
-  // The token's state (none, saved or session) and the repositories mirrored; never the token.
+  // The token's state (none, saved or session), the repositories mirrored (Local's links then
+  // every space's) and Local's links; never the token.
   Future<GitHubSettings> settings();
 
   // Keeps the work token, never logged; refused in words when it isn't one.
@@ -13,8 +14,15 @@ abstract interface class GitHubCalls {
 
   Future<GitHubSettings> removeToken();
 
-  // The repositories to mirror, or with `agents` those agents may write to.
-  Future<GitHubSettings> setRepos(List<String> repos, {bool agents = false});
+  // Links `repos` to `section` (`local` or `space:<slug>`); its links after. A bad name is
+  // refused in words.
+  Future<List<String>> linkRepos(String section, List<String> repos);
+
+  // Unlinks `repo` from `section`; its links after.
+  Future<List<String>> unlinkRepo(String section, String repo);
+
+  // The repositories agents may write to.
+  Future<GitHubSettings> setAgentRepos(List<String> repos);
 
   Future<RepoChoices> availableRepos();
 
@@ -23,13 +31,14 @@ abstract interface class GitHubCalls {
   // Sends queued edits and refreshes now.
   Future<GitHubStatus> refresh();
 
-  Future<List<IssueProject>> projects(String repo);
+  // The projects linked to any of `repos`, each once. No repositories, none.
+  Future<List<IssueProject>> projects(List<String> repos);
 
-  // `state` open, closed or all.
-  Future<List<IssueSummary>> issues(String repo, String state, {String? label});
+  // The issues of `repos`; `state` open, closed or all.
+  Future<List<IssueSummary>> issues(List<String> repos, String state, {String? label});
 
-  // A project's items by Status, or with none the open issues by label.
-  Future<IssueBoard> board(String repo, {String? project});
+  // A project's items by Status, or with none the open issues of `repos` by label.
+  Future<IssueBoard> board(List<String> repos, {String? project});
 
   Future<IssueDetail> issue(String issue);
 
@@ -63,8 +72,16 @@ class RustGitHubCalls implements GitHubCalls {
   Future<GitHubSettings> removeToken() => _app.githubRemoveToken();
 
   @override
-  Future<GitHubSettings> setRepos(List<String> repos, {bool agents = false}) =>
-      _app.githubSetRepos(repos: repos, agents: agents);
+  Future<List<String>> linkRepos(String section, List<String> repos) =>
+      _app.githubLinkRepos(section: section, repos: repos);
+
+  @override
+  Future<List<String>> unlinkRepo(String section, String repo) =>
+      _app.githubUnlinkRepo(section: section, repo: repo);
+
+  @override
+  Future<GitHubSettings> setAgentRepos(List<String> repos) =>
+      _app.githubSetAgentRepos(repos: repos);
 
   @override
   Future<RepoChoices> availableRepos() => _app.githubAvailableRepos();
@@ -76,15 +93,15 @@ class RustGitHubCalls implements GitHubCalls {
   Future<GitHubStatus> refresh() => _app.githubRefresh();
 
   @override
-  Future<List<IssueProject>> projects(String repo) => _app.githubProjects(repo: repo);
+  Future<List<IssueProject>> projects(List<String> repos) => _app.githubProjects(repos: repos);
 
   @override
-  Future<List<IssueSummary>> issues(String repo, String state, {String? label}) =>
-      _app.githubIssues(repo: repo, state: state, label: label);
+  Future<List<IssueSummary>> issues(List<String> repos, String state, {String? label}) =>
+      _app.githubIssues(repos: repos, state: state, label: label);
 
   @override
-  Future<IssueBoard> board(String repo, {String? project}) =>
-      _app.githubBoard(repo: repo, project: project);
+  Future<IssueBoard> board(List<String> repos, {String? project}) =>
+      _app.githubBoard(repos: repos, project: project);
 
   @override
   Future<IssueDetail> issue(String issue) => _app.githubIssue(issue: issue);

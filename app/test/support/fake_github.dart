@@ -32,6 +32,7 @@ class FakeGitHub implements GitHubCalls {
   // Makes the page Issue to Note made, as app-core would.
   final void Function(String path, String title) onNote;
   var token = 'saved';
+  // Local's links; with no spaces linking any, also the mirror set.
   var repos = ['octo/notes'];
   var agentRepos = <String>[];
   final list = [
@@ -52,7 +53,7 @@ class FakeGitHub implements GitHubCalls {
   var refreshes = 0;
 
   GitHubSettings get _settings =>
-      GitHubSettings(token: token, repos: repos, agentRepos: agentRepos);
+      GitHubSettings(token: token, repos: repos, localRepos: repos, agentRepos: agentRepos);
 
   @override
   Future<GitHubSettings> settings() async => _settings;
@@ -76,8 +77,36 @@ class FakeGitHub implements GitHubCalls {
   }
 
   @override
-  Future<GitHubSettings> setRepos(List<String> repos, {bool agents = false}) async {
-    agents ? agentRepos = repos : this.repos = repos;
+  Future<List<String>> linkRepos(String section, List<String> repos) async {
+    _onlyLocal(section);
+    this.repos = [
+      ...this.repos,
+      for (final repo in repos)
+        if (!this.repos.contains(repo)) repo,
+    ];
+    return this.repos;
+  }
+
+  @override
+  Future<List<String>> unlinkRepo(String section, String repo) async {
+    _onlyLocal(section);
+    repos = [
+      for (final each in repos)
+        if (each != repo) each,
+    ];
+    return repos;
+  }
+
+  // Space links wait for the server, as in app-core.
+  void _onlyLocal(String section) {
+    if (section != 'local') {
+      throw const BridgeError(code: 'POLICY_DENIED', message: 'Only Local links here.');
+    }
+  }
+
+  @override
+  Future<GitHubSettings> setAgentRepos(List<String> repos) async {
+    agentRepos = repos;
     return _settings;
   }
 
@@ -110,7 +139,7 @@ class FakeGitHub implements GitHubCalls {
   var projectCanUpdate = true;
 
   @override
-  Future<List<IssueProject>> projects(String repo) async => [
+  Future<List<IssueProject>> projects(List<String> repos) async => [
     IssueProject(
       id: 'P1',
       title: 'Roadmap',
@@ -120,14 +149,14 @@ class FakeGitHub implements GitHubCalls {
   ];
 
   @override
-  Future<List<IssueSummary>> issues(String repo, String state, {String? label}) async => [
+  Future<List<IssueSummary>> issues(List<String> repos, String state, {String? label}) async => [
     for (final each in list)
       if ((state == 'all' || each.state == state) && (label == null || each.labels.contains(label)))
         each,
   ];
 
   @override
-  Future<IssueBoard> board(String repo, {String? project}) async {
+  Future<IssueBoard> board(List<String> repos, {String? project}) async {
     final open = list.where((each) => each.state == 'open').toList();
     return IssueBoard(
       columns: [

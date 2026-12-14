@@ -106,13 +106,13 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     if (sure) await _run(_backend.repoAdmin.removeToken, 'Admin key removed.');
   }
 
-  void _setRepos(List<String> repos, {bool agents = false}) =>
-      _run(() => _backend.github.setRepos(repos, agents: agents), 'Repositories saved.');
+  void _setAgentRepos(List<String> repos) =>
+      _run(() => _backend.github.setAgentRepos(repos), 'Repositories saved.');
 
   void _addRepo(GitHubSettings settings, String repo) {
     if (repo.isEmpty || settings.repos.contains(repo)) return;
     _repo.clear();
-    _setRepos([...settings.repos, repo]);
+    _run(() => _backend.github.linkRepos('local', [repo]), 'Repositories saved.');
   }
 
   Future<void> _pick(BuildContext anchor, GitHubSettings settings) async {
@@ -216,24 +216,23 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                       activeTrackColor: palette.accentFill,
                       onChanged: _busy
                           ? null
-                          : (on) => _setRepos(
+                          : (on) => _setAgentRepos(
                               on
                                   ? [...loaded.$1.agentRepos, repo]
                                   : [
                                       for (final each in loaded.$1.agentRepos)
                                         if (each != repo) each,
                                     ],
-                              agents: true,
                             ),
                     ),
                   ),
                   const SizedBox(width: Space.sm),
                   LabelButton(
                     'Remove',
-                    onPressed: () => _setRepos([
-                      for (final each in loaded.$1.repos)
-                        if (each != repo) each,
-                    ]),
+                    onPressed: () => _run(
+                      () => _backend.github.unlinkRepo('local', repo),
+                      'Repositories saved.',
+                    ),
                   ),
                 ],
               ),

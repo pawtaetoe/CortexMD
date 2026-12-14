@@ -111,8 +111,8 @@ pub struct Project {
 
 #[derive(Clone, Copy, Debug)]
 pub enum BoardScope<'a> {
-    // Open issues grouped by label.
-    Repo(&'a RepoName),
+    // The repositories' open issues grouped by label.
+    Repos(&'a [RepoName]),
     // A project's items grouped by its Status field; the id from `projects`.
     Project(&'a str),
 }

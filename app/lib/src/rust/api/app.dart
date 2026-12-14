@@ -266,7 +266,7 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<RepoChoices> githubAvailableRepos();
 
-  Future<IssueBoard> githubBoard({required String repo, String? project});
+  Future<IssueBoard> githubBoard({required List<String> repos, String? project});
 
   Future<QueuedWrite> githubComment({required String issue, required String body});
 
@@ -287,12 +287,14 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<LinkedNote> githubIssueNote({required String issue});
 
   Future<List<IssueSummary>> githubIssues({
-    required String repo,
+    required List<String> repos,
     required String state,
     String? label,
   });
 
-  Future<List<IssueProject>> githubProjects({required String repo});
+  Future<List<String>> githubLinkRepos({required String section, required List<String> repos});
+
+  Future<List<IssueProject>> githubProjects({required List<String> repos});
 
   Future<GitHubStatus> githubRefresh();
 
@@ -304,7 +306,7 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<AdminSettings> githubSetAdminToken({required String token});
 
-  Future<GitHubSettings> githubSetRepos({required List<String> repos, required bool agents});
+  Future<GitHubSettings> githubSetAgentRepos({required List<String> repos});
 
   Future<QueuedWrite> githubSetStatus({
     required String issue,
@@ -317,6 +319,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<GitHubSettings> githubSettings();
 
   Future<GitHubStatus> githubStatus();
+
+  Future<List<String>> githubUnlinkRepo({required String section, required String repo});
 
   Future<List<PageVersion>> history({required String path});
 

@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/widgets/page_embed_block.dart';
 import 'package:cortexmd/src/ui/page/page_links_footer.dart';
+import 'package:cortexmd/src/state/calendar_list.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/sidebar_search.dart';
@@ -49,6 +50,8 @@ const _budgets = {
   'Section fold': 50.0,
   // A view change reading the index, as a page switch reads a page.
   'Calendar month switch': 100.0,
+  // A calendar shown or hidden from the list: the month redrawn without its events.
+  'Calendar toggle a calendar': 50.0,
   'Tasks view open': 100.0,
   'Table sort': 50.0,
   // A page's folder read whole, as a page switch reads a page.
@@ -193,6 +196,18 @@ void main() {
         'Calendar month switch',
         () => calendar.step(round.isEven ? 1 : -1),
         () => calendar.data.value != before,
+      );
+      await rest();
+    }
+
+    // Calendar list: My events (the generated events' calendar) hidden, then shown again.
+    final list = calendar.list;
+    for (var round = 0; round < _rounds; round++) {
+      final shown = list.isShown(CalendarList.myEvents);
+      await timer.time(
+        'Calendar toggle a calendar',
+        () => list.toggle(CalendarList.myEvents),
+        () => list.isShown(CalendarList.myEvents) != shown,
       );
       await rest();
     }

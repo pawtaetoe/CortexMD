@@ -33,6 +33,12 @@ FakeBackend _dated() {
     ..properties['Reading list.md'] = {'date': addDays(today, 2), 'end': addDays(today, 3)};
 }
 
+// The subtree drawing `mode`, keyed by the mode and the calendars shown.
+Finder _modeView(CalendarMode mode) => find.byWidgetPredicate((widget) {
+  final key = widget.key;
+  return key is ValueKey<(CalendarMode, int)> && key.value.$1 == mode;
+});
+
 Future<void> _openCalendar(WidgetTester tester) async {
   await tester.tap(find.text('Calendar'));
   await tester.pumpAndSettle();
@@ -245,8 +251,8 @@ void main() {
   ) async {
     await pumpShell(tester, backend: _dated());
     await _openCalendar(tester);
-    final month = find.byKey(const ValueKey(CalendarMode.month));
-    final week = find.byKey(const ValueKey(CalendarMode.week));
+    final month = _modeView(CalendarMode.month);
+    final week = _modeView(CalendarMode.week);
     expect(month, findsOneWidget);
 
     await tester.tap(find.text('Week'));
@@ -271,8 +277,8 @@ void main() {
     await tester.tap(find.text('Week'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
-    expect(find.byKey(const ValueKey(CalendarMode.month)), findsNothing);
-    expect(find.byKey(const ValueKey(CalendarMode.week)), findsOneWidget);
+    expect(_modeView(CalendarMode.month), findsNothing);
+    expect(_modeView(CalendarMode.week), findsOneWidget);
   });
 
   testWidgets('Week shows long titles in narrow overlapping blocks, whole on hover', (
@@ -387,7 +393,9 @@ void main() {
     final gesture = await tester.startGesture(from);
     await tester.pump(const Duration(milliseconds: 50));
     // One week column over, which is the next day unless today ends the week.
-    final columns = tester.getSize(find.byType(CalendarView)).width / 7;
+    // A lone block spans its column but for 2 px either side and a 2 px gap.
+    final columns =
+        tester.getSize(find.ancestor(of: chip, matching: find.byType(EventChip))).width + 6;
     // The week's last day, as the locale starts it, has no column after it.
     final lastDay = (shellWorkspace(tester).calendar.weekStart + 6) % 7;
     final step = weekday(todayDay()) == lastDay ? -1 : 1;

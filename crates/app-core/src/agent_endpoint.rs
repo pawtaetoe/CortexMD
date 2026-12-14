@@ -496,6 +496,7 @@ mod tests {
             agents: agents.to_owned(),
             archived,
             members: 2,
+            repos: Vec::new(),
         }
     }
 

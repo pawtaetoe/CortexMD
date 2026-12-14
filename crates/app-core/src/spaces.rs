@@ -47,7 +47,8 @@ const DEFAULT_AGENTS: &str = "read_write";
 const AGENTS_NONE: &str = "none";
 
 // A space as the webview lists it. `role` is `owner`, `editor` or `viewer`; `agents` is
-// `read_write`, `read_only` or `none`.
+// `read_write`, `read_only` or `none`; `repos` its linked GitHub repositories, `owner/name`,
+// in the order they were linked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Space {
@@ -57,6 +58,9 @@ pub struct Space {
     pub agents: String,
     pub archived: bool,
     pub members: u32,
+    // Absent from records kept before spaces could link repositories.
+    #[serde(default)]
+    pub repos: Vec<String>,
 }
 
 impl Space {
@@ -255,6 +259,9 @@ struct ListedVault {
     agent_access: Option<String>,
     members: Option<u32>,
     sharer: Option<String>,
+    // A space's linked repositories; none from a server without links.
+    #[serde(default)]
+    repos: Vec<String>,
 }
 
 impl ListedVault {
@@ -678,6 +685,7 @@ impl SpaceManager {
                 agents,
                 archived: vault.archived,
                 members,
+                repos: vault.repos,
             },
             vault_id: vault.vault_id,
         })
@@ -922,15 +930,60 @@ pub(crate) mod tests {
             vaults.push(json!({
                 "vault_id": format!("s-{slug}"), "role": role, "kind": "space",
                 "name": format!("Team {slug}"), "slug": slug, "archived": archived,
-                "agent_access": "read_only", "members": 3,
+                "agent_access": "read_only", "members": 3, "repos": [format!("acme/{slug}")],
             }));
         }
         json!({ "vaults": vaults })
     }
 
+    // The fake's links: each listed space starts with `acme/<slug>`.
+    type Links = Arc<Mutex<BTreeMap<String, Vec<String>>>>;
+
+    fn links_routes(links: Links) -> Router {
+        use axum::extract::Path as Segments;
+        let linking = Arc::clone(&links);
+        Router::new()
+            .route(
+                "/api/v1/vaults/{id}/repos",
+                post(
+                    move |Segments(id): Segments<String>, axum::Json(body): axum::Json<Value>| {
+                        let mut links = lock(&linking);
+                        let linked = links.entry(id).or_default();
+                        for repo in body["repos"].as_array().unwrap() {
+                            let repo = repo.as_str().unwrap().to_owned();
+                            if !linked.iter().any(|had| had.eq_ignore_ascii_case(&repo)) {
+                                linked.push(repo);
+                            }
+                        }
+                        let answer = json!({ "repos": linked });
+                        async move { axum::Json(answer) }
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/vaults/{id}/repos/{owner}/{name}",
+                axum::routing::delete(
+                    move |Segments((id, owner, name)): Segments<(String, String, String)>| {
+                        let mut links = lock(&links);
+                        let linked = links.entry(id).or_default();
+                        let repo = format!("{owner}/{name}");
+                        linked.retain(|had| !had.eq_ignore_ascii_case(&repo));
+                        let answer = json!({ "repos": linked });
+                        async move { axum::Json(answer) }
+                    },
+                ),
+            )
+    }
+
     pub(crate) async fn fake(spaces: &[(&str, &str, bool)]) -> Fake {
         let vaults = Arc::new(Mutex::new(listing(spaces)));
         let listed = Arc::clone(&vaults);
+        let links: Links = Arc::new(Mutex::new(
+            spaces
+                .iter()
+                .map(|(slug, ..)| (format!("s-{slug}"), vec![format!("acme/{slug}")]))
+                .collect(),
+        ));
         let pages = Arc::new(Mutex::new(json!([])));
         let own = Arc::clone(&pages);
         let posted = Arc::new(Mutex::new(Vec::new()));
@@ -967,7 +1020,8 @@ pub(crate) mod tests {
                         async { axum::http::StatusCode::NO_CONTENT }
                     },
                 ),
-            );
+            )
+            .merge(links_routes(links));
         let (url, _) = serve(with_stub_sign_in(app)).await;
         let dir = tempfile::tempdir().unwrap();
         let link = Arc::new(ServerLink::new(
@@ -1082,7 +1136,8 @@ pub(crate) mod tests {
         assert_eq!(
             json!(listed[0]),
             json!({ "slug": "team", "name": "Team team", "role": "editor",
-                    "agents": "read_only", "archived": false, "members": 3 }),
+                    "agents": "read_only", "archived": false, "members": 3,
+                    "repos": ["acme/team"] }),
         );
         assert!(fake.space("team").unwrap().writable());
         assert!(!fake.space("board").unwrap().writable());
@@ -1367,6 +1422,7 @@ pub(crate) mod tests {
             agents: DEFAULT_AGENTS.to_owned(),
             archived,
             members: 1,
+            repos: Vec::new(),
         };
         assert!(space("owner", false).writable());
         assert!(space("editor", false).writable());

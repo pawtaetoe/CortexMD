@@ -90,6 +90,7 @@ mod tests {
             agents: "write".to_owned(),
             archived: false,
             members: 2,
+            repos: Vec::new(),
         }
     }
 

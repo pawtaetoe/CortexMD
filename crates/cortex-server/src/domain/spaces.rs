@@ -1,9 +1,11 @@
 // Shared spaces (docs/06 §2, §6): creating, renaming, agent access, archiving, deleting and
-// restoring them, and their members. Only a space's owner manages it; anyone not a member
+// restoring them, their members and linked repositories. Only a space's owner manages it; anyone not a member
 // is told the space doesn't exist.
 
+use std::collections::HashMap;
+
 use rusqlite::Transaction;
-use vault_core::VaultError;
+use vault_core::{RepoName, VaultError};
 
 use crate::db::now;
 use crate::db::spaces::{self, MemberRow, SpaceRow};
@@ -21,6 +23,8 @@ pub const DELETED_SPACE_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
 const MAX_SLUG_SUFFIX: u32 = 99;
 // Starts every space's vault id; the slug follows.
 const SPACE_VAULT_PREFIX: &str = "s-";
+// Repositories one space may link, so its listing stays small.
+const MAX_SPACE_REPOS: usize = 50;
 
 // Whom an owner adds: a user on the server, or an email address (with a name for a new
 // guest).
@@ -252,6 +256,58 @@ impl Directory {
         })
     }
 
+    // Links the GitHub repositories `repos` (`owner/name`) to the space, skipping any already
+    // linked; the owner's only. Answers the space's links in the order they were made.
+    pub fn link_space_repos(
+        &self,
+        owner: &UserRow,
+        vault_id: &str,
+        repos: &[String],
+    ) -> DirectoryResult<Vec<String>> {
+        if repos.len() > MAX_SPACE_REPOS {
+            return Err(DirectoryError::TooManyRepos(MAX_SPACE_REPOS));
+        }
+        let repos = repos
+            .iter()
+            .map(|repo| checked_repo(repo))
+            .collect::<DirectoryResult<Vec<_>>>()?;
+        self.db().in_transaction(|tx| {
+            changeable_space(tx, owner, vault_id)?;
+            for repo in &repos {
+                spaces::add_repo(tx, vault_id, repo.as_str())?;
+            }
+            let linked = spaces::repos(tx, vault_id)?;
+            if linked.len() > MAX_SPACE_REPOS {
+                return Err(DirectoryError::TooManyRepos(MAX_SPACE_REPOS));
+            }
+            Ok(linked)
+        })
+    }
+
+    // Unlinks `repo` from the space, if linked; the owner's only. Answers the links left.
+    pub fn unlink_space_repo(
+        &self,
+        owner: &UserRow,
+        vault_id: &str,
+        repo: &str,
+    ) -> DirectoryResult<Vec<String>> {
+        let repo = checked_repo(repo)?;
+        self.db().in_transaction(|tx| {
+            changeable_space(tx, owner, vault_id)?;
+            spaces::remove_repo(tx, vault_id, repo.as_str())?;
+            Ok(spaces::repos(tx, vault_id)?)
+        })
+    }
+
+    // The linked repositories of each space `user` is a member of, by vault id.
+    pub fn space_repos_of(&self, user: &UserRow) -> DirectoryResult<HashMap<String, Vec<String>>> {
+        let mut by_space: HashMap<String, Vec<String>> = HashMap::new();
+        for (vault_id, repo) in spaces::repos_of_user(self.db().conn(), user.id)? {
+            by_space.entry(vault_id).or_default().push(repo);
+        }
+        Ok(by_space)
+    }
+
     // Makes member `user` the owner and the old owner an editor. A guest can't own a space.
     pub fn transfer_space(
         &self,
@@ -320,6 +376,20 @@ fn owned_space(tx: &Transaction, user: &UserRow, vault_id: &str) -> DirectoryRes
         (space, Role::Owner) => Ok(space),
         _ => Err(DirectoryError::NotSpaceOwner),
     }
+}
+
+// `owned_space`, refused once archived, as the space is then read-only.
+fn changeable_space(tx: &Transaction, user: &UserRow, vault_id: &str) -> DirectoryResult<SpaceRow> {
+    let space = owned_space(tx, user, vault_id)?;
+    if space.archived {
+        return Err(DirectoryError::ArchivedSpace);
+    }
+    Ok(space)
+}
+
+// A repository as GitHub names it, `owner/name`.
+fn checked_repo(text: &str) -> DirectoryResult<RepoName> {
+    RepoName::parse(text).ok_or(DirectoryError::InvalidRepo)
 }
 
 // Member `user` of the space, never its owner.

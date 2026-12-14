@@ -178,6 +178,7 @@ void main() {
             agents: 'read_write',
             archived: false,
             members: 2,
+            repos: [],
           ),
         )
         ..pages['space:team'] = {'space:team:Plans.md': 'Plans'};

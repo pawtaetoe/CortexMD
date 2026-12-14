@@ -149,6 +149,7 @@ class SpaceInfo {
   final String agents;
   final bool archived;
   final int members;
+  final List<String> repos;
 
   const SpaceInfo({
     required this.slug,
@@ -157,6 +158,7 @@ class SpaceInfo {
     required this.agents,
     required this.archived,
     required this.members,
+    required this.repos,
   });
 
   @override
@@ -166,7 +168,8 @@ class SpaceInfo {
       role.hashCode ^
       agents.hashCode ^
       archived.hashCode ^
-      members.hashCode;
+      members.hashCode ^
+      repos.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -178,7 +181,8 @@ class SpaceInfo {
           role == other.role &&
           agents == other.agents &&
           archived == other.archived &&
-          members == other.members;
+          members == other.members &&
+          repos == other.repos;
 }
 
 class SpaceMember {

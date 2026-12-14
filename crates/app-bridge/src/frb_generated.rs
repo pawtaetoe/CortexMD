@@ -14893,6 +14893,7 @@ impl SseDecode for crate::api::spaces::SpaceInfo {
         let mut var_agents = <String>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
         let mut var_members = <u32>::sse_decode(deserializer);
+        let mut var_repos = <Vec<String>>::sse_decode(deserializer);
         return crate::api::spaces::SpaceInfo {
             slug: var_slug,
             name: var_name,
@@ -14900,6 +14901,7 @@ impl SseDecode for crate::api::spaces::SpaceInfo {
             agents: var_agents,
             archived: var_archived,
             members: var_members,
+            repos: var_repos,
         };
     }
 }
@@ -18508,6 +18510,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::spaces::SpaceInfo {
             self.agents.into_into_dart().into_dart(),
             self.archived.into_into_dart().into_dart(),
             self.members.into_into_dart().into_dart(),
+            self.repos.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -21116,6 +21119,7 @@ impl SseEncode for crate::api::spaces::SpaceInfo {
         <String>::sse_encode(self.agents, serializer);
         <bool>::sse_encode(self.archived, serializer);
         <u32>::sse_encode(self.members, serializer);
+        <Vec<String>>::sse_encode(self.repos, serializer);
     }
 }
 

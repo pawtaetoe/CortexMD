@@ -1,6 +1,6 @@
 // Shared spaces (docs/06 §2, §6, §8; docs/agent/phase7-plan.md 7b): listing, managing and
-// membership through the server's routes with this device's token, Make into a space… and
-// Move back to personal, Recent changes, and presence.
+// membership and linked repositories through the server's routes with this device's token,
+// Make into a space… and Move back to personal, Recent changes, and presence.
 
 use serde::{Deserialize, Serialize};
 use vault_core::{ErrorCode, VaultPath};
@@ -9,14 +9,16 @@ use crate::App;
 use crate::account_commands::{checked_name, failed, segment, session};
 use crate::commands::{CommandError, CommandResult};
 use crate::events::emit;
+use crate::github_commands::parse_repo;
 use crate::invitee::{Invite, SentInvite, person_body};
 use crate::presence::PageEditors;
 use crate::server_api::ApiError;
 use crate::server_commands::server_answers;
+use crate::server_link::ServerLink;
 use crate::sides::Side;
 use crate::space_history::{ChangeVersions, change_versions};
 use crate::space_moves::{Progress, SpaceMoves, create_space as create_on_server};
-use crate::spaces::{AGENT_ACCESS, Member, Space};
+use crate::spaces::{AGENT_ACCESS, Member, Space, SpaceManager};
 
 // The event the webview hears as Make into a space… or Move back to personal goes on.
 const MAKE_SPACE_PROGRESS: &str = "make-space-progress";
@@ -47,9 +49,8 @@ pub(crate) fn space_failed(error: ApiError) -> CommandError {
 }
 
 // `/api/v1/vaults/<the space's id><rest>`.
-fn route(state: &App, slug: &str, rest: &str) -> CommandResult<String> {
-    let vault_id = state
-        .spaces
+fn route(spaces: &SpaceManager, slug: &str, rest: &str) -> CommandResult<String> {
+    let vault_id = spaces
         .vault_of(&Side::Space(slug.to_owned()))
         .ok_or_else(|| CommandError::new(ErrorCode::NotFound, NOT_HERE))?;
     Ok(format!("/api/v1/vaults/{}{rest}", segment(&vault_id)))
@@ -104,6 +105,54 @@ pub struct SpaceChange {
     actor: String,
 }
 
+// A space's linked repositories, `owner/name`: what linking sends and both link calls answer.
+#[derive(Serialize, Deserialize)]
+struct Repos {
+    repos: Vec<String>,
+}
+
+// Links `repos` to the space `slug` on the server, keeping the links it answers with.
+async fn link_repos(
+    link: &ServerLink,
+    spaces: &SpaceManager,
+    slug: &str,
+    repos: &[String],
+) -> CommandResult<Vec<String>> {
+    let repos = repos
+        .iter()
+        .map(|repo| Ok(parse_repo(repo)?.to_string()))
+        .collect::<CommandResult<Vec<_>>>()?;
+    let path = route(spaces, slug, "/repos")?;
+    let session = session(link).await?;
+    let linked: Repos = link
+        .api()
+        .post(&session, &path, &Repos { repos })
+        .await
+        .map_err(space_failed)?;
+    spaces.update(slug, |space| space.repos.clone_from(&linked.repos));
+    Ok(linked.repos)
+}
+
+// Unlinks `repo` from the space `slug` on the server, keeping the links it answers with.
+async fn unlink_repo(
+    link: &ServerLink,
+    spaces: &SpaceManager,
+    slug: &str,
+    repo: &str,
+) -> CommandResult<Vec<String>> {
+    let repo = parse_repo(repo)?;
+    let rest = format!("/repos/{}/{}", segment(repo.owner()), segment(repo.name()));
+    let path = route(spaces, slug, &rest)?;
+    let session = session(link).await?;
+    let left: Repos = link
+        .api()
+        .delete_read(&session, &path)
+        .await
+        .map_err(space_failed)?;
+    spaces.update(slug, |space| space.repos.clone_from(&left.repos));
+    Ok(left.repos)
+}
+
 // The server's changes with their paths as the webview names them.
 fn qualified(slug: String, changes: Vec<SpaceChange>) -> Vec<SpaceChange> {
     let side = Side::Space(slug);
@@ -135,7 +184,7 @@ impl App {
 
     pub async fn rename_space(&self, slug: String, name: String) -> CommandResult<()> {
         let name = checked_name(&name, "Name the space.")?;
-        let path = route(self, &slug, "")?;
+        let path = route(&self.spaces, &slug, "")?;
         let session = session(&self.server).await?;
         let body = serde_json::json!({ "name": name });
         let api = self.server.api();
@@ -152,7 +201,7 @@ impl App {
             let message = "Agent access is read and write, read only, or none.";
             return Err(CommandError::new(ErrorCode::PathInvalid, message));
         }
-        let path = route(self, &slug, "")?;
+        let path = route(&self.spaces, &slug, "")?;
         let session = session(&self.server).await?;
         let body = serde_json::json!({ "agentAccess": agents });
         let api = self.server.api();
@@ -165,7 +214,7 @@ impl App {
 
     // Deletes the space on the server; it then closes here as any space no longer listed does.
     pub async fn delete_space(&self, slug: String) -> CommandResult<()> {
-        let path = route(self, &slug, "")?;
+        let path = route(&self.spaces, &slug, "")?;
         let session = session(&self.server).await?;
         let api = self.server.api();
         api.delete(&session, &path).await.map_err(space_failed)?;
@@ -174,7 +223,7 @@ impl App {
 
     // Makes the member `user` the space's owner; this user becomes an editor.
     pub async fn transfer_space(&self, slug: String, user: String) -> CommandResult<()> {
-        let path = route(self, &slug, "/transfer")?;
+        let path = route(&self.spaces, &slug, "/transfer")?;
         let session = session(&self.server).await?;
         let body = serde_json::json!({ "user": user });
         let api = self.server.api();
@@ -184,8 +233,27 @@ impl App {
         self.spaces.refresh().await.map_err(failed)
     }
 
+    // Links GitHub repositories (`owner/name`) to the space; the owner's only. Answers the
+    // space's links, in the order they were linked.
+    pub async fn space_link_repos(
+        &self,
+        slug: String,
+        repos: Vec<String>,
+    ) -> CommandResult<Vec<String>> {
+        link_repos(&self.server, &self.spaces, &slug, &repos).await
+    }
+
+    // Unlinks a repository from the space; the owner's only. Answers the links left.
+    pub async fn space_unlink_repo(
+        &self,
+        slug: String,
+        repo: String,
+    ) -> CommandResult<Vec<String>> {
+        unlink_repo(&self.server, &self.spaces, &slug, &repo).await
+    }
+
     pub async fn space_members(&self, slug: String) -> CommandResult<Vec<Member>> {
-        let path = route(self, &slug, "/members")?;
+        let path = route(&self.spaces, &slug, "/members")?;
         let session = session(&self.server).await?;
         let members: Vec<Member> = self
             .server
@@ -211,7 +279,7 @@ impl App {
         let role = checked_role(&role)?;
         let mut body = person_body(user.as_deref(), email.as_deref(), name.as_deref())?;
         body.insert("role".to_owned(), role.into());
-        let path = route(self, &slug, "/members")?;
+        let path = route(&self.spaces, &slug, "/members")?;
         let session = session(&self.server).await?;
         let added: Added = self
             .server
@@ -233,7 +301,7 @@ impl App {
         role: String,
     ) -> CommandResult<()> {
         let role = checked_role(&role)?;
-        let path = route(self, &slug, &format!("/members/{}", segment(&user)))?;
+        let path = route(&self.spaces, &slug, &format!("/members/{}", segment(&user)))?;
         let session = session(&self.server).await?;
         let body = serde_json::json!({ "role": role });
         let api = self.server.api();
@@ -243,7 +311,7 @@ impl App {
     }
 
     pub async fn remove_space_member(&self, slug: String, user: String) -> CommandResult<()> {
-        let path = route(self, &slug, &format!("/members/{}", segment(&user)))?;
+        let path = route(&self.spaces, &slug, &format!("/members/{}", segment(&user)))?;
         let session = session(&self.server).await?;
         let api = self.server.api();
         api.delete(&session, &path).await.map_err(space_failed)?;
@@ -279,7 +347,7 @@ impl App {
             Some(commit) => format!("/changes?before={}", segment(commit)),
             None => "/changes".to_owned(),
         };
-        let path = route(self, &slug, &query)?;
+        let path = route(&self.spaces, &slug, &query)?;
         let session = session(&self.server).await?;
         let changes: Vec<SpaceChange> = self
             .server
@@ -369,6 +437,41 @@ mod tests {
         let gone = said(ErrorCode::NotFound, "space does not exist");
         assert_eq!(gone["code"], "NOT_FOUND");
         assert_ne!(gone["message"], "space does not exist");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn linking_and_unlinking_repositories_update_the_listed_space() {
+        let fake = crate::spaces::tests::fake(&[("team", "owner", false)]).await;
+        fake.manager.refresh().await.unwrap();
+        let (link, spaces) = (&fake.link, &fake.manager);
+        let repos_of = || spaces.space("team").unwrap().repos;
+        assert_eq!(repos_of(), ["acme/team"]);
+
+        let names = [" acme/app ".to_owned(), "ACME/TEAM".to_owned()];
+        let linked = link_repos(link, spaces, "team", &names).await.unwrap();
+        assert_eq!(linked, ["acme/team", "acme/app"]);
+        assert_eq!(repos_of(), ["acme/team", "acme/app"]);
+
+        let left = unlink_repo(link, spaces, "team", "Acme/Team")
+            .await
+            .unwrap();
+        assert_eq!(left, ["acme/app"]);
+        assert_eq!(repos_of(), ["acme/app"]);
+
+        // A bad name is refused in words before anything is sent.
+        let error = link_repos(link, spaces, "team", &["acme".to_owned()])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.message(),
+            Some("That isn’t a repository. Write it as owner/name.")
+        );
+        assert!(unlink_repo(link, spaces, "team", "a/b/c").await.is_err());
+        assert_eq!(repos_of(), ["acme/app"]);
+        // A space not listed here isn't asked about.
+        let gone = link_repos(link, spaces, "gone", &["acme/app".to_owned()]).await;
+        assert_eq!(gone.unwrap_err().code(), ErrorCode::NotFound);
+        fake.manager.stop();
     }
 
     #[test]

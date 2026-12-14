@@ -30,6 +30,7 @@ FakeBackend _withSpace({String role = 'editor'}) => FakeBackend(paired: true)
       agents: 'read_write',
       archived: false,
       members: 3,
+      repos: const [],
     ),
   )
   ..pages['space:team'] = {'space:team:Plans.md': 'Plans', 'space:team:Notes.md': 'Notes'}
@@ -107,6 +108,7 @@ void main() {
         agents: 'none',
         archived: false,
         members: 2,
+        repos: const [],
       );
       state.spacesListed([team]);
       state.spacesListed([team]);

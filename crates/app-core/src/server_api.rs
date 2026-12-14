@@ -145,6 +145,19 @@ impl ServerApi {
             .map(drop)
     }
 
+    // `DELETE <path>`, read as `T`.
+    pub async fn delete_read<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        path: &str,
+    ) -> ApiResult<T> {
+        read(
+            self.send(self.request(session, Method::DELETE, path))
+                .await?,
+        )
+        .await
+    }
+
     // `POST /api/v1/signin { email }` with no token; the server answers alike whether or not
     // the address has an account.
     pub async fn sign_in(&self, url: &str, email: &str) -> ApiResult<()> {

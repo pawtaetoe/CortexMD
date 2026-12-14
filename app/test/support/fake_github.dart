@@ -207,6 +207,20 @@ class FakeGitHub implements GitHubCalls {
     );
   }
 
+  // What the pickers offer: the repository's labels, and logins seen as assignees on it.
+  var repoLabels = const [
+    IssueLabel(name: 'bug', color: 'd73a4a'),
+    IssueLabel(name: 'import', color: 'a2eeef'),
+    IssueLabel(name: 'ui', color: '0075ca'),
+  ];
+  var seenAssignees = const ['ada', 'alan'];
+
+  @override
+  Future<List<IssueLabel>> labels(String repo) async => repoLabels;
+
+  @override
+  Future<List<String>> assignees(String repo) async => seenAssignees;
+
   // Holds every issue read until it completes, to look at the pane while it reads.
   Future<void>? holdIssue;
 

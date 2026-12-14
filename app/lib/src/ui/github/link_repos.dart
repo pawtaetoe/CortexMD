@@ -8,9 +8,9 @@ import '../../rust/api/github.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../popup.dart';
-import '../pressable.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'pick_row.dart';
 
 // The most suggestions listed; a typed name reaches the rest.
 const _listed = 30;
@@ -168,31 +168,22 @@ class _RepoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Pressable(
-      onPressed: onToggle,
-      selected: picked,
+    return PickRow(
       label: '${repo.name}${repo.private ? ', private' : ''}',
-      padding: const EdgeInsets.all(Space.sm),
-      child: ExcludeSemantics(
-        child: Row(
-          children: [
-            Icon(
-              picked ? Icons.check_box : Icons.check_box_outline_blank,
-              size: 18,
-              color: picked ? palette.accent : palette.muted,
+      picked: picked,
+      onToggle: onToggle,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              repo.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: Font.ui, color: palette.text),
             ),
-            const SizedBox(width: Space.sm),
-            Expanded(
-              child: Text(
-                repo.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              ),
-            ),
-            if (repo.private) Icon(Icons.lock_outline, size: 14, color: palette.faint),
-          ],
-        ),
+          ),
+          if (repo.private) Icon(Icons.lock_outline, size: 14, color: palette.faint),
+        ],
       ),
     );
   }

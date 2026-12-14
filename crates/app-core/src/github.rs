@@ -305,6 +305,12 @@ impl GitHubWork {
         Some((token, Arc::clone(&self.connect)))
     }
 
+    // The open vault's mirror file, which a live pull request write refreshes; None while no
+    // vault is open.
+    pub(crate) fn mirror_path(&self) -> Option<PathBuf> {
+        lock(&self.db).clone()
+    }
+
     // The agent allowlist, as typed.
     pub fn set_agent_repos(&self, repos: Vec<RepoName>) -> std::io::Result<GitHubInfo> {
         self.change_settings(|settings| settings.agent_repos = repos)?;

@@ -157,7 +157,7 @@ fn parse_issue(text: &str) -> CommandResult<IssueRef> {
     })
 }
 
-fn parse_pull(text: &str) -> CommandResult<IssueRef> {
+pub(crate) fn parse_pull(text: &str) -> CommandResult<IssueRef> {
     IssueRef::parse(text.trim()).ok_or_else(|| {
         CommandError::new(
             ErrorCode::PathInvalid,

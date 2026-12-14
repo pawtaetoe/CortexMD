@@ -8,6 +8,7 @@ import 'agents.dart';
 import 'files.dart';
 import 'github.dart';
 import 'github_admin.dart';
+import 'github_code.dart';
 import 'github_live.dart';
 import 'github_pulls.dart';
 import 'import.dart';
@@ -274,9 +275,25 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<BranchInfo>> githubBranches({required String repo});
 
+  Future<void> githubCancelRun({required String repo, required PlatformInt64 run});
+
   Future<QueuedWrite> githubComment({required String issue, required String body});
 
   Future<QueuedWrite> githubCommentOnPull({required String pull, required String body});
+
+  Future<CommitDetail> githubCommit({required String repo, required String sha});
+
+  Future<CommitPage> githubCommits({
+    required String repo,
+    required String branch,
+    required PlatformInt64 page,
+  });
+
+  Future<BranchInfo> githubCreateBranch({
+    required String repo,
+    required String name,
+    required String from,
+  });
 
   Future<QueuedWrite> githubCreateIssue({
     required String repo,
@@ -284,10 +301,29 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String body,
   });
 
+  Future<String> githubCreatePull({
+    required String repo,
+    required String base,
+    required String head,
+    required String title,
+    required String body,
+    required bool draft,
+  });
+
+  Future<String> githubDeleteBranch({required String repo, required String name});
+
   Future<QueuedWrite> githubEditIssue({
     required String issue,
     required IssueEdit edit,
     required String baseUpdatedAt,
+  });
+
+  Future<PullDetail> githubEditPull({required String pull, required PullEdit edit});
+
+  Future<FileContent> githubFile({
+    required String repo,
+    required String branch,
+    required String path,
   });
 
   Future<IssueDetail> githubIssue({required String issue});
@@ -300,23 +336,71 @@ abstract class CortexApp implements RustOpaqueInterface {
     String? label,
   });
 
+  Future<JobLog> githubJobLog({required String repo, required PlatformInt64 job});
+
   Future<List<IssueLabel>> githubLabels({required String repo});
 
+  Future<LineComment> githubLineComment({
+    required String pull,
+    required String sha,
+    required NewLineComment comment,
+  });
+
+  Future<List<LineComment>> githubLineComments({required String pull});
+
   Future<List<String>> githubLinkRepos({required String section, required List<String> repos});
+
+  Future<PullDetail> githubMergePull({
+    required String pull,
+    required String method,
+    required String sha,
+    String? title,
+    String? message,
+    required bool deleteBranch,
+  });
 
   Future<List<IssueProject>> githubProjects({required List<String> repos});
 
   Future<PullDetail> githubPull({required String pull});
 
+  Future<List<RunInfo>> githubPullChecks({required String pull});
+
+  Future<List<PullCommit>> githubPullCommits({required String pull});
+
+  Future<List<DiffFile>> githubPullFiles({required String pull});
+
+  Future<PullLive> githubPullLive({required String pull});
+
   Future<List<PullSummary>> githubPulls({required List<String> repos, required String state});
 
   Future<GitHubStatus> githubRefresh();
+
+  Future<List<ReleaseInfo>> githubReleases({required String repo});
 
   Future<AdminSettings> githubRemoveAdminToken();
 
   Future<GitHubSettings> githubRemoveToken();
 
+  Future<LineComment> githubReplyLineComment({
+    required String pull,
+    required PlatformInt64 id,
+    required String body,
+  });
+
+  Future<void> githubRerunFailedJobs({required String repo, required PlatformInt64 run});
+
+  Future<void> githubRerunRun({required String repo, required PlatformInt64 run});
+
   Future<void> githubResolve({required String opId, required bool mine});
+
+  Future<List<LineComment>> githubReviewPull({
+    required String pull,
+    required String event,
+    required String body,
+    required List<NewLineComment> comments,
+  });
+
+  Future<List<JobInfo>> githubRunJobs({required String repo, required PlatformInt64 run});
 
   Future<List<RunInfo>> githubRuns({required List<String> repos});
 
@@ -335,6 +419,10 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<GitHubSettings> githubSettings();
 
   Future<GitHubStatus> githubStatus();
+
+  Future<List<TagInfo>> githubTags({required String repo});
+
+  Future<CodeTree> githubTree({required String repo, required String branch, String? path});
 
   Future<List<String>> githubUnlinkRepo({required String section, required String repo});
 

@@ -1,0 +1,72 @@
+[
+  {
+    "method": "GET",
+    "path": "/repos/o/r/pulls/12",
+    "response": {
+      "status": 200,
+      "body": {
+        "number": 12,
+        "title": "Add the week view",
+        "state": "open",
+        "merged": false,
+        "draft": false,
+        "mergeable": {{mergeable}},
+        "mergeable_state": "{{mergeable_state}}",
+        "head": {
+          "label": "o:week-view",
+          "ref": "week-view",
+          "sha": "1111111111111111111111111111111111111111",
+          "repo": { "full_name": "o/r" }
+        },
+        "base": { "label": "o:main", "ref": "main", "sha": "2222222222222222222222222222222222222222" }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r",
+    "response": {
+      "status": 200,
+      "body": {
+        "full_name": "o/r",
+        "default_branch": "main",
+        "allow_merge_commit": false,
+        "allow_squash_merge": true,
+        "allow_rebase_merge": true
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r/pulls/12/commits?per_page=100&page=1",
+    "response": {
+      "status": 200,
+      "body": [
+        {
+          "sha": "aaa",
+          "html_url": "https://github.com/o/r/commit/aaa",
+          "author": { "login": "ada" },
+          "commit": { "message": "Add the week grid\n\nSeven columns.", "author": { "name": "Ada", "date": "2026-12-04T09:00:00Z" } }
+        },
+        {
+          "sha": "1111111111111111111111111111111111111111",
+          "html_url": "https://github.com/o/r/commit/1111111111111111111111111111111111111111",
+          "author": null,
+          "commit": { "message": "Fix the header\n", "author": { "name": "Ada L", "date": "2026-12-05T09:00:00Z" } }
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r/branches/week-view",
+    "response": {
+      "status": 200,
+      "body": {
+        "name": "week-view",
+        "protected": {{protected}},
+        "commit": { "sha": "1111111111111111111111111111111111111111", "commit": { "committer": { "date": "2026-12-05T09:00:00Z" } } }
+      }
+    }
+  }
+]

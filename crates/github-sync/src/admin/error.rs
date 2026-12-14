@@ -141,7 +141,7 @@ fn scope_list(header: &str) -> Vec<&str> {
 
 // GitHub's refusal as sentences: each validation error's own message, else its field and
 // code in words, else the top message.
-fn plain(status: u16, message: &str, body: &Value) -> String {
+pub(crate) fn plain(status: u16, message: &str, body: &Value) -> String {
     let details: Vec<String> = body["errors"]
         .as_array()
         .map(|errors| errors.iter().filter_map(detail).collect())

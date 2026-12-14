@@ -1,12 +1,15 @@
-// Branches and CI runs read straight from GitHub with the everyday token (space-repos plan,
-// Phase C): never mirrored, so offline they fail rather than show something old. Each call
-// builds its own clients, which lets a few comparisons run at once.
+// Branches, CI runs and their jobs and logs read straight from GitHub with the everyday
+// token (space-repos plan, Phase C; github-web plan): never mirrored, so offline they fail
+// rather than show something old. Re-run and cancel go straight to GitHub too. Each call
+// builds its own clients, which lets a few comparisons run at once. The other live calls
+// (github_live_pulls.rs, github_live_code.rs) share `on_github` and `command_error`.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use github_sync::{
-    ApiError, Branches, GitHubApi, RepoName, compare_branches, list_branches, list_runs,
+    ApiError, Branches, GitHubApi, GitHubLive, JobInfo, JobLog, RepoName, Run, RunAction,
+    compare_branches, list_branches, list_runs,
 };
 use serde::Serialize;
 use vault_core::ErrorCode;
@@ -22,6 +25,52 @@ const COMPARE_CAP: usize = 20;
 // Comparisons and run lists in flight at once.
 const WORKERS: usize = 4;
 const NO_TOKEN: &str = "Add a GitHub token in Settings → Advanced to bring in issues.";
+
+// What a live write does and the fine-grained permission it needs, named when GitHub
+// refuses the token (403).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Write {
+    doing: &'static str,
+    permission: &'static str,
+}
+
+pub(crate) const CREATE_BRANCH: Write = Write {
+    doing: "create branches",
+    permission: "Contents",
+};
+pub(crate) const DELETE_BRANCH: Write = Write {
+    doing: "delete branches",
+    permission: "Contents",
+};
+pub(crate) const OPEN_PULL: Write = Write {
+    doing: "open pull requests",
+    permission: "Pull requests",
+};
+pub(crate) const EDIT_PULL: Write = Write {
+    doing: "edit pull requests",
+    permission: "Pull requests",
+};
+// GitHub's merge endpoint asks for Contents as well.
+pub(crate) const MERGE_PULL: Write = Write {
+    doing: "merge pull requests",
+    permission: "Contents and Pull requests",
+};
+pub(crate) const REVIEW_PULL: Write = Write {
+    doing: "review pull requests",
+    permission: "Pull requests",
+};
+pub(crate) const COMMENT_ON_LINES: Write = Write {
+    doing: "comment on pull requests",
+    permission: "Pull requests",
+};
+const RERUN: Write = Write {
+    doing: "re-run workflows",
+    permission: "Actions",
+};
+const CANCEL: Write = Write {
+    doing: "cancel workflow runs",
+    permission: "Actions",
+};
 
 // `ahead` and `behind` count commits against the default branch; None when skipped or capped.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -49,11 +98,38 @@ pub struct RunInfo {
     pub url: String,
 }
 
-// Why a live read failed: no client, or GitHub's answer.
+// Why a live call failed: no client, GitHub's answer (`write` None for a read), a refusal
+// before reaching GitHub, or the mirror a write refreshed.
 #[derive(Debug)]
 pub(crate) enum LiveFailure {
     Client(String),
-    Api { error: ApiError, repo: RepoName },
+    Api {
+        error: ApiError,
+        repo: RepoName,
+        write: Option<Write>,
+    },
+    Declined(String),
+    Mirror(github_sync::Error),
+}
+
+impl LiveFailure {
+    // GitHub's answer to a read of `repo`.
+    pub(crate) fn read(repo: &RepoName) -> impl FnOnce(ApiError) -> Self + '_ {
+        move |error| Self::Api {
+            error,
+            repo: repo.clone(),
+            write: None,
+        }
+    }
+
+    // GitHub's answer to a write to `repo`.
+    pub(crate) fn write(repo: &RepoName, write: Write) -> impl FnOnce(ApiError) -> Self + '_ {
+        move |error| Self::Api {
+            error,
+            repo: repo.clone(),
+            write: Some(write),
+        }
+    }
 }
 
 // Makes a client with the token for each call; no `Debug`, so the token can't be printed.
@@ -63,9 +139,42 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    fn client(&self) -> Result<Box<dyn GitHubApi>, String> {
+    pub(crate) fn client(&self) -> Result<Box<dyn GitHubApi>, String> {
         (self.connect)(&self.token)
     }
+
+    #[cfg(test)]
+    pub(crate) fn with(connect: ApiFactory) -> Self {
+        Self {
+            token: "test".to_owned(),
+            connect,
+        }
+    }
+}
+
+// CI runs of `repo` as the window lists them.
+pub(crate) fn run_infos(repo: &RepoName, runs: Vec<Run>) -> Vec<RunInfo> {
+    runs.into_iter()
+        .map(|run| RunInfo {
+            repo: repo.to_string(),
+            id: i64::try_from(run.id).unwrap_or(i64::MAX),
+            workflow: run.name,
+            branch: run.branch,
+            status: run.status,
+            conclusion: run.conclusion,
+            created_at: run.created_at,
+            duration_secs: run.duration_secs,
+            url: run.url,
+        })
+        .collect()
+}
+
+// A run or job id the window passed; GitHub's are positive.
+pub(crate) fn parse_id(id: i64) -> CommandResult<u64> {
+    u64::try_from(id)
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| CommandError::new(ErrorCode::PathInvalid, "That isn’t a GitHub id."))
 }
 
 // `branches`' reads of `repo`, with the first `COMPARE_CAP` against the default branch.
@@ -75,14 +184,10 @@ pub(crate) fn read_branches(
     repo: &RepoName,
 ) -> Result<Vec<BranchInfo>, LiveFailure> {
     let api = connect().map_err(LiveFailure::Client)?;
-    let failed = |error| LiveFailure::Api {
-        error,
-        repo: repo.clone(),
-    };
     let Branches {
         default_branch,
         branches,
-    } = list_branches(api.as_ref(), now, repo).map_err(failed)?;
+    } = list_branches(api.as_ref(), now, repo).map_err(LiveFailure::read(repo))?;
     drop(api);
     let (default, others): (Vec<_>, Vec<_>) = branches
         .into_iter()
@@ -126,24 +231,8 @@ pub(crate) fn read_runs(
 ) -> Result<Vec<RunInfo>, LiveFailure> {
     let listed = bounded(repos, WORKERS, |repo| {
         let api = connect().map_err(LiveFailure::Client)?;
-        let runs = list_runs(api.as_ref(), now, repo).map_err(|error| LiveFailure::Api {
-            error,
-            repo: repo.clone(),
-        })?;
-        Ok(runs
-            .into_iter()
-            .map(|run| RunInfo {
-                repo: repo.to_string(),
-                id: i64::try_from(run.id).unwrap_or(i64::MAX),
-                workflow: run.name,
-                branch: run.branch,
-                status: run.status,
-                conclusion: run.conclusion,
-                created_at: run.created_at,
-                duration_secs: run.duration_secs,
-                url: run.url,
-            })
-            .collect::<Vec<_>>())
+        let runs = list_runs(api.as_ref(), now, repo).map_err(LiveFailure::read(repo))?;
+        Ok(run_infos(repo, runs))
     });
     let mut runs = Vec::new();
     let mut first_failure = None;
@@ -227,12 +316,79 @@ impl App {
             .map_err(CommandError::internal)?
             .map_err(command_error)
     }
+
+    // Runs `work` with a client for the token, off the async runtime; `Live` makes more.
+    pub(crate) async fn on_github<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&GitHubLive, &Live) -> Result<T, LiveFailure> + Send + 'static,
+    ) -> CommandResult<T> {
+        let live = self.live()?;
+        tokio::task::spawn_blocking(move || {
+            let api = live.client().map_err(LiveFailure::Client)?;
+            work(&GitHubLive::new(api.as_ref(), now()), &live)
+        })
+        .await
+        .map_err(CommandError::internal)?
+        .map_err(command_error)
+    }
+
+    // The latest attempt's jobs with their steps.
+    pub async fn github_run_jobs(&self, repo: String, run: i64) -> CommandResult<Vec<JobInfo>> {
+        let (repo, run) = (parse_repo(&repo)?, parse_id(run)?);
+        self.on_github(move |github, _| {
+            github
+                .run_jobs(&repo, run)
+                .map_err(LiveFailure::read(&repo))
+        })
+        .await
+    }
+
+    // The job's log in sections, the last 2 MB of it at most.
+    pub async fn github_job_log(&self, repo: String, job: i64) -> CommandResult<JobLog> {
+        let (repo, job) = (parse_repo(&repo)?, parse_id(job)?);
+        self.on_github(move |github, _| {
+            github.job_log(&repo, job).map_err(LiveFailure::read(&repo))
+        })
+        .await
+    }
+
+    pub async fn github_rerun_run(&self, repo: String, run: i64) -> CommandResult<()> {
+        self.run_action(repo, run, RunAction::Rerun).await
+    }
+
+    pub async fn github_rerun_failed_jobs(&self, repo: String, run: i64) -> CommandResult<()> {
+        self.run_action(repo, run, RunAction::RerunFailed).await
+    }
+
+    pub async fn github_cancel_run(&self, repo: String, run: i64) -> CommandResult<()> {
+        self.run_action(repo, run, RunAction::Cancel).await
+    }
+
+    async fn run_action(&self, repo: String, run: i64, action: RunAction) -> CommandResult<()> {
+        let (repo, run) = (parse_repo(&repo)?, parse_id(run)?);
+        let write = match action {
+            RunAction::Cancel => CANCEL,
+            RunAction::Rerun | RunAction::RerunFailed => RERUN,
+        };
+        self.on_github(move |github, _| {
+            github
+                .run_action(&repo, run, action)
+                .map_err(LiveFailure::write(&repo, write))
+        })
+        .await
+    }
 }
 
-fn command_error(failure: LiveFailure) -> CommandError {
+pub(crate) fn command_error(failure: LiveFailure) -> CommandError {
     match failure {
         LiveFailure::Client(why) => CommandError::internal(why),
-        LiveFailure::Api { error, repo } => match error {
+        LiveFailure::Declined(words) => CommandError::new(ErrorCode::PolicyDenied, words),
+        LiveFailure::Mirror(github_sync::Error::NotFound(_)) => CommandError::new(
+            ErrorCode::NotFound,
+            "That isn’t in the GitHub mirror yet. Refresh, then try again.",
+        ),
+        LiveFailure::Mirror(error) => CommandError::internal(error),
+        LiveFailure::Api { error, repo, write } => match error {
             ApiError::Network(_) | ApiError::Server { .. } => {
                 CommandError::new(ErrorCode::ServerOffline, "GitHub can’t be reached.")
             }
@@ -244,14 +400,40 @@ fn command_error(failure: LiveFailure) -> CommandError {
                 ErrorCode::PolicyDenied,
                 "GitHub refused this token. It may have expired or been revoked. Replace it in Settings → Advanced.",
             ),
-            ApiError::Refused { .. } => CommandError::new(
-                ErrorCode::PolicyDenied,
-                format!(
-                    "GitHub refused access to {repo}. Check the name, and that the token has the repo scope."
-                ),
-            ),
+            ApiError::Refused { status, message } => refused(status, message, &repo, write),
             ApiError::Invalid(_) => CommandError::internal(error),
         },
+    }
+}
+
+// - 403: the permission a write needs, or no access at all for a read.
+// - 404 and 410: gone, or out of the token's sight.
+// - Others (405, 409, 422): GitHub's own words.
+fn refused(status: u16, message: String, repo: &RepoName, write: Option<Write>) -> CommandError {
+    match (status, write) {
+        (403, Some(Write { doing, permission })) => CommandError::new(
+            ErrorCode::PolicyDenied,
+            format!(
+                "This token can’t {doing}. In GitHub → Settings → Developer settings → Fine-grained tokens, give it {permission}: Read and write."
+            ),
+        ),
+        (403, None) => CommandError::new(
+            ErrorCode::PolicyDenied,
+            format!(
+                "GitHub refused access to {repo}. Check the name, and that the token has the repo scope."
+            ),
+        ),
+        (404 | 410, _) => CommandError::new(
+            ErrorCode::NotFound,
+            format!(
+                "GitHub couldn’t find that in {repo}. It may be gone, or the token can’t see it."
+            ),
+        ),
+        _ if message.trim().is_empty() => CommandError::new(
+            ErrorCode::Conflict,
+            format!("GitHub refused that ({status})."),
+        ),
+        _ => CommandError::new(ErrorCode::Conflict, message),
     }
 }
 
@@ -454,8 +636,119 @@ mod tests {
         let none = by_path(Vec::new());
         let failure = read_runs(&none.connect(), NOW, &[repo("o/gone")]).unwrap_err();
         let error = command_error(failure);
-        assert_eq!(error.code(), ErrorCode::PolicyDenied);
+        assert_eq!(error.code(), ErrorCode::NotFound);
         assert!(error.message().unwrap().contains("o/gone"));
+    }
+
+    fn refused(status: u16, message: &str, write: Option<Write>) -> CommandError {
+        command_error(LiveFailure::Api {
+            error: ApiError::Refused {
+                status,
+                message: message.to_owned(),
+            },
+            repo: repo("o/r"),
+            write,
+        })
+    }
+
+    #[test]
+    fn a_403_on_a_write_names_the_permission_that_action_needs() {
+        let cases = [
+            (CREATE_BRANCH, "create branches", "Contents"),
+            (DELETE_BRANCH, "delete branches", "Contents"),
+            (OPEN_PULL, "open pull requests", "Pull requests"),
+            (EDIT_PULL, "edit pull requests", "Pull requests"),
+            (
+                MERGE_PULL,
+                "merge pull requests",
+                "Contents and Pull requests",
+            ),
+            (REVIEW_PULL, "review pull requests", "Pull requests"),
+            (
+                COMMENT_ON_LINES,
+                "comment on pull requests",
+                "Pull requests",
+            ),
+            (RERUN, "re-run workflows", "Actions"),
+            (CANCEL, "cancel workflow runs", "Actions"),
+        ];
+        for (write, doing, permission) in cases {
+            let error = refused(
+                403,
+                "Resource not accessible by personal access token.",
+                Some(write),
+            );
+            assert_eq!(error.code(), ErrorCode::PolicyDenied);
+            assert_eq!(
+                error.message().unwrap(),
+                format!(
+                    "This token can’t {doing}. In GitHub → Settings → Developer settings → Fine-grained tokens, give it {permission}: Read and write."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_403_on_a_read_says_the_repository_was_refused() {
+        let error = refused(403, "Forbidden.", None);
+        assert_eq!(error.code(), ErrorCode::PolicyDenied);
+        assert!(
+            error
+                .message()
+                .unwrap()
+                .starts_with("GitHub refused access to o/r.")
+        );
+    }
+
+    #[test]
+    fn conflicts_carry_githubs_own_words_and_gone_is_not_found() {
+        for status in [405, 409, 422] {
+            let error = refused(
+                status,
+                "Head branch was modified. Review and try merging again.",
+                Some(MERGE_PULL),
+            );
+            assert_eq!(error.code(), ErrorCode::Conflict);
+            assert_eq!(
+                error.message(),
+                Some("Head branch was modified. Review and try merging again.")
+            );
+        }
+        let wordless = refused(422, " ", None);
+        assert_eq!(wordless.message(), Some("GitHub refused that (422)."));
+        for status in [404, 410] {
+            let error = refused(status, "Not Found.", Some(EDIT_PULL));
+            assert_eq!(error.code(), ErrorCode::NotFound);
+            assert!(error.message().unwrap().contains("o/r"));
+        }
+    }
+
+    #[test]
+    fn offline_writes_and_refusals_before_github_have_their_codes() {
+        let offline = command_error(LiveFailure::Api {
+            error: ApiError::Network(NetworkError("timed out".to_owned())),
+            repo: repo("o/r"),
+            write: Some(MERGE_PULL),
+        });
+        assert_eq!(offline.code(), ErrorCode::ServerOffline);
+        assert_eq!(offline.message(), Some("GitHub can’t be reached."));
+
+        let declined = command_error(LiveFailure::Declined(
+            "The default branch can’t be deleted.".to_owned(),
+        ));
+        assert_eq!(declined.code(), ErrorCode::PolicyDenied);
+
+        let gone = command_error(LiveFailure::Mirror(github_sync::Error::NotFound(
+            "o/r#3".to_owned(),
+        )));
+        assert_eq!(gone.code(), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn ids_are_positive() {
+        assert_eq!(parse_id(7).unwrap(), 7);
+        assert_eq!(parse_id(0).unwrap_err().code(), ErrorCode::PathInvalid);
+        assert_eq!(parse_id(-1).unwrap_err().code(), ErrorCode::PathInvalid);
     }
 
     #[test]

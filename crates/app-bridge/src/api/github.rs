@@ -476,6 +476,14 @@ pub(crate) mod tests {
         assert_eq!(shown.conflicts[0].theirs, "none");
     }
 
+    // The code a call failed with; panics when it went through.
+    pub(crate) fn code<T>(result: Result<T, BridgeError>) -> String {
+        match result {
+            Ok(_) => panic!("the call went through"),
+            Err(error) => error.code,
+        }
+    }
+
     // The mirror lives in the open vault's cache and opens just after launch; waits for it,
     // up to 2 s.
     pub(crate) fn with_vault(dir: &std::path::Path) -> CortexApp {

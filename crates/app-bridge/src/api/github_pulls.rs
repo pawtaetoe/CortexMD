@@ -1,14 +1,20 @@
-// Pull requests from the GitHub mirror (space-repos plan, Phase C): the list, one in full,
-// and comments queued until the next refresh sends them. Pull requests are named
-// `owner/repo#12`. Merging and reviewing stay on github.com.
+// Pull requests (space-repos plan, Phase C; github-web plan): the list, one in full and
+// comments queued until the next refresh sends them, from the mirror; and live with the work
+// token, what the Merge box needs, files, commits, checks, line comments, reviews and the
+// writes. A live write refreshes that pull request into the mirror. Pull requests are named
+// `owner/repo#12`; `repo` is `owner/repo`.
 
 use std::sync::Arc;
 
+use app_core::github_live_pulls::PullEditInput;
+use app_core::github_sync;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::app::{BridgeError, CortexApp};
 use crate::api::github::{IssueComment, QueuedChange, QueuedWrite, RawOp, change};
+use crate::api::github_code::DiffFile;
+use crate::api::github_live::RunInfo;
 use crate::core_calls::{invalid, on_runtime, typed};
 
 #[derive(Clone, Deserialize)]
@@ -53,6 +59,83 @@ fn detail(raw: RawPull) -> PullDetail {
     }
 }
 
+// Live facts the Conversation tab and Merge box need.
+// - `merge_methods`: merge, squash, rebase in that order, only those the repository allows.
+// - `blocked`: None when a merge may go ahead, else why not in words.
+// - `mergeable_state`: as GitHub gives it.
+// - `head_repo`: None when the fork is gone.
+// - `can_delete_branch`: the head is in this repository, not its default, not protected.
+// - `merge_title`, `merge_message`, `squash_title`, `squash_message`: GitHub's prefills.
+#[derive(Clone, Deserialize)]
+pub struct PullLive {
+    pub head_sha: String,
+    pub head_repo: Option<String>,
+    pub mergeable: Option<bool>,
+    pub mergeable_state: String,
+    pub merge_methods: Vec<String>,
+    pub blocked: Option<String>,
+    pub can_delete_branch: bool,
+    pub merge_title: String,
+    pub merge_message: String,
+    pub squash_title: String,
+    pub squash_message: String,
+}
+
+// The fields an edit changes; one left None stays as it is. `state` open or closed.
+pub struct PullEdit {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub state: Option<String>,
+    pub base: Option<String>,
+}
+
+// A line comment to post: `line` the last line of a range, `side` LEFT (old) or RIGHT (new);
+// `start_line` a range's first line, None for one line.
+#[derive(Clone)]
+pub struct NewLineComment {
+    pub path: String,
+    pub line: i64,
+    pub side: String,
+    pub start_line: Option<i64>,
+    pub start_side: Option<String>,
+    pub body: String,
+}
+
+// `line` None once outdated; `in_reply_to` the comment a reply answers.
+#[derive(Clone, Deserialize)]
+pub struct LineComment {
+    pub id: i64,
+    pub path: String,
+    pub line: Option<i64>,
+    pub side: String,
+    pub start_line: Option<i64>,
+    pub in_reply_to: Option<i64>,
+    pub author: Option<String>,
+    pub body: String,
+    pub created_at: String,
+    pub outdated: bool,
+}
+
+// `title`: the message's first line.
+#[derive(Clone, Deserialize)]
+pub struct PullCommit {
+    pub sha: String,
+    pub title: String,
+    pub author: Option<String>,
+    pub authored_at: String,
+}
+
+fn line_comment(comment: NewLineComment) -> github_sync::NewLineComment {
+    github_sync::NewLineComment {
+        path: comment.path,
+        line: comment.line,
+        side: comment.side,
+        start_line: comment.start_line,
+        start_side: comment.start_side,
+        body: comment.body,
+    }
+}
+
 impl CortexApp {
     // The pull requests of `repos`, newest updated first; `state` open, closed, merged or all.
     // An empty list returns nothing.
@@ -82,13 +165,138 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move { typed(app.github_comment_on_pull(pull, body).await?) }).await
     }
+
+    pub async fn github_pull_live(&self, pull: String) -> Result<PullLive, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_pull_live(pull).await?) }).await
+    }
+
+    // Live; refreshes the new pull request into the mirror and returns its name.
+    pub async fn github_create_pull(
+        &self,
+        repo: String,
+        base: String,
+        head: String,
+        title: String,
+        body: String,
+        draft: bool,
+    ) -> Result<String, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let pull = github_sync::NewPull {
+            base,
+            head,
+            title,
+            body,
+            draft,
+        };
+        on_runtime(async move { Ok(app.github_create_pull(repo, pull).await?) }).await
+    }
+
+    // Live; the pull request as mirrored after the write.
+    pub async fn github_edit_pull(
+        &self,
+        pull: String,
+        edit: PullEdit,
+    ) -> Result<PullDetail, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let edit = PullEditInput {
+            title: edit.title,
+            body: edit.body,
+            state: edit.state,
+            base: edit.base,
+        };
+        on_runtime(async move { Ok(detail(typed(app.github_edit_pull(pull, edit).await?)?)) }).await
+    }
+
+    // Live. `method` merge, squash or rebase; `sha` the head the user saw (CONFLICT if it
+    // moved); `title` and `message` None for GitHub's own, ignored for rebase. Deletes the
+    // head branch after when `delete_branch` and allowed.
+    pub async fn github_merge_pull(
+        &self,
+        pull: String,
+        method: String,
+        sha: String,
+        title: Option<String>,
+        message: Option<String>,
+        delete_branch: bool,
+    ) -> Result<PullDetail, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let merged = app
+                .github_merge_pull(pull, method, sha, title, message, delete_branch)
+                .await?;
+            Ok(detail(typed(merged)?))
+        })
+        .await
+    }
+
+    pub async fn github_pull_files(&self, pull: String) -> Result<Vec<DiffFile>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_pull_files(pull).await?) }).await
+    }
+
+    pub async fn github_pull_commits(&self, pull: String) -> Result<Vec<PullCommit>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_pull_commits(pull).await?) }).await
+    }
+
+    // The CI runs for the pull request's head, as github_runs lists them.
+    pub async fn github_pull_checks(&self, pull: String) -> Result<Vec<RunInfo>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_pull_checks(pull).await?) }).await
+    }
+
+    pub async fn github_line_comments(
+        &self,
+        pull: String,
+    ) -> Result<Vec<LineComment>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_line_comments(pull).await?) }).await
+    }
+
+    // Live: one review. `event` APPROVE, REQUEST_CHANGES or COMMENT; `body` may be empty for
+    // APPROVE or when `comments` isn't. The line comments after.
+    pub async fn github_review_pull(
+        &self,
+        pull: String,
+        event: String,
+        body: String,
+        comments: Vec<NewLineComment>,
+    ) -> Result<Vec<LineComment>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let comments = comments.into_iter().map(line_comment).collect();
+        on_runtime(async move { typed(app.github_review_pull(pull, event, body, comments).await?) })
+            .await
+    }
+
+    // Live: "Add single comment", at `sha`, the head the diff was read at.
+    pub async fn github_line_comment(
+        &self,
+        pull: String,
+        sha: String,
+        comment: NewLineComment,
+    ) -> Result<LineComment, BridgeError> {
+        let app = Arc::clone(&self.app);
+        let comment = line_comment(comment);
+        on_runtime(async move { typed(app.github_line_comment(pull, sha, comment).await?) }).await
+    }
+
+    pub async fn github_reply_line_comment(
+        &self,
+        pull: String,
+        id: i64,
+        body: String,
+    ) -> Result<LineComment, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_reply_line_comment(pull, id, body).await?) }).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use app_core::github_sync::{FixtureApi, Mirror, RepoName};
 
-    use crate::api::github::tests::with_vault;
+    use crate::api::github::tests::{code, with_vault};
     use crate::runtime::runtime;
 
     // Brings github-sync's recorded pull requests of `o/r` into the vault's mirror, through a
@@ -108,6 +316,93 @@ mod tests {
 
     fn repos() -> Vec<String> {
         vec!["o/r".to_owned()]
+    }
+
+    fn line(side: &str, body: &str) -> super::NewLineComment {
+        super::NewLineComment {
+            path: "src/a.rs".to_owned(),
+            line: 4,
+            side: side.to_owned(),
+            start_line: None,
+            start_side: None,
+            body: body.to_owned(),
+        }
+    }
+
+    fn edit(state: Option<&str>) -> super::PullEdit {
+        super::PullEdit {
+            title: None,
+            body: None,
+            state: state.map(str::to_owned),
+            base: None,
+        }
+    }
+
+    #[test]
+    fn live_pull_calls_refuse_bad_input_in_words_before_needing_a_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        let pull = || "o/r#12".to_owned();
+        runtime().block_on(async {
+            let no_token = app.github_pull_live(pull()).await.err().unwrap();
+            assert_eq!(no_token.code, "NOT_FOUND");
+            assert!(no_token.message.contains("GitHub token"));
+            assert_eq!(code(app.github_pull_files(pull()).await), "NOT_FOUND");
+            assert_eq!(code(app.github_pull_commits(pull()).await), "NOT_FOUND");
+            assert_eq!(code(app.github_pull_checks(pull()).await), "NOT_FOUND");
+            assert_eq!(code(app.github_line_comments(pull()).await), "NOT_FOUND");
+
+            let untitled = app.github_create_pull(
+                "o/r".to_owned(),
+                "main".to_owned(),
+                "agenda".to_owned(),
+                " ".to_owned(),
+                String::new(),
+                false,
+            );
+            assert_eq!(code(untitled.await), "PATH_INVALID");
+            let bad_head = app.github_create_pull(
+                "o/r".to_owned(),
+                "main".to_owned(),
+                "two words".to_owned(),
+                "Agenda".to_owned(),
+                String::new(),
+                false,
+            );
+            assert_eq!(code(bad_head.await), "PATH_INVALID");
+            assert_eq!(
+                code(app.github_edit_pull(pull(), edit(Some("merged"))).await),
+                "PATH_INVALID"
+            );
+            assert_eq!(
+                code(app.github_edit_pull(pull(), edit(None)).await),
+                "PATH_INVALID"
+            );
+            let merge = |method: &str, sha: &str| {
+                app.github_merge_pull(pull(), method.to_owned(), sha.to_owned(), None, None, true)
+            };
+            assert_eq!(code(merge("fast-forward", "abc").await), "PATH_INVALID");
+            assert_eq!(code(merge("squash", "not a sha").await), "PATH_INVALID");
+            let silent =
+                app.github_review_pull(pull(), "COMMENT".to_owned(), String::new(), Vec::new());
+            assert_eq!(code(silent.await), "PATH_INVALID");
+            let odd = app.github_review_pull(pull(), "LGTM".to_owned(), String::new(), Vec::new());
+            assert_eq!(code(odd.await), "PATH_INVALID");
+            let sideless = app.github_review_pull(
+                pull(),
+                "COMMENT".to_owned(),
+                String::new(),
+                vec![line("RIGHT", "Why?"), line("UP", "Why?")],
+            );
+            assert_eq!(code(sideless.await), "PATH_INVALID");
+            let empty = app.github_line_comment(pull(), "abc".to_owned(), line("RIGHT", " "));
+            assert_eq!(code(empty.await), "PATH_INVALID");
+            let reply = app.github_reply_line_comment(pull(), 5, String::new());
+            assert_eq!(code(reply.await), "PATH_INVALID");
+            let approve =
+                app.github_review_pull(pull(), "APPROVE".to_owned(), String::new(), Vec::new());
+            assert_eq!(code(approve.await), "NOT_FOUND");
+        });
     }
 
     #[test]

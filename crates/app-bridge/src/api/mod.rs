@@ -5,6 +5,7 @@ pub mod diagram;
 pub mod files;
 pub mod github;
 pub mod github_admin;
+pub mod github_code;
 pub mod github_live;
 pub mod github_pulls;
 pub mod import;

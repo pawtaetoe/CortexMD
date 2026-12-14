@@ -1051,9 +1051,9 @@ class FakeBackend implements Backend {
       );
     }
     final all = calendarActivity[path] ?? const <SpaceChange>[];
-    if (before == null) return [...all];
-    final at = all.indexWhere((change) => change.commit == before);
-    return at < 0 ? const [] : all.sublist(at + 1);
+    final at = before == null ? 0 : all.indexWhere((change) => change.commit == before) + 1;
+    // 50 at a time, as the server pages them.
+    return at <= 0 && before != null ? const [] : all.skip(at).take(50).toList();
   }
 
   // A new page titled `title` inside `parent`, or at the top of `side`.
@@ -1778,7 +1778,10 @@ class FakeBackend implements Backend {
 
   @override
   Future<ThreadAnswer> startThread(String path, String anchor, String text) async =>
-      ThreadAnswer(queued: false, page: await _threadOp('start $path $anchor: $text'));
+      ThreadAnswer(queued: threadsQueue, page: await _threadOp('start $path $anchor: $text'));
+
+  // E3 (event popover): new threads queue as though the server were offline.
+  var threadsQueue = false;
 
   @override
   Future<PageDoc> replyThread(String path, String rev, String id, String text) =>

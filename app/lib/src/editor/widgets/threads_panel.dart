@@ -323,19 +323,6 @@ class _ThreadCardState extends State<ThreadCard> {
     if (await _review.reply(widget.thread.id, text)) _reply.clear();
   }
 
-  Future<void> _delete(int index) async {
-    final last = widget.thread.comments.length == 1;
-    final sure = await confirm(
-      context,
-      title: 'Delete your comment?',
-      body: last
-          ? 'It’s the only comment, so the thread goes too. Its passage stays as plain text.'
-          : 'It’s removed for everyone who sees this page.',
-      action: 'Delete',
-    );
-    if (sure) await _review.deleteComment(widget.thread.id, index);
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
@@ -400,59 +387,9 @@ class _ThreadCardState extends State<ThreadCard> {
                 ),
               ),
             ],
-            for (final (index, comment) in thread.comments.indexed) ...[
-              const SizedBox(height: Space.sm),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      comment.writer,
-                      style: small.copyWith(fontWeight: FontWeight.w600, color: palette.text),
-                    ),
-                  ),
-                  ValueListenableBuilder<String?>(
-                    valueListenable: _review.me,
-                    builder: (context, me, _) => me != null && me == comment.writer
-                        ? Pressable(
-                            label: 'Delete your comment',
-                            onPressed: () => _delete(index),
-                            padding: const EdgeInsets.all(Space.xxs),
-                            radius: Space.xs,
-                            child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              SelectableText(comment.text, style: body),
-            ],
+            ThreadComments(review: _review, thread: thread),
             const SizedBox(height: Space.md),
-            TextField(
-              controller: _reply,
-              minLines: 1,
-              maxLines: 4,
-              style: body,
-              cursorColor: palette.text,
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'Reply',
-                hintStyle: body.copyWith(color: palette.faint),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: Space.sm,
-                  vertical: Space.sm,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
-                  borderSide: BorderSide(color: palette.fieldLine),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
-                  borderSide: BorderSide(color: palette.fieldLine),
-                ),
-              ),
-              onSubmitted: (_) => _send(),
-            ),
+            ReplyField(controller: _reply, hint: 'Reply', onSubmitted: _send),
             const SizedBox(height: Space.sm),
             ValueListenableBuilder<bool>(
               valueListenable: _review.busy,
@@ -476,6 +413,107 @@ class _ThreadCardState extends State<ThreadCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+// A thread's comments by writer, each over its text; the user's own offer Delete.
+class ThreadComments extends StatelessWidget {
+  const ThreadComments({super.key, required this.review, required this.thread});
+
+  final PageReview review;
+  final ReviewThread thread;
+
+  Future<void> _delete(BuildContext context, int index) async {
+    final last = thread.comments.length == 1;
+    final sure = await confirm(
+      context,
+      title: 'Delete your comment?',
+      body: last
+          ? 'It’s the only comment, so the thread goes too. Its passage stays as plain text.'
+          : 'It’s removed for everyone who sees this page.',
+      action: 'Delete',
+    );
+    if (sure) await review.deleteComment(thread.id, index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final small = TextStyle(fontSize: Font.small, height: 1.4, color: palette.muted);
+    final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (index, comment) in thread.comments.indexed) ...[
+          const SizedBox(height: Space.sm),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  comment.writer,
+                  style: small.copyWith(fontWeight: FontWeight.w600, color: palette.text),
+                ),
+              ),
+              ValueListenableBuilder<String?>(
+                valueListenable: review.me,
+                builder: (context, me, _) => me != null && me == comment.writer
+                    ? Pressable(
+                        label: 'Delete your comment',
+                        onPressed: () => _delete(context, index),
+                        padding: const EdgeInsets.all(Space.xxs),
+                        radius: Space.xs,
+                        child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          SelectableText(comment.text, style: body),
+        ],
+      ],
+    );
+  }
+}
+
+// A short reply box under a thread; Enter sends.
+class ReplyField extends StatelessWidget {
+  const ReplyField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+  final VoidCallback onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final edge = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderSide: BorderSide(color: palette.fieldLine),
+    );
+    return TextField(
+      controller: controller,
+      minLines: 1,
+      maxLines: 4,
+      style: body,
+      cursorColor: palette.text,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: hint,
+        hintStyle: body.copyWith(color: palette.faint),
+        contentPadding: const EdgeInsets.all(Space.sm),
+        border: edge,
+        enabledBorder: edge,
+      ),
+      onSubmitted: (_) => onSubmitted(),
     );
   }
 }

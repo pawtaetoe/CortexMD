@@ -661,7 +661,7 @@ void main() {
     expect(find.byType(SwatchRow), findsNothing);
   });
 
-  testWidgets('Activity calls the hook the activity panel fills in', (tester) async {
+  testWidgets('Activity opens the calendar\'s activity panel', (tester) async {
     await pumpShell(tester, backend: _calendars());
     await _openCalendar(tester);
 
@@ -669,7 +669,7 @@ void main() {
     await tester.tap(_entry('Activity'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Activity for Band'), findsOneWidget);
+    expect(find.text('Activity in Band'), findsOneWidget);
   });
 
   group('on an Android phone', () {

@@ -15,6 +15,8 @@ import 'package:cortexmd/src/ui/page/template_dialog.dart';
 import 'package:cortexmd/src/ui/sidebar/search_results.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
+import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
+import 'package:cortexmd/src/ui/calendar/event_popover.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
@@ -52,6 +54,8 @@ const _budgets = {
   'Calendar month switch': 100.0,
   // A calendar shown or hidden from the list: the month redrawn without its events.
   'Calendar toggle a calendar': 50.0,
+  // A popover reading its page, as the Share dialog opens.
+  'Event popover open': 50.0,
   'Tasks view open': 100.0,
   'Table sort': 50.0,
   // A page's folder read whole, as a page switch reads a page.
@@ -209,6 +213,21 @@ void main() {
         () => list.toggle(CalendarList.myEvents),
         () => list.isShown(CalendarList.myEvents) != shown,
       );
+      await rest();
+    }
+
+    // Event popover open: its page and the calendars read, its comments shown (Local, so no
+    // attribution from the server).
+    final chip = find.byType(EventChip).first;
+    final dated = tester.widget<EventChip>(chip).event;
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Event popover open',
+        () => showEventPopover(tester.element(chip), workspace, dated),
+        () => find.text('No comments yet.').evaluate().isNotEmpty,
+      );
+      await rest();
+      Navigator.of(tester.element(find.byType(EventPopover))).pop();
       await rest();
     }
 

@@ -1,6 +1,6 @@
 // A space's Recent changes (docs/03 §4; docs/06 §8): the newest versions, 50 at a time, who
 // made each (a person, their agent, or sync) and when. A row unfolds its diff; Open page
-// opens it.
+// opens it. A calendar's Activity lists its changes with the same rows.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -10,10 +10,11 @@ import '../buttons.dart';
 import '../diff_hunk.dart';
 import '../motion.dart';
 import '../pressable.dart';
+import '../skeleton.dart';
 import '../tokens.dart';
 import '../views/simple_views.dart';
 
-class ChangesView extends StatefulWidget {
+class ChangesView extends StatelessWidget {
   const ChangesView({super.key, required this.workspace, required this.slug, required this.name});
 
   final Workspace workspace;
@@ -21,10 +22,40 @@ class ChangesView extends StatefulWidget {
   final String name;
 
   @override
-  State<ChangesView> createState() => _ChangesViewState();
+  Widget build(BuildContext context) => ViewColumn(
+    title: 'Changes in $name',
+    children: [
+      ChangeList(
+        workspace: workspace,
+        read: (before) => workspace.backend.spaceChanges(slug, before: before),
+        empty: 'No changes yet. Edits by members and their agents show here.',
+      ),
+    ],
+  );
 }
 
-class _ChangesViewState extends State<ChangesView> {
+// Changes read by `read` 50 at a time, newest first, each page past the last commit shown;
+// `empty` says why there are none.
+class ChangeList extends StatefulWidget {
+  const ChangeList({
+    super.key,
+    required this.workspace,
+    required this.read,
+    required this.empty,
+    this.diffs = true,
+  });
+
+  final Workspace workspace;
+  final Future<List<SpaceChange>> Function(String? before) read;
+  final String empty;
+  // Rows unfold their diff; see ChangeRow.
+  final bool diffs;
+
+  @override
+  State<ChangeList> createState() => _ChangeListState();
+}
+
+class _ChangeListState extends State<ChangeList> {
   final _changes = <SpaceChange>[];
   var _loading = true;
   var _more = false;
@@ -45,8 +76,7 @@ class _ChangesViewState extends State<ChangesView> {
       _failure = null;
     });
     try {
-      final before = _changes.isEmpty ? null : _changes.last.commit;
-      final found = await widget.workspace.backend.spaceChanges(widget.slug, before: before);
+      final found = await widget.read(_changes.lastOrNull?.commit);
       if (!mounted) return;
       setState(() {
         _changes.addAll(found);
@@ -67,16 +97,18 @@ class _ChangesViewState extends State<ChangesView> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final words = viewWords(palette);
-    return ViewColumn(
-      title: 'Changes in ${widget.name}',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (_changes.isEmpty && !_loading && _failure == null)
-          Text('No changes yet. Edits by members and their agents show here.', style: words),
+        if (_changes.isEmpty && _loading) const Skeleton(label: 'Reading changes', rows: 4),
+        if (_changes.isEmpty && !_loading && _failure == null) Text(widget.empty, style: words),
         for (final change in _changes)
-          _ChangeRow(
+          ChangeRow(
             key: ValueKey('${change.commit}${change.path}'),
             change: change,
             workspace: widget.workspace,
+            diffs: widget.diffs,
           ),
         if (_failure != null) ...[
           Text(_failure!, style: words.copyWith(color: palette.error)),
@@ -99,23 +131,27 @@ class _ChangesViewState extends State<ChangesView> {
   }
 }
 
-String _who(SpaceChange change) => switch (change.actor) {
+// Who made `change`: a person, their agent, or sync.
+String whoChanged(SpaceChange change) => switch (change.actor) {
   'agent' => '${change.name.isEmpty ? change.user : change.name}’s agent',
   'sync' => 'Sync',
   _ => change.name.isEmpty ? change.user : change.name,
 };
 
-class _ChangeRow extends StatefulWidget {
-  const _ChangeRow({super.key, required this.change, required this.workspace});
+// One change: its page, who and when. With `diffs` it unfolds what changed, as only a
+// space's pages have their versions on the server; without, it opens the page.
+class ChangeRow extends StatefulWidget {
+  const ChangeRow({super.key, required this.change, required this.workspace, this.diffs = true});
 
   final SpaceChange change;
   final Workspace workspace;
+  final bool diffs;
 
   @override
-  State<_ChangeRow> createState() => _ChangeRowState();
+  State<ChangeRow> createState() => _ChangeRowState();
 }
 
-class _ChangeRowState extends State<_ChangeRow> {
+class _ChangeRowState extends State<ChangeRow> {
   Future<ChangeDiff>? _diff;
 
   SpaceChange get _change => widget.change;
@@ -131,6 +167,8 @@ class _ChangeRowState extends State<_ChangeRow> {
         : null;
   });
 
+  void _openPage() => widget.workspace.openPage(_change.path, _title);
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
@@ -139,21 +177,26 @@ class _ChangeRowState extends State<_ChangeRow> {
     final when =
         '${words.formatMediumDate(at)}, ${words.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
     final open = _diff != null;
+    final who = whoChanged(_change);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Pressable(
-          onPressed: _toggle,
-          label:
-              '$_title, changed by ${_who(_change)}, $when. ${open ? 'Hide' : 'Show'} the change',
+          onPressed: widget.diffs ? _toggle : _openPage,
+          label: widget.diffs
+              ? '$_title, changed by $who, $when. ${open ? 'Hide' : 'Show'} the change'
+              : '$_title, changed by $who, $when. Open the page',
           child: ExcludeSemantics(
             child: Row(
               children: [
-                AnimatedRotation(
-                  turns: open ? 0.25 : 0,
-                  duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
-                  child: Icon(Icons.chevron_right, size: 16, color: palette.faint),
-                ),
+                if (widget.diffs)
+                  AnimatedRotation(
+                    turns: open ? 0.25 : 0,
+                    duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
+                    child: Icon(Icons.chevron_right, size: 16, color: palette.faint),
+                  )
+                else
+                  Icon(Icons.description_outlined, size: 16, color: palette.faint),
                 const SizedBox(width: Space.xs),
                 Expanded(
                   child: Text(
@@ -168,7 +211,7 @@ class _ChangeRowState extends State<_ChangeRow> {
                   ),
                 ),
                 Text(
-                  '${_who(_change)}, $when',
+                  '$who, $when',
                   style: TextStyle(fontSize: Font.small, color: palette.muted),
                 ),
               ],
@@ -202,10 +245,7 @@ class _ChangeRowState extends State<_ChangeRow> {
                     if (!diff.deleted)
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: LabelButton(
-                          'Open page',
-                          onPressed: () => widget.workspace.openPage(_change.path, _title),
-                        ),
+                        child: LabelButton('Open page', onPressed: _openPage),
                       ),
                   ],
                 );

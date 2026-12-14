@@ -7,6 +7,7 @@ import 'package:cortexmd/src/core/repo_admin_calls.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/rust/api/github_admin.dart';
+import 'package:cortexmd/src/rust/api/github_code.dart';
 import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
@@ -484,7 +485,8 @@ class FakeGitHub implements GitHubCalls {
   // Set to make every live read and write below fail as when GitHub can't be reached.
   var liveOffline = false;
   // Refuses the next write of that name (createPull, editPull, mergePull, createBranch,
-  // deleteBranch, rerunRun, rerunFailedJobs or cancelRun), as a 403 or a 409 does.
+  // deleteBranch, rerunRun, rerunFailedJobs, cancelRun, reviewPull, lineComment or
+  // replyLineComment), as a 403 or a 409 does.
   final writeFailures = <String, BridgeError>{};
 
   void _live() {
@@ -637,7 +639,7 @@ class FakeGitHub implements GitHubCalls {
     changes: const [],
   );
 
-  var commitList = const [
+  var pullCommitList = const [
     PullCommit(
       sha: 'abcdef1234567',
       title: 'Keep all-day events',
@@ -655,7 +657,7 @@ class FakeGitHub implements GitHubCalls {
   @override
   Future<List<PullCommit>> pullCommits(String pull) async {
     _live();
-    return commitList;
+    return pullCommitList;
   }
 
   @override
@@ -745,7 +747,282 @@ class FakeGitHub implements GitHubCalls {
     ];
     return gone.sha;
   }
+
+  // Phase D: diffs, reviews and code (offline and refusals as in the block above)
+
+  // The files every pull request changes, and the line comments already on it.
+  var pullFileList = <DiffFile>[
+    diffFileOf('lib/week.dart', [
+      (kind: 'context', old: 10, new_: 10, text: 'final days = 7;'),
+      (kind: 'del', old: 11, new_: null, text: 'final all = false;'),
+      (kind: 'add', old: null, new_: 11, text: 'final all = true;'),
+      (kind: 'add', old: null, new_: 12, text: 'final grid = days * 24;'),
+      (kind: 'context', old: 12, new_: 13, text: 'return days;'),
+      (kind: 'note', old: null, new_: null, text: 'No newline at end of file'),
+    ]),
+    const DiffFile(
+      path: 'assets/logo.png',
+      status: 'modified',
+      additions: 0,
+      deletions: 0,
+      binary: true,
+      tooLarge: false,
+      lineCount: 0,
+      hunks: [],
+      url: 'https://github.com/octo/notes/pull/12/files#diff-logo',
+    ),
+    const DiffFile(
+      path: 'lib/generated.dart',
+      status: 'modified',
+      additions: 4000,
+      deletions: 1200,
+      binary: false,
+      tooLarge: true,
+      lineCount: 0,
+      hunks: [],
+      url: 'https://github.com/octo/notes/pull/12/files#diff-generated',
+    ),
+  ];
+  var lineCommentList = <LineComment>[];
+  final pullFileReads = <String>[];
+  // Every review sent, as (pull, event, body, comments).
+  final reviews = <(String, String, String, List<NewLineComment>)>[];
+  // Every single comment sent, as (pull, sha, comment).
+  final singleComments = <(String, String, NewLineComment)>[];
+  final replies = <(String, int, String)>[];
+
+  LineComment _made(NewLineComment comment, {int? replyTo}) => LineComment(
+    id: 900 + lineCommentList.length,
+    path: comment.path,
+    line: comment.line,
+    side: comment.side,
+    startLine: comment.startLine,
+    inReplyTo: replyTo,
+    author: 'me',
+    body: comment.body,
+    createdAt: '2026-12-14T09:00:00Z',
+    outdated: false,
+  );
+
+  @override
+  Future<List<DiffFile>> pullFiles(String pull) async {
+    _live();
+    pullFileReads.add(pull);
+    return pullFileList;
+  }
+
+  @override
+  Future<List<LineComment>> lineComments(String pull) async {
+    _live();
+    return lineCommentList;
+  }
+
+  @override
+  Future<List<LineComment>> reviewPull(
+    String pull,
+    String event,
+    String body,
+    List<NewLineComment> comments,
+  ) async {
+    _write('reviewPull');
+    reviews.add((pull, event, body, comments));
+    lineCommentList = [...lineCommentList, for (final comment in comments) _made(comment)];
+    return lineCommentList;
+  }
+
+  @override
+  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) async {
+    _write('lineComment');
+    singleComments.add((pull, sha, comment));
+    final made = _made(comment);
+    lineCommentList = [...lineCommentList, made];
+    return made;
+  }
+
+  @override
+  Future<LineComment> replyLineComment(String pull, int id, String body) async {
+    _write('replyLineComment');
+    replies.add((pull, id, body));
+    final root = lineCommentList.firstWhere((each) => each.id == id);
+    final made = _made(
+      NewLineComment(path: root.path, line: root.line ?? 0, side: root.side, body: body),
+      replyTo: id,
+    );
+    lineCommentList = [...lineCommentList, made];
+    return made;
+  }
+
+  // The branch's commits, newest first; 45 so there are two pages.
+  var commitList = [
+    for (var at = 45; at > 0; at--)
+      CommitInfo(
+        sha: 'c0ffee${at.toString().padLeft(2, '0')}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        title: 'Commit number $at',
+        message: 'Commit number $at\n\nWhy it changed.',
+        author: 'grace',
+        authoredAt: '2026-12-13T09:00:00Z',
+        url: 'https://github.com/octo/notes/commit/c0ffee$at',
+      ),
+  ];
+  // The files every commit changes.
+  var commitFiles = <DiffFile>[];
+  // The (branch, page) of every commits read.
+  final commitReads = <(String, int)>[];
+  final commitDetailReads = <String>[];
+
+  @override
+  Future<CommitPage> commits(String repo, String branch, int page) async {
+    _live();
+    commitReads.add((branch, page));
+    final from = (page - 1) * 30;
+    final to = from + 30;
+    return CommitPage(
+      commits: commitList.skip(from).take(30).toList(),
+      more: commitList.length > to,
+    );
+  }
+
+  @override
+  Future<CommitDetail> commit(String repo, String sha) async {
+    _live();
+    commitDetailReads.add(sha);
+    final info = commitList.firstWhere((each) => each.sha == sha);
+    return CommitDetail(
+      info: info,
+      parents: const ['b0b0b0b0'],
+      additions: 2,
+      deletions: 1,
+      files: commitFiles.isEmpty ? pullFileList : commitFiles,
+    );
+  }
+
+  // The repository's whole tree, parents before children as GitHub lists it.
+  var treeList = const [
+    TreeEntry(path: 'README.md', kind: 'file', size: 120),
+    TreeEntry(path: 'docs', kind: 'dir'),
+    TreeEntry(path: 'docs/guide.md', kind: 'file', size: 300),
+    TreeEntry(path: 'src', kind: 'dir'),
+    TreeEntry(path: 'src/main.rs', kind: 'file', size: 800),
+    TreeEntry(path: 'src/logo.png', kind: 'file', size: 4000),
+  ];
+  // Whether the whole tree comes back cut short, with only the root's children.
+  var treeTruncated = false;
+  // The (branch, path) of every tree read.
+  final treeReads = <(String, String?)>[];
+  // File answers by path; a path with none is a short text file.
+  final fileAnswers = <String, FileContent>{};
+  final fileReads = <(String, String)>[];
+
+  @override
+  Future<CodeTree> tree(String repo, String branch, {String? path}) async {
+    _live();
+    treeReads.add((branch, path));
+    final all = path == null && !treeTruncated;
+    final prefix = path == null ? '' : '$path/';
+    return CodeTree(
+      sha: 'tree-$branch',
+      truncated: path == null && treeTruncated,
+      entries: [
+        for (final entry in treeList)
+          if (all ||
+              (entry.path.startsWith(prefix) && !entry.path.substring(prefix.length).contains('/')))
+            entry,
+      ],
+    );
+  }
+
+  @override
+  Future<FileContent> file(String repo, String branch, String path) async {
+    _live();
+    fileReads.add((branch, path));
+    return fileAnswers[path] ??
+        FileContent(
+          path: path,
+          size: 20,
+          kind: 'text',
+          text: 'first line\nsecond line',
+          url: 'https://github.com/$repo/blob/$branch/$path',
+        );
+  }
+
+  var releaseList = const [
+    ReleaseInfo(
+      name: 'Notes 0.3.1',
+      tag: 'v0.3.1',
+      publishedAt: '2026-12-10T09:00:00Z',
+      draft: false,
+      prerelease: false,
+      notes: 'Fixes **the** Notion import.',
+      url: 'https://github.com/octo/notes/releases/tag/v0.3.1',
+      assets: [
+        ReleaseAsset(
+          name: 'notes-linux.AppImage',
+          size: 52428800,
+          url: 'https://github.com/octo/notes/releases/download/v0.3.1/notes-linux.AppImage',
+        ),
+      ],
+    ),
+    ReleaseInfo(
+      name: 'v0.4.0-rc1',
+      tag: 'v0.4.0-rc1',
+      draft: true,
+      prerelease: true,
+      notes: '',
+      url: 'https://github.com/octo/notes/releases/tag/v0.4.0-rc1',
+      assets: [],
+    ),
+  ];
+  var tagList = const [
+    TagInfo(name: 'v0.3.1', sha: 'abcdef1234567', date: '2026-12-10T09:00:00Z'),
+    TagInfo(name: 'v0.3.0', sha: '1234567abcdef'),
+  ];
+
+  @override
+  Future<List<ReleaseInfo>> releases(String repo) async {
+    _live();
+    return releaseList;
+  }
+
+  @override
+  Future<List<TagInfo>> tags(String repo) async {
+    _live();
+    return tagList;
+  }
 }
+
+typedef DiffLineSpec = ({String kind, int? old, int? new_, String text});
+
+// A modified file with one hunk of `lines`.
+DiffFile diffFileOf(String path, List<DiffLineSpec> lines, {String status = 'modified'}) =>
+    DiffFile(
+      path: path,
+      status: status,
+      additions: lines.where((line) => line.kind == 'add').length,
+      deletions: lines.where((line) => line.kind == 'del').length,
+      binary: false,
+      tooLarge: false,
+      lineCount: lines.length,
+      hunks: [
+        DiffHunk(
+          header: '@@ -10,3 +10,4 @@ class Week',
+          lines: [
+            for (final line in lines)
+              CodeDiffLine(kind: line.kind, old: line.old, new_: line.new_, text: line.text),
+          ],
+        ),
+      ],
+      url: 'https://github.com/octo/notes/pull/12/files#diff-$path',
+    );
+
+// A file of `count` rows: three in five are context, then an add and a del alternating.
+DiffFile bigDiffFile(String path, int count) => diffFileOf(path, [
+  for (var at = 0; at < count; at++)
+    switch (at % 5) {
+      3 => (kind: 'add', old: null, new_: at + 1, text: 'added line $at'),
+      4 => (kind: 'del', old: at + 1, new_: null, text: 'removed line $at'),
+      _ => (kind: 'context', old: at + 1, new_: at + 1, text: 'context line $at'),
+    },
+]);
 
 PullSummary pullOf(
   int number,

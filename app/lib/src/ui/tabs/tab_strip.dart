@@ -467,7 +467,7 @@ String tabTitle(TabTarget target) => switch (target) {
   ChangesTarget(:final name) => 'Changes in $name',
   IssuesTarget(:final section, :final name) => _scoped('Issues', section, name),
   PullsTarget(:final section, :final name) => _scoped('Pull requests', section, name),
-  BranchesTarget(:final section, :final name) => _scoped('Branches', section, name),
+  CodeTarget(:final section, :final name) => _scoped('Code', section, name),
   RunsTarget(:final section, :final name) => _scoped('CI runs', section, name),
   RunDetailTarget(:final section, :final name, :final workflow, :final run) => _scoped(
     '${workflow ?? 'Run'} #$run',
@@ -491,7 +491,7 @@ IconData tabIcon(TabTarget target) => switch (target) {
   ChangesTarget() => Icons.update,
   IssuesTarget() => Icons.adjust,
   PullsTarget() => Icons.call_split,
-  BranchesTarget() => Icons.account_tree_outlined,
+  CodeTarget() => Icons.code,
   RunsTarget() || RunDetailTarget() => Icons.play_circle_outline,
   AdminTarget() => Icons.admin_panel_settings_outlined,
 };

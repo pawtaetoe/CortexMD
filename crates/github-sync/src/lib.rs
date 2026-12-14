@@ -34,7 +34,7 @@ pub use http::HttpApi;
 pub use mirror::Mirror;
 pub use model::{
     Board, BoardColumn, BoardScope, Capabilities, Comment, IssueBrief, IssueDetail, IssueState,
-    IssueSummary, Project, ProjectStatus, RefreshReport, StateFilter,
+    IssueSummary, Label, Project, ProjectStatus, RefreshReport, StateFilter,
 };
 pub use ops::{
     FieldConflict, FieldEdit, FieldValue, IssueDraft, IssueEdit, IssueField, Keep, OpPayload,

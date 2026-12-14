@@ -82,6 +82,13 @@ pub struct IssueSummary {
     pub pending: bool,
 }
 
+// A repository's label; `color` is hex without the `#`.
+#[derive(Deserialize)]
+pub struct IssueLabel {
+    pub name: String,
+    pub color: String,
+}
+
 // `name` None gathers items with no Status, or issues with no label.
 #[derive(Deserialize)]
 pub struct IssueColumn {
@@ -337,6 +344,18 @@ impl CortexApp {
         on_runtime(async move { typed(app.github_issues(repos, state, label).await?) }).await
     }
 
+    // One repository's labels, by name.
+    pub async fn github_labels(&self, repo: String) -> Result<Vec<IssueLabel>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_labels(repo).await?) }).await
+    }
+
+    // The logins assigned on one repository's issues, by name.
+    pub async fn github_assignees(&self, repo: String) -> Result<Vec<String>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.github_assignees(repo).await?) }).await
+    }
+
     // A project's items by Status, or with no project the open issues of `repos` by label.
     pub async fn github_board(
         &self,
@@ -569,6 +588,30 @@ mod tests {
                     .columns
                     .is_empty()
             );
+        });
+    }
+
+    #[test]
+    fn labels_and_assignees_are_read_per_repository_and_a_bad_name_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        runtime().block_on(async {
+            assert!(
+                app.github_labels("octo/notes".to_owned())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                app.github_assignees("octo/notes".to_owned())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let bad = app.github_labels("octo notes".to_owned()).await;
+            assert_eq!(bad.err().unwrap().code, "PATH_INVALID");
+            let bad = app.github_assignees(String::new()).await;
+            assert_eq!(bad.err().unwrap().code, "PATH_INVALID");
         });
     }
 

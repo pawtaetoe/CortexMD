@@ -96,6 +96,13 @@ pub struct Comment {
     pub pending: bool,
 }
 
+// A repository's label; `color` is GitHub's hex without the `#`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Label {
+    pub name: String,
+    pub color: String,
+}
+
 // A ProjectV2 linked to a mirrored repository.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Project {

@@ -250,6 +250,24 @@ class IssueEdit {
           assignees == other.assignees;
 }
 
+class IssueLabel {
+  final String name;
+  final String color;
+
+  const IssueLabel({required this.name, required this.color});
+
+  @override
+  int get hashCode => name.hashCode ^ color.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IssueLabel &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          color == other.color;
+}
+
 class IssueProject {
   final String id;
   final String title;

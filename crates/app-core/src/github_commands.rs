@@ -4,8 +4,8 @@
 
 use github_sync::{
     AvailableRepo, Board, BoardScope, Error, FieldValue, IssueBrief, IssueDetail, IssueDraft,
-    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Mirror, Origin, Project, Queued, RepoName,
-    StateFilter,
+    IssueEdit, IssueRef, IssueState, IssueSummary, Keep, Label, Mirror, Origin, Project, Queued,
+    RepoName, StateFilter,
 };
 use serde::{Deserialize, Serialize};
 use vault_core::{ErrorCode, NoteDraft, YamlMapping};
@@ -267,6 +267,18 @@ impl App {
             mirror.list_issues(&repos, filter, label.as_deref(), LIST_LIMIT)
         })
         .await
+    }
+
+    // One repository's labels, for the issue screen's label picker.
+    pub async fn github_labels(&self, repo: String) -> CommandResult<Vec<Label>> {
+        let repo = parse_repo(&repo)?;
+        read(self, move |mirror| mirror.labels(&repo)).await
+    }
+
+    // The logins already assigned on one repository's issues, for the assignee picker.
+    pub async fn github_assignees(&self, repo: String) -> CommandResult<Vec<String>> {
+        let repo = parse_repo(&repo)?;
+        read(self, move |mirror| mirror.assignee_logins(&repo)).await
     }
 
     // A project's items by Status, or with no project the repositories' open issues by label.

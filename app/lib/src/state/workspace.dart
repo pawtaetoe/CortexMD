@@ -24,6 +24,7 @@ import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
+import '../rust/api/views.dart';
 import 'agent_review.dart';
 import 'appearance.dart';
 import 'branches_state.dart';
@@ -31,6 +32,7 @@ import 'code_state.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
 import 'github_links.dart';
+import 'repo_locks.dart';
 import 'issues_state.dart';
 import 'notices.dart';
 import 'page_actions.dart';
@@ -53,6 +55,7 @@ import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
 import 'tasks_state.dart';
+import 'updates.dart';
 import 'vault_notices.dart';
 
 // Events after which the trees are read again: outside edits, sync opening or closing the
@@ -68,7 +71,7 @@ class Workspace {
       spelling = Spelling(backend.spell, backend.device),
       recents = Recents(backend.device),
       views = PageViews(backend.device),
-      calendar = CalendarState(backend),
+      calendar = CalendarState(backend, device: backend.device),
       tasks = TasksState(backend),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
@@ -116,6 +119,10 @@ class Workspace {
   final PageStore pages;
   // The repositories each section links, which the sidebar's GitHub group and Issues read.
   late final links = GitHubLinks(backend.github, backend.repoAdmin, spaces, _relistSpaces);
+  // Which repositories take writes now; the rest are read-only until unlocked.
+  late final repoLocks = RepoLocks(backend.github);
+  // The linked repositories the locks were last read for.
+  var _lockedFor = '';
   // Each section's Issues, made when first asked for.
   final _issues = <String, IssuesState>{};
   // Each section's Pull requests, Branches and CI runs, by kind and section.
@@ -144,6 +151,8 @@ class Workspace {
   Future<String?> Function() pickFolder = pickVaultFolder;
   // Starts the window over on the vault now open, as the app's root does it.
   Future<void> Function()? restart;
+  // Desktop updates, kept by the app's root across vaults; null on a phone and in tests.
+  UpdateController? updates;
   // What other apps share in, from the phone's share sheet; tests give their own.
   Stream<IncomingShare> Function() shares = incomingShares;
   // Whether the person at a phone passed its biometric or device-credential prompt, before
@@ -220,6 +229,8 @@ class Workspace {
     pageFonts.load(_root);
     headingFolds.load(_root);
     pins.load(_root);
+    calendar.list.load(_root);
+    unawaited(calendar.list.refresh());
     spelling.loadIgnored(_root);
     recents.load(_root, titles.containsKey);
     tabs.restore(backend.device.read(_tabsKey), titles.containsKey);
@@ -227,11 +238,14 @@ class Workspace {
     _takeJoinLink();
     links.changes.addListener(_linksChanged);
     unawaited(links.read());
+    unawaited(repoLocks.read());
+    updates?.showIn(notices, saveFirst: pages.saveAll);
   }
 
   void dispose() {
     _events?.cancel();
     links.changes.removeListener(_linksChanged);
+    repoLocks.dispose();
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
@@ -360,6 +374,7 @@ class Workspace {
       case 'notion-import-progress':
         notionProgress.value = _progress(event.payload) ?? notionProgress.value;
       case 'github-changed':
+        unawaited(repoLocks.read());
         for (final issues in _issues.values) {
           issues.mirrorChanged();
         }
@@ -639,6 +654,7 @@ class Workspace {
     pageFonts.followMoves(moves);
     headingFolds.followMoves(moves);
     pins.followMoves(moves);
+    calendar.list.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its
@@ -759,6 +775,18 @@ class Workspace {
 
   void openCalendar() => tabs.openView(const CalendarTarget());
 
+  // One calendar on its own (`CalendarList.myEvents` for My events), in a tab named for it.
+  void openCalendarOnly(String key) =>
+      tabs.openView(CalendarTarget(only: key, name: calendar.list.titleOf(key)));
+
+  Future<void> setCalendarColour(CalendarInfo info, String color) async {
+    try {
+      await calendar.list.setColour(info, color);
+    } on Object catch (error) {
+      notices.error('Couldn’t change the colour of ${info.title}. ${failureWords(error)}');
+    }
+  }
+
   void openTasks() => tabs.openView(const TasksTarget());
 
   void openChanges(SpaceInfo space) => tabs.openView(ChangesTarget(space.slug, space.name));
@@ -847,11 +875,18 @@ class Workspace {
     for (final list in _lists.values) {
       list.linksChanged();
     }
+    // The spaces fire on every tree read, so the locks are read only for a new set.
+    final repos = {for (final (_, repos) in links.linked) ...repos}.join(',');
+    if (repos != _lockedFor) {
+      _lockedFor = repos;
+      unawaited(repoLocks.read());
+    }
   }
 
   // The token or the link set Settings changed: the sidebar and any open views read again.
   Future<void> githubSettingsChanged() async {
     await links.read();
+    unawaited(repoLocks.read());
     for (final issues in _issues.values) {
       issues.tokenChanged();
     }

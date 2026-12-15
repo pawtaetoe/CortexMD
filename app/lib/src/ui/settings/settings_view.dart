@@ -1,6 +1,6 @@
 // Settings (docs/03 §4 item 11): Appearance, then the Server and, once paired, the account,
 // its devices and people, then Share with, Spelling, Import, Advanced (folded: GitHub and agent
-// tokens) and About.
+// tokens) and About, with updates on a computer.
 import 'package:flutter/material.dart';
 
 import '../../state/appearance.dart';
@@ -16,6 +16,7 @@ import 'peers_settings.dart';
 import 'server_settings.dart';
 import 'settings_parts.dart';
 import 'spelling_settings.dart';
+import 'update_settings.dart';
 
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key, required this.workspace});
@@ -140,6 +141,10 @@ class SettingsView extends StatelessWidget {
               'readable by any editor and by AI agents.',
               style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
             ),
+            if (workspace.updates case final updates?) ...[
+              const SizedBox(height: Space.sm),
+              UpdateRows(updates: updates),
+            ],
           ],
         ),
       ],

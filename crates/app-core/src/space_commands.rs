@@ -12,9 +12,9 @@ use crate::events::emit;
 use crate::github_commands::parse_repo;
 use crate::invitee::{Invite, SentInvite, person_body};
 use crate::presence::PageEditors;
-use crate::server_api::ApiError;
+use crate::server_api::{ApiError, ServerApi};
 use crate::server_commands::server_answers;
-use crate::server_link::ServerLink;
+use crate::server_link::{ServerLink, Session};
 use crate::sides::Side;
 use crate::space_history::{ChangeVersions, change_versions};
 use crate::space_moves::{Progress, SpaceMoves, create_space as create_on_server};
@@ -153,9 +153,8 @@ async fn unlink_repo(
     Ok(left.repos)
 }
 
-// The server's changes with their paths as the webview names them.
-fn qualified(slug: String, changes: Vec<SpaceChange>) -> Vec<SpaceChange> {
-    let side = Side::Space(slug);
+// The server's changes with their paths as the webview names them on `side`.
+fn qualified(side: &Side, changes: Vec<SpaceChange>) -> Vec<SpaceChange> {
     changes
         .into_iter()
         .map(|change| SpaceChange {
@@ -163,6 +162,33 @@ fn qualified(slug: String, changes: Vec<SpaceChange>) -> Vec<SpaceChange> {
             ..change
         })
         .collect()
+}
+
+// The 50 newest changes in the server's vault `vault_id` (`side` here), under note `under`
+// when given, before the commit `before` when given.
+pub(crate) async fn recent_changes(
+    (api, session): (&ServerApi, &Session),
+    (vault_id, side): (&str, &Side),
+    under: Option<&VaultPath>,
+    before: Option<&str>,
+) -> CommandResult<Vec<SpaceChange>> {
+    let mut query = Vec::new();
+    if let Some(page) = under {
+        query.push(format!("under={}", segment(page.as_str())));
+    }
+    if let Some(commit) = before {
+        query.push(format!("before={}", segment(commit)));
+    }
+    let route = match query.is_empty() {
+        true => format!("/api/v1/vaults/{}/changes", segment(vault_id)),
+        false => format!(
+            "/api/v1/vaults/{}/changes?{}",
+            segment(vault_id),
+            query.join("&")
+        ),
+    };
+    let changes: Vec<SpaceChange> = api.get(session, &route).await.map_err(space_failed)?;
+    Ok(qualified(side, changes))
 }
 
 impl App {
@@ -343,19 +369,14 @@ impl App {
         slug: String,
         before: Option<String>,
     ) -> CommandResult<Vec<SpaceChange>> {
-        let query = match before.as_deref() {
-            Some(commit) => format!("/changes?before={}", segment(commit)),
-            None => "/changes".to_owned(),
-        };
-        let path = route(&self.spaces, &slug, &query)?;
+        let side = Side::Space(slug);
+        let vault_id = self
+            .spaces
+            .vault_of(&side)
+            .ok_or_else(|| CommandError::new(ErrorCode::NotFound, NOT_HERE))?;
         let session = session(&self.server).await?;
-        let changes: Vec<SpaceChange> = self
-            .server
-            .api()
-            .get(&session, &path)
-            .await
-            .map_err(space_failed)?;
-        Ok(qualified(slug, changes))
+        let server = (self.server.api(), &session);
+        recent_changes(server, (&vault_id, &side), None, before.as_deref()).await
     }
 
     // What the change at `commit` did to the space page at `path` (as the webview names it),
@@ -481,7 +502,7 @@ mod tests {
             "user": "bea", "name": "Bea", "actor": "human",
         }]))
         .unwrap();
-        let named = qualified("team".to_owned(), changes);
+        let named = qualified(&Side::Space("team".to_owned()), changes);
         assert_eq!(
             serde_json::to_value(named).unwrap(),
             json!([{

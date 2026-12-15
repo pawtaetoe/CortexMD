@@ -7,9 +7,17 @@ import '../pressable.dart';
 import '../tokens.dart';
 
 class IssueTitle extends StatefulWidget {
-  const IssueTitle({super.key, required this.title, required this.onSave, required this.onRefused});
+  const IssueTitle({
+    super.key,
+    required this.title,
+    required this.editable,
+    required this.onSave,
+    required this.onRefused,
+  });
 
   final String title;
+  // Whether the repository takes writes; if not the title can't be renamed.
+  final bool editable;
   // The new title, trimmed and different from the old one.
   final ValueChanged<String> onSave;
   // Called when the field was left empty and the old title was kept.
@@ -113,6 +121,16 @@ class _IssueTitleState extends State<IssueTitle> {
               contentPadding: const EdgeInsets.symmetric(vertical: Space.xs),
             ),
           ),
+        ),
+      );
+    }
+    // A read-only repository's title is words alone, with no rename on offer.
+    if (!widget.editable) {
+      return Semantics(
+        header: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.xs, horizontal: Space.xs),
+          child: Text(widget.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: style),
         ),
       );
     }

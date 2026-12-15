@@ -59,11 +59,19 @@ class ReviewThread {
   final String title;
   final ProposedChange? change;
   final List<ThreadComment> comments;
+  final bool onPage;
 
-  const ReviewThread({required this.id, required this.title, this.change, required this.comments});
+  const ReviewThread({
+    required this.id,
+    required this.title,
+    this.change,
+    required this.comments,
+    required this.onPage,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ title.hashCode ^ change.hashCode ^ comments.hashCode;
+  int get hashCode =>
+      id.hashCode ^ title.hashCode ^ change.hashCode ^ comments.hashCode ^ onPage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -73,7 +81,8 @@ class ReviewThread {
           id == other.id &&
           title == other.title &&
           change == other.change &&
-          comments == other.comments;
+          comments == other.comments &&
+          onPage == other.onPage;
 }
 
 class ThreadAnswer {

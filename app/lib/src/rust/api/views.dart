@@ -7,7 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edits_of`, `event_properties`, `task`
+// These functions are ignored because they are not marked as `pub`: `calendar_info`, `edits_of`, `event_properties`, `task`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
 
 class CalendarEvent {
   final String path;
@@ -17,6 +18,7 @@ class CalendarEvent {
   final String end;
   final String? time;
   final String? endTime;
+  final String? calendar;
 
   const CalendarEvent({
     required this.path,
@@ -26,6 +28,7 @@ class CalendarEvent {
     required this.end,
     this.time,
     this.endTime,
+    this.calendar,
   });
 
   @override
@@ -36,7 +39,8 @@ class CalendarEvent {
       date.hashCode ^
       end.hashCode ^
       time.hashCode ^
-      endTime.hashCode;
+      endTime.hashCode ^
+      calendar.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -49,8 +53,54 @@ class CalendarEvent {
           date == other.date &&
           end == other.end &&
           time == other.time &&
-          endTime == other.endTime;
+          endTime == other.endTime &&
+          calendar == other.calendar;
 }
+
+class CalendarInfo {
+  final String path;
+  final String title;
+  final String? icon;
+  final String? color;
+  final String side;
+  final bool shared;
+  final CalendarLevel level;
+
+  const CalendarInfo({
+    required this.path,
+    required this.title,
+    this.icon,
+    this.color,
+    required this.side,
+    required this.shared,
+    required this.level,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      title.hashCode ^
+      icon.hashCode ^
+      color.hashCode ^
+      side.hashCode ^
+      shared.hashCode ^
+      level.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CalendarInfo &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          title == other.title &&
+          icon == other.icon &&
+          color == other.color &&
+          side == other.side &&
+          shared == other.shared &&
+          level == other.level;
+}
+
+enum CalendarLevel { owner, edit, comment, view }
 
 class CalendarRange {
   final List<CalendarEvent> events;

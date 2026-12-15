@@ -53,8 +53,23 @@ class BinTarget extends TabTarget {
   int get hashCode => side.hashCode;
 }
 
+// The Calendar, or with `only` (a calendar's path, or My events' key) one calendar on its
+// own, which `name` titles the tab with. Each calendar has its own tab.
 class CalendarTarget extends TabTarget {
-  const CalendarTarget();
+  const CalendarTarget({this.only, this.name});
+
+  final String? only;
+  final String? name;
+
+  @override
+  bool sharesTab(TabTarget other) => other is CalendarTarget && other.only == only;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CalendarTarget && other.only == only && other.name == name;
+
+  @override
+  int get hashCode => Object.hash(only, name);
 }
 
 class TasksTarget extends TabTarget {
@@ -440,7 +455,7 @@ class TabsState {
     NewTabTarget() => {'view': 'new'},
     SettingsTarget() => {'view': 'settings'},
     BinTarget(:final side) => {'view': 'bin', 'side': side},
-    CalendarTarget() => {'view': 'calendar'},
+    CalendarTarget(:final only, :final name) => {'view': 'calendar', 'only': ?only, 'name': ?name},
     TasksTarget() => {'view': 'tasks'},
     ChangesTarget(:final slug, :final name) => {'view': 'changes', 'slug': slug, 'name': name},
     SectionTarget(:final section, :final name) => {
@@ -476,7 +491,7 @@ class TabsState {
       'new' => const NewTabTarget(),
       'settings' => const SettingsTarget(),
       'bin' => BinTarget(saved['side'] as String? ?? 'local'),
-      'calendar' => const CalendarTarget(),
+      'calendar' => CalendarTarget(only: saved['only'] as String?, name: saved['name'] as String?),
       'tasks' => const TasksTarget(),
       'changes' when saved['slug'] is String => ChangesTarget(
         saved['slug'] as String,

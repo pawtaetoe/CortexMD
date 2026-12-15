@@ -136,9 +136,17 @@ class _DiffViewState extends State<DiffView> {
                 item.key,
                 () => DiffLineRow(path: item.file.path, line: item.line, review: review),
               ),
-              ThreadItem() => ThreadCard(review: review!, thread: item.comments),
+              ThreadItem() => ThreadCard(
+                workspace: widget.workspace,
+                review: review!,
+                thread: item.comments,
+              ),
               PendingItem() => PendingCard(review: review!, pending: item.pending),
-              ComposerItem() => ComposerCard(review: review!, span: item.span),
+              ComposerItem() => ComposerCard(
+                workspace: widget.workspace,
+                review: review!,
+                span: item.span,
+              ),
             },
           ),
         );

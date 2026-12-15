@@ -45,6 +45,17 @@ pub struct GitHubStatus {
     pub status_moves: bool,
 }
 
+// One repository's read-only lock: `reason` owned, alwaysEditable, unlocked or locked;
+// `unlocked_until` unix seconds while an unlock runs.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoLockState {
+    pub repo: String,
+    pub editable: bool,
+    pub reason: String,
+    pub unlocked_until: Option<i64>,
+}
+
 #[derive(Deserialize)]
 pub struct RepoChoice {
     pub name: String,
@@ -306,6 +317,37 @@ impl CortexApp {
     ) -> Result<Vec<String>, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move { Ok(app.github_unlink_repo(section, repo).await?) }).await
+    }
+
+    // The lock of each mirrored repository, then of each of `repos` not among them.
+    pub async fn github_lock_state(
+        &self,
+        repos: Vec<String>,
+    ) -> Result<Vec<RepoLockState>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_lock_state(repos).await?) }).await
+    }
+
+    // Editable for 30 minutes, or until CortexMD closes.
+    pub async fn github_unlock(&self, repo: String) -> Result<RepoLockState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_unlock(repo).await?) }).await
+    }
+
+    // Read-only again now.
+    pub async fn github_lock(&self, repo: String) -> Result<RepoLockState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_lock(repo).await?) }).await
+    }
+
+    // Settings' "Always editable" switch.
+    pub async fn github_set_always_editable(
+        &self,
+        repo: String,
+        always: bool,
+    ) -> Result<RepoLockState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_set_always_editable(repo, always).await?) }).await
     }
 
     pub async fn github_available_repos(&self) -> Result<RepoChoices, BridgeError> {
@@ -632,6 +674,9 @@ pub(crate) mod tests {
             app.github_link_repos("local".to_owned(), vec!["octo/notes".to_owned()])
                 .await
                 .unwrap();
+            app.github_set_always_editable("octo/notes".to_owned(), true)
+                .await
+                .unwrap();
             let queued = app
                 .github_create_issue("octo/notes".to_owned(), "Ship it".to_owned(), String::new())
                 .await
@@ -650,5 +695,62 @@ pub(crate) mod tests {
         assert!(listed[0].pending);
         assert_eq!(shown.changes.len(), 1);
         assert_eq!(shown.changes[0].kind, "create_issue");
+    }
+
+    #[test]
+    fn linked_repositories_start_read_only_without_a_login_and_switch_one_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_vault(dir.path());
+        let notes = || "octo/notes".to_owned();
+        runtime().block_on(async {
+            app.github_link_repos("local".to_owned(), vec![notes(), "octo/api".to_owned()])
+                .await
+                .unwrap();
+            let states = app
+                .github_lock_state(vec!["team/site".to_owned()])
+                .await
+                .unwrap();
+            let shown: Vec<(&str, bool, &str)> = states
+                .iter()
+                .map(|state| (state.repo.as_str(), state.editable, state.reason.as_str()))
+                .collect();
+            assert_eq!(
+                shown,
+                [
+                    ("octo/notes", false, "locked"),
+                    ("octo/api", false, "locked"),
+                    ("team/site", false, "locked"),
+                ]
+            );
+            let refused = app
+                .github_create_issue(notes(), "Ship it".to_owned(), String::new())
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(refused.code, "READ_ONLY");
+            assert_eq!(
+                refused.message,
+                "octo/notes is read-only. Unlock it to make changes."
+            );
+
+            let always = app.github_set_always_editable(notes(), true).await.unwrap();
+            assert_eq!(
+                (always.editable, always.reason.as_str()),
+                (true, "alwaysEditable")
+            );
+            let unlocked = app.github_unlock("octo/api".to_owned()).await.unwrap();
+            assert_eq!(unlocked.reason, "unlocked");
+            let locked = app.github_lock("octo/api".to_owned()).await.unwrap();
+            assert_eq!((locked.editable, locked.unlocked_until), (false, None));
+            let off = app
+                .github_set_always_editable(notes(), false)
+                .await
+                .unwrap();
+            assert!(!off.editable);
+            assert_eq!(
+                code(app.github_unlock("octo api".to_owned()).await),
+                "PATH_INVALID"
+            );
+        });
     }
 }

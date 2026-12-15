@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/widgets/page_embed_block.dart';
 import 'package:cortexmd/src/ui/page/page_links_footer.dart';
+import 'package:cortexmd/src/state/calendar_list.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/sidebar_search.dart';
@@ -14,6 +15,8 @@ import 'package:cortexmd/src/ui/page/template_dialog.dart';
 import 'package:cortexmd/src/ui/sidebar/search_results.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
+import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
+import 'package:cortexmd/src/ui/calendar/event_popover.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
@@ -21,6 +24,7 @@ import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
@@ -49,6 +53,10 @@ const _budgets = {
   'Section fold': 50.0,
   // A view change reading the index, as a page switch reads a page.
   'Calendar month switch': 100.0,
+  // A calendar shown or hidden from the list: the month redrawn without its events.
+  'Calendar toggle a calendar': 50.0,
+  // A popover reading its page, as the Share dialog opens.
+  'Event popover open': 50.0,
   'Tasks view open': 100.0,
   'Table sort': 50.0,
   // A page's folder read whole, as a page switch reads a page.
@@ -194,6 +202,33 @@ void main() {
         () => calendar.step(round.isEven ? 1 : -1),
         () => calendar.data.value != before,
       );
+      await rest();
+    }
+
+    // Calendar list: My events (the generated events' calendar) hidden, then shown again.
+    final list = calendar.list;
+    for (var round = 0; round < _rounds; round++) {
+      final shown = list.isShown(CalendarList.myEvents);
+      await timer.time(
+        'Calendar toggle a calendar',
+        () => list.toggle(CalendarList.myEvents),
+        () => list.isShown(CalendarList.myEvents) != shown,
+      );
+      await rest();
+    }
+
+    // Event popover open: its page and the calendars read, its comments shown (Local, so no
+    // attribution from the server).
+    final chip = find.byType(EventChip).first;
+    final dated = tester.widget<EventChip>(chip).event;
+    for (var round = 0; round < _rounds; round++) {
+      await timer.time(
+        'Event popover open',
+        () => showEventPopover(tester.element(chip), workspace, dated),
+        () => find.text('No comments yet.').evaluate().isNotEmpty,
+      );
+      await rest();
+      Navigator.of(tester.element(find.byType(EventPopover))).pop();
       await rest();
     }
 
@@ -373,6 +408,8 @@ void main() {
         for (var number = 300; number > 0; number--)
           summaryOf(number, 'Issue $number', labels: number % 3 == 0 ? const ['bug'] : const []),
       ]);
+    // Not the user's, so the sidebar shows its lock.
+    fake.github.readOnly.add('octo/notes');
     await pumpShell(tester, backend: fake);
     final workspace = shellWorkspace(tester);
     final timer = FrameTimer();
@@ -390,6 +427,19 @@ void main() {
       );
       await rest();
       issues.showMode(IssuesMode.list);
+      await rest();
+    }
+
+    // Sidebar lock toggle: the GitHub group's lock pressed, unlocking octo/notes, then pressed
+    // again, locking it; done once the lock's state shows.
+    final lock = find.byKey(const ValueKey('github-lock-local'));
+    for (var round = 0; round < _rounds; round++) {
+      final unlocking = round.isEven;
+      await timer.time(
+        'Sidebar lock toggle',
+        () => tester.widget<Pressable>(lock).onPressed!(),
+        () => workspace.repoLocks.editable('octo/notes') == unlocking,
+      );
       await rest();
     }
 
@@ -431,6 +481,8 @@ void main() {
 const _githubBudgets = {
   // A view change, as Table sort.
   'Issues board open': 50.0,
+  // The lock's icon, its tooltip and the views' write controls redrawn.
+  'Sidebar lock toggle': 50.0,
   // A new tab reading its data, as a page switch.
   'Admin screen open': 100.0,
 };

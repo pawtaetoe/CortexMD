@@ -4,19 +4,23 @@
 // beside it, while GitHub can't be reached.
 import 'package:flutter/material.dart';
 
+import '../../core/github_calls.dart';
 import '../../rust/api/github_code.dart';
 import '../../state/review_state.dart';
+import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'diff_comments.dart';
+import 'lock_parts.dart';
 import 'status_chip.dart';
 
 class ReviewBar extends StatelessWidget {
-  const ReviewBar({super.key, required this.review});
+  const ReviewBar({super.key, required this.workspace, required this.review});
 
+  final Workspace workspace;
   final ReviewState review;
 
   @override
@@ -46,8 +50,10 @@ class ReviewBar extends StatelessWidget {
                 text: '$waiting pending ${waiting == 1 ? 'comment' : 'comments'}',
                 tone: ChipTone.waiting,
               ),
-            LabelButton(
+            LockedButton(
               'Finish review',
+              workspace: workspace,
+              repo: issueRepo(review.pull),
               tone: ButtonTone.primary,
               onPressed: offline ? null : () => _finish(context),
             ),
@@ -63,7 +69,7 @@ class ReviewBar extends StatelessWidget {
   }
 
   void _finish(BuildContext context) =>
-      showPanel<void>(context, (context) => _FinishPanel(review: review));
+      showPanel<void>(context, (context) => _FinishPanel(workspace: workspace, review: review));
 }
 
 const _events = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'];
@@ -75,8 +81,9 @@ String _eventName(String event) => switch (event) {
 };
 
 class _FinishPanel extends StatefulWidget {
-  const _FinishPanel({required this.review});
+  const _FinishPanel({required this.workspace, required this.review});
 
+  final Workspace workspace;
   final ReviewState review;
 
   @override
@@ -176,8 +183,10 @@ class _FinishPanelState extends State<_FinishPanel> {
                       children: [
                         LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
                         const SizedBox(width: Space.sm),
-                        LabelButton(
+                        LockedButton(
                           'Submit review',
+                          workspace: widget.workspace,
+                          repo: issueRepo(review.pull),
                           tone: ButtonTone.primary,
                           busy: _busy,
                           onPressed: needsWords || offline ? null : _send,

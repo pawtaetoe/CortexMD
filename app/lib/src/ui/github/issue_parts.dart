@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
+import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../pressable.dart';
 import '../selector.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'lock_parts.dart';
 
 // What a row or card says to a screen reader in place of the number, title and state it shows.
 String _announced(IssueSummary issue) =>
@@ -255,15 +257,20 @@ class CommentTile extends StatelessWidget {
   }
 }
 
-// The box to write a comment in, and the button that queues it.
+// The box to write a comment in, and the button that queues it; the button is off, and Enter
+// sends nothing, while `repo` is read only.
 class CommentComposer extends StatelessWidget {
   const CommentComposer({
     super.key,
+    required this.workspace,
+    required this.repo,
     required this.controller,
     required this.busy,
     required this.onSend,
   });
 
+  final Workspace workspace;
+  final String repo;
   final TextEditingController controller;
   final bool busy;
   final VoidCallback onSend;
@@ -276,12 +283,21 @@ class CommentComposer extends StatelessWidget {
         controller: controller,
         label: 'Comment',
         hint: 'Write a comment',
-        onSubmitted: (_) => onSend(),
+        onSubmitted: (_) {
+          if (workspace.repoLocks.editable(repo)) onSend();
+        },
       ),
       const SizedBox(height: Space.sm),
       Align(
         alignment: Alignment.centerLeft,
-        child: LabelButton('Comment', tone: ButtonTone.primary, busy: busy, onPressed: onSend),
+        child: LockedButton(
+          'Comment',
+          workspace: workspace,
+          repo: repo,
+          tone: ButtonTone.primary,
+          busy: busy,
+          onPressed: onSend,
+        ),
       ),
     ],
   );

@@ -29,6 +29,7 @@ import 'api/spaces.dart';
 import 'api/spell.dart';
 import 'api/tasks.dart';
 import 'api/tree.dart';
+import 'api/updates.dart';
 import 'api/vaults.dart';
 import 'api/views.dart';
 
@@ -206,6 +207,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  UpdateOffer dco_decode_box_autoadd_update_offer(dynamic raw);
+
+  @protected
   BranchInfo dco_decode_branch_info(dynamic raw);
 
   @protected
@@ -213,6 +217,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CalendarEvent dco_decode_calendar_event(dynamic raw);
+
+  @protected
+  CalendarInfo dco_decode_calendar_info(dynamic raw);
+
+  @protected
+  CalendarLevel dco_decode_calendar_level(dynamic raw);
 
   @protected
   CalendarRange dco_decode_calendar_range(dynamic raw);
@@ -404,6 +414,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CalendarEvent> dco_decode_list_calendar_event(dynamic raw);
 
   @protected
+  List<CalendarInfo> dco_decode_list_calendar_info(dynamic raw);
+
+  @protected
   List<CalendarTask> dco_decode_list_calendar_task(dynamic raw);
 
   @protected
@@ -581,6 +594,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RepoInvitation> dco_decode_list_repo_invitation(dynamic raw);
 
   @protected
+  List<RepoLockState> dco_decode_list_repo_lock_state(dynamic raw);
+
+  @protected
   List<RepoRuleset> dco_decode_list_repo_ruleset(dynamic raw);
 
   @protected
@@ -737,6 +753,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  UpdateOffer? dco_decode_opt_box_autoadd_update_offer(dynamic raw);
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
@@ -855,6 +874,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepoInvitation dco_decode_repo_invitation(dynamic raw);
+
+  @protected
+  RepoLockState dco_decode_repo_lock_state(dynamic raw);
 
   @protected
   RepoRuleset dco_decode_repo_ruleset(dynamic raw);
@@ -993,6 +1015,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UpdateOffer dco_decode_update_offer(dynamic raw);
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
@@ -1165,6 +1190,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  UpdateOffer sse_decode_box_autoadd_update_offer(SseDeserializer deserializer);
+
+  @protected
   BranchInfo sse_decode_branch_info(SseDeserializer deserializer);
 
   @protected
@@ -1172,6 +1200,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CalendarEvent sse_decode_calendar_event(SseDeserializer deserializer);
+
+  @protected
+  CalendarInfo sse_decode_calendar_info(SseDeserializer deserializer);
+
+  @protected
+  CalendarLevel sse_decode_calendar_level(SseDeserializer deserializer);
 
   @protected
   CalendarRange sse_decode_calendar_range(SseDeserializer deserializer);
@@ -1363,6 +1397,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CalendarEvent> sse_decode_list_calendar_event(SseDeserializer deserializer);
 
   @protected
+  List<CalendarInfo> sse_decode_list_calendar_info(SseDeserializer deserializer);
+
+  @protected
   List<CalendarTask> sse_decode_list_calendar_task(SseDeserializer deserializer);
 
   @protected
@@ -1540,6 +1577,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RepoInvitation> sse_decode_list_repo_invitation(SseDeserializer deserializer);
 
   @protected
+  List<RepoLockState> sse_decode_list_repo_lock_state(SseDeserializer deserializer);
+
+  @protected
   List<RepoRuleset> sse_decode_list_repo_ruleset(SseDeserializer deserializer);
 
   @protected
@@ -1696,6 +1736,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  UpdateOffer? sse_decode_opt_box_autoadd_update_offer(SseDeserializer deserializer);
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
@@ -1814,6 +1857,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepoInvitation sse_decode_repo_invitation(SseDeserializer deserializer);
+
+  @protected
+  RepoLockState sse_decode_repo_lock_state(SseDeserializer deserializer);
 
   @protected
   RepoRuleset sse_decode_repo_ruleset(SseDeserializer deserializer);
@@ -1952,6 +1998,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UpdateOffer sse_decode_update_offer(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
@@ -2131,6 +2180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_update_offer(UpdateOffer self, SseSerializer serializer);
+
+  @protected
   void sse_encode_branch_info(BranchInfo self, SseSerializer serializer);
 
   @protected
@@ -2138,6 +2190,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_calendar_event(CalendarEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_calendar_info(CalendarInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_calendar_level(CalendarLevel self, SseSerializer serializer);
 
   @protected
   void sse_encode_calendar_range(CalendarRange self, SseSerializer serializer);
@@ -2329,6 +2387,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_calendar_event(List<CalendarEvent> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_calendar_info(List<CalendarInfo> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_calendar_task(List<CalendarTask> self, SseSerializer serializer);
 
   @protected
@@ -2506,6 +2567,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_repo_invitation(List<RepoInvitation> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_repo_lock_state(List<RepoLockState> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_repo_ruleset(List<RepoRuleset> self, SseSerializer serializer);
 
   @protected
@@ -2662,6 +2726,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_update_offer(UpdateOffer? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
@@ -2780,6 +2847,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_repo_invitation(RepoInvitation self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_repo_lock_state(RepoLockState self, SseSerializer serializer);
 
   @protected
   void sse_encode_repo_ruleset(RepoRuleset self, SseSerializer serializer);
@@ -2918,6 +2988,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_update_offer(UpdateOffer self, SseSerializer serializer);
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);

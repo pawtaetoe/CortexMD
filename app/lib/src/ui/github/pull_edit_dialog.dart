@@ -3,12 +3,14 @@
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
+import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'lock_parts.dart';
 
 // The pull request as mirrored after the edit, or null when cancelled or nothing changed.
 Future<PullDetail?> showEditPull(BuildContext context, Workspace workspace, PullDetail detail) =>
@@ -90,7 +92,14 @@ class _EditPanelState extends State<_EditPanel> {
             children: [
               LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
               const SizedBox(width: Space.sm),
-              LabelButton('Save', tone: ButtonTone.primary, busy: _busy, onPressed: _save),
+              LockedButton(
+                'Save',
+                workspace: widget.workspace,
+                repo: issueRepo(widget.detail.summary.pull),
+                tone: ButtonTone.primary,
+                busy: _busy,
+                onPressed: _save,
+              ),
             ],
           ),
         ],

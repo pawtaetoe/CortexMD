@@ -160,6 +160,16 @@ mod tests {
                 app.github_job_log(repo(), 70).await.err().unwrap().code,
                 "NOT_FOUND"
             );
+            let locked = app.github_rerun_run(repo(), 7).await.err().unwrap();
+            assert_eq!(locked.code, "READ_ONLY");
+            assert_eq!(
+                locked.message,
+                "o/r is read-only. Unlock it to make changes."
+            );
+            let unlocked = app.github_unlock(repo()).await.unwrap();
+            assert!(unlocked.editable);
+            assert_eq!(unlocked.reason, "unlocked");
+            assert!(unlocked.unlocked_until.is_some());
             assert_eq!(
                 app.github_rerun_run(repo(), 7).await.err().unwrap().code,
                 "NOT_FOUND"

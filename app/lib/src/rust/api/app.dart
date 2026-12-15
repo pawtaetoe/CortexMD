@@ -26,6 +26,7 @@ import 'sharing.dart';
 import 'spaces.dart';
 import 'tasks.dart';
 import 'tree.dart';
+import 'updates.dart';
 import 'vaults.dart';
 import 'views.dart';
 
@@ -66,7 +67,13 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<CalendarRange> calendar({required String from, required String to, required String today});
 
+  Future<List<SpaceChange>> calendarChanges({required String path, String? before});
+
+  Future<List<CalendarInfo>> calendars();
+
   Future<String> capture({required String text});
+
+  Future<UpdateOffer?> checkForUpdate();
 
   Future<FolderChoice> checkVaultFolder({required String folder});
 
@@ -75,6 +82,13 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<String> copyLink({required String id});
 
   Future<NewAgentToken> createAgentToken({required String name});
+
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  });
 
   Future<String> createEvent({
     required String title,
@@ -114,6 +128,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<List<DeviceEntry>> devices();
+
+  Future<void> downloadUpdate();
 
   Future<String> duplicatePage({required String path});
 
@@ -350,6 +366,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<String>> githubLinkRepos({required String section, required List<String> repos});
 
+  Future<RepoLockState> githubLock({required String repo});
+
+  Future<List<RepoLockState>> githubLockState({required List<String> repos});
+
   Future<PullDetail> githubMergePull({
     required String pull,
     required String method,
@@ -408,6 +428,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<GitHubSettings> githubSetAgentRepos({required List<String> repos});
 
+  Future<RepoLockState> githubSetAlwaysEditable({required String repo, required bool always});
+
   Future<QueuedWrite> githubSetStatus({
     required String issue,
     required String project,
@@ -426,6 +448,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<String>> githubUnlinkRepo({required String section, required String repo});
 
+  Future<RepoLockState> githubUnlock({required String repo});
+
   Future<List<PageVersion>> history({required String path});
 
   Future<ImportedEmbed> importFile({
@@ -437,6 +461,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<NotionImportDone> importNotion({required String zip});
+
+  Future<void> installUpdate();
 
   Future<PersonInvite> invitePerson({required String name, required String email});
 

@@ -32,6 +32,7 @@ import 'github_calls.dart';
 import 'people_calls.dart';
 import 'repo_admin_calls.dart';
 import 'spell_calls.dart';
+import 'update_calls.dart';
 
 abstract interface class Backend implements EditorBackend {
   // What the window keeps on this device.
@@ -46,6 +47,9 @@ abstract interface class Backend implements EditorBackend {
 
   // Spell checking with the device's dictionaries or its own checker.
   SpellCalls get spell;
+
+  // Desktop updates: check, download and install.
+  UpdateCalls get updates;
 
   // Imports the Notion export at `zip` where New page puts pages; again on the same zip
   // resumes. Progress comes as `notion-import-progress` events.
@@ -213,6 +217,20 @@ abstract interface class Backend implements EditorBackend {
     required String side,
   });
 
+  // Every calendar page on every open side, with its colour, side, sharing and level.
+  Future<List<CalendarInfo>> calendars();
+
+  // A new calendar page in swatch `color`, inside `parent` or at the top of `side`; its path.
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  });
+
+  // The newest changes to a page and the pages below it; NOT_SYNCED for a Local page.
+  Future<List<SpaceChange>> calendarChanges(String path, {String? before});
+
   // Sets or removes frontmatter keys of the page as it is now; its new rev.
   Future<String> editProperties(String path, List<PropertyEdit> edits);
 
@@ -358,7 +376,8 @@ class RustBackend implements Backend {
   RustBackend(this._app, this.device, this.spell)
     : github = RustGitHubCalls(_app),
       repoAdmin = RustRepoAdminCalls(_app),
-      people = RustPeopleCalls(_app);
+      people = RustPeopleCalls(_app),
+      updates = RustUpdateCalls(_app);
 
   final CortexApp _app;
 
@@ -376,6 +395,9 @@ class RustBackend implements Backend {
 
   @override
   final SpellCalls spell;
+
+  @override
+  final UpdateCalls updates;
 
   @override
   Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);
@@ -636,6 +658,21 @@ class RustBackend implements Backend {
     parent: parent,
     side: side,
   );
+
+  @override
+  Future<List<CalendarInfo>> calendars() => _app.calendars();
+
+  @override
+  Future<String> createCalendar({
+    required String title,
+    required String color,
+    required String side,
+    String? parent,
+  }) => _app.createCalendar(title: title, color: color, side: side, parent: parent);
+
+  @override
+  Future<List<SpaceChange>> calendarChanges(String path, {String? before}) =>
+      _app.calendarChanges(path: path, before: before);
 
   @override
   Future<String> editProperties(String path, List<PropertyEdit> edits) =>

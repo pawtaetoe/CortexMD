@@ -83,7 +83,7 @@ class Sidebar extends StatelessWidget {
                       label: 'Calendar',
                       onPressed: workspace.openCalendar,
                       current: current,
-                      shows: (target) => target is CalendarTarget,
+                      shows: (target) => target is CalendarTarget && target.only == null,
                     ),
                     FootButton(
                       icon: Icons.check_circle_outline,

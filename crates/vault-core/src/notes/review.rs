@@ -19,6 +19,9 @@ const DIFF_OPEN: &str = "```diff";
 const DIFF_CLOSE: &str = "```";
 // Quote characters an entry's title keeps.
 const TITLE_CHARS: usize = 60;
+// The title of a thread on the whole page, which marks no passage. A passage's title is
+// always in curly quotes, so the two never meet.
+pub const PAGE_THREAD_TITLE: &str = "On the page";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewMode {
@@ -127,7 +130,8 @@ pub struct Thread {
     pub comments: Vec<ThreadComment>,
 }
 
-// Starts a thread on `quote` with `writer`'s comment; the file and the thread's id.
+// Starts a thread on `quote` with `writer`'s comment; the file and the thread's id. A blank
+// `quote` starts one on the whole page, titled `PAGE_THREAD_TITLE`, marking nothing.
 pub fn start_thread(
     path: &str,
     text: &str,
@@ -135,14 +139,48 @@ pub fn start_thread(
     writer: &str,
     comment: &str,
 ) -> Result<(String, String)> {
+    let says = says(path, writer)?;
+    if quote.trim().is_empty() {
+        return start_page_thread(path, text, comment, &says);
+    }
     let annotation = Annotation {
         quote: quote.to_owned(),
         comment: comment.to_owned(),
         suggestion: None,
     };
-    let says = says(path, writer)?;
     let (file, ids) = add_entries(path, text, ReviewMode::CommentOnly, &[annotation], &says)?;
     let id = ids.into_iter().next().unwrap_or_default();
+    Ok((file, id))
+}
+
+fn start_page_thread(
+    path: &str,
+    text: &str,
+    comment: &str,
+    says: &str,
+) -> Result<(String, String)> {
+    if comment.trim().is_empty() {
+        return Err(invalid(path, "each annotation needs a comment"));
+    }
+    if has_block_marker(comment) {
+        return Err(invalid(
+            path,
+            "review text can't hold the review block's markers",
+        ));
+    }
+    let envelope = Envelope::split(text);
+    let id = format!(
+        "c{}",
+        next_id(envelope.body, envelope.review.unwrap_or_default())
+    );
+    let mut entry = heading(&id, PAGE_THREAD_TITLE, ReviewMode::CommentOnly);
+    push_quoted(&mut entry, says, comment);
+    let file = with_entries(
+        envelope.frontmatter,
+        envelope.body.to_owned(),
+        envelope.review,
+        &entry,
+    );
     Ok((file, id))
 }
 
@@ -287,14 +325,25 @@ fn add_entries(
         entries.push_str(&entry_text(&id, annotation, says));
         ids.push(id);
     }
-    let block = match envelope.review {
+    let file = with_entries(envelope.frontmatter, body, envelope.review, &entries);
+    Ok((file, ids))
+}
+
+// The file with `entries` added at the end of its review block, made when there is none.
+fn with_entries(
+    frontmatter: Option<&str>,
+    mut body: String,
+    review: Option<&str>,
+    entries: &str,
+) -> String {
+    let block = match review {
         Some(review) => {
             let end = review.rfind(REVIEW_END).unwrap_or(review.len());
             let mut block = review[..end].to_owned();
             if !block.ends_with('\n') {
                 block.push('\n');
             }
-            block + &entries + &review[end..]
+            block + entries + &review[end..]
         }
         None => {
             // A blank line between the body and the new block.
@@ -307,8 +356,7 @@ fn add_entries(
             format!("{REVIEW_START}\n{BLOCK_HEADING}\n{entries}{REVIEW_END}\n")
         }
     };
-    let file = [envelope.frontmatter.unwrap_or_default(), &body, &block].concat();
-    Ok((file, ids))
+    [frontmatter.unwrap_or_default(), &body, &block].concat()
 }
 
 // Accept Change: the passage marked `id` becomes the suggested text, and the entry goes.
@@ -534,11 +582,7 @@ fn entry_text(id: &str, annotation: &Annotation, says: &str) -> String {
         Some(_) => ReviewMode::Suggest,
         None => ReviewMode::CommentOnly,
     };
-    let mut text = format!(
-        "\n{ENTRY_OPEN}{id}] {}{MODE_OPEN}{}` · `status: open`)\n",
-        title(&annotation.quote),
-        mode.as_str()
-    );
+    let mut text = heading(id, &title(&annotation.quote), mode);
     push_quoted(&mut text, says, &annotation.comment);
     if let Some(suggestion) = &annotation.suggestion {
         let added = if suggestion.is_empty() {
@@ -552,6 +596,14 @@ fn entry_text(id: &str, annotation: &Annotation, says: &str) -> String {
         ));
     }
     text
+}
+
+// An entry's `### [cN] title (`mode: …` · `status: open`)` line, after a blank line.
+fn heading(id: &str, title: &str, mode: ReviewMode) -> String {
+    format!(
+        "\n{ENTRY_OPEN}{id}] {title}{MODE_OPEN}{}` · `status: open`)\n",
+        mode.as_str()
+    )
 }
 
 // The quote in curly quotes, cut to TITLE_CHARS characters.

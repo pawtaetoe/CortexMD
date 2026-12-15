@@ -12,6 +12,8 @@ import '../menu_button.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 
 // How long Restore stays on offer.
 const restoreFor = Duration(seconds: 10);
@@ -95,6 +97,7 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
 
   Future<void> _create() async {
     final name = _name.text.trim();
+    if (!widget.workspace.repoLocks.editable(widget.repo)) return;
     if (name.isEmpty) {
       setState(() => _failure = 'Give the branch a name.');
       return;
@@ -141,14 +144,17 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
             onChosen: (branch) => setState(() => _from = branch),
           ),
           if (_failure != null) FailureLine(_failure!),
+          ReadOnlyNote(workspace: widget.workspace, repo: widget.repo),
           const SizedBox(height: Space.xl),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
               const SizedBox(width: Space.sm),
-              LabelButton(
+              LockedButton(
                 'Create branch',
+                workspace: widget.workspace,
+                repo: widget.repo,
                 tone: ButtonTone.primary,
                 busy: _busy,
                 onPressed: _create,

@@ -1204,3 +1204,90 @@ async fn a_comment_operation_sent_again_is_applied_once() {
     let (status, _) = call(&s.server, Method::POST, &comments, &s.bob, Some(long)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_guest_comments_on_the_whole_page_with_no_anchor() {
+    let s = setup().await;
+    let root = share_acme(&s, "comment").await;
+    let comments = format!("{VAULTS}/{root}/comments?path=acme/deep.md");
+    let start = json!({ "op": "start", "anchor": "", "text": "Moved to Friday?" });
+    let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(thread["title"], vault_core::PAGE_THREAD_TITLE);
+    let stored = owner_text(&s.server, "work/clients/acme/deep.md");
+    assert!(stored.contains("> **bob:** Moved to Friday?"), "{stored}");
+    assert!(!stored.contains("<mark"), "{stored}");
+}
+
+// The paths a changes route lists, sorted, or its status when it refuses.
+async fn changed_paths(s: &Setup, token: &str, uri: &str) -> Result<Vec<String>, StatusCode> {
+    let (status, body) = call(&s.server, Method::GET, uri, token, None).await;
+    if status != StatusCode::OK {
+        return Err(status);
+    }
+    let mut paths: Vec<String> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["path"].as_str().unwrap().to_owned())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+#[tokio::test]
+async fn recent_changes_keep_to_a_page_and_a_guest_sees_only_the_root() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    // Pending writes are committed on shutdown; the routes open the vault again.
+    s.server.vaults.shutdown().await;
+
+    let owner = format!("{VAULTS}/{}/changes", s.vault);
+    let all = changed_paths(&s, &s.alice, &owner).await.unwrap();
+    assert!(all.contains(&"work/hr/salary.md".to_owned()), "{all:?}");
+    let under_acme = format!("{owner}?under={ACME}");
+    assert_eq!(
+        changed_paths(&s, &s.alice, &under_acme).await.unwrap(),
+        [
+            "work/clients/acme.md",
+            "work/clients/acme/deep.md",
+            "work/clients/acme/notes.md"
+        ],
+    );
+    // Only the owner reads their own vault's changes.
+    assert_eq!(
+        changed_paths(&s, &s.bob, &owner).await,
+        Err(StatusCode::NOT_FOUND)
+    );
+
+    let guest = format!("{VAULTS}/{root}/changes");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+    assert_eq!(
+        changed_paths(&s, &s.bob, &format!("{guest}?under=acme/notes.md"))
+            .await
+            .unwrap(),
+        ["acme/notes.md"],
+    );
+    // Outside the root answers as missing, a file isn't a page, and a bad cursor is refused.
+    for hidden in ["work/hr/salary.md", "acme2.md", "../work/hr/salary.md"] {
+        let status = changed_paths(&s, &s.bob, &format!("{guest}?under={hidden}")).await;
+        assert!(
+            matches!(status, Err(StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST)),
+            "{hidden}: {status:?}"
+        );
+    }
+    let file = format!("{guest}?under=.attachments/aaa.png");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &file).await,
+        Err(StatusCode::BAD_REQUEST)
+    );
+    let cursor = format!("{guest}?before=HEAD~1");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &cursor).await,
+        Err(StatusCode::NOT_FOUND)
+    );
+}

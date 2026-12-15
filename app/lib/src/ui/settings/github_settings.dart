@@ -1,15 +1,18 @@
-// Settings → GitHub (docs/04 §2, §5): the work token and the repositories it mirrors, read
-// only here (sections link them from the sidebar), which of them agents may write to, and the
-// admin token for the repository admin screens. Tokens
+// Settings → GitHub (docs/04 §2, §5): the work token; the repositories it mirrors, each with
+// where it is linked, whether it is always editable and whether agents may write to it; a
+// way to link another; and the admin token for the repository admin screens. Tokens
 // go in masked fields, are cleared once sent, and are never shown, logged or copied.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../rust/api/github_admin.dart';
+import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
+import '../github/link_repos.dart';
+import '../popup.dart';
 import '../tokens.dart';
 import 'settings_parts.dart';
 
@@ -107,14 +110,37 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
   void _setAgentRepos(List<String> repos) =>
       _run(() => _backend.github.setAgentRepos(repos), 'Repositories saved.');
 
-  // The sections `repo` is linked in, as the sidebar names them: Local first, then spaces.
+  // The sections `repo` is linked in, as the sidebar names them: this device first, then spaces.
   String _linkedIn(GitHubSettings settings, String repo) {
     final workspace = widget.workspace;
     return [
-      if (settings.localRepos.contains(repo)) workspace.sidebar.section('local')?.name ?? 'Local',
+      if (settings.localRepos.contains(repo))
+        workspace.sidebar.section(localSection)?.name ?? 'This device',
       for (final space in workspace.spaces.value)
         if (space.repos.contains(repo)) space.name,
     ].join(', ');
+  }
+
+  // Each section keeps its own links, so this asks where first: this device, or a space the
+  // user owns. With no such space it goes straight to this device.
+  Future<void> _linkRepository(BuildContext button) async {
+    final spaces = [
+      for (final space in widget.workspace.spaces.value)
+        if (space.role == 'owner' && !space.archived) space,
+    ];
+    var section = spaces.isEmpty ? localSection : null;
+    if (section == null) {
+      await showMenuFrom(button, [
+        const MenuHeading('Link to'),
+        MenuEntry('This device', () => section = localSection, icon: Icons.computer_outlined),
+        for (final space in spaces)
+          MenuEntry(space.name, () => section = 'space:${space.slug}', icon: Icons.group_outlined),
+      ]);
+    }
+    final chosen = section;
+    if (chosen == null || !mounted) return;
+    await showLinkRepos(context, widget.workspace, chosen);
+    if (mounted) await reload();
   }
 
   @override
@@ -162,45 +188,56 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
               ),
             ],
           ),
-          const SizedBox(height: Space.lg),
-          Text(
-            'Repositories',
-            style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
+          const SizedBox(height: Space.xl),
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Repositories',
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      fontWeight: FontWeight.w600,
+                      color: palette.text,
+                    ),
+                  ),
+                ),
+              ),
+              Builder(
+                builder: (button) =>
+                    LabelButton('Link a repository…', onPressed: () => _linkRepository(button)),
+              ),
+            ],
           ),
           Padding(
-            padding: const EdgeInsets.only(top: Space.xs),
+            padding: const EdgeInsets.only(top: Space.xs, bottom: Space.sm),
             child: Text(
               loaded.$1.repos.isEmpty
-                  ? 'None yet. Link one from a section’s ⋯ menu in the sidebar to bring in its '
-                        'issues.'
-                  : 'Linked from the sidebar: each section’s ⋯ menu adds or removes them.',
-              style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                  ? 'None yet. Link one to bring its issues into CortexMD.'
+                  : 'Ones you don’t own are read only, so nothing changes on GitHub by '
+                        'accident. Unlock one from the sidebar for 30 minutes, or make it '
+                        'always editable here.',
+              style: TextStyle(fontSize: Font.ui, height: 1.4, color: palette.muted),
             ),
           ),
           for (final repo in loaded.$1.repos)
-            SettingsRow(
-              label: repo,
-              detail: [
-                _linkedIn(loaded.$1, repo),
-                if (loaded.$1.agentRepos.contains(repo)) 'Agents may file and edit issues here',
-              ].join('\n'),
-              child: Tooltip(
-                message: 'Agents may write here',
-                child: Switch(
-                  value: loaded.$1.agentRepos.contains(repo),
-                  activeTrackColor: palette.accentFill,
-                  onChanged: _busy
-                      ? null
-                      : (on) => _setAgentRepos(
-                          on
-                              ? [...loaded.$1.agentRepos, repo]
-                              : [
-                                  for (final each in loaded.$1.agentRepos)
-                                    if (each != repo) each,
-                                ],
-                        ),
-                ),
+            _RepoRow(
+              key: ValueKey(repo),
+              workspace: widget.workspace,
+              repo: repo,
+              linkedIn: _linkedIn(loaded.$1, repo),
+              agents: loaded.$1.agentRepos.contains(repo),
+              busy: _busy,
+              onAgents: (on) => _setAgentRepos(
+                on
+                    ? [...loaded.$1.agentRepos, repo]
+                    : [
+                        for (final each in loaded.$1.agentRepos)
+                          if (each != repo) each,
+                      ],
               ),
+              onProblem: (problem) => setState(() => _problem = problem),
             ),
           const SizedBox(height: Space.lg),
           SettingsRow(
@@ -237,6 +274,114 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
         ],
         if (_problem != null) FailureLine(_problem!),
       ],
+    );
+  }
+}
+
+// One linked repository: its name, where it is linked, and two labelled switches. "Always
+// editable" follows the lock as it is now, so it is on for a repository the user owns.
+class _RepoRow extends StatefulWidget {
+  const _RepoRow({
+    super.key,
+    required this.workspace,
+    required this.repo,
+    required this.linkedIn,
+    required this.agents,
+    required this.busy,
+    required this.onAgents,
+    required this.onProblem,
+  });
+
+  final Workspace workspace;
+  final String repo;
+  final String linkedIn;
+  final bool agents;
+  final bool busy;
+  final ValueChanged<bool> onAgents;
+  final ValueChanged<String?> onProblem;
+
+  @override
+  State<_RepoRow> createState() => _RepoRowState();
+}
+
+class _RepoRowState extends State<_RepoRow> {
+  var _switching = false;
+
+  Future<void> _setAlwaysEditable(bool always) async {
+    setState(() => _switching = true);
+    widget.onProblem(null);
+    try {
+      await widget.workspace.repoLocks.setAlwaysEditable(widget.repo, always: always);
+      widget.workspace.notices.say(
+        always ? '${widget.repo} is always editable.' : '${widget.repo} is read only.',
+      );
+    } on Object catch (error) {
+      widget.onProblem('Couldn’t change ${widget.repo}. ${failureWords(error)}');
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.sm),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Space.radiusSm),
+          border: Border.all(color: palette.border),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                widget.repo,
+                style: TextStyle(
+                  fontSize: Font.ui,
+                  fontWeight: FontWeight.w600,
+                  color: palette.text,
+                ),
+              ),
+              Text(
+                'Linked in: ${widget.linkedIn}',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+              ValueListenableBuilder(
+                valueListenable: widget.workspace.repoLocks.states,
+                builder: (context, _, _) {
+                  final reason = widget.workspace.repoLocks.of(widget.repo)?.reason;
+                  final always = reason == 'owned' || reason == 'alwaysEditable';
+                  return SettingsRow(
+                    label: 'Always editable',
+                    detail: always
+                        ? 'Changes reach GitHub without unlocking.'
+                        : 'Read only until you unlock it for 30 minutes.',
+                    child: Switch(
+                      value: always,
+                      activeTrackColor: palette.accentFill,
+                      onChanged: _switching || reason == null ? null : _setAlwaysEditable,
+                    ),
+                  );
+                },
+              ),
+              SettingsRow(
+                label: 'Agents can write',
+                detail: widget.agents
+                    ? 'Agents may file and edit issues here.'
+                    : 'Agents can only read it.',
+                child: Switch(
+                  value: widget.agents,
+                  activeTrackColor: palette.accentFill,
+                  onChanged: widget.busy ? null : widget.onAgents,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

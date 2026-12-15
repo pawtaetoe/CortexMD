@@ -259,6 +259,10 @@ mod tests {
             );
             let folder = app.github_file(repo(), "main".to_owned(), "/".to_owned());
             assert_eq!(code(folder.await), "PATH_INVALID");
+            // No token, so no login: the repository is read-only until switched.
+            let locked = app.github_delete_branch(repo(), "b".to_owned());
+            assert_eq!(code(locked.await), "READ_ONLY");
+            app.github_set_always_editable(repo(), true).await.unwrap();
             let named = app.github_create_branch(repo(), "a..b".to_owned(), "main".to_owned());
             assert_eq!(code(named.await), "PATH_INVALID");
             let named = app.github_delete_branch(repo(), "-x".to_owned());

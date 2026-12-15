@@ -12,6 +12,8 @@ import '../choice_strip.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 
 // The queued issue's local name, or null when cancelled.
 Future<QueuedWrite?> showNewIssue(
@@ -40,8 +42,8 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
   late final _title = TextEditingController(text: widget.title);
   final _body = TextEditingController();
   late final _repos = widget.issues.repos.value;
-  // The listing's repository filter to begin with, else the section's first repository.
-  late String? _repo = widget.issues.repo.value ?? _repos.firstOrNull;
+  // The listing's repository filter to begin with, else the first repository that takes writes.
+  late String? _repo = startRepo(widget.workspace, _repos, widget.issues.repo.value);
   String? _failure;
   var _busy = false;
 
@@ -55,7 +57,7 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
   Future<void> _create() async {
     final repo = _repo;
     final title = _title.text.trim();
-    if (repo == null) return;
+    if (repo == null || !widget.workspace.repoLocks.editable(repo)) return;
     if (title.isEmpty) {
       setState(() => _failure = 'Give the issue a title.');
       return;
@@ -112,14 +114,17 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
             const SizedBox(height: Space.md),
             SettingsField(controller: _body, label: 'Description', hint: 'Optional'),
             if (_failure != null) FailureLine(_failure!),
+            ReadOnlyNote(workspace: widget.workspace, repo: _repo),
             const SizedBox(height: Space.xl),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
                 const SizedBox(width: Space.sm),
-                LabelButton(
+                LockedButton(
                   'Create issue',
+                  workspace: widget.workspace,
+                  repo: _repo,
                   tone: ButtonTone.primary,
                   busy: _busy,
                   onPressed: _repo == null ? null : _create,

@@ -351,6 +351,12 @@ mod tests {
             assert_eq!(code(app.github_pull_commits(pull()).await), "NOT_FOUND");
             assert_eq!(code(app.github_pull_checks(pull()).await), "NOT_FOUND");
             assert_eq!(code(app.github_line_comments(pull()).await), "NOT_FOUND");
+            let locked =
+                app.github_review_pull(pull(), "APPROVE".to_owned(), String::new(), Vec::new());
+            assert_eq!(code(locked.await), "READ_ONLY");
+            app.github_set_always_editable("o/r".to_owned(), true)
+                .await
+                .unwrap();
 
             let untitled = app.github_create_pull(
                 "o/r".to_owned(),
@@ -430,6 +436,9 @@ mod tests {
             assert_eq!(missing.err().unwrap().code, "NOT_FOUND");
             let bad = app.github_pull("o/r".to_owned()).await;
             assert_eq!(bad.err().unwrap().code, "PATH_INVALID");
+            let locked = app.github_comment_on_pull("o/r#3".to_owned(), "Hi".to_owned());
+            assert_eq!(locked.await.err().unwrap().code, "READ_ONLY");
+            app.github_unlock("o/r".to_owned()).await.unwrap();
             let missing = app.github_comment_on_pull("o/r#3".to_owned(), "Hi".to_owned());
             assert_eq!(missing.await.err().unwrap().code, "NOT_FOUND");
         });
@@ -476,6 +485,9 @@ mod tests {
             assert_eq!(week.comments.len(), 1);
             assert!(week.changes.is_empty());
 
+            app.github_set_always_editable("o/r".to_owned(), true)
+                .await
+                .unwrap();
             let empty = app.github_comment_on_pull("o/r#12".to_owned(), " ".to_owned());
             assert_eq!(empty.await.err().unwrap().code, "PATH_INVALID");
             let queued = app

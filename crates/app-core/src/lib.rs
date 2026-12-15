@@ -18,6 +18,7 @@ mod agent_host;
 #[cfg(any(feature = "desktop", test))]
 mod agent_token;
 mod app;
+pub mod calendar_commands;
 pub mod capture;
 pub mod commands;
 mod comment_queue;
@@ -30,6 +31,9 @@ pub mod github_commands;
 pub mod github_live;
 mod github_live_code;
 pub mod github_live_pulls;
+#[cfg(test)]
+mod github_lock_tests;
+pub mod github_locks;
 mod github_settings;
 mod invitee;
 pub mod join_link;
@@ -65,6 +69,7 @@ mod spaces_e2e_tests;
 pub mod sync_runner;
 pub mod task_commands;
 pub mod templates;
+pub mod updater;
 pub mod vault_commands;
 mod vault_place;
 pub mod view_commands;

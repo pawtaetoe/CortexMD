@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
+import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/pulls_state.dart';
 import '../../state/workspace.dart';
@@ -86,7 +87,13 @@ class _PullConversationState extends State<PullConversation> {
         _Checks(pull: summary),
         const SizedBox(height: Space.lg),
         for (final comment in detail.comments) CommentTile(comment),
-        CommentComposer(controller: _comment, busy: _busy, onSend: _sendComment),
+        CommentComposer(
+          workspace: widget.workspace,
+          repo: issueRepo(summary.pull),
+          controller: _comment,
+          busy: _busy,
+          onSend: _sendComment,
+        ),
         const SizedBox(height: Space.lg),
         MergeBox(
           workspace: widget.workspace,

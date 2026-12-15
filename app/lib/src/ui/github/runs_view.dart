@@ -7,11 +7,12 @@ import 'package:flutter/material.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/runs_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
 import '../pressable.dart';
 import '../tokens.dart';
 import 'github_words.dart';
 import 'issue_parts.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 import 'run_actions.dart';
 import 'run_parts.dart';
 import 'section_parts.dart';
@@ -41,6 +42,7 @@ class _RunsViewState extends State<RunsView> {
     title: 'CI runs',
     filter: RepoFilter(scope: _runs.scope, onChoose: _runs.chooseRepo),
     actions: [RefreshButton(refresh: _runs.refresh)],
+    lock: SectionLockBar(workspace: widget.workspace, scope: _runs.scope),
     body: SectionListing<RunInfo>(
       workspace: widget.workspace,
       list: _runs,
@@ -154,9 +156,19 @@ class RunRow extends StatelessWidget {
                         runSpacing: Space.sm,
                         children: [
                           if (canRerun(run.conclusion))
-                            LabelButton('Re-run failed jobs', onPressed: _rerun),
+                            LockedButton(
+                              'Re-run failed jobs',
+                              workspace: workspace,
+                              repo: run.repo,
+                              onPressed: _rerun,
+                            ),
                           if (canCancel(run.status))
-                            LabelButton('Cancel…', onPressed: () => _cancel(context)),
+                            LockedButton(
+                              'Cancel…',
+                              workspace: workspace,
+                              repo: run.repo,
+                              onPressed: () => _cancel(context),
+                            ),
                         ],
                       ),
                     ),

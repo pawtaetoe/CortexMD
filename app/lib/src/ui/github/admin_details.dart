@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_view.dart';
+import 'lock_parts.dart';
 
 // An inset under the row it belongs to.
 class _Unfolded extends StatelessWidget {
@@ -304,8 +304,10 @@ class _HookDeliveriesState extends State<HookDeliveries>
                     ),
                   ),
                   const SizedBox(width: Space.sm),
-                  LabelButton(
+                  LockedButton(
                     'Redeliver',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
                     busy: _sending == delivery.id,
                     onPressed: _sending == null ? () => _redeliver(delivery) : null,
                   ),

@@ -709,13 +709,13 @@ void main() {
             .first,
       );
 
-      expect(find.text('This device, Team'), findsOneWidget);
+      expect(find.text('Linked in: This device, Team'), findsOneWidget);
       expect(find.text('Add a repository'), findsNothing);
       expect(find.text('Add'), findsNothing);
       expect(find.text('Pick…'), findsNothing);
       expect(find.text('Remove'), findsNothing);
       // The agent switch stays.
-      expect(find.byTooltip('Agents may write here'), findsWidgets);
+      expect(find.text('Agents can write'), findsWidgets);
     });
   });
 }

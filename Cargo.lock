@@ -187,6 +187,7 @@ name = "app-core"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "cortex-mcp",
  "cortex-server",
  "cortex-sync-client",
@@ -198,8 +199,11 @@ dependencies = [
  "notify-debouncer-mini",
  "percent-encoding",
  "reqwest",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "subtle",
  "tempfile",
  "tokio",

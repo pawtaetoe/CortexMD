@@ -112,6 +112,7 @@ impl App {
         from: String,
     ) -> CommandResult<BranchInfo> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         check_branch(&name, false)?;
         check_ref(&from)?;
         self.on_github(move |github, _| {
@@ -135,6 +136,7 @@ impl App {
     // The sha the branch pointed at, for Restore. The default and protected branches stay.
     pub async fn github_delete_branch(&self, repo: String, name: String) -> CommandResult<String> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         check_branch(&name, false)?;
         self.on_github(move |github, _| {
             match github

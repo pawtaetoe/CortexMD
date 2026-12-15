@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use github_sync::{
     ApiError, AvailableRepos, Error, GitHubApi, IssueRef, Mirror, NetworkError, RefreshReport,
-    ReplayReport, RepoName, available_repos,
+    ReplayReport, RepoName, available_repos, viewer_login,
 };
 use serde::Serialize;
 use subtle::ConstantTimeEq;
@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 use vault_core::{Vault, VaultQueue};
 
 use crate::commands::human;
+use crate::github_locks::{RepoLock, RepoLocked, RepoLocks};
 use crate::github_settings::GitHubSettings;
 use crate::lock;
 use crate::secret_store::SecretStore;
@@ -126,6 +127,7 @@ pub struct GitHubWork {
     server: VaultQueue,
     runtime: Handle,
     settings: Mutex<GitHubSettings>,
+    locks: RepoLocks,
     // The openable spaces' links, as the space list last gave them; not saved.
     space_repos: Mutex<Vec<RepoName>>,
     token: Mutex<Token>,
@@ -159,6 +161,7 @@ impl GitHubWork {
             server,
             runtime,
             settings: Mutex::new(settings),
+            locks: RepoLocks::new(Arc::new(now)),
             space_repos: Mutex::new(Vec::new()),
             token: Mutex::new(Token::default()),
             db: Mutex::new(None),
@@ -170,7 +173,8 @@ impl GitHubWork {
         })
     }
 
-    // At launch: the token from the credential store, then a round.
+    // At launch: the token from the credential store, its login if not yet known, then a
+    // round.
     pub fn launch(self: &Arc<Self>) {
         let work = Arc::clone(self);
         self.runtime.spawn(async move {
@@ -178,6 +182,9 @@ impl GitHubWork {
                 let _round = work.round.lock().await;
                 work.load_token().await;
                 work.reconnect().await;
+            }
+            if lock(&work.settings).login.is_none() {
+                work.learn_login().await;
             }
             work.run_round().await;
         });
@@ -276,9 +283,75 @@ impl GitHubWork {
             };
             self.reconnect().await;
         }
+        self.learn_login().await;
         let work = Arc::clone(self);
         self.runtime.spawn(async move { work.run_round().await });
         Ok(self.info())
+    }
+
+    // Asks GitHub whose the token is, as that decides which repositories start editable.
+    // Unknown when GitHub doesn't say, which keeps every repository read-only; the window
+    // hears either way.
+    async fn learn_login(&self) {
+        let Some((token, connect)) = self.live_access() else {
+            return;
+        };
+        let asked = self
+            .runtime
+            .spawn_blocking(move || {
+                let api = connect(&token)?;
+                viewer_login(api.as_ref(), now()).map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|asked| asked);
+        let login = asked
+            .inspect_err(|error| eprintln!("Couldn't ask GitHub whose token this is: {error}"))
+            .ok();
+        if let Err(error) = self.change_settings(|settings| settings.login = login) {
+            eprintln!("Couldn't save the GitHub login: {error}");
+        }
+        (self.notify)(GitHubEvent::Changed);
+    }
+
+    // The lock of each mirrored repository, then of each of `also` not among them.
+    pub fn lock_states(&self, also: &[RepoName]) -> Vec<RepoLock> {
+        let repos = union(&self.mirrored(), also);
+        let settings = lock(&self.settings).clone();
+        repos
+            .iter()
+            .map(|repo| self.locks.state(&settings, repo))
+            .collect()
+    }
+
+    fn lock_state(&self, repo: &RepoName) -> RepoLock {
+        self.locks.state(&lock(&self.settings), repo)
+    }
+
+    // Refuses a human write to a read-only repository; agents have their own allowlist.
+    pub fn check_editable(&self, repo: &RepoName) -> Result<(), RepoLocked> {
+        self.locks.check(&lock(&self.settings), repo)
+    }
+
+    // Editable for 30 minutes, or until the app closes.
+    pub fn unlock_repo(&self, repo: &RepoName) -> RepoLock {
+        self.locks.unlock(repo);
+        self.lock_state(repo)
+    }
+
+    // Read-only again now, ending its unlock.
+    pub fn relock_repo(&self, repo: &RepoName) -> RepoLock {
+        self.locks.relock(repo);
+        self.lock_state(repo)
+    }
+
+    // Settings' "Always editable"; turned off, the repository is read-only at once.
+    pub fn set_always_editable(&self, repo: &RepoName, on: bool) -> std::io::Result<RepoLock> {
+        self.change_settings(|settings| settings.set_always_editable(repo, on))?;
+        if !on {
+            self.locks.relock(repo);
+        }
+        Ok(self.lock_state(repo))
     }
 
     // Forgets the token here and in the credential store; queued edits stay queued.
@@ -798,6 +871,16 @@ mod tests {
         RepoName::parse("o/r").unwrap()
     }
 
+    // GitHub's answer to whose the token is.
+    fn push_login(api: &FixtureApi, status: u16, body: serde_json::Value) {
+        let exchange = serde_json::json!([{
+            "method": "GET",
+            "path": "/user",
+            "response": { "status": status, "body": body },
+        }]);
+        api.push_json(&exchange.to_string()).unwrap();
+    }
+
     // Every file under `dir`, as bytes.
     fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
@@ -999,6 +1082,7 @@ mod tests {
         let setup = setup();
         setup.work.set_agent_repos(vec![repo()]).unwrap();
         launched(&setup).await;
+        push_login(&setup.api, 200, serde_json::json!({ "login": "o" }));
         let info = setup.work.set_token(&format!(" {TOKEN}\n")).await.unwrap();
         assert_eq!(info.token, TokenState::Saved);
         assert!(!serde_json::to_string(&info).unwrap().contains(TOKEN));
@@ -1030,11 +1114,82 @@ mod tests {
             (setup.local.queue(), setup.local.queue()),
             Handle::current(),
         );
+        push_login(&setup.api, 200, serde_json::json!({ "login": "o" }));
         let info = refusing.set_token(TOKEN).await.unwrap();
         assert_eq!(info.token, TokenState::Session);
         assert!(refusing.set_token("two words").await.is_err());
         assert!(refusing.set_token("").await.is_err());
         assert_eq!(refusing.info().token, TokenState::Session);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_token_decides_which_repositories_start_editable() {
+        let setup = setup();
+        let theirs = RepoName::parse("team/site").unwrap();
+        setup.work.link_local(vec![repo(), theirs.clone()]).unwrap();
+        let editable = |work: &GitHubWork| -> Vec<bool> {
+            work.lock_states(&[])
+                .iter()
+                .map(|state| state.editable)
+                .collect()
+        };
+        assert_eq!(editable(&setup.work), [false, false]);
+
+        push_login(&setup.api, 200, serde_json::json!({ "login": "o" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        assert_eq!(editable(&setup.work), [true, false]);
+        assert!(setup.work.check_editable(&repo()).is_ok());
+        assert_eq!(
+            setup.work.check_editable(&theirs),
+            Err(RepoLocked(theirs.clone()))
+        );
+        assert!(lock(&setup.heard).contains(&GitHubEvent::Changed));
+        assert_eq!(
+            GitHubSettings::load(&setup.data_dir).login.as_deref(),
+            Some("o")
+        );
+
+        // A token GitHub won't say the owner of leaves every repository read-only.
+        push_login(
+            &setup.api,
+            401,
+            serde_json::json!({ "message": "Bad credentials" }),
+        );
+        setup.work.set_token(TOKEN).await.unwrap();
+        assert_eq!(editable(&setup.work), [false, false]);
+        setup.work.refresh_now().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_switches_and_the_unlock_change_one_repository() {
+        use crate::github_locks::LockReason;
+
+        let setup = setup();
+        lock(&setup.work.settings).login = Some("o".to_owned());
+        let theirs = RepoName::parse("team/site").unwrap();
+        let reason = |state: RepoLock| state.reason;
+
+        assert_eq!(
+            reason(setup.work.unlock_repo(&theirs)),
+            LockReason::Unlocked
+        );
+        assert_eq!(reason(setup.work.relock_repo(&theirs)), LockReason::Locked);
+        let on = setup.work.set_always_editable(&theirs, true).unwrap();
+        assert_eq!(reason(on), LockReason::AlwaysEditable);
+        let mine = setup.work.set_always_editable(&repo(), false).unwrap();
+        assert_eq!(reason(mine), LockReason::Locked);
+        let saved = GitHubSettings::load(&setup.data_dir);
+        assert_eq!(saved.always_editable, std::slice::from_ref(&theirs));
+        assert_eq!(saved.always_locked, [repo()]);
+
+        // Switched off while unlocked, it is read-only at once.
+        setup.work.unlock_repo(&theirs);
+        let off = setup.work.set_always_editable(&theirs, false).unwrap();
+        assert!(!off.editable);
+        // Asked for, a repository not linked anywhere has a lock too.
+        let states = setup.work.lock_states(std::slice::from_ref(&theirs));
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].repo, theirs);
     }
 
     #[test]

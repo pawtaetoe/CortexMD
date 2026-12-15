@@ -366,6 +366,7 @@ impl App {
 
     async fn run_action(&self, repo: String, run: i64, action: RunAction) -> CommandResult<()> {
         let (repo, run) = (parse_repo(&repo)?, parse_id(run)?);
+        self.editable(&repo)?;
         let write = match action {
             RunAction::Cancel => CANCEL,
             RunAction::Rerun | RunAction::RerunFailed => RERUN,

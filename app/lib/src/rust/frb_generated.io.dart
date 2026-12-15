@@ -588,6 +588,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RepoInvitation> dco_decode_list_repo_invitation(dynamic raw);
 
   @protected
+  List<RepoLockState> dco_decode_list_repo_lock_state(dynamic raw);
+
+  @protected
   List<RepoRuleset> dco_decode_list_repo_ruleset(dynamic raw);
 
   @protected
@@ -862,6 +865,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepoInvitation dco_decode_repo_invitation(dynamic raw);
+
+  @protected
+  RepoLockState dco_decode_repo_lock_state(dynamic raw);
 
   @protected
   RepoRuleset dco_decode_repo_ruleset(dynamic raw);
@@ -1556,6 +1562,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RepoInvitation> sse_decode_list_repo_invitation(SseDeserializer deserializer);
 
   @protected
+  List<RepoLockState> sse_decode_list_repo_lock_state(SseDeserializer deserializer);
+
+  @protected
   List<RepoRuleset> sse_decode_list_repo_ruleset(SseDeserializer deserializer);
 
   @protected
@@ -1830,6 +1839,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepoInvitation sse_decode_repo_invitation(SseDeserializer deserializer);
+
+  @protected
+  RepoLockState sse_decode_repo_lock_state(SseDeserializer deserializer);
 
   @protected
   RepoRuleset sse_decode_repo_ruleset(SseDeserializer deserializer);
@@ -2531,6 +2543,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_repo_invitation(List<RepoInvitation> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_repo_lock_state(List<RepoLockState> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_repo_ruleset(List<RepoRuleset> self, SseSerializer serializer);
 
   @protected
@@ -2805,6 +2820,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_repo_invitation(RepoInvitation self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_repo_lock_state(RepoLockState self, SseSerializer serializer);
 
   @protected
   void sse_encode_repo_ruleset(RepoRuleset self, SseSerializer serializer);

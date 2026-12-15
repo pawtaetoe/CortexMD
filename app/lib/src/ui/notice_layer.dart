@@ -47,7 +47,7 @@ class NoticeLayer extends StatelessWidget {
                       key: ValueKey(notice.id),
                       notice: notice,
                       onAct: () => notices.act(notice),
-                      onClose: () => notices.dismiss(notice.id),
+                      onClose: () => notices.close(notice),
                       onHold: () => notices.pause(notice.id),
                       onRelease: () => notices.resume(notice.id),
                     ),
@@ -235,14 +235,23 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                       ),
                     ],
                     const SizedBox(width: Space.xs),
-                    Pressable(
-                      onPressed: widget.onClose,
-                      label: 'Dismiss',
-                      padding: EdgeInsets.all(
-                        ((isPhone(context) ? touchTarget : _closeSide) - _closeIcon) / 2,
+                    if (notice.closeLabel case final closeLabel?)
+                      Pressable(
+                        onPressed: widget.onClose,
+                        child: Text(
+                          closeLabel,
+                          style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                        ),
+                      )
+                    else
+                      Pressable(
+                        onPressed: widget.onClose,
+                        label: 'Dismiss',
+                        padding: EdgeInsets.all(
+                          ((isPhone(context) ? touchTarget : _closeSide) - _closeIcon) / 2,
+                        ),
+                        child: Icon(Icons.close, size: _closeIcon, color: palette.muted),
                       ),
-                      child: Icon(Icons.close, size: _closeIcon, color: palette.muted),
-                    ),
                   ],
                 ),
               ),

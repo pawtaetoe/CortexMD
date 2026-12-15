@@ -9,13 +9,25 @@ enum NoticeTone { info, error }
 
 @immutable
 class Notice {
-  const Notice(this.id, this.words, {required this.tone, this.actionLabel, this.action});
+  const Notice(
+    this.id,
+    this.words, {
+    required this.tone,
+    this.actionLabel,
+    this.action,
+    this.closeLabel,
+    this.onClosed,
+  });
 
   final int id;
   final String words;
   final NoticeTone tone;
   final String? actionLabel;
   final Future<void> Function()? action;
+  // Words for closing it, such as Later, in place of the close icon.
+  final String? closeLabel;
+  // The reader closed it.
+  final VoidCallback? onClosed;
 }
 
 // More than this at once and the oldest goes.
@@ -28,15 +40,26 @@ class Notices {
   final _timers = <int, Timer>{};
   var _nextId = 0;
 
-  // Shows `words`; an action (Undo, Open) gives the reader longer, or `stay` when given.
+  // Shows `words`; an action (Undo, Open) gives the reader longer, or `stay` when given. One
+  // with `closeLabel` stays until closed, as an error does.
   void say(
     String words, {
     NoticeTone tone = NoticeTone.info,
     String? actionLabel,
     Future<void> Function()? action,
     Duration? stay,
+    String? closeLabel,
+    VoidCallback? onClosed,
   }) {
-    final notice = Notice(_nextId++, words, tone: tone, actionLabel: actionLabel, action: action);
+    final notice = Notice(
+      _nextId++,
+      words,
+      tone: tone,
+      actionLabel: actionLabel,
+      action: action,
+      closeLabel: closeLabel,
+      onClosed: onClosed,
+    );
     final list = [...shown.value, notice];
     while (list.length > _shownAtOnce) {
       _forget(list.removeAt(0).id);
@@ -44,6 +67,7 @@ class Notices {
     shown.value = list;
     final timed = switch ((tone, action)) {
       (NoticeTone.error, _) => null,
+      _ when closeLabel != null => null,
       (_, null) => stay ?? const Duration(seconds: 5),
       _ => stay ?? const Duration(seconds: 8),
     };
@@ -74,6 +98,12 @@ class Notices {
     _forget(id);
     final list = shown.value.where((notice) => notice.id != id).toList();
     if (list.length != shown.value.length) shown.value = list;
+  }
+
+  // The reader closed the notice.
+  void close(Notice notice) {
+    dismiss(notice.id);
+    notice.onClosed?.call();
   }
 
   // Runs the notice's action once, then takes the notice away.

@@ -32,6 +32,7 @@ import 'code_state.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
 import 'github_links.dart';
+import 'repo_locks.dart';
 import 'issues_state.dart';
 import 'notices.dart';
 import 'page_actions.dart';
@@ -117,6 +118,10 @@ class Workspace {
   final PageStore pages;
   // The repositories each section links, which the sidebar's GitHub group and Issues read.
   late final links = GitHubLinks(backend.github, backend.repoAdmin, spaces, _relistSpaces);
+  // Which repositories take writes now; the rest are read-only until unlocked.
+  late final repoLocks = RepoLocks(backend.github);
+  // The linked repositories the locks were last read for.
+  var _lockedFor = '';
   // Each section's Issues, made when first asked for.
   final _issues = <String, IssuesState>{};
   // Each section's Pull requests, Branches and CI runs, by kind and section.
@@ -230,11 +235,13 @@ class Workspace {
     _takeJoinLink();
     links.changes.addListener(_linksChanged);
     unawaited(links.read());
+    unawaited(repoLocks.read());
   }
 
   void dispose() {
     _events?.cancel();
     links.changes.removeListener(_linksChanged);
+    repoLocks.dispose();
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
@@ -363,6 +370,7 @@ class Workspace {
       case 'notion-import-progress':
         notionProgress.value = _progress(event.payload) ?? notionProgress.value;
       case 'github-changed':
+        unawaited(repoLocks.read());
         for (final issues in _issues.values) {
           issues.mirrorChanged();
         }
@@ -863,11 +871,18 @@ class Workspace {
     for (final list in _lists.values) {
       list.linksChanged();
     }
+    // The spaces fire on every tree read, so the locks are read only for a new set.
+    final repos = {for (final (_, repos) in links.linked) ...repos}.join(',');
+    if (repos != _lockedFor) {
+      _lockedFor = repos;
+      unawaited(repoLocks.read());
+    }
   }
 
   // The token or the link set Settings changed: the sidebar and any open views read again.
   Future<void> githubSettingsChanged() async {
     await links.read();
+    unawaited(repoLocks.read());
     for (final issues in _issues.values) {
       issues.tokenChanged();
     }

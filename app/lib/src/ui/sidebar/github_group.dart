@@ -1,16 +1,25 @@
 // A section's GitHub group (docs/04; space-repos plan): under Local or a space that links
 // repositories, a fold holding Issues, Board, Pull requests, Code, CI runs and Manage for
-// those repositories, over the section's notes. Sections that link none show nothing. The rows aren't folders and never
+// those repositories, over the section's notes, with a lock beside its heading for the
+// read-only ones. Sections that link none show nothing. The rows aren't folders and never
 // join the note tree. Only the group rebuilds when links, the token or the admin key change,
 // and a space's list firing again with the same links changes nothing.
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/backend.dart';
+import '../../rust/api/github.dart' show RepoLockState;
 import '../../state/issues_state.dart';
+import '../../state/repo_locks.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../github/lock_parts.dart';
 import '../github/manage_repo.dart';
+import '../layout.dart';
 import '../motion.dart';
 import '../pressable.dart';
 import '../selector.dart';
@@ -204,42 +213,22 @@ class _Group extends StatelessWidget {
         builder: (context, folded, _) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              height: extent,
-              child: Semantics(
-                expanded: !folded,
-                child: Pressable(
-                  onPressed: () => workspace.sidebar.toggleGitHub(section),
-                  padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
-                  child: Row(
-                    children: [
-                      AnimatedRotation(
-                        turns: folded ? 0 : 0.25,
-                        duration: Motion.colourFor(context),
-                        curve: Motion.curve,
-                        child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
-                      ),
-                      const SizedBox(width: Space.xs),
-                      Text(
-                        'GitHub',
-                        style: TextStyle(
-                          fontSize: Font.small,
-                          fontWeight: FontWeight.w600,
-                          color: palette.muted,
-                        ),
-                      ),
-                      const SizedBox(width: Space.sm),
-                      Expanded(
-                        child: Text(
-                          repos.join(', '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: Font.small, color: palette.faint),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+            // A row tall, or a finger's where the lock shows on a touch screen whose sidebar
+            // rows are a computer's (a tablet's wide layout).
+            ValueListenableBuilder(
+              valueListenable: workspace.repoLocks.states,
+              builder: (context, _, row) => SizedBox(
+                height: !tokenless && _locksAny(workspace.repoLocks, repos)
+                    ? math.max(extent, minHit(context))
+                    : extent,
+                child: row,
+              ),
+              child: Row(
+                children: [
+                  Expanded(child: _heading(context, folded)),
+                  if (!tokenless)
+                    _LockButton(workspace: workspace, section: section, repos: repos, size: extent),
+                ],
               ),
             ),
             Reveal(open: !folded, child: rows),
@@ -248,6 +237,159 @@ class _Group extends StatelessWidget {
       ),
     );
   }
+
+  Widget _heading(BuildContext context, bool folded) {
+    final palette = Palette.of(context);
+    return Semantics(
+      expanded: !folded,
+      child: Pressable(
+        onPressed: () => workspace.sidebar.toggleGitHub(section),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
+        child: Row(
+          children: [
+            AnimatedRotation(
+              turns: folded ? 0 : 0.25,
+              duration: Motion.colourFor(context),
+              curve: Motion.curve,
+              child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
+            ),
+            const SizedBox(width: Space.xs),
+            Text(
+              'GitHub',
+              style: TextStyle(
+                fontSize: Font.small,
+                fontWeight: FontWeight.w600,
+                color: palette.muted,
+              ),
+            ),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Text(
+                repos.join(', '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: Font.small, color: palette.faint),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// The states of `repos` the lock can change: not the user's own, nor always editable.
+List<RepoLockState> _lockableOf(RepoLocks locks, List<String> repos) =>
+    [for (final repo in repos) locks.of(repo)].nonNulls.where(lockable).toList();
+
+bool _locksAny(RepoLocks locks, List<String> repos) => _lockableOf(locks, repos).isNotEmpty;
+
+// The group's lock: a closed lock while any of its repositories is read-only, and pressing it
+// unlocks those for 30 minutes; an open one while they are unlocked, and pressing it locks
+// them again now. Repositories that are always editable or the user's own show no button.
+class _LockButton extends StatefulWidget {
+  const _LockButton({
+    required this.workspace,
+    required this.section,
+    required this.repos,
+    required this.size,
+  });
+
+  final Workspace workspace;
+  final String section;
+  final List<String> repos;
+  final double size;
+
+  @override
+  State<_LockButton> createState() => _LockButtonState();
+}
+
+class _LockButtonState extends State<_LockButton> {
+  // Brings the tooltip's minutes left up to date while an unlock runs.
+  Timer? _minute;
+
+  RepoLocks get _locks => widget.workspace.repoLocks;
+
+  @override
+  void dispose() {
+    _minute?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _toggle(List<String> locked, List<String> unlocked) async {
+    try {
+      if (locked.isNotEmpty) {
+        await Future.wait(locked.map(_locks.unlock));
+        widget.workspace.notices.say('${locked.join(', ')} can be changed for 30 minutes.');
+      } else {
+        await Future.wait(unlocked.map(_locks.lock));
+        final verb = unlocked.length == 1 ? 'is' : 'are';
+        widget.workspace.notices.say('${unlocked.join(', ')} $verb read only again.');
+      }
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t change the lock. ${failureWords(error)}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _locks.states,
+    builder: (context, _, _) {
+      final states = _lockableOf(_locks, widget.repos);
+      final locked = [
+        for (final state in states)
+          if (!state.editable) state.repo,
+      ];
+      final unlocked = [
+        for (final state in states)
+          if (state.editable) state,
+      ];
+      final ticking = locked.isEmpty && unlocked.isNotEmpty;
+      if (!ticking) {
+        _minute?.cancel();
+        _minute = null;
+      } else {
+        _minute ??= Timer.periodic(const Duration(minutes: 1), (_) => setState(() {}));
+      }
+      if (states.isEmpty) return const SizedBox.shrink();
+      final open = locked.isEmpty;
+      final until = open
+          ? unlocked.map((state) => state.unlockedUntil ?? 0).reduce((a, b) => a < b ? a : b)
+          : 0;
+      final names = (open ? [for (final state in unlocked) state.repo] : locked).join(', ');
+      final tip = open
+          ? '$names: editable for ${unlockLeftWords(until, DateTime.now())}. Lock now'
+          : '$names: read only. Unlock for 30 minutes';
+      final palette = Palette.of(context);
+      return Tooltip(
+        message: tip,
+        // A row's height, and never under a finger's on a touch screen, even where the
+        // sidebar's rows are a computer's (a tablet's wide layout).
+        child: SizedBox.square(
+          dimension: math.max(widget.size, minHit(context)),
+          child: Pressable(
+            key: ValueKey('github-lock-${widget.section}'),
+            label: tip,
+            padding: EdgeInsets.zero,
+            onPressed: () => _toggle(locked, [for (final state in unlocked) state.repo]),
+            child: Center(
+              child: AnimatedSwitcher(
+                duration: Motion.colourFor(context),
+                switchInCurve: Motion.curve,
+                switchOutCurve: Motion.curve,
+                child: Icon(
+                  open ? Icons.lock_open_outlined : Icons.lock_outline,
+                  key: ValueKey(open),
+                  size: 14,
+                  color: open ? palette.accent : palette.muted,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 // A view of the section: marked while the tab shows it.

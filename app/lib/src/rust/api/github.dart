@@ -467,6 +467,33 @@ class RepoChoices {
           problem == other.problem;
 }
 
+class RepoLockState {
+  final String repo;
+  final bool editable;
+  final String reason;
+  final PlatformInt64? unlockedUntil;
+
+  const RepoLockState({
+    required this.repo,
+    required this.editable,
+    required this.reason,
+    this.unlockedUntil,
+  });
+
+  @override
+  int get hashCode => repo.hashCode ^ editable.hashCode ^ reason.hashCode ^ unlockedUntil.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RepoLockState &&
+          runtimeType == other.runtimeType &&
+          repo == other.repo &&
+          editable == other.editable &&
+          reason == other.reason &&
+          unlockedUntil == other.unlockedUntil;
+}
+
 class SubIssue {
   final String issue;
   final String state;

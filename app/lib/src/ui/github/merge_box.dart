@@ -15,6 +15,7 @@ import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'branch_actions.dart';
 import 'live_parts.dart';
+import 'lock_parts.dart';
 
 const _lastMethodKey = 'github.mergeMethod';
 
@@ -185,6 +186,8 @@ class _MergeBoxState extends State<MergeBox> {
     final Widget content;
     if (state == 'merged') {
       content = _Merged(
+        workspace: widget.workspace,
+        repo: issueRepo(widget.pull.pull),
         deletable: live?.canDeleteBranch == true && !_branchGone,
         offline: widget.offline,
         onDelete: _deleteBranch,
@@ -290,22 +293,27 @@ class _MergeBoxState extends State<MergeBox> {
         ],
         if (_failure != null) FailureLine(_failure!),
         const SizedBox(height: Space.md),
-        Wrap(
-          spacing: Space.sm,
-          runSpacing: Space.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            LiveButton(
-              method == null ? 'Merge pull request' : _mergeWords(method),
-              tone: ButtonTone.primary,
-              busy: _busy,
-              offline: widget.offline,
-              onPressed: blocked != null || method == null ? null : _merge,
-            ),
-            if (blocked != null && !widget.offline)
-              LabelButton('Check again', onPressed: widget.onRefresh),
-            if (widget.offline) const NeedsConnectionNote(),
-          ],
+        WhenEditable(
+          workspace: widget.workspace,
+          repo: issueRepo(widget.pull.pull),
+          builder: (context, editable) => Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              LiveButton(
+                method == null ? 'Merge pull request' : _mergeWords(method),
+                tone: ButtonTone.primary,
+                busy: _busy,
+                offline: widget.offline,
+                readOnly: !editable,
+                onPressed: blocked != null || method == null ? null : _merge,
+              ),
+              if (blocked != null && !widget.offline)
+                LabelButton('Check again', onPressed: widget.onRefresh),
+              if (widget.offline) const NeedsConnectionNote(),
+            ],
+          ),
         ),
       ],
     );
@@ -314,8 +322,16 @@ class _MergeBoxState extends State<MergeBox> {
 
 // What the box says once merged, and Delete branch while the branch still can be deleted.
 class _Merged extends StatelessWidget {
-  const _Merged({required this.deletable, required this.offline, required this.onDelete});
+  const _Merged({
+    required this.workspace,
+    required this.repo,
+    required this.deletable,
+    required this.offline,
+    required this.onDelete,
+  });
 
+  final Workspace workspace;
+  final String repo;
   final bool deletable;
   final bool offline;
   final VoidCallback onDelete;
@@ -333,7 +349,17 @@ class _Merged extends StatelessWidget {
           'Pull request merged.',
           style: TextStyle(fontSize: Font.ui, color: palette.text),
         ),
-        if (deletable) LiveButton('Delete branch', offline: offline, onPressed: onDelete),
+        if (deletable)
+          WhenEditable(
+            workspace: workspace,
+            repo: repo,
+            builder: (context, editable) => LiveButton(
+              'Delete branch',
+              offline: offline,
+              readOnly: !editable,
+              onPressed: onDelete,
+            ),
+          ),
         if (deletable && offline) const NeedsConnectionNote(),
       ],
     );

@@ -17,6 +17,7 @@ import '../settings/settings_parts.dart';
 import '../skeleton.dart';
 import '../tokens.dart';
 import 'live_parts.dart';
+import 'lock_parts.dart';
 import 'pull_conversation.dart';
 import 'pull_edit_dialog.dart';
 import 'pull_files_tab.dart';
@@ -180,6 +181,7 @@ class _PullDetailPaneState extends State<PullDetailPane> {
             ),
           if (detail != null) ...[
             _Header(
+              workspace: widget.workspace,
               detail: detail,
               offline: _offline,
               acting: _acting,
@@ -255,6 +257,7 @@ class _PullDetailPaneState extends State<PullDetailPane> {
 // What the pull request is and the actions on it: Edit, and Close or Reopen.
 class _Header extends StatelessWidget {
   const _Header({
+    required this.workspace,
     required this.detail,
     required this.offline,
     required this.acting,
@@ -262,6 +265,7 @@ class _Header extends StatelessWidget {
     required this.onState,
   });
 
+  final Workspace workspace;
   final PullDetail detail;
   final bool offline;
   final bool acting;
@@ -298,21 +302,31 @@ class _Header extends StatelessWidget {
             const SizedBox(height: Space.xs),
             Text('${summary.head} into ${summary.base}', style: meta),
             const SizedBox(height: Space.md),
-            Wrap(
-              spacing: Space.sm,
-              runSpacing: Space.sm,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                LiveButton('Edit', offline: offline, onPressed: acting ? null : onEdit),
-                if (summary.state != 'merged')
+            WhenEditable(
+              workspace: workspace,
+              repo: issueRepo(summary.pull),
+              builder: (context, editable) => Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
                   LiveButton(
-                    summary.state == 'open' ? 'Close pull request' : 'Reopen pull request',
+                    'Edit',
                     offline: offline,
-                    busy: acting,
-                    onPressed: () => onState(summary.state == 'open' ? 'closed' : 'open'),
+                    readOnly: !editable,
+                    onPressed: acting ? null : onEdit,
                   ),
-                if (offline) const NeedsConnectionNote(),
-              ],
+                  if (summary.state != 'merged')
+                    LiveButton(
+                      summary.state == 'open' ? 'Close pull request' : 'Reopen pull request',
+                      offline: offline,
+                      readOnly: !editable,
+                      busy: acting,
+                      onPressed: () => onState(summary.state == 'open' ? 'closed' : 'open'),
+                    ),
+                  if (offline) const NeedsConnectionNote(),
+                ],
+              ),
             ),
           ],
         ),

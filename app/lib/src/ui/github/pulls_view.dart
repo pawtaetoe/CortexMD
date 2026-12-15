@@ -10,6 +10,8 @@ import '../../state/pulls_state.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 import 'new_pull_dialog.dart';
 import 'pull_detail.dart';
 import 'pull_parts.dart';
@@ -53,9 +55,21 @@ class _PullsViewState extends State<PullsView> {
       title: 'Pull requests',
       filter: RepoFilter(scope: _pulls.scope, onChoose: _pulls.chooseRepo),
       actions: [
-        LabelButton('New pull request', onPressed: () => _newPull()),
+        WhenScopeEditable(
+          workspace: widget.workspace,
+          scope: _pulls.scope,
+          builder: (context, editable) => lockedTip(
+            editable: editable,
+            child: LabelButton(
+              'New pull request',
+              spoken: editable ? null : 'New pull request, read only',
+              onPressed: editable ? () => _newPull() : null,
+            ),
+          ),
+        ),
         RefreshButton(refresh: _pulls.refresh),
       ],
+      lock: SectionLockBar(workspace: widget.workspace, scope: _pulls.scope),
       options: Align(
         alignment: Alignment.centerLeft,
         child: ValueListenableBuilder<String>(
@@ -101,7 +115,7 @@ class _PullsViewState extends State<PullsView> {
   // The New pull request dialog, for `branch` when the banner offered one.
   Future<void> _newPull([BranchInfo? branch]) async {
     final repos = _pulls.scope.repos.value;
-    final repo = branch?.repo ?? _pulls.scope.repo.value ?? repos.firstOrNull;
+    final repo = branch?.repo ?? startRepo(widget.workspace, repos, _pulls.scope.repo.value);
     if (repo == null) return;
     final made = await showNewPull(
       context,

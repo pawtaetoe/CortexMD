@@ -14,6 +14,8 @@ import '../settings/settings_parts.dart';
 import '../skeleton.dart';
 import '../tokens.dart';
 import 'branch_actions.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 
 // The pull request's name, or null when cancelled. `head` and `base` start the pickers.
 Future<String?> showNewPull(
@@ -132,7 +134,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
   Future<void> _create() async {
     final (base, head) = (_base, _head);
     final title = _title.text.trim();
-    if (base == null || head == null) return;
+    if (base == null || head == null || !widget.workspace.repoLocks.editable(_repo)) return;
     if (title.isEmpty) {
       setState(() => _failure = 'Give the pull request a title.');
       return;
@@ -246,14 +248,17 @@ class _NewPullPanelState extends State<_NewPullPanel> {
               ),
             ],
             if (_failure != null) FailureLine(_failure!),
+            ReadOnlyNote(workspace: widget.workspace, repo: _repo),
             const SizedBox(height: Space.lg),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
                 const SizedBox(width: Space.sm),
-                LabelButton(
+                LockedButton(
                   'Create pull request',
+                  workspace: widget.workspace,
+                  repo: _repo,
                   tone: ButtonTone.primary,
                   busy: _busy,
                   onPressed: _head == null || _same ? null : _create,

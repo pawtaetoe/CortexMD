@@ -4,14 +4,17 @@
 // that go to GitHub at once are off, with the reason beside them, while GitHub can't be reached.
 import 'package:flutter/material.dart';
 
+import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/diff_rows.dart';
 import '../../state/review_state.dart';
+import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../layout.dart';
 import '../pressable.dart';
 import '../tokens.dart';
 import 'github_words.dart';
+import 'lock_parts.dart';
 import 'status_chip.dart';
 
 // The gap round a comment box, above and below.
@@ -124,8 +127,14 @@ class _Aside extends StatelessWidget {
 
 // A new comment on a line or a range: it joins the review, or goes to GitHub on its own.
 class ComposerCard extends StatefulWidget {
-  const ComposerCard({super.key, required this.review, required this.span});
+  const ComposerCard({
+    super.key,
+    required this.workspace,
+    required this.review,
+    required this.span,
+  });
 
+  final Workspace workspace;
   final ReviewState review;
   final LineSpan span;
 
@@ -205,8 +214,10 @@ class _ComposerCardState extends State<ComposerCard> {
                     'Add to review',
                     onPressed: empty ? null : () => review.addToReview(_body.text),
                   ),
-                  LabelButton(
+                  LockedButton(
                     'Add single comment',
+                    workspace: widget.workspace,
+                    repo: issueRepo(review.pull),
                     tone: ButtonTone.primary,
                     busy: _busy,
                     onPressed: empty || review.offline.value ? null : _single,
@@ -269,8 +280,14 @@ class PendingCard extends StatelessWidget {
 
 // A comment on a line with its replies, and a box to reply in.
 class ThreadCard extends StatefulWidget {
-  const ThreadCard({super.key, required this.review, required this.thread});
+  const ThreadCard({
+    super.key,
+    required this.workspace,
+    required this.review,
+    required this.thread,
+  });
 
+  final Workspace workspace;
   final ReviewState review;
   // The comment first, then its replies.
   final List<LineComment> thread;
@@ -338,8 +355,10 @@ class _ThreadCardState extends State<ThreadCard> {
                   runSpacing: Space.sm,
                   children: [
                     LabelButton('Cancel', onPressed: () => setState(() => _replying = false)),
-                    LabelButton(
+                    LockedButton(
                       'Reply',
+                      workspace: widget.workspace,
+                      repo: issueRepo(review.pull),
                       tone: ButtonTone.primary,
                       busy: _busy,
                       onPressed: _reply.text.trim().isEmpty || review.offline.value ? null : _send,
@@ -350,7 +369,12 @@ class _ThreadCardState extends State<ThreadCard> {
             ] else
               Align(
                 alignment: Alignment.centerLeft,
-                child: LabelButton('Reply', onPressed: () => setState(() => _replying = true)),
+                child: LockedButton(
+                  'Reply',
+                  workspace: widget.workspace,
+                  repo: issueRepo(review.pull),
+                  onPressed: () => setState(() => _replying = true),
+                ),
               ),
           ],
         ),

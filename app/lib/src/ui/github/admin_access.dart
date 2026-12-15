@@ -7,13 +7,14 @@ import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../choice_strip.dart';
 import '../confirm.dart';
-import '../menu_button.dart';
 import '../motion.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_details.dart';
 import 'admin_view.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 
 const _roles = ['read', 'triage', 'write', 'maintain', 'admin'];
 
@@ -24,14 +25,23 @@ const _targetNames = {'branch': 'branches', 'tag': 'tags', 'push': 'pushes'};
 
 // A role, changed from a menu.
 class _RoleButton extends StatelessWidget {
-  const _RoleButton({required this.role, required this.onChosen});
+  const _RoleButton({
+    required this.workspace,
+    required this.repo,
+    required this.role,
+    required this.onChosen,
+  });
 
+  final Workspace workspace;
+  final String repo;
   final String role;
   final ValueChanged<String> onChosen;
 
   @override
-  Widget build(BuildContext context) => MenuButton(
+  Widget build(BuildContext context) => LockedMenuButton(
     _roleName(role),
+    workspace: workspace,
+    repo: repo,
     name: 'Role',
     entries: [
       for (final each in _roles)
@@ -146,13 +156,17 @@ class _CollaboratorsAreaState extends State<CollaboratorsArea>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Builder(
-                    builder: (context) =>
-                        _RoleButton(role: person.role, onChosen: (role) => _setRole(person, role)),
+                  _RoleButton(
+                    workspace: widget.workspace,
+                    repo: widget.repo,
+                    role: person.role,
+                    onChosen: (role) => _setRole(person, role),
                   ),
                   const SizedBox(width: Space.sm),
-                  LabelButton(
+                  LockedButton(
                     'Remove…',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
                     tone: ButtonTone.destructive,
                     onPressed: () => _remove(person),
                   ),
@@ -164,7 +178,12 @@ class _CollaboratorsAreaState extends State<CollaboratorsArea>
               label: invite.login ?? 'Someone',
               detail:
                   'Invited as ${_roleName(invite.role)} on ${isoDate(context, invite.createdAt)}',
-              child: LabelButton('Cancel invitation…', onPressed: () => _cancel(invite)),
+              child: LockedButton(
+                'Cancel invitation…',
+                workspace: widget.workspace,
+                repo: widget.repo,
+                onPressed: () => _cancel(invite),
+              ),
             ),
         ],
         AddRow(
@@ -183,7 +202,14 @@ class _CollaboratorsAreaState extends State<CollaboratorsArea>
               chosen: _role,
               onChosen: (role) => setState(() => _role = role),
             ),
-            LabelButton('Invite', tone: ButtonTone.primary, busy: _busy, onPressed: _invite),
+            LockedButton(
+              'Invite',
+              workspace: widget.workspace,
+              repo: widget.repo,
+              tone: ButtonTone.primary,
+              busy: _busy,
+              onPressed: _invite,
+            ),
           ],
         ),
       ],
@@ -275,8 +301,10 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
                 spacing: Space.sm,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  MenuButton(
+                  LockedMenuButton(
                     _enforcementName(ruleset.enforcement),
+                    workspace: widget.workspace,
+                    repo: widget.repo,
                     entries: [
                       for (final each in const ['active', 'evaluate', 'disabled'])
                         MenuEntry(
@@ -341,8 +369,10 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
         ),
         Align(
           alignment: Alignment.centerLeft,
-          child: LabelButton(
+          child: LockedButton(
             'Add ruleset',
+            workspace: widget.workspace,
+            repo: widget.repo,
             tone: ButtonTone.primary,
             busy: _busy,
             onPressed: _protect,
@@ -438,7 +468,12 @@ class _DeployKeysAreaState extends State<DeployKeysArea>
               label: key.title,
               detail:
                   '${key.readOnly ? 'Read only' : 'Read and write'}, added ${isoDate(context, key.createdAt)}',
-              child: LabelButton('Delete…', onPressed: () => _delete(key)),
+              child: LockedButton(
+                'Delete…',
+                workspace: widget.workspace,
+                repo: widget.repo,
+                onPressed: () => _delete(key),
+              ),
             ),
         AddRow(
           children: [
@@ -472,7 +507,14 @@ class _DeployKeysAreaState extends State<DeployKeysArea>
         ),
         Align(
           alignment: Alignment.centerLeft,
-          child: LabelButton('Add key', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
+          child: LockedButton(
+            'Add key',
+            workspace: widget.workspace,
+            repo: widget.repo,
+            tone: ButtonTone.primary,
+            busy: _busy,
+            onPressed: _add,
+          ),
         ),
       ],
     );

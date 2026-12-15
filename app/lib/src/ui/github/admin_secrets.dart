@@ -12,6 +12,7 @@ import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_view.dart';
+import 'lock_parts.dart';
 
 // The repository's own, or one of its Actions environments'.
 class _EnvironmentButton extends StatelessWidget {
@@ -172,9 +173,19 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  LabelButton('Replace…', onPressed: () => _replace(secret)),
+                  LockedButton(
+                    'Replace…',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
+                    onPressed: () => _replace(secret),
+                  ),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Delete…', onPressed: () => _delete(secret)),
+                  LockedButton(
+                    'Delete…',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
+                    onPressed: () => _delete(secret),
+                  ),
                 ],
               ),
             ),
@@ -191,8 +202,10 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
             Expanded(
               child: SettingsField(controller: _value, label: 'Value', obscure: true),
             ),
-            LabelButton(
+            LockedButton(
               'Add secret',
+              workspace: widget.workspace,
+              repo: widget.repo,
               tone: ButtonTone.primary,
               busy: _busy,
               onPressed: () => _set(_name.text.trim(), _value.text),
@@ -372,7 +385,12 @@ class _VariablesAreaState extends State<VariablesArea>
                     },
                   ),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Delete…', onPressed: () => _delete(variable)),
+                  LockedButton(
+                    'Delete…',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
+                    onPressed: () => _delete(variable),
+                  ),
                 ],
               ),
             ),
@@ -389,8 +407,10 @@ class _VariablesAreaState extends State<VariablesArea>
             Expanded(
               child: SettingsField(controller: _value, label: 'Value'),
             ),
-            LabelButton(
+            LockedButton(
               'Save variable',
+              workspace: widget.workspace,
+              repo: widget.repo,
               tone: ButtonTone.primary,
               busy: _busy,
               onPressed: () => _set(_name.text.trim(), _value.text),

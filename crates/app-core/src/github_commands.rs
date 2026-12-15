@@ -13,6 +13,7 @@ use vault_core::{ErrorCode, NoteDraft, YamlMapping};
 use crate::App;
 use crate::commands::{CommandError, CommandResult, human, page_title};
 use crate::github::{GitHubInfo, GitHubStatus, NoMirror, Problem};
+use crate::github_locks::RepoLock;
 use crate::github_settings::parse_repos;
 
 // Most issues a list shows; rows are virtualized, so this is about the mirror's reads.
@@ -238,6 +239,40 @@ impl App {
         Ok(names(&linked))
     }
 
+    // Refuses a human write to a read-only repository, before it is queued or sent.
+    pub(crate) fn editable(&self, repo: &RepoName) -> CommandResult<()> {
+        self.github
+            .check_editable(repo)
+            .map_err(|locked| CommandError::new(ErrorCode::ReadOnly, locked.to_string()))
+    }
+
+    // The lock of each mirrored repository, then of each of `repos` not among them.
+    pub async fn github_lock_state(&self, repos: Vec<String>) -> CommandResult<Vec<RepoLock>> {
+        let repos = typed_repos(&repos)?;
+        Ok(self.github.lock_states(&repos))
+    }
+
+    // Editable for 30 minutes, or until the app closes.
+    pub async fn github_unlock(&self, repo: String) -> CommandResult<RepoLock> {
+        Ok(self.github.unlock_repo(&parse_repo(&repo)?))
+    }
+
+    // Read-only again now.
+    pub async fn github_lock(&self, repo: String) -> CommandResult<RepoLock> {
+        Ok(self.github.relock_repo(&parse_repo(&repo)?))
+    }
+
+    pub async fn github_set_always_editable(
+        &self,
+        repo: String,
+        on: bool,
+    ) -> CommandResult<RepoLock> {
+        let repo = parse_repo(&repo)?;
+        self.github
+            .set_always_editable(&repo, on)
+            .map_err(CommandError::internal)
+    }
+
     pub async fn github_available_repos(&self) -> CommandResult<RepoChoices> {
         Ok(match self.github.available_repos().await {
             Ok(found) => RepoChoices {
@@ -345,6 +380,7 @@ impl App {
         body: String,
     ) -> CommandResult<Queued> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         let draft = IssueDraft {
             title: title.trim().to_owned(),
             body,
@@ -364,6 +400,7 @@ impl App {
         base_updated_at: String,
     ) -> CommandResult<Queued> {
         let issue = parse_issue(&issue)?;
+        self.editable(&issue.repo)?;
         let edit = IssueEdit {
             title: edit.title.map(|title| title.trim().to_owned()),
             state: edit.state,
@@ -379,6 +416,7 @@ impl App {
 
     pub async fn github_comment(&self, issue: String, body: String) -> CommandResult<Queued> {
         let issue = parse_issue(&issue)?;
+        self.editable(&issue.repo)?;
         write(self, move |mirror| {
             mirror.comment(&issue, &body, Origin::Human)
         })
@@ -393,6 +431,7 @@ impl App {
         status: Option<String>,
     ) -> CommandResult<Queued> {
         let issue = parse_issue(&issue)?;
+        self.editable(&issue.repo)?;
         let value = status
             .filter(|status| !status.is_empty())
             .map_or(FieldValue::Clear, FieldValue::Option);
@@ -435,6 +474,7 @@ impl App {
         body: String,
     ) -> CommandResult<Queued> {
         let pull = parse_pull(&pull)?;
+        self.editable(&pull.repo)?;
         write(self, move |mirror| {
             mirror.comment_on_pull(&pull, &body, Origin::Human)
         })
@@ -442,6 +482,7 @@ impl App {
     }
 
     // Settles a conflicted edit: `mine` queues it again over GitHub's values, `theirs` drops it.
+    // Open on a read-only repository too, as it only settles an edit queued while editable.
     pub async fn github_resolve(&self, op_id: String, keep: Keep) -> CommandResult<()> {
         write(self, move |mirror| mirror.resolve(&op_id, keep)).await
     }

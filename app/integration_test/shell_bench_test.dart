@@ -24,6 +24,7 @@ import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
+import 'package:cortexmd/src/ui/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
@@ -407,6 +408,8 @@ void main() {
         for (var number = 300; number > 0; number--)
           summaryOf(number, 'Issue $number', labels: number % 3 == 0 ? const ['bug'] : const []),
       ]);
+    // Not the user's, so the sidebar shows its lock.
+    fake.github.readOnly.add('octo/notes');
     await pumpShell(tester, backend: fake);
     final workspace = shellWorkspace(tester);
     final timer = FrameTimer();
@@ -424,6 +427,19 @@ void main() {
       );
       await rest();
       issues.showMode(IssuesMode.list);
+      await rest();
+    }
+
+    // Sidebar lock toggle: the GitHub group's lock pressed, unlocking octo/notes, then pressed
+    // again, locking it; done once the lock's state shows.
+    final lock = find.byKey(const ValueKey('github-lock-local'));
+    for (var round = 0; round < _rounds; round++) {
+      final unlocking = round.isEven;
+      await timer.time(
+        'Sidebar lock toggle',
+        () => tester.widget<Pressable>(lock).onPressed!(),
+        () => workspace.repoLocks.editable('octo/notes') == unlocking,
+      );
       await rest();
     }
 
@@ -465,6 +481,8 @@ void main() {
 const _githubBudgets = {
   // A view change, as Table sort.
   'Issues board open': 50.0,
+  // The lock's icon, its tooltip and the views' write controls redrawn.
+  'Sidebar lock toggle': 50.0,
   // A new tab reading its data, as a page switch.
   'Admin screen open': 100.0,
 };

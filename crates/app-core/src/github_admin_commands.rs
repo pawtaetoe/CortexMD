@@ -1,6 +1,6 @@
 // Settings → GitHub's admin token and the Repository admin tab (docs/04 §5; contract in
 // docs/agent/phase5b-plan.md). Every call reaches GitHub at once with the admin token; none
-// is queued.
+// is queued. Writes to a read-only repository are refused before reaching GitHub.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -129,6 +129,7 @@ impl App {
     ) -> CommandResult<()> {
         let value = SecretText::new(value);
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| {
             admin.set_secret(&repo, &scope, &name, value)
         })
@@ -142,6 +143,7 @@ impl App {
         name: String,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.delete_secret(&repo, &scope, &name)).await
     }
 
@@ -165,6 +167,7 @@ impl App {
         value: String,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| {
             admin.set_variable(&repo, environment.as_deref(), &name, &value)
         })
@@ -178,6 +181,7 @@ impl App {
         name: String,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| {
             admin.delete_variable(&repo, environment.as_deref(), &name)
         })
@@ -205,6 +209,7 @@ impl App {
         role: Role,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.invite(&repo, login.trim(), role)).await
     }
 
@@ -215,6 +220,7 @@ impl App {
         role: Role,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.set_role(&repo, &login, role)).await
     }
 
@@ -224,11 +230,13 @@ impl App {
         login: String,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.remove_collaborator(&repo, &login)).await
     }
 
     pub async fn github_admin_cancel_invitation(&self, repo: String, id: u64) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.cancel_invitation(&repo, id)).await
     }
 
@@ -253,6 +261,7 @@ impl App {
         enforcement: Enforcement,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| {
             admin.set_enforcement(&repo, id, enforcement)
         })
@@ -266,6 +275,7 @@ impl App {
         block_force_push: bool,
     ) -> CommandResult<CreatedId> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         let id = admin(self, move |admin| {
             admin.protect_default(&repo, require_pull_request, block_force_push)
         })
@@ -281,11 +291,13 @@ impl App {
 
     pub async fn github_admin_rerun_failed(&self, repo: String, id: u64) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.rerun_failed(&repo, id)).await
     }
 
     pub async fn github_admin_cancel_run(&self, repo: String, id: u64) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.cancel_run(&repo, id)).await
     }
 
@@ -303,6 +315,7 @@ impl App {
         inputs: BTreeMap<String, String>,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| {
             admin.dispatch(&repo, workflow_id, r#ref.trim(), &inputs)
         })
@@ -325,6 +338,7 @@ impl App {
     ) -> CommandResult<CreatedId> {
         let secret = secret.filter(|text| !text.is_empty()).map(SecretText::new);
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         let hook = NewHook {
             url: url.trim().to_owned(),
             content_type,
@@ -337,11 +351,13 @@ impl App {
 
     pub async fn github_admin_delete_hook(&self, repo: String, id: u64) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.delete_hook(&repo, id)).await
     }
 
     pub async fn github_admin_ping_hook(&self, repo: String, id: u64) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.ping_hook(&repo, id)).await
     }
 
@@ -361,6 +377,7 @@ impl App {
         delivery_id: u64,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| {
             admin.redeliver(&repo, hook_id, delivery_id)
         })
@@ -380,6 +397,7 @@ impl App {
         read_only: bool,
     ) -> CommandResult<CreatedId> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         let id = admin(self, move |admin| {
             admin.add_deploy_key(&repo, title.trim(), &key, read_only)
         })
@@ -389,6 +407,7 @@ impl App {
 
     pub async fn github_admin_delete_deploy_key(&self, repo: String, id: u64) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.delete_deploy_key(&repo, id)).await
     }
 
@@ -404,6 +423,7 @@ impl App {
         changes: RepoChanges,
     ) -> CommandResult<RepoSettings> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.update_repo(&repo, &changes)).await
     }
 
@@ -413,11 +433,13 @@ impl App {
         topics: Vec<String>,
     ) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.set_topics(&repo, &topics)).await
     }
 
     pub async fn github_admin_archive(&self, repo: String) -> CommandResult<()> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         admin(self, move |admin| admin.archive(&repo)).await
     }
 }

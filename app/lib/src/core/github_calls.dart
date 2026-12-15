@@ -29,6 +29,18 @@ abstract interface class GitHubCalls {
 
   Future<RepoChoices> availableRepos();
 
+  // The read-only lock of each mirrored repository, then of each of `repos` not among them.
+  Future<List<RepoLockState>> lockState(List<String> repos);
+
+  // Editable for 30 minutes, or until CortexMD closes.
+  Future<RepoLockState> unlock(String repo);
+
+  // Read-only again now.
+  Future<RepoLockState> lock(String repo);
+
+  // Settings' "Always editable" switch.
+  Future<RepoLockState> setAlwaysEditable(String repo, {required bool always});
+
   Future<GitHubStatus> status();
 
   // Sends queued edits and refreshes now.
@@ -194,6 +206,19 @@ class RustGitHubCalls implements GitHubCalls {
 
   @override
   Future<RepoChoices> availableRepos() => _app.githubAvailableRepos();
+
+  @override
+  Future<List<RepoLockState>> lockState(List<String> repos) => _app.githubLockState(repos: repos);
+
+  @override
+  Future<RepoLockState> unlock(String repo) => _app.githubUnlock(repo: repo);
+
+  @override
+  Future<RepoLockState> lock(String repo) => _app.githubLock(repo: repo);
+
+  @override
+  Future<RepoLockState> setAlwaysEditable(String repo, {required bool always}) =>
+      _app.githubSetAlwaysEditable(repo: repo, always: always);
 
   @override
   Future<GitHubStatus> status() => _app.githubStatus();

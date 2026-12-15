@@ -148,6 +148,64 @@ class FakeGitHub implements GitHubCalls {
     more: false,
   );
 
+  // Repositories that start read-only, as one not the token user's does; the rest start
+  // editable as owned. An unlock lasts 30 minutes from when it was asked for.
+  final readOnly = <String>{};
+  final alwaysEditable = <String>{};
+  final unlocked = <String>{};
+  var unlockedUntil = 0;
+  // Lock calls in words, in order: `unlock o/r`, `lock o/r`, `always o/r on`.
+  final lockCalls = <String>[];
+
+  RepoLockState lockOf(String repo) {
+    final reason = alwaysEditable.contains(repo)
+        ? 'alwaysEditable'
+        : !readOnly.contains(repo)
+        ? 'owned'
+        : unlocked.contains(repo)
+        ? 'unlocked'
+        : 'locked';
+    return RepoLockState(
+      repo: repo,
+      editable: reason != 'locked',
+      reason: reason,
+      unlockedUntil: reason == 'unlocked' ? unlockedUntil : null,
+    );
+  }
+
+  @override
+  Future<List<RepoLockState>> lockState(List<String> repos) async => [
+    for (final repo in {..._mirrored, ...repos}) lockOf(repo),
+  ];
+
+  @override
+  Future<RepoLockState> unlock(String repo) async {
+    lockCalls.add('unlock $repo');
+    unlocked.add(repo);
+    unlockedUntil = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 1800;
+    return lockOf(repo);
+  }
+
+  @override
+  Future<RepoLockState> lock(String repo) async {
+    lockCalls.add('lock $repo');
+    unlocked.remove(repo);
+    return lockOf(repo);
+  }
+
+  @override
+  Future<RepoLockState> setAlwaysEditable(String repo, {required bool always}) async {
+    lockCalls.add('always $repo ${always ? 'on' : 'off'}');
+    if (always) {
+      alwaysEditable.add(repo);
+    } else {
+      alwaysEditable.remove(repo);
+      readOnly.add(repo);
+      unlocked.remove(repo);
+    }
+    return lockOf(repo);
+  }
+
   GitHubStatus get _status => GitHubStatus(
     refreshing: false,
     lastRefreshed: 1765180800,

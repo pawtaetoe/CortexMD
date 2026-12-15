@@ -1,4 +1,6 @@
-use github_sync::{ApiError, AvailableRepo, Error, FixtureApi, RepoName, available_repos};
+use github_sync::{
+    ApiError, AvailableRepo, Error, FixtureApi, RepoName, available_repos, viewer_login,
+};
 use serde_json::{Value, json};
 
 const NOW: i64 = 1_765_000_000;
@@ -88,6 +90,34 @@ fn a_refused_token_fails_the_listing() {
     reply(&api, 1, 401, json!({ "message": "Bad credentials" }));
 
     let error = available_repos(&api, NOW).unwrap_err();
+
+    assert!(matches!(error, Error::Api(ApiError::Unauthorized)));
+}
+
+fn user_reply(api: &FixtureApi, status: u16, body: Value) {
+    let exchange = json!([{
+        "method": "GET",
+        "path": "/user",
+        "response": { "status": status, "body": body },
+    }]);
+    api.push_json(&exchange.to_string()).unwrap();
+}
+
+#[test]
+fn the_viewer_login_is_read_from_the_user() {
+    let api = FixtureApi::new();
+    user_reply(&api, 200, json!({ "login": "ada", "id": 7 }));
+
+    assert_eq!(viewer_login(&api, NOW).unwrap(), "ada");
+    assert_eq!(api.pending(), 0);
+}
+
+#[test]
+fn a_refused_token_has_no_login() {
+    let api = FixtureApi::new();
+    user_reply(&api, 401, json!({ "message": "Bad credentials" }));
+
+    let error = viewer_login(&api, NOW).unwrap_err();
 
     assert!(matches!(error, Error::Api(ApiError::Unauthorized)));
 }

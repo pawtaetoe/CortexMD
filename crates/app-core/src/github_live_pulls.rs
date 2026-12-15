@@ -116,6 +116,7 @@ impl App {
     // vault is open.
     pub async fn github_create_pull(&self, repo: String, pull: NewPull) -> CommandResult<String> {
         let repo = parse_repo(&repo)?;
+        self.editable(&repo)?;
         check_branch(&pull.base, false)?;
         check_branch(&pull.head, true)?;
         if pull.title.trim().is_empty() {
@@ -145,6 +146,7 @@ impl App {
         edit: PullEditInput,
     ) -> CommandResult<PullDetail> {
         let (repo, number) = pull_number(&pull)?;
+        self.editable(&repo)?;
         let state = match edit.state.as_deref() {
             None => None,
             Some("open") => Some(IssueState::Open),
@@ -195,6 +197,7 @@ impl App {
         delete_branch: bool,
     ) -> CommandResult<PullDetail> {
         let (repo, number) = pull_number(&pull)?;
+        self.editable(&repo)?;
         let method =
             MergeMethod::parse(&method).ok_or_else(|| invalid("Merge, squash or rebase."))?;
         if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -293,6 +296,7 @@ impl App {
         comments: Vec<NewLineComment>,
     ) -> CommandResult<Vec<LineComment>> {
         let (repo, number) = pull_number(&pull)?;
+        self.editable(&repo)?;
         let event = ReviewEvent::parse(&event)
             .ok_or_else(|| invalid("Approve, request changes or comment."))?;
         if event != ReviewEvent::Approve && comments.is_empty() && body.trim().is_empty() {
@@ -318,6 +322,7 @@ impl App {
         comment: NewLineComment,
     ) -> CommandResult<LineComment> {
         let (repo, number) = pull_number(&pull)?;
+        self.editable(&repo)?;
         check_line_comment(&comment)?;
         if sha.trim().is_empty() {
             return Err(invalid("That isn’t a commit."));
@@ -337,6 +342,7 @@ impl App {
         body: String,
     ) -> CommandResult<LineComment> {
         let (repo, number) = pull_number(&pull)?;
+        self.editable(&repo)?;
         if body.trim().is_empty() {
             return Err(invalid("Write the reply first."));
         }

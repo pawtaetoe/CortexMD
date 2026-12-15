@@ -14,6 +14,8 @@ import '../pressable.dart';
 import '../tokens.dart';
 import 'branch_actions.dart';
 import 'github_words.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 import 'new_pull_dialog.dart';
 import 'section_parts.dart';
 import 'status_chip.dart';
@@ -91,9 +93,21 @@ class _BranchesViewState extends State<BranchesView> {
     title: 'Branches',
     filter: RepoFilter(scope: _branches.scope, onChoose: _branches.chooseRepo, allowAll: false),
     actions: [
-      LabelButton('New branch', onPressed: _newBranch),
+      WhenScopeEditable(
+        workspace: widget.workspace,
+        scope: _branches.scope,
+        builder: (context, editable) => lockedTip(
+          editable: editable,
+          child: LabelButton(
+            'New branch',
+            spoken: editable ? null : 'New branch, read only',
+            onPressed: editable ? _newBranch : null,
+          ),
+        ),
+      ),
       RefreshButton(refresh: _branches.refresh),
     ],
+    lock: SectionLockBar(workspace: widget.workspace, scope: _branches.scope),
     body: SectionListing<BranchInfo>(
       workspace: widget.workspace,
       list: _branches,
@@ -103,6 +117,7 @@ class _BranchesViewState extends State<BranchesView> {
       row: (context, branch) {
         final open = _branches.openPulls.value[branch.name];
         return BranchRow(
+          workspace: widget.workspace,
           branch: branch,
           pull: open,
           onOpenPull: (pull) => widget.workspace.openPull(widget.section, pull.pull),
@@ -117,6 +132,7 @@ class _BranchesViewState extends State<BranchesView> {
 class BranchRow extends StatelessWidget {
   const BranchRow({
     super.key,
+    required this.workspace,
     required this.branch,
     required this.pull,
     required this.onOpenPull,
@@ -124,6 +140,7 @@ class BranchRow extends StatelessWidget {
     this.onDelete,
   });
 
+  final Workspace workspace;
   final BranchInfo branch;
   // The branch's open pull request, if it has one.
   final PullSummary? pull;
@@ -214,7 +231,9 @@ class BranchRow extends StatelessWidget {
             ],
             if (onNewPull != null) ...[
               const SizedBox(width: Space.sm),
-              Pressable(
+              LockedPressable(
+                workspace: workspace,
+                repo: branch.repo,
                 label: 'New pull request from ${branch.name}',
                 onPressed: onNewPull,
                 child: ExcludeSemantics(
@@ -227,7 +246,9 @@ class BranchRow extends StatelessWidget {
             ],
             if (onDelete != null) ...[
               const SizedBox(width: Space.xs),
-              Pressable(
+              LockedPressable(
+                workspace: workspace,
+                repo: branch.repo,
                 label: 'Delete branch ${branch.name}',
                 onPressed: onDelete,
                 child: Icon(Icons.delete_outline, size: 18, color: palette.muted),

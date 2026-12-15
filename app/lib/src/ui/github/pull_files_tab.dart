@@ -71,7 +71,7 @@ class _FilesBodyState extends State<_FilesBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ReviewBar(review: _review),
+        ReviewBar(workspace: widget.workspace, review: _review),
         const SizedBox(height: Space.md),
         Expanded(
           child: ListenableBuilder(

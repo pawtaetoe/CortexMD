@@ -361,6 +361,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<String>> githubLinkRepos({required String section, required List<String> repos});
 
+  Future<RepoLockState> githubLock({required String repo});
+
+  Future<List<RepoLockState>> githubLockState({required List<String> repos});
+
   Future<PullDetail> githubMergePull({
     required String pull,
     required String method,
@@ -419,6 +423,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<GitHubSettings> githubSetAgentRepos({required List<String> repos});
 
+  Future<RepoLockState> githubSetAlwaysEditable({required String repo, required bool always});
+
   Future<QueuedWrite> githubSetStatus({
     required String issue,
     required String project,
@@ -436,6 +442,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<CodeTree> githubTree({required String repo, required String branch, String? path});
 
   Future<List<String>> githubUnlinkRepo({required String section, required String repo});
+
+  Future<RepoLockState> githubUnlock({required String repo});
 
   Future<List<PageVersion>> history({required String path});
 

@@ -31,6 +31,9 @@ pub mod github_commands;
 pub mod github_live;
 mod github_live_code;
 pub mod github_live_pulls;
+#[cfg(test)]
+mod github_lock_tests;
+pub mod github_locks;
 mod github_settings;
 mod invitee;
 pub mod join_link;

@@ -21,6 +21,7 @@ class SectionFrame extends StatelessWidget {
     required this.filter,
     required this.actions,
     this.options,
+    this.lock,
     required this.body,
   });
 
@@ -29,6 +30,8 @@ class SectionFrame extends StatelessWidget {
   final List<Widget> actions;
   // The row of choices under the heading, such as which pull requests.
   final Widget? options;
+  // The read-only lock's bar, just above the body.
+  final Widget? lock;
   final Widget body;
 
   @override
@@ -78,6 +81,7 @@ class SectionFrame extends StatelessWidget {
           const SizedBox(height: Space.md),
           ?options,
           const SizedBox(height: Space.sm),
+          ?lock,
           Expanded(child: body),
         ],
       ),

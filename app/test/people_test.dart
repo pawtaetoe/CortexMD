@@ -374,11 +374,16 @@ void main() {
       await _openAdvanced(tester);
       await _scrollTo(tester, find.text('octo/site'));
 
-      await tester.tap(
-        find
-            .descendant(of: find.byTooltip('Agents may write here'), matching: find.byType(Switch))
-            .last,
+      // The Agents can write switch on octo/site's card.
+      final card = find.ancestor(
+        of: find.text('Agents can write'),
+        matching: find.byKey(const ValueKey('octo/site')),
       );
+      final row = find.ancestor(
+        of: find.descendant(of: card, matching: find.text('Agents can write')),
+        matching: find.byType(Row),
+      );
+      await tester.tap(find.descendant(of: row.first, matching: find.byType(Switch)));
       await tester.pumpAndSettle();
       expect(fake.github.agentRepos, ['octo/site']);
       expect(fake.github.repos, ['octo/notes', 'octo/site']);

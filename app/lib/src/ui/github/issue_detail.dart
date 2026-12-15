@@ -17,6 +17,7 @@ import '../tokens.dart';
 import 'issue_parts.dart';
 import 'issue_pickers.dart';
 import 'issue_title.dart';
+import 'lock_parts.dart';
 import 'section_parts.dart';
 
 class IssueDetailPane extends StatefulWidget {
@@ -43,6 +44,8 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
   final _comment = TextEditingController();
 
   GitHubCalls get _github => widget.workspace.backend.github;
+
+  String get _repo => issueRepo(widget.issue);
 
   @override
   void initState() {
@@ -180,11 +183,16 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
           onClose: () => widget.issues.selected.value = null,
           editable: detail == null
               ? null
-              : IssueTitle(
-                  title: detail.summary.title,
-                  onSave: (title) => _rename(detail, title),
-                  onRefused: () => widget.workspace.notices.error(
-                    'A title can’t be empty, so the old one stays.',
+              : WhenEditable(
+                  workspace: widget.workspace,
+                  repo: _repo,
+                  builder: (context, editable) => IssueTitle(
+                    title: detail.summary.title,
+                    editable: editable,
+                    onSave: (title) => _rename(detail, title),
+                    onRefused: () => widget.workspace.notices.error(
+                      'A title can’t be empty, so the old one stays.',
+                    ),
                   ),
                 ),
         ),
@@ -225,30 +233,40 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
         ),
       ],
       const SizedBox(height: Space.md),
-      IssueFieldRow(
-        name: 'Labels',
-        spoken: summary.labels.isEmpty ? 'none' : summary.labels.join(', '),
-        onPressed: () => _editLabels(detail),
-        child: summary.labels.isEmpty
-            ? Text(
-                'None',
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              )
-            : Wrap(
-                spacing: Space.xs,
-                runSpacing: Space.xs,
-                children: [for (final label in summary.labels) LabelPill(label)],
-              ),
+      WhenEditable(
+        workspace: widget.workspace,
+        repo: _repo,
+        builder: (context, editable) => IssueFieldRow(
+          name: 'Labels',
+          spoken: summary.labels.isEmpty ? 'none' : summary.labels.join(', '),
+          editable: editable,
+          onPressed: () => _editLabels(detail),
+          child: summary.labels.isEmpty
+              ? Text(
+                  'None',
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                )
+              : Wrap(
+                  spacing: Space.xs,
+                  runSpacing: Space.xs,
+                  children: [for (final label in summary.labels) LabelPill(label)],
+                ),
+        ),
       ),
-      IssueFieldRow(
-        name: 'Assigned to',
-        spoken: summary.assignees.isEmpty ? 'no one' : summary.assignees.join(', '),
-        onPressed: () => _editAssignees(detail),
-        child: Text(
-          summary.assignees.isEmpty
-              ? 'No one'
-              : summary.assignees.map((each) => '@$each').join(', '),
-          style: TextStyle(fontSize: Font.ui, color: palette.text),
+      WhenEditable(
+        workspace: widget.workspace,
+        repo: _repo,
+        builder: (context, editable) => IssueFieldRow(
+          name: 'Assigned to',
+          spoken: summary.assignees.isEmpty ? 'no one' : summary.assignees.join(', '),
+          editable: editable,
+          onPressed: () => _editAssignees(detail),
+          child: Text(
+            summary.assignees.isEmpty
+                ? 'No one'
+                : summary.assignees.map((each) => '@$each').join(', '),
+            style: TextStyle(fontSize: Font.ui, color: palette.text),
+          ),
         ),
       ),
       for (final status in detail.statuses) ...[
@@ -293,8 +311,10 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
         spacing: Space.sm,
         runSpacing: Space.sm,
         children: [
-          LabelButton(
+          LockedButton(
             summary.state == 'open' ? 'Close issue' : 'Reopen issue',
+            workspace: widget.workspace,
+            repo: _repo,
             busy: _busy,
             onPressed: () => _setState(detail, summary.state == 'open' ? 'closed' : 'open'),
           ),
@@ -303,7 +323,13 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
       ),
       const SizedBox(height: Space.lg),
       for (final comment in detail.comments) CommentTile(comment),
-      CommentComposer(controller: _comment, busy: _busy, onSend: _sendComment),
+      CommentComposer(
+        workspace: widget.workspace,
+        repo: _repo,
+        controller: _comment,
+        busy: _busy,
+        onSend: _sendComment,
+      ),
     ];
   }
 }
@@ -335,10 +361,13 @@ class _StatusRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      WhenEditable(workspace: workspace, repo: issueRepo(issue), builder: _row);
+
+  Widget _row(BuildContext context, bool editable) {
     final palette = Palette.of(context);
     final project = issues.projects.value.where((each) => each.id == status.projectId).firstOrNull;
-    final movable = project != null && project.canUpdate;
+    final movable = editable && project != null && project.canUpdate;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

@@ -20,6 +20,7 @@ import 'admin_access.dart';
 import 'admin_actions.dart';
 import 'admin_secrets.dart';
 import 'admin_settings.dart';
+import 'lock_parts.dart';
 
 enum AdminArea {
   secrets('Secrets', Icons.key_outlined),
@@ -114,6 +115,7 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
               style: TextStyle(fontSize: Font.small, color: palette.muted),
             ),
           const SizedBox(height: Space.lg),
+          LockBar(workspace: widget.workspace, repos: [widget.repo]),
           ...loadState(context),
           if (admin != null)
             Expanded(

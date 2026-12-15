@@ -30,6 +30,7 @@ import 'package:cortexmd/src/state/page_paths.dart';
 
 import 'fake_github.dart';
 import 'fake_spell.dart';
+import 'fake_updates.dart';
 
 TreeRow row(String path, String title, {int depth = 0, int descendants = 0}) => TreeRow(
   key: path.replaceFirst(RegExp(r'\.md$'), ''),
@@ -199,6 +200,9 @@ class FakeBackend implements Backend {
 
   @override
   final FakeSpellCalls spell = FakeSpellCalls();
+
+  @override
+  final FakeUpdateCalls updates = FakeUpdateCalls();
 
   // Holds a Notion import until completed, to see its progress.
   Completer<void>? importGate;

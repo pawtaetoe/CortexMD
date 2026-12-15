@@ -10,6 +10,9 @@ abstract interface class DeviceStore {
 
   // Kept from now on; `null` drops the key.
   void write(String key, Object? value);
+
+  // Writes what waits now, as before the app restarts.
+  Future<void> flush();
 }
 
 class MemoryDeviceStore implements DeviceStore {
@@ -21,6 +24,9 @@ class MemoryDeviceStore implements DeviceStore {
   @override
   void write(String key, Object? value) =>
       value == null ? _values.remove(key) : _values[key] = value;
+
+  @override
+  Future<void> flush() async {}
 }
 
 // Writes wait a moment, so a burst of changes (tabs while dragging) writes once.
@@ -54,6 +60,13 @@ class FileDeviceStore implements DeviceStore {
     value == null ? _values.remove(key) : _values[key] = value;
     _soon?.cancel();
     _soon = Timer(_quiet, _save);
+  }
+
+  @override
+  Future<void> flush() async {
+    final waiting = _soon?.isActive ?? false;
+    _soon?.cancel();
+    if (waiting) await _save();
   }
 
   // Replaced whole, so a crash never leaves half a file.

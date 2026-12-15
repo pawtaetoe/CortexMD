@@ -26,6 +26,7 @@ import 'sharing.dart';
 import 'spaces.dart';
 import 'tasks.dart';
 import 'tree.dart';
+import 'updates.dart';
 import 'vaults.dart';
 import 'views.dart';
 
@@ -71,6 +72,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<List<CalendarInfo>> calendars();
 
   Future<String> capture({required String text});
+
+  Future<UpdateOffer?> checkForUpdate();
 
   Future<FolderChoice> checkVaultFolder({required String folder});
 
@@ -125,6 +128,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<List<DeviceEntry>> devices();
+
+  Future<void> downloadUpdate();
 
   Future<String> duplicatePage({required String path});
 
@@ -456,6 +461,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<NotionImportDone> importNotion({required String zip});
+
+  Future<void> installUpdate();
 
   Future<PersonInvite> invitePerson({required String name, required String email});
 

@@ -15,6 +15,8 @@ keyring = ["dep:keyring"]
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"], optional = true }
+# The updater's manifest signature, its Ed25519 check (ring), versions and download hash.
+base64 = "0.22.1"
 cortex-mcp = { path = "../cortex-mcp" }
 # Sync's HTTP transport, and the TLS setup and address rule the app shares with it.
 cortex-sync-client = { path = "../cortex-sync-client" }
@@ -27,10 +29,13 @@ notify-debouncer-mini = { version = "0.8.0", optional = true }
 percent-encoding = "2"
 # Talks to the user's server over HTTPS; TLS is set up by cortex-sync-client's `install_tls`.
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+ring = "0.17.14"
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.3"
 subtle = "2.6.1"
-tokio = { version = "1", features = ["sync", "net", "time", "rt", "macros"] }
+tokio = { version = "1", features = ["sync", "net", "time", "rt", "macros", "fs", "io-util"] }
 tokio-util = "0.7.20"
 url = "2"
 uuid = { version = "1", features = ["v4"] }

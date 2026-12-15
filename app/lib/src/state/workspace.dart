@@ -55,6 +55,7 @@ import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
 import 'tasks_state.dart';
+import 'updates.dart';
 import 'vault_notices.dart';
 
 // Events after which the trees are read again: outside edits, sync opening or closing the
@@ -150,6 +151,8 @@ class Workspace {
   Future<String?> Function() pickFolder = pickVaultFolder;
   // Starts the window over on the vault now open, as the app's root does it.
   Future<void> Function()? restart;
+  // Desktop updates, kept by the app's root across vaults; null on a phone and in tests.
+  UpdateController? updates;
   // What other apps share in, from the phone's share sheet; tests give their own.
   Stream<IncomingShare> Function() shares = incomingShares;
   // Whether the person at a phone passed its biometric or device-credential prompt, before
@@ -236,6 +239,7 @@ class Workspace {
     links.changes.addListener(_linksChanged);
     unawaited(links.read());
     unawaited(repoLocks.read());
+    updates?.showIn(notices, saveFirst: pages.saveAll);
   }
 
   void dispose() {

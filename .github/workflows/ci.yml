@@ -329,14 +329,81 @@ jobs:
           cp "$out/bundle/release/app-release.aab" "CortexMD_${VERSION}_android.aab"
           gh release upload "$TAG" "CortexMD_${VERSION}_android.apk" "CortexMD_${VERSION}_android.aab"
 
+  # latest.json and latest.json.sig, which the desktop app's updater reads from the newest
+  # published release (docs/agent/auto-update-plan.md): the version, the release page and, for
+  # the AppImage and the Windows installer, each one's address, SHA-256 and size. Signed with
+  # the secret UPDATER_SIGNING_KEY, the Ed25519 private key as PEM text, whose public half is
+  # compiled into crates/app-core/src/updater.rs. Skipped, with a warning, until it's set; the
+  # release then still ships but apps don't offer it as an update.
+  release-manifest:
+    name: Release (update manifest)
+    if: >-
+      !failure() && !cancelled() && needs.release-draft.result == 'success' &&
+      needs.release-desktop.result == 'success'
+    needs: [release-draft, release-desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
+      VERSION: ${{ needs.release-draft.outputs.version }}
+      TAG: ${{ needs.release-draft.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: key
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::No updater signing key in secrets, so apps won't offer this release as an update (UPDATER_SIGNING_KEY)."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/checkout@v4
+      - if: steps.key.outputs.set == 'true'
+        name: Write, sign and attach latest.json
+        run: |
+          setup="CortexMD_${VERSION}_windows_x64_setup.exe"
+          appimage="CortexMD_${VERSION}_linux_x86_64.AppImage"
+          assets="$RUNNER_TEMP/assets"
+          gh release download "$TAG" --dir "$assets" --pattern "$setup" --pattern "$appimage"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          asset() {
+            jq -n --arg url "$base/$1" \
+              --arg sha256 "$(sha256sum "$assets/$1" | cut -d' ' -f1)" \
+              --argjson size "$(stat -c %s "$assets/$1")" \
+              '{url: $url, sha256: $sha256, size: $size}'
+          }
+          jq -n --arg version "$VERSION" \
+            --arg page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            --argjson linux "$(asset "$appimage")" --argjson windows "$(asset "$setup")" \
+            '{version: $version, release_page: $page,
+              platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows}}' > latest.json
+          key="$RUNNER_TEMP/updater-key.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$key")
+          # A key whose public half isn't the app's would sign manifests no app accepts.
+          public=$(openssl pkey -in "$key" -pubout -outform DER | base64 -w0)
+          if ! grep -qF "\"$public\"" crates/app-core/src/updater.rs; then
+            echo "::error::UPDATER_SIGNING_KEY isn't the key whose public half is in crates/app-core/src/updater.rs."
+            exit 1
+          fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in latest.json -out "$RUNNER_TEMP/latest.sig"
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/public.pem"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/public.pem" \
+            -in latest.json -sigfile "$RUNNER_TEMP/latest.sig"
+          base64 -w0 "$RUNNER_TEMP/latest.sig" > latest.json.sig
+          gh release upload "$TAG" latest.json latest.json.sig
+
   release-publish:
     name: Release (publish)
     # Desktop builds skipped in an Android-only run don't hold it; a release with no build
-    # in it is never published.
+    # in it is never published. A manifest step that failed holds it too.
     if: >-
       !failure() && !cancelled() && needs.release-draft.result == 'success' &&
       (needs.release-desktop.result == 'success' || needs.release-android.result == 'success')
-    needs: [release-draft, release-desktop, release-android]
+    needs: [release-draft, release-desktop, release-android, release-manifest]
     runs-on: ubuntu-latest
     permissions:
       contents: write

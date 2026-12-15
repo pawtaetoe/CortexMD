@@ -12,6 +12,7 @@ import 'src/core/spell_calls.dart';
 import 'src/core/start_paths.dart';
 import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
+import 'src/state/updates.dart';
 import 'src/ui/app.dart';
 import 'src/ui/wheel_scroll.dart';
 
@@ -33,6 +34,8 @@ Future<void> main(List<String> args) async {
         links.deliverTo(backend.people.joinLinkArrived);
         return backend;
       },
+      // Releases are built for these two (docs/agent/auto-update-plan.md).
+      updates: Platform.isLinux || Platform.isWindows ? UpdateController.new : null,
     ),
   );
 }

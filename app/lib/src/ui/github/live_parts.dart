@@ -4,16 +4,18 @@ import 'package:flutter/material.dart';
 
 import '../buttons.dart';
 import '../tokens.dart';
+import 'lock_parts.dart';
 
 const needsConnection = 'Needs a connection';
 
-// A button for a live write: off, with the reason, while `offline`.
+// A button for a live write: off, with the reason, while `offline` or `readOnly`.
 class LiveButton extends StatelessWidget {
   const LiveButton(
     this.label, {
     super.key,
     required this.onPressed,
     this.offline = false,
+    this.readOnly = false,
     this.busy = false,
     this.tone = ButtonTone.quiet,
   });
@@ -21,19 +23,24 @@ class LiveButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final bool offline;
+  // Whether the repository is locked read only; this reason comes before the connection's.
+  final bool readOnly;
   final bool busy;
   final ButtonTone tone;
 
   @override
   Widget build(BuildContext context) {
+    final reason = readOnly ? readOnlyTip : (offline ? needsConnection : null);
     final button = LabelButton(
       label,
       tone: tone,
       busy: busy,
-      spoken: offline ? '$label, ${needsConnection.toLowerCase()}' : null,
-      onPressed: offline ? null : onPressed,
+      spoken: reason == null
+          ? null
+          : '$label, ${readOnly ? 'read only' : needsConnection.toLowerCase()}',
+      onPressed: reason == null ? onPressed : null,
     );
-    return offline ? Tooltip(message: needsConnection, child: button) : button;
+    return reason == null ? button : Tooltip(message: reason, child: button);
   }
 }
 

@@ -13,6 +13,7 @@ import '../tokens.dart';
 import 'admin_details.dart';
 import 'admin_view.dart';
 import 'github_words.dart';
+import 'lock_parts.dart';
 import 'run_actions.dart';
 
 class ActionsArea extends StatefulWidget {
@@ -88,7 +89,12 @@ class _ActionsAreaState extends State<ActionsArea>
             SettingsRow(
               label: workflow.name,
               detail: workflow.path,
-              child: LabelButton('Run workflow…', onPressed: () => _dispatch(workflow)),
+              child: LockedButton(
+                'Run workflow…',
+                workspace: widget.workspace,
+                repo: widget.repo,
+                onPressed: () => _dispatch(workflow),
+              ),
             ),
           if (loaded.$2.any((workflow) => workflow.dispatchable)) const SizedBox(height: Space.lg),
           if (loaded.$1.runs.isEmpty) const NoneYet('No runs yet.'),
@@ -104,8 +110,19 @@ class _ActionsAreaState extends State<ActionsArea>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (canRerun(run.conclusion))
-                    LabelButton('Re-run failed jobs', onPressed: () => _rerun(run)),
-                  if (canCancel(run.status)) LabelButton('Cancel…', onPressed: () => _cancel(run)),
+                    LockedButton(
+                      'Re-run failed jobs',
+                      workspace: widget.workspace,
+                      repo: widget.repo,
+                      onPressed: () => _rerun(run),
+                    ),
+                  if (canCancel(run.status))
+                    LockedButton(
+                      'Cancel…',
+                      workspace: widget.workspace,
+                      repo: widget.repo,
+                      onPressed: () => _cancel(run),
+                    ),
                 ],
               ),
             ),
@@ -317,8 +334,10 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
                 spacing: Space.sm,
                 runSpacing: Space.sm,
                 children: [
-                  LabelButton(
+                  LockedButton(
                     'Ping',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
                     onPressed: () => adminAct(
                       widget.workspace,
                       () => widget.workspace.backend.repoAdmin.pingHook(widget.repo, hook.id),
@@ -333,7 +352,12 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
                           setState(() => _viewing = _viewing == hook.id ? null : hook.id),
                     ),
                   ),
-                  LabelButton('Delete…', onPressed: () => _delete(hook)),
+                  LockedButton(
+                    'Delete…',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
+                    onPressed: () => _delete(hook),
+                  ),
                 ],
               ),
             ),
@@ -363,7 +387,14 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
             Expanded(
               child: SettingsField(controller: _events, label: 'Events', hint: 'push, issues'),
             ),
-            LabelButton('Add webhook', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
+            LockedButton(
+              'Add webhook',
+              workspace: widget.workspace,
+              repo: widget.repo,
+              tone: ButtonTone.primary,
+              busy: _busy,
+              onPressed: _add,
+            ),
           ],
         ),
       ],

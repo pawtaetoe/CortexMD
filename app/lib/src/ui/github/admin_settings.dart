@@ -8,11 +8,12 @@ import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../buttons.dart';
 import '../confirm.dart';
-import '../menu_button.dart';
 import '../popup.dart';
 import '../settings/settings_parts.dart';
 import '../tokens.dart';
 import 'admin_view.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 
 class RepoSettingsArea extends StatefulWidget {
   const RepoSettingsArea({super.key, required this.workspace, required this.repo});
@@ -102,13 +103,13 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
     RepoSettingsChange Function(bool on) change, {
     String? detail,
   }) {
-    final palette = Palette.of(context);
     return SettingsRow(
       label: label,
       detail: detail,
-      child: Switch(
+      child: LockedSwitch(
+        workspace: widget.workspace,
+        repo: widget.repo,
         value: value,
-        activeTrackColor: palette.accentFill,
         onChanged: (on) => _change(change(on), on ? '$label on.' : '$label off.'),
       ),
     );
@@ -122,8 +123,10 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
   ) {
     return SettingsRow(
       label: label,
-      child: MenuButton(
+      child: LockedMenuButton(
         current,
+        workspace: widget.workspace,
+        repo: widget.repo,
         name: label,
         entries: [
           for (final each in choices)
@@ -147,8 +150,10 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
               Expanded(
                 child: SettingsField(controller: _description, label: 'Description'),
               ),
-              LabelButton(
+              LockedButton(
                 'Save',
+                workspace: widget.workspace,
+                repo: widget.repo,
                 onPressed: () => _change(
                   RepoSettingsChange(description: _description.text.trim()),
                   'Saved the description.',
@@ -161,8 +166,10 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
               Expanded(
                 child: SettingsField(controller: _topics, label: 'Topics', hint: 'notes, markdown'),
               ),
-              LabelButton(
+              LockedButton(
                 'Save',
+                workspace: widget.workspace,
+                repo: widget.repo,
                 onPressed: () => adminAct(
                   widget.workspace,
                   () => widget.workspace.backend.repoAdmin.setTopics(widget.repo, [
@@ -220,7 +227,13 @@ class _RepoSettingsAreaState extends State<RepoSettingsArea>
             detail: view.archived ? 'Unarchive it on GitHub.' : 'Makes it read only.',
             child: view.archived
                 ? const SizedBox.shrink()
-                : LabelButton('Archive…', tone: ButtonTone.destructive, onPressed: _archive),
+                : LockedButton(
+                    'Archive…',
+                    workspace: widget.workspace,
+                    repo: widget.repo,
+                    tone: ButtonTone.destructive,
+                    onPressed: _archive,
+                  ),
           ),
         ],
       ],

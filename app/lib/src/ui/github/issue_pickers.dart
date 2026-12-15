@@ -20,6 +20,7 @@ class IssueFieldRow extends StatelessWidget {
     super.key,
     required this.name,
     required this.spoken,
+    required this.editable,
     required this.onPressed,
     required this.child,
   });
@@ -27,6 +28,8 @@ class IssueFieldRow extends StatelessWidget {
   final String name;
   // What screen readers say for the value, as `child` may be pills.
   final String spoken;
+  // Whether the repository takes writes; if not the value shows as it is, with no change on offer.
+  final bool editable;
   final VoidCallback onPressed;
   final Widget child;
 
@@ -42,15 +45,17 @@ class IssueFieldRow extends StatelessWidget {
         ),
         Flexible(
           child: Pressable(
-            label: '$name: $spoken. Change',
-            onPressed: onPressed,
+            label: editable ? '$name: $spoken. Change' : '$name: $spoken',
+            onPressed: editable ? onPressed : null,
             child: ExcludeSemantics(
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(child: child),
-                  const SizedBox(width: Space.xs),
-                  Icon(Icons.edit_outlined, size: 14, color: palette.faint),
+                  if (editable) ...[
+                    const SizedBox(width: Space.xs),
+                    Icon(Icons.edit_outlined, size: 14, color: palette.faint),
+                  ],
                 ],
               ),
             ),

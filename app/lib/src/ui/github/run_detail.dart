@@ -19,6 +19,7 @@ import '../skeleton.dart';
 import '../tokens.dart';
 import 'github_words.dart';
 import 'live_parts.dart';
+import 'lock_parts.dart';
 import 'log_view.dart';
 import 'run_parts.dart';
 import 'section_parts.dart';
@@ -109,47 +110,54 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
           _state.offline.value,
         );
         final has = _state.order.value.isNotEmpty;
-        return Wrap(
-          spacing: Space.sm,
-          runSpacing: Space.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (has && running)
-              LiveButton(
-                'Cancel run',
-                offline: offline,
-                busy: _acting == 'cancel',
-                onPressed: _acting == null ? _cancel : null,
-              ),
-            if (has && !running) ...[
-              LiveButton(
-                'Re-run all jobs',
-                offline: offline,
-                busy: _acting == 'all',
-                onPressed: _acting == null
-                    ? () => _act(
-                        'all',
-                        'Re-running every job.',
-                        () => github.rerunRun(widget.repo, widget.run),
-                      )
-                    : null,
-              ),
-              if (failed)
+        return WhenEditable(
+          workspace: widget.workspace,
+          repo: widget.repo,
+          builder: (context, editable) => Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (has && running)
                 LiveButton(
-                  'Re-run failed jobs',
+                  'Cancel run',
                   offline: offline,
-                  busy: _acting == 'failed',
+                  readOnly: !editable,
+                  busy: _acting == 'cancel',
+                  onPressed: _acting == null ? _cancel : null,
+                ),
+              if (has && !running) ...[
+                LiveButton(
+                  'Re-run all jobs',
+                  offline: offline,
+                  readOnly: !editable,
+                  busy: _acting == 'all',
                   onPressed: _acting == null
                       ? () => _act(
-                          'failed',
-                          'Re-running the failed jobs.',
-                          () => github.rerunFailedJobs(widget.repo, widget.run),
+                          'all',
+                          'Re-running every job.',
+                          () => github.rerunRun(widget.repo, widget.run),
                         )
                       : null,
                 ),
+                if (failed)
+                  LiveButton(
+                    'Re-run failed jobs',
+                    offline: offline,
+                    readOnly: !editable,
+                    busy: _acting == 'failed',
+                    onPressed: _acting == null
+                        ? () => _act(
+                            'failed',
+                            'Re-running the failed jobs.',
+                            () => github.rerunFailedJobs(widget.repo, widget.run),
+                          )
+                        : null,
+                  ),
+              ],
+              if (offline) const NeedsConnectionNote(),
             ],
-            if (offline) const NeedsConnectionNote(),
-          ],
+          ),
         );
       },
     );
@@ -199,6 +207,7 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
             ],
           ),
           const SizedBox(height: Space.md),
+          LockBar(workspace: widget.workspace, repos: [widget.repo]),
           _actions(),
           const SizedBox(height: Space.md),
           Expanded(

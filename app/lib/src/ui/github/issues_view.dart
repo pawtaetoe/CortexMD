@@ -18,6 +18,8 @@ import '../skeleton.dart';
 import '../tokens.dart';
 import 'issue_detail.dart';
 import 'issue_parts.dart';
+import 'lock_parts.dart';
+import 'lock_scope.dart';
 import 'manage_repo.dart';
 import 'new_issue_dialog.dart';
 import 'section_parts.dart';
@@ -82,10 +84,18 @@ class _IssuesViewState extends State<IssuesView> {
               },
             ),
     );
-    final newIssue = LabelButton(
-      'New issue',
-      tone: ButtonTone.primary,
-      onPressed: () => showNewIssue(context, widget.workspace, _issues),
+    final newIssue = WhenScopeEditable(
+      workspace: widget.workspace,
+      scope: _issues.scope,
+      builder: (context, editable) => lockedTip(
+        editable: editable,
+        child: LabelButton(
+          'New issue',
+          tone: ButtonTone.primary,
+          spoken: editable ? null : 'New issue, read only',
+          onPressed: editable ? () => showNewIssue(context, widget.workspace, _issues) : null,
+        ),
+      ),
     );
     final listing = IssuesListing(workspace: widget.workspace, issues: _issues);
     return Padding(
@@ -136,6 +146,7 @@ class _IssuesViewState extends State<IssuesView> {
           _Filters(issues: _issues),
           _StatusLine(issues: _issues),
           const SizedBox(height: Space.sm),
+          SectionLockBar(workspace: widget.workspace, scope: _issues.scope),
           Expanded(
             child: ListWithDetail(
               selected: _issues.selected,
@@ -350,13 +361,17 @@ class IssuesListing extends StatelessWidget {
               action: 'Try again',
               onAction: issues.reload,
             ),
-            IssuesList(issues: final list) when list.isEmpty => EmptyNotice(
-              words:
-                  'No ${issues.state.value == 'all' ? '' : '${issues.state.value} '}issues '
-                  'in ${issues.repo.value ?? (issues.repos.value.length == 1 ? issues.repos.value.single : 'these repositories')}'
-                  '${issues.label.value == null ? '' : ' labelled ${issues.label.value}'}.',
-              action: 'New issue',
-              onAction: () => showNewIssue(context, workspace, issues),
+            IssuesList(issues: final list) when list.isEmpty => WhenScopeEditable(
+              workspace: workspace,
+              scope: issues.scope,
+              builder: (context, editable) => EmptyNotice(
+                words:
+                    'No ${issues.state.value == 'all' ? '' : '${issues.state.value} '}issues '
+                    'in ${issues.repo.value ?? (issues.repos.value.length == 1 ? issues.repos.value.single : 'these repositories')}'
+                    '${issues.label.value == null ? '' : ' labelled ${issues.label.value}'}.',
+                action: editable ? 'New issue' : null,
+                onAction: () => showNewIssue(context, workspace, issues),
+              ),
             ),
             IssuesList(issues: final list) => ListView.builder(
               padding: const EdgeInsets.only(bottom: Space.xxl),
@@ -416,6 +431,7 @@ class _BoardColumns extends StatelessWidget {
                 movable
                     ? _DraggableCard(
                         key: ValueKey(issue.issue),
+                        workspace: workspace,
                         issues: issues,
                         issue: issue,
                         width: _width - 2 * Space.sm,
@@ -489,10 +505,18 @@ class _BoardColumn extends StatelessWidget {
   }
 }
 
-// A Board card that drags to another column; it stays dimmed in place while it moves.
+// A Board card that drags to another column while its repository takes writes; it stays dimmed
+// in place while it moves.
 class _DraggableCard extends StatelessWidget {
-  const _DraggableCard({super.key, required this.issues, required this.issue, required this.width});
+  const _DraggableCard({
+    super.key,
+    required this.workspace,
+    required this.issues,
+    required this.issue,
+    required this.width,
+  });
 
+  final Workspace workspace;
   final IssuesState issues;
   final IssueSummary issue;
   final double width;
@@ -501,23 +525,33 @@ class _DraggableCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final card = IssueCard(issues: issues, issue: issue);
-    return Draggable<IssueSummary>(
-      data: issue,
-      feedback: Material(
-        type: MaterialType.transparency,
-        child: Container(
-          width: width,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(Space.radius),
-            boxShadow: [
-              BoxShadow(color: palette.backdrop, blurRadius: 12, offset: const Offset(0, 4)),
-            ],
-          ),
-          child: card,
-        ),
-      ),
-      childWhenDragging: Opacity(opacity: 0.4, child: card),
-      child: card,
+    return WhenEditable(
+      workspace: workspace,
+      repo: issueRepo(issue.issue),
+      builder: (context, editable) => !editable
+          ? card
+          : Draggable<IssueSummary>(
+              data: issue,
+              feedback: Material(
+                type: MaterialType.transparency,
+                child: Container(
+                  width: width,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(Space.radius),
+                    boxShadow: [
+                      BoxShadow(
+                        color: palette.backdrop,
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: card,
+                ),
+              ),
+              childWhenDragging: Opacity(opacity: 0.4, child: card),
+              child: card,
+            ),
     );
   }
 }

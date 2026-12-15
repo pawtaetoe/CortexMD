@@ -24,5 +24,6 @@ pub mod spaces;
 pub mod spell;
 pub mod tasks;
 pub mod tree;
+pub mod updates;
 pub mod vaults;
 pub mod views;

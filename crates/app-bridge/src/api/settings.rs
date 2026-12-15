@@ -262,10 +262,10 @@ impl CortexApp {
         on_runtime(async move { Ok(app.server_revoke_agent_token(id).await?) }).await
     }
 
-    // The app's version, for Settings → About.
+    // The app's version from app/pubspec.yaml, for Settings → About.
     #[flutter_rust_bridge::frb(sync)]
     pub fn app_version(&self) -> String {
-        env!("CARGO_PKG_VERSION").to_owned()
+        app_core::updater::APP_VERSION.to_owned()
     }
 }
 

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../core/backend.dart';
 import '../state/appearance.dart';
+import '../state/updates.dart';
 import '../state/workspace.dart';
 import 'motion.dart';
 import 'layout.dart';
@@ -70,10 +71,12 @@ ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
 );
 
 class CortexMdApp extends StatefulWidget {
-  const CortexMdApp({super.key, required this.start});
+  const CortexMdApp({super.key, required this.start, this.updates});
 
   // Starts app-core; slow on a vault's first open.
   final Future<Backend> Function() start;
+  // Desktop updates over the started backend; none on a phone or in tests.
+  final UpdateController Function(Backend backend)? updates;
 
   @override
   State<CortexMdApp> createState() => _CortexMdAppState();
@@ -97,6 +100,7 @@ class _CortexMdAppState extends State<CortexMdApp> {
       home: Material(
         child: Boot(
           start: widget.start,
+          updates: widget.updates,
           onOpen: (workspace) => setState(() => _chosen = workspace.appearance.theme),
         ),
       ),
@@ -105,9 +109,10 @@ class _CortexMdAppState extends State<CortexMdApp> {
 }
 
 class Boot extends StatefulWidget {
-  const Boot({super.key, required this.start, this.onOpen});
+  const Boot({super.key, required this.start, this.updates, this.onOpen});
 
   final Future<Backend> Function() start;
+  final UpdateController Function(Backend backend)? updates;
   final ValueChanged<Workspace>? onOpen;
 
   @override
@@ -130,6 +135,8 @@ class _BootState extends State<Boot> {
 
   // The backend started once; a vault switch opens the window again over it.
   Backend? _backend;
+  // Started with the backend and kept across vaults.
+  UpdateController? _updates;
 
   Future<void> _open() async {
     setState(() => _failure = null);
@@ -137,7 +144,12 @@ class _BootState extends State<Boot> {
     _failed = null;
     Workspace? workspace;
     try {
-      workspace = Workspace(_backend ??= await widget.start())..restart = _restart;
+      final backend = _backend ??= await widget.start();
+      if (!mounted) return;
+      _updates ??= widget.updates?.call(backend)?..start();
+      workspace = Workspace(backend)
+        ..restart = _restart
+        ..updates = _updates;
       await workspace.start();
       if (!mounted) return;
       setState(() => _workspace = workspace);
@@ -161,6 +173,7 @@ class _BootState extends State<Boot> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _updates?.dispose();
     _failed?.dispose();
     _workspace?.dispose();
     super.dispose();

@@ -32,6 +32,7 @@ import 'github_calls.dart';
 import 'people_calls.dart';
 import 'repo_admin_calls.dart';
 import 'spell_calls.dart';
+import 'update_calls.dart';
 
 abstract interface class Backend implements EditorBackend {
   // What the window keeps on this device.
@@ -46,6 +47,9 @@ abstract interface class Backend implements EditorBackend {
 
   // Spell checking with the device's dictionaries or its own checker.
   SpellCalls get spell;
+
+  // Desktop updates: check, download and install.
+  UpdateCalls get updates;
 
   // Imports the Notion export at `zip` where New page puts pages; again on the same zip
   // resumes. Progress comes as `notion-import-progress` events.
@@ -372,7 +376,8 @@ class RustBackend implements Backend {
   RustBackend(this._app, this.device, this.spell)
     : github = RustGitHubCalls(_app),
       repoAdmin = RustRepoAdminCalls(_app),
-      people = RustPeopleCalls(_app);
+      people = RustPeopleCalls(_app),
+      updates = RustUpdateCalls(_app);
 
   final CortexApp _app;
 
@@ -390,6 +395,9 @@ class RustBackend implements Backend {
 
   @override
   final SpellCalls spell;
+
+  @override
+  final UpdateCalls updates;
 
   @override
   Future<NotionImportDone> importNotion(String zip) => _app.importNotion(zip: zip);

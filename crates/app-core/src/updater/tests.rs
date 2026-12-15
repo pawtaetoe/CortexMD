@@ -97,6 +97,44 @@ fn the_release_key_is_the_published_ed25519_key() {
     assert_eq!(release_key().as_slice(), &der[12..]);
 }
 
+// Made as CI makes them, with a throwaway key: `openssl pkey -pubout -outform DER | base64`,
+// then `openssl pkeyutl -sign -rawin` over the manifest and `base64 -w0`.
+const OPENSSL_KEY: &str = "MCowBQYDK2VwAyEATWndzXN8bU129EHy0sMLXiuQSb9XNYHHJly4D5XuYT8=";
+const OPENSSL_MANIFEST: &str = "{\"version\":\"9.9.9\",\"release_page\":\
+    \"https://github.com/o/r/releases/tag/v9.9.9\",\"platforms\":{}}\n";
+const OPENSSL_SIGNATURE: &str =
+    "jjEeva+e/ew2MoRTcv4veIvYuydWVhhRPin9S1A5QMYBuBv6gzmfiNVWEmQtliPlMLfbHVAOsh41oGdyNFzBAg==";
+
+#[test]
+fn a_manifest_signed_by_openssl_as_ci_signs_reads() {
+    let key = spki_key(OPENSSL_KEY).unwrap();
+    let read = verified(
+        OPENSSL_MANIFEST.as_bytes(),
+        OPENSSL_SIGNATURE.as_bytes(),
+        &key,
+    )
+    .unwrap();
+    assert_eq!(read.version, "9.9.9");
+    let refused = verified(
+        OPENSSL_MANIFEST.replace("9.9.9", "9.9.8").as_bytes(),
+        OPENSSL_SIGNATURE.as_bytes(),
+        &key,
+    );
+    assert!(matches!(refused, Err(UpdateError::Untrusted)));
+}
+
+#[test]
+fn a_key_that_isnt_an_ed25519_spki_is_refused() {
+    for bad in [
+        "",
+        "not base64!",
+        "MCowBQYDK2VwAyEA",
+        &STANDARD.encode([0u8; 44]),
+    ] {
+        assert_eq!(spki_key(bad), None, "{bad}");
+    }
+}
+
 #[test]
 fn the_version_is_the_apps_without_its_build_number() {
     let version = Version::parse(APP_VERSION).unwrap();

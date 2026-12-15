@@ -120,13 +120,13 @@ impl UpdateConfig {
 }
 
 fn release_key() -> [u8; 32] {
-    let der = STANDARD
-        .decode(PUBLIC_KEY)
-        .expect("the release key is base64");
-    let raw = der
-        .strip_prefix(SPKI_PREFIX.as_slice())
-        .expect("the release key is an Ed25519 SPKI");
-    raw.try_into().expect("an Ed25519 key is 32 bytes")
+    spki_key(PUBLIC_KEY).expect("the release key is an Ed25519 SPKI in base64")
+}
+
+// The raw Ed25519 key in an SPKI DER key in base64, as `openssl pkey -pubout` writes it.
+fn spki_key(base64: &str) -> Option<[u8; 32]> {
+    let der = STANDARD.decode(base64).ok()?;
+    der.strip_prefix(SPKI_PREFIX.as_slice())?.try_into().ok()
 }
 
 // Why a check, download or install didn't go through, in words for the user.

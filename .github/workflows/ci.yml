@@ -102,7 +102,7 @@ jobs:
             echo "Android build of ${GITHUB_SHA::7}. The APK installs directly; the AAB is for Google Play. Desktop builds are in the latest release that has them." > notes.md
           else
             cat > notes.md <<'NOTES'
-          GitHub inside your notes: link repositories to Local and to each space, then work on pull requests, CI runs and code without opening a browser.
+          GitHub inside your notes: link repositories to Local and to each space, then work on pull requests, CI runs and code without opening a browser. Also shared calendars, and the desktop app now updates itself.
 
           ## Updating from 0.3.0
 
@@ -136,8 +136,11 @@ jobs:
           - **Mentioned in:** a page named in capitals, such as SIT, is found only where it's written in capitals, so ordinary words like "sit" no longer show up.
           - **Bin:** the Bin now sits at the foot of the sidebar and is always there, instead of an icon beside each side's heading that looked like "delete". New page on a heading has a tooltip.
           - **Server admins:** `cortex-server users list` shows whether each account has a password.
+          - **Shared calendars:** make a calendar, give it a colour and share it like any page. Its events show in each member's Calendar. Show or hide each calendar, open one on its own, and see its activity. Tap an event for a popover with who added it and its comments.
+          - **Read-only repositories:** repositories you don't own start read-only, so nothing is changed on GitHub by accident. The lock in the sidebar unlocks them for 30 minutes, and **Always editable** in Settings keeps one unlocked. Agents can change a repository only when **Agents can write** is on.
+          - **Automatic updates on desktop:** from this version on, the Windows installer and the AppImage check for new versions, download them in the background and offer **Restart to update**. Each update is checked against the release's signature before it's installed. Turn it off in Settings → About. The Windows `.zip` and the Linux `.tar.gz` tell you when a new version is out.
 
-          The installers aren't signed yet and there are no automatic updates yet: download each new version from this page.
+          The installers aren't signed yet. This is the last version you install by hand from this page; later ones arrive through the app.
           NOTES
             sed -i "s/<version>/$version/g" notes.md
           fi

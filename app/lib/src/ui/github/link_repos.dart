@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/workspace.dart';
-import '../kit/buttons.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
@@ -85,14 +84,13 @@ class _LinkReposState extends State<_LinkRepos> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading(title, onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.xs),
-            Text(
-              widget.section == 'local'
+            PanelIntro(
+              title,
+              words: widget.section == 'local'
                   ? 'Their issues come in on this device.'
                   : 'Everyone in $name sees these repositories. Each member adds their own '
                         'GitHub token to bring in the issues.',
-              style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             FutureBuilder<RepoChoices>(
@@ -143,14 +141,7 @@ class _LinkReposState extends State<_LinkRepos> {
             ),
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: _busy ? null : () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton('Link', tone: ButtonTone.primary, busy: _busy, onPressed: _link),
-              ],
-            ),
+            PanelFooter(action: 'Link', onAction: _link, busy: _busy, lockCancel: true),
           ],
         ),
       ),

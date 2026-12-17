@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github.dart';
 import '../../rust/api/people.dart';
-import '../kit/buttons.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
@@ -158,17 +157,9 @@ class _LabelPickerState extends State<_LabelPicker> {
               },
             ),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  'Save',
-                  tone: ButtonTone.primary,
-                  onPressed: () => Navigator.of(context).pop(_picked.toList()),
-                ),
-              ],
+            PanelFooter(
+              action: 'Save',
+              onAction: () => Navigator.of(context).pop(_picked.toList()),
             ),
           ],
         ),
@@ -394,14 +385,7 @@ class _AssigneePickerState extends State<_AssigneePicker> {
             ),
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton('Save', tone: ButtonTone.primary, onPressed: _save),
-              ],
-            ),
+            PanelFooter(action: 'Save', onAction: _save),
           ],
         ),
       ),

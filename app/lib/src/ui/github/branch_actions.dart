@@ -146,20 +146,15 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
           if (_failure != null) FailureLine(_failure!),
           ReadOnlyNote(workspace: widget.workspace, repo: widget.repo),
           const SizedBox(height: Space.xl),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-              const SizedBox(width: Space.sm),
-              LockedButton(
-                'Create branch',
-                workspace: widget.workspace,
-                repo: widget.repo,
-                tone: ButtonTone.primary,
-                busy: _busy,
-                onPressed: _create,
-              ),
-            ],
+          PanelFooter.custom(
+            primary: LockedButton(
+              'Create branch',
+              workspace: widget.workspace,
+              repo: widget.repo,
+              tone: ButtonTone.primary,
+              busy: _busy,
+              onPressed: _create,
+            ),
           ),
         ],
       ),

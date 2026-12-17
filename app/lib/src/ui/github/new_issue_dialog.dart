@@ -116,20 +116,15 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
             if (_failure != null) FailureLine(_failure!),
             ReadOnlyNote(workspace: widget.workspace, repo: _repo),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LockedButton(
-                  'Create issue',
-                  workspace: widget.workspace,
-                  repo: _repo,
-                  tone: ButtonTone.primary,
-                  busy: _busy,
-                  onPressed: _repo == null ? null : _create,
-                ),
-              ],
+            PanelFooter.custom(
+              primary: LockedButton(
+                'Create issue',
+                workspace: widget.workspace,
+                repo: _repo,
+                tone: ButtonTone.primary,
+                busy: _busy,
+                onPressed: _repo == null ? null : _create,
+              ),
             ),
           ],
         ),

@@ -8,8 +8,9 @@ use crate::notes::calendar::is_date;
 
 // The comment every written file starts with, so a person opening it knows what it is.
 const HEADER: &str = "# Saved views of the page beside this file, shown as tabs above its sub-pages.\n\
-# Each has a name, a layout (table, kanban, gallery or list), and optionally filter, sort,\n\
-# show (the properties shown) and group (kanban columns or list sections).\n";
+# Each has a name, a layout (table, kanban, gallery, list or calendar), and optionally filter,\n\
+# sort, show (the properties shown) and group (kanban columns, list sections or the\n\
+# calendar's date property).\n";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewLayout {
@@ -18,6 +19,7 @@ pub enum ViewLayout {
     Kanban,
     Gallery,
     List,
+    Calendar,
 }
 
 impl ViewLayout {
@@ -27,6 +29,7 @@ impl ViewLayout {
             ViewLayout::Kanban => "kanban",
             ViewLayout::Gallery => "gallery",
             ViewLayout::List => "list",
+            ViewLayout::Calendar => "calendar",
         }
     }
 
@@ -36,6 +39,7 @@ impl ViewLayout {
             "kanban" | "board" => Some(ViewLayout::Kanban),
             "gallery" => Some(ViewLayout::Gallery),
             "list" => Some(ViewLayout::List),
+            "calendar" => Some(ViewLayout::Calendar),
             _ => None,
         }
     }
@@ -69,7 +73,8 @@ pub struct ViewSort {
 }
 
 // One saved view; `show` None shows the layout's default properties (every one in a table,
-// none elsewhere), `group` None groups a kanban by status.
+// none elsewhere), `group` None groups a kanban by status and puts a calendar on the first
+// date property.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedView {
     pub name: String,
@@ -196,7 +201,7 @@ fn read_view(fields: &Mapping, at: usize, warn: &mut impl FnMut(String)) -> Save
         match scalar_text(layout).as_deref().and_then(ViewLayout::parse) {
             Some(layout) => view.layout = layout,
             None => warn(format!(
-                "the layout “{}” isn’t table, kanban, gallery or list, so it shows as a table.",
+                "the layout “{}” isn’t table, kanban, gallery, list or calendar, so it shows as a table.",
                 value_text(layout)
             )),
         }
@@ -543,6 +548,12 @@ mod tests {
                 }],
                 show: Some(vec![]),
                 group: Some("status".into()),
+            },
+            SavedView {
+                name: "Dates".into(),
+                layout: ViewLayout::Calendar,
+                group: Some("due".into()),
+                ..SavedView::default()
             },
         ];
         let text = views_yaml(&views);

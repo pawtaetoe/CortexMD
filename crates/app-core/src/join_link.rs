@@ -1,7 +1,8 @@
 // `cortexmd://join?server=<url>&code=<code>` links (docs/06 §3): invites, and password-reset
-// links (`&reset=1`), which set a password and sign this device in. Opened from another app (a
-// deep link, desktop and Android) or pasted into Settings, a link only fills in the Join sheet;
-// nothing changes until the user picks a password and confirms.
+// links (`&reset=1`), which set a password and sign this device in, and device links
+// (`&device=1`) from another of the user's devices, which sign in without one. Opened from
+// another app (a deep link, desktop and Android) or pasted into Settings, a link only fills in
+// the Join sheet; nothing changes until the user confirms.
 
 use std::sync::Mutex;
 
@@ -24,13 +25,15 @@ const MAX_CODE_LEN: usize = 64;
 const NOT_A_LINK: &str = "That isn’t a CortexMD invite link. It starts with cortexmd://join.";
 
 // A link read and checked: the server's address as `checked_url` keeps it, the host to name
-// it by, the code, and whether it resets a forgotten password rather than invites.
+// it by, the code, whether it resets a forgotten password rather than invites, and whether it
+// adds a device of a signed-in user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct JoinLink {
     server: String,
     host: String,
     code: String,
     reset: bool,
+    device: bool,
 }
 
 // The link `text` names, or why it can't be used, in words for the user. A server that isn't
@@ -67,22 +70,34 @@ pub fn read(text: &str) -> Result<JoinLink, &'static str> {
             )
         })
         .unwrap_or_else(|| server.clone());
-    let reset = value("reset").as_deref() == Some("1");
+    let flag = |name: &str| value(name).as_deref() == Some("1");
     Ok(JoinLink {
         server,
         host,
         code,
-        reset,
+        reset: flag("reset"),
+        device: flag("device"),
     })
 }
 
 // The invite link for `code` at the server at `server`.
 pub fn build(server: &str, code: &str) -> String {
+    base(server, code).into()
+}
+
+// The link that adds a device with the device `code` at the server at `server`.
+pub fn build_device(server: &str, code: &str) -> String {
+    let mut url = base(server, code);
+    url.query_pairs_mut().append_pair("device", "1");
+    url.into()
+}
+
+fn base(server: &str, code: &str) -> Url {
     let mut url = Url::parse(&format!("{SCHEME}://{JOIN}")).expect("the join link's base parses");
     url.query_pairs_mut()
         .append_pair("server", server)
         .append_pair("code", code);
-    url.into()
+    url
 }
 
 // The last link opened from another app, until the webview takes it.
@@ -134,6 +149,7 @@ mod tests {
                 host: "notes.example.com".into(),
                 code: "ABCDE-FGHIJ".into(),
                 reset: false,
+                device: false,
             }
         );
         let tunnel = read("cortexmd://join?code=K&server=http://100.64.0.2:8080").unwrap();
@@ -150,6 +166,24 @@ mod tests {
             "cortexmd://join?server=https%3A%2F%2Fa.example.com&code=ABCDE-FGHIJ&reset=0"
         ));
         assert!(!reset(&build("https://a.example.com", "ABCDE-FGHIJ")));
+    }
+
+    #[test]
+    fn a_device_link_says_so_and_reads_back() {
+        let text = build_device("https://notes.example.com", "ABCDE-FGHJK");
+        assert_eq!(
+            text,
+            "cortexmd://join?server=https%3A%2F%2Fnotes.example.com&code=ABCDE-FGHJK&device=1"
+        );
+        let link = read(&text).unwrap();
+        assert!(link.device);
+        assert!(!link.reset);
+        assert_eq!(link.code, "ABCDE-FGHJK");
+        assert!(
+            !read(&build("https://notes.example.com", "ABCDE-FGHJK"))
+                .unwrap()
+                .device
+        );
     }
 
     #[test]

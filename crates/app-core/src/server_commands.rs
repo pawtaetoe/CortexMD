@@ -59,6 +59,8 @@ const NO_EMAIL: &str =
 const WRONG_PASSWORD: &str = "That email and password don’t match. Check them and try again.";
 const USED_LINK: &str =
     "That link isn’t valid anymore: it was used or has expired. Ask for a new one.";
+const USED_DEVICE_CODE: &str = "That code isn’t valid anymore: it was used, has expired or was \
+     mistyped. On your other device, choose Add a device again for a new one.";
 
 // Words for a failed sign-in; `refused` says what a refusal means for this kind of try.
 fn sign_in_failed(error: SignInError, refused: &str) -> CommandError {
@@ -274,6 +276,21 @@ impl App {
             password: typed_password(password)?,
         };
         self.connect_server(&url, credentials, &device_name, USED_LINK)
+            .await
+    }
+
+    // Signs this device in at `url` with a code from another of the user's devices, leaving
+    // the password as it is. A failed try changes nothing.
+    pub async fn join_server_with_code(
+        &self,
+        url: String,
+        code: String,
+        device_name: String,
+    ) -> CommandResult<ServerInfo> {
+        let credentials = Credentials::Device {
+            code: required(&code, "Enter the code from your other device.")?,
+        };
+        self.connect_server(&url, credentials, &device_name, USED_DEVICE_CODE)
             .await
     }
 

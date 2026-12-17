@@ -938,6 +938,22 @@ class FakeBackend implements Backend {
     ),
   ];
 
+  // Device codes made, one per Add a device.
+  var deviceCodes = 0;
+
+  @override
+  Future<NewDeviceCode> addDevice() async {
+    deviceCodes++;
+    final server = serverUrl;
+    const code = 'K7QDM-2XPWB';
+    return NewDeviceCode(
+      link: 'cortexmd://join?server=${Uri.encodeComponent(server)}&code=$code&device=1',
+      code: code,
+      server: server,
+      expiresAt: 1765181400,
+    );
+  }
+
   @override
   Future<ServerState?> revokeDevice(String deviceId) async {
     if (deviceId != 'this-device') return null;

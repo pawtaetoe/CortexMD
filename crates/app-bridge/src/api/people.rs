@@ -11,13 +11,15 @@ use crate::api::settings::{ServerState, server_state};
 use crate::core_calls::{Server, on_runtime, typed};
 
 // A `cortexmd://join` link read and checked: the server's address, its host to name it by,
-// the code, and `reset` when it is for a forgotten password rather than an invite.
+// the code, `reset` when it is for a forgotten password rather than an invite, and `device`
+// when another of the user's devices made it, so no password is asked.
 #[derive(Deserialize)]
 pub struct JoinLink {
     pub server: String,
     pub host: String,
     pub code: String,
     pub reset: bool,
+    pub device: bool,
 }
 
 // Someone on the server, as its admin sees them.
@@ -97,6 +99,22 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
             let joined = app.join_server(server, code, password, device_name).await?;
+            Ok(server_state(typed::<Server>(joined)?))
+        })
+        .await
+    }
+
+    // Signs this device in at `server` with a code from another of the user's devices; a used,
+    // expired or mistyped code changes nothing.
+    pub async fn join_server_with_code(
+        &self,
+        server: String,
+        code: String,
+        device_name: String,
+    ) -> Result<ServerState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let joined = app.join_server_with_code(server, code, device_name).await?;
             Ok(server_state(typed::<Server>(joined)?))
         })
         .await
@@ -217,7 +235,35 @@ mod tests {
             )
             .unwrap();
         assert!(reset.reset);
+        assert!(!reset.device);
+        let device = app
+            .read_join_link(
+                "cortexmd://join?server=https://a.example.com&code=K1&device=1".to_owned(),
+            )
+            .unwrap();
+        assert!(device.device);
         assert!(app.read_join_link("cortexmd://pair".to_owned()).is_err());
+    }
+
+    #[test]
+    fn a_code_join_without_a_code_or_name_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = started(dir.path());
+        let join = |code: &str, name: &str| {
+            runtime()
+                .block_on(app.join_server_with_code(
+                    "https://a.example.com".to_owned(),
+                    code.to_owned(),
+                    name.to_owned(),
+                ))
+                .err()
+                .unwrap()
+                .message
+        };
+        assert_eq!(join(" ", "Phone"), "Enter the code from your other device.");
+        assert_eq!(join("ABCDE-FGHJK", " "), "Enter a name for this device.");
+        let state = runtime().block_on(app.server_state()).unwrap();
+        assert!(!state.enabled);
     }
 
     #[test]

@@ -172,6 +172,40 @@ fn invite(session: &Session, answer: InviteAnswer) -> Invite {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceCodeAnswer {
+    code: String,
+    expires_at: i64,
+}
+
+// A code that signs another of the user's devices in, with the link that carries it and this
+// server's address; shown once, never logged.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCode {
+    link: String,
+    code: String,
+    server: String,
+    expires_at: i64,
+}
+
+// Asks the server for a new device code, replacing any open one.
+pub(crate) async fn add_device(link: &ServerLink) -> CommandResult<DeviceCode> {
+    let session = session(link).await?;
+    let answer: DeviceCodeAnswer = link
+        .api()
+        .post_empty(&session, "/api/v1/device-codes")
+        .await
+        .map_err(failed)?;
+    Ok(DeviceCode {
+        link: join_link::build_device(&session.url, &answer.code),
+        code: answer.code,
+        server: session.url,
+        expires_at: answer.expires_at,
+    })
+}
+
 pub(crate) async fn me(link: &ServerLink) -> CommandResult<Me> {
     let session = session(link).await?;
     link.api().get(&session, "/api/v1/me").await.map_err(failed)
@@ -251,6 +285,10 @@ impl App {
         let session = session(&self.server).await?;
         let api = self.server.api();
         api.get(&session, "/api/v1/devices").await.map_err(failed)
+    }
+
+    pub async fn server_add_device(&self) -> CommandResult<DeviceCode> {
+        add_device(&self.server).await
     }
 
     // Revoking this device closes the Server side and resolves to the server settings after;
@@ -462,6 +500,26 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(unnamed.message(), Some("Enter the person’s name."));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn adding_a_device_gives_a_device_link_to_this_server() {
+        let routes = Router::new().route(
+            "/api/v1/device-codes",
+            post(|| async {
+                axum::Json(json!({ "code": "KKKKK-MMMMM", "expiresAt": 1765181400 }))
+            }),
+        );
+        let (link, _dir) = paired(routes).await;
+        let url = link.settings().await.url.unwrap();
+        let made = serde_json::to_value(add_device(&link).await.unwrap()).unwrap();
+        assert_eq!(made["code"], "KKKKK-MMMMM");
+        assert_eq!(made["server"], json!(url));
+        assert_eq!(made["expiresAt"], 1765181400);
+        assert_eq!(
+            made["link"],
+            json!(join_link::build_device(&url, "KKKKK-MMMMM"))
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

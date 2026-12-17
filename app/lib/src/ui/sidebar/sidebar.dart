@@ -10,7 +10,9 @@ import '../../state/page_actions.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../keys.dart';
 import '../kit/motion.dart';
+import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -58,9 +60,10 @@ class Sidebar extends StatelessWidget {
                 // A phone's vault is the app's own folder; there is no other to open.
                 onVault: phone ? null : () => showVaultPanel(context, workspace),
                 onNewPage: () => workspace.newPage(),
+                templates: NewPageMenuButton(workspace: workspace),
               ),
               const SizedBox(height: Space.md),
-              _SearchField(onChanged: sidebar.search),
+              _SearchField(onChanged: sidebar.search, phone: phone),
               const SizedBox(height: Space.md),
               // The search's results take the trees' place while the box holds words.
               Expanded(
@@ -141,12 +144,19 @@ class _Foot extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.vault, required this.onVault, required this.onNewPage});
+  const _Header({
+    required this.vault,
+    required this.onVault,
+    required this.onNewPage,
+    required this.templates,
+  });
 
   // The open vault's name; pressing it opens the vault switcher, where there is one.
   final String vault;
   final VoidCallback? onVault;
   final VoidCallback onNewPage;
+  // The ▾ beside New page, which lists the templates.
+  final Widget templates;
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +221,13 @@ class _Header extends StatelessWidget {
           // At most half the row, so large text shortens it rather than overflowing.
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
-            child: newPage,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: newPage),
+                templates,
+              ],
+            ),
           ),
         ],
       ),
@@ -220,9 +236,11 @@ class _Header extends StatelessWidget {
 }
 
 class _SearchField extends StatelessWidget {
-  const _SearchField({required this.onChanged});
+  const _SearchField({required this.onChanged, required this.phone});
 
   final ValueChanged<String> onChanged;
+  // A phone has no shortcut to name.
+  final bool phone;
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +259,7 @@ class _SearchField extends StatelessWidget {
         decoration: InputDecoration(
           isDense: true,
           // Searches what pages say, not only their titles.
-          hintText: 'Search pages',
+          hintText: phone ? 'Search pages' : 'Search pages · ${keyLabel('K')}',
           hintStyle: TextStyle(color: palette.faint),
           prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
           prefixIconConstraints: const BoxConstraints(minWidth: 32),

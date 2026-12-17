@@ -2,9 +2,12 @@
 // a new tab, copy its path or its Markdown, ask an agent to review it, duplicate it, rename
 // it, add a sub-page, show its history, and move it to the Bin with Undo. Each saves what was
 // typed in the page first, so the files it reads or moves hold it.
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 
 import '../core/backend.dart';
+import '../rust/api/views.dart';
 import 'agent_review.dart';
 import 'page_paths.dart';
 import 'tabs_state.dart';
@@ -123,16 +126,56 @@ extension PageActions on Workspace {
     }
   }
 
+  // Whether a page that can be changed may be kept as a template: not a shared page, which
+  // can't have a Templates page beside it, and not one already.
+  bool canSaveAsTemplate(String path) => !sideOf(path).startsWith('shared:') && !isTemplate(path);
+
+  // A copy of the page and its sub-pages kept as templates, under a top-level “Templates” page
+  // on its side, made when there is none. The copy keeps the page's title.
+  Future<void> saveAsTemplate(String path) async {
+    final title = pageName(path);
+    if (!await _savedFirst(path)) return;
+    try {
+      final side = sideOf(path);
+      final home = sidebar.pageTitles.keys
+          .where((each) => sideOf(each) == side && plainPath(each).toLowerCase() == 'templates.md')
+          .firstOrNull;
+      final folder =
+          home ??
+          await backend.createNamedPage(side == 'local' ? 'templates.md' : '$side:templates.md');
+      final copy = await backend.duplicatePage(path);
+      final moved = await backend.movePage(copy, parent: folder);
+      await backend.editProperties(movedPath(copy, moved.moves), [
+        PropertyEdit(key: 'title', valueJson: jsonEncode(title)),
+      ]);
+      await refreshTrees();
+      notices.say('Saved $title as a template. Find it under New page.');
+    } on Object catch (error) {
+      notices.error('Couldn’t save $title as a template. ${failureWords(error)}');
+    }
+  }
+
   // Opens the page with the cursor in its title, selected, so typing renames it.
   Future<void> renamePage(String path) async {
     if (tabs.currentPath.value != path) await openPage(path, pageName(path));
     pages.rename(path);
   }
 
-  // A new Untitled page inside `parent`, which unfolds; opened to be named.
-  Future<void> newSubPage(String parent) async {
+  // A new Untitled page inside `parent`, which unfolds; opened to be named. It starts with
+  // `properties` (a board column's status).
+  Future<void> newSubPage(String parent, {Map<String, Object?> properties = const {}}) async {
     try {
       final path = await backend.createSubPage(parent);
+      if (properties.isNotEmpty) {
+        try {
+          await backend.editProperties(path, [
+            for (final MapEntry(:key, :value) in properties.entries)
+              PropertyEdit(key: key, valueJson: jsonEncode(value)),
+          ]);
+        } on Object catch (error) {
+          notices.error('Made the page, but couldn’t set its properties. ${failureWords(error)}');
+        }
+      }
       sidebar.unfold(parent);
       await refreshTrees();
       await openPage(path, 'Untitled');

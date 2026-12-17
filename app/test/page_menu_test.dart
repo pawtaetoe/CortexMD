@@ -26,6 +26,7 @@ const _everything = [
   'Open in new tab',
   'Pin to sidebar',
   'Duplicate',
+  'Save as template',
   'Rename',
   'Add sub-page',
   'Move to…',
@@ -52,7 +53,14 @@ const _everything = [
   'More…',
 ];
 
-const _writes = ['Duplicate', 'Rename', 'Add sub-page', 'Move to…', 'Move to Bin'];
+const _writes = [
+  'Duplicate',
+  'Save as template',
+  'Rename',
+  'Add sub-page',
+  'Move to…',
+  'Move to Bin',
+];
 
 Finder _row(String title) => find.descendant(of: find.byType(Sidebar), matching: find.text(title));
 

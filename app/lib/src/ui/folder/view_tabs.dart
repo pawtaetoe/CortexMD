@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../../state/notices.dart';
 import '../../state/page_views.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -22,9 +23,11 @@ IconData layoutIcon(PageMode mode) => switch (mode) {
 };
 
 class ViewTabs extends StatefulWidget {
-  const ViewTabs({super.key, required this.folder});
+  const ViewTabs({super.key, required this.folder, required this.notices});
 
   final FolderState folder;
+  // Where a deleted view's Undo shows.
+  final Notices notices;
 
   @override
   State<ViewTabs> createState() => _ViewTabsState();
@@ -63,6 +66,16 @@ class _ViewTabsState extends State<ViewTabs> {
     setState(() => _renaming = null);
   }
 
+  // Deleting is undone from the notice, which puts the view back where it was.
+  void _delete(int at) {
+    final gone = _folder.delete(at);
+    widget.notices.say(
+      'Deleted the view ${gone.name}.',
+      actionLabel: 'Undo',
+      action: () async => _folder.restore(at, gone),
+    );
+  }
+
   // The view's layout is its own, so it is chosen here, not on the page.
   void _menu(BuildContext anchor, int at, {Offset? point}) {
     final layout = modeOf(_folder.layoutAt(at));
@@ -78,7 +91,7 @@ class _ViewTabsState extends State<ViewTabs> {
           checked: mode == layout,
         ),
       null,
-      MenuEntry('Delete', () => _folder.delete(at), icon: Icons.delete_outline, destructive: true),
+      MenuEntry('Delete', () => _delete(at), icon: Icons.delete_outline, destructive: true),
     ], at: point);
   }
 

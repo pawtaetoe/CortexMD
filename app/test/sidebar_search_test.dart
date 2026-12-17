@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
-final _box = find.widgetWithText(TextField, 'Search pages');
+final _box = find.widgetWithText(TextField, 'Search pages · Ctrl+K');
 
 Future<void> _search(WidgetTester tester, String query) async {
   await tester.enterText(_box, query);

@@ -1,25 +1,31 @@
 // The Share dialog (docs/06 §10): Invite only and Public link side by side. Invites pick a
 // person from Share with (or the server's people), or take any email as a new guest, at Can view,
-// comment or edit; everyone with access shows, with access through a page above named. Links
-// each have a level, an expiry, an optional password, and Copy or New code; Revoke asks first.
-// A link's address shows once, after it is made or given a new code, and is never logged.
+// comment or edit; everyone with access shows, with access through a page above named, and
+// Remove takes one away with Undo. Links each have a level, an expiry, an optional password,
+// and Copy or New code; Revoke asks first, as a revoked link can't be brought back. A link's
+// address shows once, after it is made or given a new code, and is never logged.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/backend.dart' show failureWords;
 import '../../rust/api/sharing.dart';
 import '../../state/notices.dart';
+import '../../state/page_paths.dart';
 import '../../state/share_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
-import '../confirm.dart';
 import '../layout.dart';
 import '../kit/menu_button.dart';
+import '../kit/notice_layer.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 import 'link_rows.dart';
+
+// Only pages on the server can be shared.
+bool canShare(String path) => sideOf(path) == 'server';
 
 Future<void> showShareDialog(BuildContext context, Workspace workspace, String path) =>
     showPanel<void>(context, (context) => ShareDialog(workspace: workspace, path: path));
@@ -52,59 +58,70 @@ class _ShareDialogState extends State<ShareDialog> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
       },
-      child: PanelCard(
-        label: 'Share $_title',
-        width: 600,
-        child: FocusScope(
-          autofocus: true,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(Space.xl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                PanelIntro(
-                  'Share “$_title”',
-                  words:
-                      'People you invite and link holders see this page and the pages under it, '
-                      'never the pages above.',
-                  onClose: () => Navigator.of(context).pop(),
-                ),
-                ValueListenableBuilder<String?>(
-                  valueListenable: _share.failure,
-                  builder: (context, failure, _) =>
-                      failure == null ? const SizedBox.shrink() : FailureLine(failure),
-                ),
-                ValueListenableBuilder<String?>(
-                  valueListenable: _share.readFailure,
-                  builder: (context, failure, _) => failure == null
-                      ? _Body(
-                          share: _share,
-                          notices: widget.workspace.notices,
-                          // Every member of a calendar edits, as in TimeTree.
-                          level: widget.workspace.calendar.list.infoOf(widget.path) == null
-                              ? 'view'
-                              : 'edit',
-                        )
-                      : Padding(
-                          padding: const EdgeInsets.only(top: Space.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Couldn’t read who has access. $failure',
-                                style: TextStyle(fontSize: Font.ui, color: palette.error),
+      // The window's notices sit under a dialog's backdrop, so it shows them itself for the
+      // Undo after removing someone.
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PanelCard(
+            label: 'Share $_title',
+            width: 600,
+            child: FocusScope(
+              autofocus: true,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PanelIntro(
+                      'Share “$_title”',
+                      words:
+                          'People you invite and link holders see this page and the pages under it, '
+                          'never the pages above.',
+                      onClose: () => Navigator.of(context).pop(),
+                    ),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: _share.failure,
+                      builder: (context, failure, _) =>
+                          failure == null ? const SizedBox.shrink() : FailureLine(failure),
+                    ),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: _share.readFailure,
+                      builder: (context, failure, _) => failure == null
+                          ? _Body(
+                              share: _share,
+                              notices: widget.workspace.notices,
+                              // Every member of a calendar edits, as in TimeTree.
+                              level: widget.workspace.calendar.list.infoOf(widget.path) == null
+                                  ? 'view'
+                                  : 'edit',
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.only(top: Space.lg),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Couldn’t read who has access. $failure',
+                                    style: TextStyle(fontSize: Font.ui, color: palette.error),
+                                  ),
+                                  const SizedBox(height: Space.sm),
+                                  LabelButton('Try again', onPressed: _share.load),
+                                ],
                               ),
-                              const SizedBox(height: Space.sm),
-                              LabelButton('Try again', onPressed: _share.load),
-                            ],
-                          ),
-                        ),
+                            ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
+          NoticeLayer(
+            notices: widget.workspace.notices,
+            importing: widget.workspace.notionProgress,
+          ),
+        ],
       ),
     );
   }
@@ -142,7 +159,7 @@ class _Body extends StatelessWidget {
                 padding: EdgeInsets.only(top: Space.md),
                 child: Skeleton(label: 'Reading who has access', rows: 2),
               )
-            : _People(share: share, access: access),
+            : _People(share: share, notices: notices, access: access),
       ),
       const SizedBox(height: Space.xl),
       const SectionTitle('Public link'),
@@ -320,52 +337,55 @@ class _InviteState extends State<_Invite> {
             isEmail(typed) &&
             !people.any((person) => person.email.toLowerCase() == typed.toLowerCase());
         final count = matches.length + (guest ? 1 : 0);
+        final field = CallbackShortcuts(
+          bindings: {
+            if (count > 0) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
+            },
+          },
+          child: SettingsField(
+            controller: _who,
+            label: 'Name or email',
+            hint: 'grace@example.com',
+            onSubmitted: (_) => _submit(matches),
+          ),
+        );
+        final level = MenuButton(
+          levelName(inviteLevels, _level),
+          entries: [
+            for (final (level, name) in inviteLevels)
+              MenuEntry(name, () => setState(() => _level = level), checked: level == _level),
+          ],
+        );
+        final invite = ValueListenableBuilder<bool>(
+          valueListenable: widget.share.busy,
+          builder: (context, busy, _) => LabelButton(
+            'Invite',
+            tone: ButtonTone.primary,
+            busy: busy,
+            onPressed: typed.isEmpty ? null : _invite,
+          ),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: CallbackShortcuts(
-                    bindings: {
-                      if (count > 0) ...{
-                        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
-                        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
-                      },
-                    },
-                    child: SettingsField(
-                      controller: _who,
-                      label: 'Name or email',
-                      hint: 'grace@example.com',
-                      onSubmitted: (_) => _submit(matches),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: Space.sm),
-                MenuButton(
-                  levelName(inviteLevels, _level),
-                  entries: [
-                    for (final (level, name) in inviteLevels)
-                      MenuEntry(
-                        name,
-                        () => setState(() => _level = level),
-                        checked: level == _level,
-                      ),
-                  ],
-                ),
-                const SizedBox(width: Space.sm),
-                ValueListenableBuilder<bool>(
-                  valueListenable: widget.share.busy,
-                  builder: (context, busy, _) => LabelButton(
-                    'Invite',
-                    tone: ButtonTone.primary,
-                    busy: busy,
-                    onPressed: typed.isEmpty ? null : _invite,
-                  ),
-                ),
-              ],
-            ),
+            // A phone has no width for all three side by side.
+            if (isPhone(context)) ...[
+              field,
+              const SizedBox(height: Space.sm),
+              Row(children: [level, const Spacer(), invite]),
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: Space.sm),
+                  level,
+                  const SizedBox(width: Space.sm),
+                  invite,
+                ],
+              ),
             if (count > 0)
               Semantics(
                 container: true,
@@ -460,10 +480,28 @@ class _PersonLine extends StatelessWidget {
 String _nameOf(DirectAccess person) => person.name.isEmpty ? person.email : person.name;
 
 class _People extends StatelessWidget {
-  const _People({required this.share, required this.access});
+  const _People({required this.share, required this.notices, required this.access});
 
   final ShareState share;
+  final Notices notices;
   final PageAccess access;
+
+  // Removes at once; Undo shares the page with them again at the level they had.
+  Future<void> _remove(DirectAccess person) async {
+    final name = _nameOf(person);
+    if (!await share.unshare(person)) return;
+    notices.say(
+      'Removed $name from this page.',
+      actionLabel: 'Undo',
+      action: () async {
+        try {
+          await share.restore(person);
+        } on Object catch (error) {
+          notices.error('Couldn’t put $name back. ${failureWords(error)}');
+        }
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -504,17 +542,7 @@ class _People extends StatelessWidget {
                           checked: level == person.level,
                         ),
                       null,
-                      MenuEntry('Remove', () async {
-                        final sure = await confirm(
-                          context,
-                          title: 'Remove ${_nameOf(person)}?',
-                          body:
-                              'They lose this page and the pages under it, unless another '
-                              'share still covers them.',
-                          action: 'Remove',
-                        );
-                        if (sure) await share.unshare(person);
-                      }, destructive: true),
+                      MenuEntry('Remove', () => _remove(person), destructive: true),
                     ],
                   ),
                 ],

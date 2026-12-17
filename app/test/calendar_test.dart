@@ -6,10 +6,13 @@ import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/calendar_state.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
+import 'package:cortexmd/src/ui/calendar/day_cell.dart';
+import 'package:cortexmd/src/ui/calendar/week_columns.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/selector.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -329,6 +332,159 @@ void main() {
     expect(backend.properties['Dentist.md'], {'date': todayDay(), 'time': '14:00'});
     expect(find.text('14:00 Dentist'), findsOneWidget);
     expect(find.text('Made the event Dentist.'), findsOneWidget);
+  });
+
+  group('adding to a day in one step', () {
+    Finder cell(String day) => find.byWidgetPredicate((w) => w is DayCell && w.day == day);
+    Finder plusOn(String day) =>
+        find.descendant(of: cell(day), matching: find.bySemanticsLabel(RegExp('^New event on ')));
+    final tomorrow = addDays(todayDay(), 1);
+
+    Future<void> makeEvent(WidgetTester tester, String title) async {
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)),
+        title,
+      );
+      await tester.tap(find.text('Make event'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a + shows on the day under the pointer and goes when it leaves', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final backend = await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      expect(plusOn(tomorrow), findsNothing);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(cell(tomorrow)));
+      await tester.pumpAndSettle();
+      expect(plusOn(tomorrow), findsOneWidget);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(plusOn(tomorrow), findsNothing);
+
+      await mouse.moveTo(tester.getCenter(cell(tomorrow)));
+      await tester.pumpAndSettle();
+      await tester.tap(plusOn(tomorrow));
+      await tester.pumpAndSettle();
+      await makeEvent(tester, 'Dentist');
+      expect(backend.properties['Dentist.md'], {'date': tomorrow});
+      semantics.dispose();
+    });
+
+    testWidgets('Tab to a day shows its +, and the next Tab reaches it', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      final words = MaterialLocalizations.of(tester.element(find.byType(CalendarView)))
+          .formatFullDate(dayToUtc(tomorrow));
+      final day = find.bySemanticsLabel(RegExp('^${RegExp.escape(words)}, '));
+      bool isFocused(Finder finder) =>
+          tester.getSemantics(finder).getSemanticsData().flagsCollection.isFocused ==
+          Tristate.isTrue;
+      for (var tabs = 0; tabs < 300 && !isFocused(day); tabs++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(plusOn(tomorrow), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('A page dated $words.'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('a double-click on a day makes an event there, a single click only picks it', (
+      tester,
+    ) async {
+      final backend = await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      final calendar = shellWorkspace(tester).calendar;
+      final at = tester.getCenter(cell(tomorrow));
+
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(calendar.cursor.value, tomorrow);
+      expect(find.byType(PanelCard), findsNothing);
+
+      // Two clicks too far apart in time stay two single clicks.
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(PanelCard), findsNothing);
+
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+      await makeEvent(tester, 'Picnic');
+      expect(backend.properties['Picnic.md'], {'date': tomorrow});
+      expect(calendar.cursor.value, tomorrow);
+    });
+
+    testWidgets('a double-click on an event opens it and does not make another', (tester) async {
+      await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      final chip = find.descendant(of: cell(todayDay()), matching: find.byType(EventChip));
+
+      await tester.tap(chip);
+      await tester.pump(const Duration(milliseconds: 100));
+      // The first click's popover is already over it.
+      await tester.tap(chip, warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Make event'), findsNothing);
+    });
+
+    testWidgets('a tap on a day shows its +, which keeps a finger’s target', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      expect(plusOn(tomorrow), findsNothing);
+
+      await tester.tapAt(tester.getCenter(cell(tomorrow)));
+      await tester.pumpAndSettle();
+
+      expect(plusOn(tomorrow), findsOneWidget);
+      final size = tester.getSize(
+        find.descendant(of: cell(tomorrow), matching: find.byKey(const ValueKey('plus'))),
+      );
+      expect(size.shortestSide, greaterThanOrEqualTo(44));
+      semantics.dispose();
+    });
+
+    for (final (slot, time) in [(0, '00:00'), (1, '00:30'), (27, '13:30'), (47, '23:30')]) {
+      test('half hour $slot starts at $time', () => expect(slotTime(slot), time));
+    }
+
+    testWidgets('a click on an hour of the week makes an event at its time', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final backend = await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      await tester.tap(find.text('Week'));
+      await tester.pumpAndSettle();
+      final grid = tester.getRect(find.byType(HourGrid));
+      final column = (grid.width - hourGutter) / 7;
+      final days = weekDays(todayDay(), shellWorkspace(tester).calendar.weekStart);
+      final x = grid.left + hourGutter + (days.indexOf(todayDay()) + 0.5) * column;
+      // The grid opens at 7:00, so 13:15 is 6 and a quarter hours down.
+      final y = grid.top + 6.25 * hourHeight;
+
+      await tester.tapAt(Offset(x, y));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp(r'^Time: 1:00 PM')), findsOneWidget);
+      await makeEvent(tester, 'Walk');
+
+      expect(backend.properties['Walk.md'], {'date': todayDay(), 'time': '13:00'});
+      expect(shellWorkspace(tester).calendar.cursor.value, todayDay());
+      semantics.dispose();
+    });
   });
 
   testWidgets('a new event has no typed date or time, and an end must follow the start', (

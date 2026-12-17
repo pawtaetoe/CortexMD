@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import '../rust/api/vaults.dart';
+import '../state/settings_part.dart';
 import '../state/sync_watch.dart';
 import '../state/vault_notices.dart';
 import '../state/workspace.dart';
@@ -43,7 +44,13 @@ class VaultNoticeStack extends StatelessWidget {
                         margin: _gap,
                         label: 'Sync needs you',
                         words: view?.problem ?? 'This device isn’t syncing.',
-                        actions: [LabelButton('Open Settings', onPressed: workspace.openSettings)],
+                        actions: [
+                          LabelButton(switch (view?.fix) {
+                            SettingsPart.signIn => 'Sign in again',
+                            SettingsPart.updates => 'See the update',
+                            _ => 'Open Settings',
+                          }, onPressed: () => workspace.openSettings(view?.fix)),
+                        ],
                       )
                     : const SizedBox.shrink(),
               ),

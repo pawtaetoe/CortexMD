@@ -198,6 +198,36 @@ void main() {
       expect(find.text('Closing #9. It reaches GitHub the next time it syncs.'), findsOneWidget);
     });
 
+    testWidgets('closing needs no question, and Undo reopens the issue', (tester) async {
+      final fake = await _openIssues(tester);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close issue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Undo'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(fake.github.edits.map((edit) => (edit.$1, edit.$2.state)), [
+        ('octo/notes#9', 'closed'),
+        ('octo/notes#9', 'open'),
+      ]);
+      expect(find.text('Reopening #9. It reaches GitHub the next time it syncs.'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing);
+    });
+
+    testWidgets('reopening an issue offers no Undo', (tester) async {
+      final fake = await _openIssues(tester);
+      await tester.tap(find.text('Closed'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Old sync bug'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reopen issue'));
+      await tester.pumpAndSettle();
+      expect(fake.github.edits.single.$2.state, 'open');
+      expect(find.text('Undo'), findsNothing);
+    });
+
     testWidgets('a conflicted edit names both sides and keeps mine', (tester) async {
       final fake = FakeBackend();
       fake.github.changes = const [

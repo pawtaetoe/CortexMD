@@ -300,6 +300,17 @@ void main() {
       expect(shown, isA<PageTarget>().having((page) => page.path, 'path', 'Journal/Untitled.md'));
     });
 
+    testWidgets('the row for images and files is named Image or file, and /image finds it', (
+      tester,
+    ) async {
+      final (editor, _) = await openPage(tester, doc([p('')]));
+      await caret(tester, editor, 0, 0);
+      await typeAsPlatform(tester, '/image');
+      await tester.pumpAndSettle();
+      expect(find.text('Image or file'), findsOneWidget);
+      expect(find.text('File'), findsNothing);
+    });
+
     testWidgets('File takes the trigger out and asks for files', (tester) async {
       final (editor, _) = await openPage(tester, doc([p('a ')]));
       expect(editor.chooseFiles, isNotNull);

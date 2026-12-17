@@ -158,7 +158,7 @@ void main() {
     const refused =
         'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.';
 
-    testWidgets('shows above the page with Open Settings, and goes once sync recovers', (
+    testWidgets('shows above the page with Sign in again, and goes once sync recovers', (
       tester,
     ) async {
       final backend = await _paired(
@@ -167,7 +167,7 @@ void main() {
       );
       expect(find.text(refused), findsOneWidget);
 
-      await tester.tap(find.text('Open Settings'));
+      await tester.tap(find.text('Sign in again'));
       await tester.pumpAndSettle();
       expect(shellWorkspace(tester).tabs.current.value, const SettingsTarget());
       // Still there on Settings, since the user hasn't fixed it yet.
@@ -211,7 +211,7 @@ void main() {
       );
       expect(find.byType(Drawer), findsNothing);
       expect(find.text(refused), findsOneWidget);
-      expect(find.text('Open Settings'), findsOneWidget);
+      expect(find.text('Sign in again'), findsOneWidget);
     });
   });
 

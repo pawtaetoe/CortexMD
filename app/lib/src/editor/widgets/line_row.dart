@@ -25,6 +25,7 @@ import '../model/selection.dart';
 import '../reveal_slide.dart';
 import 'atom_block.dart';
 import 'block_handle.dart';
+import 'line_hint.dart';
 import 'thread_margin.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
@@ -291,6 +292,19 @@ class LineBody extends StatelessWidget {
         child: editable,
       ),
       LineKind.heading => Semantics(header: true, child: editable),
+      // Only a plain paragraph of the page itself, not one in a list, quote, toggle or embed.
+      LineKind.paragraph
+          when shape.marker == Marker.none &&
+              shape.rails.isEmpty &&
+              shape.toggle == null &&
+              !editor.embedded =>
+        LineHint(
+          editor: editor,
+          handle: handle,
+          style: _style(context, palette),
+          phone: isPhone(context),
+          child: editable,
+        ),
       _ => editable,
     };
   }

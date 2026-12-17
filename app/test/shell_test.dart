@@ -62,7 +62,7 @@ void main() {
 
   testWidgets('the search box lists the pages whose text matches', (tester) async {
     await pumpShell(tester);
-    await tester.enterText(find.widgetWithText(TextField, 'Search pages'), 'spike');
+    await tester.enterText(find.widgetWithText(TextField, 'Search pages · Ctrl+K'), 'spike');
     await tester.pump(searchDelay);
     await tester.pumpAndSettle();
 
@@ -113,7 +113,9 @@ void main() {
     expect(find.byType(CommandPalette), findsNothing);
   });
 
-  testWidgets('New page adds an Untitled page and opens it', (tester) async {
+  testWidgets('New page adds an Untitled page and opens it, the cursor in its title', (
+    tester,
+  ) async {
     final backend = await pumpShell(tester);
     await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('New page')));
     await tester.pumpAndSettle();
@@ -121,12 +123,14 @@ void main() {
     expect(backend.created, 1);
     // The sidebar row, the tab, the title field and its hidden hint.
     expect(find.text('Untitled'), findsNWidgets(4));
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is EditableText && widget.controller.text == 'Untitled',
-      ),
-      findsOneWidget,
+    final title = find.byWidgetPredicate(
+      (widget) => widget is EditableText && widget.controller.text == 'Untitled',
     );
+    expect(title, findsOneWidget);
+    // Ready to type: focused, with the name selected.
+    final field = tester.widget<EditableText>(title);
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(field.controller.selection, const TextSelection(baseOffset: 0, extentOffset: 8));
   });
 
   testWidgets('Bin and Settings open in their own tabs', (tester) async {

@@ -2,11 +2,14 @@
 // its devices and people, then Share with, Spelling, Import, Advanced (folded: GitHub and agent
 // tokens) and About, with updates on a computer.
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../state/appearance.dart';
+import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
+import '../kit/motion.dart';
 import '../layout.dart';
 import '../page/look_names.dart';
 import '../kit/tokens.dart';
@@ -18,17 +21,101 @@ import 'settings_parts.dart';
 import 'spelling_settings.dart';
 import 'update_settings.dart';
 
-class SettingsView extends StatelessWidget {
+// More than all of Settings is tall, even at large text sizes.
+const _allBuilt = 20000.0;
+
+// How long the part scrolled to is held at the top.
+const _holdFor = Duration(seconds: 2);
+
+class SettingsView extends StatefulWidget {
   const SettingsView({super.key, required this.workspace});
 
   final Workspace workspace;
 
   @override
+  State<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends State<SettingsView> {
+  final _server = GlobalKey();
+  final _about = GlobalKey();
+  // Tells the Server section to open its sign-in form, once the view has scrolled to it.
+  final _signIn = ValueNotifier<int>(0);
+
+  Workspace get _workspace => widget.workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _workspace.settingsPart.addListener(_land);
+    // Asked for before the view showed.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _land());
+  }
+
+  @override
+  void dispose() {
+    _workspace.settingsPart.removeListener(_land);
+    _signIn.dispose();
+    super.dispose();
+  }
+
+  // Scrolls to the part asked for, then does what it asks there.
+  Future<void> _land() async {
+    final part = _workspace.settingsPart.value;
+    if (part == null || !mounted) return;
+    _workspace.settingsPart.value = null;
+    final key = part == SettingsPart.updates ? _about : _server;
+    final target = key.currentContext;
+    if (target == null) return;
+    _held = (key, DateTime.now());
+    await Scrollable.ensureVisible(
+      target,
+      duration: Motion.reduced(context) ? Duration.zero : Motion.reveal,
+      curve: Motion.curve,
+    );
+    if (part == SettingsPart.signIn && mounted) _signIn.value++;
+  }
+
+  // The part scrolled to, and when; kept at the top for a moment while what is above it
+  // finishes loading and grows.
+  (GlobalKey, DateTime)? _held;
+
+  bool _remeasured(ScrollMetricsNotification _) {
+    final held = _held;
+    if (held == null) return false;
+    final (key, since) = held;
+    if (DateTime.now().difference(since) > _holdFor) {
+      _held = null;
+      return false;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = key.currentContext;
+      if (mounted && target != null) Scrollable.ensureVisible(target);
+    });
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final workspace = _workspace;
     final palette = Palette.of(context);
     final appearance = workspace.appearance;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _remeasured,
+      child: _column(context, workspace, palette, appearance),
+    );
+  }
+
+  Widget _column(
+    BuildContext context,
+    Workspace workspace,
+    Palette palette,
+    Appearance appearance,
+  ) {
     return ViewColumn(
       title: 'Settings',
+      // Far enough that every part is built, so any can be scrolled to.
+      cacheExtent: const ScrollCacheExtent.pixels(_allBuilt),
       children: [
         SettingsSection(
           title: 'Appearance',
@@ -103,7 +190,10 @@ class SettingsView extends StatelessWidget {
             ),
           ],
         ),
-        ServerSettings(workspace: workspace),
+        KeyedSubtree(
+          key: _server,
+          child: ServerSettings(workspace: workspace, signIn: _signIn),
+        ),
         PeersSection(workspace: workspace),
         SpellingSection(spelling: workspace.spelling),
         if (notionImportOffered)
@@ -129,6 +219,7 @@ class SettingsView extends StatelessWidget {
           ),
         AdvancedSettings(workspace: workspace),
         SettingsSection(
+          key: _about,
           title: 'About',
           children: [
             Text(

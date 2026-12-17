@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 
 import 'buttons.dart';
 import 'choice_strip.dart';
+import 'key_cap.dart';
 import '../layout.dart';
 import 'motion.dart';
 import 'pressable.dart';

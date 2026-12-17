@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../editor/note_saver.dart';
 import '../../rust/api/app.dart';
+import '../../state/notices.dart';
 import '../kit/app_select.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -93,9 +94,17 @@ String? _minimum(Map<String, Object?> properties, String key) {
 }
 
 class PropertyBar extends StatefulWidget {
-  const PropertyBar({super.key, required this.saver, this.editable = true, this.asked});
+  const PropertyBar({
+    super.key,
+    required this.saver,
+    this.editable = true,
+    this.asked,
+    this.notices,
+  });
 
   final NoteSaver saver;
+  // Where removing a property says so, with Undo.
+  final Notices? notices;
   // A page that can't change shows its values with nothing to add or remove.
   final bool editable;
   // A property the page menu asked to change (adding it first if missing), by page.
@@ -137,7 +146,11 @@ class _PropertyBarState extends State<PropertyBar> {
       return;
     }
     asked!.value = null;
-    final key = wanted.key;
+    _show(wanted.key);
+  }
+
+  // Shows property `key` (adding it first if missing), then opens its choices, picker or field.
+  void _show(String key) {
     if (!_offered.containsKey(key)) return;
     final properties = widget.saver.properties.value;
     if (properties == null) return;
@@ -180,12 +193,20 @@ class _PropertyBarState extends State<PropertyBar> {
     }
   }
 
+  // A value that was set comes back with Undo; an empty row being filled in had none to lose.
   void _remove(String key, Map<String, Object?> properties) {
     setState(() {
       _adding.remove(key);
       _problems.remove(key);
     });
-    if (properties.containsKey(key)) widget.saver.setProperty(key, null);
+    if (!properties.containsKey(key)) return;
+    final value = properties[key];
+    widget.saver.setProperty(key, null);
+    widget.notices?.say(
+      'Removed ${_offered[key]!.label}.',
+      actionLabel: 'Undo',
+      action: () async => mounted ? _set(key, value) : widget.saver.setProperty(key, value),
+    );
   }
 
   @override
@@ -218,7 +239,7 @@ class _PropertyBarState extends State<PropertyBar> {
                   child: _field(key, properties, fresh: !properties.containsKey(key)),
                 ),
               if (missing.isNotEmpty && widget.editable)
-                _AddProperty(missing: missing, onAdd: (key) => setState(() => _adding.add(key))),
+                _AddProperty(missing: missing, onAdd: _show),
             ],
           ),
         );

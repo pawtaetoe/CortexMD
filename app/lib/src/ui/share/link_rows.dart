@@ -1,6 +1,7 @@
 // The Share dialog's Public link part (docs/06 §10): the page's links and those of pages
 // above it, each with Copy (on the device that made it) or New code, its settings, and Revoke
-// behind a confirm; and a form for a new link. The address shows once, then only Copy gives it.
+// behind a confirm; Copy link, which makes the first link and copies it; and a form for a
+// new link. The address shows once, then only Copy gives it.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -60,10 +61,51 @@ class LinkSection extends StatelessWidget {
             for (final link in list.links)
               _LinkRow(key: ValueKey(link.id), link: link, share: share, notices: notices),
             const SizedBox(height: Space.sm),
+            // Pages above this one share their links down, so only its own count here.
+            if (!list.links.any((link) => link.viaTitle == null))
+              _CopyLink(share: share, notices: notices),
             _NewLink(share: share),
           ],
         );
       },
+    );
+  }
+}
+
+// With no link of its own, one button makes the default link and copies it.
+class _CopyLink extends StatelessWidget {
+  const _CopyLink({required this.share, required this.notices});
+
+  final ShareState share;
+  final Notices notices;
+
+  Future<void> _copy() async {
+    final url = await share.makeDefaultLink();
+    if (url == null) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    notices.say('Copied the link. Anyone who has it can read this page.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ValueListenableBuilder<bool>(
+            valueListenable: share.busy,
+            builder: (context, busy, _) =>
+                LabelButton('Copy link', tone: ButtonTone.primary, busy: busy, onPressed: _copy),
+          ),
+          const SizedBox(height: Space.xs),
+          Text(
+            'Makes a link that lets anyone who has it read this page.',
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -15,6 +15,18 @@ import '../kit/tokens.dart';
 Future<(String, String)?> showNewTask(BuildContext context, Workspace workspace) =>
     showPanel<(String, String)>(context, (context) => _NewTask(workspace: workspace));
 
+// New task, then says which page it went to, with a way to open it.
+Future<void> addTask(BuildContext context, Workspace workspace) async {
+  final added = await showNewTask(context, workspace);
+  if (added == null) return;
+  final (path, title) = added;
+  workspace.notices.say(
+    'Added the task to $title.',
+    actionLabel: 'Open',
+    action: () => workspace.openPage(path, title),
+  );
+}
+
 class _NewTask extends StatefulWidget {
   const _NewTask({required this.workspace});
 

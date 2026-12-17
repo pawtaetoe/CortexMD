@@ -299,7 +299,8 @@ class FolderState {
     openView(at + 1);
   }
 
-  void delete(int at) {
+  // Removes the view at `at` and returns it, for `restore`.
+  SavedFolderView delete(int at) {
     final wasOpen = open.value;
     final gone = _saved.removeAt(at);
     _listNames();
@@ -309,14 +310,23 @@ class FolderState {
       view.value = gone.copyWith(name: pageViewName(modeOf(gone.layout)));
       _openName = '';
       onOpened?.call('');
-      return;
-    }
-    if (wasOpen == at) {
+    } else if (wasOpen == at) {
       open.value = null;
       openView(at.clamp(0, _saved.length - 1));
     } else if (wasOpen != null && wasOpen > at) {
       open.value = wasOpen - 1;
     }
+    return gone;
+  }
+
+  // Puts a deleted view back where it was, and opens it; renamed if its name was taken since.
+  void restore(int at, SavedFolderView gone) {
+    final back = gone.copyWith(name: freeName(gone.name, names.value));
+    _saved.insert(at.clamp(0, _saved.length), back);
+    _listNames();
+    _save();
+    open.value = null;
+    openView(at.clamp(0, _saved.length - 1));
   }
 
   // Writes the saved views shortly, once for a run of changes.

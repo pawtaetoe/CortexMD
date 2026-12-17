@@ -22,9 +22,12 @@ part 'agent_tokens_section.dart';
 part 'server_account.dart';
 
 class ServerSettings extends StatefulWidget {
-  const ServerSettings({super.key, required this.workspace});
+  const ServerSettings({super.key, required this.workspace, this.signIn});
 
   final Workspace workspace;
+  // Fires when something asks for the sign-in form while this device is already signed in, as
+  // when the server stopped taking its sign-in.
+  final Listenable? signIn;
 
   @override
   State<ServerSettings> createState() => _ServerSettingsState();
@@ -36,6 +39,10 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
   // The address Continue checked, so the sign-in step shows for it; null on the address step.
   String? _target;
   var _needsAdmin = false;
+  // The sign-in form shows for an account already signed in, with its password to type.
+  var _again = false;
+  // The form was asked for before the server's state was read.
+  var _wantsAgain = false;
 
   Workspace get _workspace => widget.workspace;
   Backend get _backend => _workspace.backend;
@@ -44,6 +51,7 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
   void initState() {
     super.initState();
     _workspace.joinLink.addListener(_joined);
+    widget.signIn?.addListener(_askSignIn);
     _address.addListener(_addressEdited);
     _read();
   }
@@ -51,8 +59,27 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
   @override
   void dispose() {
     _workspace.joinLink.removeListener(_joined);
+    widget.signIn?.removeListener(_askSignIn);
     _address.dispose();
     super.dispose();
+  }
+
+  void _askSignIn() {
+    _wantsAgain = true;
+    _openSignIn();
+  }
+
+  // Opens the sign-in form for the address already set, once the server's state is known.
+  void _openSignIn() {
+    final url = _state?.url;
+    if (!_wantsAgain || _state == null) return;
+    _wantsAgain = false;
+    if (url == null) return;
+    setState(() {
+      _target = url;
+      _needsAdmin = false;
+      _again = true;
+    });
   }
 
   // Editing the address after Continue goes back to the address step.
@@ -76,6 +103,7 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
       _state = state;
       _address.text = state.url ?? _address.text;
     });
+    _openSignIn();
   }
 
   // Runs a server command; the server side opening or closing redraws the sidebar.
@@ -143,7 +171,10 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
   Future<void> _signedIn(ServerState state) async {
     if (!mounted) return;
     _show(state);
-    setState(() => _target = null);
+    setState(() {
+      _target = null;
+      _again = false;
+    });
     await _workspace.refreshTrees();
     _workspace.notices.say('Signed in. Synced pages show in the sidebar.');
   }
@@ -246,13 +277,16 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
                 duration: Motion.switchFor(context),
                 switchInCurve: Motion.curve,
                 switchOutCurve: Motion.curve,
-                child: signedIn || target == null
+                child: (signedIn && !_again) || target == null
                     ? const SizedBox.shrink()
                     : ServerSignIn(
                         key: ValueKey((target, _needsAdmin)),
                         workspace: _workspace,
                         url: target,
                         needsAdmin: _needsAdmin,
+                        // Signing in again is as the same account, so only its password is new.
+                        email: _again && (state.user?.contains('@') ?? false) ? state.user : null,
+                        focusNow: _again,
                         onSignedIn: _signedIn,
                       ),
               ),

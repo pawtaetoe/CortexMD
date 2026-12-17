@@ -280,10 +280,18 @@ void main() {
       await _tapShown(tester, find.text('Save'));
       expect(fake.people.peerList.first.githubLogin, isNull);
 
-      await _tapShown(tester, find.text('Remove…').first);
-      expect(find.text('Remove Grace Hopper from the people you share with?'), findsOneWidget);
-      await _tapShown(tester, find.text('Remove').last);
+      await _tapShown(tester, find.text('Remove person').first);
+      expect(find.text('Remove Grace Hopper from the people you share with?'), findsNothing);
       expect(fake.people.peerList.map((peer) => peer.name), ['Linus']);
+      expect(find.text('Removed Grace Hopper from the people you share with.'), findsOneWidget);
+
+      // Undo adds them back with the same details.
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(fake.people.peerList.map((peer) => peer.name), ['Linus', 'Grace Hopper']);
+      expect(fake.people.peerList.last.email, 'grace@example.com');
+      expect(fake.people.peerList.last.githubLogin, isNull);
+      expect(find.text('Grace Hopper'), findsOneWidget);
     });
 
     testWidgets('the GitHub username shows only while a GitHub token is set', (tester) async {
@@ -366,6 +374,33 @@ void main() {
       expect(fake.github.token, 'saved');
       expect(find.text('Saved on this device'), findsOneWidget);
       expect(find.text('github_pat_test'), findsNothing);
+    });
+
+    testWidgets('Make a token on GitHub opens GitHub’s new-token page with the access filled in', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _openAdvanced(tester);
+      await _scrollTo(tester, find.text('Make a token on GitHub'));
+      expect(find.textContaining('read and write access to Issues, Pull requests'), findsOneWidget);
+
+      await tester.tap(find.text('Make a token on GitHub'));
+      await tester.pumpAndSettle();
+
+      final opened = Uri.parse(fake.openedLinks.single);
+      expect(opened.origin, 'https://github.com');
+      expect(opened.path, '/settings/personal-access-tokens/new');
+      expect(opened.queryParameters, {
+        'name': 'CortexMD',
+        'description': 'Issues, pull requests and branches from CortexMD',
+        'issues': 'write',
+        'pull_requests': 'write',
+        'contents': 'write',
+        'actions': 'write',
+      });
     });
 
     testWidgets('lets agents write to a linked repository', (tester) async {

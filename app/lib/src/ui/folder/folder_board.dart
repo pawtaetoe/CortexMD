@@ -1,7 +1,7 @@
 // The Kanban board: a column per value of the grouping property (the five statuses always
 // show), a card per sub-page with the properties the view shows. A card dragged to another
 // column takes its value; "No …" clears it. A card opens its page; its menu moves it from
-// the keyboard.
+// the keyboard. "New" at a column's foot adds a page that starts with the column's value.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +13,7 @@ import '../kit/list_motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import 'new_page_button.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
@@ -171,6 +172,12 @@ class _Column extends StatelessWidget {
                       ),
                   ],
                 ),
+              ),
+              // The page starts in this column; "No …" has no value to start with.
+              NewPageButton(
+                links: links,
+                properties: group.value.isEmpty ? const {} : {groupKey: group.value},
+                into: group.label,
               ),
             ],
           ),

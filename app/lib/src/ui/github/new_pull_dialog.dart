@@ -45,6 +45,63 @@ String titleFromBranch(String branch) {
   return spaced.isEmpty ? spaced : spaced[0].toUpperCase() + spaced.substring(1);
 }
 
+// Makes the pull request, then opens it beside `section`'s list; returns its name.
+Future<String> _makePull(
+  Workspace workspace, {
+  required String section,
+  required String repo,
+  required String base,
+  required String head,
+  required String title,
+  required String body,
+  required bool draft,
+}) async {
+  final pull = await workspace.backend.github.createPull(
+    repo,
+    base,
+    head,
+    title,
+    body,
+    draft: draft,
+  );
+  workspace.pullsOf(section).mirrorChanged();
+  workspace.openPull(section, pull);
+  return pull;
+}
+
+// Makes the pull request for the pushed `branch` with the dialog's defaults: the repository's
+// default branch as base, a title from the branch's name, no description and not a draft.
+// Returns its name, or null with the reason in a notice.
+Future<String?> createPullQuickly(
+  Workspace workspace, {
+  required String section,
+  required BranchInfo branch,
+}) async {
+  try {
+    final branches = await workspace.backend.github.branches(branch.repo);
+    final base = branches.where((each) => each.isDefault).firstOrNull?.name;
+    if (base == null || base == branch.name) {
+      workspace.notices.error(
+        'There is no other branch to compare ${branch.name} with. Use Edit first… to choose one.',
+      );
+      return null;
+    }
+    return await _makePull(
+      workspace,
+      section: section,
+      repo: branch.repo,
+      base: base,
+      head: branch.name,
+      title: titleFromBranch(branch.name),
+      body: '',
+      draft: false,
+    );
+  } on Object catch (error) {
+    workspace.notices.error(failureWords(error));
+    return null;
+  }
+}
+
 class _NewPullPanel extends StatefulWidget {
   const _NewPullPanel({
     required this.workspace,
@@ -145,17 +202,16 @@ class _NewPullPanelState extends State<_NewPullPanel> {
       _failure = null;
     });
     try {
-      final workspace = widget.workspace;
-      final pull = await workspace.backend.github.createPull(
-        _repo,
-        base,
-        head,
-        title,
-        _body.text,
+      final pull = await _makePull(
+        widget.workspace,
+        section: widget.section,
+        repo: _repo,
+        base: base,
+        head: head,
+        title: title,
+        body: _body.text,
         draft: _draft,
       );
-      workspace.pullsOf(widget.section).mirrorChanged();
-      workspace.openPull(widget.section, pull);
       if (mounted) Navigator.of(context).pop(pull);
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));

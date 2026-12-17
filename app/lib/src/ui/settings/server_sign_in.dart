@@ -20,6 +20,8 @@ class ServerSignIn extends StatefulWidget {
     required this.workspace,
     required this.url,
     required this.needsAdmin,
+    this.email,
+    this.focusNow = false,
     required this.onSignedIn,
   });
 
@@ -27,6 +29,11 @@ class ServerSignIn extends StatefulWidget {
   final String url;
   // The server has no users yet, so this makes its admin.
   final bool needsAdmin;
+  // The account being signed in again, so the password is the one thing left to type.
+  final String? email;
+  // Opened by something that sent the user here, so it takes the focus: the password when the
+  // account is known, else the email.
+  final bool focusNow;
   final ValueChanged<ServerState> onSignedIn;
 
   @override
@@ -35,8 +42,10 @@ class ServerSignIn extends StatefulWidget {
 
 class _ServerSignInState extends State<ServerSignIn> {
   final _name = TextEditingController();
-  final _email = TextEditingController();
+  late final _email = TextEditingController(text: widget.email);
   final _password = TextEditingController();
+  final _emailFocus = FocusNode(debugLabel: 'email');
+  final _passwordFocus = FocusNode(debugLabel: 'password');
   final _deviceName = TextEditingController(text: _hostName());
   String? _failure;
   var _busy = false;
@@ -53,10 +62,21 @@ class _ServerSignInState extends State<ServerSignIn> {
   String get _host => Uri.tryParse(widget.url)?.host ?? widget.url;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.focusNow) {
+      final field = widget.email == null ? _emailFocus : _passwordFocus;
+      WidgetsBinding.instance.addPostFrameCallback((_) => field.requestFocus());
+    }
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _email.dispose();
     _password.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
     _deviceName.dispose();
     super.dispose();
   }
@@ -153,7 +173,8 @@ class _ServerSignInState extends State<ServerSignIn> {
             controller: _email,
             label: 'Email',
             hint: 'you@example.com',
-            autofocus: !admin,
+            focusNode: _emailFocus,
+            autofocus: !admin && !widget.focusNow,
             keyboardType: TextInputType.emailAddress,
             autofillHints: const [AutofillHints.email, AutofillHints.username],
             onSubmitted: (_) => _submit(),
@@ -162,6 +183,7 @@ class _ServerSignInState extends State<ServerSignIn> {
           PasswordField(
             controller: _password,
             label: admin ? 'Choose a password' : 'Password',
+            focusNode: _passwordFocus,
             newPassword: admin,
             onSubmitted: (_) => _submit(),
           ),

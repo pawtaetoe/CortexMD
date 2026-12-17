@@ -9,7 +9,30 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
     final sections = sidebar.sections.value;
     final sides = sections.where((section) => section.id == 'server' || section.id == 'local');
     return [
-      PaletteCommand('new-page', 'New page', newPage, keywords: const ['create', 'add']),
+      PaletteCommand(
+        'new-page',
+        'New page',
+        newPage,
+        keywords: const ['create', 'add'],
+        keys: keyLabel('N'),
+      ),
+      // Nothing is made in a vault opened read-only.
+      if (!vaultReadOnly.value) ...[
+        if (addTask case final add?)
+          PaletteCommand(
+            'new-task',
+            'New task',
+            add,
+            keywords: const ['todo', 'to-do', 'checklist', 'add', 'create'],
+          ),
+        if (addEvent case final add?)
+          PaletteCommand(
+            'new-event',
+            'New event',
+            add,
+            keywords: const ['calendar', 'meeting', 'appointment', 'add', 'create'],
+          ),
+      ],
       PaletteCommand('today', 'Open Today', openToday, keywords: const ['daily', 'journal']),
       PaletteCommand(
         'calendar',
@@ -77,6 +100,45 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
           () => pickMoveTarget!(open),
           keywords: const ['parent', 'nest', 'organize', 'organise'],
         ),
+      // The open page's own actions, as its menu offers them.
+      if (tabs.currentPath.value case final open?) ...[
+        if (sideOf(open) == 'server' && shareWith != null)
+          PaletteCommand(
+            'share',
+            'Share…',
+            () => shareWith!(open),
+            keywords: const ['invite', 'link', 'public', 'people', 'collaborate'],
+          ),
+        if (writable(open) && !isSharedRoot(open)) ...[
+          PaletteCommand(
+            'rename',
+            'Rename page',
+            () => workspace.renamePage(open),
+            keywords: const ['title', 'name'],
+          ),
+          PaletteCommand(
+            'duplicate',
+            'Duplicate page',
+            () => workspace.duplicatePage(open),
+            keywords: const ['copy'],
+          ),
+          PaletteCommand(
+            'move-to-bin',
+            'Move page to Bin',
+            () => workspace.binPage(open),
+            keywords: const ['delete', 'remove', 'trash'],
+            hint: 'You can put it back from the Bin',
+          ),
+        ],
+      ],
+      for (final choice in const [ThemeChoice.light, ThemeChoice.dark])
+        if (appearance.theme.value != choice)
+          PaletteCommand(
+            'theme-${choice.name}',
+            'Use ${choice.name} theme',
+            () async => appearance.setTheme(choice),
+            keywords: const ['appearance', 'colours', 'colors', 'mode', 'look'],
+          ),
       if (tabs.currentPath.value case final open? when workspace.canRequestReview(open))
         for (final mode in ReviewMode.values)
           PaletteCommand(

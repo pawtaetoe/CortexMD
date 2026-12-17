@@ -6,22 +6,28 @@ import 'package:flutter/widgets.dart';
 import '../../folder/folder_rows.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
 import '../page/page_picker.dart';
 import 'property_value.dart';
 
 typedef LinkPage = Future<void> Function(FolderRow row, String key);
+typedef AddPage = Future<void> Function(Map<String, Object?> properties);
 
-// What a folder view's cells and cards do beyond the view: open a page, link one.
+// What a folder view's cells and cards do beyond the view: open a page, link one, add one.
 @immutable
 class FolderLinks {
-  const FolderLinks({required this.openPage, required this.linkPage});
+  const FolderLinks({required this.openPage, required this.linkPage, this.addPage});
 
   // Asks for a page on `row`'s side and adds it to `key` of `row`, written through `folder`.
+  // Adding a sub-page is offered where the page's side can be written.
   factory FolderLinks.of(BuildContext context, Workspace workspace, FolderState folder) =>
       FolderLinks(
         openPage: workspace.openPage,
+        addPage: workspace.writable(folder.path)
+            ? (properties) => workspace.newSubPage(folder.path, properties: properties)
+            : null,
         linkPage: (row, key) async {
           final picked = await showPagePicker(
             context,
@@ -38,6 +44,8 @@ class FolderLinks {
 
   final OpenPage openPage;
   final LinkPage linkPage;
+  // Adds a sub-page with these properties; null where pages can't be added.
+  final AddPage? addPage;
 
   void openRow(FolderRow row) => openPage(row.path, row.title);
 }

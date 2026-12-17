@@ -3,6 +3,7 @@
 // confirm, the move preview, and what opening the dialog redraws.
 import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
+import 'package:cortexmd/src/state/share_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
@@ -49,6 +50,59 @@ void main() {
     expect(find.text('Layout'), findsOneWidget);
   });
 
+  testWidgets('a Server page has Share beside History, which opens the dialog', (tester) async {
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Share'), findsNothing);
+
+    await tester.tap(find.text('Team notes'));
+    await tester.pumpAndSettle();
+    final share = find.widgetWithText(Pressable, 'Share');
+    final history = find.widgetWithText(Pressable, 'History');
+    expect(tester.getTopLeft(share).dx, greaterThan(tester.getTopLeft(history).dx));
+    await tester.tap(share);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareDialog), findsOneWidget);
+  });
+
+  testWidgets('Copy link makes the default link and copies it, once', (tester) async {
+    final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (
+      call,
+    ) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.tap(find.text('Team notes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Copy link'));
+    await tester.tap(find.text('Copy link'));
+    await tester.pumpAndSettle();
+
+    final made = backend.links['server:Team notes.md']!.single;
+    expect(
+      [made.level, made.scope, made.password, made.expiresAt],
+      ['read', 'anyone', false, null],
+    );
+    expect(copied, ['https://cortex.example.com/s/team-notes-link-1']);
+    expect(find.text('Copied the link. Anyone who has it can read this page.'), findsWidgets);
+    // With a link made, the button gives way to the link's own Copy.
+    expect(find.text('Copy link'), findsNothing);
+  });
+
   testWidgets('a person picked from the list is invited, and their level changes', (tester) async {
     final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
     await _openShare(tester);
@@ -88,46 +142,71 @@ void main() {
     expect(find.text('cortexmd://join?code=GUEST-1'), findsOneWidget);
   });
 
-  testWidgets('a removed person goes after a confirm', (tester) async {
-    final backend = FakeBackend(paired: true);
-    backend.shares['server:Team notes.md'] = [
-      const DirectAccess(
-        user: 'alan',
-        name: 'Alan',
-        email: 'alan@example.com',
-        level: 'view',
-        guest: false,
-      ),
-    ];
-    await pumpShell(tester, backend: backend);
-    await _openShare(tester);
+  group('removing a person', () {
+    const alan = DirectAccess(
+      user: 'alan',
+      name: 'Alan',
+      email: 'alan@example.com',
+      level: 'edit',
+      guest: false,
+    );
 
-    await tester.tap(find.text('Can view').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove'));
-    await tester.pumpAndSettle();
-    expect(find.text('Remove Alan?'), findsOneWidget);
-    await tester.tap(find.text('Remove').last);
-    await tester.pumpAndSettle();
+    Future<FakeBackend> openWith(WidgetTester tester, DirectAccess person) async {
+      final backend = FakeBackend(paired: true);
+      backend.shares['server:Team notes.md'] = [person];
+      await pumpShell(tester, backend: backend);
+      await _openShare(tester);
+      await tester.tap(find.text(levelName(inviteLevels, person.level)).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      return backend;
+    }
 
-    expect(backend.shares['server:Team notes.md'], isEmpty);
-  });
+    testWidgets('goes at once, and Undo shares the page with them at the same level', (
+      tester,
+    ) async {
+      final backend = await openWith(tester, alan);
+      expect(find.text('Remove Alan?'), findsNothing);
+      expect(backend.shares['server:Team notes.md'], isEmpty);
+      // The dialog shows the notice above its backdrop, over the window's own.
+      expect(find.text('Removed Alan from this page.'), findsWidgets);
+      expect(find.text('Only you can open this page.'), findsOneWidget);
 
-  testWidgets('removing a person who has no name names them by email', (tester) async {
-    final backend = FakeBackend(paired: true);
-    backend.shares['server:Team notes.md'] = [
-      const DirectAccess(user: 'bo', name: '', email: 'bo@example.org', level: 'view', guest: true),
-    ];
-    await pumpShell(tester, backend: backend);
-    await _openShare(tester);
+      await tester.tap(find.text('Undo').last);
+      await tester.pumpAndSettle();
+      expect(backend.shares['server:Team notes.md']!.single.user, 'alan');
+      expect(backend.shares['server:Team notes.md']!.single.level, 'edit');
+      expect(find.text('Can edit'), findsOneWidget);
+      expect(find.text('Removed Alan from this page.'), findsNothing);
+    });
 
-    await tester.tap(find.text('Can view').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove'));
-    await tester.pumpAndSettle();
+    testWidgets('can still be undone after the dialog is closed', (tester) async {
+      final backend = await openWith(tester, alan);
+      await tester.tap(_inDialog(find.byIcon(Icons.close)).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(ShareDialog), findsNothing);
 
-    expect(find.text('Remove bo@example.org?'), findsOneWidget);
-    expect(find.text('Remove ?'), findsNothing);
+      await tester.tap(find.text('Undo').last);
+      await tester.pumpAndSettle();
+      expect(backend.shares['server:Team notes.md']!.single.level, 'edit');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('names a person who has no name by their email', (tester) async {
+      await openWith(
+        tester,
+        const DirectAccess(
+          user: 'bo',
+          name: '',
+          email: 'bo@example.org',
+          level: 'view',
+          guest: true,
+        ),
+      );
+
+      expect(find.text('Removed bo@example.org from this page.'), findsWidgets);
+    });
   });
 
   group('the people suggestions', () {

@@ -75,11 +75,16 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
   }
 
   // Runs a queued write, then reads the issue and the listing again.
-  Future<void> _write(Future<Object?> Function() write, String done) async {
+  // The notice offers Undo when `undo` is given.
+  Future<void> _write(
+    Future<Object?> Function() write,
+    String done, {
+    Future<void> Function()? undo,
+  }) async {
     setState(() => _busy = true);
     try {
       await write();
-      widget.workspace.notices.say(done);
+      widget.workspace.notices.say(done, actionLabel: undo == null ? null : 'Undo', action: undo);
       widget.issues.mirrorChanged();
     } on Object catch (error) {
       widget.workspace.notices.error(failureWords(error));
@@ -88,14 +93,34 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
     }
   }
 
+  static const _syncs = 'It reaches GitHub the next time it syncs.';
+
+  // Closing needs no question: its notice has Undo, which reopens.
   void _setState(IssueDetail detail, String state) => _write(
     () => _github.editIssue(widget.issue, IssueEdit(state: state), detail.summary.updatedAt),
     state == 'closed'
-        ? 'Closing ${issueNumber(widget.issue)}. It reaches GitHub the next time it syncs.'
-        : 'Reopening ${issueNumber(widget.issue)}. It reaches GitHub the next time it syncs.',
+        ? 'Closing ${issueNumber(widget.issue)}. $_syncs'
+        : 'Reopening ${issueNumber(widget.issue)}. $_syncs',
+    undo: state == 'closed' ? _reopen : null,
   );
 
-  static const _syncs = 'It reaches GitHub the next time it syncs.';
+  // Undo of Close. The repository may have gone read only since, which it must respect.
+  Future<void> _reopen() async {
+    final notices = widget.workspace.notices;
+    final number = issueNumber(widget.issue);
+    if (!widget.workspace.repoLocks.editable(_repo)) {
+      notices.error('Couldn’t reopen $number. $_repo is read only again. Unlock it to reopen.');
+      return;
+    }
+    try {
+      final detail = await _github.issue(widget.issue);
+      await _github.editIssue(widget.issue, IssueEdit(state: 'open'), detail.summary.updatedAt);
+      notices.say('Reopening $number. $_syncs');
+      widget.issues.mirrorChanged();
+    } on Object catch (error) {
+      notices.error(failureWords(error));
+    }
+  }
 
   void _rename(IssueDetail detail, String title) => _write(
     () => _github.editIssue(widget.issue, IssueEdit(title: title), detail.summary.updatedAt),

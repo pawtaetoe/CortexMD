@@ -1,18 +1,18 @@
 // The Table: a row per sub-page, a column per property the view shows. A header sorts by its
 // column (again to reverse); a cell edits in place: statuses and agent access from a menu,
-// yes/no as a box, a relation's pages from the page picker, the rest as text (tags split at
-// commas, "Link a page" to make it a relation). Enter keeps an edit, Esc drops it.
+// yes/no as a box, a date or time in the picker, a relation's pages from the page picker, the
+// rest as text (tags split at commas, "Link a page" to make it a relation). Enter keeps an
+// edit, Esc drops it.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../calendar/calendar_dates.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../kit/app_scroll.dart';
 import '../kit/list_motion.dart';
-import '../page/property_fields.dart' show DateKind, dateWords;
+import '../page/property_fields.dart' show DateKind, dateWords, pickDateValue;
 import '../kit/popup.dart';
 import '../kit/app_checkbox.dart';
 import '../kit/pressable.dart';
@@ -23,7 +23,6 @@ import 'relation_picker.dart';
 const _titleWidth = 260.0;
 const _cellWidth = 160.0;
 const _rowHeight = 36.0;
-const _errorWidth = 240.0;
 
 class FolderTable extends StatefulWidget {
   const FolderTable({super.key, required this.folder, required this.links});
@@ -260,11 +259,6 @@ class FolderCell extends StatefulWidget {
 
 class _FolderCellState extends State<FolderCell> {
   TextEditingController? _editing;
-  String? _invalid;
-  // The error shows in an overlay under the editor, so the row keeps its height and the table
-  // its FLIP extents.
-  final _anchor = LayerLink();
-  final _errorPortal = OverlayPortalController();
 
   Object? get _value => widget.row.properties[widget.column];
 
@@ -281,7 +275,6 @@ class _FolderCellState extends State<FolderCell> {
         ? tagsOf(widget.row.properties).join(', ')
         : cellText(_value);
     setState(() {
-      _invalid = null;
       _editing = TextEditingController(text: text)
         ..selection = TextSelection(baseOffset: 0, extentOffset: text.length);
     });
@@ -292,33 +285,35 @@ class _FolderCellState extends State<FolderCell> {
     setState(() => _editing = null);
   }
 
-  void _refuse(String problem) {
-    setState(() => _invalid = problem);
-    if (!_errorPortal.isShowing) _errorPortal.show();
-  }
-
-  // Keeps the text typed as the column's kind of value, or says why it can't.
+  // Keeps the text typed as the column's kind of value.
   void _keep() {
     final text = _editing!.text.trim();
     final Object? value;
-    switch (_kind) {
-      case CellKind.tags:
-        final tags = [
-          for (final tag in text.split(','))
-            if (tag.trim().isNotEmpty) tag.trim(),
-        ];
-        value = tags.isEmpty ? null : tags;
-      case CellKind.date when text.isNotEmpty && !isDay(text):
-        _refuse('Write a date as YYYY-MM-DD.');
-        return;
-      case CellKind.time when text.isNotEmpty && !isTime(text):
-        _refuse('Write a time as HH:MM.');
-        return;
-      default:
-        value = typedValue(text, _value);
+    if (_kind == CellKind.tags) {
+      final tags = [
+        for (final tag in text.split(','))
+          if (tag.trim().isNotEmpty) tag.trim(),
+      ];
+      value = tags.isEmpty ? null : tags;
+    } else {
+      value = typedValue(text, _value);
     }
     _stop();
     if (value != _value) widget.folder.edit(widget.row, widget.column, value);
+  }
+
+  // A date or time is picked, never typed; Clear empties it.
+  Future<void> _pick() async {
+    final kind = _kind == CellKind.date ? DateKind.date : DateKind.time;
+    final text = cellText(_value);
+    final picked = await pickDateValue(
+      context,
+      kind: kind,
+      label: columnLabel(widget.column),
+      value: text,
+      onCleared: text.isEmpty ? null : () => widget.folder.edit(widget.row, widget.column, null),
+    );
+    if (picked != null && picked != text) widget.folder.edit(widget.row, widget.column, picked);
   }
 
   // Makes the cell a relation to a page chosen in the picker.
@@ -357,54 +352,37 @@ class _FolderCellState extends State<FolderCell> {
     final label = columnLabel(widget.column);
     final editing = _editing;
     if (editing != null) {
-      final line = BorderSide(color: _invalid == null ? palette.focus : palette.error);
+      final line = BorderSide(color: palette.focus);
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stop},
-        child: CompositedTransformTarget(
-          link: _anchor,
-          child: OverlayPortal(
-            controller: _errorPortal,
-            overlayChildBuilder: (_) => _CellError(link: _anchor, message: _invalid ?? ''),
-            child: Tooltip(
-              message: _invalid ?? '',
-              child: TextField(
-                controller: editing,
-                autofocus: true,
-                // A phone opens its digits for a date or time typed in by hand.
-                keyboardType: _kind == CellKind.date || _kind == CellKind.time
-                    ? TextInputType.datetime
-                    : null,
-                onSubmitted: (_) => _keep(),
-                onTapOutside: (_) => _keep(),
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: label,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: Space.sm,
-                    vertical: Space.sm,
-                  ),
-                  suffixIcon: _kind == CellKind.text
-                      ? Tooltip(
-                          message: 'Link a page',
-                          child: TapRegion(
-                            // Pressing it leaves the edit to the picker, not to a tap outside.
-                            groupId: EditableText,
-                            child: Pressable(
-                              onPressed: _link,
-                              label: 'Link a page',
-                              padding: const EdgeInsets.all(Space.xs),
-                              child: Icon(Icons.link, size: 15, color: palette.muted),
-                            ),
-                          ),
-                        )
-                      : null,
-                  suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                  border: OutlineInputBorder(borderSide: line),
-                  focusedBorder: OutlineInputBorder(borderSide: line),
-                ),
-              ),
-            ),
+        child: TextField(
+          controller: editing,
+          autofocus: true,
+          onSubmitted: (_) => _keep(),
+          onTapOutside: (_) => _keep(),
+          style: TextStyle(fontSize: Font.ui, color: palette.text),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: label,
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
+            suffixIcon: _kind == CellKind.text
+                ? Tooltip(
+                    message: 'Link a page',
+                    child: TapRegion(
+                      // Pressing it leaves the edit to the picker, not to a tap outside.
+                      groupId: EditableText,
+                      child: Pressable(
+                        onPressed: _link,
+                        label: 'Link a page',
+                        padding: const EdgeInsets.all(Space.xs),
+                        child: Icon(Icons.link, size: 15, color: palette.muted),
+                      ),
+                    ),
+                  )
+                : null,
+            suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+            border: OutlineInputBorder(borderSide: line),
+            focusedBorder: OutlineInputBorder(borderSide: line),
           ),
         ),
       );
@@ -464,6 +442,7 @@ class _FolderCellState extends State<FolderCell> {
       CellKind.access => () => _choose(accessLevels, 'Clear'),
       // Lists and maps beyond tags and relations are kept as written; edit them on the page.
       CellKind.list => () {},
+      CellKind.date || CellKind.time => _pick,
       _ => _start,
     };
     return Pressable(
@@ -479,53 +458,6 @@ class _FolderCellState extends State<FolderCell> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: Font.ui, color: palette.text),
               ),
-      ),
-    );
-  }
-}
-
-// Why a cell's text was refused, under its editor. It floats over the rows below, so the
-// edited row never grows.
-class _CellError extends StatelessWidget {
-  const _CellError({required this.link, required this.message});
-
-  final LayerLink link;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Align(
-      alignment: Alignment.topLeft,
-      child: CompositedTransformFollower(
-        link: link,
-        targetAnchor: Alignment.bottomLeft,
-        followerAnchor: Alignment.topLeft,
-        offset: const Offset(0, Space.xxs),
-        child: IgnorePointer(
-          child: Semantics(
-            liveRegion: true,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: _errorWidth),
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-              decoration: BoxDecoration(
-                color: palette.raised,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
-                border: Border.all(color: palette.border),
-                boxShadow: Elevation.raised(palette),
-              ),
-              child: Text(
-                message,
-                style: TextStyle(
-                  fontSize: Font.small,
-                  color: palette.error,
-                  decoration: TextDecoration.none,
-                  fontWeight: FontWeight.w400,
-                ),
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

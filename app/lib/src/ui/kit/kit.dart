@@ -11,6 +11,7 @@ export 'choice_strip.dart';
 export 'flip.dart';
 export 'flip_column.dart';
 export 'list_motion.dart';
+export 'key_cap.dart';
 export 'menu_button.dart';
 export 'motion.dart';
 export 'notice_layer.dart';

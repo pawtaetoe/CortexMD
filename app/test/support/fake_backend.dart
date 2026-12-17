@@ -803,10 +803,13 @@ class FakeBackend implements Backend {
   @override
   Future<void> restoreVersion(String path, String hash) async => restoredVersions.add((path, hash));
 
+  // Who the fake server says this device is signed in as.
+  var serverUser = 'ada';
+
   ServerState get _server => ServerState(
     enabled: paired || serverUrl.isNotEmpty,
     url: serverUrl,
-    user: paired ? 'ada' : null,
+    user: paired ? serverUser : null,
     deviceId: paired ? 'this-device' : null,
     active: paired,
     signedIn: paired,

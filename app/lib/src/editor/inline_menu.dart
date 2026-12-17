@@ -217,7 +217,7 @@ const slashItems = [
     keywords: ['link', 'page', 'wikilink', 'mention'],
   ),
   SlashItem(
-    'File',
+    'Image or file',
     Icons.attach_file,
     SlashAction.file,
     keywords: ['image', 'picture', 'photo', 'pdf', 'attachment', 'upload'],

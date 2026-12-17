@@ -24,6 +24,7 @@ import '../palette/command_palette.dart';
 import '../kit/popup.dart';
 import '../presence_marks.dart';
 import '../kit/pressable.dart';
+import '../share/share_dialog.dart';
 import '../shell.dart';
 import '../sidebar/sidebar.dart';
 import '../kit/tokens.dart';
@@ -202,7 +203,7 @@ class _AboveKeyboard extends StatelessWidget {
 }
 
 // Pages' top bar: the button that opens the page tree, the open page's title, and its
-// History and menu, with who else is editing a space page on a line under them. Other
+// Share, History and menu, with who else is editing a space page on a line under them. Other
 // places draw their own headings.
 class _PagesBar extends StatelessWidget {
   const _PagesBar({required this.workspace, required this.onOpenList});
@@ -307,6 +308,14 @@ class _PagesBar extends StatelessWidget {
       ),
       if (path != null) ...[
         AppIconButton(label: 'History', onPressed: workspace.openHistory, icon: Icons.history),
+        if (canShare(path))
+          Builder(
+            builder: (button) => AppIconButton(
+              label: 'Share',
+              onPressed: () => showShareDialog(button, workspace, path),
+              icon: Icons.ios_share,
+            ),
+          ),
         Builder(
           builder: (button) => Pressable(
             onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),

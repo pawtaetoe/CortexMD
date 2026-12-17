@@ -8,7 +8,6 @@ import '../../core/backend.dart';
 import '../../rust/api/people.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
-import '../confirm.dart';
 import '../kit/popup.dart';
 import '../kit/tokens.dart';
 import 'settings_parts.dart';
@@ -95,20 +94,32 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     }
   }
 
+  // Removes at once; Undo adds them back, as nobody's access hangs on this list.
   Future<void> _remove(Peer peer) async {
-    final sure = await confirm(
-      context,
-      title: 'Remove ${peer.name} from the people you share with?',
-      body: 'Pages shared with ${peer.name} stay shared; they just stop being offered first.',
-      action: 'Remove',
-    );
-    if (!sure) return;
+    final notices = widget.workspace.notices;
     try {
       await widget.workspace.backend.people.removePeer(peer.id);
-      widget.workspace.notices.say('Removed ${peer.name} from the people you share with.');
+      notices.say(
+        'Removed ${peer.name} from the people you share with.',
+        actionLabel: 'Undo',
+        action: () => _putBack(peer),
+      );
       await reload();
     } on Object catch (error) {
-      widget.workspace.notices.error('Couldn’t remove ${peer.name}. ${failureWords(error)}');
+      notices.error('Couldn’t remove ${peer.name}. ${failureWords(error)}');
+    }
+  }
+
+  Future<void> _putBack(Peer peer) async {
+    try {
+      await widget.workspace.backend.people.addPeer(
+        peer.name,
+        peer.email,
+        githubLogin: peer.githubLogin,
+      );
+      await reload();
+    } on Object catch (error) {
+      widget.workspace.notices.error('Couldn’t put ${peer.name} back. ${failureWords(error)}');
     }
   }
 
@@ -153,7 +164,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
                   LabelButton('Edit…', onPressed: () => _edit(peer)),
                   const SizedBox(width: Space.sm),
                   LabelButton(
-                    'Remove…',
+                    'Remove person',
                     tone: ButtonTone.destructive,
                     onPressed: () => _remove(peer),
                   ),

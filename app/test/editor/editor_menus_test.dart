@@ -3,6 +3,7 @@
 // menu, and the block menu's Turn into page and Move to.
 import 'dart:convert';
 
+import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/line.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';

@@ -2,6 +2,7 @@
 // row or column, the Row and Column groups in a cell's menu and in the block menu opened
 // from a cell, what can't apply greyed out, dragging a + bar to add several, and how
 // little these rebuild.
+import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/table_ops.dart';
 import 'package:cortexmd/src/editor/widgets/editor_overlay.dart';
 import 'package:cortexmd/src/editor/widgets/floating_menu.dart';

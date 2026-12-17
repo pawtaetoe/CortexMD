@@ -37,6 +37,7 @@ pub use notes::path::VaultPath;
 pub use notes::policy::{AgentOp, WritePolicy, authorize};
 pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
 pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
+pub use notes::property_defs::{PropertyDef, PropertyKind};
 pub use notes::review::{
     Annotation, PAGE_THREAD_TITLE, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment,
     review_entries, review_threads,
@@ -66,9 +67,9 @@ pub use sync::protocol::{
 };
 pub use sync::server::sync_upload_dir;
 pub use vault::{
-    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, EditorSave, EmbeddedPage,
-    FOLDER_VIEW_LIMIT, FolderListing, FolderViews, Imported, LINK_ALL_LIMIT, LinkedPage, LocalTime,
-    LoggedSession, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions, Moved, NoteDraft,
-    NoteSlice, Outline, OutlineLink, PagePreview, ProjectedEdit, RelatedPage, SharedFile, Vault,
-    ViewPage, ViewPages, ViewQuery, is_conflict_copy,
+    Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, DeletedProperty, EditorSave,
+    EmbeddedPage, FOLDER_VIEW_LIMIT, FolderListing, FolderViews, Imported, LINK_ALL_LIMIT,
+    LinkedPage, LocalTime, LoggedSession, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions,
+    Moved, NoteDraft, NoteSlice, Outline, OutlineLink, PagePreview, ProjectedEdit, RelatedPage,
+    SharedFile, Vault, ViewPage, ViewPages, ViewQuery, is_conflict_copy,
 };

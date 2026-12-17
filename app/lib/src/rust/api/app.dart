@@ -121,6 +121,10 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> createTitledSubPage({required String parent, required String title});
 
+  Future<void> defineProperty({required String path, required PropertyDefinition property});
+
+  Future<DeletedFolderProperty> deleteProperty({required String path, required String name});
+
   Future<void> deleteSpace({required String slug});
 
   Future<ThreadAnswer> deleteThreadComment({
@@ -577,6 +581,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<Account> renameAccount({required String name});
 
+  Future<void> renameProperty({required String path, required String from, required String to});
+
   Future<void> renameSpace({required String slug, required String name});
 
   Future<void> reopenVault();
@@ -591,6 +597,8 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<PageDoc> resolveThread({required String path, required String rev, required String id});
 
   Future<String> restoreBinned({required String side, required PlatformInt64 id});
+
+  Future<void> restoreProperty({required String path, required DeletedFolderProperty deleted});
 
   Future<void> restoreVersion({required String path, required String hash});
 

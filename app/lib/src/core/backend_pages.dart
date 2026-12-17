@@ -106,6 +106,19 @@ abstract interface class PagesBackend {
   // Writes a page's saved views over the file at `rev` (null for none yet); its new rev.
   Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev});
 
+  // Adds a property to the sub-pages of the page at `path`, or changes the type or choices of
+  // the one by its name, in the views file beside it.
+  Future<void> defineProperty(String path, PropertyDefinition property);
+
+  // Renames a property of the page's sub-pages, with every value and view naming it.
+  Future<void> renameProperty(String path, {required String from, required String to});
+
+  // Deletes a property of the page's sub-pages, with every value and view mention of it;
+  // what was taken, for `restoreProperty`.
+  Future<DeletedFolderProperty> deleteProperty(String path, String name);
+
+  Future<void> restoreProperty(String path, DeletedFolderProperty deleted);
+
   // A page's sub-pages that pass `filters` and hold `search`, in `sorts`' order (by title
   // without), with gallery cards when `previews`.
   Future<ViewRows> viewRows(
@@ -247,6 +260,22 @@ mixin _RustPages implements Backend {
   @override
   Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev}) =>
       _app.saveFolderViews(path: path, views: views, rev: rev);
+
+  @override
+  Future<void> defineProperty(String path, PropertyDefinition property) =>
+      _app.defineProperty(path: path, property: property);
+
+  @override
+  Future<void> renameProperty(String path, {required String from, required String to}) =>
+      _app.renameProperty(path: path, from: from, to: to);
+
+  @override
+  Future<DeletedFolderProperty> deleteProperty(String path, String name) =>
+      _app.deleteProperty(path: path, name: name);
+
+  @override
+  Future<void> restoreProperty(String path, DeletedFolderProperty deleted) =>
+      _app.restoreProperty(path: path, deleted: deleted);
 
   @override
   Future<ViewRows> viewRows(

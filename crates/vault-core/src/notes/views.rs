@@ -5,12 +5,17 @@
 use serde_norway::{Mapping, Value};
 
 use crate::notes::calendar::is_date;
+use crate::notes::property_defs::{PropertyDef, properties_value, read_properties};
 
 // The comment every written file starts with, so a person opening it knows what it is.
 const HEADER: &str = "# Saved views of the page beside this file, shown as tabs above its sub-pages.\n\
 # Each has a name, a layout (table, kanban, gallery, list or calendar), and optionally filter,\n\
 # sort, show (the properties shown) and group (kanban columns, list sections or the\n\
-# calendar's date property).\n";
+# calendar's date property).\n\
+# Properties, when any, are the sub-pages' own: each frontmatter key's name, its type (text,\n\
+# number, select, multi-select, date, checkbox or url) and a select's choices.\n";
+const VIEWS: &str = "views";
+const PROPERTIES: &str = "properties";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewLayout {
@@ -89,6 +94,7 @@ pub struct SavedView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ViewsFile {
     pub views: Vec<SavedView>,
+    pub properties: Vec<PropertyDef>,
     pub warnings: Vec<String>,
 }
 
@@ -132,21 +138,34 @@ pub fn read_views(text: &str, file: &str) -> ViewsFile {
             return read;
         }
     };
-    let Some(items) = top.get("views").and_then(Value::as_sequence) else {
-        read.warnings.push(format!(
-            "{file} has no list of views under “views:”, so none can be read."
-        ));
-        return read;
+    let properties = top.get(PROPERTIES);
+    if let Some(properties) = properties {
+        let mut warn = |words: String| read.warnings.push(format!("{file}: {words}"));
+        read.properties = read_properties(properties, &mut warn);
+    }
+    // A file of properties alone has no views to read.
+    let views = match top.get(VIEWS) {
+        None | Some(Value::Null) if properties.is_some() => &[][..],
+        views => match views.and_then(Value::as_sequence) {
+            Some(items) => items.as_slice(),
+            None => {
+                read.warnings.push(format!(
+                    "{file} has no list of views under “views:”, so none can be read."
+                ));
+                return read;
+            }
+        },
     };
     if let Some(top) = top.as_mapping() {
-        for key in top.keys().filter(|key| key.as_str() != Some("views")) {
+        let known = |key: &Value| matches!(key.as_str(), Some(VIEWS | PROPERTIES));
+        for key in top.keys().filter(|key| !known(key)) {
             read.warnings.push(format!(
                 "{file} has “{}”, which CortexMD doesn’t know, so it is left out.",
                 key_text(key)
             ));
         }
     }
-    for (at, item) in items.iter().enumerate() {
+    for (at, item) in views.iter().enumerate() {
         let mut warn = |words: String| read.warnings.push(format!("{file}: {words}"));
         let Some(fields) = item.as_mapping() else {
             warn(format!(
@@ -346,11 +365,15 @@ fn read_sort(item: &Value, warn: &mut impl FnMut(String)) -> Option<ViewSort> {
     })
 }
 
-// The file's text for `views`, in the canonical form the reader takes back as it was.
-pub fn views_yaml(views: &[SavedView]) -> String {
+// The file's text for `views` and `properties`, in the canonical form the reader takes back
+// as it was. `views:` is always written, so an older app reads a file of properties alone.
+pub fn views_yaml(views: &[SavedView], properties: &[PropertyDef]) -> String {
     let items: Vec<Value> = views.iter().map(view_value).collect();
     let mut top = Mapping::new();
-    top.insert("views".into(), Value::Sequence(items));
+    top.insert(VIEWS.into(), Value::Sequence(items));
+    if !properties.is_empty() {
+        top.insert(PROPERTIES.into(), properties_value(properties));
+    }
     let body = serde_norway::to_string(&Value::Mapping(top)).unwrap_or_default();
     format!("{HEADER}{body}")
 }
@@ -556,11 +579,44 @@ mod tests {
                 ..SavedView::default()
             },
         ];
-        let text = views_yaml(&views);
+        let text = views_yaml(&views, &[]);
         assert!(text.starts_with("# Saved views"));
+        assert!(!text.contains("properties:"));
         let read = read(&text);
         assert_eq!(read.warnings, Vec::<String>::new());
         assert_eq!(read.views, views);
+    }
+
+    #[test]
+    fn properties_are_written_and_read_beside_the_views() {
+        use crate::notes::property_defs::PropertyKind;
+        let properties = vec![
+            PropertyDef {
+                name: "Priority".into(),
+                kind: PropertyKind::Select,
+                choices: vec!["Low".into(), "High".into()],
+            },
+            PropertyDef {
+                name: "Estimate".into(),
+                kind: PropertyKind::Number,
+                choices: Vec::new(),
+            },
+        ];
+        let text = views_yaml(&[], &properties);
+        assert!(text.contains("views: []"), "{text}");
+        let read = read(&text);
+        assert_eq!(read.warnings, Vec::<String>::new());
+        assert_eq!((read.views.len(), read.properties), (0, properties));
+    }
+
+    #[test]
+    fn a_file_of_properties_alone_reads_without_a_warning() {
+        let read = read("properties:\n- name: Done\n  type: checkbox\n");
+        assert_eq!(read.warnings, Vec::<String>::new());
+        assert_eq!(read.properties[0].name, "Done");
+        // A broken views list still warns, and keeps the properties.
+        let read = read_views("views: 3\nproperties:\n- name: Done\n", FILE);
+        assert_eq!((read.warnings.len(), read.properties.len()), (1, 1));
     }
 
     #[test]

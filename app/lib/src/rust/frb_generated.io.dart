@@ -142,6 +142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConflictCopy dco_decode_box_autoadd_conflict_copy(dynamic raw);
 
   @protected
+  DeletedFolderProperty dco_decode_box_autoadd_deleted_folder_property(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -173,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteBase dco_decode_box_autoadd_note_base(dynamic raw);
+
+  @protected
+  PropertyDefinition dco_decode_box_autoadd_property_definition(dynamic raw);
 
   @protected
   ProposedChange dco_decode_box_autoadd_proposed_change(dynamic raw);
@@ -251,6 +257,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConflictCopy dco_decode_conflict_copy(dynamic raw);
+
+  @protected
+  DeletedFolderProperty dco_decode_deleted_folder_property(dynamic raw);
 
   @protected
   DeviceEntry dco_decode_device_entry(dynamic raw);
@@ -547,7 +556,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<PropertyDefinition> dco_decode_list_property_definition(dynamic raw);
+
+  @protected
   List<PropertyEdit> dco_decode_list_property_edit(dynamic raw);
+
+  @protected
+  List<PropertyValueAt> dco_decode_list_property_value_at(dynamic raw);
 
   @protected
   List<PublicLink> dco_decode_list_public_link(dynamic raw);
@@ -814,7 +829,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PickPerson dco_decode_pick_person(dynamic raw);
 
   @protected
+  PropertyDefinition dco_decode_property_definition(dynamic raw);
+
+  @protected
   PropertyEdit dco_decode_property_edit(dynamic raw);
+
+  @protected
+  PropertyValueAt dco_decode_property_value_at(dynamic raw);
 
   @protected
   ProposedChange dco_decode_proposed_change(dynamic raw);
@@ -1128,6 +1149,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConflictCopy sse_decode_box_autoadd_conflict_copy(SseDeserializer deserializer);
 
   @protected
+  DeletedFolderProperty sse_decode_box_autoadd_deleted_folder_property(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -1159,6 +1185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteBase sse_decode_box_autoadd_note_base(SseDeserializer deserializer);
+
+  @protected
+  PropertyDefinition sse_decode_box_autoadd_property_definition(SseDeserializer deserializer);
 
   @protected
   ProposedChange sse_decode_box_autoadd_proposed_change(SseDeserializer deserializer);
@@ -1237,6 +1266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConflictCopy sse_decode_conflict_copy(SseDeserializer deserializer);
+
+  @protected
+  DeletedFolderProperty sse_decode_deleted_folder_property(SseDeserializer deserializer);
 
   @protected
   DeviceEntry sse_decode_device_entry(SseDeserializer deserializer);
@@ -1533,7 +1565,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<PropertyDefinition> sse_decode_list_property_definition(SseDeserializer deserializer);
+
+  @protected
   List<PropertyEdit> sse_decode_list_property_edit(SseDeserializer deserializer);
+
+  @protected
+  List<PropertyValueAt> sse_decode_list_property_value_at(SseDeserializer deserializer);
 
   @protected
   List<PublicLink> sse_decode_list_public_link(SseDeserializer deserializer);
@@ -1800,7 +1838,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PickPerson sse_decode_pick_person(SseDeserializer deserializer);
 
   @protected
+  PropertyDefinition sse_decode_property_definition(SseDeserializer deserializer);
+
+  @protected
   PropertyEdit sse_decode_property_edit(SseDeserializer deserializer);
+
+  @protected
+  PropertyValueAt sse_decode_property_value_at(SseDeserializer deserializer);
 
   @protected
   ProposedChange sse_decode_proposed_change(SseDeserializer deserializer);
@@ -2118,6 +2162,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_conflict_copy(ConflictCopy self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_deleted_folder_property(
+    DeletedFolderProperty self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -2149,6 +2199,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_note_base(NoteBase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_property_definition(
+    PropertyDefinition self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_proposed_change(ProposedChange self, SseSerializer serializer);
@@ -2230,6 +2286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_conflict_copy(ConflictCopy self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_deleted_folder_property(DeletedFolderProperty self, SseSerializer serializer);
 
   @protected
   void sse_encode_device_entry(DeviceEntry self, SseSerializer serializer);
@@ -2526,7 +2585,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_property_definition(List<PropertyDefinition> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_property_edit(List<PropertyEdit> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_property_value_at(List<PropertyValueAt> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_public_link(List<PublicLink> self, SseSerializer serializer);
@@ -2793,7 +2858,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pick_person(PickPerson self, SseSerializer serializer);
 
   @protected
+  void sse_encode_property_definition(PropertyDefinition self, SseSerializer serializer);
+
+  @protected
   void sse_encode_property_edit(PropertyEdit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_property_value_at(PropertyValueAt self, SseSerializer serializer);
 
   @protected
   void sse_encode_proposed_change(ProposedChange self, SseSerializer serializer);

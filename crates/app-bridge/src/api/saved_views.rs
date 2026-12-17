@@ -3,9 +3,11 @@
 
 use std::sync::Arc;
 
-use app_core::vault_core::{Condition, SavedView, ViewFilter, ViewLayout, ViewSort};
+use app_core::vault_core::{
+    Condition, PropertyDef, PropertyKind, SavedView, ViewFilter, ViewLayout, ViewSort,
+};
 use app_core::view_commands::{
-    RelatedEntry, RelationEntry, ViewEntry, ViewList, ViewRequest, ViewSet,
+    DeletedEntry, RelatedEntry, RelationEntry, ViewEntry, ViewList, ViewRequest, ViewSet,
 };
 
 use crate::api::app::{BridgeError, CortexApp};
@@ -37,12 +39,36 @@ pub struct SavedFolderView {
     pub group: Option<String>,
 }
 
-// A page's views, what in their file couldn't be read, and the file's rev to save over
-// (None when it has none yet).
+// A page's views, its sub-pages' own properties, what in their file couldn't be read, and the
+// file's rev to save over (None when it has none yet).
 pub struct FolderViewSet {
     pub views: Vec<SavedFolderView>,
+    pub properties: Vec<PropertyDefinition>,
     pub warnings: Vec<String>,
     pub rev: Option<String>,
+}
+
+// A property a page gives its sub-pages: `name` is also their frontmatter key; `kind` one of
+// text, number, select, multi-select, date, checkbox or url; `choices` a select's, in order.
+pub struct PropertyDefinition {
+    pub name: String,
+    pub kind: String,
+    pub choices: Vec<String>,
+}
+
+// One sub-page's value of a deleted property, as JSON.
+pub struct PropertyValueAt {
+    pub path: String,
+    pub value_json: String,
+}
+
+// What deleting a property took (its definition and place, the views as they were, and each
+// sub-page's value), handed back whole to put it back.
+pub struct DeletedFolderProperty {
+    pub property: PropertyDefinition,
+    pub at: u32,
+    pub views: Vec<SavedFolderView>,
+    pub values: Vec<PropertyValueAt>,
 }
 
 // A page a relation property names; `path` None when there is no such page.
@@ -169,6 +195,24 @@ fn sorts_of(sorts: Vec<FolderViewSort>) -> Vec<ViewSort> {
         .collect()
 }
 
+fn definition_of(property: PropertyDef) -> PropertyDefinition {
+    PropertyDefinition {
+        name: property.name,
+        kind: property.kind.as_str().to_owned(),
+        choices: property.choices,
+    }
+}
+
+fn property_def(property: PropertyDefinition) -> Result<PropertyDef, BridgeError> {
+    let kind = PropertyKind::parse(&property.kind)
+        .ok_or_else(|| invalid("That property’s type isn’t one CortexMD has."))?;
+    Ok(PropertyDef {
+        name: property.name,
+        kind,
+        choices: property.choices,
+    })
+}
+
 fn row_of(entry: ViewEntry) -> ViewRow {
     ViewRow {
         path: entry.path,
@@ -214,6 +258,7 @@ impl CortexApp {
             let set: ViewSet = app.folder_views(path).await?;
             Ok(FolderViewSet {
                 views: set.views.into_iter().map(view_of).collect(),
+                properties: set.properties.into_iter().map(definition_of).collect(),
                 warnings: set.warnings,
                 rev: set.rev,
             })
@@ -235,6 +280,86 @@ impl CortexApp {
             .map(saved_view)
             .collect::<Result<Vec<_>, _>>()?;
         on_runtime(async move { Ok(app.save_folder_views(path, views, rev).await?) }).await
+    }
+
+    // Adds `property` to the sub-pages of the page at `path`, or changes the type or choices of
+    // the one by its name; their values stay as they are.
+    pub async fn define_property(
+        &self,
+        path: String,
+        property: PropertyDefinition,
+    ) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        let property = property_def(property)?;
+        on_runtime(async move { Ok(app.define_property(path, property).await?) }).await
+    }
+
+    // Renames property `from` of the page's sub-pages to `to`, with every value and view
+    // naming it, in one write.
+    pub async fn rename_property(
+        &self,
+        path: String,
+        from: String,
+        to: String,
+    ) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.rename_property(path, from, to).await?) }).await
+    }
+
+    // Deletes property `name` of the page's sub-pages, with every value and view mention of
+    // it, in one write; what was taken, for `restore_property`.
+    pub async fn delete_property(
+        &self,
+        path: String,
+        name: String,
+    ) -> Result<DeletedFolderProperty, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move {
+            let deleted: DeletedEntry = app.delete_property(path, name).await?;
+            Ok(DeletedFolderProperty {
+                property: definition_of(deleted.property),
+                at: u32::try_from(deleted.at).unwrap_or(u32::MAX),
+                views: deleted.views.into_iter().map(view_of).collect(),
+                values: deleted
+                    .values
+                    .into_iter()
+                    .map(|(path, value)| PropertyValueAt {
+                        path,
+                        value_json: value.to_string(),
+                    })
+                    .collect(),
+            })
+        })
+        .await
+    }
+
+    // Puts back what `delete_property` took.
+    pub async fn restore_property(
+        &self,
+        path: String,
+        deleted: DeletedFolderProperty,
+    ) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        let values = deleted
+            .values
+            .into_iter()
+            .map(|value| {
+                let json = serde_json::from_str(&value.value_json)
+                    .map_err(|_| invalid("That value can’t be written to a property."))?;
+                Ok((value.path, json))
+            })
+            .collect::<Result<_, BridgeError>>()?;
+        let deleted = DeletedEntry {
+            property: property_def(deleted.property)?,
+            at: deleted.at as usize,
+            views: deleted
+                .views
+                .into_iter()
+                .map(saved_view)
+                .collect::<Result<_, _>>()?,
+            values,
+        };
+        on_runtime(async move { Ok(app.restore_property(path, deleted).await?) }).await
     }
 
     // The sub-pages of the page at `path` that pass `filters` and hold `search`, in `sorts`'
@@ -377,5 +502,57 @@ mod tests {
             value: None,
         }]);
         assert_eq!(bad_filter.unwrap_err().code, "PATH_INVALID");
+        let bad_kind = property_def(PropertyDefinition {
+            name: "Size".to_owned(),
+            kind: "colour".to_owned(),
+            choices: Vec::new(),
+        });
+        assert_eq!(bad_kind.err().unwrap().code, "PATH_INVALID");
+    }
+
+    #[test]
+    fn a_property_is_defined_renamed_deleted_and_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "work.md", "# Work\n");
+        write(
+            dir.path(),
+            "work/a.md",
+            "---\ntitle: A\nPriority: High\n---\n",
+        );
+        let app = started(dir.path());
+        let page = || "work.md".to_owned();
+        let set = runtime().block_on(async {
+            let priority = PropertyDefinition {
+                name: "Priority".to_owned(),
+                kind: "select".to_owned(),
+                choices: vec!["Low".to_owned(), "High".to_owned()],
+            };
+            app.define_property(page(), priority).await.unwrap();
+            app.rename_property(page(), "Priority".to_owned(), "Urgency".to_owned())
+                .await
+                .unwrap();
+            let deleted = app
+                .delete_property(page(), "Urgency".to_owned())
+                .await
+                .unwrap();
+            assert_eq!(deleted.values[0].value_json, "\"High\"");
+            assert!(
+                app.folder_views(page())
+                    .await
+                    .unwrap()
+                    .properties
+                    .is_empty()
+            );
+            app.restore_property(page(), deleted).await.unwrap();
+            app.folder_views(page()).await.unwrap()
+        });
+        let urgency = &set.properties[0];
+        assert_eq!(
+            (urgency.name.as_str(), urgency.kind.as_str()),
+            ("Urgency", "select")
+        );
+        assert_eq!(urgency.choices, ["Low", "High"]);
+        let text = std::fs::read_to_string(dir.path().join("CortexMD/work/a.md")).unwrap();
+        assert_eq!(text, "---\ntitle: A\nUrgency: High\n---\n");
     }
 }

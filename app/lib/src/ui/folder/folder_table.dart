@@ -10,6 +10,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../kit/app_scroll.dart';
 import '../kit/list_motion.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
 import '../kit/popup.dart';
@@ -36,6 +37,13 @@ class FolderTable extends StatefulWidget {
 class _FolderTableState extends State<FolderTable> {
   // A re-sorted row slides from where it showed; one a search brings back fades in.
   final _motion = ListMotion(extentOf: (_) => _rowHeight);
+  final _columns = ScrollController();
+
+  @override
+  void dispose() {
+    _columns.dispose();
+    super.dispose();
+  }
 
   FolderState get folder => widget.folder;
   FolderLinks get links => widget.links;
@@ -53,8 +61,10 @@ class _FolderTableState extends State<FolderTable> {
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
         final width = _titleWidth + columns.length * _cellWidth;
-        return Scrollbar(
+        return AppScrollbar(
+          controller: _columns,
           child: SingleChildScrollView(
+            controller: _columns,
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: width,

@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'buttons.dart';
 import 'choice_strip.dart';
 import '../layout.dart';
 import 'motion.dart';
@@ -273,4 +274,46 @@ class PanelHeading extends StatelessWidget {
       ],
     );
   }
+}
+
+// A panel's heading with its close button, and a few muted words under it.
+class PanelIntro extends StatelessWidget {
+  const PanelIntro(this.title, {super.key, required this.words, required this.onClose});
+
+  final String title;
+  final String words;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PanelHeading(title, onClose: onClose),
+      const SizedBox(height: Space.xs),
+      Text(
+        words,
+        style: TextStyle(fontSize: Font.small, height: 1.5, color: Palette.of(context).muted),
+      ),
+    ],
+  );
+}
+
+// A panel's foot: Cancel, which closes it (off while `busy`), then the primary `action`;
+// `onAction` null leaves the action off.
+class PanelFooter extends StatelessWidget {
+  const PanelFooter({super.key, required this.action, required this.onAction, this.busy = false});
+
+  final String action;
+  final VoidCallback? onAction;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.end,
+    children: [
+      LabelButton('Cancel', onPressed: busy ? null : () => Navigator.of(context).pop()),
+      const SizedBox(width: Space.sm),
+      LabelButton(action, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
+    ],
+  );
 }

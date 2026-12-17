@@ -388,11 +388,12 @@ class _PlaceBy extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([folder.rows, folder.view]),
+    listenable: Listenable.merge([folder.rows, folder.view, folder.definitions]),
     builder: (context, _) {
-      final keys = dateKeys(folder.rows.value);
+      final defined = folder.definitions.value;
+      final keys = dateKeys(folder.rows.value, defined);
       if (keys.length < 2) return const SizedBox.shrink();
-      final shown = dateKeyOf(folder.rows.value, folder.view.value.group);
+      final shown = dateKeyOf(folder.rows.value, folder.view.value.group, defined);
       return Builder(
         builder: (anchor) => LabelButton(
           'Place by ${columnLabel(shown)}',

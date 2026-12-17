@@ -2,6 +2,7 @@
 // day, the "No date" tray, a read-only page, and the layout kept in the saved view.
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/folder/folder_rows.dart';
+import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/state/folder_calendar.dart';
@@ -117,6 +118,27 @@ void main() {
       expect(dateKeyOf(rows, 'due'), 'due');
       expect(dateKeyOf(rows, null), 'date');
       expect(dateKeyOf(rows, 'status'), 'date');
+    });
+
+    test('the page’s own Date properties are offered before any page has them, others never', () {
+      final defined = [
+        definition('Deadline', PropertyType.date),
+        definition('Code', PropertyType.text),
+      ];
+      final rows = [
+        _row('A', {'Code': '2026-12-01'}),
+      ];
+      expect(dateKeys(rows, defined), ['date', 'Deadline']);
+      expect(dateKeyOf(rows, 'Deadline', defined), 'Deadline');
+      expect(dateKeyOf(rows, 'Code', defined), 'date');
+    });
+
+    test('a board keeps its Select grouping until the calendar comes or goes', () {
+      final board = newView('Board', PageMode.kanban).copyWith(group: () => 'Stage');
+      expect(board.withLayout('list').withLayout('kanban').group, 'Stage');
+      final calendar = board.withLayout('calendar');
+      expect(calendar.group, isNull);
+      expect(calendar.copyWith(group: () => 'Deadline').withLayout('kanban').group, isNull);
     });
   });
 

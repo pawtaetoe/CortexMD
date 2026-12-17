@@ -70,6 +70,79 @@ Future<T?> _returningFocus<T>(Future<T?> Function() open) async {
   return result;
 }
 
+// `child` as a route of its own that screen readers announce by `label`.
+Widget _namedRoute(String label, Widget child) => Semantics(
+  scopesRoute: true,
+  namesRoute: true,
+  explicitChildNodes: true,
+  label: label,
+  child: child,
+);
+
+// The widget at `context`, in the overlay's coordinates.
+Rect _anchorOf(BuildContext context) {
+  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final box = context.findRenderObject()! as RenderBox;
+  return box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+}
+
+// The gap between a popup and what opened it.
+const _popGap = 4.0;
+
+// Where a popup of `width` sits against `anchor`: under it, or over it near the window's
+// bottom; `left` is where its left edge would like to be, kept inside the window.
+class _Placement {
+  _Placement._(this.left, this.below, this.room, this.width, this.anchor, this.window);
+
+  factory _Placement(
+    BuildContext context, {
+    required Rect anchor,
+    required double width,
+    required double left,
+  }) {
+    final window = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final below = anchor.bottom + _popGap < window.height * 0.6;
+    return _Placement._(
+      left.clamp(Space.sm, math.max<double>(Space.sm, window.width - width - Space.sm)),
+      below,
+      // The gap to the window's edge on its side, less the gap to the anchor and a margin.
+      (below ? window.height - anchor.bottom - padding.bottom : anchor.top - padding.top) -
+          _popGap -
+          Space.sm,
+      width,
+      anchor,
+      window,
+    );
+  }
+
+  final double left;
+  final bool below;
+  // The height the popup has before it meets the window's edge.
+  final double room;
+  final double width;
+  final Rect anchor;
+  final Size window;
+
+  // `child` popping in from the corner at `originX` (-1 left, 1 right) nearest the anchor.
+  Widget place(BuildContext context, {required double originX, required Widget child}) => Stack(
+    children: [
+      Positioned(
+        left: left,
+        top: below ? anchor.bottom + _popGap : null,
+        bottom: below ? null : window.height - anchor.top + _popGap,
+        width: width,
+        child: PopIn(
+          progress: ModalRoute.of(context)!.animation!,
+          origin: Alignment(originX, below ? -1 : 1),
+          towards: below ? 1 : -1,
+          child: child,
+        ),
+      ),
+    ],
+  );
+}
+
 // A phone's sheet rises this share of its height as it fades in.
 const _sheetRise = 0.04;
 
@@ -116,12 +189,9 @@ class PanelCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     if (isPhone(context)) {
-      return Semantics(
-        scopesRoute: true,
-        namesRoute: true,
-        explicitChildNodes: true,
-        label: label,
-        child: ColoredBox(
+      return _namedRoute(
+        label,
+        ColoredBox(
           color: palette.raised,
           child: SafeArea(
             maintainBottomViewPadding: true,
@@ -137,12 +207,9 @@ class PanelCard extends StatelessWidget {
       );
     }
     return Center(
-      child: Semantics(
-        scopesRoute: true,
-        namesRoute: true,
-        explicitChildNodes: true,
-        label: label,
-        child: ConstrainedBox(
+      child: _namedRoute(
+        label,
+        ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: width,
             maxHeight: MediaQuery.sizeOf(context).height - 2 * Space.xxl,

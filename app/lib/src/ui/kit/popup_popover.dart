@@ -13,12 +13,9 @@ Future<T?> showPopoverFrom<T>(
     return showSheet<T>(
       context,
       (context) => _Dismissable(
-        child: Semantics(
-          scopesRoute: true,
-          namesRoute: true,
-          explicitChildNodes: true,
-          label: label,
-          child: SafeArea(
+        child: _namedRoute(
+          label,
+          SafeArea(
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
               child: SingleChildScrollView(
@@ -31,9 +28,7 @@ Future<T?> showPopoverFrom<T>(
       ),
     );
   }
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final box = context.findRenderObject()! as RenderBox;
-  final anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  final anchor = _anchorOf(context);
   return _pop<T>(
     context,
     label: 'Close',
@@ -74,57 +69,34 @@ class _Popover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final padding = MediaQuery.paddingOf(context);
-    final fits = math.min(width, size.width - 2 * Space.sm);
-    final left = anchor.left.clamp(
-      Space.sm,
-      math.max<double>(Space.sm, size.width - fits - Space.sm),
+    final place = _Placement(
+      context,
+      anchor: anchor,
+      width: math.min(width, MediaQuery.sizeOf(context).width - 2 * Space.sm),
+      left: anchor.left,
     );
-    final below = anchor.bottom + 4 < size.height * 0.6;
-    final room =
-        (below ? size.height - anchor.bottom - padding.bottom : anchor.top - padding.top) -
-        4 -
-        Space.sm;
-    return Stack(
-      children: [
-        Positioned(
-          left: left,
-          top: below ? anchor.bottom + 4 : null,
-          bottom: below ? null : size.height - anchor.top + 4,
-          width: fits,
-          child: PopIn(
-            progress: ModalRoute.of(context)!.animation!,
-            origin: Alignment(-1, below ? -1 : 1),
-            towards: below ? 1 : -1,
-            child: _Dismissable(
-              child: Semantics(
-                scopesRoute: true,
-                namesRoute: true,
-                explicitChildNodes: true,
-                label: label,
-                child: Container(
-                  constraints: BoxConstraints(maxHeight: room),
-                  decoration: BoxDecoration(
-                    color: palette.raised,
-                    borderRadius: BorderRadius.circular(Space.radius + 2),
-                    border: Border.all(color: palette.border),
-                    boxShadow: Elevation.raised(palette),
-                  ),
-                  // A dialog route has no Material of its own; text needs one.
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(Space.lg),
-                      child: child,
-                    ),
-                  ),
-                ),
-              ),
+    return place.place(
+      context,
+      originX: -1,
+      child: _Dismissable(
+        child: _namedRoute(
+          label,
+          Container(
+            constraints: BoxConstraints(maxHeight: place.room),
+            decoration: BoxDecoration(
+              color: palette.raised,
+              borderRadius: BorderRadius.circular(Space.radius + 2),
+              border: Border.all(color: palette.border),
+              boxShadow: Elevation.raised(palette),
+            ),
+            // A dialog route has no Material of its own; text needs one.
+            child: Material(
+              type: MaterialType.transparency,
+              child: SingleChildScrollView(padding: const EdgeInsets.all(Space.lg), child: child),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

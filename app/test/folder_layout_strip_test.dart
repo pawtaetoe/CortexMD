@@ -12,9 +12,8 @@ import 'support/shell_harness.dart';
 final _strip = find.byType(ChoiceStrip<PageMode>);
 final _viewport = find.descendant(of: _strip, matching: find.byType(SingleChildScrollView));
 
-// Opens Projects in `mode` at `size` and `scale` times the text size, and returns the layout
-// errors the strip and the toolbar row holding it reported. The page's own body and art are
-// not the strip's to fit, so errors from them are left out.
+// Opens Projects in `mode` at `size` and `scale` times the text size, and returns every layout
+// error reported while it did.
 Future<List<String>> _open(WidgetTester tester, Size size, double scale, PageMode mode) async {
   tester.platformDispatcher.textScaleFactorTestValue = scale;
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -28,10 +27,7 @@ Future<List<String>> _open(WidgetTester tester, Size size, double scale, PageMod
   shellWorkspace(tester).views.set('Projects.md', mode);
   await tester.pumpAndSettle();
   FlutterError.onError = handler;
-  return [
-    for (final report in reports)
-      if (report.contains('choice_strip.dart') || report.contains('Wrap')) report,
-  ];
+  return reports;
 }
 
 ScrollPosition _position(WidgetTester tester) => tester

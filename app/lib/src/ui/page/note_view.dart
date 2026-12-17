@@ -24,7 +24,9 @@ import '../../rust/api/review.dart';
 import '../../state/conflicts.dart';
 import '../../state/notices.dart';
 import '../../state/page_links.dart';
+import '../../state/page_paths.dart';
 import '../../state/page_store.dart';
+import '../../state/property_schema.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
 import '../layout.dart';
@@ -151,6 +153,9 @@ class _PageBodyState extends State<PageBody> {
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
+  // The properties the page's parent gives its sub-pages; none at the top level.
+  PropertySchema? _schema;
+  StreamSubscription<List<String>>? _schemaChanges;
   late final Widget _view;
   final _hovered = ValueNotifier(false);
   late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
@@ -213,6 +218,14 @@ class _PageBodyState extends State<PageBody> {
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
     widget.pages.showsSaver(doc.path, _saver);
+    final parent = parentOf(doc.path);
+    if (parent != null) {
+      final schema = PropertySchema(backend, parent);
+      _schema = schema;
+      unawaited(schema.load());
+      _schemaChanges = widget.vaultChanges?.listen(schema.changed);
+      widget.pages.showsSchema(doc.path, schema);
+    }
     _links = PageLinks(
       backend: backend,
       path: doc.path,
@@ -253,6 +266,8 @@ class _PageBodyState extends State<PageBody> {
             editable: editable,
             asked: widget.pages.propertyAsked,
             notices: widget.notices,
+            schema: _schema,
+            folder: parent == null ? '' : fileNameOf(parent),
           ),
         ),
         notices: _conflictNotices(editable),
@@ -364,6 +379,12 @@ class _PageBodyState extends State<PageBody> {
   void dispose() {
     widget.pages.closed(widget.doc.path, _edits);
     widget.pages.hidesSaver(widget.doc.path, _saver);
+    final schema = _schema;
+    if (schema != null) {
+      widget.pages.hidesSchema(widget.doc.path, schema);
+      _schemaChanges?.cancel();
+      schema.dispose();
+    }
     widget.pages.reveal.removeListener(_revealAsked);
     widget.conflicts?.asked.removeListener(_compareAsked);
     _saver.leave();

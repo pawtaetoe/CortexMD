@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart';
+import '../../folder/property_types.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
@@ -185,6 +186,7 @@ class _FilterEditor extends StatelessWidget {
                 child: _FilterValue(
                   at: at,
                   filter: filter,
+                  choices: _choicesOf(filter.property, folder.schema.of(filter.property)),
                   onChanged: (value) => _set(
                     view,
                     at,
@@ -226,26 +228,37 @@ class _FilterEditor extends StatelessWidget {
   );
 }
 
-// The values a property is chosen from, as (stored, shown), or null when it is typed.
-List<(String, String)>? _choicesOf(String property) => switch (property) {
-  'status' => statuses,
-  'write_policy' => accessLevels,
-  _ => null,
-};
+// The values a property is chosen from, as (stored, shown), or null when it is typed: a
+// select's or multi-select's own choices.
+List<(String, String)>? _choicesOf(String property, PropertyDefinition? defined) =>
+    switch (property) {
+      'status' => statuses,
+      'write_policy' => accessLevels,
+      _ when defined?.type.hasChoices ?? false => [
+        for (final choice in defined!.choices) (choice, choice),
+      ],
+      _ => null,
+    };
 
-// What a filter compares with: a day from the picker, a status or agent access from a menu,
-// else text typed.
+// What a filter compares with: a day from the picker, a status, agent access or a choice from
+// a menu, else text typed.
 class _FilterValue extends StatelessWidget {
-  const _FilterValue({required this.at, required this.filter, required this.onChanged});
+  const _FilterValue({
+    required this.at,
+    required this.filter,
+    required this.choices,
+    required this.onChanged,
+  });
 
   final int at;
   final FolderViewFilter filter;
+  final List<(String, String)>? choices;
   final ValueChanged<String> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final value = filter.value ?? '';
-    final choices = _choicesOf(filter.property);
+    final choices = this.choices;
     return switch (takesOf(filter.condition)) {
       Takes.nothing => const SizedBox.shrink(),
       Takes.day => PickerField(

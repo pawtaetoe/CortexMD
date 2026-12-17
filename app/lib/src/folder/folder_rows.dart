@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../rust/api/saved_views.dart';
+import 'property_types.dart';
 
 // A sub-page with its frontmatter read; `relations` the pages its `[[link]]` properties
 // name, by key; `image` and `excerpt` its gallery card's, when asked for.
@@ -190,11 +191,35 @@ String statusLabel(String status) {
 String accessLabel(String value) =>
     accessLevels.where((each) => each.$1 == value).firstOrNull?.$2 ?? value;
 
-enum CellKind { status, access, tags, date, time, check, relation, list, text }
+enum CellKind {
+  status,
+  access,
+  tags,
+  date,
+  time,
+  check,
+  relation,
+  list,
+  text,
+  number,
+  select,
+  multi,
+}
 
-// A row's cell kind: a relation when its value is made of `[[links]]`.
-CellKind kindOf(FolderRow row, String key) =>
-    row.relations.containsKey(key) ? CellKind.relation : cellKind(key, row.properties[key]);
+// A row's cell kind: a relation when its value is made of `[[links]]`, else its property's
+// type when the page defines one, else what its key and value look like.
+CellKind kindOf(FolderRow row, String key, [PropertyDefinition? defined]) {
+  if (row.relations.containsKey(key)) return CellKind.relation;
+  return switch (defined?.type) {
+    PropertyType.number => CellKind.number,
+    PropertyType.select => CellKind.select,
+    PropertyType.multiSelect => CellKind.multi,
+    PropertyType.date => CellKind.date,
+    PropertyType.checkbox => CellKind.check,
+    PropertyType.text || PropertyType.url => CellKind.text,
+    null => cellKind(key, row.properties[key]),
+  };
+}
 
 CellKind cellKind(String key, Object? value) => switch (key) {
   'status' => CellKind.status,
@@ -233,11 +258,23 @@ List<String> tagsOf(Map<String, Object?> properties) => switch (properties['tags
   _ => const [],
 };
 
-// Keys that work as a select: status always, and any other key whose values are short plain
-// text with few distinct values (never dates, times, lists or yes/no).
+// Keys that work as a select: status always, the page's own selects, and any other key whose
+// values are short plain text with few distinct values (never dates, times, lists or yes/no).
 const _mostGroups = 12;
 
-List<String> groupKeys(List<FolderRow> rows) {
+List<String> groupKeys(List<FolderRow> rows, [List<PropertyDefinition> defined = const []]) {
+  final selects = [
+    for (final each in defined)
+      if (each.type == PropertyType.select) each.name,
+  ];
+  final others = [
+    for (final key in _groupable(rows))
+      if (!defined.any((each) => each.name == key)) key,
+  ];
+  return {'status', ...selects, ...others}.toList();
+}
+
+List<String> _groupable(List<FolderRow> rows) {
   final values = <String, Set<String>>{};
   final refused = <String>{};
   for (final row in rows) {
@@ -251,11 +288,10 @@ List<String> groupKeys(List<FolderRow> rows) {
       (values[key] ??= {}).add(cellText(value));
     }
   }
-  final keys = [
+  return [
     for (final MapEntry(:key, value: found) in values.entries)
       if (!refused.contains(key) && found.length <= _mostGroups && key != 'status') key,
   ]..sort(compareText);
-  return ['status', ...keys];
 }
 
 // A group of rows sharing a value of the grouping key; `value` '' holds those with none.
@@ -268,15 +304,15 @@ class RowGroup {
   final List<FolderRow> rows;
 }
 
-// Rows grouped by `key`, each keeping their order: for status the five in workflow order,
-// then other values by name, then "No status"; for other keys their values by name, then the
-// rows with none. Status always lists its five, so a card can move to any.
-List<RowGroup> groupRows(List<FolderRow> rows, String key) {
+// Rows grouped by `key`, each keeping their order: for status the five in workflow order, for
+// a select its `choices` in order, then other values by name, then the rows with none ("No
+// status"). Status and a select always list every choice, so a card can move to any.
+List<RowGroup> groupRows(List<FolderRow> rows, String key, [List<String> choices = const []]) {
   final byValue = <String, List<FolderRow>>{};
   for (final row in rows) {
     (byValue[cellText(row.properties[key])] ??= []).add(row);
   }
-  final known = key == 'status' ? [for (final status in statuses) status.$1] : <String>[];
+  final known = key == 'status' ? [for (final status in statuses) status.$1] : choices;
   final others = byValue.keys.where((value) => value.isNotEmpty && !known.contains(value)).toList()
     ..sort(compareText);
   String label(String value) => key == 'status'

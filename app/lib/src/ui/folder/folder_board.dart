@@ -1,5 +1,5 @@
-// The Kanban board: a column per value of the grouping property (the five statuses always
-// show), a card per sub-page with the properties the view shows. A card dragged to another
+// The Kanban board: a column per value of the grouping property (the five statuses, or every
+// choice of a select the page defines, always show), a card per sub-page with the properties the view shows. A card dragged to another
 // column takes its value; "No …" clears it. A card opens its page; its menu moves it from
 // the keyboard. "New" at a column's foot adds a page that starts with the column's value.
 import 'package:flutter/material.dart';
@@ -48,10 +48,10 @@ class _FolderBoardState extends State<FolderBoard> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
+    listenable: Listenable.merge([folder.rows, folder.view, folder.properties, folder.definitions]),
     builder: (context, _) {
       final key = groupOf(folder);
-      final groups = groupRows(folder.rows.value, key);
+      final groups = groupRows(folder.rows.value, key, folder.schema.of(key)?.choices ?? const []);
       _motion.update({
         for (final group in groups) group.value: [for (final row in group.rows) row.path],
       });
@@ -164,6 +164,7 @@ class _Column extends StatelessWidget {
                         child: _Card(
                           row: row,
                           shown: shown,
+                          folder: folder,
                           groups: groups,
                           current: group.value,
                           links: links,
@@ -191,6 +192,7 @@ class _Card extends StatelessWidget {
   const _Card({
     required this.row,
     required this.shown,
+    required this.folder,
     required this.groups,
     required this.current,
     required this.links,
@@ -199,6 +201,7 @@ class _Card extends StatelessWidget {
 
   final FolderRow row;
   final List<String> shown;
+  final FolderState folder;
   final List<RowGroup> groups;
   final String current;
   final FolderLinks links;
@@ -236,7 +239,12 @@ class _Card extends StatelessWidget {
               runSpacing: 4,
               children: [
                 for (final key in present)
-                  PropertyValue(row: row, name: key, onOpen: links.openPage),
+                  PropertyValue(
+                    row: row,
+                    name: key,
+                    onOpen: links.openPage,
+                    defined: folder.schema.of(key),
+                  ),
               ],
             ),
           ],

@@ -52,8 +52,8 @@ mod templates;
 
 pub use agent::{LoggedSession, NoteSlice, Outline, OutlineLink};
 pub use folder_view::{
-    FOLDER_VIEW_LIMIT, FolderListing, FolderViews, PagePreview, RelatedPage, ViewPage, ViewPages,
-    ViewQuery,
+    DeletedProperty, FOLDER_VIEW_LIMIT, FolderListing, FolderViews, PagePreview, RelatedPage,
+    ViewPage, ViewPages, ViewQuery,
 };
 pub use guest::ProjectedEdit;
 pub use mentions::{

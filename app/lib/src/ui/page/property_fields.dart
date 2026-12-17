@@ -1,10 +1,12 @@
 // The property bar's values (the React app's PropertyBar): status as a tinted chip chosen
 // from a menu, tags as chips with a field for more, and dates and times in the platform's
-// pickers. An emptied value removes its key; a value the Calendar can't read says so.
+// pickers; a page's own properties as typed text, chips from their choices, or a box. An
+// emptied value removes its key; a value the Calendar can't read says so.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
+import '../../folder/property_types.dart';
 import '../kit/app_date_picker.dart';
 import '../kit/app_time_picker.dart';
 import '../kit/popup.dart';
@@ -289,6 +291,178 @@ class TagChip extends StatelessWidget {
               child: Icon(Icons.close, size: 12, color: tone.ink.withAlpha(180)),
             ),
         ],
+      ),
+    );
+  }
+}
+
+// A choice as a soft chip, as tags show.
+class ChoiceChips extends StatelessWidget {
+  const ChoiceChips({super.key, required this.picked});
+
+  final List<String> picked;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 4,
+    runSpacing: 4,
+    children: [for (final choice in picked) TagChip(tag: choice)],
+  );
+}
+
+// A select's or multi-select's value: its chips, and a menu of the choices, each picked one
+// ticked. A select takes the choice picked; a multi-select adds or takes it out. "Clear"
+// empties it; "Edit choices…" opens the property.
+class ChoiceField extends StatelessWidget {
+  const ChoiceField({
+    super.key,
+    required this.label,
+    required this.choices,
+    required this.picked,
+    required this.many,
+    required this.onChanged,
+    this.onEditChoices,
+  });
+
+  final String label;
+  final List<String> choices;
+  final List<String> picked;
+  final bool many;
+  final ValueChanged<Object?> onChanged;
+  final VoidCallback? onEditChoices;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = picked.join(', ');
+    return _Field(
+      label: '$label: ${shown.isEmpty ? 'empty' : shown}. Change $label',
+      onPressed: (anchor) => showChoices(
+        anchor,
+        choices: choices,
+        picked: picked,
+        many: many,
+        onChanged: onChanged,
+        onEditChoices: onEditChoices,
+      ),
+      child: picked.isEmpty ? const _Empty() : ChoiceChips(picked: picked),
+    );
+  }
+}
+
+// The choices under `anchor`, the picked ones ticked (with any picked that are no longer a
+// choice); a multi-select's pick adds or takes one out.
+Future<void> showChoices(
+  BuildContext anchor, {
+  required List<String> choices,
+  required List<String> picked,
+  required bool many,
+  required ValueChanged<Object?> onChanged,
+  VoidCallback? onEditChoices,
+}) => showMenuFrom(anchor, [
+  for (final choice in {...choices, ...picked})
+    MenuEntry(
+      choice,
+      () => onChanged(many ? toggled(picked, choice) : choice),
+      checked: picked.contains(choice),
+    ),
+  if (choices.isEmpty) MenuEntry('No choices yet', () {}, enabled: false),
+  null,
+  if (picked.isNotEmpty) MenuEntry('Clear', () => onChanged(null)),
+  if (onEditChoices != null) MenuEntry('Edit choices…', onEditChoices),
+]);
+
+// A text, number or URL value typed in place; kept on Enter or on leaving the field. A number
+// that doesn't read as one isn't kept, and `onInvalid` says why.
+class TypedField extends StatefulWidget {
+  const TypedField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.type,
+    required this.onChanged,
+    required this.onInvalid,
+    this.autofocus = false,
+    this.focusNode,
+  });
+
+  final String label;
+  final String value;
+  final PropertyType type;
+  final ValueChanged<Object?> onChanged;
+  final ValueChanged<String> onInvalid;
+  final bool autofocus;
+  final FocusNode? focusNode;
+
+  @override
+  State<TypedField> createState() => _TypedFieldState();
+}
+
+class _TypedFieldState extends State<TypedField> {
+  late final _text = TextEditingController(text: widget.value);
+  late final _focus = widget.focusNode ?? FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_left);
+  }
+
+  // A value changed elsewhere shows, unless it is being typed over.
+  @override
+  void didUpdateWidget(TypedField old) {
+    super.didUpdateWidget(old);
+    if (widget.value != old.value && !_focus.hasFocus) _text.text = widget.value;
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_left);
+    if (widget.focusNode == null) _focus.dispose();
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _left() {
+    if (!_focus.hasFocus) _keep();
+  }
+
+  void _keep() {
+    final text = _text.text.trim();
+    if (text == widget.value.trim()) return;
+    if (text.isEmpty) return widget.onChanged(null);
+    if (widget.type != PropertyType.number) return widget.onChanged(text);
+    final number = numberOf(text);
+    number == null ? widget.onInvalid('“$text” isn’t a number.') : widget.onChanged(number);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final type = widget.type;
+    return Semantics(
+      label: widget.label,
+      textField: true,
+      child: TextField(
+        controller: _text,
+        focusNode: _focus,
+        autofocus: widget.autofocus,
+        keyboardType: switch (type) {
+          PropertyType.number => const TextInputType.numberWithOptions(decimal: true, signed: true),
+          PropertyType.url => TextInputType.url,
+          _ => TextInputType.text,
+        },
+        autocorrect: type == PropertyType.text,
+        enableSuggestions: type == PropertyType.text,
+        style: TextStyle(fontSize: Font.ui, color: palette.text),
+        cursorColor: palette.text,
+        onSubmitted: (_) => _keep(),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: 'Empty',
+          hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
+        ),
       ),
     );
   }

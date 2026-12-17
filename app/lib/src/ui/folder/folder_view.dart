@@ -296,17 +296,15 @@ class _ToolbarState extends State<_Toolbar> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // With saved views, each view's menu in the tabs sets its layout.
-              // The six layouts shrink to a narrow row, as the page menu's strip does.
+              // The six layouts scroll where the row is narrower than they are.
               if (!saved)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: ChoiceStrip<PageMode>(
-                    label: 'Show the page as',
-                    values: PageMode.values,
-                    nameOf: pageViewName,
-                    chosen: layout,
-                    onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
-                  ),
+                ChoiceStrip<PageMode>(
+                  label: 'Show the page as',
+                  values: PageMode.values,
+                  nameOf: pageViewName,
+                  chosen: layout,
+                  onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
+                  scrolls: true,
                 ),
               SizedBox(
                 width: 200,
@@ -374,7 +372,7 @@ class _GroupBy extends StatelessWidget {
         onPressed: () => showMenuFrom(anchor, [
           if (layout == PageMode.list)
             MenuEntry('No grouping', () => choose(null), checked: shown == null),
-          for (final key in groupKeys(folder.rows.value))
+          for (final key in groupKeys(folder.rows.value, folder.definitions.value))
             MenuEntry(columnLabel(key), () => choose(key), checked: key == shown),
         ]),
       ),
@@ -390,11 +388,12 @@ class _PlaceBy extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([folder.rows, folder.view]),
+    listenable: Listenable.merge([folder.rows, folder.view, folder.definitions]),
     builder: (context, _) {
-      final keys = dateKeys(folder.rows.value);
+      final defined = folder.definitions.value;
+      final keys = dateKeys(folder.rows.value, defined);
       if (keys.length < 2) return const SizedBox.shrink();
-      final shown = dateKeyOf(folder.rows.value, folder.view.value.group);
+      final shown = dateKeyOf(folder.rows.value, folder.view.value.group, defined);
       return Builder(
         builder: (anchor) => LabelButton(
           'Place by ${columnLabel(shown)}',

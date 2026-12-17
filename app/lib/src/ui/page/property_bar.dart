@@ -1,17 +1,23 @@
 // The page's properties under its title (the React app's PropertyBar): tags as chips, dates
-// and times in the platform's pickers, and status from a menu, each saved with the body. The
-// page menu's Properties and Add property open the same choices, pickers and fields here.
+// and times in the platform's pickers, and status from a menu, each saved with the body; then
+// the properties the page's parent gives its sub-pages, each edited by its type. The page
+// menu's Properties and Add property open the same choices, pickers and fields here.
 // app-core edits the frontmatter and refuses a value of the wrong shape, which shows under
 // the field. A page whose frontmatter can't be read says so instead.
 import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../editor/note_saver.dart';
+import '../../folder/property_types.dart';
 import '../../rust/api/app.dart';
+import '../../rust/api/saved_views.dart';
 import '../../state/notices.dart';
+import '../../state/property_schema.dart';
+import '../kit/app_checkbox.dart';
 import '../kit/app_select.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import 'property_editor.dart';
 import 'property_fields.dart';
 
 // A property the bar offers: its label and icon, and the key it needs a value for first.
@@ -26,6 +32,9 @@ const Map<String, _Offer> _offered = {
   'time': (label: 'Time', icon: Icons.schedule, requires: 'date'),
   'end_time': (label: 'End time', icon: Icons.schedule, requires: 'time'),
 };
+
+// What Add a property offers last, to make a property of the parent's own.
+const newPropertyKey = '';
 
 // A plain value as text; lists and maps are left to the Markdown source.
 String _scalar(Object? value) => switch (value) {
@@ -46,35 +55,57 @@ List<String> _tagsOf(Object? value) => switch (value) {
 bool _has(Map<String, Object?> properties, String key) =>
     key == 'tags' ? _tagsOf(properties[key]).isNotEmpty : _scalar(properties[key]).isNotEmpty;
 
-String propertyLabel(String key) => _offered[key]!.label;
+// The app's own name for a key, else the page's own property's name as given.
+String propertyLabel(String key) => _offered[key]?.label ?? key;
+
+IconData _iconOf(String key, List<PropertyDefinition> defined) =>
+    _offered[key]?.icon ??
+    propertyTypeIcon(
+      defined.where((each) => each.name == key).firstOrNull?.type ?? PropertyType.text,
+    );
 
 // The properties a page shows (those it has, and those being added), then those it can add:
-// End date and Time once it has a date, End time once it has a time.
+// End date and Time once it has a date, End time once it has a time; then its parent's own
+// properties, in their order.
 ({List<String> shown, List<String> missing}) offeredProperties(
   Map<String, Object?> properties, {
   Set<String> adding = const {},
+  List<PropertyDefinition> defined = const [],
 }) {
+  final keys = [..._offered.keys, for (final each in defined) each.name];
   final shown = [
-    for (final key in _offered.keys)
+    for (final key in keys)
       if (properties.containsKey(key) || adding.contains(key)) key,
   ];
   return (
     shown: shown,
     missing: [
-      for (final MapEntry(:key, value: offer) in _offered.entries)
-        if (!shown.contains(key) && (offer.requires == null || _has(properties, offer.requires!)))
+      for (final key in keys)
+        if (!shown.contains(key) &&
+            (_offered[key]?.requires == null || _has(properties, _offered[key]!.requires!)))
           key,
     ],
   );
 }
 
 // A property's value in words, '' when empty: a status's name, the tags, a date or time in
-// the locale's words.
-String propertyWords(BuildContext context, String key, Object? value) => switch (key) {
-  'status' => statuses[_scalar(value)] ?? _scalar(value),
-  'tags' => _tagsOf(value).join(', '),
-  'time' || 'end_time' => dateWords(context, DateKind.time, _scalar(value)),
-  _ => dateWords(context, DateKind.date, _scalar(value)),
+// the locale's words; a page's own property by its type.
+String propertyWords(
+  BuildContext context,
+  String key,
+  Object? value, [
+  PropertyDefinition? defined,
+]) => switch (defined?.type) {
+  PropertyType.date => dateWords(context, DateKind.date, _scalar(value)),
+  PropertyType.checkbox => value == true ? 'Checked' : 'Not checked',
+  PropertyType.multiSelect => pickedOf(value).join(', '),
+  null when _offered.containsKey(key) => switch (key) {
+    'status' => statuses[_scalar(value)] ?? _scalar(value),
+    'tags' => _tagsOf(value).join(', '),
+    'time' || 'end_time' => dateWords(context, DateKind.time, _scalar(value)),
+    _ => dateWords(context, DateKind.date, _scalar(value)),
+  },
+  _ => value is List ? pickedOf(value).join(', ') : _scalar(value),
 };
 
 // The earliest value `key` may hold for the Calendar to keep it (React's dateMinimum).
@@ -100,6 +131,8 @@ class PropertyBar extends StatefulWidget {
     this.editable = true,
     this.asked,
     this.notices,
+    this.schema,
+    this.folder = '',
   });
 
   final NoteSaver saver;
@@ -109,6 +142,10 @@ class PropertyBar extends StatefulWidget {
   final bool editable;
   // A property the page menu asked to change (adding it first if missing), by page.
   final ValueNotifier<({String path, String key})?>? asked;
+  // The properties the page's parent gives its sub-pages; none at the top level.
+  final PropertySchema? schema;
+  // The parent's name, as the property panel says it.
+  final String folder;
 
   @override
   State<PropertyBar> createState() => _PropertyBarState();
@@ -122,6 +159,13 @@ class _PropertyBarState extends State<PropertyBar> {
   // Each row, for the menus and pickers the page menu opens there.
   final _rows = <String, GlobalKey>{};
   final _tagsFocus = FocusNode(debugLabel: 'tags');
+  // The typed fields of the parent's own properties, for the keyboard to go to.
+  final _typed = <String, FocusNode>{};
+
+  List<PropertyDefinition> get _defined => widget.schema?.definitions.value ?? const [];
+
+  PropertyDefinition? _definitionOf(String key) =>
+      _offered.containsKey(key) ? null : widget.schema?.of(key);
 
   @override
   void initState() {
@@ -135,10 +179,14 @@ class _PropertyBarState extends State<PropertyBar> {
   void dispose() {
     widget.asked?.removeListener(_askedChanged);
     _tagsFocus.dispose();
+    for (final focus in _typed.values) {
+      focus.dispose();
+    }
     super.dispose();
   }
 
-  // Shows the property asked for, then opens its choices, its picker or its field.
+  // Shows the property asked for, then opens its choices, its picker or its field; the new
+  // property's key opens the panel that makes one.
   void _askedChanged() {
     final asked = widget.asked;
     final wanted = asked?.value;
@@ -146,22 +194,37 @@ class _PropertyBarState extends State<PropertyBar> {
       return;
     }
     asked!.value = null;
-    _show(wanted.key);
+    wanted.key == newPropertyKey ? _addOwn() : _show(wanted.key);
+  }
+
+  // A new property of the parent's, then its value, at once.
+  Future<void> _addOwn() async {
+    final schema = widget.schema;
+    if (schema == null) return;
+    final added = await addProperty(context, owner: schema, folder: widget.folder);
+    if (added != null && mounted) _show(added.name);
   }
 
   // Shows property `key` (adding it first if missing), then opens its choices, picker or field.
   void _show(String key) {
-    if (!_offered.containsKey(key)) return;
+    final defined = _definitionOf(key);
+    if (!_offered.containsKey(key) && defined == null) return;
     final properties = widget.saver.properties.value;
     if (properties == null) return;
     final added = !properties.containsKey(key);
-    if (added) setState(() => _adding.add(key));
+    // A box starts unchecked, so the page keeps it.
+    if (added && defined?.type == PropertyType.checkbox) {
+      _set(key, false);
+    } else if (added) {
+      setState(() => _adding.add(key));
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final row = _rows[key]?.currentContext;
       if (!mounted || row == null) return;
       await Scrollable.ensureVisible(row, alignment: 0.3);
       if (!mounted || !row.mounted) return;
       final values = widget.saver.properties.value ?? const {};
+      if (defined != null) return _open(row, defined, values[key]);
       switch (key) {
         case 'status':
           await showStatusChoices(row, _scalar(values[key]), (status) => _set(key, status));
@@ -178,6 +241,34 @@ class _PropertyBarState extends State<PropertyBar> {
           if (picked != null && mounted) _set(key, picked);
       }
     });
+  }
+
+  // Opens the editor of the parent's own property `defined` in its row.
+  Future<void> _open(BuildContext row, PropertyDefinition defined, Object? value) async {
+    final key = defined.name;
+    switch (defined.type) {
+      case PropertyType.select || PropertyType.multiSelect:
+        await showChoices(
+          row,
+          choices: defined.choices,
+          picked: pickedOf(value),
+          many: defined.type == PropertyType.multiSelect,
+          onChanged: (value) => _set(key, value),
+          onEditChoices: () => _edit(defined),
+        );
+      case PropertyType.date:
+        final picked = await pickDateValue(
+          row,
+          kind: DateKind.date,
+          label: key,
+          value: _scalar(value),
+        );
+        if (picked != null && mounted) _set(key, picked);
+      case PropertyType.checkbox:
+        break;
+      case PropertyType.text || PropertyType.number || PropertyType.url:
+        _typed[key]?.requestFocus();
+    }
   }
 
   void _set(String key, Object? value) {
@@ -203,18 +294,45 @@ class _PropertyBarState extends State<PropertyBar> {
     final value = properties[key];
     widget.saver.setProperty(key, null);
     widget.notices?.say(
-      'Removed ${_offered[key]!.label}.',
+      'Removed ${propertyLabel(key)}.',
       actionLabel: 'Undo',
       action: () async => mounted ? _set(key, value) : widget.saver.setProperty(key, value),
     );
   }
 
+  // The menu of the parent's own property, from its name.
+  void _menu(PropertyDefinition defined) {
+    final row = _rows[defined.name]?.currentContext;
+    final schema = widget.schema;
+    if (row == null || schema == null) return;
+    showPropertyMenu(
+      row,
+      owner: schema,
+      property: defined,
+      folder: widget.folder,
+      notices: widget.notices,
+    );
+  }
+
+  // The panel of the parent's own property, from its Edit choices….
+  void _edit(PropertyDefinition defined) {
+    final schema = widget.schema;
+    if (schema == null) return;
+    editProperty(context, owner: schema, property: defined, folder: widget.folder);
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return ValueListenableBuilder<Map<String, Object?>?>(
-      valueListenable: widget.saver.properties,
-      builder: (context, properties, _) {
+    final schema = widget.schema;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        widget.saver.properties,
+        ?schema?.definitions,
+        ?schema?.failure,
+      ]),
+      builder: (context, _) {
+        final properties = widget.saver.properties.value;
         if (properties == null) {
           return Padding(
             padding: const EdgeInsets.only(bottom: Space.lg),
@@ -224,7 +342,9 @@ class _PropertyBarState extends State<PropertyBar> {
             ),
           );
         }
-        final (:shown, :missing) = offeredProperties(properties, adding: _adding);
+        final defined = _defined;
+        final (:shown, :missing) = offeredProperties(properties, adding: _adding, defined: defined);
+        final failure = schema?.failure.value;
         return Padding(
           padding: const EdgeInsets.only(bottom: Space.lg),
           child: Column(
@@ -233,13 +353,30 @@ class _PropertyBarState extends State<PropertyBar> {
               for (final key in shown)
                 _PropertyRow(
                   key: _rows.putIfAbsent(key, GlobalKey.new),
-                  name: key,
+                  label: propertyLabel(key),
+                  icon: _iconOf(key, defined),
                   problem: _problems[key],
+                  onLabel: widget.editable && _definitionOf(key) != null
+                      ? () => _menu(_definitionOf(key)!)
+                      : null,
                   onRemove: widget.editable ? () => _remove(key, properties) : null,
                   child: _field(key, properties, fresh: !properties.containsKey(key)),
                 ),
-              if (missing.isNotEmpty && widget.editable)
-                _AddProperty(missing: missing, onAdd: _show),
+              if (widget.editable && (missing.isNotEmpty || schema != null))
+                _AddProperty(
+                  missing: missing,
+                  defined: defined,
+                  canMake: schema != null,
+                  onAdd: (key) => key == newPropertyKey ? _addOwn() : _show(key),
+                ),
+              if (failure != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    failure,
+                    style: TextStyle(fontSize: Font.small, color: palette.error),
+                  ),
+                ),
             ],
           ),
         );
@@ -248,6 +385,8 @@ class _PropertyBarState extends State<PropertyBar> {
   }
 
   Widget _field(String key, Map<String, Object?> properties, {required bool fresh}) {
+    final defined = _definitionOf(key);
+    if (defined != null) return _ownField(defined, properties[key], fresh: fresh);
     final label = _offered[key]!.label;
     return switch (key) {
       'status' => StatusField(
@@ -277,22 +416,67 @@ class _PropertyBarState extends State<PropertyBar> {
       ),
     };
   }
+
+  // A value of the parent's own property, by its type. A value written as another type shows
+  // as it is until it is changed here.
+  Widget _ownField(PropertyDefinition defined, Object? value, {required bool fresh}) {
+    final key = defined.name;
+    return switch (defined.type) {
+      PropertyType.select || PropertyType.multiSelect => ChoiceField(
+        label: key,
+        choices: defined.choices,
+        picked: pickedOf(value),
+        many: defined.type == PropertyType.multiSelect,
+        onChanged: (value) => _set(key, value),
+        onEditChoices: widget.editable ? () => _edit(defined) : null,
+      ),
+      PropertyType.date => DateField(
+        kind: DateKind.date,
+        label: key,
+        value: _scalar(value),
+        onChanged: (value) => _set(key, value.isEmpty ? null : value),
+      ),
+      PropertyType.checkbox => Align(
+        alignment: Alignment.centerLeft,
+        child: AppCheckbox(
+          value: value == true,
+          label: key,
+          onChanged: widget.editable ? (on) => _set(key, on) : null,
+        ),
+      ),
+      PropertyType.text || PropertyType.number || PropertyType.url => TypedField(
+        key: ValueKey(('typed', key)),
+        label: key,
+        value: value is List ? pickedOf(value).join(', ') : _scalar(value),
+        type: defined.type,
+        autofocus: fresh,
+        focusNode: _typed.putIfAbsent(key, () => FocusNode(debugLabel: key)),
+        onChanged: (value) => _set(key, value),
+        onInvalid: (problem) => setState(() => _problems[key] = problem),
+      ),
+    };
+  }
 }
 
-// A property's icon and name, then its value, then what was refused.
+// A property's icon and name, then its value, then what was refused. The name of one the
+// parent gives opens its menu.
 class _PropertyRow extends StatelessWidget {
   const _PropertyRow({
     super.key,
-    required this.name,
+    required this.label,
+    required this.icon,
     required this.problem,
     required this.onRemove,
     required this.child,
+    this.onLabel,
   });
 
-  final String name;
+  final String label;
+  final IconData icon;
   final String? problem;
   // None where the page can't change.
   final VoidCallback? onRemove;
+  final VoidCallback? onLabel;
   final Widget child;
 
   static const _labelWidth = 136.0;
@@ -301,7 +485,20 @@ class _PropertyRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final offer = _offered[name]!;
+    final name = Row(
+      children: [
+        Icon(icon, size: 15, color: palette.muted),
+        const SizedBox(width: Space.sm),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: Font.ui, color: palette.muted),
+          ),
+        ),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Column(
@@ -318,27 +515,28 @@ class _PropertyRow extends StatelessWidget {
                   constraints: BoxConstraints(
                     minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
                   ),
-                  child: Row(
-                    children: [
-                      Icon(offer.icon, size: 15, color: palette.muted),
-                      const SizedBox(width: Space.sm),
-                      Flexible(
-                        child: Text(
-                          offer.label,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                  child: onLabel == null
+                      ? name
+                      : Pressable(
+                          onPressed: onLabel,
+                          label: 'Property $label',
+                          padding: const EdgeInsets.only(right: Space.xs),
+                          child: ExcludeSemantics(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
+                              ),
+                              child: name,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
               Expanded(child: child),
               if (onRemove != null)
                 Pressable(
                   onPressed: onRemove,
-                  label: 'Remove ${offer.label}',
+                  label: 'Remove $label',
                   padding: const EdgeInsets.all(Space.sm),
                   child: Icon(Icons.close, size: 14, color: palette.faint),
                 ),
@@ -362,9 +560,17 @@ class _PropertyRow extends StatelessWidget {
 }
 
 class _AddProperty extends StatelessWidget {
-  const _AddProperty({required this.missing, required this.onAdd});
+  const _AddProperty({
+    required this.missing,
+    required this.defined,
+    required this.canMake,
+    required this.onAdd,
+  });
 
   final List<String> missing;
+  final List<PropertyDefinition> defined;
+  // Whether a new property of the parent's can be made here.
+  final bool canMake;
   final ValueChanged<String> onAdd;
 
   @override
@@ -374,7 +580,8 @@ class _AddProperty extends StatelessWidget {
     quiet: true,
     options: [
       for (final key in missing)
-        AppSelectOption(key, _offered[key]!.label, icon: _offered[key]!.icon),
+        AppSelectOption(key, propertyLabel(key), icon: _iconOf(key, defined)),
+      if (canMake) const AppSelectOption(newPropertyKey, 'New property…', icon: Icons.add),
     ],
     onChanged: onAdd,
   );

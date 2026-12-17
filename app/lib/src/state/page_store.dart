@@ -10,6 +10,7 @@ import '../editor/note_saver.dart';
 import '../editor/page_changes.dart';
 import '../rust/api/page.dart';
 import 'page_paths.dart';
+import 'property_schema.dart';
 
 @immutable
 sealed class PageState {
@@ -97,6 +98,18 @@ class PageStore {
     saver.setProperty(key, value);
     return true;
   }
+
+  // The properties each open page's parent gives its sub-pages, by the page's path.
+  final _schemas = <String, PropertySchema>{};
+
+  void showsSchema(String path, PropertySchema schema) => _schemas[path] = schema;
+
+  void hidesSchema(String path, PropertySchema schema) {
+    if (identical(_schemas[path], schema)) _schemas.remove(path);
+  }
+
+  // Those of the open page at `path`; null at the top level or when it isn't open.
+  PropertySchema? schemaOf(String path) => _schemas[path];
 
   // A property the page menu asked the open page to change, or add and change; the page
   // clears it.

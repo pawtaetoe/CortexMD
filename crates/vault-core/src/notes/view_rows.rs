@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::index::links::note_links;
 use crate::notes::calendar::is_date;
+use crate::notes::property_defs::{PropertyDef, same_name};
 use crate::notes::views::{Condition, ViewFilter, ViewSort};
 
 // The workflow's statuses in order, as a status column sorts.
@@ -86,16 +87,28 @@ impl ViewRow<'_> {
     }
 
     // The order of `self` before `other` by each sort in turn: a status in workflow order,
-    // numbers by value, other text any case, and empty values last either way.
-    pub fn compare(&self, other: &ViewRow, sorts: &[ViewSort]) -> Ordering {
+    // a select among `properties` in its choices' order, numbers by value, other text any case,
+    // and empty values last either way.
+    pub fn compare_with(
+        &self,
+        other: &ViewRow,
+        sorts: &[ViewSort],
+        properties: &[PropertyDef],
+    ) -> Ordering {
         sorts
             .iter()
-            .map(|sort| self.compare_by(other, sort))
+            .map(|sort| {
+                let choices = properties
+                    .iter()
+                    .find(|property| property.name == sort.property)
+                    .map_or(&[][..], |property| property.choices.as_slice());
+                self.compare_by(other, sort, choices)
+            })
             .find(|order| order.is_ne())
             .unwrap_or(Ordering::Equal)
     }
 
-    fn compare_by(&self, other: &ViewRow, sort: &ViewSort) -> Ordering {
+    fn compare_by(&self, other: &ViewRow, sort: &ViewSort, choices: &[String]) -> Ordering {
         let key = sort.property.as_str();
         let (a, b) = (self.sort_text(key), other.sort_text(key));
         match (a.is_empty(), b.is_empty()) {
@@ -108,6 +121,15 @@ impl ViewRow<'_> {
             _ if key == "status" => status_rank(&a)
                 .cmp(&status_rank(&b))
                 .then_with(|| compare_text(&a, &b)),
+            _ if !choices.is_empty() => {
+                let rank = |row: &ViewRow| {
+                    let first = row.texts(key).into_iter().next().unwrap_or_default();
+                    choice_rank(choices, &first)
+                };
+                rank(self)
+                    .cmp(&rank(other))
+                    .then_with(|| compare_text(&a, &b))
+            }
             (Some(Value::Number(x)), Some(Value::Number(y))) => {
                 let (x, y) = (x.as_f64().unwrap_or(0.0), y.as_f64().unwrap_or(0.0));
                 x.partial_cmp(&y).unwrap_or(Ordering::Equal)
@@ -140,6 +162,15 @@ fn push_texts(value: &Value, texts: &mut Vec<String>) {
 fn day_of(text: &str) -> Option<&str> {
     let day = text.trim().get(..10)?;
     is_date(day).then_some(day)
+}
+
+// A choice's place among `choices` (any case); one not among them after every choice.
+fn choice_rank(choices: &[String], value: &str) -> usize {
+    let value = value.trim();
+    choices
+        .iter()
+        .position(|choice| same_name(choice, value))
+        .unwrap_or(choices.len())
 }
 
 fn status_rank(status: &str) -> usize {
@@ -463,7 +494,7 @@ mod tests {
             .iter()
             .map(|(title, properties)| ViewRow { title, properties })
             .collect();
-        views.sort_by(|a, b| a.compare(b, sorts));
+        views.sort_by(|a, b| a.compare_with(b, sorts, &[]));
         views.iter().map(|row| row.title.to_owned()).collect()
     }
 

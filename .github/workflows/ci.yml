@@ -112,15 +112,66 @@ jobs:
       # Signed to run locally, not unsigned, so the Keychain knows the app by its signature, but
       # without the entitlements, as the App Group would ask for a development team. So shares,
       # which go through the App Group, aren't tested here.
+      # Bounded and verbose: flutter waits with no limit for a Simulator app's VM service, so an
+      # app that dies at launch, or a test that never ends, once held the job to its cap with no
+      # output. The app's own log streams to a file beside the verbose run's.
       - name: Integration tests on the Simulator
         working-directory: app
+        timeout-minutes: 25
         env:
           FLUTTER_XCODE_CODE_SIGN_STYLE: Manual
           FLUTTER_XCODE_CODE_SIGN_IDENTITY: '-'
           FLUTTER_XCODE_DEVELOPMENT_TEAM: ''
           FLUTTER_XCODE_PROVISIONING_PROFILE_SPECIFIER: ''
           FLUTTER_XCODE_CODE_SIGN_ENTITLEMENTS: ''
-        run: flutter test integration_test/ios_smoke_test.dart -d "${{ steps.simulator.outputs.udid }}"
+          UDID: ${{ steps.simulator.outputs.udid }}
+          LOGS: ${{ runner.temp }}/ios-test-logs
+        run: |
+          set -o pipefail
+          mkdir -p "$LOGS"
+          touch "$LOGS/started"
+          xcrun simctl spawn "$UDID" log stream --level debug --predicate 'process == "Runner"' \
+            > "$LOGS/runner-log-stream.txt" 2>&1 &
+          echo $! > "$LOGS/log-stream.pid"
+          flutter test integration_test/ios_smoke_test.dart -d "$UDID" --verbose --reporter expanded \
+            2>&1 | tee "$LOGS/flutter-test-verbose.txt"
+      # Always, so a pass stops the log stream too; uploaded only when the tests didn't pass.
+      - name: Collect the Simulator's logs
+        if: always() && steps.simulator.outputs.udid
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          LOGS: ${{ runner.temp }}/ios-test-logs
+        run: |
+          mkdir -p "$LOGS/crashes"
+          if [ -f "$LOGS/log-stream.pid" ]; then
+            read -r pid < "$LOGS/log-stream.pid"
+            kill "$pid" 2> /dev/null || true
+          fi
+          xcrun simctl listapps "$UDID" > "$LOGS/listapps.txt" 2>&1 || true
+          for kind in app data groups; do
+            echo "$kind: $(xcrun simctl get_app_container "$UDID" md.cortex.cortexmd "$kind" 2>&1)"
+          done > "$LOGS/app-container.txt"
+          xcrun simctl spawn "$UDID" log show --last 40m --style syslog \
+            --predicate 'process == "Runner"' > "$LOGS/runner-log-show.txt" 2>&1 || true
+          # The host's reports, where a Simulator app's crash lands, and the device's own.
+          for dir in "$HOME/Library/Logs/DiagnosticReports" \
+            "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Logs/CrashReporter"; do
+            [ -d "$dir" ] || continue
+            if [ -f "$LOGS/started" ]; then
+              find "$dir" -type f -newer "$LOGS/started" -exec cp {} "$LOGS/crashes/" \;
+            else
+              find "$dir" -type f -name 'Runner*' -exec cp {} "$LOGS/crashes/" \;
+            fi
+          done
+          ls -la "$LOGS" "$LOGS/crashes"
+      - name: Upload the Simulator's logs
+        if: (failure() || cancelled()) && steps.simulator.outputs.udid
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-logs
+          path: ${{ runner.temp }}/ios-test-logs
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Shut the Simulator down
         if: always() && steps.simulator.outputs.udid
         run: xcrun simctl shutdown "${{ steps.simulator.outputs.udid }}"

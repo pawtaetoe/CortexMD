@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 
 import '../calendar/calendar_dates.dart';
 import '../folder/folder_rows.dart';
+import '../folder/property_types.dart';
+import '../rust/api/saved_views.dart';
 import '../rust/api/views.dart';
 import 'calendar_state.dart';
 import 'folder_state.dart';
@@ -14,12 +16,14 @@ import 'folder_state.dart';
 const dateKey = 'date';
 
 // Keys whose every value is a `YYYY-MM-DD` day (the End date is no start), the date property
-// first, then by name; just the date property when no page has a day.
-List<String> dateKeys(List<FolderRow> rows) {
+// first, then by name; just the date property when no page has a day. The page's own
+// properties go by their type: a Date one is offered before any page has it, another never.
+List<String> dateKeys(List<FolderRow> rows, [List<PropertyDefinition> defined = const []]) {
+  final typed = {for (final each in defined) each.name: each.type == PropertyType.date};
   final days = <String, bool>{};
   for (final row in rows) {
     for (final MapEntry(:key, :value) in row.properties.entries) {
-      if (key == 'end' || value == null) continue;
+      if (key == 'end' || value == null || typed.containsKey(key)) continue;
       days[key] = (days[key] ?? true) && value is String && isDay(value);
     }
   }
@@ -27,13 +31,21 @@ List<String> dateKeys(List<FolderRow> rows) {
     for (final MapEntry(:key, value: all) in days.entries)
       if (all) key,
   };
-  return found.isEmpty ? const [dateKey] : orderColumns(found);
+  return orderColumns({
+    if (found.isEmpty) dateKey,
+    ...found,
+    for (final MapEntry(:key, value: isDate) in typed.entries)
+      if (isDate) key,
+  });
 }
 
-// The date property shown: the view's own `chosen` while pages have days in it, else the first
-// one they have.
-String dateKeyOf(List<FolderRow> rows, String? chosen) {
-  final keys = dateKeys(rows);
+// The date property shown: the view's own `chosen` while it is one, else the first.
+String dateKeyOf(
+  List<FolderRow> rows,
+  String? chosen, [
+  List<PropertyDefinition> defined = const [],
+]) {
+  final keys = dateKeys(rows, defined);
   return chosen != null && keys.contains(chosen) ? chosen : keys.first;
 }
 
@@ -42,6 +54,7 @@ class FolderCalendar extends CalendarState {
     cursor.value = day.value;
     folder.rows.addListener(_place);
     folder.view.addListener(_place);
+    folder.definitions.addListener(_place);
     _place();
   }
 
@@ -56,12 +69,14 @@ class FolderCalendar extends CalendarState {
   @override
   String get noun => 'page';
 
-  String get property => dateKeyOf(folder.rows.value, folder.view.value.group);
+  String get property =>
+      dateKeyOf(folder.rows.value, folder.view.value.group, folder.definitions.value);
 
   @override
   void dispose() {
     folder.rows.removeListener(_place);
     folder.view.removeListener(_place);
+    folder.definitions.removeListener(_place);
     noDate.dispose();
     super.dispose();
   }

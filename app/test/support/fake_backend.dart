@@ -1218,9 +1218,77 @@ class FakeBackend implements Backend {
   @override
   Future<FolderViewSet> folderViews(String path) async => FolderViewSet(
     views: [...?savedViews[path]],
+    properties: [...?propertyDefs[path]],
     warnings: [...?viewWarnings[path]],
     rev: _viewRevs[path],
   );
+
+  // Each page's own properties for its sub-pages, as its views file holds them.
+  final propertyDefs = <String, List<PropertyDefinition>>{};
+
+  // The pages directly inside `page`.
+  List<String> _children(String page) {
+    final inside = '${_key(page)}/';
+    return [
+      for (final child in pages[sideOf(page)]?.keys ?? const <String>[])
+        if (child.startsWith(inside) && !child.substring(inside.length).contains('/')) child,
+    ];
+  }
+
+  @override
+  Future<void> defineProperty(String path, PropertyDefinition property) async {
+    final defs = propertyDefs.putIfAbsent(path, () => []);
+    final at = defs.indexWhere((each) => each.name == property.name);
+    at < 0 ? defs.add(property) : defs[at] = property;
+    _viewRevs[path] = 'views-${++_viewRev}';
+  }
+
+  @override
+  Future<void> renameProperty(String path, {required String from, required String to}) async {
+    final defs = propertyDefs[path]!;
+    final at = defs.indexWhere((each) => each.name == from);
+    defs[at] = PropertyDefinition(name: to, kind: defs[at].kind, choices: defs[at].choices);
+    for (final child in _children(path)) {
+      final props = properties[child];
+      if (props == null || !props.containsKey(from)) continue;
+      properties[child] = {
+        for (final MapEntry(:key, :value) in props.entries)
+          if (key != from) key: value,
+        to: props[from],
+      };
+    }
+    _viewRevs[path] = 'views-${++_viewRev}';
+  }
+
+  @override
+  Future<DeletedFolderProperty> deleteProperty(String path, String name) async {
+    final defs = propertyDefs[path]!;
+    final at = defs.indexWhere((each) => each.name == name);
+    final property = defs.removeAt(at);
+    final values = <PropertyValueAt>[];
+    for (final child in _children(path)) {
+      final value = properties[child]?.remove(name);
+      if (value != null) values.add(PropertyValueAt(path: child, valueJson: jsonEncode(value)));
+    }
+    _viewRevs[path] = 'views-${++_viewRev}';
+    return DeletedFolderProperty(
+      property: property,
+      at: at,
+      views: [...?savedViews[path]],
+      values: values,
+    );
+  }
+
+  @override
+  Future<void> restoreProperty(String path, DeletedFolderProperty deleted) async {
+    propertyDefs.putIfAbsent(path, () => []).insert(deleted.at, deleted.property);
+    for (final value in deleted.values) {
+      properties.putIfAbsent(value.path, () => {})[deleted.property.name] = jsonDecode(
+        value.valueJson,
+      );
+    }
+    _viewRevs[path] = 'views-${++_viewRev}';
+  }
 
   @override
   Future<String?> saveFolderViews(String path, List<SavedFolderView> views, {String? rev}) async {
@@ -1294,6 +1362,11 @@ class FakeBackend implements Backend {
           child,
     ];
     const order = ['active', 'review', 'backlog', 'done', 'archived'];
+    // A select sorts in its choices' order, as vault-core does.
+    List<String>? choicesOf(String key) => propertyDefs[path]
+        ?.where((each) => each.name == key && each.kind == 'select')
+        .firstOrNull
+        ?.choices;
     int compare(
       (String, String, Map<String, Object?>) a,
       (String, String, Map<String, Object?>) b,
@@ -1302,7 +1375,10 @@ class FakeBackend implements Backend {
         final (x, y) = (valueOf(a, sort.property), valueOf(b, sort.property));
         if (x.isEmpty != y.isEmpty) return x.isEmpty ? 1 : -1;
         final (vx, vy) = (a.$3[sort.property], b.$3[sort.property]);
-        final byValue = sort.property == 'status'
+        final choices = choicesOf(sort.property);
+        final byValue = choices != null
+            ? choices.indexOf(x).compareTo(choices.indexOf(y))
+            : sort.property == 'status'
             ? order.indexOf(x).compareTo(order.indexOf(y))
             : vx is num && vy is num
             ? vx.compareTo(vy)

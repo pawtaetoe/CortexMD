@@ -7,7 +7,34 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `filter_of`, `filters_of`, `relation_of`, `row_of`, `rows_of`, `saved_view`, `sorts_of`, `view_of`
+// These functions are ignored because they are not marked as `pub`: `definition_of`, `filter_of`, `filters_of`, `property_def`, `relation_of`, `row_of`, `rows_of`, `saved_view`, `sorts_of`, `view_of`
+
+class DeletedFolderProperty {
+  final PropertyDefinition property;
+  final int at;
+  final List<SavedFolderView> views;
+  final List<PropertyValueAt> values;
+
+  const DeletedFolderProperty({
+    required this.property,
+    required this.at,
+    required this.views,
+    required this.values,
+  });
+
+  @override
+  int get hashCode => property.hashCode ^ at.hashCode ^ views.hashCode ^ values.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeletedFolderProperty &&
+          runtimeType == other.runtimeType &&
+          property == other.property &&
+          at == other.at &&
+          views == other.views &&
+          values == other.values;
+}
 
 class FolderViewFilter {
   final String property;
@@ -31,13 +58,19 @@ class FolderViewFilter {
 
 class FolderViewSet {
   final List<SavedFolderView> views;
+  final List<PropertyDefinition> properties;
   final List<String> warnings;
   final String? rev;
 
-  const FolderViewSet({required this.views, required this.warnings, this.rev});
+  const FolderViewSet({
+    required this.views,
+    required this.properties,
+    required this.warnings,
+    this.rev,
+  });
 
   @override
-  int get hashCode => views.hashCode ^ warnings.hashCode ^ rev.hashCode;
+  int get hashCode => views.hashCode ^ properties.hashCode ^ warnings.hashCode ^ rev.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -45,6 +78,7 @@ class FolderViewSet {
       other is FolderViewSet &&
           runtimeType == other.runtimeType &&
           views == other.views &&
+          properties == other.properties &&
           warnings == other.warnings &&
           rev == other.rev;
 }
@@ -83,6 +117,44 @@ class PageRelation {
           runtimeType == other.runtimeType &&
           property == other.property &&
           pages == other.pages;
+}
+
+class PropertyDefinition {
+  final String name;
+  final String kind;
+  final List<String> choices;
+
+  const PropertyDefinition({required this.name, required this.kind, required this.choices});
+
+  @override
+  int get hashCode => name.hashCode ^ kind.hashCode ^ choices.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PropertyDefinition &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          kind == other.kind &&
+          choices == other.choices;
+}
+
+class PropertyValueAt {
+  final String path;
+  final String valueJson;
+
+  const PropertyValueAt({required this.path, required this.valueJson});
+
+  @override
+  int get hashCode => path.hashCode ^ valueJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PropertyValueAt &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          valueJson == other.valueJson;
 }
 
 class RelatedPage {

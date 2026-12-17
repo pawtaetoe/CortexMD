@@ -23,6 +23,10 @@ String plainPath(String path) {
   return side == 'local' ? path : path.substring(side.length + 1);
 }
 
+// A page's file name without its folder or `.md` (`server:a/b.md` gives `b`).
+String fileNameOf(String path) =>
+    plainPath(path).split('/').last.replaceFirst(RegExp(r'\.md$'), '');
+
 // Whether `path` is a template: a page under its side's root `templates/` folder, in any case.
 bool isTemplate(String path) => plainPath(path).toLowerCase().startsWith('templates/');
 

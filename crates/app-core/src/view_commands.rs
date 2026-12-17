@@ -1,7 +1,10 @@
 // A page's saved folder views (docs/03 §4 item 3): the views in `<page>.views.yaml`, and the
 // sub-pages one of them keeps, filtered and sorted by vault-core from the index.
 
-use vault_core::{RelatedPage, SavedView, ViewFilter, ViewPage, ViewQuery, ViewSort};
+use vault_core::{
+    DeletedProperty, PropertyDef, RelatedPage, SavedView, VaultError, ViewFilter, ViewPage,
+    ViewQuery, ViewSort, YamlValue,
+};
 
 use crate::App;
 use crate::commands::{CommandResult, human, side_note, version_hash, writing};
@@ -9,12 +12,24 @@ use crate::sides::{Side, Sides};
 
 const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
-// A page's views; `rev` the views file's, None when it has none yet, to save over.
+// A page's views and its sub-pages' own properties; `rev` the views file's, None when it has
+// none yet, to save over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewSet {
     pub views: Vec<SavedView>,
+    pub properties: Vec<PropertyDef>,
     pub warnings: Vec<String>,
     pub rev: Option<String>,
+}
+
+// What deleting a property took, to put back: each sub-page's value as JSON, by its path in
+// the folder page's vault.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeletedEntry {
+    pub property: PropertyDef,
+    pub at: usize,
+    pub views: Vec<SavedView>,
+    pub values: Vec<(String, serde_json::Value)>,
 }
 
 // What a view asks for; `previews` adds each page's gallery card.
@@ -79,6 +94,100 @@ impl App {
     pub async fn view_pages(&self, path: String, request: ViewRequest) -> CommandResult<ViewList> {
         view_pages_on(&self.sides, path, request).await
     }
+
+    // Adds a property to the sub-pages of the page at `path`, or changes the type or choices
+    // of the one by its name.
+    pub async fn define_property(&self, path: String, property: PropertyDef) -> CommandResult<()> {
+        define_property_on(&self.sides, path, property).await
+    }
+
+    // Renames a property of the page's sub-pages, with every value and view naming it.
+    pub async fn rename_property(
+        &self,
+        path: String,
+        from: String,
+        to: String,
+    ) -> CommandResult<()> {
+        let (side, path) = side_note(&path)?;
+        writing(&self.sides, &side)?
+            .run(move |vault| vault.rename_property(&path, &from, &to, &human()))
+            .await??;
+        Ok(())
+    }
+
+    // Deletes a property of the page's sub-pages, with every value and view mention of it.
+    pub async fn delete_property(&self, path: String, name: String) -> CommandResult<DeletedEntry> {
+        delete_property_on(&self.sides, path, name).await
+    }
+
+    // Puts a deleted property back as `delete_property` took it.
+    pub async fn restore_property(&self, path: String, deleted: DeletedEntry) -> CommandResult<()> {
+        restore_property_on(&self.sides, path, deleted).await
+    }
+}
+
+async fn define_property_on(
+    sides: &Sides,
+    path: String,
+    property: PropertyDef,
+) -> CommandResult<()> {
+    let (side, path) = side_note(&path)?;
+    writing(sides, &side)?
+        .run(move |vault| vault.define_property(&path, &property, &human()))
+        .await??;
+    Ok(())
+}
+
+async fn delete_property_on(
+    sides: &Sides,
+    path: String,
+    name: String,
+) -> CommandResult<DeletedEntry> {
+    let (side, path) = side_note(&path)?;
+    let deleted = writing(sides, &side)?
+        .run(move |vault| vault.delete_property(&path, &name, &human()))
+        .await??;
+    let values = deleted
+        .values
+        .into_iter()
+        .map(|(path, value)| {
+            let json = serde_json::to_value(value).map_err(|_| VaultError::FrontmatterInvalid);
+            Ok((path, json?))
+        })
+        .collect::<vault_core::Result<_>>()?;
+    Ok(DeletedEntry {
+        property: deleted.property,
+        at: deleted.at,
+        views: deleted.views,
+        values,
+    })
+}
+
+async fn restore_property_on(
+    sides: &Sides,
+    path: String,
+    deleted: DeletedEntry,
+) -> CommandResult<()> {
+    let (side, path) = side_note(&path)?;
+    let values = deleted
+        .values
+        .into_iter()
+        .map(|(path, json)| {
+            let value = serde_json::from_value::<YamlValue>(json)
+                .map_err(|_| VaultError::FrontmatterInvalid);
+            Ok((path, value?))
+        })
+        .collect::<vault_core::Result<_>>()?;
+    let deleted = DeletedProperty {
+        property: deleted.property,
+        at: deleted.at,
+        views: deleted.views,
+        values,
+    };
+    writing(sides, &side)?
+        .run(move |vault| vault.restore_property(&path, &deleted, &human()))
+        .await??;
+    Ok(())
 }
 
 // The saved views of the page at `path`; a file that can't be read gives warnings.
@@ -90,6 +199,7 @@ async fn folder_views_on(sides: &Sides, path: String) -> CommandResult<ViewSet> 
         .await??;
     Ok(ViewSet {
         views: read.views,
+        properties: read.properties,
         warnings: read.warnings,
         rev: read.rev.map(|rev| rev.as_str().to_owned()),
     })
@@ -240,6 +350,43 @@ mod tests {
         let old = vault_core::RevHash::of(b"views: []\n").as_str().to_owned();
         let stale = save_folder_views_on(&sides, page, views, Some(old)).await;
         assert_eq!(stale.unwrap_err().code(), ErrorCode::StaleRev);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_deleted_property_comes_back_through_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let sides = sides(&dir);
+        let page = "server:work.md".to_owned();
+        let effort = PropertyDef {
+            name: "Effort".into(),
+            kind: vault_core::PropertyKind::Number,
+            choices: Vec::new(),
+        };
+        sides
+            .get(&Side::Server)
+            .run(|vault| {
+                let path = vault_core::VaultPath::parse("work/a.md").unwrap();
+                let edits = [("Effort", Some(YamlValue::from(2.5)))];
+                vault.edit_properties(&path, &edits, &human())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        define_property_on(&sides, page.clone(), effort.clone())
+            .await
+            .unwrap();
+        let deleted = delete_property_on(&sides, page.clone(), "Effort".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            deleted.values,
+            [("work/a.md".to_owned(), serde_json::json!(2.5))]
+        );
+        restore_property_on(&sides, page.clone(), deleted)
+            .await
+            .unwrap();
+        let set = folder_views_on(&sides, page).await.unwrap();
+        assert_eq!(set.properties, [effort]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

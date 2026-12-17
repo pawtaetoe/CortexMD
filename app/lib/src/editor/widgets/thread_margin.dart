@@ -4,10 +4,10 @@
 // own line's text and the hovered thread, so neither rebuilds the row.
 import 'package:flutter/material.dart';
 
-import '../../ui/motion.dart';
-import '../../ui/pressable.dart';
-import '../../ui/selector.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/selector.dart';
+import '../../ui/kit/tokens.dart';
 import '../line_text_controller.dart';
 import '../review.dart';
 

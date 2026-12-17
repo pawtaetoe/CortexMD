@@ -2,7 +2,7 @@
 // on and wrap round, Home and End jump, Escape closes and the focus goes back to the button
 // that opened it; a disabled entry says so; a long label isn't cut at double text size; on a
 // phone the menu rises as a sheet.
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

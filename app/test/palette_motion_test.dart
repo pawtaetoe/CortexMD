@@ -2,7 +2,7 @@
 // `Motion.overlay`, with nothing growing or sliding.
 import 'package:cortexmd/src/state/palette_state.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/motion.dart';
+import 'package:cortexmd/src/ui/kit/motion.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -6,11 +6,11 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github.dart';
 import '../../rust/api/people.dart';
-import '../buttons.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/buttons.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'issue_parts.dart';
 import 'pick_row.dart';
 

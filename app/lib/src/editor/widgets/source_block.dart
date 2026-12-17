@@ -5,8 +5,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import 'atom_block.dart';
 import 'diagram_view.dart';

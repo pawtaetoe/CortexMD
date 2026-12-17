@@ -10,15 +10,15 @@ import '../../rust/api/sharing.dart';
 import '../../state/notices.dart';
 import '../../state/share_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../layout.dart';
-import '../menu_button.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/menu_button.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import 'link_rows.dart';
 
 Future<void> showShareDialog(BuildContext context, Workspace workspace, String path) =>

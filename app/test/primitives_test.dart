@@ -2,10 +2,10 @@
 // takes a finger's hit area at any width, and the tag tones read at 4.5:1 or more.
 import 'dart:math' as math;
 
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/layout.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

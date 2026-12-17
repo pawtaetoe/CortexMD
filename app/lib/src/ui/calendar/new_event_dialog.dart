@@ -7,12 +7,12 @@ import '../../core/backend.dart';
 import '../../state/calendar_list.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../menu_button.dart';
+import '../kit/buttons.dart';
+import '../kit/menu_button.dart';
 import '../page/property_fields.dart';
-import '../popup.dart';
+import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 // The new event's path and title, or null when cancelled. `into` is the calendar the picker
 // starts at (a calendar's path, or `CalendarList.myEvents`), else the last one used.

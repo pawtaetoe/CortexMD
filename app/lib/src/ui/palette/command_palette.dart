@@ -9,10 +9,10 @@ import 'package:flutter/services.dart';
 import '../../state/palette_state.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
-import '../motion.dart';
-import '../selector.dart';
+import '../kit/motion.dart';
+import '../kit/selector.dart';
 import '../title_morph.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 const _panelWidth = 576.0;
 const _resultExtent = 52.0;

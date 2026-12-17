@@ -5,13 +5,13 @@ import 'package:flutter/material.dart';
 
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 
 // The title, the repository filter and the actions, then `options`, then `body`.
 class SectionFrame extends StatelessWidget {

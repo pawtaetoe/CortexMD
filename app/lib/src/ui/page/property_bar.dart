@@ -8,8 +8,8 @@ import 'package:flutter/material.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../editor/note_saver.dart';
 import '../../rust/api/app.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'property_fields.dart';
 
 // A property the bar offers: its label and icon, and the key it needs a value for first.

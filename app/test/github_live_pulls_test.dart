@@ -6,7 +6,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/github/branches_view.dart';
 import 'package:cortexmd/src/ui/github/merge_box.dart';
 import 'package:cortexmd/src/ui/github/new_pull_dialog.dart';
@@ -15,7 +15,7 @@ import 'package:cortexmd/src/ui/github/pull_conversation.dart';
 import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

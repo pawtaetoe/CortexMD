@@ -11,7 +11,7 @@ import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';

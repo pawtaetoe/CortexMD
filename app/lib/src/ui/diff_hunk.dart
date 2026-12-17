@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
-import 'tokens.dart';
+import 'kit/tokens.dart';
 
 const _plainSpoken = {'removed': 'Removed:', 'added': 'Added:'};
 

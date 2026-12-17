@@ -9,11 +9,11 @@ import '../../rust/api/github.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../github/link_repos.dart';
-import '../popup.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/tokens.dart';
 import 'settings_parts.dart';
 
 String _tokenWords(String token) => switch (token) {

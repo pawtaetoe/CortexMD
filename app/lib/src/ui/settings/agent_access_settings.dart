@@ -8,8 +8,8 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/agents.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/tokens.dart';
 import 'settings_parts.dart';
 
 const _minPort = 1024;

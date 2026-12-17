@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_code.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'code_parts.dart';
 import 'diff_view.dart' show diffMono;
 import 'markdown_text.dart';

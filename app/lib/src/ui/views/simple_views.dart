@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../layout.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 class ViewColumn extends StatelessWidget {
   const ViewColumn({super.key, this.title, required this.children, this.trailing});

@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
-import 'motion.dart';
+import 'kit/motion.dart';
 
 // A click this long before the page shows no longer morphs (the read took a while).
 const _stale = Duration(seconds: 2);

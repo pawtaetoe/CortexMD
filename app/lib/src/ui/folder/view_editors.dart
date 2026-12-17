@@ -7,11 +7,11 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../page/property_fields.dart' show DateKind, PickerField;
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 const _title = 'title';
 

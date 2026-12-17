@@ -11,7 +11,7 @@ import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';

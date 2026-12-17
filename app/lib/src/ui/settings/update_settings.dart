@@ -3,9 +3,9 @@
 import 'package:flutter/material.dart';
 
 import '../../state/updates.dart';
-import '../buttons.dart';
-import '../motion.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/motion.dart';
+import '../kit/tokens.dart';
 import 'settings_parts.dart';
 
 class UpdateRows extends StatelessWidget {

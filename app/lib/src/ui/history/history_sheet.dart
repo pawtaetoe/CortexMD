@@ -8,10 +8,10 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../motion.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 const _sheetWidth = 360.0;
 

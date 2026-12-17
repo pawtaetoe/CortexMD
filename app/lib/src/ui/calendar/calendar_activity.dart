@@ -6,9 +6,9 @@ import 'package:flutter/services.dart';
 
 import '../../rust/api/views.dart';
 import '../../state/workspace.dart';
-import '../popup.dart';
+import '../kit/popup.dart';
 import '../spaces/changes_view.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import '../views/simple_views.dart';
 
 Future<void> showCalendarActivity(

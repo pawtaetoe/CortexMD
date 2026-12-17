@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 // The statuses offered, as React's STATUSES.
 const statuses = {

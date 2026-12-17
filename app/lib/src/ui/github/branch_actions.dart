@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../confirm.dart';
-import '../menu_button.dart';
-import '../popup.dart';
+import '../kit/menu_button.dart';
+import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'lock_parts.dart';
 import 'lock_scope.dart';
 

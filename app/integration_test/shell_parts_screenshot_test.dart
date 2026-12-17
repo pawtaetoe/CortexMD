@@ -14,7 +14,7 @@ import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';

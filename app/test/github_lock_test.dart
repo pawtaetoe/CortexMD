@@ -4,7 +4,7 @@
 import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/github/admin_view.dart';
 import 'package:cortexmd/src/ui/github/issue_detail.dart';
 import 'package:cortexmd/src/ui/github/issue_pickers.dart';
@@ -14,8 +14,8 @@ import 'package:cortexmd/src/ui/github/lock_parts.dart';
 import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
 import 'package:cortexmd/src/ui/github/run_detail.dart';
-import 'package:cortexmd/src/ui/popup.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

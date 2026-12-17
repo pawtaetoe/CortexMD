@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 
 import '../../state/sync_watch.dart';
 import '../../state/workspace.dart';
-import '../motion.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 const _slot = 22.0;
 

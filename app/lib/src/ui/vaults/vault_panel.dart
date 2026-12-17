@@ -7,12 +7,12 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/vaults.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 // `picking` opens the folder picker at once, as the palette's Open notes folder… does.
 Future<void> showVaultPanel(BuildContext context, Workspace workspace, {bool picking = false}) =>

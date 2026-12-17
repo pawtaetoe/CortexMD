@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/spaces.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../diff_hunk.dart';
-import '../motion.dart';
-import '../pressable.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import '../views/simple_views.dart';
 
 class ChangesView extends StatelessWidget {

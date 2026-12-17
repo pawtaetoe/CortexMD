@@ -9,13 +9,13 @@ import '../core/backend.dart';
 import '../state/appearance.dart';
 import '../state/updates.dart';
 import '../state/workspace.dart';
-import 'motion.dart';
+import 'kit/motion.dart';
 import 'layout.dart';
-import 'pressable.dart';
+import 'kit/pressable.dart';
 import 'shell.dart';
-import 'tokens.dart';
+import 'kit/tokens.dart';
 import 'vaults/vault_panel.dart';
-import 'wheel_scroll.dart';
+import 'kit/wheel_scroll.dart';
 
 // The pickers' corners, a little rounder than a menu's.
 const _pickerRadius = 10.0;

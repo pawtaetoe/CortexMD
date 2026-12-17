@@ -8,10 +8,10 @@ import 'package:flutter/services.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
-import '../list_motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/list_motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 

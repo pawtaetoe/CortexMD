@@ -7,11 +7,11 @@ import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
-import '../popup.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
+import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'lock_parts.dart';
 import 'lock_scope.dart';
 

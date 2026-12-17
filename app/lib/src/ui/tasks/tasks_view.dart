@@ -10,16 +10,16 @@ import '../../state/page_paths.dart';
 import '../../state/tabs_state.dart';
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
 import '../keys.dart';
 import '../layout.dart';
-import '../list_motion.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/list_motion.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import 'new_task_dialog.dart';
 
 class TasksView extends StatefulWidget {

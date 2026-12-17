@@ -5,12 +5,12 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/views.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../menu_button.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/buttons.dart';
+import '../kit/menu_button.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 String colourName(String name) => '${name[0].toUpperCase()}${name.substring(1)}';
 

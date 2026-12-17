@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../../state/phone_nav.dart';
 import '../../state/workspace.dart' show readOnlyVaultHint;
-import '../motion.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 
 // The bar's parts: the least it takes, a soft pill behind each icon, the icon, and the gap
 // between them and the name. The pill and icon grow with the reader's text size.

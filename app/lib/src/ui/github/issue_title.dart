@@ -3,8 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 class IssueTitle extends StatefulWidget {
   const IssueTitle({

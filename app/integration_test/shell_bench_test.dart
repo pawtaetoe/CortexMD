@@ -24,7 +24,7 @@ import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';

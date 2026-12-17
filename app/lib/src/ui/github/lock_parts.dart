@@ -9,9 +9,9 @@ import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/repo_locks.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../motion.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/motion.dart';
+import '../kit/tokens.dart';
 
 const readOnlyTip = 'Read only. Unlock it to make changes.';
 

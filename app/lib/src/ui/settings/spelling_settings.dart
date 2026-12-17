@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/spell.dart';
 import '../../state/spelling.dart';
-import '../menu_button.dart';
-import '../popup.dart';
-import '../tokens.dart';
+import '../kit/menu_button.dart';
+import '../kit/popup.dart';
+import '../kit/tokens.dart';
 import 'language_names.dart';
 import 'settings_parts.dart';
 

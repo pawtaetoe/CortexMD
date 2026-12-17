@@ -12,7 +12,7 @@ import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/vault_notices.dart';
 import 'package:cortexmd/src/ui/app.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';

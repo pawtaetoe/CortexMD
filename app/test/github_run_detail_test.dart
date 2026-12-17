@@ -4,11 +4,11 @@
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/github/log_view.dart';
 import 'package:cortexmd/src/ui/github/run_detail.dart';
 import 'package:cortexmd/src/ui/github/runs_view.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

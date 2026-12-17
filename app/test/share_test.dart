@@ -3,8 +3,8 @@
 // confirm, the move preview, and what opening the dialog redraws.
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/workspace.dart';
-import 'package:cortexmd/src/ui/buttons.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';

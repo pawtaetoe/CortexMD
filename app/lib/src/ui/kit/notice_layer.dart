@@ -5,8 +5,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../state/notices.dart';
-import 'layout.dart';
+import '../../state/notices.dart';
+import '../layout.dart';
 import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';

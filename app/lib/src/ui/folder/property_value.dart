@@ -6,8 +6,8 @@ import 'package:flutter/material.dart';
 import '../../folder/folder_rows.dart';
 import '../../rust/api/saved_views.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'folder_table.dart';
 
 typedef OpenPage = void Function(String path, String title);

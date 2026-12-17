@@ -14,15 +14,15 @@ import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
-import '../flip.dart';
+import '../kit/flip.dart';
 import '../keys.dart';
 import '../layout.dart';
-import '../motion.dart';
+import '../kit/motion.dart';
 import '../presence_marks.dart';
-import '../pressable.dart';
-import '../selector.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
 import '../title_morph.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 const _indent = 14.0;
 // As wide as the smallest hit area, so the caret is easy to hit.

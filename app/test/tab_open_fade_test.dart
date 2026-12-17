@@ -1,7 +1,7 @@
 // A tab opened since the last change fades in, once; the tabs already open, and any left
 // after a close, don't.
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/flip.dart';
+import 'package:cortexmd/src/ui/kit/flip.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

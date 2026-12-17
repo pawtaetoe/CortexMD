@@ -10,7 +10,7 @@ import '../../editor/widgets/inline_look.dart';
 import '../../editor/widgets/page_embed_block.dart';
 import '../../rust/api/review.dart' show EditAccess;
 import '../../state/workspace.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 class MarkdownText extends StatefulWidget {
   const MarkdownText({super.key, required this.workspace, required this.markdown});

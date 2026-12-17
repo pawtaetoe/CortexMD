@@ -8,9 +8,9 @@ import '../rust/api/vaults.dart';
 import '../state/sync_watch.dart';
 import '../state/vault_notices.dart';
 import '../state/workspace.dart';
-import 'buttons.dart';
+import 'kit/buttons.dart';
 import 'page/conflict_notices.dart';
-import 'tokens.dart';
+import 'kit/tokens.dart';
 
 // Pages listed before "and N more".
 const _shown = 5;

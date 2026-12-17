@@ -6,9 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
 import '../state/presence_state.dart';
-import 'motion.dart';
-import 'selector.dart';
-import 'tokens.dart';
+import 'kit/motion.dart';
+import 'kit/selector.dart';
+import 'kit/tokens.dart';
 
 typedef Editing = ValueListenable<Map<String, List<PageEditor>>>;
 

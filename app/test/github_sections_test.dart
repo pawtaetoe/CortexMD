@@ -11,8 +11,8 @@ import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pull_parts.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
 import 'package:cortexmd/src/ui/github/runs_view.dart';
-import 'package:cortexmd/src/ui/popup.dart';
-import 'package:cortexmd/src/ui/skeleton.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
+import 'package:cortexmd/src/ui/kit/skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

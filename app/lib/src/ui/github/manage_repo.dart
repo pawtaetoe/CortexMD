@@ -2,7 +2,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../state/workspace.dart';
-import '../popup.dart';
+import '../kit/popup.dart';
 
 void manageRepo(BuildContext anchor, Workspace workspace, List<String> repos) {
   if (repos.length == 1) {

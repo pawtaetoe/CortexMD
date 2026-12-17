@@ -4,9 +4,9 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/layout.dart';
-import '../../ui/motion.dart';
-import '../../ui/selector.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/selector.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 

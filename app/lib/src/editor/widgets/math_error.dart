@@ -1,9 +1,9 @@
 // Why a formula won't draw: plain words first, and RaTeX's own words behind "Details".
 import 'package:flutter/widgets.dart';
 
-import '../../ui/motion.dart';
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../reveal_slide.dart';
 
 class MathError extends StatefulWidget {

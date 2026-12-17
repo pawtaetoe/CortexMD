@@ -8,10 +8,10 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 
 const _rowExtent = 48.0;
 const _shownRows = 8;

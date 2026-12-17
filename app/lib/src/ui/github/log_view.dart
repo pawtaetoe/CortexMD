@@ -10,12 +10,12 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../pressable.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import 'run_parts.dart';
 import 'section_parts.dart';
 

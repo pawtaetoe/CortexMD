@@ -14,10 +14,10 @@ import '../../state/page_paths.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 
 // Crumbs shown in full; a longer trail keeps the first and the last two.
 const _maxCrumbs = 4;

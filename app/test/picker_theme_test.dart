@@ -2,9 +2,9 @@
 // growing its body open with a fade and easing it shut.
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
-import 'package:cortexmd/src/ui/motion.dart';
+import 'package:cortexmd/src/ui/kit/motion.dart';
 import 'package:cortexmd/src/ui/shell.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

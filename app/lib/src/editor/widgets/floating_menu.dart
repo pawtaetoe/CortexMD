@@ -6,9 +6,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui/layout.dart';
-import '../../ui/motion.dart';
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 
 // `child` placed under `anchor` (in the layer's coordinates), or over it when it doesn't
 // fit below, kept inside the layer. It pops open as it first shows.

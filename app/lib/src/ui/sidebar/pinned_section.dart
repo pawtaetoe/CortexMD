@@ -11,11 +11,11 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
 import '../page/page_menu.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
 import '../title_morph.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
 

@@ -8,12 +8,12 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/spaces.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../diff_hunk.dart';
-import '../motion.dart';
-import '../pressable.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 
 enum KeptSide { mine, theirs }
 

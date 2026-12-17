@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
 import '../settings/settings_parts.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import 'diff_view.dart';
 import 'review_bar.dart';
 

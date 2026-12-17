@@ -1,7 +1,7 @@
 // Hit areas: a small Pressable grows to 24 px on a computer and a finger's size on a phone
 // with transparent padding, and Android's touch target is 48.
 import 'package:cortexmd/src/ui/layout.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

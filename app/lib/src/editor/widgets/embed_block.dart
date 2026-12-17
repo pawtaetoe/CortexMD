@@ -8,8 +8,8 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/app.dart';
 import '../../rust/api/files.dart';
-import '../../ui/motion.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_backend.dart';
 import '../editor_controller.dart';
 

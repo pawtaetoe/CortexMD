@@ -8,7 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-import '../ui/motion.dart';
+import '../ui/kit/motion.dart';
 import 'line_handle.dart';
 
 class RevealSlide extends ChangeNotifier {

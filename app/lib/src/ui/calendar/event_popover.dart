@@ -15,12 +15,12 @@ import '../../rust/api/views.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../github/github_words.dart';
-import '../popup.dart';
-import '../skeleton.dart';
+import '../kit/popup.dart';
+import '../kit/skeleton.dart';
 import '../spaces/changes_view.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 Future<void> showEventPopover(BuildContext anchor, Workspace workspace, CalendarEvent event) =>
     showPopoverFrom<void>(

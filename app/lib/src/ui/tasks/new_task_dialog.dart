@@ -5,12 +5,12 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../page/property_fields.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 // The page the task went to and its title, or null when cancelled.
 Future<(String, String)?> showNewTask(BuildContext context, Workspace workspace) =>

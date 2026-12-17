@@ -2,7 +2,7 @@
 // Settings → Advanced → GitHub's repository rows with their two switches and Link a
 // repository….
 import 'package:cortexmd/src/rust/api/spaces.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';

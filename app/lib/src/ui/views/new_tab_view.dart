@@ -8,9 +8,9 @@ import '../../state/recents.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
-import '../pressable.dart';
+import '../kit/pressable.dart';
 import '../title_morph.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'simple_views.dart';
 
 // Recent pages listed, as many as the palette keeps.

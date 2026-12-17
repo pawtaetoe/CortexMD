@@ -4,11 +4,11 @@
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../pressable.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 
 class SettingsSection extends StatelessWidget {
   const SettingsSection({super.key, required this.title, this.note, required this.children});

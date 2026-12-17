@@ -10,12 +10,12 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../github/link_repos.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
 import '../spaces/space_dialogs.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'sync_mark.dart';
 import 'tree_row.dart';
 

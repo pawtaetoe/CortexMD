@@ -1,0 +1,4 @@
+// Flutter's settings for the Share Extension, without the Runner's Pods: the app's version and
+// build number, which an extension must match, and the build folder and architectures, so the
+// extension builds beside the Runner and finds Flutter.framework there.
+#include "../Flutter/Generated.xcconfig"

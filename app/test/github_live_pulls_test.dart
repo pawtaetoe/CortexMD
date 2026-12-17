@@ -375,17 +375,88 @@ void main() {
       expect(find.textContaining('had recent pushes'), findsNothing);
     });
 
-    testWidgets('Compare & pull request opens the dialog with that branch', (tester) async {
+    testWidgets('Create pull request makes it at once with the dialog’s defaults', (tester) async {
       final fake = await _openPulls(tester, backend: pushedRecently());
-      await tester.tap(_in(PullsView, 'Compare & pull request'));
+      await tester.tap(_in(PullsView, 'Create pull request'));
       await tester.pumpAndSettle();
+      expect(find.byType(PanelCard), findsNothing);
+      final made = fake.github.createdPulls.single;
+      expect(
+        (made.repo, made.base, made.head, made.title, made.body, made.draft),
+        ('octo/notes', 'main', 'fix/typo', 'Fix/typo', '', false),
+      );
+      // The new pull request is open, and its banner is gone.
+      expect(find.byType(PullDetailPane), findsOneWidget);
+      expect(find.textContaining('fix/typo had'), findsNothing);
+    });
+
+    testWidgets('Edit first… opens the dialog with that branch', (tester) async {
+      final fake = await _openPulls(tester, backend: pushedRecently());
+      await tester.tap(_in(PullsView, 'Edit first…'));
+      await tester.pumpAndSettle();
+      expect(fake.github.createdPulls, isEmpty);
       expect(find.widgetWithText(LabelButton, 'fix/typo'), findsOneWidget);
       await tester.tap(_inPanel('Create pull request'));
       await tester.pumpAndSettle();
       expect(fake.github.createdPulls.single.head, 'fix/typo');
-      // The new pull request is open, and its banner is gone.
       expect(find.byType(PullDetailPane), findsOneWidget);
       expect(find.textContaining('fix/typo had'), findsNothing);
+    });
+
+    testWidgets('a read-only repository opens the dialog rather than making the pull request', (
+      tester,
+    ) async {
+      final fake = pushedRecently()..github.readOnly.add('octo/notes');
+      await _openPulls(tester, backend: fake);
+      await tester.tap(_in(PullsView, 'Create pull request'));
+      // The dialog's lock note keeps animating, so it never settles.
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(PanelCard), findsOneWidget);
+      expect(
+        tester
+            .widget<LabelButton>(
+              find.descendant(
+                of: find.byType(PanelCard),
+                matching: find.widgetWithText(LabelButton, 'Create pull request'),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(fake.github.createdPulls, isEmpty);
+    });
+
+    testWidgets('a refusal shows as a notice and keeps the banner', (tester) async {
+      final fake = pushedRecently()..github.writeFailures['createPull'] = _denied('Pull requests');
+      await _openPulls(tester, backend: fake);
+      await tester.tap(_in(PullsView, 'Create pull request'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('give it Pull requests: Read and write.'), findsOneWidget);
+      expect(fake.github.createdPulls, isEmpty);
+      expect(find.textContaining('fix/typo had'), findsOneWidget);
+    });
+
+    testWidgets('with no default branch to compare with, it says so and makes nothing', (
+      tester,
+    ) async {
+      final fake = pushedRecently();
+      // The default branch can't be told.
+      fake.github.branchList = [
+        for (final branch in fake.github.branchList)
+          BranchInfo(
+            repo: branch.repo,
+            name: branch.name,
+            sha: branch.sha,
+            committedAt: branch.committedAt,
+            protected: branch.protected,
+            isDefault: false,
+          ),
+      ];
+      await _openPulls(tester, backend: fake);
+      await tester.tap(_in(PullsView, 'Create pull request'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Use Edit first… to choose one.'), findsOneWidget);
+      expect(fake.github.createdPulls, isEmpty);
     });
 
     testWidgets('can be dismissed', (tester) async {

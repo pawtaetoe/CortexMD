@@ -92,7 +92,8 @@ class _PullsViewState extends State<PullsView> {
         children: [
           PushedBanner(
             branches: _pulls.pushed,
-            onCompare: (branch) => _newPull(branch),
+            onCreate: _createPull,
+            onEdit: _newPull,
             onDismiss: _pulls.dismissPushed,
           ),
           Expanded(
@@ -110,6 +111,14 @@ class _PullsViewState extends State<PullsView> {
         ],
       ),
     );
+  }
+
+  // The banner's one click: the pull request for `branch` with the dialog's defaults. A
+  // read-only repository opens the dialog instead, which says so and offers to unlock it.
+  Future<void> _createPull(BranchInfo branch) async {
+    if (!widget.workspace.repoLocks.editable(branch.repo)) return _newPull(branch);
+    final made = await createPullQuickly(widget.workspace, section: widget.section, branch: branch);
+    if (made != null) _pulls.dismissPushed(branch);
   }
 
   // The New pull request dialog, for `branch` when the banner offered one.

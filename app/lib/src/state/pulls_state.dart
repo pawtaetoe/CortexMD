@@ -25,7 +25,7 @@ class PullsState extends SectionList<PullSummary> {
   final revision = ValueNotifier<int>(0);
 
   // Branches pushed in the last hour with no pull request yet, as github.com offers a
-  // "Compare & pull request" for, newest first. Empty offline, which is no loss.
+  // "Create pull request" for, newest first. Empty offline, which is no loss.
   final pushed = ValueNotifier<List<BranchInfo>>(const []);
   final _dismissed = <String>{};
 

@@ -214,15 +214,15 @@ void main() {
       expect(find.descendant(of: account, matching: find.text('Ada Lovelace')), findsOneWidget);
     });
 
-    testWidgets('Devices lists the account’s devices with no pairing code', (tester) async {
+    testWidgets('Devices lists the account’s devices and offers Add a device', (tester) async {
       await pumpShell(
         tester,
         backend: FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com',
       );
       await _openSettings(tester);
       await _scrollTo(tester, find.text('Laptop (this device)'));
-      expect(find.text('Add device'), findsNothing);
-      expect(find.textContaining('sign in on it with your email and password'), findsOneWidget);
+      expect(find.text('Phone'), findsOneWidget);
+      expect(find.text('Add a device…'), findsOneWidget);
     });
 
     testWidgets('an invite shows its link once, and removing a person needs their name', (

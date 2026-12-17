@@ -11,10 +11,13 @@ import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
+import '../join_sheet.dart';
 import '../kit/motion.dart';
 import '../kit/app_switch.dart';
+import '../kit/popup.dart';
 import '../kit/tokens.dart';
 import 'account_sections.dart';
+import 'add_device_sheet.dart';
 import 'server_sign_in.dart';
 import 'settings_parts.dart';
 
@@ -145,6 +148,18 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
     if (_workspace.joinLink.value == null) _read();
   }
 
+  // Signs in with a code from another of the user's devices; the sheet says how it went.
+  Future<void> _signInWithCode() async {
+    final typed = _address.text.trim();
+    await showPanel<void>(
+      context,
+      (context) => JoinSheet.code(workspace: _workspace, server: _isLink(typed) ? '' : typed),
+    );
+    if (!mounted) return;
+    setState(() => _target = null);
+    await _read();
+  }
+
   void _saveAddress() => _run(
     () => _backend.setServer(enabled: true, url: _address.text.trim()),
     done: 'Server address saved.',
@@ -272,6 +287,13 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
                   ),
                 ],
               ),
+              if (!signedIn) ...[
+                const SizedBox(height: Space.sm),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LabelButton('Sign in with a code…', onPressed: _signInWithCode),
+                ),
+              ],
               // The second step fades in at full height; nothing animates height.
               AnimatedSwitcher(
                 duration: Motion.switchFor(context),

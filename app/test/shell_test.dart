@@ -62,7 +62,7 @@ void main() {
 
   testWidgets('the search box lists the pages whose text matches', (tester) async {
     await pumpShell(tester);
-    await tester.enterText(find.widgetWithText(TextField, 'Search pages'), 'spike');
+    await tester.enterText(find.widgetWithText(TextField, 'Search pages · Ctrl+K'), 'spike');
     await tester.pump(searchDelay);
     await tester.pumpAndSettle();
 

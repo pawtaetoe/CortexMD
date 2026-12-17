@@ -38,13 +38,16 @@ import 'page/page_picker.dart';
 import 'page/read_only_banner.dart';
 import 'page/template_dialog.dart';
 import 'palette/command_palette.dart';
+import 'palette/palette_dialogs.dart';
 import 'phone/phone_shell.dart';
 import 'presence_marks.dart';
 import 'settings/settings_view.dart';
+import 'share/share_dialog.dart';
 import 'share_sheet.dart';
 import 'spaces/changes_view.dart';
 import 'sidebar/sidebar.dart';
 import 'tabs/tab_strip.dart';
+import 'tasks/new_task_dialog.dart';
 import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'kit/tokens.dart';
@@ -100,12 +103,16 @@ class Shell extends StatelessWidget {
     workspace.pickMoveTarget = (path) => showMovePicker(context, workspace, path);
     workspace.nameFromTemplate = (template, title) =>
         showTemplateDialog(context, workspace, template, title);
+    workspace.addTask = () => addTask(context, workspace);
+    workspace.addEvent = () => addEventToday(context, workspace);
+    workspace.shareWith = (path) => showShareDialog(context, workspace, path);
     workspace.chooseVaultFolder = onComputer(context)
         ? () => showVaultPanel(context, workspace, picking: true)
         : null;
     return CallbackShortcuts(
       bindings: {
         command(LogicalKeyboardKey.keyK): _togglePalette,
+        command(LogicalKeyboardKey.keyN): workspace.newPage,
         command(LogicalKeyboardKey.keyT): () => tabs.open(const NewTabTarget()),
         command(LogicalKeyboardKey.keyT, shift: true): workspace.reopenTab,
         command(LogicalKeyboardKey.keyW): () => tabs.close(tabs.activeId.value),

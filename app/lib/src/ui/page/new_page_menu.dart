@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
+import '../keys.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -40,7 +41,7 @@ class NewPageMenuButton extends StatelessWidget {
   List<MenuItem> _entries() {
     final name = workspace.nameFromTemplate!;
     return [
-      MenuEntry('Blank page', () => workspace.newPage(), icon: Icons.add),
+      MenuEntry('Blank page', () => workspace.newPage(), icon: Icons.add, keys: keyLabel('N')),
       const MenuHeading('From a template'),
       for (final (path, title) in workspace.templates)
         MenuEntry(

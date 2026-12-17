@@ -48,16 +48,7 @@ class _TasksViewState extends State<TasksView> {
     super.dispose();
   }
 
-  Future<void> _newTask() async {
-    final added = await showNewTask(context, widget.workspace);
-    if (added == null || !mounted) return;
-    final (path, title) = added;
-    widget.workspace.notices.say(
-      'Added the task to $title.',
-      actionLabel: 'Open',
-      action: () => widget.workspace.openPage(path, title),
-    );
-  }
+  Future<void> _newTask() => addTask(context, widget.workspace);
 
   @override
   Widget build(BuildContext context) {

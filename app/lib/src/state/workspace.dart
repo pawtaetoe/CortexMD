@@ -25,6 +25,7 @@ import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
 import '../rust/api/tree.dart';
 import '../rust/api/views.dart';
+import '../ui/keys.dart';
 import 'agent_review.dart';
 import 'appearance.dart';
 import 'branches_state.dart';
@@ -179,6 +180,10 @@ abstract class _WorkspaceCore {
   Future<void> Function(String path)? pickMoveTarget;
   // Asks the title of a page made from a template, as the shell shows it.
   Future<void> Function(String template, String title)? nameFromTemplate;
+  // Ask for a new task or event, or open the Share dialog, as the shell shows them.
+  Future<void> Function()? addTask;
+  Future<void> Function()? addEvent;
+  Future<void> Function(String path)? shareWith;
   // Opens the vault switcher at the folder picker, as the shell shows it on a computer.
   Future<void> Function()? chooseVaultFolder;
   // Whether the user signed in on the server is a guest, who can't make spaces; read once

@@ -7,7 +7,8 @@ sealed class MenuItem {
 
 // One entry of a menu: `checked` marks the current choice, `destructive` reads in red, an
 // `icon` leads it, a `value` (a property's) follows it quietly, a `hint` says in a line under
-// it what it does, and one not `enabled` shows greyed out.
+// it what it does, `keys` shows the shortcut that does the same at the right, and one not
+// `enabled` shows greyed out.
 class MenuEntry extends MenuItem {
   const MenuEntry(
     this.label,
@@ -19,6 +20,7 @@ class MenuEntry extends MenuItem {
     this.enabled = true,
     this.value,
     this.hint,
+    this.keys,
   });
 
   final String label;
@@ -31,6 +33,7 @@ class MenuEntry extends MenuItem {
   final bool enabled;
   final String? value;
   final String? hint;
+  final String? keys;
 }
 
 // A group's name over its entries, as the page menu's Properties.
@@ -146,9 +149,21 @@ double _menuWidth(BuildContext context, List<MenuItem?> entries) {
       textScaler: scaler,
       maxLines: 1,
     )..layout();
+    final labelWidth = painter.width;
     final icon = entry.icon == null ? 0.0 : _menuIcon + Space.sm;
     final tick = entry.checked ? _menuIcon : 0.0;
-    widest = math.max(widest, painter.width + icon + tick);
+    var keys = 0.0;
+    if (entry.keys case final shortcut?) {
+      painter
+        ..text = TextSpan(
+          text: shortcut,
+          style: style.copyWith(fontSize: Font.small),
+        )
+        ..layout();
+      // The cap's padding and border, and the gap before it.
+      keys = painter.width + 12 + Space.md;
+    }
+    widest = math.max(widest, labelWidth + icon + tick + keys);
     painter.dispose();
   }
   // The row's padding either side, then the card's and its border.
@@ -408,6 +423,11 @@ class _MenuRow extends StatelessWidget {
                     style: TextStyle(fontSize: Font.small, color: palette.muted),
                   ),
                 ),
+              ],
+              // A phone has no keyboard to press them on.
+              if (entry.keys case final keys? when !isPhone(context)) ...[
+                const SizedBox(width: Space.md),
+                KeyCap(keys),
               ],
               if (entry.checked) Icon(Icons.check, size: _menuIcon, color: palette.accent),
             ],

@@ -10,6 +10,8 @@ import '../../state/palette_state.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
 import '../kit/app_icon_button.dart';
+import '../layout.dart';
+import '../kit/key_cap.dart';
 import '../kit/motion.dart';
 import '../kit/selector.dart';
 import '../title_morph.dart';
@@ -404,6 +406,14 @@ IconData _commandIcon(String id) => switch (id) {
   'view-gallery' => Icons.grid_view,
   'view-list' => Icons.view_list_outlined,
   'new-page' => Icons.add,
+  'new-task' => Icons.check_circle_outline,
+  'new-event' => Icons.event_outlined,
+  'share' => Icons.ios_share,
+  'rename' => Icons.edit_outlined,
+  'duplicate' => Icons.copy_all_outlined,
+  'move-to-bin' => Icons.delete_outline,
+  'theme-dark' => Icons.dark_mode_outlined,
+  'theme-light' => Icons.light_mode_outlined,
   'today' => Icons.today_outlined,
   'settings' => Icons.settings_outlined,
   'bin' => Icons.delete_outline,
@@ -513,6 +523,12 @@ class ResultRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                // A phone has no keyboard to press them on.
+                if (item case CommandItem(command: PaletteCommand(:final keys?))
+                    when !isPhone(context)) ...[
+                  const SizedBox(width: Space.md),
+                  KeyCap(keys),
+                ],
               ],
             ),
           ),

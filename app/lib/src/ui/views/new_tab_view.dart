@@ -8,6 +8,7 @@ import '../../state/recents.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/key_cap.dart';
 import '../kit/pressable.dart';
 import '../page/new_page_menu.dart';
 import '../title_morph.dart';
@@ -247,32 +248,9 @@ class _SearchBox extends StatelessWidget {
                 style: TextStyle(fontSize: Font.body, color: palette.faint),
               ),
             ),
-            ExcludeSemantics(child: _Key(keyLabel('K'))),
+            KeyCap(keyLabel('K')),
           ],
         ),
-      ),
-    );
-  }
-}
-
-// A shortcut drawn as a key cap.
-class _Key extends StatelessWidget {
-  const _Key(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: palette.quoteRail),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: Font.small, color: palette.muted),
       ),
     );
   }

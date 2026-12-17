@@ -1,8 +1,11 @@
-// Mouse-wheel momentum for every list on desktop (docs/03 §4). Each notch adds to the speed
-// already there: 1:1 when the wheel turns slowly, more, growing quadratically, when it spins
-// fast. The speed then decays exponentially. Running past an end stretches the list on
-// `Motion.spring` and it springs back. Touch, trackpads and reduced motion keep Flutter's own
-// scrolling, and a list Flutter's checks would not scroll is left alone.
+// Mouse-wheel and trackpad momentum for every list on desktop (docs/03 §4).
+// - The wheel: each notch adds to the speed already there, 1:1 when it turns slowly, more,
+//   growing quadratically, when it spins fast.
+// - A trackpad: the list follows the fingers (Flutter's drag), and their lift carries on.
+// Either way the speed decays exponentially, and running past an end stretches the list on
+// `Motion.spring` and it springs back. Touch and reduced motion keep Flutter's own scrolling,
+// as do a trackpad's scroll events, which only the web sends (with the OS's momentum), and a
+// list Flutter's checks would not scroll is left alone.
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -13,17 +16,8 @@ import 'package:flutter/services.dart';
 
 import 'motion.dart';
 
-// The app's scroll behaviour: Material's, under which the wheel finds the list it turns.
-class WheelScrollBehavior extends MaterialScrollBehavior {
-  const WheelScrollBehavior();
-
-  @override
-  ScrollPhysics getScrollPhysics(BuildContext context) =>
-      _WheelPhysics(parent: super.getScrollPhysics(context));
-}
-
-// Hands a mouse wheel's turns to `WheelMomentum` instead of the list's own jump.
-mixin WheelBinding on GestureBinding {
+// Hands a mouse wheel's turns, and a trackpad's lift, to `WheelMomentum`.
+mixin MomentumBinding on GestureBinding {
   final _resolver = _WheelResolver();
 
   @override
@@ -32,7 +26,20 @@ mixin WheelBinding on GestureBinding {
   @override
   void dispatchEvent(PointerEvent event, HitTestResult? hitTestResult) {
     if (event is PointerScrollEvent) _WheelPhysics.seen = null;
-    super.dispatchEvent(event, hitTestResult);
+    if (event is! PointerPanZoomEndEvent) {
+      super.dispatchEvent(event, hitTestResult);
+      return;
+    }
+    // The list the fingers dragged asks its physics for a fling as they lift, which notes it.
+    _WheelPhysics.lifting = true;
+    try {
+      super.dispatchEvent(event, hitTestResult);
+    } finally {
+      _WheelPhysics.lifting = false;
+    }
+    final flung = _WheelPhysics.flung;
+    _WheelPhysics.flung = null;
+    if (flung != null) WheelMomentum.fling(flung.position, flung.velocity);
   }
 }
 
@@ -43,11 +50,15 @@ abstract final class WheelMomentum {
   static const _slowRate = 12.0;
   static const _maxGain = 5.0;
 
+  static bool get _reduced =>
+      WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+
+  // `parent` with the wheel's and the trackpad's momentum, for the app's scroll behaviour.
+  static ScrollPhysics physics(ScrollPhysics parent) => _WheelPhysics(parent: parent);
+
   // Scrolls `position` by a wheel notch of `delta` pixels, turned at `at`.
   static void turn(ScrollPosition position, double delta, Duration at) {
-    final reduced =
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
-    if (reduced || position is! ScrollPositionWithSingleContext) {
+    if (_reduced || position is! ScrollPositionWithSingleContext) {
       position.pointerScroll(delta);
       return;
     }
@@ -57,6 +68,12 @@ abstract final class WheelMomentum {
       position.beginActivity(activity);
     }
     activity.add(delta * _gain(activity.since(at)) / _decay, at);
+  }
+
+  // Carries a trackpad's lift on at `velocity`, in place of Flutter's fling.
+  static void fling(ScrollPositionWithSingleContext position, double velocity) {
+    if (_reduced) return;
+    position.beginActivity(_WheelActivity(position)..run(velocity));
   }
 
   // 1 for a notch long after the last, rising with the square of the turning rate.
@@ -100,9 +117,26 @@ class _WheelPhysics extends ScrollPhysics {
   const _WheelPhysics({super.parent});
 
   static ScrollPosition? seen;
+  // While a trackpad lifts, the list it dragged and the speed it left with.
+  static var lifting = false;
+  static ({ScrollPositionWithSingleContext position, double velocity})? flung;
 
   @override
   _WheelPhysics applyTo(ScrollPhysics? ancestor) => _WheelPhysics(parent: buildParent(ancestor));
+
+  // Flutter's fling starts, and the binding swaps it for the wheel's run. A list already past
+  // its end (a bouncing platform's) keeps Flutter's way back.
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    if (lifting &&
+        flung == null &&
+        velocity != 0 &&
+        position is ScrollPositionWithSingleContext &&
+        !position.outOfRange) {
+      flung = (position: position, velocity: velocity);
+    }
+    return super.createBallisticSimulation(position, velocity);
+  }
 
   @override
   bool shouldAcceptUserOffset(ScrollMetrics position) {
@@ -173,6 +207,9 @@ class _WheelActivity extends ScrollActivity {
   bool get stretching => _stretch != null;
 
   Duration? since(Duration at) => _lastTurn == null ? null : at - _lastTurn!;
+
+  // Starts the run at `speed`, as a trackpad's fingers left it.
+  void run(double speed) => _speed = speed;
 
   void add(double speed, Duration at) {
     _lastTurn = at;

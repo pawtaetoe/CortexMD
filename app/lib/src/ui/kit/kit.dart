@@ -1,3 +1,4 @@
+export 'app_scroll.dart';
 export 'buttons.dart';
 export 'choice_strip.dart';
 export 'flip.dart';

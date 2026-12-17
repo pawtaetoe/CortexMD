@@ -40,8 +40,8 @@ Future<void> main(List<String> args) async {
   );
 }
 
-// Flutter's binding, with mouse-wheel momentum.
-class _AppBinding extends WidgetsFlutterBinding with WheelBinding {}
+// Flutter's binding, with mouse-wheel and trackpad momentum.
+class _AppBinding extends WidgetsFlutterBinding with MomentumBinding {}
 
 // app-core started with `paths`; tests and benches pass a throwaway folder, isolated.
 Future<Backend> startRust(StartPaths paths) async {

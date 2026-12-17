@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
-import '../kit/buttons.dart';
 import '../page/property_fields.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -164,14 +163,7 @@ class _NewTaskState extends State<_NewTask> {
             ),
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton('Add task', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
-              ],
-            ),
+            PanelFooter(action: 'Add task', onAction: _add, busy: _busy),
           ],
         ),
       ),

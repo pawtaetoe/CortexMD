@@ -156,7 +156,16 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
               'view-${mode.name}',
               'Show as ${pageViewName(mode).toLowerCase()}',
               () async => views.set(open, mode),
-              keywords: const ['view', 'table', 'kanban', 'board', 'gallery', 'list', 'database'],
+              keywords: const [
+                'view',
+                'table',
+                'kanban',
+                'board',
+                'gallery',
+                'list',
+                'calendar',
+                'database',
+              ],
               hint: _viewHints[mode]!,
             ),
       if (sides.length > 1)
@@ -198,4 +207,5 @@ const _viewHints = {
   PageMode.kanban: 'Show the pages inside this one as a board by status',
   PageMode.gallery: 'Show the pages inside this one as cards',
   PageMode.list: 'Show the pages inside this one as a list',
+  PageMode.calendar: 'Show the pages inside this one on a calendar, by their date',
 };

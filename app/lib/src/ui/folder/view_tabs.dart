@@ -20,6 +20,7 @@ IconData layoutIcon(PageMode mode) => switch (mode) {
   PageMode.kanban => Icons.view_kanban_outlined,
   PageMode.gallery => Icons.grid_view,
   PageMode.list => Icons.view_list_outlined,
+  PageMode.calendar => Icons.calendar_month_outlined,
 };
 
 class ViewTabs extends StatefulWidget {

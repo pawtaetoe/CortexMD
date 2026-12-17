@@ -306,6 +306,15 @@ abstract final class Font {
   // A note's title.
   static const title = 34.0;
 
+  // A note's title, as the page, a folder and its loading state show it.
+  static TextStyle titleStyle(Color color) => TextStyle(
+    fontSize: title,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+    letterSpacing: -0.6,
+    color: color,
+  );
+
   // Controls' text: a phone's body size, so it reads at arm's length.
   static double uiFor(BuildContext context) => isPhone(context) ? body : ui;
 

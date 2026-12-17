@@ -37,16 +37,7 @@ class ViewColumn extends StatelessWidget {
                   Expanded(
                     child: Semantics(
                       header: true,
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: Font.title,
-                          fontWeight: FontWeight.w600,
-                          height: 1.2,
-                          letterSpacing: -0.6,
-                          color: palette.text,
-                        ),
-                      ),
+                      child: Text(title, style: Font.titleStyle(palette.text)),
                     ),
                   ),
                   ?trailing,

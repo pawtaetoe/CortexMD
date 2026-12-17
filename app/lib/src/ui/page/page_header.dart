@@ -119,13 +119,7 @@ class _TitleFieldState extends State<_TitleField> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final style = TextStyle(
-      fontSize: Font.title,
-      fontWeight: FontWeight.w600,
-      height: 1.2,
-      letterSpacing: -0.6,
-      color: palette.text,
-    );
+    final style = Font.titleStyle(palette.text);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.md),
       child: Semantics(

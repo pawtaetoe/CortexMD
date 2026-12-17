@@ -99,13 +99,7 @@ class _FolderViewState extends State<FolderView> {
               header: true,
               child: Text(
                 widget.title.isEmpty ? 'Untitled' : widget.title,
-                style: TextStyle(
-                  fontSize: Font.title,
-                  fontWeight: FontWeight.w600,
-                  height: 1.2,
-                  letterSpacing: -0.6,
-                  color: palette.text,
-                ),
+                style: Font.titleStyle(palette.text),
               ),
             ),
             const SizedBox(height: Space.md),

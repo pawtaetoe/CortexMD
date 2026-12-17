@@ -34,13 +34,7 @@ class _Title extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final shown = title.isEmpty ? 'Untitled' : title;
-    final style = TextStyle(
-      fontSize: Font.title,
-      fontWeight: FontWeight.w600,
-      height: 1.2,
-      letterSpacing: -0.6,
-      color: title.isEmpty ? palette.faint : palette.text,
-    );
+    final style = Font.titleStyle(title.isEmpty ? palette.faint : palette.text);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.xl),
       child: Semantics(header: true, child: Text(shown, style: style)),

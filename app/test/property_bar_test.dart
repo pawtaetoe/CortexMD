@@ -209,7 +209,7 @@ void main() {
     });
   });
 
-  group('adding', () {
+  group('adding and removing', () {
     testWidgets('Add a property, Date opens the date picker at once', (tester) async {
       final backend = await _openJournal(tester, {});
       await _tap(tester, find.text('Add a property'));
@@ -238,6 +238,31 @@ void main() {
       await _tap(tester, find.text('Tags'));
       final field = tester.widget<TextField>(find.widgetWithText(TextField, 'Empty'));
       expect(field.focusNode!.hasFocus, isTrue);
+    });
+
+    testWidgets('removing a property says so, and Undo puts its value back', (tester) async {
+      final backend = await _openJournal(tester, {'status': 'review', 'date': '2026-12-09'});
+      await _tap(tester, find.bySemanticsLabel('Remove Status'));
+      await _settle(tester);
+      expect(_saved(backend).containsKey('status'), isFalse);
+      expect(find.text('Removed Status.'), findsOneWidget);
+      expect(find.text('Undo'), findsOneWidget);
+
+      await _tap(tester, find.text('Undo'));
+      await _settle(tester);
+      expect(_saved(backend)['status'], 'review');
+      expect(_saved(backend)['date'], '2026-12-09');
+      expect(find.widgetWithText(StatusChip, 'Review'), findsOneWidget);
+      expect(find.text('Removed Status.'), findsNothing);
+    });
+
+    testWidgets('removing a property still being filled in has nothing to undo', (tester) async {
+      await _openJournal(tester, {});
+      await _tap(tester, find.text('Add a property'));
+      await _tap(tester, find.text('Tags'));
+      await _tap(tester, find.bySemanticsLabel('Remove Tags'));
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('Removed Tags.'), findsNothing);
     });
   });
 

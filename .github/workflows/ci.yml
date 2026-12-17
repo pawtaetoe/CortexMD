@@ -82,9 +82,11 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      # Unsigned too: the App Group entitlements of the Runner and its Share Extension would
+      # otherwise ask Xcode for a development team, and there's none.
       - name: Build for the Simulator
         working-directory: app
-        run: flutter build ios --simulator
+        run: flutter build ios --simulator --no-codesign
       - name: Build for devices, unsigned
         working-directory: app
         run: flutter build ios --release --no-codesign

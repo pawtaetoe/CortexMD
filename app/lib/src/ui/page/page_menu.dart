@@ -248,7 +248,9 @@ List<List<MenuItem>> _properties(
 }) {
   final values = workspace.pages.propertiesOf(path);
   if (values == null) return const [];
-  final (:shown, :missing) = offeredProperties(values);
+  final schema = workspace.pages.schemaOf(path);
+  final defined = schema?.definitions.value ?? const [];
+  final (:shown, :missing) = offeredProperties(values, defined: defined);
   return [
     [
       if (shown.isNotEmpty) const MenuHeading('Properties'),
@@ -256,7 +258,7 @@ List<List<MenuItem>> _properties(
         MenuEntry(
           propertyLabel(key),
           () => workspace.pages.editProperty(path, key),
-          value: switch (propertyWords(context, key, values[key])) {
+          value: switch (propertyWords(context, key, values[key], schema?.of(key))) {
             '' => 'Empty',
             final words => words,
           },
@@ -265,13 +267,19 @@ List<List<MenuItem>> _properties(
     ],
     // One entry, so the menu stays short; it lists them from the same place.
     [
-      if (writes && missing.isNotEmpty)
+      if (writes && (missing.isNotEmpty || schema != null))
         MenuEntry(
           'Add property…',
           () => showMenuFrom(context, [
             const MenuHeading('Add property'),
             for (final key in missing)
               MenuEntry(propertyLabel(key), () => workspace.pages.editProperty(path, key)),
+            if (schema != null)
+              MenuEntry(
+                'New property…',
+                () => workspace.pages.editProperty(path, newPropertyKey),
+                icon: Icons.add,
+              ),
           ]),
         ),
     ],

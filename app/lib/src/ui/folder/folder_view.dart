@@ -103,7 +103,7 @@ class _FolderViewState extends State<FolderView> {
               ),
             ),
             const SizedBox(height: Space.md),
-            ViewTabs(folder: _folder),
+            ViewTabs(folder: _folder, notices: _workspace.notices),
             const SizedBox(height: Space.md),
             _Toolbar(workspace: _workspace, path: widget.path, folder: _folder),
             _Notices(folder: _folder),

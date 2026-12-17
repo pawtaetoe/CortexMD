@@ -626,6 +626,60 @@ void main() {
     expect([for (final view in views) view.layout], ['kanban', 'gallery']);
   });
 
+  testWidgets('deleting a saved view says so with Undo, which puts it back in its place', (
+    tester,
+  ) async {
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        const SavedFolderView(name: 'All', layout: 'table', filters: [], sorts: []),
+        const SavedFolderView(name: 'Backlog', layout: 'list', filters: [], sorts: []),
+        const SavedFolderView(name: 'Done', layout: 'table', filters: [], sorts: []),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+
+    await tester.tap(find.bySemanticsLabel('More for the view Backlog'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Open the view Backlog'), findsNothing);
+    expect(find.text('Deleted the view Backlog.'), findsOneWidget);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.pump(saveDelay);
+    await tester.pumpAndSettle();
+    expect(find.text('Deleted the view Backlog.'), findsNothing);
+    expect(find.bySemanticsLabel('Backlog, open view'), findsOneWidget);
+    expect([for (final view in backend.viewSaves.last.$2) view.name], ['All', 'Backlog', 'Done']);
+  });
+
+  testWidgets('undoing the delete of the only saved view brings it and its filters back', (
+    tester,
+  ) async {
+    const filter = FolderViewFilter(property: 'status', condition: 'is', value: 'active');
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        const SavedFolderView(name: 'Active', layout: 'table', filters: [filter], sorts: []),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+
+    await tester.tap(find.bySemanticsLabel('More for the view Active'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Open the view Active'), findsNothing);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.pump(saveDelay);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Active, open view'), findsOneWidget);
+    expect(find.text('Editor spike'), findsNothing);
+    expect(backend.viewSaves.last.$2.single.filters.single, filter);
+  });
+
   testWidgets('a date cell opens the date picker, not a text box, and keeps the day picked', (
     tester,
   ) async {

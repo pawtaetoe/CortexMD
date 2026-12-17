@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'buttons.dart';
 import 'choice_strip.dart';
 import '../layout.dart';
 import 'motion.dart';
@@ -70,6 +71,79 @@ Future<T?> _returningFocus<T>(Future<T?> Function() open) async {
   return result;
 }
 
+// `child` as a route of its own that screen readers announce by `label`.
+Widget _namedRoute(String label, Widget child) => Semantics(
+  scopesRoute: true,
+  namesRoute: true,
+  explicitChildNodes: true,
+  label: label,
+  child: child,
+);
+
+// The widget at `context`, in the overlay's coordinates.
+Rect _anchorOf(BuildContext context) {
+  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final box = context.findRenderObject()! as RenderBox;
+  return box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+}
+
+// The gap between a popup and what opened it.
+const _popGap = 4.0;
+
+// Where a popup of `width` sits against `anchor`: under it, or over it near the window's
+// bottom; `left` is where its left edge would like to be, kept inside the window.
+class _Placement {
+  _Placement._(this.left, this.below, this.room, this.width, this.anchor, this.window);
+
+  factory _Placement(
+    BuildContext context, {
+    required Rect anchor,
+    required double width,
+    required double left,
+  }) {
+    final window = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final below = anchor.bottom + _popGap < window.height * 0.6;
+    return _Placement._(
+      left.clamp(Space.sm, math.max<double>(Space.sm, window.width - width - Space.sm)),
+      below,
+      // The gap to the window's edge on its side, less the gap to the anchor and a margin.
+      (below ? window.height - anchor.bottom - padding.bottom : anchor.top - padding.top) -
+          _popGap -
+          Space.sm,
+      width,
+      anchor,
+      window,
+    );
+  }
+
+  final double left;
+  final bool below;
+  // The height the popup has before it meets the window's edge.
+  final double room;
+  final double width;
+  final Rect anchor;
+  final Size window;
+
+  // `child` popping in from the corner at `originX` (-1 left, 1 right) nearest the anchor.
+  Widget place(BuildContext context, {required double originX, required Widget child}) => Stack(
+    children: [
+      Positioned(
+        left: left,
+        top: below ? anchor.bottom + _popGap : null,
+        bottom: below ? null : window.height - anchor.top + _popGap,
+        width: width,
+        child: PopIn(
+          progress: ModalRoute.of(context)!.animation!,
+          origin: Alignment(originX, below ? -1 : 1),
+          towards: below ? 1 : -1,
+          child: child,
+        ),
+      ),
+    ],
+  );
+}
+
 // A phone's sheet rises this share of its height as it fades in.
 const _sheetRise = 0.04;
 
@@ -116,12 +190,9 @@ class PanelCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     if (isPhone(context)) {
-      return Semantics(
-        scopesRoute: true,
-        namesRoute: true,
-        explicitChildNodes: true,
-        label: label,
-        child: ColoredBox(
+      return _namedRoute(
+        label,
+        ColoredBox(
           color: palette.raised,
           child: SafeArea(
             maintainBottomViewPadding: true,
@@ -137,12 +208,9 @@ class PanelCard extends StatelessWidget {
       );
     }
     return Center(
-      child: Semantics(
-        scopesRoute: true,
-        namesRoute: true,
-        explicitChildNodes: true,
-        label: label,
-        child: ConstrainedBox(
+      child: _namedRoute(
+        label,
+        ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: width,
             maxHeight: MediaQuery.sizeOf(context).height - 2 * Space.xxl,
@@ -206,4 +274,70 @@ class PanelHeading extends StatelessWidget {
       ],
     );
   }
+}
+
+// A panel's heading with its close button, and a few muted words under it.
+class PanelIntro extends StatelessWidget {
+  const PanelIntro(this.title, {super.key, required this.words, required this.onClose});
+
+  final String title;
+  final String words;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PanelHeading(title, onClose: onClose),
+      const SizedBox(height: Space.xs),
+      Text(
+        words,
+        style: TextStyle(fontSize: Font.small, height: 1.5, color: Palette.of(context).muted),
+      ),
+    ],
+  );
+}
+
+// A panel's foot: Cancel, which closes it, then the primary `action`; `onAction` null leaves
+// the action off, and `busy` shows it working. `lockCancel` turns Cancel off while busy.
+// It wraps under itself when a large text size leaves no room side by side.
+class PanelFooter extends StatelessWidget {
+  const PanelFooter({
+    super.key,
+    required String this.action,
+    required this.onAction,
+    this.busy = false,
+    this.lockCancel = false,
+  }) : primary = null;
+
+  // For a primary button that is more than a label, as one that locks while read-only.
+  const PanelFooter.custom({super.key, required Widget this.primary})
+    : action = null,
+      onAction = null,
+      busy = false,
+      lockCancel = false;
+
+  final String? action;
+  final VoidCallback? onAction;
+  final bool busy;
+  final bool lockCancel;
+  final Widget? primary;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: double.infinity,
+    child: Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: Space.sm,
+      runSpacing: Space.sm,
+      children: [
+        LabelButton(
+          'Cancel',
+          onPressed: lockCancel && busy ? null : () => Navigator.of(context).pop(),
+        ),
+        primary ?? LabelButton(action!, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
+      ],
+    ),
+  );
 }

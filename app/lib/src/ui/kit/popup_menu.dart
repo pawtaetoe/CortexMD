@@ -118,13 +118,7 @@ Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset
     chosen = await showSheet<MenuEntry>(context, (_) => _MenuSheet(entries: entries));
   } else {
     final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final Rect anchor;
-    if (at != null) {
-      anchor = overlay.globalToLocal(at) & Size.zero;
-    } else {
-      final box = context.findRenderObject()! as RenderBox;
-      anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
-    }
+    final anchor = at != null ? overlay.globalToLocal(at) & Size.zero : _anchorOf(context);
     chosen = await _pop<MenuEntry>(
       context,
       label: 'Close menu',
@@ -177,62 +171,44 @@ class _Menu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final padding = MediaQuery.paddingOf(context);
     final width = _menuWidth(context, entries);
-    final left = (fromPoint ? anchor.left : anchor.right - width).clamp(
-      Space.sm,
-      math.max<double>(Space.sm, size.width - width - Space.sm),
+    final place = _Placement(
+      context,
+      anchor: anchor,
+      width: width,
+      left: fromPoint ? anchor.left : anchor.right - width,
     );
-    final below = anchor.bottom + 4 < size.height * 0.6;
-    // The height its entries have: the gap to the window's edge, less the card's padding
-    // and border.
-    final room =
-        (below ? size.height - anchor.bottom - padding.bottom : anchor.top - padding.top) -
-        4 -
-        Space.sm -
-        10;
-    return Stack(
-      children: [
-        Positioned(
-          left: left,
-          top: below ? anchor.bottom + 4 : null,
-          bottom: below ? null : size.height - anchor.top + 4,
-          width: width,
-          child: PopIn(
-            progress: ModalRoute.of(context)!.animation!,
-            // From the corner at the button's edge or the clicked point.
-            origin: Alignment(fromPoint ? -1 : 1, below ? -1 : 1),
-            towards: below ? 1 : -1,
-            child: FocusScope(
-              autofocus: true,
-              child: Semantics(
-                scopesRoute: true,
-                explicitChildNodes: true,
-                label: 'Menu',
-                child: Container(
-                  padding: const EdgeInsets.all(Space.xs),
-                  decoration: BoxDecoration(
-                    color: palette.raised,
-                    borderRadius: BorderRadius.circular(Space.radius),
-                    border: Border.all(color: palette.border),
-                    boxShadow: Elevation.raised(palette),
-                  ),
-                  // A dialog route has no Material of its own: without one, text falls back
-                  // to the debug style (yellow underlines).
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: room),
-                      child: _MenuBody(entries: entries),
-                    ),
-                  ),
-                ),
+    return place.place(
+      context,
+      // From the corner at the button's edge or the clicked point.
+      originX: fromPoint ? -1 : 1,
+      child: FocusScope(
+        autofocus: true,
+        child: Semantics(
+          scopesRoute: true,
+          explicitChildNodes: true,
+          label: 'Menu',
+          child: Container(
+            padding: const EdgeInsets.all(Space.xs),
+            decoration: BoxDecoration(
+              color: palette.raised,
+              borderRadius: BorderRadius.circular(Space.radius),
+              border: Border.all(color: palette.border),
+              boxShadow: Elevation.raised(palette),
+            ),
+            // A dialog route has no Material of its own: without one, text falls back
+            // to the debug style (yellow underlines).
+            child: Material(
+              type: MaterialType.transparency,
+              child: ConstrainedBox(
+                // Less the card's padding and border.
+                constraints: BoxConstraints(maxHeight: place.room - 10),
+                child: _MenuBody(entries: entries),
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

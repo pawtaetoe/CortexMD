@@ -22,15 +22,13 @@ class _Members extends StatefulWidget {
   State<_Members> createState() => _MembersState();
 }
 
-class _MembersState extends State<_Members> {
+class _MembersState extends State<_Members> with RunsBusy<_Members> {
   late Future<List<SpaceMember>> _members = _read();
   late final Future<List<PickPerson>> _people = widget.workspace.backend.peopleToPick().catchError(
     (Object _) => const <PickPerson>[],
   );
   final _who = TextEditingController();
   var _role = 'editor';
-  var _busy = false;
-  String? _failure;
   SentInvite? _invite;
 
   bool get _owner => widget.space.role == 'owner';
@@ -44,18 +42,10 @@ class _MembersState extends State<_Members> {
   }
 
   Future<void> _run(String doing, Future<void> Function() change) async {
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
+    await runBusy(() async {
       await change();
       if (mounted) setState(() => _members = _read());
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = 'Couldn’t $doing. ${failureWords(error)}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    }, doing: doing);
   }
 
   Future<void> _add() async {
@@ -70,7 +60,7 @@ class _MembersState extends State<_Members> {
         )
         .firstOrNull;
     if (known == null && !isEmail(typed)) {
-      setState(() => _failure = 'Type the name of someone on the server, or an email address.');
+      setState(() => failure = 'Type the name of someone on the server, or an email address.');
       return;
     }
     await _run('add $typed', () async {
@@ -99,13 +89,12 @@ class _MembersState extends State<_Members> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Members of ${space.name}', onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.xs),
-            Text(
-              'Editors change pages; viewers read them. Everyone sees the whole space.',
-              style: TextStyle(fontSize: Font.small, color: palette.muted),
+            PanelIntro(
+              'Members of ${space.name}',
+              words: 'Editors change pages; viewers read them. Everyone sees the whole space.',
+              onClose: () => Navigator.of(context).pop(),
             ),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure != null) FailureLine(failure!),
             if (_owner) ...[
               const SizedBox(height: Space.lg),
               Row(
@@ -128,7 +117,7 @@ class _MembersState extends State<_Members> {
                     ],
                   ),
                   const SizedBox(width: Space.sm),
-                  LabelButton('Add', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
+                  LabelButton('Add', tone: ButtonTone.primary, busy: busy, onPressed: _add),
                 ],
               ),
               if (_invite != null)

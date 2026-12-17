@@ -11,7 +11,6 @@ import '../core/backend.dart';
 import '../rust/api/people.dart';
 import '../rust/api/settings.dart';
 import '../state/workspace.dart';
-import 'kit/buttons.dart';
 import 'kit/popup.dart';
 import 'settings/settings_parts.dart';
 import 'kit/tokens.dart';
@@ -216,19 +215,7 @@ class _JoinSheetState extends State<JoinSheet> {
             ),
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  reset ? 'Save and sign in' : 'Join',
-                  tone: ButtonTone.primary,
-                  busy: _busy,
-                  onPressed: _join,
-                ),
-              ],
-            ),
+            PanelFooter(action: reset ? 'Save and sign in' : 'Join', onAction: _join, busy: _busy),
           ],
         ),
       ),

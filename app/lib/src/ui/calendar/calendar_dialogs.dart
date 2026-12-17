@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/views.dart';
 import '../../state/workspace.dart';
-import '../kit/buttons.dart';
 import '../kit/menu_button.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -198,19 +197,7 @@ class _NewCalendarState extends State<_NewCalendar> {
             ],
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  'Make calendar',
-                  tone: ButtonTone.primary,
-                  busy: _busy,
-                  onPressed: _create,
-                ),
-              ],
-            ),
+            PanelFooter(action: 'Make calendar', onAction: _create, busy: _busy),
           ],
         ),
       ),

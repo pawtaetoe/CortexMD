@@ -37,10 +37,10 @@ mixin _WorkspaceServer on _WorkspaceCore {
     try {
       final space = await backend.makeSpace(path, name);
       await refreshTrees();
-      notices.say('Made ${_title(path)} into the space ${space.name}.');
+      notices.say('Made ${pageName(path)} into the space ${space.name}.');
       return true;
     } on Object catch (error) {
-      notices.error('Couldn’t make ${_title(path)} into a space. ${failureWords(error)}');
+      notices.error('Couldn’t make ${pageName(path)} into a space. ${failureWords(error)}');
       return false;
     } finally {
       spaceProgress.value = null;

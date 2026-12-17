@@ -197,13 +197,13 @@ class HourGridState extends State<HourGrid> {
                 child: DecoratedBox(
                   decoration: BoxDecoration(border: Border(left: line)),
                   // The day's cell with its ring and + sits in the all-day row.
-                  child: DragTarget<CalendarEvent>(
-                    onWillAcceptWithDetails: (details) => details.data.date != day,
-                    onAcceptWithDetails: (details) => widget.calendar.moveEvent(details.data, day),
-                    builder: (context, candidates, _) => LayoutBuilder(
+                  child: DayDropTarget(
+                    day: day,
+                    calendar: widget.calendar,
+                    builder: (context, hovered) => LayoutBuilder(
                       builder: (context, size) => Stack(
                         children: [
-                          if (candidates.isNotEmpty)
+                          if (hovered)
                             Positioned.fill(child: ColoredBox(color: palette.accent.withAlpha(24))),
                           for (var hour = 1; hour < 24; hour++)
                             Positioned(

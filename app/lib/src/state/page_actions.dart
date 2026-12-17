@@ -11,13 +11,11 @@ import 'tabs_state.dart';
 import 'workspace.dart';
 
 extension PageActions on Workspace {
-  String _titleOf(String path) => sidebar.titleOf(path) ?? 'the page';
-
   // Saves what was typed in `page` or its sub-pages; says so and returns false when it can't.
   Future<bool> _savedFirst(String page) async {
     if (await pages.saveWithin(page)) return true;
     notices.error(
-      'Couldn’t save what you typed in ${_titleOf(page)}, so nothing changed. Your edits are '
+      'Couldn’t save what you typed in ${pageName(page)}, so nothing changed. Your edits are '
       'still there.',
     );
     return false;
@@ -57,7 +55,7 @@ extension PageActions on Workspace {
     try {
       pages.setProperty(path, 'write_policy', level);
     } on Object catch (error) {
-      notices.error('Couldn’t change agent access for ${_titleOf(path)}. ${failureWords(error)}');
+      notices.error('Couldn’t change agent access for ${pageName(path)}. ${failureWords(error)}');
     }
   }
 
@@ -73,7 +71,7 @@ extension PageActions on Workspace {
         pages.setProperty(path, 'review_mode', mode.value);
       }
     } on Object catch (error) {
-      notices.error('Couldn’t ask for a review of ${_titleOf(path)}. ${failureWords(error)}');
+      notices.error('Couldn’t ask for a review of ${pageName(path)}. ${failureWords(error)}');
       return;
     }
     if (!await _savedFirst(path)) return;
@@ -94,7 +92,7 @@ extension PageActions on Workspace {
     try {
       await backend.revealPage(path);
     } on Object catch (error) {
-      notices.error('Couldn’t show ${_titleOf(path)} in the file manager. ${failureWords(error)}');
+      notices.error('Couldn’t show ${pageName(path)} in the file manager. ${failureWords(error)}');
     }
   }
 
@@ -106,13 +104,13 @@ extension PageActions on Workspace {
       await Clipboard.setData(ClipboardData(text: page.note.body));
       notices.say('Copied the page.');
     } on Object catch (error) {
-      notices.error('Couldn’t copy ${_titleOf(path)}. ${failureWords(error)}');
+      notices.error('Couldn’t copy ${pageName(path)}. ${failureWords(error)}');
     }
   }
 
   // A copy of the page and its sub-pages beside it, opened with its title selected.
   Future<void> duplicatePage(String path) async {
-    final title = _titleOf(path);
+    final title = pageName(path);
     if (!await _savedFirst(path)) return;
     try {
       final copy = await backend.duplicatePage(path);
@@ -127,7 +125,7 @@ extension PageActions on Workspace {
 
   // Opens the page with the cursor in its title, selected, so typing renames it.
   Future<void> renamePage(String path) async {
-    if (tabs.currentPath.value != path) await openPage(path, _titleOf(path));
+    if (tabs.currentPath.value != path) await openPage(path, pageName(path));
     pages.rename(path);
   }
 
@@ -140,20 +138,20 @@ extension PageActions on Workspace {
       await openPage(path, 'Untitled');
       pages.rename(path);
     } on Object catch (error) {
-      notices.error('Couldn’t make a page inside ${_titleOf(parent)}. ${failureWords(error)}');
+      notices.error('Couldn’t make a page inside ${pageName(parent)}. ${failureWords(error)}');
     }
   }
 
   // The page's history beside it, opened first if another shows.
   Future<void> showHistory(String path) async {
-    if (tabs.currentPath.value != path) await openPage(path, _titleOf(path));
+    if (tabs.currentPath.value != path) await openPage(path, pageName(path));
     history.value = path;
   }
 
   // Moves the page and its sub-pages to their side's Bin: their tabs close, and the notice
   // offers Undo, which puts them back.
   Future<void> binPage(String path) async {
-    final title = _titleOf(path);
+    final title = pageName(path);
     if (!await _savedFirst(path)) return;
     try {
       await backend.binPage(path);

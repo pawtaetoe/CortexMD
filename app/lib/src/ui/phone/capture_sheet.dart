@@ -71,11 +71,10 @@ class _CaptureSheetState extends State<CaptureSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
-                const SizedBox(height: Space.xs),
-                Text(
-                  'Adds a line to today’s page.',
-                  style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+                PanelIntro(
+                  heading,
+                  words: 'Adds a line to today’s page.',
+                  onClose: () => Navigator.of(context).pop(),
                 ),
                 const SizedBox(height: Space.lg),
                 SettingsField(
@@ -102,20 +101,15 @@ class _CaptureSheetState extends State<CaptureSheet> {
                   ),
                 ),
                 const SizedBox(height: Space.sm),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                    const SizedBox(width: Space.sm),
-                    // Off until something is typed; only it listens to the typing.
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _text,
-                      builder: (context, value, _) => SaveCaptureButton(
-                        saving: _saving,
-                        onPressed: value.text.trim().isEmpty ? null : _save,
-                      ),
+                PanelFooter.custom(
+                  // Off until something is typed; only it listens to the typing.
+                  primary: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _text,
+                    builder: (context, value, _) => SaveCaptureButton(
+                      saving: _saving,
+                      onPressed: value.text.trim().isEmpty ? null : _save,
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),

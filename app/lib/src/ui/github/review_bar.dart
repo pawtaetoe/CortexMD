@@ -178,20 +178,15 @@ class _FinishPanelState extends State<_FinishPanel> {
                         ),
                       ),
                     const SizedBox(height: Space.lg),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                        const SizedBox(width: Space.sm),
-                        LockedButton(
-                          'Submit review',
-                          workspace: widget.workspace,
-                          repo: issueRepo(review.pull),
-                          tone: ButtonTone.primary,
-                          busy: _busy,
-                          onPressed: needsWords || offline ? null : _send,
-                        ),
-                      ],
+                    PanelFooter.custom(
+                      primary: LockedButton(
+                        'Submit review',
+                        workspace: widget.workspace,
+                        repo: issueRepo(review.pull),
+                        tone: ButtonTone.primary,
+                        busy: _busy,
+                        onPressed: needsWords || offline ? null : _send,
+                      ),
                     ),
                   ],
                 );

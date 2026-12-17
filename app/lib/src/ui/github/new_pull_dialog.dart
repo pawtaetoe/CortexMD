@@ -247,20 +247,15 @@ class _NewPullPanelState extends State<_NewPullPanel> {
             if (_failure != null) FailureLine(_failure!),
             ReadOnlyNote(workspace: widget.workspace, repo: _repo),
             const SizedBox(height: Space.lg),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LockedButton(
-                  'Create pull request',
-                  workspace: widget.workspace,
-                  repo: _repo,
-                  tone: ButtonTone.primary,
-                  busy: _busy,
-                  onPressed: _head == null || _same ? null : _create,
-                ),
-              ],
+            PanelFooter.custom(
+              primary: LockedButton(
+                'Create pull request',
+                workspace: widget.workspace,
+                repo: _repo,
+                tone: ButtonTone.primary,
+                busy: _busy,
+                onPressed: _head == null || _same ? null : _create,
+              ),
             ),
           ],
         ),

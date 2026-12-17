@@ -158,9 +158,9 @@ mixin _WorkspacePages on _WorkspaceCore {
   // (docs/03 §4, Moving Across).
   Future<void> movePage(String page, {String? parent, String? side}) async {
     if (!canMoveTo(page, parent, side)) return;
-    final title = _title(page);
+    final title = pageName(page);
     final where = parent != null
-        ? 'inside ${_title(parent)}'
+        ? 'inside ${pageName(parent)}'
         : side != null && side != sideOf(page)
         ? 'to ${_sideName(side)}'
         : 'to the top level';
@@ -203,7 +203,7 @@ mixin _WorkspacePages on _WorkspaceCore {
     final words = impactWords(impact);
     if (words == null) return true;
     final ask = askFirst;
-    return ask == null || await ask('Move ${_title(page)}?', words, 'Move');
+    return ask == null || await ask('Move ${pageName(page)}?', words, 'Move');
   }
 
   void _followMoves(List<MovedPage> moves) {
@@ -239,7 +239,7 @@ mixin _WorkspacePages on _WorkspaceCore {
         _followMoves(back);
         await refreshTrees(moves: back);
       }
-      notices.say('Moved ${_title(from)} back.');
+      notices.say('Moved ${pageName(from)} back.');
     } on Object catch (error) {
       notices.error('Couldn’t undo the move. ${failureWords(error)}');
     }

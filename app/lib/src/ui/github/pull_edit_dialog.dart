@@ -87,20 +87,15 @@ class _EditPanelState extends State<_EditPanel> {
           SettingsField(controller: _body, label: 'Description', minLines: 5, maxLines: 12),
           if (_failure != null) FailureLine(_failure!),
           const SizedBox(height: Space.xl),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-              const SizedBox(width: Space.sm),
-              LockedButton(
-                'Save',
-                workspace: widget.workspace,
-                repo: issueRepo(widget.detail.summary.pull),
-                tone: ButtonTone.primary,
-                busy: _busy,
-                onPressed: _save,
-              ),
-            ],
+          PanelFooter.custom(
+            primary: LockedButton(
+              'Save',
+              workspace: widget.workspace,
+              repo: issueRepo(widget.detail.summary.pull),
+              tone: ButtonTone.primary,
+              busy: _busy,
+              onPressed: _save,
+            ),
           ),
         ],
       ),

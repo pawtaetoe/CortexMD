@@ -7,7 +7,6 @@ import '../../core/backend.dart';
 import '../../state/calendar_list.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
-import '../kit/buttons.dart';
 import '../kit/menu_button.dart';
 import '../page/property_fields.dart';
 import '../kit/popup.dart';
@@ -144,11 +143,11 @@ class _NewEventState extends State<_NewEvent> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('New event', onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.xs),
-            Text(
-              'A page dated ${MaterialLocalizations.of(context).formatFullDate(dayToUtc(widget.day))}.',
-              style: TextStyle(fontSize: Font.small, color: palette.muted),
+            PanelIntro(
+              'New event',
+              words:
+                  'A page dated ${MaterialLocalizations.of(context).formatFullDate(dayToUtc(widget.day))}.',
+              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             SettingsField(
@@ -225,19 +224,7 @@ class _NewEventState extends State<_NewEvent> {
             ),
             if (_failure != null) FailureLine(_failure!),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  'Make event',
-                  tone: ButtonTone.primary,
-                  busy: _busy,
-                  onPressed: _create,
-                ),
-              ],
-            ),
+            PanelFooter(action: 'Make event', onAction: _create, busy: _busy),
           ],
         ),
       ),

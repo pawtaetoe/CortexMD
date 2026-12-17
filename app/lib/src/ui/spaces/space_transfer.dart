@@ -47,12 +47,12 @@ class _TransferState extends State<_Transfer> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Transfer ${space.name}', onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.xs),
-            Text(
-              'The member you choose becomes its owner, who manages its members and settings. '
-              'You stay on as an editor.',
-              style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+            PanelIntro(
+              'Transfer ${space.name}',
+              words:
+                  'The member you choose becomes its owner, who manages its members and '
+                  'settings. You stay on as an editor.',
+              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             Flexible(
@@ -136,18 +136,11 @@ class _TransferState extends State<_Transfer> {
               ),
             ),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: _busy ? null : () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  'Transfer',
-                  tone: ButtonTone.primary,
-                  busy: _busy,
-                  onPressed: _picked == null ? null : _transfer,
-                ),
-              ],
+            PanelFooter(
+              action: 'Transfer',
+              onAction: _picked == null ? null : _transfer,
+              busy: _busy,
+              lockCancel: true,
             ),
           ],
         ),

@@ -112,11 +112,10 @@ class _NameSpaceState extends State<_NameSpace> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading(widget.title, onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.xs),
-            Text(
-              widget.words,
-              style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+            PanelIntro(
+              widget.title,
+              words: widget.words,
+              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             SettingsField(
@@ -156,14 +155,7 @@ class _NameSpaceState extends State<_NameSpace> {
                 },
               ),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: _busy ? null : () => Navigator.of(context).pop()),
-                const SizedBox(width: Space.sm),
-                LabelButton(widget.action, tone: ButtonTone.primary, busy: _busy, onPressed: _go),
-              ],
-            ),
+            PanelFooter(action: widget.action, onAction: _go, busy: _busy, lockCancel: true),
           ],
         ),
       ),

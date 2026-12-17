@@ -67,8 +67,8 @@ pub enum Platform {
     Mobile,
 }
 
-// Where the app's secrets are kept: the credential store on desktop, private files on
-// mobile (docs/03 §5).
+// Where the app's secrets are kept: the credential store on desktop and iOS, private files
+// on Android (docs/03 §5).
 pub struct Stores {
     pub device_token: Arc<dyn SecretStore>,
     pub github_token: Arc<dyn SecretStore>,
@@ -81,8 +81,8 @@ pub struct Stores {
 }
 
 impl Stores {
-    // Every secret in a file in `data_dir`, never the OS credential store: mobile until its
-    // keystores hold them, and tests and benches, which must not touch the user's keyring.
+    // Every secret in a file in `data_dir`, never the OS credential store: Android until its
+    // Keystore holds them, and tests and benches, which must not touch the user's keyring.
     pub fn in_files(data_dir: &Path) -> Self {
         use crate::public_links::FileAddresses;
         use crate::secret_store::SecretFile;

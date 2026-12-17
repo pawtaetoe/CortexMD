@@ -186,6 +186,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "app-core"
 version = "0.1.0"
 dependencies = [
+ "apple-native-keyring-store",
  "axum",
  "base64 0.22.1",
  "cortex-mcp",
@@ -196,6 +197,7 @@ dependencies = [
  "github-sync",
  "http-body-util",
  "keyring",
+ "keyring-core",
  "notify-debouncer-mini",
  "percent-encoding",
  "reqwest",

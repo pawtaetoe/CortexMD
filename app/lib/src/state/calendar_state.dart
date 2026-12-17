@@ -84,6 +84,13 @@ class CalendarState {
 
   String get today => _today();
 
+  // Whether events can be made and moved here; a read-only page's calendar can't.
+  bool get canEdit => true;
+
+  // What an entry is called in words, for a folder's calendar of pages.
+  String get noun => 'event';
+
+  @mustCallSuper
   void dispose() {
     mode.dispose();
     day.dispose();

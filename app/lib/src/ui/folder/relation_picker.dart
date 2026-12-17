@@ -18,7 +18,12 @@ typedef AddPage = Future<void> Function(Map<String, Object?> properties);
 // What a folder view's cells and cards do beyond the view: open a page, link one, add one.
 @immutable
 class FolderLinks {
-  const FolderLinks({required this.openPage, required this.linkPage, this.addPage});
+  const FolderLinks({
+    required this.openPage,
+    required this.linkPage,
+    this.addPage,
+    this.editable = true,
+  });
 
   // Asks for a page on `row`'s side and adds it to `key` of `row`, written through `folder`.
   // Adding a sub-page is offered where the page's side can be written.
@@ -28,6 +33,7 @@ class FolderLinks {
         addPage: workspace.writable(folder.path)
             ? (properties) => workspace.newSubPage(folder.path, properties: properties)
             : null,
+        editable: workspace.writable(folder.path) && workspace.readOnlyReason(folder.path) == null,
         linkPage: (row, key) async {
           final picked = await showPagePicker(
             context,
@@ -46,6 +52,8 @@ class FolderLinks {
   final LinkPage linkPage;
   // Adds a sub-page with these properties; null where pages can't be added.
   final AddPage? addPage;
+  // Whether the pages can be changed here: false where the page is read-only or locked.
+  final bool editable;
 
   void openRow(FolderRow row) => openPage(row.path, row.title);
 }

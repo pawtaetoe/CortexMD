@@ -4,7 +4,10 @@
 // - `POST /setup { name, email, password, deviceName }`: makes that admin, once.
 // - `POST /login { email, password, deviceName }`: one 401 for every wrong sign-in.
 // - `POST /join { code, password, deviceName }`: an invite or reset code sets the password.
-// Rate-limited per client IP, and sign-in per address too. Passwords are never logged.
+// - `POST /device-codes/redeem { code, deviceName }`: a device code from another of the
+//   user's devices signs this one in, leaving the password as it is.
+// Rate-limited per client IP, and sign-in per address too. Passwords and codes are never
+// logged.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -51,6 +54,14 @@ pub struct LoginRequest {
 pub struct JoinRequest {
     code: String,
     password: String,
+    #[serde(alias = "device_name")]
+    device_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedeemRequest {
+    code: String,
     #[serde(alias = "device_name")]
     device_name: String,
 }
@@ -155,7 +166,24 @@ pub async fn join(
     Ok(Json(paired.into()))
 }
 
-// Setup and join attempts per client IP.
+// Shares `/join`'s per-IP limit, so guessing codes on either route counts against one budget.
+pub async fn redeem_device_code(
+    State(state): State<AppState>,
+    ConnectInfo(socket): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(request): Json<RedeemRequest>,
+) -> Result<Json<DeviceGrant>, ApiError> {
+    limit_ip(&state, &headers, socket)?;
+    let directory = Arc::clone(&state.directory);
+    let paired =
+        blocking(move || Ok(directory.redeem_device_code(&request.code, &request.device_name)?))
+            .await
+            .inspect_err(|_| tracing::info!("Device code refused"))?;
+    tracing::info!(device_id = %paired.device_id, "Device added with a code");
+    Ok(Json(paired.into()))
+}
+
+// Setup, join and device-code attempts per client IP.
 fn limit_ip(state: &AppState, headers: &HeaderMap, socket: SocketAddr) -> Result<(), ApiError> {
     let key = IpKey::of(state.proxy.client_ip(headers, socket));
     state

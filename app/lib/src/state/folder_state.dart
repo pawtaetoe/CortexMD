@@ -124,7 +124,7 @@ class FolderState {
         at = other;
       } else {
         _show(at);
-        change(_saved[at].copyWith(layout: layout));
+        change(_saved[at].withLayout(layout));
         return;
       }
     }
@@ -229,7 +229,7 @@ class FolderState {
   void chooseLayout(PageMode mode) {
     final name = layoutNames[mode];
     if (name == null || name == view.value.layout) return;
-    change(view.value.copyWith(layout: name));
+    change(view.value.withLayout(name));
   }
 
   // The layout of the saved view at `at`, open or not; a closed one is saved without opening.
@@ -238,7 +238,7 @@ class FolderState {
     if (name == null || at < 0 || at >= _saved.length) return;
     if (at == open.value) return chooseLayout(mode);
     if (_saved[at].layout == name) return;
-    _saved[at] = _saved[at].copyWith(layout: name);
+    _saved[at] = _saved[at].withLayout(name);
     _listNames();
     _save();
   }
@@ -257,7 +257,7 @@ class FolderState {
   void addView(PageMode layout) {
     final name = freeName(pageViewName(layout), names.value);
     final added = _saved.isEmpty
-        ? view.value.copyWith(name: name, layout: layoutNames[layout])
+        ? view.value.withLayout(layoutNames[layout]!, name: name)
         : newView(name, layout);
     _saved.add(added);
     _listNames();
@@ -365,21 +365,33 @@ class FolderState {
   }
 
   // Sets `key` of `row` to `value` (null removes it): shown at once, written in turn.
-  Future<void> edit(FolderRow row, String key, Object? value, {List<RelatedPage>? related}) {
+  Future<void> edit(FolderRow row, String key, Object? value, {List<RelatedPage>? related}) =>
+      editAll(row, {key: value}, related: related);
+
+  // Sets each key of `changes` on `row` in one write; `related` for a single relation key.
+  Future<void> editAll(FolderRow row, Map<String, Object?> changes, {List<RelatedPage>? related}) {
     failure.value = null;
     rows.value = [
       for (final each in rows.value)
-        if (each.path == row.path) each.withProperty(key, value, related: related) else each,
+        if (each.path == row.path)
+          changes.entries.fold(
+            each,
+            (shown, change) => shown.withProperty(change.key, change.value, related: related),
+          )
+        else
+          each,
     ];
     final done = _editing.then((_) async {
       try {
         await _backend.editProperties(row.path, [
-          PropertyEdit(key: key, valueJson: value == null ? null : jsonEncode(value)),
+          for (final MapEntry(:key, :value) in changes.entries)
+            PropertyEdit(key: key, valueJson: value == null ? null : jsonEncode(value)),
         ]);
       } on Object catch (error) {
         if (!_disposed) {
           failure.value =
-              'Couldn’t change ${columnLabel(key)} of “${row.title}”. ${failureWords(error)}';
+              'Couldn’t change ${columnLabel(changes.keys.first)} of “${row.title}”. '
+              '${failureWords(error)}';
         }
       }
       await query();

@@ -38,6 +38,7 @@ const _everything = [
   'Kanban',
   'Gallery',
   'List',
+  'Calendar',
   'Page width',
   'S',
   'M',

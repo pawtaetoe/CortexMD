@@ -77,7 +77,7 @@ class _DayCellState extends State<DayCell> {
   // A second press close to the first, soon after, makes an event on the day. Listening on the
   // side keeps a single press as quick as ever.
   void _pressed(PointerDownEvent event) {
-    if (event.buttons != kPrimaryButton) return;
+    if (event.buttons != kPrimaryButton || !widget.calendar.canEdit) return;
     if ((_firstPress?.isActive ?? false) &&
         (event.position - _firstAt).distance < kDoubleTapTouchSlop) {
       _firstPress!.cancel();
@@ -101,7 +101,7 @@ class _DayCellState extends State<DayCell> {
         listenable: calendar.cursor,
         select: (cursor) => cursor == _day,
         builder: (context, current, child) {
-          final plus = current || _pointerOver || _focusInside;
+          final plus = calendar.canEdit && (current || _pointerOver || _focusInside);
           final cell = Stack(
             fit: StackFit.passthrough,
             children: [
@@ -122,7 +122,7 @@ class _DayCellState extends State<DayCell> {
                       ? Pressable(
                           key: const ValueKey('plus'),
                           onPressed: () => widget.onNewEvent(_day),
-                          label: 'New event on ${dayTitle(context, _day)}',
+                          label: 'New ${calendar.noun} on ${dayTitle(context, _day)}',
                           padding: const EdgeInsets.all(3),
                           child: Icon(Icons.add, size: 14, color: palette.muted),
                         )

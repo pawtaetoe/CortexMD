@@ -15,7 +15,8 @@ import '../kit/popup.dart';
 import '../kit/tokens.dart';
 import 'settings_parts.dart';
 
-Future<void> _copy(BuildContext context, String text, String said) async {
+// Copies `text`, telling screen readers `said`.
+Future<void> copyAndSay(BuildContext context, String text, String said) async {
   await Clipboard.setData(ClipboardData(text: text));
   if (context.mounted) {
     SemanticsService.sendAnnouncement(View.of(context), said, Directionality.of(context));
@@ -265,7 +266,7 @@ class _PeopleSectionState extends State<PeopleSection>
                     LabelButton(
                       'Copy link',
                       tone: ButtonTone.primary,
-                      onPressed: () => _copy(context, invite.$2.link, 'Invite link copied'),
+                      onPressed: () => copyAndSay(context, invite.$2.link, 'Invite link copied'),
                     ),
                     const SizedBox(width: Space.sm),
                     LabelButton('Done', onPressed: () => setState(() => _invite = null)),

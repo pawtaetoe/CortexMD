@@ -5,14 +5,20 @@ mixin _WorkspaceServer on _WorkspaceCore {
   // A link pasted into Settings opens the Join sheet; throws when it isn't one.
   void offerJoin(String text) => joinLink.value = backend.people.readJoinLink(text);
 
-  // Sets the password the link allows and signs in at its server once the user confirmed;
-  // the sheet shows a failure.
+  // Signs in at the link's server once the user confirmed: an invite or reset sets `password`,
+  // a device link from another of the user's devices needs none. The sheet shows a failure.
   Future<void> join(JoinLink link, String password, String deviceName) async {
-    await backend.people.joinServer(link.server, link.code, password, deviceName);
+    if (link.device) {
+      await backend.people.joinServerWithCode(link.server, link.code, deviceName);
+    } else {
+      await backend.people.joinServer(link.server, link.code, password, deviceName);
+    }
     joinLink.value = null;
     await refreshTrees();
     notices.say(
-      link.reset
+      link.device
+          ? 'Signed in to ${link.host}. Your synced pages show in the sidebar.'
+          : link.reset
           ? 'Password changed. You’re signed in to ${link.host}.'
           : 'Joined ${link.host}. Its pages show in the sidebar.',
     );

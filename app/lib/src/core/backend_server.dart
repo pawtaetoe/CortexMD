@@ -36,6 +36,9 @@ abstract interface class ServerBackend {
 
   Future<List<DeviceEntry>> devices();
 
+  // A one-time code, and its link, that signs another of the user's devices in.
+  Future<NewDeviceCode> addDevice();
+
   // Revoking this device signs out here; the server settings after, else null.
   Future<ServerState?> revokeDevice(String deviceId);
 
@@ -106,6 +109,9 @@ mixin _RustServer implements Backend {
 
   @override
   Future<List<DeviceEntry>> devices() => _app.devices();
+
+  @override
+  Future<NewDeviceCode> addDevice() => _app.addDevice();
 
   @override
   Future<ServerState?> revokeDevice(String deviceId) => _app.revokeDevice(deviceId: deviceId);

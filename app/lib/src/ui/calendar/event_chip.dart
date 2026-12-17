@@ -124,51 +124,60 @@ class EventChip extends StatelessWidget {
     );
     return Builder(
       builder: (anchor) {
+        // A page that can't be changed only opens.
+        final moves = calendar.canEdit;
         void menu() => showMenuFrom(anchor, [
           MenuEntry('Show details', () => onOpen(event, anchor)),
-          MenuEntry('Move a day earlier', () => _moveBy(-1)),
-          MenuEntry('Move a day later', () => _moveBy(1)),
-          MenuEntry('Move a week earlier', () => _moveBy(-7)),
-          MenuEntry('Move a week later', () => _moveBy(7)),
+          if (moves) ...[
+            MenuEntry('Move a day earlier', () => _moveBy(-1)),
+            MenuEntry('Move a day later', () => _moveBy(1)),
+            MenuEntry('Move a week earlier', () => _moveBy(-7)),
+            MenuEntry('Move a week later', () => _moveBy(7)),
+          ],
         ]);
+        final button = Semantics(
+          hint: moves ? 'Alt and arrows move it.' : null,
+          child: Pressable(
+            onPressed: () => onOpen(event, anchor),
+            // The calendar is named too, so its colour isn't the only cue.
+            label:
+                '$words, ${dayTitle(context, event.date)}'
+                '${event.calendar == null ? '' : ', ${calendar.list.titleOf(event.calendar!)}'}',
+            padding: EdgeInsets.zero,
+            radius: 4,
+            // Chips pack tight in a day; their height is the grid's to count.
+            growHit: false,
+            // A block's title may be cut; hovering shows it whole.
+            child: fills
+                ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
+                : chip(),
+          ),
+        );
         return CallbackShortcuts(
           bindings: {
-            const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _moveBy(-1),
-            const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _moveBy(1),
-            const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _moveBy(-7),
-            const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _moveBy(7),
+            if (moves) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _moveBy(-1),
+              const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _moveBy(1),
+              const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _moveBy(-7),
+              const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _moveBy(7),
+            },
             const SingleActivator(LogicalKeyboardKey.contextMenu): menu,
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
           },
-          child: Draggable<CalendarEvent>(
-            data: event,
-            feedback: Material(
-              type: MaterialType.transparency,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
-                child: chip(lifted: true),
-              ),
-            ),
-            childWhenDragging: Opacity(opacity: 0.4, child: chip()),
-            child: Semantics(
-              hint: 'Alt and arrows move it.',
-              child: Pressable(
-                onPressed: () => onOpen(event, anchor),
-                // The calendar is named too, so its colour isn't the only cue.
-                label:
-                    '$words, ${dayTitle(context, event.date)}'
-                    '${event.calendar == null ? '' : ', ${calendar.list.titleOf(event.calendar!)}'}',
-                padding: EdgeInsets.zero,
-                radius: 4,
-                // Chips pack tight in a day; their height is the grid's to count.
-                growHit: false,
-                // A block's title may be cut; hovering shows it whole.
-                child: fills
-                    ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
-                    : chip(),
-              ),
-            ),
-          ),
+          child: moves
+              ? Draggable<CalendarEvent>(
+                  data: event,
+                  feedback: Material(
+                    type: MaterialType.transparency,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 180),
+                      child: chip(lifted: true),
+                    ),
+                  ),
+                  childWhenDragging: Opacity(opacity: 0.4, child: chip()),
+                  child: button,
+                )
+              : button,
         );
       },
     );

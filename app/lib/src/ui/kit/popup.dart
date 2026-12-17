@@ -14,6 +14,7 @@ import 'choice_strip.dart';
 import 'key_cap.dart';
 import '../layout.dart';
 import 'motion.dart';
+import 'notice_room.dart';
 import 'pressable.dart';
 import 'tokens.dart';
 
@@ -157,7 +158,10 @@ Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) => _pop<T>(
   transition: (context, animation, _, child) => isPhone(context)
       ? _rise(context, animation, child)
       : PopIn(progress: animation, origin: Alignment.center, child: child),
-  builder: builder,
+  // A phone's panel fills the screen, its buttons at the foot; the notices stay above them.
+  builder: isPhone(context)
+      ? (context) => NoticeRoom(height: touchTarget + 2 * Space.lg, child: builder(context))
+      : builder,
 );
 
 Widget _rise(BuildContext context, Animation<double> animation, Widget child) {

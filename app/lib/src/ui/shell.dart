@@ -1,5 +1,5 @@
 // The window: the sidebar, the tabs over the active tab's view, the history sheet beside a
-// page, and the palette and notices above all. Each part listens only to what it shows
+// page, and the palette above all (the notices sit above the routes, in the app). Each part listens only to what it shows
 // (docs/05 §6, render scope).
 import 'dart:async';
 
@@ -28,7 +28,6 @@ import 'join_sheet.dart';
 import 'keys.dart';
 import 'layout.dart';
 import 'kit/motion.dart';
-import 'kit/notice_layer.dart';
 import 'page/breadcrumbs.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
@@ -186,9 +185,6 @@ class Shell extends StatelessWidget {
       ),
       Positioned.fill(
         child: PaletteLayer(palette: workspace.palette, onOpen: _open),
-      ),
-      Positioned.fill(
-        child: NoticeLayer(notices: workspace.notices, importing: workspace.notionProgress),
       ),
       Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
     ],

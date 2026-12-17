@@ -123,6 +123,33 @@ class NewAgentToken {
           token == other.token;
 }
 
+class NewDeviceCode {
+  final String link;
+  final String code;
+  final String server;
+  final PlatformInt64 expiresAt;
+
+  const NewDeviceCode({
+    required this.link,
+    required this.code,
+    required this.server,
+    required this.expiresAt,
+  });
+
+  @override
+  int get hashCode => link.hashCode ^ code.hashCode ^ server.hashCode ^ expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewDeviceCode &&
+          runtimeType == other.runtimeType &&
+          link == other.link &&
+          code == other.code &&
+          server == other.server &&
+          expiresAt == other.expiresAt;
+}
+
 class ServerState {
   final bool enabled;
   final String? url;

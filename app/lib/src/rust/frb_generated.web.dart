@@ -696,6 +696,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewAgentToken dco_decode_new_agent_token(dynamic raw);
 
   @protected
+  NewDeviceCode dco_decode_new_device_code(dynamic raw);
+
+  @protected
   NewLineComment dco_decode_new_line_comment(dynamic raw);
 
   @protected
@@ -1677,6 +1680,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NewAgentToken sse_decode_new_agent_token(SseDeserializer deserializer);
+
+  @protected
+  NewDeviceCode sse_decode_new_device_code(SseDeserializer deserializer);
 
   @protected
   NewLineComment sse_decode_new_line_comment(SseDeserializer deserializer);
@@ -2667,6 +2673,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_new_agent_token(NewAgentToken self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_device_code(NewDeviceCode self, SseSerializer serializer);
 
   @protected
   void sse_encode_new_line_comment(NewLineComment self, SseSerializer serializer);

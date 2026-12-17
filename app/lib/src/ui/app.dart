@@ -11,6 +11,7 @@ import '../state/updates.dart';
 import '../state/workspace.dart';
 import 'kit/app_progress.dart';
 import 'kit/motion.dart';
+import 'kit/notice_layer.dart';
 import 'layout.dart';
 import 'kit/pressable.dart';
 import 'shell.dart';
@@ -86,23 +87,37 @@ class CortexMdApp extends StatefulWidget {
 class _CortexMdAppState extends State<CortexMdApp> {
   // The theme chosen in Settings, once the vault is open; the system's until then.
   ValueListenable<ThemeChoice>? _chosen;
+  // The open vault's workspace, whose notices show above every route; none while it restarts.
+  Workspace? _workspace;
 
   @override
   Widget build(BuildContext context) {
     final chosen = _chosen;
+    final workspace = _workspace;
     return MaterialApp(
       title: 'CortexMD',
       debugShowCheckedModeBanner: false,
       scrollBehavior: const AppScrollBehavior(),
       theme: _theme(Palette.light, Brightness.light),
       darkTheme: _theme(Palette.dark, Brightness.dark),
-      // Above the navigator, so dialogs and overlays take the chosen theme too.
-      builder: (context, child) => chosen == null ? child! : Themed(theme: chosen, child: child!),
+      // Above the navigator, so dialogs and overlays take the chosen theme too, and the
+      // notices show over their backdrops.
+      builder: (context, child) {
+        final hosted = NoticeHost(
+          notices: workspace?.notices,
+          importing: workspace?.notionProgress,
+          child: child!,
+        );
+        return chosen == null ? hosted : Themed(theme: chosen, child: hosted);
+      },
       home: Material(
         child: Boot(
           start: widget.start,
           updates: widget.updates,
-          onOpen: (workspace) => setState(() => _chosen = workspace.appearance.theme),
+          onWorkspace: (workspace) => setState(() {
+            _workspace = workspace;
+            if (workspace != null) _chosen = workspace.appearance.theme;
+          }),
         ),
       ),
     );
@@ -110,11 +125,12 @@ class _CortexMdAppState extends State<CortexMdApp> {
 }
 
 class Boot extends StatefulWidget {
-  const Boot({super.key, required this.start, this.updates, this.onOpen});
+  const Boot({super.key, required this.start, this.updates, this.onWorkspace});
 
   final Future<Backend> Function() start;
   final UpdateController Function(Backend backend)? updates;
-  final ValueChanged<Workspace>? onOpen;
+  // The workspace once it is open, and null as a vault switch takes it down.
+  final ValueChanged<Workspace?>? onWorkspace;
 
   @override
   State<Boot> createState() => _BootState();
@@ -154,7 +170,7 @@ class _BootState extends State<Boot> {
       await workspace.start();
       if (!mounted) return;
       setState(() => _workspace = workspace);
-      widget.onOpen?.call(workspace);
+      widget.onWorkspace?.call(workspace);
     } on Object catch (error) {
       if (!mounted) return;
       _failed = workspace;
@@ -167,6 +183,7 @@ class _BootState extends State<Boot> {
   Future<void> _restart() async {
     final old = _workspace;
     setState(() => _workspace = null);
+    widget.onWorkspace?.call(null);
     await _open();
     old?.dispose();
   }

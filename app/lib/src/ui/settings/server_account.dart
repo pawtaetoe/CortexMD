@@ -194,14 +194,20 @@ class _DevicesSectionState extends State<_DevicesSection>
     }
   }
 
+  // A device added meanwhile shows once the sheet closes.
+  Future<void> _add() async {
+    await showPanel<void>(context, (context) => AddDeviceSheet(backend: widget.workspace.backend));
+    if (mounted) await reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final devices = loaded;
     return SettingsSection(
       title: 'Devices',
       note:
-          'The devices signed in to your account. To add one, sign in on it with your email '
-          'and password. Revoke one you no longer use.',
+          'The devices signed in to your account. Add a device gives a link that signs a new '
+          'one in, with no address or password to type. Revoke one you no longer use.',
       children: [
         ...loadState(context),
         if (devices != null)
@@ -217,6 +223,13 @@ class _DevicesSectionState extends State<_DevicesSection>
                 onPressed: () => _revoke(device),
               ),
             ),
+        if (devices != null) ...[
+          const SizedBox(height: Space.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: LabelButton('Add a device…', onPressed: _add),
+          ),
+        ],
       ],
     );
   }

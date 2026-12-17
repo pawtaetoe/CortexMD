@@ -41,6 +41,17 @@ pub struct DeviceEntry {
     pub current: bool,
 }
 
+// A code that signs another of the user's devices in, the link carrying it and the server's
+// address; `expires_at` in unix seconds. Shown once, never logged.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewDeviceCode {
+    pub link: String,
+    pub code: String,
+    pub server: String,
+    pub expires_at: i64,
+}
+
 pub struct AgentTokenEntry {
     pub id: String,
     pub name: String,
@@ -207,6 +218,12 @@ impl CortexApp {
                 .collect())
         })
         .await
+    }
+
+    // A new code for adding a device, replacing any open one.
+    pub async fn add_device(&self) -> Result<NewDeviceCode, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.server_add_device().await?) }).await
     }
 
     // Revokes a device. Revoking this one signs out here and closes the Server side, giving

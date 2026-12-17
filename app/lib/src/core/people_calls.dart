@@ -19,6 +19,9 @@ abstract interface class PeopleCalls {
   // code changes nothing.
   Future<ServerState> joinServer(String server, String code, String password, String deviceName);
 
+  // Signs in at `server` with a code from another of the user's devices; no password is set.
+  Future<ServerState> joinServerWithCode(String server, String code, String deviceName);
+
   // Forgot password: the server emails a reset link; it answers alike whether the address
   // has an account.
   Future<void> signInByEmail(String server, String email);
@@ -60,6 +63,10 @@ class RustPeopleCalls implements PeopleCalls {
   @override
   Future<ServerState> joinServer(String server, String code, String password, String deviceName) =>
       _app.joinServer(server: server, code: code, password: password, deviceName: deviceName);
+
+  @override
+  Future<ServerState> joinServerWithCode(String server, String code, String deviceName) =>
+      _app.joinServerWithCode(server: server, code: code, deviceName: deviceName);
 
   @override
   Future<void> signInByEmail(String server, String email) =>

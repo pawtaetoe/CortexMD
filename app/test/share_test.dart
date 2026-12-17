@@ -169,11 +169,11 @@ void main() {
       final backend = await openWith(tester, alan);
       expect(find.text('Remove Alan?'), findsNothing);
       expect(backend.shares['server:Team notes.md'], isEmpty);
-      // The dialog shows the notice above its backdrop, over the window's own.
-      expect(find.text('Removed Alan from this page.'), findsWidgets);
+      // The notice shows once, above the dialog's backdrop.
+      expect(find.text('Removed Alan from this page.'), findsOneWidget);
       expect(find.text('Only you can open this page.'), findsOneWidget);
 
-      await tester.tap(find.text('Undo').last);
+      await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(backend.shares['server:Team notes.md']!.single.user, 'alan');
       expect(backend.shares['server:Team notes.md']!.single.level, 'edit');
@@ -187,7 +187,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ShareDialog), findsNothing);
 
-      await tester.tap(find.text('Undo').last);
+      await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(backend.shares['server:Team notes.md']!.single.level, 'edit');
       expect(tester.takeException(), isNull);

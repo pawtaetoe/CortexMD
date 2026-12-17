@@ -12,16 +12,19 @@ class JoinLink {
   final String host;
   final String code;
   final bool reset;
+  final bool device;
 
   const JoinLink({
     required this.server,
     required this.host,
     required this.code,
     required this.reset,
+    required this.device,
   });
 
   @override
-  int get hashCode => server.hashCode ^ host.hashCode ^ code.hashCode ^ reset.hashCode;
+  int get hashCode =>
+      server.hashCode ^ host.hashCode ^ code.hashCode ^ reset.hashCode ^ device.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -31,7 +34,8 @@ class JoinLink {
           server == other.server &&
           host == other.host &&
           code == other.code &&
-          reset == other.reset;
+          reset == other.reset &&
+          device == other.device;
 }
 
 class Peer {

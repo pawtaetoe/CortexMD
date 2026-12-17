@@ -25,9 +25,9 @@ pub struct FolderViewSort {
     pub descending: bool,
 }
 
-// A saved view: `layout` table, kanban, gallery or list; `shown` (the file's `show`) None for
-// the layout's default properties; `group` None for a kanban by status, a list without
-// sections.
+// A saved view: `layout` table, kanban, gallery, list or calendar; `shown` (the file's `show`)
+// None for the layout's default properties; `group` None for a kanban by status, a list without
+// sections, a calendar on the first date property.
 pub struct SavedFolderView {
     pub name: String,
     pub layout: String,
@@ -121,6 +121,7 @@ fn saved_view(view: SavedFolderView) -> Result<SavedView, BridgeError> {
         "kanban" => ViewLayout::Kanban,
         "gallery" => ViewLayout::Gallery,
         "list" => ViewLayout::List,
+        "calendar" => ViewLayout::Calendar,
         _ => return Err(invalid("That view’s layout isn’t one CortexMD has.")),
     };
     Ok(SavedView {
@@ -347,6 +348,20 @@ mod tests {
         let titles: Vec<_> = rows.rows.iter().map(|row| row.title.as_str()).collect();
         assert_eq!(titles, ["B", "A"]);
         assert_eq!(rows.total, 3);
+    }
+
+    #[test]
+    fn a_calendar_view_keeps_its_date_property_in_group() {
+        let calendar = SavedFolderView {
+            layout: "calendar".to_owned(),
+            group: Some("due".to_owned()),
+            ..board()
+        };
+        let view = saved_view(calendar).unwrap();
+        assert_eq!(view.layout, ViewLayout::Calendar);
+        let back = view_of(view);
+        assert_eq!(back.layout, "calendar");
+        assert_eq!(back.group.as_deref(), Some("due"));
     }
 
     #[test]

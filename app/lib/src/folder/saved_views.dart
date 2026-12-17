@@ -11,6 +11,7 @@ const layoutNames = {
   PageMode.kanban: 'kanban',
   PageMode.gallery: 'gallery',
   PageMode.list: 'list',
+  PageMode.calendar: 'calendar',
 };
 
 PageMode modeOf(String layout) =>
@@ -22,6 +23,7 @@ String pageViewName(PageMode view) => switch (view) {
   PageMode.kanban => 'Kanban',
   PageMode.gallery => 'Gallery',
   PageMode.list => 'List',
+  PageMode.calendar => 'Calendar',
 };
 
 // A filter's conditions in the words the filter editor shows; `takes` what it compares
@@ -57,7 +59,8 @@ bool isComplete(FolderViewFilter filter) {
 }
 
 // The properties `view` shows, of the `known` ones: its own choice, or its layout's: every
-// one in a table, date and tags on a card, status and date on a list line, none in a gallery.
+// one in a table, date and tags on a card, status and date on a list line, none in a gallery
+// or a calendar.
 List<String> shownKeys(SavedFolderView view, List<String> known) {
   final chosen = view.shown;
   if (chosen != null) return chosen;
@@ -71,7 +74,7 @@ List<String> shownKeys(SavedFolderView view, List<String> known) {
       for (final key in const ['status', 'date'])
         if (known.contains(key)) key,
     ],
-    PageMode.gallery => const [],
+    PageMode.gallery || PageMode.calendar => const [],
   };
 }
 
@@ -94,6 +97,16 @@ String freeName(String name, Iterable<String> taken) {
 }
 
 extension SavedViewCopy on SavedFolderView {
+  // The view in another layout. Its grouping goes when the calendar comes or goes, as it names
+  // a date property there and a column or section elsewhere.
+  SavedFolderView withLayout(String layout, {String? name}) => copyWith(
+    name: name,
+    layout: layout,
+    group: (modeOf(layout) == PageMode.calendar) == (modeOf(this.layout) == PageMode.calendar)
+        ? null
+        : () => null,
+  );
+
   SavedFolderView copyWith({
     String? name,
     String? layout,

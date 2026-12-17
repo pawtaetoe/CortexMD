@@ -1436,6 +1436,7 @@ class FakePeople implements PeopleCalls {
       host: Uri.parse(server).host,
       code: code,
       reset: uri?.queryParameters['reset'] == '1',
+      device: uri?.queryParameters['device'] == '1',
     );
   }
 
@@ -1462,6 +1463,23 @@ class FakePeople implements PeopleCalls {
       );
     }
     joins.add((server, code, deviceName));
+    return onJoined(server);
+  }
+
+  // Codes signed in with from another device, as (server, code, device name).
+  final codeJoins = <(String, String, String)>[];
+
+  @override
+  Future<ServerState> joinServerWithCode(String server, String code, String deviceName) async {
+    if (code == 'USED') {
+      throw const BridgeError(
+        code: 'NOT_FOUND',
+        message:
+            'That code isn’t valid anymore: it was used, has expired or was mistyped. On your '
+            'other device, choose Add a device again for a new one.',
+      );
+    }
+    codeJoins.add((server, code, deviceName));
     return onJoined(server);
   }
 

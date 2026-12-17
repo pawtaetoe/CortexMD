@@ -2,6 +2,8 @@
 // where it can, and errors in red. Each fades and rises 8 px in over 120 ms (a fade alone
 // under reduced motion) and is read out as it shows. A running Notion import shows its
 // progress above them.
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -9,8 +11,75 @@ import '../../state/notices.dart';
 import '../layout.dart';
 import 'app_progress.dart';
 import 'motion.dart';
+import 'notice_room.dart';
 import 'pressable.dart';
 import 'tokens.dart';
+
+// Where the layer has no `NoticeHost`, so no room is asked for.
+final _noRoom = ValueNotifier<double>(0);
+
+// Above the app's routes, so a notice raised from a dialog, popover or sheet shows over its
+// backdrop and can be tapped there; the rest of the window stays tappable around it. Notices
+// rise clear of any `NoticeRoom`, as a phone's bottom bar or a sheet's foot.
+class NoticeHost extends StatefulWidget {
+  const NoticeHost({
+    super.key,
+    required this.notices,
+    required this.importing,
+    required this.child,
+  });
+
+  // None before the vault is open.
+  final Notices? notices;
+  final ValueListenable<(int, int)?>? importing;
+  final Widget child;
+
+  @override
+  State<NoticeHost> createState() => _NoticeHostState();
+}
+
+class _NoticeHostState extends State<NoticeHost> {
+  final _rooms = NoticeRooms();
+  // The layer's own overlay entry, as its buttons' tooltips need an Overlay above them.
+  late final _entry = OverlayEntry(
+    builder: (context) {
+      final notices = widget.notices;
+      final importing = widget.importing;
+      if (notices == null || importing == null) return const SizedBox.shrink();
+      return NoticeLayer(notices: notices, importing: importing);
+    },
+  );
+
+  @override
+  void didUpdateWidget(NoticeHost old) {
+    super.didUpdateWidget(old);
+    if (widget.notices != old.notices || widget.importing != old.importing) {
+      _entry.markNeedsBuild();
+    }
+  }
+
+  @override
+  void dispose() {
+    _entry.remove();
+    _entry.dispose();
+    _rooms.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NoticeRoomsScope(
+    rooms: _rooms,
+    child: Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: Overlay(clipBehavior: Clip.none, initialEntries: [_entry]),
+        ),
+      ],
+    ),
+  );
+}
 
 class NoticeLayer extends StatelessWidget {
   const NoticeLayer({super.key, required this.notices, required this.importing});
@@ -21,11 +90,24 @@ class NoticeLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final window = MediaQuery.of(context);
+    // What the keyboard and the system's bars take.
+    final edge = math.max(window.viewInsets.bottom, window.padding.bottom);
     return Align(
       alignment: Alignment.bottomCenter,
-      child: Padding(
-        // Clear of a phone's edges too.
-        padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.xl),
+      child: ValueListenableBuilder<double>(
+        valueListenable: NoticeRoomsScope.maybeOf(context)?.lift ?? _noRoom,
+        builder: (context, room, child) => TweenAnimationBuilder<double>(
+          tween: Tween(end: math.min(room, window.size.height * 0.6)),
+          duration: Motion.switchFor(context),
+          curve: Motion.curve,
+          builder: (context, lifted, child) => Padding(
+            // Clear of a phone's edges too.
+            padding: EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.xl + math.max(lifted, edge)),
+            child: child,
+          ),
+          child: child,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

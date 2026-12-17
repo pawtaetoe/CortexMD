@@ -39,6 +39,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<Account> account();
 
+  Future<NewDeviceCode> addDevice();
+
   Future<Peer> addPeer({required String name, required String email, String? githubLogin});
 
   Future<AddedMember> addSpaceMember({
@@ -472,6 +474,12 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String server,
     required String code,
     required String password,
+    required String deviceName,
+  });
+
+  Future<ServerState> joinServerWithCode({
+    required String server,
+    required String code,
     required String deviceName,
   });
 

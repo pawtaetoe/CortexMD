@@ -10,7 +10,8 @@ Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) {
   return _returningFocus(
     () => navigator.push(
       _SheetRoute<T>(
-        builder: builder,
+        // The notices rise above the sheet, so they never cover its buttons.
+        builder: (context) => NoticeRoom(child: builder(context)),
         capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
         isScrollControlled: true,
         barrierLabel: localizations.scrimLabel,

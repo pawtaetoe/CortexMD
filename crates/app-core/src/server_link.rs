@@ -143,6 +143,10 @@ pub enum Credentials {
         code: String,
         password: String,
     },
+    // A code from another of the user's signed-in devices; the password stays as it is.
+    Device {
+        code: String,
+    },
 }
 
 impl Credentials {
@@ -151,6 +155,7 @@ impl Credentials {
             Self::Login { .. } => "/api/v1/login",
             Self::Setup { .. } => "/api/v1/setup",
             Self::Join { .. } => "/api/v1/join",
+            Self::Device { .. } => "/api/v1/device-codes/redeem",
         }
     }
 
@@ -168,6 +173,9 @@ impl Credentials {
             }),
             Self::Join { code, password } => serde_json::json!({
                 "code": code, "password": password, "deviceName": device_name,
+            }),
+            Self::Device { code } => serde_json::json!({
+                "code": code, "deviceName": device_name,
             }),
         }
     }
@@ -935,6 +943,32 @@ pub(crate) mod tests {
         assert_eq!(out.url.as_deref(), Some(server.url.as_str()));
         assert!(link.session().await.is_none());
         assert_eq!(*store.kept.lock().unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_code_signs_in_once_without_a_password() {
+        let server = serve().await;
+        let dir = tempfile::tempdir().unwrap();
+        let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(true)));
+        let user_id = server.directory.user("alice").unwrap().id;
+        let code = server.directory.device_code(user_id).unwrap().code;
+        let device = || Credentials::Device { code: code.clone() };
+
+        let settings = link.connect(&server.url, &device(), "Phone").await.unwrap();
+        assert_eq!(settings.user.as_deref(), Some("alice"));
+        assert_eq!(settings.device_id.as_deref(), Some("alice-phone"));
+        assert_eq!(link.reach().await, Some(Reach::Online));
+
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = ServerLink::new(
+            other_dir.path().to_path_buf(),
+            Arc::new(MemoryStore::new(true)),
+        );
+        assert_eq!(
+            other.connect(&server.url, &device(), "Tablet").await,
+            Err(SignInError::Refused)
+        );
+        assert!(other.session().await.is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]

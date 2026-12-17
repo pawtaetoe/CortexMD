@@ -1,7 +1,7 @@
-// A page's sub-pages as a Table, Kanban board, Gallery or List (docs/03 §4 item 3), under the
-// page's saved views as tabs: searched, filtered, sorted and grouped by vault-core, edited in
-// place. Each row and card opens its page. A change to the view redraws the view's body,
-// not the title, tabs or toolbar; an edit redraws its row.
+// A page's sub-pages as a Table, Kanban board, Gallery, List or Calendar (docs/03 §4 item 3),
+// under the page's saved views as tabs: searched, filtered, sorted and grouped by vault-core,
+// edited in place. Each row and card opens its page. A change to the view redraws the view's
+// body, not the title, tabs or toolbar; an edit redraws its row.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
+import '../../state/folder_calendar.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_views.dart';
 import '../../state/workspace.dart';
@@ -21,6 +22,7 @@ import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
 import 'folder_board.dart';
+import 'folder_calendar.dart';
 import 'folder_gallery.dart';
 import 'folder_list.dart';
 import 'folder_table.dart';
@@ -165,6 +167,12 @@ class _Body extends StatelessWidget {
                 child: switch (layout) {
                   // Each of the board's columns has its own "New".
                   PageMode.kanban => FolderBoard(folder: folder, links: links),
+                  // Each day has its own +, and the toolbar its New page.
+                  PageMode.calendar => FolderCalendarView(
+                    workspace: workspace,
+                    folder: folder,
+                    links: links,
+                  ),
                   PageMode.gallery => _WithNew(
                     links: links,
                     child: FolderGallery(folder: folder, links: links, backend: workspace.backend),
@@ -288,13 +296,17 @@ class _ToolbarState extends State<_Toolbar> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // With saved views, each view's menu in the tabs sets its layout.
+              // The six layouts shrink to a narrow row, as the page menu's strip does.
               if (!saved)
-                ChoiceStrip<PageMode>(
-                  label: 'Show the page as',
-                  values: PageMode.values,
-                  nameOf: pageViewName,
-                  chosen: layout,
-                  onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ChoiceStrip<PageMode>(
+                    label: 'Show the page as',
+                    values: PageMode.values,
+                    nameOf: pageViewName,
+                    chosen: layout,
+                    onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
+                  ),
                 ),
               SizedBox(
                 width: 200,
@@ -327,12 +339,15 @@ class _ToolbarState extends State<_Toolbar> {
                 sorts == 0 ? 'Sort' : 'Sort ($sorts)',
                 onPressed: () => showSortEditor(context, folder),
               ),
-              LabelButton(
-                'Show properties',
-                onPressed: () => showPropertiesEditor(context, folder),
-              ),
+              // A calendar's chips show the title alone.
+              if (layout != PageMode.calendar)
+                LabelButton(
+                  'Show properties',
+                  onPressed: () => showPropertiesEditor(context, folder),
+                ),
               if (layout == PageMode.kanban || layout == PageMode.list)
                 _GroupBy(folder: folder, group: group, layout: layout),
+              if (layout == PageMode.calendar) _PlaceBy(folder: folder),
             ],
           );
         },
@@ -365,6 +380,36 @@ class _GroupBy extends StatelessWidget {
       ),
     );
   }
+}
+
+// Which date property puts the pages on the calendar; offered once pages have more than one.
+class _PlaceBy extends StatelessWidget {
+  const _PlaceBy({required this.folder});
+
+  final FolderState folder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([folder.rows, folder.view]),
+    builder: (context, _) {
+      final keys = dateKeys(folder.rows.value);
+      if (keys.length < 2) return const SizedBox.shrink();
+      final shown = dateKeyOf(folder.rows.value, folder.view.value.group);
+      return Builder(
+        builder: (anchor) => LabelButton(
+          'Place by ${columnLabel(shown)}',
+          onPressed: () => showMenuFrom(anchor, [
+            for (final key in keys)
+              MenuEntry(
+                columnLabel(key),
+                () => folder.change(folder.view.value.copyWith(group: () => key)),
+                checked: key == shown,
+              ),
+          ]),
+        ),
+      );
+    },
+  );
 }
 
 class _Empty extends StatelessWidget {

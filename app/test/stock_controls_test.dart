@@ -22,13 +22,6 @@ const _banned = [
   'showTimePicker',
 ];
 
-// Pending U3a (AppSelect, AppDatePicker and AppTimePicker): these three still build
-// stock controls. Delete each entry as its file moves to the kit.
-const _pendingU3a = {
-  'lib/src/ui/page/property_bar.dart': {'MenuAnchor'},
-  'lib/src/ui/page/property_fields.dart': {'showDatePicker', 'showTimePicker'},
-};
-
 // A call or constructor: the name, then any type arguments or named constructor, then "(".
 // A longer name that ends in one of these, like LockedSwitch, is a different widget.
 final _use = RegExp(r'(?<![\w.])(' + _banned.join('|') + r')\s*(<[^>(]*>)?(\.\w+)?\s*\(');
@@ -39,13 +32,11 @@ void main() {
     for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) {
       final path = file.path.replaceAll(r'\', '/');
       if (!path.endsWith('.dart') || path.startsWith('lib/src/ui/kit/')) continue;
-      final pending = _pendingU3a[path] ?? const <String>{};
       final lines = file.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         if (lines[i].trimLeft().startsWith('//')) continue;
         for (final match in _use.allMatches(lines[i])) {
-          final name = match.group(1)!;
-          if (!pending.contains(name)) found.add('$path:${i + 1} builds $name');
+          found.add('$path:${i + 1} builds ${match.group(1)}');
         }
       }
     }

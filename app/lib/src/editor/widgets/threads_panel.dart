@@ -253,6 +253,10 @@ class _DraftState extends State<_Draft> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final edge = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderSide: BorderSide(color: palette.fieldLine),
+    );
     return ListView(
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl),
       children: [
@@ -280,14 +284,8 @@ class _DraftState extends State<_Draft> {
             hintText: 'Add a comment',
             hintStyle: body.copyWith(color: palette.faint),
             contentPadding: const EdgeInsets.all(Space.sm),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-              borderSide: BorderSide(color: palette.fieldLine),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-              borderSide: BorderSide(color: palette.fieldLine),
-            ),
+            border: edge,
+            enabledBorder: edge,
           ),
         ),
         const SizedBox(height: Space.sm),

@@ -5,6 +5,7 @@ export 'app_progress.dart';
 export 'app_scroll.dart';
 export 'app_select.dart';
 export 'app_switch.dart';
+export 'app_time_picker.dart';
 export 'buttons.dart';
 export 'choice_strip.dart';
 export 'flip.dart';

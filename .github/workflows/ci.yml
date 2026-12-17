@@ -102,14 +102,14 @@ jobs:
             echo "Android build of ${GITHUB_SHA::7}. The APK installs directly; the AAB is for Google Play. Desktop builds are in the latest release that has them." > notes.md
           else
             cat > notes.md <<'NOTES'
-          GitHub inside your notes: link repositories to Local and to each space, then work on pull requests, CI runs and code without opening a browser. Also shared calendars, and the desktop app now updates itself.
+          Shared calendars, read-only GitHub repositories, and a desktop app that updates itself.
 
-          ## Updating from 0.3.0
+          ## Updating from 0.4.0
 
-          The app and server work with either version of the other, so update them in any order. Your notes and settings carry over, and nobody is signed out. Linking repositories to a space needs the 0.4.0 server.
+          The app and server work with either version of the other, so update them in any order. Your notes and settings carry over, and nobody is signed out. A calendar's activity needs the <version> server.
 
           - **Server:** pull `ghcr.io/pawtaetoe/cortex-server:<version>`.
-          - **Coming from 0.2.0:** read the 0.3.0 release notes first. The server and app must both move to 0.3.0 or later together, and older accounts need a password.
+          - **Coming from 0.3.0 or earlier:** read the 0.4.0 release notes too. Coming from 0.2.0, read 0.3.0's first: the server and app must both move to 0.3.0 or later together, and older accounts need a password.
 
           ### Windows
 
@@ -125,19 +125,9 @@ jobs:
 
           ## What's new
 
-          - **Repositories in spaces:** Local and each space can link one or more GitHub repositories. Each one gets a GitHub group in the sidebar with Issues, Board, Pull requests, Code and CI runs.
-          - **Pull requests:** create, edit, close and merge them, read the diff, comment on lines and send a review.
-          - **CI runs:** see each run's jobs, steps and log, and re-run or cancel it.
-          - **Code:** browse files, commits, branches, and releases and tags. Create and delete branches, with Restore after a delete.
-          - **Issues:** edit an issue's title, labels and assignees on its screen.
-          - Changes to pull requests, branches and runs go straight to GitHub and need a connection. Comments still wait and send once you're back online.
-          - Smoother motion throughout, bigger touch targets on phones, menus that open as sheets on phones and work with the keyboard on desktop, and layouts that grow with your text size.
-          - **Notion import** keeps your page tree from newer Notion exports, which put sub-pages in folders named after the page, and takes each page's full title from its heading instead of the shortened file name. Database rows are no longer imported twice.
-          - **Mentioned in:** a page named in capitals, such as SIT, is found only where it's written in capitals, so ordinary words like "sit" no longer show up.
-          - **Bin:** the Bin now sits at the foot of the sidebar and is always there, instead of an icon beside each side's heading that looked like "delete". New page on a heading has a tooltip.
-          - **Server admins:** `cortex-server users list` shows whether each account has a password.
           - **Shared calendars:** make a calendar, give it a colour and share it like any page. Its events show in each member's Calendar. Show or hide each calendar, open one on its own, and see its activity. Tap an event for a popover with who added it and its comments.
           - **Read-only repositories:** repositories you don't own start read-only, so nothing is changed on GitHub by accident. The lock in the sidebar unlocks them for 30 minutes, and **Always editable** in Settings keeps one unlocked. Agents can change a repository only when **Agents can write** is on.
+          - **Settings → About** shows the app's real version; it said 0.1.0 before.
           - **Automatic updates on desktop:** from this version on, the Windows installer and the AppImage check for new versions, download them in the background and offer **Restart to update**. Each update is checked against the release's signature before it's installed. Turn it off in Settings → About. The Windows `.zip` and the Linux `.tar.gz` tell you when a new version is out.
 
           The installers aren't signed yet. This is the last version you install by hand from this page; later ones arrive through the app.

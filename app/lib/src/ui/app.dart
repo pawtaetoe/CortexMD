@@ -18,41 +18,6 @@ import 'kit/tokens.dart';
 import 'vaults/vault_panel.dart';
 import 'kit/app_scroll.dart';
 
-// The pickers' corners, a little rounder than a menu's.
-const _pickerRadius = 10.0;
-
-// One colour when selected, another (clear by default) otherwise.
-WidgetStateColor _whenSelected(Color selected, [Color otherwise = Colors.transparent]) =>
-    WidgetStateColor.resolveWith(
-      (states) => states.contains(WidgetState.selected) ? selected : otherwise,
-    );
-
-// The date and time pickers in the app's stone and indigo, not Material's lavender.
-DatePickerThemeData _datePicker(Palette palette) => DatePickerThemeData(
-  backgroundColor: palette.raised,
-  surfaceTintColor: Colors.transparent,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_pickerRadius)),
-  headerForegroundColor: palette.text,
-  dayBackgroundColor: _whenSelected(palette.accentFill),
-  dayForegroundColor: _whenSelected(palette.onAccent, palette.text),
-  yearBackgroundColor: _whenSelected(palette.accentFill),
-  yearForegroundColor: _whenSelected(palette.onAccent, palette.text),
-  todayForegroundColor: _whenSelected(palette.onAccent, palette.link),
-  todayBorder: BorderSide(color: palette.link),
-);
-
-TimePickerThemeData _timePicker(Palette palette) => TimePickerThemeData(
-  backgroundColor: palette.raised,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_pickerRadius)),
-  dialBackgroundColor: palette.codeFill,
-  dialHandColor: palette.accentFill,
-  dialTextColor: _whenSelected(palette.onAccent, palette.text),
-  hourMinuteColor: _whenSelected(palette.accentFill, palette.codeFill),
-  hourMinuteTextColor: _whenSelected(palette.onAccent, palette.text),
-  dayPeriodColor: _whenSelected(palette.accentFill),
-  dayPeriodTextColor: _whenSelected(palette.onAccent, palette.text),
-);
-
 // A tooltip in the page's ink on the text colour, a hover's pause before it, and a long press
 // on a touch screen.
 TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
@@ -104,8 +69,6 @@ ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   ),
   tooltipTheme: _tooltip(palette),
   inputDecorationTheme: _field(palette),
-  datePickerTheme: _datePicker(palette),
-  timePickerTheme: _timePicker(palette),
 );
 
 class CortexMdApp extends StatefulWidget {

@@ -574,10 +574,7 @@ void main() {
     expect(find.text('YYYY-MM-DD'), findsNothing);
     await tester.tap(find.bySemanticsLabel('Date: empty. Change Date'));
     await tester.pumpAndSettle();
-    // The picker opens on its text entry too; pick a day from the calendar.
     await tester.tap(find.text('15'));
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
     expect(find.bySemanticsLabel(RegExp(r'^Date: (?!empty).*\. Change Date$')), findsOneWidget);

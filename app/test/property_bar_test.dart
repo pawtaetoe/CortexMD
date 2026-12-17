@@ -4,6 +4,8 @@
 import 'dart:convert';
 
 import 'package:cortexmd/src/core/pick_cover.dart';
+import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
+import 'package:cortexmd/src/ui/kit/app_time_picker.dart';
 import 'package:cortexmd/src/ui/page/page_art.dart';
 import 'package:cortexmd/src/ui/page/property_bar.dart';
 import 'package:cortexmd/src/ui/page/property_fields.dart';
@@ -165,9 +167,9 @@ void main() {
       expect(find.text('Dec 9, 2026'), findsOneWidget);
 
       await _tap(tester, find.bySemanticsLabel(RegExp('^Date: ')));
-      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(find.byType(AppDatePicker), findsOneWidget);
+      // A tap on the day picks it; there is no OK.
       await _tap(tester, find.text('12'));
-      await _tap(tester, find.text('OK'));
       await _settle(tester);
       expect(_saved(backend)['date'], '2026-12-12');
     });
@@ -176,15 +178,8 @@ void main() {
       final backend = await _openJournal(tester, {'date': '2026-12-09', 'time': '09:30'});
       expect(find.text('9:30 AM'), findsOneWidget);
       await _tap(tester, find.bySemanticsLabel(RegExp('^Time: ')));
-      expect(find.byType(TimePickerDialog), findsOneWidget);
-      // Typed in, as a keyboard user would.
-      await _tap(tester, find.byIcon(Icons.keyboard_outlined));
-      await tester.enterText(
-        find.byType(TextField).at(find.byType(TextField).evaluate().length - 2),
-        '10',
-      );
-      await tester.pumpAndSettle();
-      await _tap(tester, find.text('OK'));
+      expect(find.byType(AppTimePicker), findsOneWidget);
+      await _tap(tester, find.text('10:30 AM'));
       await _settle(tester);
       expect(_saved(backend)['time'], '10:30');
     });

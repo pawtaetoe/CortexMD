@@ -293,8 +293,7 @@ void main() {
       // The 15th, or the 16th when today is the 15th, of the month the picker opens on.
       final today = todayDay();
       final picked = '${today.substring(0, 8)}${today.endsWith('-15') ? '16' : '15'}';
-      await tester.tap(find.text(picked.substring(8).replaceFirst('0', '')));
-      await tester.tap(find.text('OK'));
+      await tester.tap(find.text(picked.substring(8)));
       await tester.pumpAndSettle();
       expect(find.text('No due date'), findsNothing);
       expect(find.bySemanticsLabel('Clear Due'), findsOneWidget);
@@ -310,7 +309,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Due: empty. Change Due'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('OK'));
+      // Under the Due field in a short window, the picker scrolls to its foot.
+      await tester.ensureVisible(find.text('Today'));
+      await tester.tap(find.text('Today'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.bySemanticsLabel('Clear Due'));

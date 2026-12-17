@@ -44,24 +44,10 @@ Future<void> _openCalendar(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-// Sets the open time picker by its text entry and keeps it.
-Future<void> _pickTime(
-  WidgetTester tester, {
-  required String hour,
-  required String minute,
-  required bool pm,
-}) async {
-  await tester.tap(find.byIcon(Icons.keyboard_outlined));
-  await tester.pumpAndSettle();
-  final fields = find.descendant(
-    of: find.byType(TimePickerDialog),
-    matching: find.byType(TextField),
-  );
-  await tester.enterText(fields.at(0), hour);
-  await tester.enterText(fields.at(1), minute);
-  await tester.tap(find.text(pm ? 'PM' : 'AM'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('OK'));
+// Types `time` into the open time picker and keeps it.
+Future<void> _pickTime(WidgetTester tester, String time) async {
+  await tester.enterText(find.widgetWithText(TextField, 'Type a time, like 9:30'), time);
+  await tester.testTextInput.receiveAction(TextInputAction.done);
   await tester.pumpAndSettle();
 }
 
@@ -335,7 +321,7 @@ void main() {
     await tester.enterText(title, 'Dentist');
     await tester.tap(find.bySemanticsLabel('Time: empty. Change Time'));
     await tester.pumpAndSettle();
-    await _pickTime(tester, hour: '2', minute: '00', pm: true);
+    await _pickTime(tester, '2pm');
     expect(find.bySemanticsLabel(RegExp(r'^Time: 2:00 PM')), findsOneWidget);
     await tester.tap(find.text('Make event'));
     await tester.pumpAndSettle();
@@ -363,14 +349,14 @@ void main() {
     await tester.enterText(find.descendant(of: panel, matching: find.byType(TextField)), 'Lunch');
     await tester.tap(find.bySemanticsLabel('Ends: empty. Change Ends'));
     await tester.pumpAndSettle();
-    await _pickTime(tester, hour: '1', minute: '00', pm: true);
+    await _pickTime(tester, '1pm');
     await tester.tap(find.text('Make event'));
     await tester.pumpAndSettle();
     expect(find.text('Add a start time before an end time.'), findsOneWidget);
 
     await tester.tap(find.bySemanticsLabel('Time: empty. Change Time'));
     await tester.pumpAndSettle();
-    await _pickTime(tester, hour: '2', minute: '00', pm: true);
+    await _pickTime(tester, '2pm');
     await tester.tap(find.text('Make event'));
     await tester.pumpAndSettle();
     expect(find.text('The end time must be after the start.'), findsOneWidget);

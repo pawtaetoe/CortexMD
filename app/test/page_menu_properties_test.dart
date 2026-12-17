@@ -10,7 +10,9 @@ import 'package:cortexmd/src/ui/page/property_bar.dart';
 import 'package:cortexmd/src/ui/page/property_fields.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -109,9 +111,8 @@ void main() {
     await _openAdd(tester);
     await tester.tap(_inMenu('Date'));
     await tester.pumpAndSettle();
-    expect(find.byType(DatePickerDialog), findsOneWidget);
+    expect(find.byType(AppDatePicker), findsOneWidget);
     await tester.tap(find.text('12'));
-    await tester.tap(find.text('OK'));
     await _settle(tester);
     expect(_saved(backend)['date'], matches(RegExp(r'^\d{4}-\d{2}-12$')));
     expect(find.bySemanticsLabel(RegExp('^Date: ')), findsOneWidget);
@@ -124,7 +125,7 @@ void main() {
     await _openAdd(tester);
     await tester.tap(_inMenu('Date'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp('^Date: empty')), findsOneWidget);
   });

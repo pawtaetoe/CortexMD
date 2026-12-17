@@ -372,7 +372,7 @@ class _GroupBy extends StatelessWidget {
         onPressed: () => showMenuFrom(anchor, [
           if (layout == PageMode.list)
             MenuEntry('No grouping', () => choose(null), checked: shown == null),
-          for (final key in groupKeys(folder.rows.value))
+          for (final key in groupKeys(folder.rows.value, folder.definitions.value))
             MenuEntry(columnLabel(key), () => choose(key), checked: key == shown),
         ]),
       ),

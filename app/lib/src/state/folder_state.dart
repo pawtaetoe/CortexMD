@@ -4,6 +4,8 @@
 // the view shown is the page's own and its changes stay on screen. A property edit shows at
 // once; a failed one says so above the view, naming the page and property, and the index's
 // value shows again. A views file that can't be read is left as it is until a view changes.
+// The page's own properties are columns even before a sub-page has one; adding, editing or
+// deleting one waits for the views being written, then reads the file again.
 import 'dart:async';
 import 'dart:convert';
 
@@ -15,19 +17,25 @@ import '../folder/saved_views.dart';
 import '../rust/api/saved_views.dart';
 import '../rust/api/views.dart';
 import 'page_views.dart';
+import 'property_schema.dart';
 
 enum FolderStatus { loading, ready, failed }
 
 // How long a view's changes wait before they are written, so typing writes once.
 const saveDelay = Duration(milliseconds: 300);
 
-class FolderState {
+class FolderState implements PropertyChanges {
   FolderState(this._backend, this.path, {required PageMode layout, this._openName = ''})
     : _wanted = layout,
-      view = ValueNotifier(newView(pageViewName(layout), layout));
+      view = ValueNotifier(newView(pageViewName(layout), layout)),
+      schema = PropertySchema(_backend, path) {
+    schema.definitions.addListener(_listProperties);
+  }
 
   final Backend _backend;
   final String path;
+  // The page's own properties for its sub-pages, read with its views.
+  final PropertySchema schema;
   final status = ValueNotifier<FolderStatus>(FolderStatus.loading);
   // The sub-pages the open view keeps, in its order.
   final rows = ValueNotifier<List<FolderRow>>(const []);
@@ -87,6 +95,7 @@ class FolderState {
     ]) {
       notifier.dispose();
     }
+    schema.dispose();
   }
 
   // Reads the saved views, then the open one's rows.
@@ -108,6 +117,7 @@ class FolderState {
     _saved = [...set.views];
     _rev = set.rev;
     warnings.value = set.warnings;
+    schema.take(set.properties);
     _listNames();
     final wanted = _wanted;
     _wanted = null;
@@ -164,10 +174,19 @@ class FolderState {
     }
   }
 
-  // Keeps every property seen, so filtering a value out keeps its key choosable.
+  // Every property seen, so filtering a value out keeps its key choosable.
+  final _seen = <String>{};
+
   void _learn(List<FolderRow> next) {
-    final known = {...properties.value, ...tableColumns(next)};
-    if (known.length != properties.value.length) properties.value = orderColumns(known);
+    _seen.addAll(tableColumns(next));
+    _listProperties();
+  }
+
+  // The keys seen and the page's own properties, a renamed or deleted one no longer.
+  void _listProperties() {
+    if (_disposed) return;
+    final known = orderColumns({..._seen, for (final each in schema.definitions.value) each.name});
+    if (!listEquals(known, properties.value)) properties.value = known;
   }
 
   // The views file changed: taken when it isn't the one last written here.
@@ -398,5 +417,42 @@ class FolderState {
     });
     _editing = done;
     return done;
+  }
+
+  @override
+  ValueListenable<List<PropertyDefinition>> get definitions => schema.definitions;
+
+  @override
+  Future<bool> defineProperty(PropertyDefinition property) =>
+      _changeProperties(() => schema.defineProperty(property));
+
+  @override
+  Future<bool> renameProperty(String from, String to) => _changeProperties(() async {
+    final done = await schema.renameProperty(from, to);
+    if (done) _seen.remove(from);
+    return done;
+  });
+
+  @override
+  Future<DeletedFolderProperty?> deleteProperty(String name) => _changeProperties(() async {
+    final deleted = await schema.deleteProperty(name);
+    if (deleted != null) _seen.remove(name);
+    return deleted;
+  });
+
+  @override
+  Future<bool> restoreProperty(DeletedFolderProperty deleted) =>
+      _changeProperties(() => schema.restoreProperty(deleted));
+
+  // Writes the views waiting first, so the file's rev stays this view's; then reads the
+  // views and rows again. A refusal says why above the view.
+  Future<T> _changeProperties<T>(Future<T> Function() change) async {
+    failure.value = null;
+    await saved;
+    final result = await change();
+    if (_disposed) return result;
+    failure.value = schema.failure.value;
+    await load();
+    return result;
   }
 }

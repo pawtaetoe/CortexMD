@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../folder/folder_rows.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../../state/notices.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
@@ -15,7 +16,8 @@ import 'property_value.dart';
 typedef LinkPage = Future<void> Function(FolderRow row, String key);
 typedef AddPage = Future<void> Function(Map<String, Object?> properties);
 
-// What a folder view's cells and cards do beyond the view: open a page, link one, add one.
+// What a folder view's cells and cards do beyond the view: open a page, link one, add one,
+// and say what was deleted.
 @immutable
 class FolderLinks {
   const FolderLinks({
@@ -23,6 +25,7 @@ class FolderLinks {
     required this.linkPage,
     this.addPage,
     this.editable = true,
+    this.notices,
   });
 
   // Asks for a page on `row`'s side and adds it to `key` of `row`, written through `folder`.
@@ -30,6 +33,7 @@ class FolderLinks {
   factory FolderLinks.of(BuildContext context, Workspace workspace, FolderState folder) =>
       FolderLinks(
         openPage: workspace.openPage,
+        notices: workspace.notices,
         addPage: workspace.writable(folder.path)
             ? (properties) => workspace.newSubPage(folder.path, properties: properties)
             : null,
@@ -54,6 +58,8 @@ class FolderLinks {
   final AddPage? addPage;
   // Whether the pages can be changed here: false where the page is read-only or locked.
   final bool editable;
+  // Where deleting a property says so, with Undo.
+  final Notices? notices;
 
   void openRow(FolderRow row) => openPage(row.path, row.title);
 }

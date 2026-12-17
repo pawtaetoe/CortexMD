@@ -1362,6 +1362,11 @@ class FakeBackend implements Backend {
           child,
     ];
     const order = ['active', 'review', 'backlog', 'done', 'archived'];
+    // A select sorts in its choices' order, as vault-core does.
+    List<String>? choicesOf(String key) => propertyDefs[path]
+        ?.where((each) => each.name == key && each.kind == 'select')
+        .firstOrNull
+        ?.choices;
     int compare(
       (String, String, Map<String, Object?>) a,
       (String, String, Map<String, Object?>) b,
@@ -1370,7 +1375,10 @@ class FakeBackend implements Backend {
         final (x, y) = (valueOf(a, sort.property), valueOf(b, sort.property));
         if (x.isEmpty != y.isEmpty) return x.isEmpty ? 1 : -1;
         final (vx, vy) = (a.$3[sort.property], b.$3[sort.property]);
-        final byValue = sort.property == 'status'
+        final choices = choicesOf(sort.property);
+        final byValue = choices != null
+            ? choices.indexOf(x).compareTo(choices.indexOf(y))
+            : sort.property == 'status'
             ? order.indexOf(x).compareTo(order.indexOf(y))
             : vx is num && vy is num
             ? vx.compareTo(vy)

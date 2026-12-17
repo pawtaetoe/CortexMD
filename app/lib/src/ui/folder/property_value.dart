@@ -1,9 +1,10 @@
-// A property's value as cards and list lines show it: a status or tags as soft chips, a
+// A property's value as cards and list lines show it: a status, tags or choices as soft chips, a
 // relation as page chips that open their pages, anything else as text. A relation naming
 // no page shows its name, faint, and opens nothing.
 import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart';
+import '../../folder/property_types.dart';
 import '../../rust/api/saved_views.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
 import '../kit/pressable.dart';
@@ -13,20 +14,33 @@ import 'folder_table.dart';
 typedef OpenPage = void Function(String path, String title);
 
 class PropertyValue extends StatelessWidget {
-  const PropertyValue({super.key, required this.row, required this.name, required this.onOpen});
+  const PropertyValue({
+    super.key,
+    required this.row,
+    required this.name,
+    required this.onOpen,
+    this.defined,
+  });
 
   final FolderRow row;
   final String name;
   final OpenPage onOpen;
+  // The property as the page defines it, when it does.
+  final PropertyDefinition? defined;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final value = row.properties[name];
     final label = columnLabel(name);
-    return switch (kindOf(row, name)) {
+    return switch (kindOf(row, name, defined)) {
       CellKind.relation => RelationChips(pages: row.relations[name]!, onOpen: onOpen),
       CellKind.status => StatusChip(statusLabel(cellText(value)), spoken: '$label: '),
+      CellKind.select || CellKind.multi => Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [for (final choice in pickedOf(value)) StatusChip(choice, spoken: '$label: ')],
+      ),
       CellKind.tags => Wrap(
         spacing: 4,
         runSpacing: 4,

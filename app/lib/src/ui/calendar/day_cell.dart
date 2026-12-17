@@ -8,6 +8,27 @@ import '../kit/selector.dart';
 import '../kit/tokens.dart';
 import 'calendar_titles.dart';
 
+// Moves an event dropped on it to `day`; `builder` is told whether one is over it.
+class DayDropTarget extends StatelessWidget {
+  const DayDropTarget({
+    super.key,
+    required this.day,
+    required this.calendar,
+    required this.builder,
+  });
+
+  final String day;
+  final CalendarState calendar;
+  final Widget Function(BuildContext context, bool hovered) builder;
+
+  @override
+  Widget build(BuildContext context) => DragTarget<CalendarEvent>(
+    onWillAcceptWithDetails: (details) => details.data.date != day,
+    onAcceptWithDetails: (details) => calendar.moveEvent(details.data, day),
+    builder: (context, candidates, _) => builder(context, candidates.isNotEmpty),
+  );
+}
+
 // A day an event can be dropped on; the cursor's day is ringed, with a + for a new event.
 // Pressing it (Tab to it, then Enter) puts the cursor there and hands the arrow keys back
 // to the grid. `label` names the day for screen readers, keeping the chips inside it as
@@ -31,10 +52,10 @@ class DayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return DragTarget<CalendarEvent>(
-      onWillAcceptWithDetails: (details) => details.data.date != day,
-      onAcceptWithDetails: (details) => calendar.moveEvent(details.data, day),
-      builder: (context, candidates, _) => ValueSelector<String, bool>(
+    return DayDropTarget(
+      day: day,
+      calendar: calendar,
+      builder: (context, hovered) => ValueSelector<String, bool>(
         listenable: calendar.cursor,
         select: (cursor) => cursor == day,
         builder: (context, current, child) {
@@ -58,10 +79,8 @@ class DayCell extends StatelessWidget {
           return DecoratedBox(
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
-              color: candidates.isEmpty ? null : palette.accent.withAlpha(24),
-              border: current || candidates.isNotEmpty
-                  ? Border.all(color: palette.focus, width: 1.5)
-                  : null,
+              color: hovered ? palette.accent.withAlpha(24) : null,
+              border: current || hovered ? Border.all(color: palette.focus, width: 1.5) : null,
               borderRadius: BorderRadius.circular(Space.radiusSm),
             ),
             child: Pressable(

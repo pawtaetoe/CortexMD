@@ -8,12 +8,12 @@ import '../../rust/api/github_live.dart';
 import '../../state/code_state.dart';
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import 'section_parts.dart';
 
 // "512 B", "3.4 KB", "52 MB": bytes in the words a file listing uses.

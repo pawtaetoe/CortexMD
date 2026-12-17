@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cortexmd/src/rust/api/github_code.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/choice_strip.dart';
+import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/github/branches_view.dart';
 import 'package:cortexmd/src/ui/github/code_parts.dart';
 import 'package:cortexmd/src/ui/github/code_view.dart';

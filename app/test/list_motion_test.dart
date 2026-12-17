@@ -1,6 +1,6 @@
 // What moves in a list after a change (docs/03 §4, FLIP Moves): which items slide and from
 // how far, which are new to their list, and that the first showing and a repeat move nothing.
-import 'package:cortexmd/src/ui/list_motion.dart';
+import 'package:cortexmd/src/ui/kit/list_motion.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 

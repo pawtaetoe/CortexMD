@@ -6,8 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../rust/api/app.dart';
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_backend.dart';
 import 'atom_block.dart';
 

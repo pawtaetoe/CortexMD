@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/state/workspace.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/vault_notice_stack.dart';

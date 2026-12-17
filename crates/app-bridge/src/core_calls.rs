@@ -427,30 +427,36 @@ pub(crate) fn side_named(id: &str) -> Result<Side, BridgeError> {
     })
 }
 
-// The OS credential store on desktop; files in `data_dir` when `isolated`, so tests and
-// benches never touch the user's keyring.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+// The OS credential store on desktop and the Keychain on iOS; files in `data_dir` when
+// `isolated`, so tests and benches never touch the user's keyring.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn stores(data_dir: &Path, isolated: bool) -> (Platform, Stores) {
     use std::sync::Arc;
 
     use app_core::public_links::KeyringAddresses;
     use app_core::secret_store::Keyring;
 
+    let platform = if cfg!(target_os = "ios") {
+        Platform::Mobile
+    } else {
+        Platform::Desktop
+    };
     if isolated {
-        return (Platform::Desktop, Stores::in_files(data_dir));
+        return (platform, Stores::in_files(data_dir));
     }
     let stores = Stores {
         device_token: Arc::new(Keyring::DEVICE),
         github_token: Arc::new(Keyring::GITHUB),
         github_admin_token: Arc::new(Keyring::GITHUB_ADMIN),
         link_addresses: Arc::new(KeyringAddresses),
+        #[cfg(not(target_os = "ios"))]
         agent_token: Arc::new(Keyring::AGENT),
     };
-    (Platform::Desktop, stores)
+    (platform, stores)
 }
 
-// Files in the app's private data folder until the platform keystores hold them.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+// Files in the app's private data folder until the Android Keystore holds them.
+#[cfg(target_os = "android")]
 pub(crate) fn stores(data_dir: &Path, _isolated: bool) -> (Platform, Stores) {
     (Platform::Mobile, Stores::in_files(data_dir))
 }

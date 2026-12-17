@@ -19,14 +19,14 @@ import 'package:flutter/services.dart';
 
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
-import '../flip.dart';
+import '../kit/flip.dart';
 import '../keys.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
-import '../wheel_scroll.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
+import '../kit/wheel_scroll.dart';
 
 // A tab's width with room to spare, and the narrowest it gets before the strip scrolls.
 const tabWidth = 200.0;

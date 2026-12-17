@@ -2,8 +2,8 @@
 // issue's label and assignee pickers share it.
 import 'package:flutter/material.dart';
 
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 class PickRow extends StatelessWidget {
   const PickRow({

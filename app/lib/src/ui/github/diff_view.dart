@@ -12,11 +12,11 @@ import '../../rust/api/github_code.dart';
 import '../../state/diff_rows.dart';
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../flip.dart';
+import '../kit/buttons.dart';
+import '../kit/flip.dart';
 import '../layout.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 import 'diff_comments.dart';
 import 'status_chip.dart';
 

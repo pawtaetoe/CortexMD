@@ -3,9 +3,9 @@
 // at once.
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/math_view.dart';
-import 'package:cortexmd/src/ui/flip.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/flip.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

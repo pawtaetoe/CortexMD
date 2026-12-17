@@ -9,11 +9,12 @@ import '../../rust/api/github.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../github/link_repos.dart';
-import '../popup.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/app_switch.dart';
+import '../kit/tokens.dart';
 import 'settings_parts.dart';
 
 String _tokenWords(String token) => switch (token) {
@@ -359,9 +360,8 @@ class _RepoRowState extends State<_RepoRow> {
                     detail: always
                         ? 'Changes reach GitHub without unlocking.'
                         : 'Read only until you unlock it for 30 minutes.',
-                    child: Switch(
+                    child: AppSwitch(
                       value: always,
-                      activeTrackColor: palette.accentFill,
                       onChanged: _switching || reason == null ? null : _setAlwaysEditable,
                     ),
                   );
@@ -372,9 +372,8 @@ class _RepoRowState extends State<_RepoRow> {
                 detail: widget.agents
                     ? 'Agents may file and edit issues here.'
                     : 'Agents can only read it.',
-                child: Switch(
+                child: AppSwitch(
                   value: widget.agents,
-                  activeTrackColor: palette.accentFill,
                   onChanged: widget.busy ? null : widget.onAgents,
                 ),
               ),

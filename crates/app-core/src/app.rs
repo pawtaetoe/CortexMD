@@ -49,8 +49,9 @@ const ADOPT_CHUNK: usize = 25;
 
 // Where the app keeps things on this device.
 // - `home`: the user's home folder, never itself a vault; None where there is none.
-// - `default_vault`: `<home>/CortexMD` on desktop; on mobile `<app data>/CortexMD`, private
-//   to the app, so no storage permission is needed (docs/03 §5).
+// - `default_vault`: `<home>/CortexMD` on desktop; the app's own on mobile, so no storage
+//   permission is needed (docs/03 §5): `<app data>/CortexMD` on Android, and
+//   `Documents/CortexMD` on iOS, where the Files app shows it.
 #[derive(Clone, Debug)]
 pub struct AppPaths {
     pub data_dir: PathBuf,
@@ -67,8 +68,8 @@ pub enum Platform {
     Mobile,
 }
 
-// Where the app's secrets are kept: the credential store on desktop, private files on
-// mobile (docs/03 §5).
+// Where the app's secrets are kept: the credential store on desktop and iOS, private files
+// on Android (docs/03 §5).
 pub struct Stores {
     pub device_token: Arc<dyn SecretStore>,
     pub github_token: Arc<dyn SecretStore>,
@@ -81,8 +82,8 @@ pub struct Stores {
 }
 
 impl Stores {
-    // Every secret in a file in `data_dir`, never the OS credential store: mobile until its
-    // keystores hold them, and tests and benches, which must not touch the user's keyring.
+    // Every secret in a file in `data_dir`, never the OS credential store: Android until its
+    // Keystore holds them, and tests and benches, which must not touch the user's keyring.
     pub fn in_files(data_dir: &Path) -> Self {
         use crate::public_links::FileAddresses;
         use crate::secret_store::SecretFile;

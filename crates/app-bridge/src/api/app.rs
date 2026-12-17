@@ -23,7 +23,8 @@ use crate::side_trees::{Roots, side_trees};
 use app_core::commands::NoteParts;
 
 // Where the app keeps things on this device, from the platform's folders (path_provider).
-// - `default_vault`: `<home>/CortexMD` on desktop, inside `data_dir` on mobile.
+// - `default_vault`: `<home>/CortexMD` on desktop, inside `data_dir` on Android, and in the
+//   app's Documents on iOS.
 // - `isolated`: for tests and benches: secrets in files under `data_dir`, never the OS
 //   keyring, and no agent endpoint, so no port is taken.
 pub struct StartPaths {

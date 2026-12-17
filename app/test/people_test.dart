@@ -2,18 +2,19 @@
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
-import 'package:cortexmd/src/ui/notice_layer.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/notice_layer.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -383,7 +384,7 @@ void main() {
         of: find.descendant(of: card, matching: find.text('Agents can write')),
         matching: find.byType(Row),
       );
-      await tester.tap(find.descendant(of: row.first, matching: find.byType(Switch)));
+      await tester.tap(find.descendant(of: row.first, matching: find.byType(AppSwitch)));
       await tester.pumpAndSettle();
       expect(fake.github.agentRepos, ['octo/site']);
       expect(fake.github.repos, ['octo/notes', 'octo/site']);

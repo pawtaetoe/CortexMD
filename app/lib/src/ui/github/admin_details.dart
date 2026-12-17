@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'admin_view.dart';
 import 'lock_parts.dart';
 

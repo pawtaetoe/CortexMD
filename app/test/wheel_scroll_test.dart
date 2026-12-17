@@ -1,12 +1,13 @@
 // Mouse-wheel momentum: a slow notch scrolls its own distance smoothly, notches add to the
 // speed already there, a fast spin goes farther, an end stretches and springs back, turning
-// back stops the run, and reduced motion and trackpads keep Flutter's jump.
-import 'package:cortexmd/src/ui/wheel_scroll.dart';
+// back stops the run, and reduced motion and a trackpad's scroll events keep Flutter's jump.
+import 'package:cortexmd/src/ui/kit/app_scroll.dart';
+import 'package:cortexmd/src/ui/kit/wheel_scroll.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _Binding extends AutomatedTestWidgetsFlutterBinding with WheelBinding {}
+class _Binding extends AutomatedTestWidgetsFlutterBinding with MomentumBinding {}
 
 const _row = 50.0;
 
@@ -15,7 +16,7 @@ Future<ScrollController> _list(WidgetTester tester) async {
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      scrollBehavior: const WheelScrollBehavior(),
+      scrollBehavior: const AppScrollBehavior(),
       home: ListView(
         controller: controller,
         children: [for (var i = 0; i < 100; i++) SizedBox(height: _row, child: Text('row $i'))],
@@ -117,7 +118,9 @@ void main() {
     expect(list.offset, 50);
   });
 
-  testWidgets('a trackpad keeps Flutter’s own scrolling', (tester) async {
+  testWidgets('a trackpad’s scroll event (the web’s) keeps Flutter’s own scrolling', (
+    tester,
+  ) async {
     final list = await _list(tester);
 
     await _turn(tester, 50, Duration.zero, kind: PointerDeviceKind.trackpad);

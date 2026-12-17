@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_code.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'code_parts.dart';
 import 'diff_view.dart';
 import 'github_words.dart';

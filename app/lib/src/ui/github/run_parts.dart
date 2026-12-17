@@ -1,7 +1,7 @@
 // How a CI run, job or step stands, as a pill with an icon and a word as well as its colour.
 import 'package:flutter/material.dart';
 
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'github_words.dart';
 import 'status_chip.dart';
 

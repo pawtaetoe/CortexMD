@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../motion.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/motion.dart';
+import '../kit/tokens.dart';
 import 'account_sections.dart';
 import 'settings_parts.dart';
 

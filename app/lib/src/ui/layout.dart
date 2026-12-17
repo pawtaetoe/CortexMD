@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import 'tokens.dart';
+import 'kit/tokens.dart';
 
 const phoneBreakpoint = 768.0;
 

@@ -1,41 +1,13 @@
-// The date and time pickers in the app's own colours and corners, and Settings → Advanced
-// growing its body open with a fade and easing it shut.
+// Settings → Advanced growing its body open with a fade and easing it shut.
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
-import 'package:cortexmd/src/ui/motion.dart';
-import 'package:cortexmd/src/ui/shell.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/shell_harness.dart';
 
-ThemeData _theme(WidgetTester tester) => Theme.of(tester.element(find.byType(Shell)));
-
 void main() {
-  for (final (name, brightness, palette) in [
-    ('light', Brightness.light, Palette.light),
-    ('dark', Brightness.dark, Palette.dark),
-  ]) {
-    testWidgets('the pickers take the $name palette and 10 px corners', (tester) async {
-      tester.platformDispatcher.platformBrightnessTestValue = brightness;
-      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-      await pumpShell(tester);
-
-      final date = _theme(tester).datePickerTheme;
-      expect(date.backgroundColor, palette.raised);
-      expect(date.surfaceTintColor, Colors.transparent);
-      expect(date.shape, RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)));
-      expect(date.dayBackgroundColor?.resolve({WidgetState.selected}), palette.accentFill);
-      expect(date.dayBackgroundColor?.resolve({}), Colors.transparent);
-
-      final time = _theme(tester).timePickerTheme;
-      expect(time.backgroundColor, palette.raised);
-      expect(time.shape, RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)));
-      expect(time.dialHandColor, palette.accentFill);
-    });
-  }
-
   Future<void> openSettings(WidgetTester tester) async {
     await pumpShell(tester);
     await tester.tap(find.text('Settings'));

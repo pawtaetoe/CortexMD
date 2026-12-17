@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 
 import '../../state/appearance.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
 import '../layout.dart';
 import '../page/look_names.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import '../views/simple_views.dart';
 import 'advanced_settings.dart';
 import 'peers_settings.dart';

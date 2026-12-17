@@ -3,8 +3,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import 'embed_block.dart';
 import 'page_embed_block.dart';

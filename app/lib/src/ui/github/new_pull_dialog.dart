@@ -7,12 +7,13 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
-import '../popup.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
+import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/skeleton.dart';
+import '../kit/app_switch.dart';
+import '../kit/tokens.dart';
 import 'branch_actions.dart';
 import 'lock_parts.dart';
 import 'lock_scope.dart';
@@ -240,11 +241,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
               SettingsRow(
                 label: 'Draft',
                 detail: 'A draft can’t be merged until it is marked ready.',
-                child: Switch(
-                  value: _draft,
-                  activeTrackColor: Palette.of(context).accentFill,
-                  onChanged: (on) => setState(() => _draft = on),
-                ),
+                child: AppSwitch(value: _draft, onChanged: (on) => setState(() => _draft = on)),
               ),
             ],
             if (_failure != null) FailureLine(_failure!),

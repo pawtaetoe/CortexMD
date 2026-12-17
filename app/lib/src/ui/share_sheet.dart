@@ -9,12 +9,12 @@ import '../core/backend.dart' show failureWords;
 import '../core/incoming_shares.dart';
 import '../rust/api/app.dart';
 import '../state/workspace.dart';
-import 'buttons.dart';
+import 'kit/buttons.dart';
 import 'layout.dart';
-import 'popup.dart';
-import 'pressable.dart';
+import 'kit/popup.dart';
+import 'kit/pressable.dart';
 import 'settings/settings_parts.dart';
-import 'tokens.dart';
+import 'kit/tokens.dart';
 
 // Pages offered to add the share to.
 const _shownPages = 6;

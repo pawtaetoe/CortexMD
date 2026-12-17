@@ -9,15 +9,16 @@ import '../../rust/api/spaces.dart';
 import '../../state/share_state.dart';
 import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/app_progress.dart';
+import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../github/link_repos.dart';
-import '../menu_button.dart';
-import '../popup.dart';
-import '../pressable.dart';
+import '../kit/menu_button.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
 import '../share/share_dialog.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 const _roles = [('editor', 'Editor'), ('viewer', 'Viewer')];
 
@@ -143,10 +144,9 @@ class _NameSpaceState extends State<_NameSpace> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          LinearProgressIndicator(
+                          AppProgress.bar(
                             value: total == 0 ? null : done / total,
                             color: palette.accentFill,
-                            backgroundColor: palette.codeFill,
                           ),
                           const SizedBox(height: Space.xs),
                           Text(

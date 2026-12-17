@@ -3,9 +3,9 @@
 // does (`showPanel`). The gravest also need the name typed.
 import 'package:flutter/material.dart';
 
-import 'buttons.dart';
-import 'popup.dart';
-import 'tokens.dart';
+import 'kit/buttons.dart';
+import 'kit/popup.dart';
+import 'kit/tokens.dart';
 
 Future<bool> confirm(
   BuildContext context, {

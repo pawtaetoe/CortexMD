@@ -9,10 +9,10 @@ import '../../state/sidebar_search.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
-import '../pressable.dart';
-import '../selector.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
 import '../title_morph.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 class SearchResultsList extends StatelessWidget {
   const SearchResultsList({

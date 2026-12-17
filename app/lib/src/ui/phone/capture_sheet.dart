@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../popup.dart';
+import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 Future<void> showCaptureSheet(BuildContext context, Workspace workspace) =>
     showSheet<void>(context, (context) => CaptureSheet(workspace: workspace));

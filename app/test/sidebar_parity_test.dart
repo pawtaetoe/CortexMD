@@ -1,7 +1,7 @@
 // The sidebar's parity with the React app: Calendar and Settings marked current, Collapse
 // all, a page dropped back to the top level, a folded page unfolding under a resting drag,
 // and a side's heading buttons at its right edge.
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/sidebar/section_heading.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';

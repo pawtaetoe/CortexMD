@@ -6,12 +6,12 @@
 import 'package:flutter/material.dart';
 
 import '../../rust/api/review.dart';
-import '../../ui/buttons.dart';
+import '../../ui/kit/buttons.dart';
 import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
-import '../../ui/motion.dart';
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../review.dart';
 
 const threadsWidth = 340.0;

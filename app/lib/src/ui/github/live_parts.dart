@@ -2,8 +2,8 @@
 // to GitHub, so offline their buttons are off and say why, while comments still queue.
 import 'package:flutter/material.dart';
 
-import '../buttons.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/tokens.dart';
 import 'lock_parts.dart';
 
 const needsConnection = 'Needs a connection';

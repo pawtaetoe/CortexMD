@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
-import '../popup.dart';
+import '../kit/popup.dart';
 import 'page_picker.dart';
 
 Future<void> showMovePicker(BuildContext context, Workspace workspace, String path) async {

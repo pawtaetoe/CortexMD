@@ -2,10 +2,11 @@
 // takes a finger's hit area at any width, and the tag tones read at 4.5:1 or more.
 import 'dart:math' as math;
 
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/app_progress.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/layout.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,16 +96,19 @@ void main() {
   });
 
   group('LabelButton', () {
-    testWidgets('while busy it spins in place of its words and says it is working', (tester) async {
+    testWidgets('while busy it spins beside its words and says it is working', (tester) async {
       final semantics = tester.ensureSemantics();
       await _pump(tester, LabelButton('Save', onPressed: () {}));
       final idle = tester.getSize(find.byType(LabelButton));
 
       await _pump(tester, LabelButton('Save', onPressed: () {}, busy: true));
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(tester.getSize(find.byType(LabelButton)), idle);
+      expect(find.byType(AppProgress), findsOneWidget);
+      expect(find.text('Save'), findsOneWidget);
+      // Room for a 14 px spinner and an 8 px gap.
+      expect(tester.getSize(find.byType(LabelButton)).width, idle.width + 22);
+      expect(tester.getSize(find.byType(LabelButton)).height, idle.height);
       expect(
         tester.getSemantics(find.byType(Pressable)),
         matchesSemantics(
@@ -124,7 +128,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await _pump(tester, const LabelButton('Save', onPressed: null));
 
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(AppProgress), findsNothing);
       expect(
         tester.getSemantics(find.byType(Pressable)),
         matchesSemantics(

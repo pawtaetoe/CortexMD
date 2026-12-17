@@ -2,7 +2,7 @@
 // src/tabs): warm stone neutrals, one indigo accent, 6-10 px radii, hairline borders.
 import 'package:flutter/widgets.dart';
 
-import 'layout.dart';
+import '../layout.dart';
 
 // Tailwind's stone, indigo and status colours the React app uses.
 abstract final class Hue {

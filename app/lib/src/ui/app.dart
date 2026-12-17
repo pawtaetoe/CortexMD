@@ -9,48 +9,49 @@ import '../core/backend.dart';
 import '../state/appearance.dart';
 import '../state/updates.dart';
 import '../state/workspace.dart';
-import 'motion.dart';
+import 'kit/app_progress.dart';
+import 'kit/motion.dart';
 import 'layout.dart';
-import 'pressable.dart';
+import 'kit/pressable.dart';
 import 'shell.dart';
-import 'tokens.dart';
+import 'kit/tokens.dart';
 import 'vaults/vault_panel.dart';
-import 'wheel_scroll.dart';
+import 'kit/app_scroll.dart';
 
-// The pickers' corners, a little rounder than a menu's.
-const _pickerRadius = 10.0;
-
-// One colour when selected, another (clear by default) otherwise.
-WidgetStateColor _whenSelected(Color selected, [Color otherwise = Colors.transparent]) =>
-    WidgetStateColor.resolveWith(
-      (states) => states.contains(WidgetState.selected) ? selected : otherwise,
-    );
-
-// The date and time pickers in the app's stone and indigo, not Material's lavender.
-DatePickerThemeData _datePicker(Palette palette) => DatePickerThemeData(
-  backgroundColor: palette.raised,
-  surfaceTintColor: Colors.transparent,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_pickerRadius)),
-  headerForegroundColor: palette.text,
-  dayBackgroundColor: _whenSelected(palette.accentFill),
-  dayForegroundColor: _whenSelected(palette.onAccent, palette.text),
-  yearBackgroundColor: _whenSelected(palette.accentFill),
-  yearForegroundColor: _whenSelected(palette.onAccent, palette.text),
-  todayForegroundColor: _whenSelected(palette.onAccent, palette.link),
-  todayBorder: BorderSide(color: palette.link),
+// A tooltip in the page's ink on the text colour, a hover's pause before it, and a long press
+// on a touch screen.
+TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
+  decoration: BoxDecoration(
+    color: palette.text,
+    borderRadius: BorderRadius.circular(Space.radiusSm),
+  ),
+  textStyle: TextStyle(fontFamily: Font.family, fontSize: Font.small, color: palette.page),
+  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+  margin: const EdgeInsets.all(Space.sm),
+  waitDuration: const Duration(milliseconds: 500),
+  triggerMode: TooltipTriggerMode.longPress,
 );
 
-TimePickerThemeData _timePicker(Palette palette) => TimePickerThemeData(
-  backgroundColor: palette.raised,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_pickerRadius)),
-  dialBackgroundColor: palette.codeFill,
-  dialHandColor: palette.accentFill,
-  dialTextColor: _whenSelected(palette.onAccent, palette.text),
-  hourMinuteColor: _whenSelected(palette.accentFill, palette.codeFill),
-  hourMinuteTextColor: _whenSelected(palette.onAccent, palette.text),
-  dayPeriodColor: _whenSelected(palette.accentFill),
-  dayPeriodTextColor: _whenSelected(palette.onAccent, palette.text),
-);
+// A text field with no look of its own: a hairline outline that turns to the focus colour,
+// the faint hint and the error ink. A field that sets its own border, or none, keeps it.
+InputDecorationTheme _field(Palette palette) {
+  OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(Space.radiusSm),
+    borderSide: BorderSide(color: colour, width: width),
+  );
+  return InputDecorationTheme(
+    isDense: true,
+    hintStyle: TextStyle(color: palette.faint),
+    errorStyle: TextStyle(fontSize: Font.small, color: palette.error),
+    border: WidgetStateInputBorder.resolveWith(
+      (states) => states.contains(WidgetState.error)
+          ? outline(palette.error)
+          : states.contains(WidgetState.focused)
+          ? outline(palette.focus, 1.5)
+          : outline(palette.fieldLine),
+    ),
+  );
+}
 
 ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   brightness: brightness,
@@ -66,8 +67,8 @@ ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
     cursorColor: palette.accent,
     selectionColor: palette.linkLine.withAlpha(140),
   ),
-  datePickerTheme: _datePicker(palette),
-  timePickerTheme: _timePicker(palette),
+  tooltipTheme: _tooltip(palette),
+  inputDecorationTheme: _field(palette),
 );
 
 class CortexMdApp extends StatefulWidget {
@@ -92,7 +93,7 @@ class _CortexMdAppState extends State<CortexMdApp> {
     return MaterialApp(
       title: 'CortexMD',
       debugShowCheckedModeBanner: false,
-      scrollBehavior: const WheelScrollBehavior(),
+      scrollBehavior: const AppScrollBehavior(),
       theme: _theme(Palette.light, Brightness.light),
       darkTheme: _theme(Palette.dark, Brightness.dark),
       // Above the navigator, so dialogs and overlays take the chosen theme too.
@@ -241,15 +242,12 @@ class _Spinner extends StatelessWidget {
   final Color colour;
 
   @override
-  Widget build(BuildContext context) {
-    final reduced = Motion.reduced(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Motion.view,
-      builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
-      child: CircularProgressIndicator(value: reduced ? 0.75 : null, strokeWidth: 2, color: colour),
-    );
-  }
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: Motion.view,
+    builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+    child: AppProgress.spinner(size: _spinner, color: colour),
+  );
 }
 
 class _Opening extends StatefulWidget {

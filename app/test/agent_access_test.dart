@@ -1,5 +1,6 @@
 // Settings → Advanced → Agent access (docs/02 §6): the local endpoint's switch, port and
 // status, Copy the setup text and New token.
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/ui/settings/agent_access_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
@@ -43,7 +44,7 @@ void main() {
     expect(find.text('Running on port 7457'), findsOneWidget);
 
     final counts = BuildCounts()..start();
-    await _tapShown(tester, find.byType(Switch).last);
+    await _tapShown(tester, find.byType(AppSwitch).last);
     expect(backend.agents.enabled, isFalse);
     expect(find.text('Off'), findsOneWidget);
     // Only the section redraws, not Settings around it or the sidebar.

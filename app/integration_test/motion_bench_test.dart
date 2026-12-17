@@ -2,7 +2,9 @@
 // throwaway home folder: from the action until its motion has settled, 20 rounds each.
 // - Sidebar unfold and fold, tab switch, calendar cursor, Tasks board tick, folder table
 //   sort and row move, folder board drag, page menu and share dialog open.
-// - A 10,000-line page: an H2 over 200 paragraphs unfolding, scroll, wheel and hover.
+// - The sidebar over 10,000 pages and Settings: wheel scroll and trackpad flick.
+// - A 10,000-line page: an H2 over 200 paragraphs unfolding, scroll, wheel, trackpad flick
+//   and hover.
 // - A table-heavy page: open and scroll.
 // - The Issues board drag over 300 issues.
 // - A run's log of 2 MB: opening it and wheel scrolling it.
@@ -27,9 +29,12 @@ import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/github/log_view.dart';
 import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/wheel_scroll.dart';
+import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/widgets.dart';
@@ -137,6 +142,31 @@ Future<void> _wheel(WidgetTester tester, Offset at, double direction) async {
   }
 }
 
+// A two-finger trackpad flick at `at`: 30 px a frame for 10 frames, then the lift, whose
+// run on WheelMomentum the timer's settle covers.
+Future<void> _flick(WidgetTester tester, Offset at, double direction) async {
+  final pointer = TestPointer(9, PointerDeviceKind.trackpad);
+  final clock = Stopwatch()..start();
+  tester.binding.handlePointerEvent(pointer.panZoomStart(at, timeStamp: clock.elapsed));
+  for (var step = 1; step <= 10; step++) {
+    tester.binding.handlePointerEvent(
+      pointer.panZoomUpdate(at, pan: Offset(0, -30.0 * step * direction), timeStamp: clock.elapsed),
+    );
+    await tester.pump(_frame);
+  }
+  tester.binding.handlePointerEvent(pointer.panZoomEnd(timeStamp: clock.elapsed));
+}
+
+// The wheel, then a trackpad flick, down and back up over `list`, as `label`.
+Future<void> _scrollRows(FrameTimer timer, WidgetTester tester, String label, Finder list) async {
+  final at = tester.getCenter(list);
+  for (var round = 0; round < _rounds; round++) {
+    final direction = round.isEven ? 1.0 : -1.0;
+    await timer.worst('$label wheel scroll', () => _wheel(tester, at, direction));
+    await timer.worst('$label trackpad flick', () => _flick(tester, at, direction));
+  }
+}
+
 // Marks a section's start, to see where a slow run is.
 void _step(String what) {
   // ignore: avoid_print
@@ -160,8 +190,11 @@ void _report(String title, Map<String, List<double>> samples) {
   print(table);
 }
 
+// The app's binding: the wheel and a trackpad's lift run on WheelMomentum, as users see.
+class _BenchBinding extends IntegrationTestWidgetsFlutterBinding with MomentumBinding {}
+
 void main() {
-  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = _BenchBinding();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
   testWidgets('motion on 10,000 pages and a 10,000-line page', (tester) async {
@@ -184,6 +217,12 @@ void main() {
     for (var round = 0; round < _rounds; round++) {
       await timer.worst('Sidebar unfold and fold', () async => sidebar.toggle(parent.key));
     }
+    await _scrollRows(
+      timer,
+      tester,
+      'Sidebar',
+      find.descendant(of: find.byType(Sidebar), matching: find.byType(CustomScrollView)),
+    );
 
     _step('Tabs');
     await workspace.openPage(top[0].row.path!, top[0].row.title);
@@ -300,6 +339,11 @@ void main() {
       await rest();
     }
 
+    _step('Settings');
+    workspace.openSettings();
+    await tester.pumpAndSettle();
+    await _scrollRows(timer, tester, 'Settings', find.byType(SettingsView));
+
     _step('Long page');
     await workspace.openPage('Long.md', 'Long');
     final editor = await _editorOf(tester, 'Long');
@@ -326,6 +370,12 @@ void main() {
       await timer.worst(
         'Long page wheel scroll',
         () => _wheel(tester, lines.center, round.isEven ? 1 : -1),
+      );
+    }
+    for (var round = 0; round < _rounds; round++) {
+      await timer.worst(
+        'Long page trackpad flick',
+        () => _flick(tester, lines.center, round.isEven ? 1 : -1),
       );
     }
 

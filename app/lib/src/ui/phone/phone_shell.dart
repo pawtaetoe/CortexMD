@@ -15,17 +15,18 @@ import '../../state/workspace.dart';
 import '../history/history_sheet.dart';
 import '../join_sheet.dart';
 import '../layout.dart';
-import '../motion.dart';
-import '../notice_layer.dart';
+import '../kit/app_icon_button.dart';
+import '../kit/motion.dart';
+import '../kit/notice_layer.dart';
 import '../page/breadcrumbs.dart';
 import '../page/page_menu.dart';
 import '../palette/command_palette.dart';
-import '../popup.dart';
+import '../kit/popup.dart';
 import '../presence_marks.dart';
-import '../pressable.dart';
+import '../kit/pressable.dart';
 import '../shell.dart';
 import '../sidebar/sidebar.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'bottom_nav.dart';
 import 'capture_sheet.dart';
 
@@ -267,17 +268,17 @@ class _PagesBar extends StatelessWidget {
           switchInCurve: Motion.curve,
           switchOutCurve: Motion.curve,
           child: canGoBack
-              ? IconButton(
+              ? AppIconButton(
                   key: const ValueKey('back'),
-                  tooltip: 'Back',
+                  label: 'Back',
                   onPressed: workspace.goBack,
-                  icon: Icon(Icons.arrow_back, color: palette.muted),
+                  icon: Icons.arrow_back,
                 )
-              : IconButton(
+              : AppIconButton(
                   key: const ValueKey('pages'),
-                  tooltip: 'Pages',
+                  label: 'Pages',
                   onPressed: onOpenList,
-                  icon: Icon(Icons.menu, color: palette.muted),
+                  icon: Icons.menu,
                 ),
         ),
       ),
@@ -305,11 +306,7 @@ class _PagesBar extends StatelessWidget {
         ),
       ),
       if (path != null) ...[
-        IconButton(
-          tooltip: 'History',
-          onPressed: workspace.openHistory,
-          icon: Icon(Icons.history, color: palette.muted),
-        ),
+        AppIconButton(label: 'History', onPressed: workspace.openHistory, icon: Icons.history),
         Builder(
           builder: (button) => Pressable(
             onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),

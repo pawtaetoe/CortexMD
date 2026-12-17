@@ -6,11 +6,11 @@ import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../pressable.dart';
+import '../kit/buttons.dart';
+import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 import 'github_words.dart';
 import 'run_parts.dart';
 

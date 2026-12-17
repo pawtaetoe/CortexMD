@@ -60,4 +60,22 @@ void main() {
     expect(desktopFolders('android', {'HOME': '/'}), isNull);
     expect(desktopFolders('ios', {'HOME': '/'}), isNull);
   });
+
+  group('The default vault', () {
+    test('goes in the home folder on desktop', () {
+      expect(vaultParent('linux', data: '/data', home: '/home/ana'), '/home/ana');
+      expect(vaultParent('linux', data: '/data'), '/data');
+    });
+
+    test('stays private to the app on Android', () {
+      expect(vaultParent('android', data: '/data/app', documents: '/docs'), '/data/app');
+    });
+
+    test('goes in Documents on iOS, for the Files app, not with the app data', () {
+      expect(
+        vaultParent('ios', data: '/Library/Application Support', documents: '/Documents'),
+        '/Documents',
+      );
+    });
+  });
 }

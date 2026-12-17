@@ -8,10 +8,11 @@ import 'package:flutter/services.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
-import '../list_motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/app_scroll.dart';
+import '../kit/list_motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
@@ -33,6 +34,13 @@ class FolderBoard extends StatefulWidget {
 class _FolderBoardState extends State<FolderBoard> {
   // A card that changes column fades in there; one that shifts in its column slides.
   final _motion = ListMotion();
+  final _columns = ScrollController();
+
+  @override
+  void dispose() {
+    _columns.dispose();
+    super.dispose();
+  }
 
   FolderState get folder => widget.folder;
   FolderLinks get links => widget.links;
@@ -50,8 +58,10 @@ class _FolderBoardState extends State<FolderBoard> {
         for (final each in shownKeys(folder.view.value, folder.properties.value))
           if (each != key) each,
       ];
-      return Scrollbar(
+      return AppScrollbar(
+        controller: _columns,
         child: ListView(
+          controller: _columns,
           scrollDirection: Axis.horizontal,
           children: [
             for (final group in groups)

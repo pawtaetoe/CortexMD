@@ -9,10 +9,10 @@ import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
-import 'package:cortexmd/src/ui/motion.dart';
+import 'package:cortexmd/src/ui/kit/motion.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
-import 'package:cortexmd/src/ui/tokens.dart' show Palette;
+import 'package:cortexmd/src/ui/kit/tokens.dart' show Palette;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

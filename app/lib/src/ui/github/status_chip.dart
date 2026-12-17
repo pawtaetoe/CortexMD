@@ -1,7 +1,7 @@
 // A small status as a soft pill: an icon and a word, so colour is never the only cue.
 import 'package:flutter/material.dart';
 
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 enum ChipTone { neutral, good, bad, waiting }
 

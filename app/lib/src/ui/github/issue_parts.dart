@@ -7,11 +7,11 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../pressable.dart';
-import '../selector.dart';
+import '../kit/buttons.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'lock_parts.dart';
 
 // What a row or card says to a screen reader in place of the number, title and state it shows.

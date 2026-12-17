@@ -5,8 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../editor/note_saver.dart';
-import '../buttons.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/tokens.dart';
 
 // Shows while the last save went to a copy; nothing otherwise. Only it listens to the
 // saves, so a save rebuilds it and not the page. `onCompare` is null when the page can't be

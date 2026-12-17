@@ -20,10 +20,10 @@ import '../../state/workspace.dart';
 import '../github/lock_parts.dart';
 import '../github/manage_repo.dart';
 import '../layout.dart';
-import '../motion.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 import 'foot_row.dart';
 import 'tree_row.dart';
 

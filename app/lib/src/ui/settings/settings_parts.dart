@@ -4,11 +4,13 @@
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
-import '../buttons.dart';
+import '../kit/app_checkbox.dart';
+import '../kit/app_switch.dart';
+import '../kit/buttons.dart';
 import '../layout.dart';
-import '../pressable.dart';
-import '../skeleton.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
+import '../kit/tokens.dart';
 
 class SettingsSection extends StatelessWidget {
   const SettingsSection({super.key, required this.title, this.note, required this.children});
@@ -106,7 +108,7 @@ class SettingsRow extends StatelessWidget {
           );
     // A lone switch, box or value is read out once, with its name. Rows of several
     // controls, like a strip of choices, keep a node for each.
-    final single = child is Switch || child is Checkbox || child is SettingsValue;
+    final single = child is AppSwitch || child is AppCheckbox || child is SettingsValue;
     return single ? MergeSemantics(child: row) : row;
   }
 }

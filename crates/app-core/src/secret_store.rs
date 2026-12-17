@@ -1,5 +1,5 @@
-// Where the app keeps its secrets between launches: the OS credential store on desktop, and
-// on mobile, for now, a file in the app's own data folder (docs/03 §5).
+// Where the app keeps its secrets between launches: the OS credential store on desktop and
+// iOS, and on Android, for now, a file in the app's own data folder (docs/03 §5).
 
 use std::borrow::Cow;
 use std::io;
@@ -21,8 +21,8 @@ pub trait SecretStore: Send + Sync {
     fn clear(&self) -> Result<(), String>;
 }
 
-// Windows Credential Manager or the Linux Secret Service, one entry per secret. Calls may
-// wait on the OS (an unlock prompt), so they run off the async runtime.
+// Windows Credential Manager, the Linux Secret Service or Apple's Keychain, one entry per
+// secret. Calls may wait on the OS (an unlock prompt), so they run off the async runtime.
 #[cfg(feature = "keyring")]
 pub struct Keyring {
     user: Cow<'static, str>,
@@ -54,8 +54,26 @@ impl Keyring {
         }
     }
 
-    fn entry(&self) -> keyring::Result<keyring::Entry> {
-        keyring::Entry::new(KEYRING_SERVICE, &self.user)
+    #[cfg(not(target_os = "ios"))]
+    fn entry(&self) -> keyring_core::Result<keyring_core::Entry> {
+        keyring::Entry::new(KEYRING_SERVICE, &self.user).map(|entry| entry.inner)
+    }
+
+    // The app's own access group, readable after the first unlock so background syncs work,
+    // and never restored onto another device, as the device token names this one.
+    #[cfg(target_os = "ios")]
+    fn entry(&self) -> keyring_core::Result<keyring_core::Entry> {
+        use keyring_core::api::CredentialStoreApi;
+
+        let policy = std::collections::HashMap::from([(
+            "access-policy",
+            "after-first-unlock-this-device-only",
+        )]);
+        apple_native_keyring_store::protected::Store::new()?.build(
+            KEYRING_SERVICE,
+            &self.user,
+            Some(&policy),
+        )
     }
 }
 
@@ -64,7 +82,7 @@ impl SecretStore for Keyring {
     fn load(&self) -> Result<Option<String>, String> {
         match self.entry().and_then(|entry| entry.get_password()) {
             Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -77,14 +95,14 @@ impl SecretStore for Keyring {
 
     fn clear(&self) -> Result<(), String> {
         match self.entry().and_then(|entry| entry.delete_credential()) {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
         }
     }
 }
 
 // A secret in a file in the app's private data folder, which Android sandboxes per app.
-// Temporary on mobile until the Android Keystore holds it.
+// Temporary on Android until its Keystore holds it.
 pub struct SecretFile {
     dir: PathBuf,
     name: Cow<'static, str>,

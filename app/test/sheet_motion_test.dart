@@ -1,7 +1,7 @@
 // The history sheet and the compare sheet slide 12 px and fade in over Motion.view, and take
 // their place at once when the platform asks for less motion.
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
-import 'package:cortexmd/src/ui/motion.dart';
+import 'package:cortexmd/src/ui/kit/motion.dart';
 import 'package:cortexmd/src/ui/page/conflict_compare.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:flutter/widgets.dart';

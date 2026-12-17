@@ -3,7 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 class ReadOnlyBanner extends StatelessWidget {
   const ReadOnlyBanner({super.key, required this.reason});

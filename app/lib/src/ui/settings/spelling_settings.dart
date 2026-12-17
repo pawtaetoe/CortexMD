@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/spell.dart';
 import '../../state/spelling.dart';
-import '../menu_button.dart';
-import '../popup.dart';
-import '../tokens.dart';
+import '../kit/menu_button.dart';
+import '../kit/popup.dart';
+import '../kit/app_switch.dart';
 import 'language_names.dart';
 import 'settings_parts.dart';
 
@@ -18,7 +18,6 @@ class SpellingSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     return SettingsSection(
       title: 'Spelling',
       children: [
@@ -27,11 +26,7 @@ class SpellingSection extends StatelessWidget {
           builder: (context, on, _) => SettingsRow(
             label: 'Check spelling',
             detail: 'Underlines misspelled words as you write. Right-click one for suggestions.',
-            child: Switch(
-              value: on,
-              onChanged: spelling.setEnabled,
-              activeTrackColor: palette.accentFill,
-            ),
+            child: AppSwitch(value: on, onChanged: spelling.setEnabled),
           ),
         ),
         ListenableBuilder(

@@ -4,10 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_live.dart';
-import '../buttons.dart';
-import '../motion.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/motion.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'github_words.dart';
 
 class PushedBanner extends StatelessWidget {

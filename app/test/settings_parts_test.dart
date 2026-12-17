@@ -1,6 +1,7 @@
 // Settings' shared rows: a phone stacks a setting's control under its words and lets the
 // explanation run in full, a field asks for the keyboard and autofill it is given, and screen
 // readers hear each field and lone switch once, by its name.
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -103,13 +104,13 @@ void main() {
       SettingsRow(
         label: 'Check spelling',
         detail: 'Underlines misspelled words.',
-        child: Switch(value: true, onChanged: (_) {}),
+        child: AppSwitch(value: true, onChanged: (_) {}),
       ),
       size: const Size(1440, 900),
     );
 
     expect(
-      tester.getSemantics(find.byType(Switch)),
+      tester.getSemantics(find.byType(AppSwitch)),
       isSemantics(
         label: 'Check spelling\nUnderlines misspelled words.',
         hasToggledState: true,

@@ -13,11 +13,11 @@ import '../../core/pick_cover.dart';
 import '../../editor/note_saver.dart';
 import '../../rust/api/app.dart';
 import '../layout.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 
 // The icons offered first, as React's IconPicker.
 const suggestedIcons = [

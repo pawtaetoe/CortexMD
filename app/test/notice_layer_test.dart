@@ -1,8 +1,8 @@
 // Notices at the bottom of the window: errors stay until closed, a notice being read keeps
 // its place, and its Dismiss button is big enough to hit.
 import 'package:cortexmd/src/state/notices.dart';
-import 'package:cortexmd/src/ui/notice_layer.dart';
-import 'package:cortexmd/src/ui/pressable.dart';
+import 'package:cortexmd/src/ui/kit/notice_layer.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

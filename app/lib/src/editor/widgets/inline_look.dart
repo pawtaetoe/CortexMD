@@ -4,8 +4,8 @@
 // is laid out by RaTeX and opens its TeX for editing when clicked.
 import 'package:flutter/material.dart';
 
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../line_text_controller.dart';

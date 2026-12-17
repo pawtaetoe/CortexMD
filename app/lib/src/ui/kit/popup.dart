@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'choice_strip.dart';
-import 'layout.dart';
+import '../layout.dart';
 import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../../ui/keys.dart';
 import '../../ui/layout.dart';
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/inline.dart';

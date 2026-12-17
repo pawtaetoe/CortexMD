@@ -9,10 +9,11 @@ import 'package:flutter/services.dart';
 import '../../state/palette_state.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
-import '../motion.dart';
-import '../selector.dart';
+import '../kit/app_icon_button.dart';
+import '../kit/motion.dart';
+import '../kit/selector.dart';
 import '../title_morph.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 
 const _panelWidth = 576.0;
 const _resultExtent = 52.0;
@@ -203,11 +204,7 @@ class _CommandPaletteState extends State<CommandPalette> {
         children: [
           _field(
             colours,
-            leading: IconButton(
-              tooltip: 'Back',
-              onPressed: _palette.hide,
-              icon: Icon(Icons.arrow_back, color: colours.muted),
-            ),
+            leading: AppIconButton(label: 'Back', onPressed: _palette.hide, icon: Icons.arrow_back),
           ),
           Divider(height: 1, thickness: 1, color: colours.border),
           Expanded(

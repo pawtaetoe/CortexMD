@@ -4,13 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
+import '../kit/app_checkbox.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
 import '../confirm.dart';
-import '../motion.dart';
-import '../popup.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/tokens.dart';
 import 'admin_details.dart';
 import 'admin_view.dart';
 import 'lock_parts.dart';
@@ -343,29 +344,16 @@ class _RulesetsAreaState extends State<RulesetsArea> with Loads<RulesetsArea, Li
           'Protect the default branch',
           style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
         ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
+        AppCheckboxRow(
           value: _requirePullRequest,
-          onChanged: (on) => setState(() => _requirePullRequest = on ?? false),
-          title: Text(
-            'Require a pull request before merging',
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
+          onChanged: (on) => setState(() => _requirePullRequest = on),
+          label: 'Require a pull request before merging',
         ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
+        AppCheckboxRow(
           value: _blockForcePush,
-          onChanged: (on) => setState(() => _blockForcePush = on ?? false),
-          title: Text(
-            'Stop history being rewritten',
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-          subtitle: Text(
-            'Block force pushes',
-            style: TextStyle(fontSize: Font.small, color: palette.muted),
-          ),
+          onChanged: (on) => setState(() => _blockForcePush = on),
+          label: 'Stop history being rewritten',
+          detail: 'Block force pushes',
         ),
         Align(
           alignment: Alignment.centerLeft,
@@ -454,7 +442,6 @@ class _DeployKeysAreaState extends State<DeployKeysArea>
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     final keys = loaded;
     return AreaColumn(
       title: 'Deploy keys',
@@ -491,19 +478,11 @@ class _DeployKeysAreaState extends State<DeployKeysArea>
             ),
           ],
         ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
+        AppCheckboxRow(
           value: !_readOnly,
-          onChanged: (on) => setState(() => _readOnly = !(on ?? false)),
-          title: Text(
-            'Allow pushing',
-            style: TextStyle(fontSize: Font.ui, color: palette.text),
-          ),
-          subtitle: Text(
-            'A key that can push can change any branch the rules allow.',
-            style: TextStyle(fontSize: Font.small, color: palette.muted),
-          ),
+          onChanged: (on) => setState(() => _readOnly = !on),
+          label: 'Allow pushing',
+          detail: 'A key that can push can change any branch the rules allow.',
         ),
         Align(
           alignment: Alignment.centerLeft,

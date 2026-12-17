@@ -2,12 +2,13 @@
 // row, New task, opening a page at a task's line, its empty states, and its render scope.
 import 'dart:convert';
 
+import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/model/document.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tasks/tasks_view.dart';
@@ -65,7 +66,7 @@ double _slide(WidgetTester tester, Finder card) => tester
 
 Finder _row(String text) => find.ancestor(of: find.text(text), matching: find.byType(TaskRow));
 
-Finder _box(String text) => find.descendant(of: _row(text), matching: find.byType(Checkbox));
+Finder _box(String text) => find.descendant(of: _row(text), matching: find.byType(AppCheckbox));
 
 void main() {
   group('TasksState', () {
@@ -243,12 +244,12 @@ void main() {
       await tester.tap(_box('Call Mum about the weekend'));
       await tester.pumpAndSettle();
       expect(fake.ticks.single.$3, 6);
-      expect(tester.widget<Checkbox>(_box('Call Mum about the weekend')).value, isTrue);
+      expect(tester.widget<AppCheckbox>(_box('Call Mum about the weekend')).value, isTrue);
 
       fake.failTick = 'The page changed on disk.';
       await tester.tap(_box('Finish Middlemarch'));
       await tester.pumpAndSettle();
-      expect(tester.widget<Checkbox>(_box('Finish Middlemarch')).value, isFalse);
+      expect(tester.widget<AppCheckbox>(_box('Finish Middlemarch')).value, isFalse);
       expect(find.textContaining('Couldn’t tick “Finish Middlemarch”.'), findsOneWidget);
     });
 
@@ -292,8 +293,7 @@ void main() {
       // The 15th, or the 16th when today is the 15th, of the month the picker opens on.
       final today = todayDay();
       final picked = '${today.substring(0, 8)}${today.endsWith('-15') ? '16' : '15'}';
-      await tester.tap(find.text(picked.substring(8).replaceFirst('0', '')));
-      await tester.tap(find.text('OK'));
+      await tester.tap(find.text(picked.substring(8)));
       await tester.pumpAndSettle();
       expect(find.text('No due date'), findsNothing);
       expect(find.bySemanticsLabel('Clear Due'), findsOneWidget);
@@ -309,7 +309,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Due: empty. Change Due'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('OK'));
+      // Under the Due field in a short window, the picker scrolls to its foot.
+      await tester.ensureVisible(find.text('Today'));
+      await tester.tap(find.text('Today'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.bySemanticsLabel('Clear Due'));
@@ -367,7 +369,7 @@ void main() {
       await tester.tap(_box('Call Mum about the weekend'));
       await tester.pumpAndSettle();
       expect(counts.of(ValueListenableBuilder<TaskItem>), 1);
-      expect(counts.of(Checkbox), 1);
+      expect(counts.of(AppCheckbox), 1);
       expect(counts.of(TaskRow), 0);
       expect(counts.of(TasksListing), 0);
       expect(counts.of(Sidebar), 0);

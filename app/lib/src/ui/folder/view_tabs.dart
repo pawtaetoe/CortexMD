@@ -8,10 +8,10 @@ import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_views.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../selector.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/selector.dart';
+import '../kit/tokens.dart';
 
 IconData layoutIcon(PageMode mode) => switch (mode) {
   PageMode.document => Icons.article_outlined,

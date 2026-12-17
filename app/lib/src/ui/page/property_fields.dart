@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/app_date_picker.dart';
+import '../kit/app_time_picker.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 // The statuses offered, as React's STATUSES.
 const statuses = {
@@ -369,7 +371,7 @@ class DateField extends StatelessWidget {
   }
 }
 
-// A date or time picked in the platform's picker, in the look of a text field: the locale's
+// A date or time picked in the app's picker, in the look of a text field: the locale's
 // words, or `empty` before one is picked. `onCleared` adds a button that empties it again.
 class PickerField extends StatelessWidget {
   const PickerField({
@@ -411,6 +413,7 @@ class PickerField extends StatelessWidget {
                   label: label,
                   value: value,
                   min: min,
+                  onCleared: value.isEmpty ? null : onCleared,
                 );
                 if (picked != null) onChanged(picked);
               },
@@ -454,8 +457,6 @@ class PickerField extends StatelessWidget {
   }
 }
 
-String _two(int value) => value.toString().padLeft(2, '0');
-
 bool _fitsKind(DateKind kind, String value) => kind == DateKind.date ? isDay(value) : isTime(value);
 
 // A date or time in the locale's words; one that isn't a real date or time as written.
@@ -471,32 +472,19 @@ String dateWords(BuildContext context, DateKind kind, String value) {
   );
 }
 
-// The platform's date or time picker over `value` (else `min`, else today or 9:00); the value
-// picked as `YYYY-MM-DD` or `HH:MM`, null when cancelled.
+// The app's date or time picker over `value` (else `min`, else today or 9:00); the value
+// picked as `YYYY-MM-DD` or `HH:MM`, null when closed without one. `onCleared` adds a Clear
+// button.
 Future<String?> pickDateValue(
   BuildContext context, {
   required DateKind kind,
   required String label,
   required String value,
   String? min,
-}) async {
-  final fits = _fitsKind(kind, value);
-  if (kind == DateKind.date) {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: fits ? dayToUtc(value) : dayToUtc(min ?? todayDay()),
-      firstDate: DateTime.utc(1),
-      // Years past 9999 aren't `YYYY-MM-DD`.
-      lastDate: DateTime.utc(9999, 12, 31),
-      helpText: label,
-    );
-    return picked == null ? null : dayOf(picked);
-  }
-  final parts = (fits ? value : '09:00').split(':');
-  final picked = await showTimePicker(
-    context: context,
-    initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
-    helpText: label,
-  );
-  return picked == null ? null : '${_two(picked.hour)}:${_two(picked.minute)}';
+  VoidCallback? onCleared,
+}) {
+  final held = _fitsKind(kind, value) ? value : null;
+  return kind == DateKind.date
+      ? showAppDatePicker(context, label: label, value: held, start: min, onCleared: onCleared)
+      : showAppTimePicker(context, label: label, value: held, onCleared: onCleared);
 }

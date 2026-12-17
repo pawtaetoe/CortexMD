@@ -2,8 +2,8 @@
 // (React's `aria-current="page"`): the foot's buttons and the GitHub group's rows.
 import 'package:flutter/material.dart';
 
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 class FootRow extends StatelessWidget {
   const FootRow({

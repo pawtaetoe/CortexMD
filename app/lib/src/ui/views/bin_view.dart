@@ -9,11 +9,11 @@ import '../../rust/api/tree.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
 import '../confirm.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'simple_views.dart';
 
 class BinView extends StatefulWidget {

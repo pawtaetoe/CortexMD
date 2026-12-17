@@ -6,7 +6,7 @@ import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/state/folder_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
-import 'package:cortexmd/src/ui/choice_strip.dart';
+import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_list.dart';
@@ -15,7 +15,7 @@ import 'package:cortexmd/src/ui/folder/folder_view.dart';
 import 'package:cortexmd/src/ui/folder/view_tabs.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
-import 'package:cortexmd/src/ui/tokens.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -574,10 +574,7 @@ void main() {
     expect(find.text('YYYY-MM-DD'), findsNothing);
     await tester.tap(find.bySemanticsLabel('Date: empty. Change Date'));
     await tester.pumpAndSettle();
-    // The picker opens on its text entry too; pick a day from the calendar.
     await tester.tap(find.text('15'));
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
     expect(find.bySemanticsLabel(RegExp(r'^Date: (?!empty).*\. Change Date$')), findsOneWidget);

@@ -7,7 +7,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/diff_rows.dart';
 import 'package:cortexmd/src/state/workspace.dart';
-import 'package:cortexmd/src/ui/buttons.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/layout.dart' show touchTarget;
 import 'package:cortexmd/src/ui/github/diff_comments.dart';
 import 'package:cortexmd/src/ui/github/diff_view.dart';

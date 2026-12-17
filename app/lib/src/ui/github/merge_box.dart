@@ -8,11 +8,12 @@ import '../../core/backend.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/workspace.dart';
-import '../buttons.dart';
-import '../choice_strip.dart';
-import '../motion.dart';
+import '../kit/buttons.dart';
+import '../kit/choice_strip.dart';
+import '../kit/motion.dart';
 import '../settings/settings_parts.dart';
-import '../tokens.dart';
+import '../kit/app_switch.dart';
+import '../kit/tokens.dart';
 import 'branch_actions.dart';
 import 'live_parts.dart';
 import 'lock_parts.dart';
@@ -268,11 +269,7 @@ class _MergeBoxState extends State<MergeBox> {
           if (live.canDeleteBranch)
             SettingsRow(
               label: 'Delete branch after merging',
-              child: Switch(
-                value: _delete,
-                activeTrackColor: palette.accentFill,
-                onChanged: (on) => setState(() => _delete = on),
-              ),
+              child: AppSwitch(value: _delete, onChanged: (on) => setState(() => _delete = on)),
             ),
         ],
         if (blocked != null) ...[

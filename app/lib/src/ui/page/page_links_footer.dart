@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/page_links.dart';
 import '../../state/page_links.dart';
-import '../buttons.dart';
+import '../kit/buttons.dart';
 import '../confirm.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 
 class PageLinksFooter extends StatefulWidget {
   const PageLinksFooter({super.key, required this.links, required this.editable, this.onOpenPage});

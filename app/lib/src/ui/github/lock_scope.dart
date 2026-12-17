@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
-import '../menu_button.dart';
-import '../motion.dart';
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/menu_button.dart';
+import '../kit/motion.dart';
+import '../kit/popup.dart';
+import '../kit/pressable.dart';
+import '../kit/app_switch.dart';
+import '../kit/tokens.dart';
 import 'lock_parts.dart';
 
 // The one lock bar over a section's views, for the repositories its filter reads now.
@@ -131,11 +132,7 @@ class LockedSwitch extends StatelessWidget {
     repo: repo,
     builder: (context, editable) => lockedTip(
       editable: editable,
-      child: Switch(
-        value: value,
-        activeTrackColor: Palette.of(context).accentFill,
-        onChanged: editable ? onChanged : null,
-      ),
+      child: AppSwitch(value: value, onChanged: editable ? onChanged : null),
     ),
   );
 }

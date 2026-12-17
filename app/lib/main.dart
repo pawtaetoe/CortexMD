@@ -14,7 +14,7 @@ import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/state/updates.dart';
 import 'src/ui/app.dart';
-import 'src/ui/wheel_scroll.dart';
+import 'src/ui/kit/wheel_scroll.dart';
 
 // A `cortexmd://` invite or sign-in link the OS opened CortexMD with, or hands it later,
 // waits for the Join sheet.
@@ -40,8 +40,8 @@ Future<void> main(List<String> args) async {
   );
 }
 
-// Flutter's binding, with mouse-wheel momentum.
-class _AppBinding extends WidgetsFlutterBinding with WheelBinding {}
+// Flutter's binding, with mouse-wheel and trackpad momentum.
+class _AppBinding extends WidgetsFlutterBinding with MomentumBinding {}
 
 // app-core started with `paths`; tests and benches pass a throwaway folder, isolated.
 Future<Backend> startRust(StartPaths paths) async {

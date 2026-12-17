@@ -1,8 +1,9 @@
 // The read-only lock's own controls: the sidebar's lock beside a GitHub group's heading, and
 // Settings → Advanced → GitHub's repository rows with their two switches and Link a
 // repository….
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
@@ -36,7 +37,7 @@ Finder _switchOf(String repo, String label) {
     of: find.descendant(of: card, matching: find.text(label)),
     matching: find.byType(Row),
   );
-  return find.descendant(of: row.first, matching: find.byType(Switch));
+  return find.descendant(of: row.first, matching: find.byType(AppSwitch));
 }
 
 FakeBackend _readOnlyNotes() => FakeBackend()..github.readOnly.add('octo/notes');
@@ -105,7 +106,7 @@ void main() {
       expect(find.text('Always editable'), findsOneWidget);
       expect(find.text('Agents can write'), findsOneWidget);
       // Owned, so it starts editable.
-      expect(tester.widget<Switch>(_switchOf('octo/notes', 'Always editable')).value, isTrue);
+      expect(tester.widget<AppSwitch>(_switchOf('octo/notes', 'Always editable')).value, isTrue);
       expect(find.text('Changes reach GitHub without unlocking.'), findsOneWidget);
     });
 

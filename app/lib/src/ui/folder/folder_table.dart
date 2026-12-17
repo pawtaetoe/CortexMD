@@ -10,11 +10,13 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
-import '../list_motion.dart';
+import '../kit/app_scroll.dart';
+import '../kit/list_motion.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
-import '../popup.dart';
-import '../pressable.dart';
-import '../tokens.dart';
+import '../kit/popup.dart';
+import '../kit/app_checkbox.dart';
+import '../kit/pressable.dart';
+import '../kit/tokens.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
@@ -36,6 +38,13 @@ class FolderTable extends StatefulWidget {
 class _FolderTableState extends State<FolderTable> {
   // A re-sorted row slides from where it showed; one a search brings back fades in.
   final _motion = ListMotion(extentOf: (_) => _rowHeight);
+  final _columns = ScrollController();
+
+  @override
+  void dispose() {
+    _columns.dispose();
+    super.dispose();
+  }
 
   FolderState get folder => widget.folder;
   FolderLinks get links => widget.links;
@@ -53,8 +62,10 @@ class _FolderTableState extends State<FolderTable> {
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
         final width = _titleWidth + columns.length * _cellWidth;
-        return Scrollbar(
+        return AppScrollbar(
+          controller: _columns,
           child: SingleChildScrollView(
+            controller: _columns,
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: width,
@@ -402,11 +413,10 @@ class _FolderCellState extends State<FolderCell> {
     if (kind == CellKind.check) {
       return Align(
         alignment: Alignment.centerLeft,
-        child: Checkbox(
+        child: AppCheckbox(
           value: _value == true,
-          semanticLabel: '$label of ${widget.row.title}',
-          activeColor: palette.accentFill,
-          onChanged: (on) => widget.folder.edit(widget.row, widget.column, on ?? false),
+          label: '$label of ${widget.row.title}',
+          onChanged: (on) => widget.folder.edit(widget.row, widget.column, on),
         ),
       );
     }

@@ -10,9 +10,10 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
 import '../../ui/layout.dart';
-import '../../ui/motion.dart';
-import '../../ui/pressable.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/app_progress.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../editor_keys.dart';
 import '../file_import.dart';
@@ -328,10 +329,7 @@ class _ImportLine extends StatelessWidget {
             palette,
             key: const ValueKey('running'),
             children: [
-              SizedBox.square(
-                dimension: 14,
-                child: CircularProgressIndicator(strokeWidth: 2, color: palette.muted),
-              ),
+              const AppProgress.spinner(size: 14),
               const SizedBox(width: Space.sm),
               Text(
                 'Adding $name…',

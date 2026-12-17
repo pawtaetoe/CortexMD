@@ -3,9 +3,9 @@
 import 'package:flutter/material.dart';
 
 import '../../state/updates.dart';
-import '../buttons.dart';
-import '../motion.dart';
-import '../tokens.dart';
+import '../kit/buttons.dart';
+import '../kit/motion.dart';
+import '../kit/app_switch.dart';
 import 'settings_parts.dart';
 
 class UpdateRows extends StatelessWidget {
@@ -15,7 +15,6 @@ class UpdateRows extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -51,11 +50,7 @@ class UpdateRows extends StatelessWidget {
           builder: (context, on, _) => SettingsRow(
             label: 'Check for updates automatically',
             detail: 'Looks for a new version when CortexMD opens, then once a day.',
-            child: Switch(
-              value: on,
-              onChanged: updates.setAutomatic,
-              activeTrackColor: palette.accentFill,
-            ),
+            child: AppSwitch(value: on, onChanged: updates.setAutomatic),
           ),
         ),
       ],

@@ -2,6 +2,7 @@
 // plain words read out as they show, Try again, and on a computer a way to another folder.
 import 'dart:async';
 
+import 'package:cortexmd/src/ui/kit/app_progress.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
@@ -88,9 +89,9 @@ void main() {
     final words = tester.getCenter(find.text('Opening your notes…'));
 
     await tester.pump(const Duration(milliseconds: 399));
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(AppProgress), findsNothing);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(AppProgress), findsOneWidget);
     // Its room was there from the start.
     expect(tester.getCenter(find.text('Opening your notes…')), words);
   });
@@ -102,7 +103,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(CortexMdApp(start: () async => FakeBackend()));
     for (var waited = 0; waited < 400; waited += 50) {
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(AppProgress), findsNothing);
       await tester.pump(const Duration(milliseconds: 50));
     }
     await tester.pumpAndSettle();

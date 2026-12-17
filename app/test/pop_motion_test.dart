@@ -2,8 +2,8 @@
 // 0.95 and faded in, reversing from where they show when closed mid-way; a fade alone under
 // reduced motion.
 import 'package:cortexmd/src/editor/widgets/floating_menu.dart' show Anchored;
-import 'package:cortexmd/src/ui/motion.dart';
-import 'package:cortexmd/src/ui/popup.dart';
+import 'package:cortexmd/src/ui/kit/motion.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';

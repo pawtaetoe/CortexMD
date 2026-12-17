@@ -8,12 +8,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../ui/flip.dart';
+import '../../ui/kit/flip.dart';
 import '../../ui/layout.dart';
-import '../../ui/motion.dart';
-import '../../ui/pressable.dart';
-import '../../ui/selector.dart';
-import '../../ui/tokens.dart';
+import '../../ui/kit/motion.dart';
+import '../../ui/kit/pressable.dart';
+import '../../ui/kit/selector.dart';
+import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../file_import.dart';
 import '../inline_menu.dart';

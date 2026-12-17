@@ -11,10 +11,10 @@ import '../core/backend.dart';
 import '../rust/api/people.dart';
 import '../rust/api/settings.dart';
 import '../state/workspace.dart';
-import 'buttons.dart';
-import 'popup.dart';
+import 'kit/buttons.dart';
+import 'kit/popup.dart';
 import 'settings/settings_parts.dart';
-import 'tokens.dart';
+import 'kit/tokens.dart';
 
 // Shows the Join sheet whenever a link waits.
 class JoinLayer extends StatefulWidget {

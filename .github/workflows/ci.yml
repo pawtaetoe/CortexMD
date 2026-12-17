@@ -2,8 +2,8 @@
 # version tag pushed (`v*`) or by hand; merges to main cost nothing. The checks that Linux
 # runners would repeat (fmt, clippy, tests, lint, Flutter's analyzer and tests, benchmarks, the
 # server image) run locally before every push instead. What can't run locally runs here: the
-# Windows build and its filesystem tests, the macOS filesystem tests (by hand) and the signed
-# Android build.
+# Windows build and its filesystem tests, the macOS filesystem tests and the iOS build (both
+# by hand) and the signed Android build.
 name: CI
 
 on:
@@ -21,6 +21,10 @@ on:
         default: false
       macos_filesystems:
         description: Run the filesystem tests on macOS (bills 10×)
+        type: boolean
+        default: false
+      ios_build:
+        description: Build the iOS app for the Simulator and unsigned for devices (macOS, bills 10×)
         type: boolean
         default: false
       windows_filesystems:
@@ -55,6 +59,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p vault-core -p cortex-mcp
+
+  # The iOS app with its Rust bridge, by hand only, as there's no local Mac: a Simulator build
+  # and an unsigned device build, since there's no Apple Developer membership to sign with.
+  ios-build:
+    name: Build (iOS)
+    if: ${{ inputs.ios_build }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      # Devices, and Simulators on Apple silicon and Intel Macs.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      # Cargo's registry only: cargokit builds the bridge in Xcode's DerivedData.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: flutter-ios
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      # Unsigned too: the App Group entitlements of the Runner and its Share Extension would
+      # otherwise ask Xcode for a development team, and there's none.
+      - name: Build for the Simulator
+        working-directory: app
+        run: flutter build ios --simulator --no-codesign
+      - name: Build for devices, unsigned
+        working-directory: app
+        run: flutter build ios --release --no-codesign
 
   # A draft release for a version tag, or for a release run by hand from main, filled by the
   # builds below, then published. The version comes from app/pubspec.yaml alone.

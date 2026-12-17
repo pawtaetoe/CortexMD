@@ -129,6 +129,28 @@ void main() {
       }
     });
 
+    testWidgets('Undo of Close doesn’t reopen once the repository is read only again', (
+      tester,
+    ) async {
+      final fake = await _openIssues(tester, backend: _locked());
+      await tester.tap(_inBar('Unlock for 30 min'));
+      await tester.pumpAndSettle();
+      await _openIssue(tester);
+      await tester.tap(_button(IssueDetailPane, 'Close issue'));
+      await tester.pumpAndSettle();
+      expect(fake.github.edits.map((edit) => edit.$2.state), ['closed']);
+
+      await tester.tap(_inBar('Lock now'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(fake.github.edits.map((edit) => edit.$2.state), ['closed']);
+      expect(
+        find.text('Couldn’t reopen #9. $_repo is read only again. Unlock it to reopen.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('an editable repository’s issue can be closed, commented on and renamed', (
       tester,
     ) async {

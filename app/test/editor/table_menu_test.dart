@@ -250,6 +250,34 @@ void main() {
     });
   });
 
+  group('without a pointer', () {
+    testWidgets('a cell in focus takes Enter to edit', (tester) async {
+      await openPage(tester, doc([_table()]));
+      Focus.of(tester.element(find.text('1'))).requestFocus();
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(Table), matching: find.byType(TextField)), findsOne);
+    });
+
+    testWidgets('a column’s border in focus moves 16 px a press of the arrow keys', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openPage(tester, doc([_table()]));
+      final edge = find.bySemanticsLabel('Column width').first;
+      Focus.of(tester.element(find.descendant(of: edge, matching: find.byType(MouseRegion)).first))
+          .requestFocus();
+      await tester.pump();
+      final before = tester.getTopLeft(find.text('B')).dx;
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('B')).dx, before + 16);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('B')).dx, before);
+      semantics.dispose();
+    });
+  });
+
   group('render scope', () {
     testWidgets('opening a cell’s menu rebuilds no line or page', (tester) async {
       await openPage(tester, doc([p('before'), _table(), p('after')]));

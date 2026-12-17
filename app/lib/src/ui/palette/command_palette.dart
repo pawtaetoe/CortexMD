@@ -457,6 +457,7 @@ class ResultRow extends StatelessWidget {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onHover: (_) => onHover(),
+        // Not a Pressable: focus stays in the search field, whose arrows and Enter pick rows.
         child: GestureDetector(
           onTap: onTap,
           onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,

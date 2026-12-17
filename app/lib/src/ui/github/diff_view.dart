@@ -453,6 +453,7 @@ class _GutterState extends State<_Gutter> {
         onTap: () => review.begin(LineSpan(widget.path, widget.side, number, number)),
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
+          // A drag and long-press range picker, so not a Pressable; screen readers get the tap.
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             supportedDevices: const {PointerDeviceKind.mouse},

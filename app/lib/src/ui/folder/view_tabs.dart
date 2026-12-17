@@ -175,6 +175,7 @@ class _Tab extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Builder(
+      // Only a right click; the tab's own buttons are the keyboard's and a screen reader's way.
       builder: (anchor) => GestureDetector(
         onSecondaryTapUp: (details) => onMenu(anchor, details.globalPosition),
         child: DecoratedBox(

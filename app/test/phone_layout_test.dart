@@ -13,6 +13,7 @@ import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
+import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
@@ -21,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
 const _phones = {'390×844': Size(390, 844), '360×800': Size(360, 800)};
@@ -84,6 +86,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(Drawer), findsNothing);
         expect(shellWorkspace(tester).tabs.currentPath.value, 'Projects.md');
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a Server page has Share in the top bar, a finger tall', (tester) async {
+        await pumpShell(tester, size: size, backend: FakeBackend(paired: true));
+        await tester.tap(find.text('Team notes'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byTooltip('Share')).height, greaterThanOrEqualTo(48));
+        await tester.tap(find.byTooltip('Share'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ShareDialog), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../rust/api/sharing.dart';
 import '../../state/notices.dart';
+import '../../state/page_paths.dart';
 import '../../state/share_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
@@ -20,6 +21,9 @@ import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 import 'link_rows.dart';
+
+// Only pages on the server can be shared.
+bool canShare(String path) => sideOf(path) == 'server';
 
 Future<void> showShareDialog(BuildContext context, Workspace workspace, String path) =>
     showPanel<void>(context, (context) => ShareDialog(workspace: workspace, path: path));
@@ -320,52 +324,55 @@ class _InviteState extends State<_Invite> {
             isEmail(typed) &&
             !people.any((person) => person.email.toLowerCase() == typed.toLowerCase());
         final count = matches.length + (guest ? 1 : 0);
+        final field = CallbackShortcuts(
+          bindings: {
+            if (count > 0) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
+            },
+          },
+          child: SettingsField(
+            controller: _who,
+            label: 'Name or email',
+            hint: 'grace@example.com',
+            onSubmitted: (_) => _submit(matches),
+          ),
+        );
+        final level = MenuButton(
+          levelName(inviteLevels, _level),
+          entries: [
+            for (final (level, name) in inviteLevels)
+              MenuEntry(name, () => setState(() => _level = level), checked: level == _level),
+          ],
+        );
+        final invite = ValueListenableBuilder<bool>(
+          valueListenable: widget.share.busy,
+          builder: (context, busy, _) => LabelButton(
+            'Invite',
+            tone: ButtonTone.primary,
+            busy: busy,
+            onPressed: typed.isEmpty ? null : _invite,
+          ),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: CallbackShortcuts(
-                    bindings: {
-                      if (count > 0) ...{
-                        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
-                        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
-                      },
-                    },
-                    child: SettingsField(
-                      controller: _who,
-                      label: 'Name or email',
-                      hint: 'grace@example.com',
-                      onSubmitted: (_) => _submit(matches),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: Space.sm),
-                MenuButton(
-                  levelName(inviteLevels, _level),
-                  entries: [
-                    for (final (level, name) in inviteLevels)
-                      MenuEntry(
-                        name,
-                        () => setState(() => _level = level),
-                        checked: level == _level,
-                      ),
-                  ],
-                ),
-                const SizedBox(width: Space.sm),
-                ValueListenableBuilder<bool>(
-                  valueListenable: widget.share.busy,
-                  builder: (context, busy, _) => LabelButton(
-                    'Invite',
-                    tone: ButtonTone.primary,
-                    busy: busy,
-                    onPressed: typed.isEmpty ? null : _invite,
-                  ),
-                ),
-              ],
-            ),
+            // A phone has no width for all three side by side.
+            if (isPhone(context)) ...[
+              field,
+              const SizedBox(height: Space.sm),
+              Row(children: [level, const Spacer(), invite]),
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: Space.sm),
+                  level,
+                  const SizedBox(width: Space.sm),
+                  invite,
+                ],
+              ),
             if (count > 0)
               Semantics(
                 container: true,

@@ -49,6 +49,59 @@ void main() {
     expect(find.text('Layout'), findsOneWidget);
   });
 
+  testWidgets('a Server page has Share beside History, which opens the dialog', (tester) async {
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Share'), findsNothing);
+
+    await tester.tap(find.text('Team notes'));
+    await tester.pumpAndSettle();
+    final share = find.widgetWithText(Pressable, 'Share');
+    final history = find.widgetWithText(Pressable, 'History');
+    expect(tester.getTopLeft(share).dx, greaterThan(tester.getTopLeft(history).dx));
+    await tester.tap(share);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareDialog), findsOneWidget);
+  });
+
+  testWidgets('Copy link makes the default link and copies it, once', (tester) async {
+    final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (
+      call,
+    ) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.tap(find.text('Team notes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Copy link'));
+    await tester.tap(find.text('Copy link'));
+    await tester.pumpAndSettle();
+
+    final made = backend.links['server:Team notes.md']!.single;
+    expect(
+      [made.level, made.scope, made.password, made.expiresAt],
+      ['read', 'anyone', false, null],
+    );
+    expect(copied, ['https://cortex.example.com/s/team-notes-link-1']);
+    expect(find.text('Copied the link. Anyone who has it can read this page.'), findsOneWidget);
+    // With a link made, the button gives way to the link's own Copy.
+    expect(find.text('Copy link'), findsNothing);
+  });
+
   testWidgets('a person picked from the list is invited, and their level changes', (tester) async {
     final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
     await _openShare(tester);

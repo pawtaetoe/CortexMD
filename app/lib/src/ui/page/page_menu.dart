@@ -1,4 +1,4 @@
-// The tools over a page (docs/03 §4): History, and its ⋯ menu, the one menu a page has,
+// The tools over a page (docs/03 §4): History, Share, and its ⋯ menu, the one menu a page has,
 // opened from the page's ⋯, a sidebar row's ⋯, a right-click on the row or a long press on
 // a phone. Its groups: open, edit and Move to Bin, the properties, the strips for the page's
 // layout, the notes' width and the page's font and text size, the agent entries (access and
@@ -72,6 +72,21 @@ class PageTools extends StatelessWidget {
             ],
           ),
         ),
+        if (canShare(path))
+          Pressable(
+            onPressed: () => showShareDialog(context, workspace, path),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.ios_share, size: 15, color: palette.muted),
+                const SizedBox(width: 4),
+                Text(
+                  'Share',
+                  style: TextStyle(fontSize: Font.ui - 1, color: palette.muted),
+                ),
+              ],
+            ),
+          ),
         const SizedBox(width: 2),
         Builder(
           builder: (button) => Pressable(
@@ -119,7 +134,7 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       if (workspace.calendar.list.infoOf(path) != null)
         MenuEntry('Open as calendar', () => workspace.openCalendarOnly(path)),
     ],
-    [if (server) MenuEntry('Share…', () => showShareDialog(context, workspace, path))],
+    [if (canShare(path)) MenuEntry('Share…', () => showShareDialog(context, workspace, path))],
     [
       // A personal shortcut, so read-only pages take it too.
       MenuEntry(

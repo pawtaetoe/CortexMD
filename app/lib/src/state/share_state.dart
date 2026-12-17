@@ -126,6 +126,13 @@ class ShareState {
     await _reloadLinks();
   });
 
+  // Makes the default link, read only for anyone who has it, and gives its address; null when
+  // it couldn't be made.
+  Future<String?> makeDefaultLink() async {
+    final made = await createLink(const NewLink(level: 'read', scope: 'anyone'));
+    return made ? address.value?.url : null;
+  }
+
   Future<bool> newCode(PublicLink link) => _run('give the link a new code', () async {
     final made = await _backend.newLinkCode(path, link.id);
     address.value = ShownAddress(made.link.id, made.url);

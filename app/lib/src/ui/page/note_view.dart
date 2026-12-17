@@ -581,10 +581,10 @@ class SaveLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    // At least a line tall; a failed save's Retry is a finger's size on touch, and the line
-    // grows to it.
+    // At least a line tall at the reader's text size; a failed save's Retry is a finger's size
+    // on touch, and the line grows to it.
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 20),
+      constraints: BoxConstraints(minHeight: MediaQuery.textScalerOf(context).scale(20)),
       child: ValueListenableBuilder<SaveState>(
         valueListenable: saving,
         builder: (context, state, _) {

@@ -12,6 +12,8 @@ abstract final class Motion {
   static const overlay = Duration(milliseconds: 120);
   // Hover and press colour changes.
   static const colour = Duration(milliseconds: 120);
+  // A scroll that brings a tab or row into view, as long as a FLIP slide.
+  static const reveal = Duration(milliseconds: 180);
   // How long a pointer rests on something before it acts, as a folder unfolding under a drag.
   static const hoverIntent = Duration(milliseconds: 600);
   static const curve = Curves.easeOut;

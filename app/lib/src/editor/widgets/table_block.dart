@@ -362,38 +362,46 @@ class _TableBlockState extends State<TableBlock> {
         ),
       );
     }
-    return Semantics(
-      label: header ? 'Header cell' : 'Cell',
-      button: !editing,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: editing || !_editor.editable ? null : () => _edit(row, column),
-        child: Container(
-          color: editing ? palette.accent.withAlpha(0x14) : (header ? palette.sidebar : null),
-          padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
-          constraints: const BoxConstraints(minHeight: _cellMinHeight),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: content),
-              if (editing)
-                Builder(
-                  builder: (context) => Tooltip(
-                    message: 'Rows and columns',
-                    // The cell's text keeps the focus, so the button never takes it.
-                    child: ExcludeFocus(
-                      child: Pressable(
-                        onPressed: () => _menu(context, row, column),
-                        label: 'Rows and columns',
-                        padding: const EdgeInsets.all(Space.xxs),
-                        child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
-                      ),
-                    ),
+    final body = Container(
+      padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
+      constraints: const BoxConstraints(minHeight: _cellMinHeight),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: content),
+          if (editing)
+            Builder(
+              builder: (context) => Tooltip(
+                message: 'Rows and columns',
+                // The cell's text keeps the focus, so the button never takes it.
+                child: ExcludeFocus(
+                  child: Pressable(
+                    onPressed: () => _menu(context, row, column),
+                    label: 'Rows and columns',
+                    padding: const EdgeInsets.all(Space.xxs),
+                    child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
                   ),
                 ),
-            ],
-          ),
-        ),
+              ),
+            ),
+        ],
+      ),
+    );
+    return Semantics(
+      label: header ? 'Header cell' : 'Cell',
+      child: Container(
+        color: editing ? palette.accent.withAlpha(0x14) : (header ? palette.sidebar : null),
+        // While editing, the text field owns Enter and Space, so no button wraps it.
+        child: editing || !_editor.editable
+            ? body
+            : Pressable(
+                onPressed: () => _edit(row, column),
+                padding: EdgeInsets.zero,
+                radius: 0,
+                growHit: false,
+                hoverFill: Palette.clear,
+                child: body,
+              ),
       ),
     );
   }
@@ -517,7 +525,11 @@ class _AddLinesBarState extends State<AddLinesBar> {
   }
 }
 
-// A column's right border, lit under the pointer and while dragged.
+// How far an arrow key moves a column's border.
+const _nudgeStep = 16.0;
+
+// A column's right border, lit under the pointer, in focus and while dragged. Arrow keys move
+// it, as a drag does.
 class _ColumnEdge extends StatefulWidget {
   const _ColumnEdge({required this.onStart, required this.onDrag, required this.onEnd});
 
@@ -531,33 +543,62 @@ class _ColumnEdge extends StatefulWidget {
 
 class _ColumnEdgeState extends State<_ColumnEdge> {
   var _lit = false;
+  var _focused = false;
   var _dragging = false;
+
+  // A keyboard or screen-reader nudge is a whole drag of `delta`.
+  void _nudge(double delta) {
+    widget.onStart();
+    widget.onDrag(delta);
+    widget.onEnd();
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowLeft:
+        _nudge(-_nudgeStep);
+      case LogicalKeyboardKey.arrowRight:
+        _nudge(_nudgeStep);
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Semantics(
       label: 'Column width',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.resizeColumn,
-        onEnter: (_) => setState(() => _lit = true),
-        onExit: (_) => setState(() => _lit = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: (_) {
-            setState(() => _dragging = true);
-            widget.onStart();
-          },
-          onHorizontalDragUpdate: (details) => widget.onDrag(details.primaryDelta ?? 0),
-          onHorizontalDragEnd: (_) {
-            setState(() => _dragging = false);
-            widget.onEnd();
-          },
-          child: Center(
-            child: AnimatedContainer(
-              duration: Motion.colourFor(context),
-              width: 2,
-              color: _lit || _dragging ? palette.accent : Palette.clear,
+      hint: 'Left and right arrows change it',
+      focusable: true,
+      onIncrease: () => _nudge(_nudgeStep),
+      onDecrease: () => _nudge(-_nudgeStep),
+      child: Focus(
+        onFocusChange: (focused) => setState(() => _focused = focused),
+        onKeyEvent: _key,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.resizeColumn,
+          onEnter: (_) => setState(() => _lit = true),
+          onExit: (_) => setState(() => _lit = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (_) {
+              setState(() => _dragging = true);
+              widget.onStart();
+            },
+            onHorizontalDragUpdate: (details) => widget.onDrag(details.primaryDelta ?? 0),
+            onHorizontalDragEnd: (_) {
+              setState(() => _dragging = false);
+              widget.onEnd();
+            },
+            child: Center(
+              child: AnimatedContainer(
+                duration: Motion.colourFor(context),
+                width: 2,
+                color: _lit || _focused || _dragging ? palette.accent : Palette.clear,
+              ),
             ),
           ),
         ),

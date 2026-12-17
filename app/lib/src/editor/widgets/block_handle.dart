@@ -78,6 +78,8 @@ class BlockHandle extends StatelessWidget {
               label: 'Block menu',
               child: MouseRegion(
                 cursor: SystemMouseCursors.grab,
+                // A drag handle, so not a button: the keyboard opens the block menu from the
+                // text with Ctrl+/, and screen readers get the tap above.
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => _openMenu(context),

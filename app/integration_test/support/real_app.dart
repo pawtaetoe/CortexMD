@@ -40,12 +40,14 @@ class _RightsBackend extends RustBackend {
 
 // Pumps the app over `home`, wrapped in `boundary` for screenshots, and waits until the
 // sidebar lists the vault (the first open indexes it all). With `rights`, every page has
-// them, as on a shared page.
+// them, as on a shared page. With `credentialStore`, secrets go to the OS store, for a
+// Simulator only, as it would touch a desktop user's keyring.
 Future<Workspace> startRealApp(
   WidgetTester tester,
   Directory home, {
   Key? boundary,
   PageRights? rights,
+  bool credentialStore = false,
 }) async {
   if (!RustLib.instance.initialized) await RustLib.init();
   final paths = StartPaths(
@@ -54,7 +56,7 @@ Future<Workspace> startRealApp(
     home: home.path,
     defaultVault: '${home.path}/CortexMD',
     // No OS keyring and no agent endpoint, so runs never touch the user's or each other's.
-    isolated: true,
+    isolated: !credentialStore,
   );
   await tester.pumpWidget(
     RepaintBoundary(

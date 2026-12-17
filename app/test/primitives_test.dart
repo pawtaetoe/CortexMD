@@ -8,7 +8,9 @@ import 'package:cortexmd/src/ui/layout.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _pump(WidgetTester tester, Widget child, {Size size = const Size(1280, 800)}) =>
@@ -79,6 +81,27 @@ void main() {
       await tester.tap(find.byType(Pressable));
       expect(pressed, 1);
       semantics.dispose();
+    });
+
+    testWidgets('the pointer shows a hand over a live one and the arrow over a disabled one', (
+      tester,
+    ) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      Future<MouseCursor?> cursorOver(Widget child) async {
+        await _pump(tester, child);
+        await mouse.moveTo(tester.getCenter(find.byType(Pressable)));
+        await tester.pump();
+        return RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+      }
+
+      const box = SizedBox(width: 40, height: 20);
+      expect(await cursorOver(Pressable(onPressed: () {}, child: box)), SystemMouseCursors.click);
+      expect(
+        await cursorOver(const Pressable(onPressed: null, child: box)),
+        SystemMouseCursors.basic,
+      );
     });
 
     testWidgets('a disabled one still takes the focus, and Enter does nothing', (tester) async {

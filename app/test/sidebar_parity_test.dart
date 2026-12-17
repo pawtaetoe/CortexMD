@@ -46,6 +46,21 @@ void main() {
     expect(_current(tester, 'Settings'), isFalse);
   });
 
+  testWidgets('rows take a line of the text at twice the size, with room around it', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpShell(tester);
+
+    // 14 px text at 2x is 28 px; a line of 1.1 and 8 px above and below make 46.8.
+    final height = tester.getSize(find.byType(TreeRowTile).first).height;
+    expect(height, closeTo(46.8, 0.01));
+    // The title fits its row, whole.
+    expect(tester.getSize(_row('Journal')).height, lessThanOrEqualTo(height));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Collapse all folds every page and shows only while one is open', (tester) async {
     await pumpShell(tester);
     expect(find.bySemanticsLabel('Collapse all pages'), findsNothing);

@@ -50,9 +50,6 @@ double tabHeightOf(BuildContext context) {
 // The fades over hidden tabs at each end.
 const _fadeWidth = 28.0;
 
-// A scroll to the active tab, as long as a FLIP slide.
-const _reveal = Duration(milliseconds: 180);
-
 class TabStrip extends StatefulWidget {
   const TabStrip({super.key, required this.tabs, this.icons});
 
@@ -178,7 +175,7 @@ class _TabStripState extends State<TabStrip> {
     final clamped = to.clamp(position.minScrollExtent, position.maxScrollExtent);
     Motion.reduced(context)
         ? _scroll.jumpTo(clamped)
-        : _scroll.animateTo(clamped, duration: _reveal, curve: Motion.curve);
+        : _scroll.animateTo(clamped, duration: Motion.reveal, curve: Motion.curve);
   });
 
   // A vertical wheel turn scrolls the tabs sideways, with the wheel's momentum; a sideways

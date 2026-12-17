@@ -538,13 +538,7 @@ class _DraggableCard extends StatelessWidget {
                   width: width,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(Space.radius),
-                    boxShadow: [
-                      BoxShadow(
-                        color: palette.backdrop,
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+                    boxShadow: Elevation.raised(palette),
                   ),
                   child: card,
                 ),

@@ -299,6 +299,26 @@ void main() {
     expect(find.bySemanticsLabel('Open Editor spike'), findsOneWidget);
   });
 
+  testWidgets('a gallery card makes room for its lines at twice the text size', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final backend = _projects()
+      ..previews['Projects/Native app.md'] = (null, 'Build the Flutter shell first.');
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'gallery');
+    await tester.tap(find.text('Show properties'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Status'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Close').last);
+    await tester.pumpAndSettle();
+
+    // A line too tall for its slot would overflow its card and throw here.
+    expect(tester.takeException(), isNull);
+    expect(find.byType(FolderGallery), findsOneWidget);
+    expect(find.text('Active'), findsOneWidget);
+  });
+
   testWidgets('changing a filter redraws the view body, not the tabs or toolbar', (tester) async {
     await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'table');

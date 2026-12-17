@@ -287,7 +287,8 @@ class _PageRowState extends State<PageRow> {
       ),
     );
     Widget row = widget.builder(withActions, _open);
-    // A row its section can't drag still opens its menu on a long press.
+    // A row its section can't drag still opens its menu on a long press (the Options button
+    // is the visible way).
     if (widget.touch && !widget.writable) {
       row = GestureDetector(onLongPress: _menu, child: row);
     }
@@ -299,6 +300,7 @@ class _PageRowState extends State<PageRow> {
       child: MouseRegion(
         onEnter: (_) => _hover(true),
         onExit: (_) => _hover(false),
+        // Only a right click; the keys above and the row's Options button do the same.
         child: GestureDetector(
           onSecondaryTapUp: (details) => _menu(at: details.globalPosition),
           child: row,

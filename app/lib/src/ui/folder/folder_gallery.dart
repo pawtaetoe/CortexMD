@@ -20,6 +20,8 @@ import 'relation_picker.dart';
 
 const _cardWidth = 240.0;
 const _pictureHeight = 132.0;
+// A title's or property's line at the normal text size.
+const _textLine = 20.0;
 
 class FolderGallery extends StatefulWidget {
   const FolderGallery({
@@ -59,8 +61,10 @@ class _FolderGalleryState extends State<FolderGallery> {
       return LayoutBuilder(
         builder: (context, constraints) {
           final across = (constraints.maxWidth / (_cardWidth + Space.md)).floor().clamp(1, 8);
-          // The title's line, a line per property shown, and a margin under them.
-          final textHeight = 40.0 + shown.length * 24;
+          // The title's line, a line per property shown, and a margin under them; a line grows
+          // with the reader's text size, and the grid keeps one fixed extent.
+          final line = MediaQuery.textScalerOf(context).scale(_textLine);
+          final textHeight = Space.sm + line + Space.md + shown.length * (Space.xs + line);
           final cell = Size(
             (constraints.maxWidth + Space.md) / across,
             _pictureHeight + textHeight + Space.md,
@@ -150,7 +154,9 @@ class _Card extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(Space.md, Space.xs, Space.md, 0),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 20),
+                constraints: BoxConstraints(
+                  minHeight: MediaQuery.textScalerOf(context).scale(_textLine),
+                ),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: cellText(row.properties[key]).isEmpty

@@ -46,6 +46,14 @@ String addMonths(String day, int months) {
   return dayOf(DateTime.utc(date.year, date.month + months));
 }
 
+// The same day of the month `months` after `day`'s, or the last day of a shorter month.
+String shiftMonths(String day, int months) {
+  final date = dayToUtc(day);
+  final month = DateTime.utc(date.year, date.month + months);
+  final length = DateTime.utc(month.year, month.month + 1, 0).day;
+  return dayOf(DateTime.utc(month.year, month.month, date.day < length ? date.day : length));
+}
+
 // Days from `from` to `to`; negative when `to` comes first.
 int daysBetween(String from, String to) =>
     (dayToUtc(to).difference(dayToUtc(from)).inHours / 24).round();

@@ -87,13 +87,31 @@ async fn codes_and_passwords_never_reach_the_log() {
     let invite = server.directory.invite(ADMIN).unwrap().code;
     server.login("alice@example.com", PASSWORD, "Phone").await;
     server.login("alice@example.com", wrong, "Phone").await;
-    server.join(&invite, new, "Tablet").await;
+    let tablet = json(server.join(&invite, new, "Tablet").await).await;
+    // A device code as made, then redeemed, then tried again.
+    let tablet = tablet["token"].as_str().unwrap();
+    let made = server
+        .call(Method::POST, "/api/v1/device-codes", Some(tablet), None)
+        .await;
+    let device_code = json(made).await["code"].as_str().unwrap().to_owned();
+    for _ in 0..2 {
+        let body = json!({ "code": device_code, "deviceName": "Desk" });
+        server
+            .call(
+                Method::POST,
+                "/api/v1/device-codes/redeem",
+                None,
+                Some(body),
+            )
+            .await;
+    }
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("/s/{link}/api/page"), "{log}");
     assert!(log.contains("/s/{link}/unlock"), "{log}");
     assert!(log.contains("/api/v1/login"), "{log}");
     assert!(log.contains("/api/v1/join"), "{log}");
-    for secret in [code, STRONG, PASSWORD, wrong, new, &invite] {
+    assert!(log.contains("/api/v1/device-codes/redeem"), "{log}");
+    for secret in [code, STRONG, PASSWORD, wrong, new, &invite, &device_code] {
         assert!(!log.contains(secret), "{secret} in {log}");
     }
 }

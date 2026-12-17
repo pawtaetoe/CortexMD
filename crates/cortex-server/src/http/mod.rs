@@ -156,6 +156,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me", get(me::get).patch(me::edit))
         .route("/devices", get(devices::list))
         .route("/devices/{device_id}", delete(devices::revoke))
+        .route("/device-codes", post(devices::add_code))
         .route(
             "/agent-tokens",
             get(agent_tokens::list).post(agent_tokens::create),
@@ -223,6 +224,7 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", get(accounts::setup_status).post(accounts::set_up))
         .route("/login", post(accounts::log_in))
         .route("/join", post(accounts::join))
+        .route("/device-codes/redeem", post(accounts::redeem_device_code))
         .route("/signin", post(sign_in::sign_in))
         .merge(device_routes);
     Router::new()

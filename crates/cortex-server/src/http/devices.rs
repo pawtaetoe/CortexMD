@@ -1,5 +1,7 @@
 // `/api/v1/devices` (docs/06 §3, More Devices): the caller's own live devices, and revoking
-// one (this one too, which signs it out). Another device is added by signing in on it.
+// one (this one too, which signs it out). Another device is added by signing in on it, or
+// with a code from `POST /api/v1/device-codes`, which `/device-codes/redeem` takes. The code
+// shows once and is never logged.
 
 use std::sync::Arc;
 
@@ -41,6 +43,29 @@ pub async fn list(
             })
             .collect(),
     ))
+}
+
+// A new device code; `expires_at` in unix seconds.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewDeviceCode {
+    code: String,
+    expires_at: i64,
+}
+
+// Makes a one-time code that signs another of the caller's devices in, replacing any open one.
+pub async fn add_code(
+    State(state): State<AppState>,
+    Extension(session): Extension<DeviceSession>,
+) -> Result<Json<NewDeviceCode>, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let user_id = session.user.id;
+    let made = blocking(move || Ok(directory.device_code(user_id)?)).await?;
+    tracing::info!(device_id = %session.device_id, "Device code made");
+    Ok(Json(NewDeviceCode {
+        code: made.code,
+        expires_at: made.expires_at,
+    }))
 }
 
 pub async fn revoke(

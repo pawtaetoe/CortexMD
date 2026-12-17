@@ -13,7 +13,7 @@ use vault_core::VaultError;
 
 use crate::db::agent_tokens::{self, AgentTokenRow};
 use crate::db::devices::{self, DeviceRow, NewDevice};
-use crate::db::login_codes::{self, LoginKind};
+use crate::db::login_codes::{self, CodeUse, LoginKind};
 use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
 use crate::db::{ServerDb, backup_remotes, links, now};
@@ -25,6 +25,8 @@ use crate::domain::secrets::{
 // Invite and password-reset links work this long (docs/06 §3).
 pub const INVITE_CODE_SECS: i64 = 7 * 24 * 60 * 60;
 pub const SIGN_IN_CODE_SECS: i64 = 15 * 60;
+// A code for adding a device works this long, typed or opened on the device beside.
+pub const DEVICE_CODE_SECS: i64 = 10 * 60;
 // Random bytes in a vault id: 16 hex characters.
 const VAULT_ID_BYTES: usize = 8;
 // Device and token names are labels for people; longer ones are cut.
@@ -185,6 +187,13 @@ pub struct NewAdmin<'a> {
 pub struct LoginCode {
     pub user: UserRow,
     pub code: String,
+}
+
+// A code that signs another of the user's devices in, shown once; `expires_at` in unix seconds.
+#[derive(Debug)]
+pub struct DeviceCode {
+    pub code: String,
+    pub expires_at: i64,
 }
 
 // A vault a user can open, with their role and their agents' access (docs/06 §2, §4).
@@ -533,13 +542,43 @@ impl Directory {
         let issued = IssuedToken::new(TokenKind::Device)?;
         let code_hash = hash(&normalize_code(code));
         self.db().in_transaction(|tx| {
-            let user_id =
-                login_codes::consume(tx, &code_hash)?.ok_or(DirectoryError::InvalidCode)?;
+            let user_id = login_codes::consume(tx, &code_hash, CodeUse::Join)?
+                .ok_or(DirectoryError::InvalidCode)?;
             if users::by_id(tx, user_id)?.is_none() {
                 return Err(DirectoryError::InvalidCode);
             }
             replace_password(tx, user_id, password_hash)?;
             issue_device(tx, stored_user(tx, user_id)?, device_name, issued)
+        })
+    }
+
+    // A fresh code that signs another of `user_id`'s devices in, replacing any open one.
+    pub fn device_code(&self, user_id: i64) -> DirectoryResult<DeviceCode> {
+        let code = new_pairing_code()?;
+        let expires_at = now() + DEVICE_CODE_SECS;
+        self.db().in_transaction(|tx| {
+            login_codes::delete_of_user(tx, user_id, LoginKind::Device)?;
+            login_codes::insert(
+                tx,
+                &hash(&normalize_code(&code)),
+                user_id,
+                LoginKind::Device,
+                expires_at,
+            )?;
+            Ok(DeviceCode { code, expires_at })
+        })
+    }
+
+    // Uses up a device `code` and adds a device named `device_name` for its user, all or
+    // nothing; the password stays as it is.
+    pub fn redeem_device_code(&self, code: &str, device_name: &str) -> DirectoryResult<Paired> {
+        let issued = IssuedToken::new(TokenKind::Device)?;
+        let code_hash = hash(&normalize_code(code));
+        self.db().in_transaction(|tx| {
+            let user_id = login_codes::consume(tx, &code_hash, CodeUse::AddDevice)?
+                .ok_or(DirectoryError::InvalidCode)?;
+            let user = users::by_id(tx, user_id)?.ok_or(DirectoryError::InvalidCode)?;
+            issue_device(tx, user, device_name, issued)
         })
     }
 
@@ -800,11 +839,12 @@ fn insert_admin(
     Ok(id)
 }
 
-// Sets `user_id`'s password. Replacing an existing one signs out all their devices;
-// a first password (accounts from before passwords) leaves them signed in.
+// Sets `user_id`'s password. Replacing an existing one signs out all their devices and ends
+// their open device codes; a first password (accounts from before passwords) leaves them.
 fn replace_password(tx: &Transaction, user_id: i64, password_hash: &str) -> DirectoryResult<()> {
     if users::password_hash(tx, user_id)?.is_some() {
         devices::revoke_all_of(tx, user_id)?;
+        login_codes::delete_of_user(tx, user_id, LoginKind::Device)?;
     }
     users::set_password_hash(tx, user_id, password_hash)?;
     Ok(())

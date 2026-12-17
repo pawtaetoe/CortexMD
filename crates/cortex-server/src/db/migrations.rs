@@ -245,6 +245,20 @@ const MIGRATIONS: &[&str] = &[
         added_at INTEGER NOT NULL,
         PRIMARY KEY (vault_id, repo)
     );",
+    // Device codes (docs/06 §3, More Devices): one a signed-in user makes to sign another of
+    // their devices in. `login_codes` is rebuilt so its kind allows them; open codes stay.
+    "CREATE TABLE login_codes_v2 (
+        code_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('invite', 'signin', 'device')),
+        expires_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    INSERT INTO login_codes_v2 (code_hash, user_id, kind, expires_at)
+    SELECT code_hash, user_id, kind, expires_at
+    FROM login_codes;
+    DROP TABLE login_codes;
+    ALTER TABLE login_codes_v2 RENAME TO login_codes;
+    CREATE INDEX login_codes_by_user ON login_codes (user_id, kind);",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its
@@ -378,7 +392,8 @@ mod tests {
     #[test]
     fn a_database_from_before_links_keeps_its_spaces_and_links_them_once_per_name() {
         let mut conn = Connection::open_in_memory().unwrap();
-        let before = MIGRATIONS.len() - 1;
+        // Up to password sign-in, the version before linked repositories.
+        let before = 7;
         let tx = conn.transaction().unwrap();
         for sql in &MIGRATIONS[..before] {
             tx.execute_batch(sql).unwrap();
@@ -407,6 +422,51 @@ mod tests {
             .unwrap();
         let left: i64 = conn
             .query_row("SELECT count(*) FROM space_repos", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_database_from_before_device_codes_keeps_its_open_codes_and_takes_device_ones() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = MIGRATIONS.len() - 1;
+        let tx = conn.transaction().unwrap();
+        for sql in &MIGRATIONS[..before] {
+            tx.execute_batch(sql).unwrap();
+        }
+        tx.pragma_update(None, "user_version", before as i64)
+            .unwrap();
+        tx.execute_batch(
+            "INSERT INTO users (id, name, display_name, email, vault_id, admin, created_at)
+            VALUES (7, 'alice', 'Alice', 'alice@example.com', 'v1', 1, 0);
+            INSERT INTO login_codes (code_hash, user_id, kind, expires_at)
+            VALUES ('invite-hash', 7, 'invite', 100);",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let kind: String = conn
+            .query_row(
+                "SELECT kind FROM login_codes WHERE code_hash = 'invite-hash'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kind, "invite");
+        let insert = |hash: &str, kind: &str| {
+            conn.execute(
+                "INSERT INTO login_codes (code_hash, user_id, kind, expires_at)
+                VALUES (?1, 7, ?2, 100)",
+                [hash, kind],
+            )
+        };
+        assert!(insert("device-hash", "device").is_ok());
+        assert!(insert("other-hash", "pairing").is_err());
+        conn.execute("DELETE FROM users WHERE id = 7", []).unwrap();
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM login_codes", [], |row| row.get(0))
             .unwrap();
         assert_eq!(left, 0);
     }

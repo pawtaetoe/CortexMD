@@ -147,7 +147,7 @@ class MonthDay extends StatelessWidget {
         onNewEvent: onNewEvent,
         label:
             '${dayTitle(context, day)}${today ? ', today' : ''}, '
-            '${count == 0 ? 'nothing planned' : '$count ${count == 1 ? 'event' : 'events'}'}',
+            '${count == 0 ? 'nothing planned' : '$count ${calendar.noun}${count == 1 ? '' : 's'}'}',
         child: Padding(
           padding: const EdgeInsets.all(Space.xs),
           // A short window shows fewer chips, so nothing overflows the cell.

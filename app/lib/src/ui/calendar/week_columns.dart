@@ -288,7 +288,9 @@ class _SlotsState extends State<_Slots> {
         behavior: HitTestBehavior.opaque,
         onTapUp: (tap) {
           widget.calendar.cursor.value = widget.day;
-          widget.onNewEventAt(widget.day, slotTime(_at(tap.localPosition.dy)));
+          if (widget.calendar.canEdit) {
+            widget.onNewEventAt(widget.day, slotTime(_at(tap.localPosition.dy)));
+          }
         },
         child: Stack(
           children: [

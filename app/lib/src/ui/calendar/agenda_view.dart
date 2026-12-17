@@ -50,7 +50,11 @@ class AgendaView extends StatelessWidget {
               children: [
                 Flexible(child: Text('Nothing planned in these 30 days.', style: words)),
                 const SizedBox(width: Space.sm),
-                LabelButton('New event', onPressed: () => onNewEvent(calendar.cursor.value)),
+                if (calendar.canEdit)
+                  LabelButton(
+                    'New ${calendar.noun}',
+                    onPressed: () => onNewEvent(calendar.cursor.value),
+                  ),
               ],
             ),
           ),

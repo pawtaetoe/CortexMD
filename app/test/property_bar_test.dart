@@ -209,6 +209,38 @@ void main() {
     });
   });
 
+  group('adding', () {
+    testWidgets('Add a property, Date opens the date picker at once', (tester) async {
+      final backend = await _openJournal(tester, {});
+      await _tap(tester, find.text('Add a property'));
+      await _tap(tester, find.text('Date'));
+      expect(find.byType(AppDatePicker), findsOneWidget);
+      await _tap(tester, find.text('12'));
+      await _settle(tester);
+      expect(_saved(backend)['date'], matches(RegExp(r'^\d{4}-\d{2}-12$')));
+    });
+
+    testWidgets('Add a property, Status opens its choices at once', (tester) async {
+      final backend = await _openJournal(tester, {});
+      await _tap(tester, find.text('Add a property'));
+      await _tap(tester, find.text('Status'));
+      for (final label in ['Active', 'Review', 'Backlog', 'Done', 'Archived']) {
+        expect(find.text(label), findsWidgets, reason: label);
+      }
+      await _tap(tester, find.text('Done').last);
+      await _settle(tester);
+      expect(_saved(backend)['status'], 'done');
+    });
+
+    testWidgets('Add a property, Tags puts the cursor in the tag field', (tester) async {
+      await _openJournal(tester, {});
+      await _tap(tester, find.text('Add a property'));
+      await _tap(tester, find.text('Tags'));
+      final field = tester.widget<TextField>(find.widgetWithText(TextField, 'Empty'));
+      expect(field.focusNode!.hasFocus, isTrue);
+    });
+  });
+
   group('icon and cover', () {
     testWidgets('Add icon picks an emoji, kept as the icon property, and it can go', (
       tester,

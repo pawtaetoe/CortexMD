@@ -137,7 +137,11 @@ class _PropertyBarState extends State<PropertyBar> {
       return;
     }
     asked!.value = null;
-    final key = wanted.key;
+    _show(wanted.key);
+  }
+
+  // Shows property `key` (adding it first if missing), then opens its choices, picker or field.
+  void _show(String key) {
     if (!_offered.containsKey(key)) return;
     final properties = widget.saver.properties.value;
     if (properties == null) return;
@@ -218,7 +222,7 @@ class _PropertyBarState extends State<PropertyBar> {
                   child: _field(key, properties, fresh: !properties.containsKey(key)),
                 ),
               if (missing.isNotEmpty && widget.editable)
-                _AddProperty(missing: missing, onAdd: (key) => setState(() => _adding.add(key))),
+                _AddProperty(missing: missing, onAdd: _show),
             ],
           ),
         );

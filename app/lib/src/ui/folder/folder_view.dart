@@ -296,17 +296,15 @@ class _ToolbarState extends State<_Toolbar> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // With saved views, each view's menu in the tabs sets its layout.
-              // The six layouts shrink to a narrow row, as the page menu's strip does.
+              // The six layouts scroll where the row is narrower than they are.
               if (!saved)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: ChoiceStrip<PageMode>(
-                    label: 'Show the page as',
-                    values: PageMode.values,
-                    nameOf: pageViewName,
-                    chosen: layout,
-                    onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
-                  ),
+                ChoiceStrip<PageMode>(
+                  label: 'Show the page as',
+                  values: PageMode.values,
+                  nameOf: pageViewName,
+                  chosen: layout,
+                  onChosen: (chosen) => widget.workspace.views.set(widget.path, chosen),
+                  scrolls: true,
                 ),
               SizedBox(
                 width: 200,

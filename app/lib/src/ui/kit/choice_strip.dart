@@ -2,6 +2,7 @@
 // width and text size): the chosen one raised on a sunken strip.
 import 'package:flutter/widgets.dart';
 
+import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';
 
@@ -15,6 +16,7 @@ class ChoiceStrip<T> extends StatelessWidget {
     required this.onChosen,
     this.spokenOf,
     this.compact = false,
+    this.scrolls = false,
   });
 
   // What the choice is, for screen readers.
@@ -27,11 +29,13 @@ class ChoiceStrip<T> extends StatelessWidget {
   final String Function(T value)? spokenOf;
   // Tighter, for a strip inside a menu.
   final bool compact;
+  // Scrolls sideways where the choices are wider than the room, the chosen one kept in view.
+  final bool scrolls;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Semantics(
+    final strip = Semantics(
       label: label,
       container: true,
       explicitChildNodes: true,
@@ -49,23 +53,26 @@ class ChoiceStrip<T> extends StatelessWidget {
               Semantics(
                 inMutuallyExclusiveGroup: true,
                 checked: value == chosen,
-                child: Pressable(
-                  onPressed: () => onChosen(value),
-                  label: spokenOf?.call(value),
-                  fill: value == chosen ? palette.raised : null,
-                  hoverFill: value == chosen ? palette.raised : null,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? Space.sm : Space.md,
-                    vertical: compact ? 3 : 5,
-                  ),
-                  child: ExcludeSemantics(
-                    excluding: spokenOf != null,
-                    child: Text(
-                      nameOf(value),
-                      style: TextStyle(
-                        fontSize: Font.uiFor(context),
-                        fontWeight: value == chosen ? FontWeight.w600 : FontWeight.w400,
-                        color: value == chosen ? palette.text : palette.muted,
+                child: _Reveal(
+                  active: scrolls && value == chosen,
+                  child: Pressable(
+                    onPressed: () => onChosen(value),
+                    label: spokenOf?.call(value),
+                    fill: value == chosen ? palette.raised : null,
+                    hoverFill: value == chosen ? palette.raised : null,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? Space.sm : Space.md,
+                      vertical: compact ? 3 : 5,
+                    ),
+                    child: ExcludeSemantics(
+                      excluding: spokenOf != null,
+                      child: Text(
+                        nameOf(value),
+                        style: TextStyle(
+                          fontSize: Font.uiFor(context),
+                          fontWeight: value == chosen ? FontWeight.w600 : FontWeight.w400,
+                          color: value == chosen ? palette.text : palette.muted,
+                        ),
                       ),
                     ),
                   ),
@@ -75,5 +82,48 @@ class ChoiceStrip<T> extends StatelessWidget {
         ),
       ),
     );
+    return scrolls ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: strip) : strip;
   }
+}
+
+// Scrolls the strip to bring its choice into view when it opens and when it becomes the chosen.
+class _Reveal extends StatefulWidget {
+  const _Reveal({required this.active, required this.child});
+
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_Reveal> createState() => _RevealState();
+}
+
+class _RevealState extends State<_Reveal> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _reveal(animate: false);
+  }
+
+  @override
+  void didUpdateWidget(_Reveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _reveal(animate: true);
+  }
+
+  void _reveal({required bool animate}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scrollable = Scrollable.maybeOf(context);
+      final box = context.findRenderObject();
+      if (scrollable == null || box == null) return;
+      scrollable.position.ensureVisible(
+        box,
+        duration: animate ? Motion.colourFor(context) : Duration.zero,
+        curve: Motion.curve,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -7,6 +7,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../kit/app_checkbox.dart';
 import '../kit/buttons.dart';
 import '../page/property_fields.dart' show DateKind, PickerField;
 import '../kit/popup.dart';
@@ -397,7 +398,6 @@ class _PropertiesEditor extends StatelessWidget {
     body: (context, view) {
       final known = folder.properties.value;
       final shown = shownKeys(view, known);
-      final palette = Palette.of(context);
       return [
         if (known.isEmpty) _none(context, 'The sub-pages have no properties yet.'),
         ConstrainedBox(
@@ -406,21 +406,14 @@ class _PropertiesEditor extends StatelessWidget {
             shrinkWrap: true,
             children: [
               for (final key in known)
-                CheckboxListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  activeColor: palette.accentFill,
+                AppCheckboxRow(
                   value: shown.contains(key),
-                  title: Text(
-                    columnLabel(key),
-                    style: TextStyle(fontSize: Font.ui, color: palette.text),
-                  ),
+                  label: columnLabel(key),
                   onChanged: (on) => folder.change(
                     view.copyWith(
                       shown: () => [
                         for (final each in known)
-                          if (each == key ? on == true : shown.contains(each)) each,
+                          if (each == key ? on : shown.contains(each)) each,
                       ],
                     ),
                   ),

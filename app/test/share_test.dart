@@ -1,6 +1,7 @@
 // The Share dialog on a Server page: invites from the picker or by email (a guest), levels and
 // removal, public links shown once and copied from what the device kept, revoking after a
 // confirm, the move preview, and what opening the dialog redraws.
+import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
@@ -245,14 +246,14 @@ void main() {
       await _openShare(tester);
       await openLinkSettings(tester);
       await tester.ensureVisible(label);
-      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+      expect(tester.widget<AppCheckboxRow>(find.byType(AppCheckboxRow)).value, isFalse);
 
       await tester.tap(label);
       await tester.pumpAndSettle();
       expect(backend.links['server:Team notes.md']!.single.showPreview, isTrue);
-      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+      expect(tester.widget<AppCheckboxRow>(find.byType(AppCheckboxRow)).value, isTrue);
 
-      await tester.tap(find.byType(Checkbox));
+      await tester.tap(find.byType(AppCheckboxRow));
       await tester.pumpAndSettle();
       expect(backend.links['server:Team notes.md']!.single.showPreview, isFalse);
     });

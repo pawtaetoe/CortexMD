@@ -10,6 +10,7 @@ import '../../state/page_paths.dart';
 import '../../state/tabs_state.dart';
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_checkbox.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../keys.dart';
@@ -619,14 +620,11 @@ class _TaskBody extends StatelessWidget {
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Checkbox(
+        AppCheckbox(
           value: task.done,
-          visualDensity: VisualDensity.compact,
-          activeColor: palette.accentFill,
-          side: BorderSide(color: overdue ? palette.error : palette.faint, width: 1.5),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-          semanticLabel: task.done ? 'Done: ${task.text}' : 'To do: ${task.text}',
-          onChanged: (done) => onTick(done ?? false),
+          edge: overdue ? palette.error : palette.faint,
+          label: task.done ? 'Done: ${task.text}' : 'To do: ${task.text}',
+          onChanged: onTick,
         ),
         Expanded(
           child: Pressable(

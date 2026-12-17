@@ -10,6 +10,7 @@ import '../../calendar/calendar_dates.dart';
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_checkbox.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../layout.dart';
@@ -1135,12 +1136,10 @@ class _TaskRow extends StatelessWidget {
       padding: const EdgeInsets.only(left: Space.md),
       child: Row(
         children: [
-          Checkbox(
+          AppCheckbox(
             value: task.done,
-            visualDensity: VisualDensity.compact,
-            activeColor: palette.accentFill,
-            semanticLabel: task.text,
-            onChanged: (done) => calendar.tick(task, done ?? false),
+            label: task.text,
+            onChanged: (done) => calendar.tick(task, done),
           ),
           Expanded(
             child: Text.rich(

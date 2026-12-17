@@ -7,11 +7,11 @@ import 'package:flutter/services.dart';
 import '../../rust/api/sharing.dart';
 import '../../state/share_state.dart';
 import '../../state/notices.dart';
+import '../kit/app_checkbox.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../kit/menu_button.dart';
 import '../kit/popup.dart';
-import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
@@ -257,32 +257,11 @@ class _LinkSettingsState extends State<_LinkSettings> {
         ),
         // Previews stay off, and hidden, on password and invite-only links.
         if (!_link.password && _link.scope != 'invited')
-          Semantics(
-            checked: _link.showPreview,
-            child: Pressable(
-              onPressed: () => _change(linkChange(showPreview: !_link.showPreview)),
-              padding: EdgeInsets.zero,
-              child: Row(
-                children: [
-                  // The row is the control, so the box is neither read out nor a tab stop.
-                  ExcludeSemantics(
-                    child: ExcludeFocus(
-                      child: Checkbox(
-                        value: _link.showPreview,
-                        activeColor: palette.accentFill,
-                        onChanged: (on) => _change(linkChange(showPreview: on ?? false)),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      'Show preview: the title and first lines appear when the link is pasted in a chat.',
-                      style: hint,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          AppCheckboxRow(
+            value: _link.showPreview,
+            onChanged: (on) => _change(linkChange(showPreview: on)),
+            label: 'Show preview',
+            detail: 'The title and first lines appear when the link is pasted in a chat.',
           ),
         const SizedBox(height: Space.sm),
         Row(

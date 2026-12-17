@@ -14,6 +14,7 @@ import '../kit/app_scroll.dart';
 import '../kit/list_motion.dart';
 import '../page/property_fields.dart' show DateKind, dateWords;
 import '../kit/popup.dart';
+import '../kit/app_checkbox.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'property_value.dart';
@@ -412,11 +413,10 @@ class _FolderCellState extends State<FolderCell> {
     if (kind == CellKind.check) {
       return Align(
         alignment: Alignment.centerLeft,
-        child: Checkbox(
+        child: AppCheckbox(
           value: _value == true,
-          semanticLabel: '$label of ${widget.row.title}',
-          activeColor: palette.accentFill,
-          onChanged: (on) => widget.folder.edit(widget.row, widget.column, on ?? false),
+          label: '$label of ${widget.row.title}',
+          onChanged: (on) => widget.folder.edit(widget.row, widget.column, on),
         ),
       );
     }

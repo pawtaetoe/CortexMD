@@ -2,6 +2,7 @@
 // row, New task, opening a page at a task's line, its empty states, and its render scope.
 import 'dart:convert';
 
+import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/model/document.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
@@ -65,7 +66,7 @@ double _slide(WidgetTester tester, Finder card) => tester
 
 Finder _row(String text) => find.ancestor(of: find.text(text), matching: find.byType(TaskRow));
 
-Finder _box(String text) => find.descendant(of: _row(text), matching: find.byType(Checkbox));
+Finder _box(String text) => find.descendant(of: _row(text), matching: find.byType(AppCheckbox));
 
 void main() {
   group('TasksState', () {
@@ -243,12 +244,12 @@ void main() {
       await tester.tap(_box('Call Mum about the weekend'));
       await tester.pumpAndSettle();
       expect(fake.ticks.single.$3, 6);
-      expect(tester.widget<Checkbox>(_box('Call Mum about the weekend')).value, isTrue);
+      expect(tester.widget<AppCheckbox>(_box('Call Mum about the weekend')).value, isTrue);
 
       fake.failTick = 'The page changed on disk.';
       await tester.tap(_box('Finish Middlemarch'));
       await tester.pumpAndSettle();
-      expect(tester.widget<Checkbox>(_box('Finish Middlemarch')).value, isFalse);
+      expect(tester.widget<AppCheckbox>(_box('Finish Middlemarch')).value, isFalse);
       expect(find.textContaining('Couldn’t tick “Finish Middlemarch”.'), findsOneWidget);
     });
 
@@ -367,7 +368,7 @@ void main() {
       await tester.tap(_box('Call Mum about the weekend'));
       await tester.pumpAndSettle();
       expect(counts.of(ValueListenableBuilder<TaskItem>), 1);
-      expect(counts.of(Checkbox), 1);
+      expect(counts.of(AppCheckbox), 1);
       expect(counts.of(TaskRow), 0);
       expect(counts.of(TasksListing), 0);
       expect(counts.of(Sidebar), 0);

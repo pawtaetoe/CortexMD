@@ -60,6 +60,18 @@ void main() {
     expect(shareOf([SharedMediaFile(path: '  ', type: SharedMediaType.text)]), isNull);
   });
 
+  // iOS's Share Extension hands over a link as a URL, and copies pictures into the App Group's
+  // folder, so they take the same way in as Android's.
+  test('a link and a picture from the iOS Share Extension make one share', () {
+    const group = '/private/var/mobile/Containers/Shared/AppGroup/0F1E';
+    final share = shareOf([
+      SharedMediaFile(path: 'https://example.com/post', type: SharedMediaType.url),
+      SharedMediaFile(path: '$group/My photo.jpg', type: SharedMediaType.image),
+    ])!;
+    expect(share.text, 'https://example.com/post');
+    expect([for (final image in share.images) image.name], ['My photo.jpg']);
+  });
+
   test('a new page is titled by the subject, the first line or the picture', () {
     expect(const IncomingShare(text: 'Line one\nLine two').title, 'Line one');
     expect(const IncomingShare(text: 'Body', subject: 'Post').title, 'Post');

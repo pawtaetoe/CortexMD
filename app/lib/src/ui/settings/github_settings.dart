@@ -23,6 +23,13 @@ String _tokenWords(String token) => switch (token) {
   _ => 'None yet',
 };
 
+// GitHub's new fine-grained token page, named and with the access the everyday key needs
+// filled in. The person still picks the repositories and presses Generate.
+const newTokenUrl =
+    'https://github.com/settings/personal-access-tokens/new?name=CortexMD'
+    '&description=Issues%2C%20pull%20requests%20and%20branches%20from%20CortexMD'
+    '&issues=write&pull_requests=write&contents=write&actions=write';
+
 class GitHubSettingsSection extends StatefulWidget {
   const GitHubSettingsSection({super.key, required this.workspace});
 
@@ -167,6 +174,16 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                     busy: _busy,
                     onPressed: _removeToken,
                   ),
+          ),
+          SettingsRow(
+            label: 'Need a token?',
+            detail:
+                'It needs read and write access to Issues, Pull requests, Contents and Actions '
+                'on the repositories you link. The link fills these in.',
+            child: LabelButton(
+              'Make a token on GitHub',
+              onPressed: () => widget.workspace.openOnGitHub(newTokenUrl),
+            ),
           ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,

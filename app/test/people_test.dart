@@ -368,6 +368,33 @@ void main() {
       expect(find.text('github_pat_test'), findsNothing);
     });
 
+    testWidgets('Make a token on GitHub opens GitHub’s new-token page with the access filled in', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _openAdvanced(tester);
+      await _scrollTo(tester, find.text('Make a token on GitHub'));
+      expect(find.textContaining('read and write access to Issues, Pull requests'), findsOneWidget);
+
+      await tester.tap(find.text('Make a token on GitHub'));
+      await tester.pumpAndSettle();
+
+      final opened = Uri.parse(fake.openedLinks.single);
+      expect(opened.origin, 'https://github.com');
+      expect(opened.path, '/settings/personal-access-tokens/new');
+      expect(opened.queryParameters, {
+        'name': 'CortexMD',
+        'description': 'Issues, pull requests and branches from CortexMD',
+        'issues': 'write',
+        'pull_requests': 'write',
+        'contents': 'write',
+        'actions': 'write',
+      });
+    });
+
     testWidgets('lets agents write to a linked repository', (tester) async {
       final fake = FakeBackend()..github.repos = ['octo/notes', 'octo/site'];
       await pumpShell(tester, backend: fake);

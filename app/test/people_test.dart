@@ -280,10 +280,18 @@ void main() {
       await _tapShown(tester, find.text('Save'));
       expect(fake.people.peerList.first.githubLogin, isNull);
 
-      await _tapShown(tester, find.text('Remove…').first);
-      expect(find.text('Remove Grace Hopper from the people you share with?'), findsOneWidget);
-      await _tapShown(tester, find.text('Remove').last);
+      await _tapShown(tester, find.text('Remove person').first);
+      expect(find.text('Remove Grace Hopper from the people you share with?'), findsNothing);
       expect(fake.people.peerList.map((peer) => peer.name), ['Linus']);
+      expect(find.text('Removed Grace Hopper from the people you share with.'), findsOneWidget);
+
+      // Undo adds them back with the same details.
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(fake.people.peerList.map((peer) => peer.name), ['Linus', 'Grace Hopper']);
+      expect(fake.people.peerList.last.email, 'grace@example.com');
+      expect(fake.people.peerList.last.githubLogin, isNull);
+      expect(find.text('Grace Hopper'), findsOneWidget);
     });
 
     testWidgets('the GitHub username shows only while a GitHub token is set', (tester) async {

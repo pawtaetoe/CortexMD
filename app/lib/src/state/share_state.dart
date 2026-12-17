@@ -49,7 +49,10 @@ class ShareState {
   final invite = ValueNotifier<SentInvite?>(null);
   final busy = ValueNotifier<bool>(false);
 
+  var _closed = false;
+
   void dispose() {
+    _closed = true;
     for (final notifier in [access, links, people, failure, readFailure, address, invite, busy]) {
       notifier.dispose();
     }
@@ -89,7 +92,11 @@ class ShareState {
     }
   }
 
-  Future<void> _reloadAccess() async => access.value = await _backend.pageAccess(path);
+  // Not shown once the dialog is closed, as an Undo can outlive it.
+  Future<void> _reloadAccess() async {
+    final fresh = await _backend.pageAccess(path);
+    if (!_closed) access.value = fresh;
+  }
 
   Future<void> _reloadLinks() async => links.value = await _backend.pageLinks(path);
 
@@ -119,6 +126,12 @@ class ShareState {
     await _backend.unsharePage(path, person.user);
     await _reloadAccess();
   });
+
+  // Puts `person` back at their old level; throws when it fails. Works after the dialog closed.
+  Future<void> restore(DirectAccess person) async {
+    await _backend.sharePage(path, user: person.user, level: person.level);
+    await _reloadAccess();
+  }
 
   Future<bool> createLink(NewLink link) => _run('make the link', () async {
     final made = await _backend.createLink(path, link);

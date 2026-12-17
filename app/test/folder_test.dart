@@ -15,7 +15,6 @@ import 'package:cortexmd/src/ui/folder/folder_view.dart';
 import 'package:cortexmd/src/ui/folder/view_tabs.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
-import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -519,16 +518,6 @@ void main() {
     expect(find.text('2026-12-08'), findsNothing);
     expect(find.text('Dec 8, 2026'), findsOneWidget);
 
-    // Typed in by hand, a phone opens its digits for it.
-    await tester.tap(find.text('Dec 8, 2026'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(find.byType(TextField).last).keyboardType,
-      TextInputType.datetime,
-    );
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-
     await tester.tap(find.bySemanticsLabel('Page menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Show as list'));
@@ -637,55 +626,43 @@ void main() {
     expect([for (final view in views) view.layout], ['kanban', 'gallery']);
   });
 
-  // A column of each kind that checks what is typed: the cell's label, a bad value, the words.
-  for (final (key, column, bad, words) in [
-    ('date', 'Date', 'next week', 'Write a date as YYYY-MM-DD.'),
-    ('time', 'Time', 'noon', 'Write a time as HH:MM.'),
-  ]) {
-    testWidgets('a bad $key typed in a cell says why, under the editor, in the error colour', (
-      tester,
-    ) async {
-      final backend = _projects();
-      backend.properties['Projects/Native app.md']![key] = key == 'date' ? '2026-12-08' : '09:30';
-      await pumpShell(tester, backend: backend);
-      await _showAs(tester, 'table');
-      final row = find.byKey(const ValueKey('Projects/Native app.md'));
-      final rowHeight = tester.getSize(row).height;
+  testWidgets('a date cell opens the date picker, not a text box, and keeps the day picked', (
+    tester,
+  ) async {
+    final backend = _projects();
+    backend.properties['Projects/Native app.md']!['date'] = '2026-12-08';
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    final fields = find.byType(TextField).evaluate().length;
 
-      await tester.tap(find.bySemanticsLabel(RegExp('^$column of Native app')));
-      await tester.pumpAndSettle();
-      final editor = find.byType(TextField).last;
-      await tester.enterText(editor, bad);
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(RegExp('^Date of Native app')));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear'), findsOneWidget);
+    expect(find.byType(TextField).evaluate().length, fields);
+    await tester.tap(find.text('20'));
+    await tester.pumpAndSettle();
 
-      final error = find.text(words);
-      expect(error, findsOneWidget);
-      final style = tester.widget<Text>(error).style!;
-      expect(style.fontSize, Font.small);
-      expect(style.color, Palette.light.error);
-      expect(tester.getTopLeft(error).dy, greaterThanOrEqualTo(tester.getBottomLeft(editor).dy));
-      // Still editing, and nothing written.
-      expect(find.byType(TextField).last, findsOneWidget);
-      expect(backend.propertyEdits, isEmpty);
-      // The error floats, so the edited row neither grows nor slides.
-      expect(tester.getSize(row).height, rowHeight);
-      expect(
-        tester
-            .widget<Transform>(find.descendant(of: row, matching: find.byType(Transform)).first)
-            .transform
-            .getTranslation()
-            .y,
-        0,
-      );
+    expect(backend.properties['Projects/Native app.md']!['date'], '2026-12-20');
+    expect(find.text('Dec 20, 2026'), findsOneWidget);
+  });
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.text(words), findsNothing);
-    });
-  }
+  testWidgets('a time cell opens the time picker and keeps the time picked', (tester) async {
+    final backend = _projects();
+    backend.properties['Projects/Native app.md']!['time'] = '09:30';
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
 
-  testWidgets('a good date typed in a cell is kept and shows no error', (tester) async {
+    await tester.tap(find.bySemanticsLabel(RegExp('^Time of Native app')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('10:30 AM'));
+    await tester.pumpAndSettle();
+
+    expect(backend.properties['Projects/Native app.md']!['time'], '10:30');
+  });
+
+  testWidgets('a date cell with a day offers Clear, and closing the picker changes nothing', (
+    tester,
+  ) async {
     final backend = _projects();
     backend.properties['Projects/Native app.md']!['date'] = '2026-12-08';
     await pumpShell(tester, backend: backend);
@@ -693,12 +670,15 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel(RegExp('^Date of Native app')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, '2026-12-20');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+    expect(backend.propertyEdits, isEmpty);
 
-    expect(find.text('Write a date as YYYY-MM-DD.'), findsNothing);
-    expect(backend.properties['Projects/Native app.md']!['date'], '2026-12-20');
+    await tester.tap(find.bySemanticsLabel(RegExp('^Date of Native app')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(backend.properties['Projects/Native app.md']!.containsKey('date'), isFalse);
   });
 
   testWidgets('Esc drops an edit without writing', (tester) async {

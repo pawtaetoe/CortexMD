@@ -6,17 +6,20 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../rust/api/settings.dart';
+import 'settings_part.dart';
 
 // What the mark shows: `attention` when the user has something to do.
 enum SyncLook { syncing, offline, attention, synced }
 
-// The mark's look and why: `problem` says what needs the user, for `attention`.
+// The mark's look and why: `problem` says what needs the user, for `attention`, and `fix` where
+// in Settings they put it right.
 @immutable
 class SyncView {
-  const SyncView(this.look, {this.problem, this.lastSynced});
+  const SyncView(this.look, {this.problem, this.fix, this.lastSynced});
 
   final SyncLook look;
   final String? problem;
+  final SettingsPart? fix;
   // Unix seconds of the last finished round, if any.
   final int? lastSynced;
 
@@ -25,10 +28,11 @@ class SyncView {
       other is SyncView &&
       other.look == look &&
       other.problem == problem &&
+      other.fix == fix &&
       other.lastSynced == lastSynced;
 
   @override
-  int get hashCode => Object.hash(look, problem, lastSynced);
+  int get hashCode => Object.hash(look, problem, fix, lastSynced);
 }
 
 // What to show for `status`, as the React app's syncView; null when there is nothing to say.
@@ -40,16 +44,19 @@ SyncView? syncView(SyncStatus? status) {
     (SyncState.updateRequired, _) => SyncView(
       SyncLook.attention,
       problem: 'Update CortexMD to keep syncing',
+      fix: SettingsPart.updates,
       lastSynced: last,
     ),
     (_, SyncReach.refused) => SyncView(
       SyncLook.attention,
       problem: 'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.',
+      fix: SettingsPart.signIn,
       lastSynced: last,
     ),
     (SyncState.failed, _) => SyncView(
       SyncLook.attention,
       problem: 'Couldn’t sync. CortexMD tries again on the next change.',
+      fix: SettingsPart.server,
       lastSynced: last,
     ),
     (_, SyncReach.offline) => SyncView(SyncLook.offline, lastSynced: last),

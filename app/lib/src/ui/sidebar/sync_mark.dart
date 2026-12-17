@@ -27,7 +27,11 @@ class SyncMark extends StatelessWidget {
         duration: Motion.colour,
         child: view == null
             ? const SizedBox.shrink()
-            : SyncFace(key: ValueKey(view.look), view: view, onPressed: workspace.openSettings),
+            : SyncFace(
+                key: ValueKey(view.look),
+                view: view,
+                onPressed: () => workspace.openSettings(view.fix),
+              ),
       ),
     ),
   );

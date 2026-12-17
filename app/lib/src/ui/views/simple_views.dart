@@ -1,17 +1,26 @@
 // The column the views besides a page share (New tab, Settings, the Bin).
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../layout.dart';
 import '../kit/tokens.dart';
 
 class ViewColumn extends StatelessWidget {
-  const ViewColumn({super.key, this.title, required this.children, this.trailing});
+  const ViewColumn({
+    super.key,
+    this.title,
+    required this.children,
+    this.trailing,
+    this.cacheExtent,
+  });
 
   // None for New tab, so it doesn't read as a page.
   final String? title;
   final List<Widget> children;
   // Beside the title, such as the Bin's side switch.
   final Widget? trailing;
+  // How far past the screen rows are built; all of them when a view scrolls to one of its parts.
+  final ScrollCacheExtent? cacheExtent;
 
   @override
   Widget build(BuildContext context) {
@@ -23,6 +32,7 @@ class ViewColumn extends StatelessWidget {
           double.infinity,
         );
         return ListView(
+          scrollCacheExtent: cacheExtent,
           padding: EdgeInsets.fromLTRB(
             side,
             isPhone(context) ? Space.xl : Space.xxl,

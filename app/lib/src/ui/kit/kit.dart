@@ -2,6 +2,7 @@ export 'app_checkbox.dart';
 export 'app_icon_button.dart';
 export 'app_progress.dart';
 export 'app_scroll.dart';
+export 'app_select.dart';
 export 'app_switch.dart';
 export 'buttons.dart';
 export 'choice_strip.dart';

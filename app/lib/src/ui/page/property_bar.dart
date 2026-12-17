@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../editor/note_saver.dart';
 import '../../rust/api/app.dart';
+import '../kit/app_select.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'property_fields.dart';
@@ -343,33 +344,14 @@ class _AddProperty extends StatelessWidget {
   final ValueChanged<String> onAdd;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return MenuAnchor(
-      menuChildren: [
-        for (final key in missing)
-          MenuItemButton(
-            onPressed: () => onAdd(key),
-            leadingIcon: Icon(_offered[key]!.icon, size: 15),
-            child: Text(_offered[key]!.label, style: const TextStyle(fontSize: Font.ui)),
-          ),
-      ],
-      builder: (context, menu, _) => Pressable(
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-        label: 'Add a property',
-        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.add, size: 14, color: palette.faint),
-            const SizedBox(width: Space.xs),
-            Text(
-              'Add a property',
-              style: TextStyle(fontSize: Font.small, color: palette.faint),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppSelect<String>(
+    label: 'Add a property',
+    icon: Icons.add,
+    quiet: true,
+    options: [
+      for (final key in missing)
+        AppSelectOption(key, _offered[key]!.label, icon: _offered[key]!.icon),
+    ],
+    onChanged: onAdd,
+  );
 }

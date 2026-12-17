@@ -9,6 +9,7 @@ import '../../rust/api/spaces.dart';
 import '../../state/share_state.dart';
 import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
+import '../kit/app_progress.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../github/link_repos.dart';
@@ -143,10 +144,9 @@ class _NameSpaceState extends State<_NameSpace> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          LinearProgressIndicator(
+                          AppProgress.bar(
                             value: total == 0 ? null : done / total,
                             color: palette.accentFill,
-                            backgroundColor: palette.codeFill,
                           ),
                           const SizedBox(height: Space.xs),
                           Text(

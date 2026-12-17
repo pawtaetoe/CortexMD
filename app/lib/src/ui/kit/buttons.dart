@@ -1,9 +1,10 @@
 // Labelled buttons over Pressable: a primary one in the accent, a destructive one in red, and
-// a quiet one with a hairline border. While `busy`, a button is off, spins in place of its
-// words and says it is working. LabelButton's text centres vertically in its minimum height.
+// a quiet one with a hairline border. While `busy`, a button is off, spins beside its words
+// and says it is working. LabelButton's text centres vertically in its minimum height.
 import 'package:flutter/material.dart';
 
 import '../layout.dart';
+import 'app_progress.dart';
 import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';
@@ -86,41 +87,28 @@ class LabelButton extends StatelessWidget {
           child: Center(
             widthFactor: 1,
             heightFactor: 1,
-            // Busy, a spinner takes the words' place at their size, so nothing moves.
-            child: busy
-                ? ExcludeSemantics(
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Opacity(opacity: 0, child: words),
-                        _Working(colour: text),
-                      ],
-                    ),
-                  )
-                : spoken == null
-                ? words
-                : ExcludeSemantics(child: words),
+            // Busy, a spinner joins the words, which stay; the button widens to make room.
+            child: ExcludeSemantics(
+              excluding: busy || spoken != null,
+              child: AnimatedSize(
+                duration: Motion.colourFor(context),
+                curve: Motion.curve,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (busy) ...[
+                      AppProgress.spinner(size: 14, color: text),
+                      const SizedBox(width: Space.sm),
+                    ],
+                    Flexible(child: words),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
     );
     return expanded == null ? button : Semantics(expanded: expanded, child: button);
   }
-}
-
-// A 14 px spinner; a still arc under reduced motion.
-class _Working extends StatelessWidget {
-  const _Working({required this.colour});
-
-  final Color colour;
-
-  @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 14,
-    child: CircularProgressIndicator(
-      value: Motion.reduced(context) ? 0.75 : null,
-      strokeWidth: 2,
-      color: colour,
-    ),
-  );
 }

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/notices.dart';
 import '../layout.dart';
+import 'app_progress.dart';
 import 'motion.dart';
 import 'pressable.dart';
 import 'tokens.dart';
@@ -99,15 +100,7 @@ class ImportProgressCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: Space.sm),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: total == 0 ? null : done / total,
-                minHeight: 4,
-                color: palette.accent,
-                backgroundColor: palette.codeFill,
-              ),
-            ),
+            AppProgress.bar(value: total == 0 ? null : done / total),
           ],
         ),
       ),

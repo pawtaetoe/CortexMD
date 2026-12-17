@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../state/code_tree_state.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
+import '../kit/app_progress.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
@@ -192,11 +193,7 @@ class _TreeRow extends StatelessWidget {
                   ),
                 ),
               ),
-              if (row.reading)
-                const SizedBox.square(
-                  dimension: 12,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+              if (row.reading) const AppProgress.spinner(size: 12),
             ],
           ),
         ),

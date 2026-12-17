@@ -8,12 +8,16 @@ import 'calendar_titles.dart';
 import 'day_cell.dart';
 import 'event_chip.dart';
 
+// Makes an event on `day` starting at `time` (`HH:MM`).
+typedef NewEventAt = void Function(String day, String time);
+
 class WeekColumns extends StatelessWidget {
   const WeekColumns({
     super.key,
     required this.calendar,
     required this.events,
     required this.onNewEvent,
+    required this.onNewEventAt,
     required this.onOpen,
   });
 
@@ -21,6 +25,8 @@ class WeekColumns extends StatelessWidget {
   // The events of the calendars shown.
   final List<CalendarEvent> events;
   final ValueChanged<String> onNewEvent;
+  // An event on a day at a time, from a click on an hour.
+  final NewEventAt onNewEventAt;
   final EventTap onOpen;
 
   @override
@@ -117,7 +123,7 @@ class WeekColumns extends StatelessWidget {
               days: days,
               events: events,
               calendar: calendar,
-              onNewEvent: onNewEvent,
+              onNewEventAt: onNewEventAt,
               onOpen: onOpen,
             ),
           ),
@@ -139,14 +145,14 @@ class HourGrid extends StatefulWidget {
     required this.days,
     required this.events,
     required this.calendar,
-    required this.onNewEvent,
+    required this.onNewEventAt,
     required this.onOpen,
   });
 
   final List<String> days;
   final List<CalendarEvent> events;
   final CalendarState calendar;
-  final ValueChanged<String> onNewEvent;
+  final NewEventAt onNewEventAt;
   final EventTap onOpen;
 
   @override
@@ -205,12 +211,22 @@ class HourGridState extends State<HourGrid> {
                         children: [
                           if (hovered)
                             Positioned.fill(child: ColoredBox(color: palette.accent.withAlpha(24))),
+                          // Under the lines and blocks: a click on an hour makes an event there.
+                          Positioned.fill(
+                            child: _Slots(
+                              day: day,
+                              calendar: widget.calendar,
+                              onNewEventAt: widget.onNewEventAt,
+                            ),
+                          ),
                           for (var hour = 1; hour < 24; hour++)
                             Positioned(
                               top: hour * hourHeight,
                               left: 0,
                               right: 0,
-                              child: Divider(height: 1, thickness: 1, color: palette.border),
+                              child: IgnorePointer(
+                                child: Divider(height: 1, thickness: 1, color: palette.border),
+                              ),
                             ),
                           for (final slot in timedSlots(eventsOn(widget.events, day)))
                             Positioned(
@@ -236,6 +252,64 @@ class HourGridState extends State<HourGrid> {
     );
   }
 }
+
+// A day's column of half-hour slots: the one under the pointer is tinted, and a click on it
+// puts the cursor on the day and makes an event at that time.
+class _Slots extends StatefulWidget {
+  const _Slots({required this.day, required this.calendar, required this.onNewEventAt});
+
+  final String day;
+  final CalendarState calendar;
+  final NewEventAt onNewEventAt;
+
+  @override
+  State<_Slots> createState() => _SlotsState();
+}
+
+class _SlotsState extends State<_Slots> {
+  static const _slotHeight = hourHeight / 2;
+
+  int? _over;
+
+  int _at(double y) => (y ~/ _slotHeight).clamp(0, 47);
+
+  void _hover(int? slot) {
+    if (slot != _over) setState(() => _over = slot);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final over = _over;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onHover: (event) => _hover(_at(event.localPosition.dy)),
+      onExit: (_) => _hover(null),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (tap) {
+          widget.calendar.cursor.value = widget.day;
+          widget.onNewEventAt(widget.day, slotTime(_at(tap.localPosition.dy)));
+        },
+        child: Stack(
+          children: [
+            if (over != null)
+              Positioned(
+                top: over * _slotHeight,
+                left: 0,
+                right: 0,
+                height: _slotHeight,
+                child: ColoredBox(color: Palette.of(context).hover),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// The start of the `slot`th half hour of a day, as `HH:MM`.
+String slotTime(int slot) =>
+    '${(slot ~/ 2).toString().padLeft(2, '0')}:${slot.isEven ? '00' : '30'}';
 
 // A timed event's block: its chip, in its calendar's bar and tint, spanning its length.
 class TimedBlock extends StatelessWidget {

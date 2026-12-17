@@ -14,25 +14,35 @@ import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
 
 // The new event's path and title, or null when cancelled. `into` is the calendar the picker
-// starts at (a calendar's path, or `CalendarList.myEvents`), else the last one used.
+// starts at (a calendar's path, or `CalendarList.myEvents`), else the last one used. `time` is
+// the start time it opens with (`HH:MM`), from a slot clicked in the week.
 Future<(String, String)?> showNewEvent(
   BuildContext context, {
   required String day,
   required CalendarState calendar,
   required Workspace workspace,
   String? into,
+  String? time,
 }) => showPanel<(String, String)>(
   context,
-  (context) => _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide, into: into),
+  (context) =>
+      _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide, into: into, time: time),
 );
 
 class _NewEvent extends StatefulWidget {
-  const _NewEvent({required this.day, required this.calendar, required this.side, this.into});
+  const _NewEvent({
+    required this.day,
+    required this.calendar,
+    required this.side,
+    this.into,
+    this.time,
+  });
 
   final String day;
   final CalendarState calendar;
   final String side;
   final String? into;
+  final String? time;
 
   @override
   State<_NewEvent> createState() => _NewEventState();
@@ -42,7 +52,7 @@ class _NewEventState extends State<_NewEvent> {
   final _title = TextEditingController();
   // Picked, so always a real `YYYY-MM-DD`; the times `HH:MM`, or '' for none.
   late var _date = widget.day;
-  var _time = '';
+  late var _time = widget.time ?? '';
   var _endTime = '';
   var _busy = false;
   String? _failure;

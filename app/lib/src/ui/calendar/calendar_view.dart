@@ -1,7 +1,8 @@
 // The Calendar (docs/03 §4 item 9): pages with a date property shown by Month, Week or as an
 // Agenda of 30 days with dated tasks. A day makes a new event page; an event drags to another
-// day (or Alt+arrows from the keyboard) and shows its popover. Arrows move the day cursor and
-// Enter makes an event there. A cursor move redraws the two days it touches; the grid redraws
+// day (or Alt+arrows from the keyboard) and shows its popover. A + on a day under the pointer, a
+// double-click on it, or a click on a Week hour (which sets its time) makes one in a step.
+// Arrows move the day cursor and Enter makes an event there. A cursor move redraws the two days it touches; the grid redraws
 // only when the days shown or their events change (docs/05 §6).
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -62,13 +63,14 @@ class _CalendarViewState extends State<CalendarView> {
     super.dispose();
   }
 
-  Future<void> _newEvent(String day) async {
+  Future<void> _newEvent(String day, {String? time}) async {
     final made = await showNewEvent(
       context,
       day: day,
       calendar: _calendar,
       workspace: widget.workspace,
       into: widget.only,
+      time: time,
     );
     if (made != null && mounted) {
       final (path, title) = made;
@@ -168,6 +170,7 @@ class _CalendarViewState extends State<CalendarView> {
                         calendar: _calendar,
                         events: events,
                         onNewEvent: _newEvent,
+                        onNewEventAt: (day, time) => _newEvent(day, time: time),
                         onOpen: _open,
                       ),
                       CalendarMode.agenda => AgendaView(

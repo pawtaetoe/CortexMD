@@ -1,8 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
+import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
@@ -29,11 +33,13 @@ class DayDropTarget extends StatelessWidget {
   );
 }
 
-// A day an event can be dropped on; the cursor's day is ringed, with a + for a new event.
-// Pressing it (Tab to it, then Enter) puts the cursor there and hands the arrow keys back
-// to the grid. `label` names the day for screen readers, keeping the chips inside it as
-// nodes of their own; a cell whose child already says its day leaves it out.
-class DayCell extends StatelessWidget {
+// A day an event can be dropped on; the cursor's day is ringed. A + for a new event shows on
+// the cursor's day (a tap on a touch screen puts it there), under the pointer, and when Tab is
+// on the day; a double-click or double-tap on the day makes one too. Pressing the day (Tab to
+// it, then Enter) puts the cursor there and hands the arrow keys back to the grid. `label`
+// names the day for screen readers, keeping the chips inside it as nodes of their own; a cell
+// whose child already says its day leaves it out.
+class DayCell extends StatefulWidget {
   const DayCell({
     super.key,
     required this.day,
@@ -50,53 +56,118 @@ class DayCell extends StatelessWidget {
   final String? label;
 
   @override
+  State<DayCell> createState() => _DayCellState();
+}
+
+class _DayCellState extends State<DayCell> {
+  var _pointerOver = false;
+  var _focusInside = false;
+  // The first press of a double-click, until its window ends.
+  Timer? _firstPress;
+  Offset _firstAt = Offset.zero;
+
+  String get _day => widget.day;
+
+  @override
+  void dispose() {
+    _firstPress?.cancel();
+    super.dispose();
+  }
+
+  // A second press close to the first, soon after, makes an event on the day. Listening on the
+  // side keeps a single press as quick as ever.
+  void _pressed(PointerDownEvent event) {
+    if (event.buttons != kPrimaryButton) return;
+    if ((_firstPress?.isActive ?? false) &&
+        (event.position - _firstAt).distance < kDoubleTapTouchSlop) {
+      _firstPress!.cancel();
+      widget.calendar.cursor.value = _day;
+      widget.onNewEvent(_day);
+      return;
+    }
+    _firstAt = event.position;
+    _firstPress?.cancel();
+    _firstPress = Timer(kDoubleTapTimeout, () {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final calendar = widget.calendar;
     return DayDropTarget(
-      day: day,
+      day: _day,
       calendar: calendar,
       builder: (context, hovered) => ValueSelector<String, bool>(
         listenable: calendar.cursor,
-        select: (cursor) => cursor == day,
+        select: (cursor) => cursor == _day,
         builder: (context, current, child) {
+          final plus = current || _pointerOver || _focusInside;
           final cell = Stack(
             fit: StackFit.passthrough,
             children: [
+              // Under the chips, so a double-click on one still opens it alone.
+              Positioned.fill(
+                child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: _pressed),
+              ),
               child!,
-              if (current)
-                Positioned(
-                  top: Space.xxs,
-                  right: Space.xxs,
-                  child: Pressable(
-                    onPressed: () => onNewEvent(day),
-                    label: 'New event on ${dayTitle(context, day)}',
-                    padding: const EdgeInsets.all(3),
-                    child: Icon(Icons.add, size: 14, color: palette.muted),
-                  ),
+              Positioned(
+                top: Space.xxs,
+                right: Space.xxs,
+                // Fades in and out; gone, it is out of reach of Tab and screen readers too.
+                child: AnimatedSwitcher(
+                  duration: Motion.colourFor(context),
+                  switchInCurve: Motion.curve,
+                  switchOutCurve: Motion.curve,
+                  child: plus
+                      ? Pressable(
+                          key: const ValueKey('plus'),
+                          onPressed: () => widget.onNewEvent(_day),
+                          label: 'New event on ${dayTitle(context, _day)}',
+                          padding: const EdgeInsets.all(3),
+                          child: Icon(Icons.add, size: 14, color: palette.muted),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('none')),
                 ),
+              ),
             ],
           );
-          return DecoratedBox(
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              color: hovered ? palette.accent.withAlpha(24) : null,
-              border: current || hovered ? Border.all(color: palette.focus, width: 1.5) : null,
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-            ),
-            child: Pressable(
-              onPressed: () {
-                calendar.cursor.value = day;
-                Focus.maybeOf(context)?.requestFocus();
-              },
-              label: label,
-              padding: EdgeInsets.zero,
-              hoverFill: Palette.clear,
-              growHit: false,
-              child: label == null ? cell : Semantics(explicitChildNodes: true, child: cell),
+          return MouseRegion(
+            onEnter: (_) => setState(() => _pointerOver = true),
+            onExit: (_) => setState(() => _pointerOver = false),
+            child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              // Only the keyboard's focus counts; a click leaves none to keep the + shown.
+              onFocusChange: (focused) => setState(
+                () => _focusInside =
+                    focused &&
+                    FocusManager.instance.highlightMode == FocusHighlightMode.traditional,
+              ),
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  color: hovered ? palette.accent.withAlpha(24) : null,
+                  border: current || hovered ? Border.all(color: palette.focus, width: 1.5) : null,
+                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                ),
+                child: Pressable(
+                  onPressed: () {
+                    calendar.cursor.value = _day;
+                    Focus.maybeOf(context)?.requestFocus();
+                  },
+                  label: widget.label,
+                  padding: EdgeInsets.zero,
+                  hoverFill: Palette.clear,
+                  growHit: false,
+                  child: widget.label == null
+                      ? cell
+                      : Semantics(explicitChildNodes: true, child: cell),
+                ),
+              ),
             ),
           );
         },
-        child: child,
+        child: widget.child,
       ),
     );
   }

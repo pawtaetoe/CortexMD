@@ -126,6 +126,35 @@ extension PageActions on Workspace {
     }
   }
 
+  // Whether a page that can be changed may be kept as a template: not a shared page, which
+  // can't have a Templates page beside it, and not one already.
+  bool canSaveAsTemplate(String path) => !sideOf(path).startsWith('shared:') && !isTemplate(path);
+
+  // A copy of the page and its sub-pages kept as templates, under a top-level “Templates” page
+  // on its side, made when there is none. The copy keeps the page's title.
+  Future<void> saveAsTemplate(String path) async {
+    final title = pageName(path);
+    if (!await _savedFirst(path)) return;
+    try {
+      final side = sideOf(path);
+      final home = sidebar.pageTitles.keys
+          .where((each) => sideOf(each) == side && plainPath(each).toLowerCase() == 'templates.md')
+          .firstOrNull;
+      final folder =
+          home ??
+          await backend.createNamedPage(side == 'local' ? 'templates.md' : '$side:templates.md');
+      final copy = await backend.duplicatePage(path);
+      final moved = await backend.movePage(copy, parent: folder);
+      await backend.editProperties(movedPath(copy, moved.moves), [
+        PropertyEdit(key: 'title', valueJson: jsonEncode(title)),
+      ]);
+      await refreshTrees();
+      notices.say('Saved $title as a template. Find it under New page.');
+    } on Object catch (error) {
+      notices.error('Couldn’t save $title as a template. ${failureWords(error)}');
+    }
+  }
+
   // Opens the page with the cursor in its title, selected, so typing renames it.
   Future<void> renamePage(String path) async {
     if (tabs.currentPath.value != path) await openPage(path, pageName(path));

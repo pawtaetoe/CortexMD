@@ -23,6 +23,9 @@ String plainPath(String path) {
   return side == 'local' ? path : path.substring(side.length + 1);
 }
 
+// Whether `path` is a template: a page under its side's root `templates/` folder, in any case.
+bool isTemplate(String path) => plainPath(path).toLowerCase().startsWith('templates/');
+
 // Whether `path` is a page shared with the user, which can't be moved, renamed or binned.
 bool isSharedRoot(String path) => sideOf(path).startsWith('shared:') && parentOf(path) == null;
 

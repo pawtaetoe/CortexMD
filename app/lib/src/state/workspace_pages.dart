@@ -87,7 +87,7 @@ mixin _WorkspacePages on _WorkspaceCore {
   // side (React's isTemplate).
   List<(String, String)> get templates => [
     for (final MapEntry(key: path, value: title) in sidebar.pageTitles.entries)
-      if (plainPath(path).toLowerCase().startsWith('templates/')) (path, title),
+      if (isTemplate(path)) (path, title),
   ]..sort((a, b) => a.$2.toLowerCase().compareTo(b.$2.toLowerCase()));
 
   // A page made from `template` and titled `title`, its placeholders filled, then opened;

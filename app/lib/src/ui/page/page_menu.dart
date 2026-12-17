@@ -127,6 +127,8 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         () => workspace.pins.toggle(path),
       ),
       if (placed) MenuEntry('Duplicate', () => workspace.duplicatePage(path)),
+      if (placed && workspace.canSaveAsTemplate(path))
+        MenuEntry('Save as template', () => workspace.saveAsTemplate(path)),
       if (placed) MenuEntry('Rename', () => workspace.renamePage(path)),
       if (writes) MenuEntry('Add sub-page', () => workspace.newSubPage(path)),
       if (placed) MenuEntry('Move to…', () => showMovePicker(context, workspace, path)),

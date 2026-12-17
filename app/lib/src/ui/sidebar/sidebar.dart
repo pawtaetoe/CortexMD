@@ -11,6 +11,7 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../kit/motion.dart';
+import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -58,6 +59,7 @@ class Sidebar extends StatelessWidget {
                 // A phone's vault is the app's own folder; there is no other to open.
                 onVault: phone ? null : () => showVaultPanel(context, workspace),
                 onNewPage: () => workspace.newPage(),
+                templates: NewPageMenuButton(workspace: workspace),
               ),
               const SizedBox(height: Space.md),
               _SearchField(onChanged: sidebar.search),
@@ -141,12 +143,19 @@ class _Foot extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.vault, required this.onVault, required this.onNewPage});
+  const _Header({
+    required this.vault,
+    required this.onVault,
+    required this.onNewPage,
+    required this.templates,
+  });
 
   // The open vault's name; pressing it opens the vault switcher, where there is one.
   final String vault;
   final VoidCallback? onVault;
   final VoidCallback onNewPage;
+  // The ▾ beside New page, which lists the templates.
+  final Widget templates;
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +220,13 @@ class _Header extends StatelessWidget {
           // At most half the row, so large text shortens it rather than overflowing.
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
-            child: newPage,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: newPage),
+                templates,
+              ],
+            ),
           ),
         ],
       ),

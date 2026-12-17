@@ -9,6 +9,7 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
 import '../kit/pressable.dart';
+import '../page/new_page_menu.dart';
 import '../title_morph.dart';
 import '../kit/tokens.dart';
 import 'simple_views.dart';
@@ -32,28 +33,36 @@ class NewTabView extends StatelessWidget {
         const SizedBox(height: Space.lg),
         Align(
           alignment: Alignment.centerLeft,
-          child: Pressable(
-            onPressed: () => workspace.newPage(),
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.add, size: 18, color: palette.muted),
-                const SizedBox(width: Space.sm),
-                Flexible(
-                  child: Text(
-                    'New page',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Font.ui,
-                      fontWeight: FontWeight.w500,
-                      color: palette.text,
-                    ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Pressable(
+                  onPressed: () => workspace.newPage(),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.add, size: 18, color: palette.muted),
+                      const SizedBox(width: Space.sm),
+                      Flexible(
+                        child: Text(
+                          'New page',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Font.ui,
+                            fontWeight: FontWeight.w500,
+                            color: palette.text,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              NewPageMenuButton(workspace: workspace),
+            ],
           ),
         ),
         const SizedBox(height: Space.xl),

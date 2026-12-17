@@ -429,7 +429,8 @@ abstract class _WorkspaceCore {
     return decoded is List ? decoded.whereType<String>() : const [];
   }
 
-  String _title(String path) => sidebar.titleOf(path) ?? 'the page';
+  // The page's title for notices, or "the page" while it has none.
+  String pageName(String path) => sidebar.titleOf(path) ?? 'the page';
 
   String _sideName(String side) => sidebar.section(side)?.name ?? side;
 

@@ -140,6 +140,7 @@ class _TransferState extends State<_Transfer> {
               action: 'Transfer',
               onAction: _picked == null ? null : _transfer,
               busy: _busy,
+              lockCancel: true,
             ),
           ],
         ),

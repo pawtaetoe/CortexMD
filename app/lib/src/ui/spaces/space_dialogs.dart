@@ -155,7 +155,7 @@ class _NameSpaceState extends State<_NameSpace> {
                 },
               ),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: widget.action, onAction: _go, busy: _busy),
+            PanelFooter(action: widget.action, onAction: _go, busy: _busy, lockCancel: true),
           ],
         ),
       ),

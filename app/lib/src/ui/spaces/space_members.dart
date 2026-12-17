@@ -89,11 +89,10 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Members of ${space.name}', onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.xs),
-            Text(
-              'Editors change pages; viewers read them. Everyone sees the whole space.',
-              style: TextStyle(fontSize: Font.small, color: palette.muted),
+            PanelIntro(
+              'Members of ${space.name}',
+              words: 'Editors change pages; viewers read them. Everyone sees the whole space.',
+              onClose: () => Navigator.of(context).pop(),
             ),
             if (failure != null) FailureLine(failure!),
             if (_owner) ...[

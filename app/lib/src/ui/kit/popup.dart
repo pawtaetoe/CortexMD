@@ -298,22 +298,46 @@ class PanelIntro extends StatelessWidget {
   );
 }
 
-// A panel's foot: Cancel, which closes it (off while `busy`), then the primary `action`;
-// `onAction` null leaves the action off.
+// A panel's foot: Cancel, which closes it, then the primary `action`; `onAction` null leaves
+// the action off, and `busy` shows it working. `lockCancel` turns Cancel off while busy.
+// It wraps under itself when a large text size leaves no room side by side.
 class PanelFooter extends StatelessWidget {
-  const PanelFooter({super.key, required this.action, required this.onAction, this.busy = false});
+  const PanelFooter({
+    super.key,
+    required String this.action,
+    required this.onAction,
+    this.busy = false,
+    this.lockCancel = false,
+  }) : primary = null;
 
-  final String action;
+  // For a primary button that is more than a label, as one that locks while read-only.
+  const PanelFooter.custom({super.key, required Widget this.primary})
+    : action = null,
+      onAction = null,
+      busy = false,
+      lockCancel = false;
+
+  final String? action;
   final VoidCallback? onAction;
   final bool busy;
+  final bool lockCancel;
+  final Widget? primary;
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisAlignment: MainAxisAlignment.end,
-    children: [
-      LabelButton('Cancel', onPressed: busy ? null : () => Navigator.of(context).pop()),
-      const SizedBox(width: Space.sm),
-      LabelButton(action, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
-    ],
+  Widget build(BuildContext context) => SizedBox(
+    width: double.infinity,
+    child: Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: Space.sm,
+      runSpacing: Space.sm,
+      children: [
+        LabelButton(
+          'Cancel',
+          onPressed: lockCancel && busy ? null : () => Navigator.of(context).pop(),
+        ),
+        primary ?? LabelButton(action!, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
+      ],
+    ),
   );
 }

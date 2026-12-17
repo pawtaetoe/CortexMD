@@ -2,8 +2,8 @@
 # version tag pushed (`v*`) or by hand; merges to main cost nothing. The checks that Linux
 # runners would repeat (fmt, clippy, tests, lint, Flutter's analyzer and tests, benchmarks, the
 # server image) run locally before every push instead. What can't run locally runs here: the
-# Windows build and its filesystem tests, the macOS filesystem tests and the iOS build (both
-# by hand) and the signed Android build.
+# Windows build and its filesystem tests, the macOS filesystem tests, the iOS build and tests,
+# and TestFlight (all by hand) and the signed Android build.
 name: CI
 
 on:
@@ -24,7 +24,11 @@ on:
         type: boolean
         default: false
       ios_build:
-        description: Build the iOS app for the Simulator and unsigned for devices (macOS, bills 10×)
+        description: Build the iOS app for the Simulator and unsigned for devices, and test it on a Simulator (macOS, bills 10×)
+        type: boolean
+        default: false
+      ios_testflight:
+        description: Sign the iOS app and upload it to TestFlight, once the App Store Connect key is in secrets (macOS, bills 10×)
         type: boolean
         default: false
       windows_filesystems:
@@ -61,12 +65,13 @@ jobs:
       - run: cargo test -p vault-core -p cortex-mcp
 
   # The iOS app with its Rust bridge, by hand only, as there's no local Mac: a Simulator build
-  # and an unsigned device build, since there's no Apple Developer membership to sign with.
+  # and an unsigned device build, since there's no Apple Developer membership to sign with,
+  # then the iOS integration tests on a Simulator.
   ios-build:
     name: Build (iOS)
     if: ${{ inputs.ios_build }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       # Devices, and Simulators on Apple silicon and Intel Macs.
@@ -90,6 +95,113 @@ jobs:
       - name: Build for devices, unsigned
         working-directory: app
         run: flutter build ios --release --no-codesign
+      # Any available iPhone, booted before the tests so the boot doesn't count against them.
+      - name: Start a Simulator
+        id: simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json | jq -r '
+            [.devices | to_entries[] | select(.key | contains("iOS")) | .value[]
+              | select(.name | startswith("iPhone"))] | first | .udid // empty')
+          if [ -z "$udid" ]; then
+            echo "::error::No iPhone Simulator on this runner."
+            exit 1
+          fi
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      # Signed to run locally, not unsigned, so the Keychain knows the app by its signature, but
+      # without the entitlements, as the App Group would ask for a development team. So shares,
+      # which go through the App Group, aren't tested here.
+      - name: Integration tests on the Simulator
+        working-directory: app
+        env:
+          FLUTTER_XCODE_CODE_SIGN_STYLE: Manual
+          FLUTTER_XCODE_CODE_SIGN_IDENTITY: '-'
+          FLUTTER_XCODE_DEVELOPMENT_TEAM: ''
+          FLUTTER_XCODE_PROVISIONING_PROFILE_SPECIFIER: ''
+          FLUTTER_XCODE_CODE_SIGN_ENTITLEMENTS: ''
+        run: flutter test integration_test/ios_smoke_test.dart -d "${{ steps.simulator.outputs.udid }}"
+      - name: Shut the Simulator down
+        if: always() && steps.simulator.outputs.udid
+        run: xcrun simctl shutdown "${{ steps.simulator.outputs.udid }}"
+
+  # A signed build uploaded to TestFlight, by hand only. Xcode signs it in the cloud with the
+  # App Store Connect API key, so no certificate or profile is kept in secrets. Skipped, with a
+  # warning, until the key and team are set: there's no Apple Developer membership yet.
+  # - APP_STORE_CONNECT_API_KEY: the .p8 file's text, from a key with the Admin role.
+  # - APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_ISSUER_ID: shown beside the key.
+  # - APPLE_TEAM_ID: the membership's ten-character team ID.
+  ios-testflight:
+    name: TestFlight (iOS)
+    if: ${{ inputs.ios_testflight }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+      API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # TestFlight refuses a build number it has seen for the version.
+      BUILD: ${{ github.run_number }}
+    steps:
+      - id: key
+        run: |
+          if [ -z "$API_KEY" ] || [ -z "$API_KEY_ID" ] || [ -z "$API_ISSUER_ID" ] || [ -z "$TEAM_ID" ]; then
+            echo "::warning::No App Store Connect key or Apple team in secrets, so nothing went to TestFlight (APP_STORE_CONNECT_API_KEY, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APPLE_TEAM_ID)."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/checkout@v4
+      - if: steps.key.outputs.set == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - if: steps.key.outputs.set == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: flutter-ios-release
+      - if: steps.key.outputs.set == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      # Flutter's settings and the pods for Xcode, which then builds and signs the app itself.
+      - if: steps.key.outputs.set == 'true'
+        name: Prepare the Xcode project
+        working-directory: app
+        run: flutter build ios --release --config-only --no-codesign --build-number "$BUILD"
+      - if: steps.key.outputs.set == 'true'
+        name: Archive, then sign and upload to TestFlight
+        working-directory: app/ios
+        run: |
+          key="$RUNNER_TEMP/AuthKey_$API_KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$API_KEY" > "$key")
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
+            -authenticationKeyID "$API_KEY_ID" -authenticationKeyIssuerID "$API_ISSUER_ID")
+          archive="$RUNNER_TEMP/Runner.xcarchive"
+          xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination generic/platform=iOS -archivePath "$archive" \
+            "${auth[@]}" DEVELOPMENT_TEAM="$TEAM_ID" archive
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$options" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
+            -exportPath "$RUNNER_TEMP/export" "${auth[@]}"
 
   # A draft release for a version tag, or for a release run by hand from main, filled by the
   # builds below, then published. The version comes from app/pubspec.yaml alone.
